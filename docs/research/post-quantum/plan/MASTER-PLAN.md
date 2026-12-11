@@ -1,0 +1,357 @@
+# Chio post-quantum migration: master plan
+
+Date: 2026-12-11. Planned against arc `origin/main` at `2949907fc5`. Status: approved. The owner accepted every default in section 2 on 2026-12-11. Rows 6 and 7 have no default and stay open; they block release signing only.
+
+This file governs. The seven workstream files beside it hold the detail (types, file lists, tests). Where one of them disagrees with this file, this file wins; section 12 lists every such place. Two adversarial reviews (`review-crypto.md`, `review-consistency.md`) found 5 blockers and 35 major problems in the first draft of the plans. All of them are resolved here; section 11 maps each one to its resolution.
+
+Evidence tags used below: **[V]** read on arc `origin/main` by a planner or reviewer at a cited path; **[W]** primary web page opened on 2026-12-11; **[U]** not verified. Nothing was built or run: the Mac's disk is red and the work was read-only.
+
+---
+
+## 1. Summary
+
+- **What changes.** Every signature Chio makes or checks becomes ML-DSA-87. Ed25519, the Ed25519 + ML-DSA-65 hybrid, P-256/P-384, FROST, BBS, X25519 sealing and the three "crypto floor" policy enums are deleted. There is one suite, no algorithm field in any artifact, no feature flag, and no reader for old data.
+- **What backs it up.** A hash-based signature (SLH-DSA-SHA2-256s) protects three things only: release manifests, the archive of receipts under sealed checkpoint heads, and a cold root from which a replacement suite can be enrolled. Live authorisation has no second line. That is the cost of "all in" and it cannot be bought back at an affordable size.
+- **What stays classical.** Only things a third party controls: chain accounts and consensus, TEE vendor chains, WebAuthn authenticators, app-store attestation, public WebPKI, GitHub OIDC, package registries. Section 7 is the full register. Chio holds one classical private key in the end state: P-384 leaf keys for browser-facing public listeners.
+- **Size.** About 45 worker-weeks after the cuts in section 4 **[U, my estimate from the consistency review's count of 60 before cuts]**. With four workers, about three months, of which roughly six weeks are a red branch.
+- **Shape.** Green preparation PRs on arc main, then one red branch `project/pq-cutover` with a contracts branch feeding it, one merge, then release signing, then the first mirror to chio as `0.2.0-alpha.1`.
+- **Biggest risks.** (1) The wasm ML-DSA verifier and the SLH-DSA verifier are unaudited crates released this month. (2) Thirty-seven facts the plan rests on are unverified until someone can build; section 9 gives the cheapest test for each, and twelve of them gate the first week. (3) The key-id change in signed bodies is the true critical path and is not mechanical.
+
+---
+
+## 2. Owner decisions
+
+**Decided 2026-12-11: the owner accepted the default in every row.** Rows 6 and 7 name no default and are still open. The plan proceeds on the default in each row. Rows 1 to 4 change the design if answered differently; rows 5 to 9 block only the step named.
+
+| # | Question | Default the plan uses | Cost of the default | Blocks |
+|---|---|---|---|---|
+| 1 | Chio-to-Chio TLS key exchange: pure `MLKEM1024`, or the `SECP384R1MLKEM1024` hybrid? | **Pure**, following "all in". | Dropping the hybrid removes the only protection link confidentiality would have if ML-KEM or its implementation fails, and adds no security in return. Signatures get a hash-based second line; key exchange gets none. The crypto reviewer recommends the hybrid as the one stated exception. Switching later is a one-constant change in `chio-tls`. | TLS track, item 2 |
+| 2 | One settlement per escrow (remainder refunded), or several receipt-bound partial releases? | **One settlement**, with a single LM-OTS key. | Partial release exists in the contract today [V `contracts/src/ChioEscrow.sol:230-262`] and would be removed. Keeping it means a Merkle verifier, a leaf counter and stateful-key hazards in audited Solidity. | Contracts branch |
+| 3 | What does Chio claim about its security level? | **"ML-DSA-87 signatures over a 128-bit-collision hash layer."** Not "category 5". | The honest claim is weaker-sounding. Every Merkle root, content id and key id is SHA-256. | Spec and docs |
+| 4 | Keep the iroh transport if it cannot negotiate pure `MLKEM1024`? | **Delete it** in that case. No hybrid fallback on one transport only. | Loses the peer-to-peer lanes until iroh supports the group. Experiment 13 answers this in a day. | Wave 4 |
+| 5 | External audit of the pinned `ml-dsa` and `slh-dsa` versions and the on-chain verifier: when? | **Before any long-lived key is generated or any escrow funded.** | Delays the first real key ceremony, not the code. | First key ceremony |
+| 6 | Which KMS account holds the release-builder key? | None chosen. | | Release signing |
+| 7 | Who holds the cold project root and the release-seal key, and how many copies? | None chosen. | | Release signing |
+| 8 | The 0.1.0 npm, PyPI and crates.io packages are published and marked deprecated [V `CHANGELOG.md:10-13`]. Yank, or leave? | Leave, deprecated. I did not check the registries. | | First mirror |
+| 9 | Run a catch-up mirror of arc to chio before the work starts? | **No.** The mirror freezes at the first preparation PR and reopens at `0.2.0-alpha.1`. | chio stays at its October state for about three months. | Nothing |
+
+---
+
+## 3. The suite, `chio-pq-1`
+
+| Topic | Decision |
+|---|---|
+| Signature | **ML-DSA-87** (FIPS 204), pure, hedged, empty context. A failed entropy draw is an error. Deterministic signing exists only in the KAT test build. |
+| Signed bytes | **Signing wrapper v2, 152 bytes:** `"chio.signing-wrapper.v2\0"` (24) ‖ SHA-512(schema id) (64) ‖ SHA-512(canonical body) (64). |
+| Exempt formats | JWS signing input and DSSE PAE only. `SigningMessage::exempt` validates shape at run time: JWS input is base64url with exactly one `.`; PAE starts with `DSSEv1 `; anything starting with the wrapper prefix is refused. A key enrolled for an exempt format is refused for every wrapper schema, and the reverse. |
+| Key identity | **`KeyId`** = SHA-256(`"chio.key-id.v1\0"` ‖ private kind constant ‖ key bytes); 64 lowercase hex in JSON and SQLite, `bytes32` on chain. Signed bodies carry key ids. Full keys travel once, in a key directory or an unsigned `keys` side table that is re-hashed on load; two different keys for one id reject the whole set. |
+| Why 32 bytes is enough | An honest key needs second-preimage resistance. A key owner who builds two keys with one id gains nothing, because ML-DSA hashes the public key into the message representative (FIPS 204 §3.1 [W]). This argument is written next to the type. |
+| Hashes | SHA-256 for every identifier and digest outside the wrapper: key ids, Merkle trees, content ids, roster digests, trust pins. SHA-512 only inside the wrapper. **This overturns my earlier ruling** that roster and pin digests use SHA-512: a SHA-512 digest over SHA-256 member ids buys nothing, and one digest family is simpler. The 128-hex validators go. |
+| Encodings | `pk1.<base64url>` (3,460 chars), `sig1.<base64url>` (6,175 chars), `rpk1.`, `rsig1.`. SQLite stores raw BLOBs. No kind byte in binary forms, no `KeyKind` enum, no `kind` member or column: the label and the Rust type say which key it is. |
+| Private keys | The 32-byte FIPS 204 seed. Expanded keys are never stored. |
+| Hash-based seal | **SLH-DSA-SHA2-256s** (FIPS 205), own key and signature types, never a `Signer`. It signs the subject's own 152-byte wrapper. There is no `RootSealBody` and no `chio.root-seal.v1` schema. |
+| Key exchange | ML-KEM-1024 inside TLS 1.3 only, in aws-lc only. **No `chio-seal` crate, no HPKE, no KEM key types.** Nothing in any plan consumes them. |
+| On chain | LM-OTS `LMOTS_SHA256_N32_W4` (RFC 8554 §4), contracts only, one key per escrow or bond (decision 2). Named exception; never used for a Chio-native artifact. |
+| Symmetric | Unchanged: ChaCha20-Poly1305, HKDF, HMAC-SHA-256. |
+| Agility | None at run time. A future suite adds a new label and a new type, enrolled by a `chio.suite-succession.v1` statement signed by the cold root. |
+| Implementations | std: **aws-lc-rs** signs and verifies ML-DSA; post-sign verification uses aws-lc. wasm32 and `no_std`: RustCrypto **`ml-dsa`**, exact-pinned. SLH-DSA: **OpenSSL 3.5 signs** on the sealing host; RustCrypto **`slh-dsa`** verifies only and handles no secret. `fips204` and `fips205` are dev-only oracles in `chio-pq-crosscheck`. `fips203`, `hpke`, `ml-kem` are not dependencies. |
+| Sizes | Key 2,592 B, signature 4,627 B, seal 29,792 B. About 6 KB per receipt, 25 KB for a depth-3 capability, 46 KB for a sealed checkpoint head. |
+| Speed | 0.2 to 0.4 ms sign, 0.1 ms verify, 1 to 2 ms in wasm **[U]**; measured after wave 1 and written into `bench/budgets.toml`. |
+
+### 3.1 Core API (`chio-core-types`)
+
+- `Keypair`: `generate()` **infallible** (aborts on OS RNG failure, as `OsRng` does today; this keeps 3,864 call sites [V] source-compatible), `from_seed`, `sign_wrapped`, `sign_exempt`.
+- `Signer` trait: `public_key`, `sign` (fallible; remote signers live behind it).
+- `AuthorityRole` (closed enum, complete before wave 1) and `RoleSigner: Signer` live **in `chio-core-types`**, because crates at depth 1, 2 and 5 need them. A `RoleSigner` refuses any wrapper whose schema digest (bytes 24..88) is not in its role's set.
+- Roles are enforced **where trust is decided** too: every verifier entry point takes the expected role and resolves keys per role. The SDK verifier's `trustedIssuers` is required, not optional.
+- `KeySet`, `KeyResolver::resolve(&KeyId) -> Option<PublicKey>`.
+- Deleted: `SigningAlgorithm`, `SigningBackend`, `Ed25519Backend`, `HybridBackend`, `pq.rs`, the three floor enums, features `pq`, `pq-kat`, `fips`, `JwsAlgorithm` (moves to the boundary crate `chio-mcp-remote`, admitting classical algorithms and ML-DSA-87 only).
+
+---
+
+## 4. Scope
+
+**In.** Everything needed to remove classical cryptography from what Chio controls, and the redesigns that removal forces (key ids in bodies, quorum certificates, capability-by-reference, opaque token handles, salted-hash disclosure, release signing).
+
+**Out, tracked as separate projects.** Each is defensible; together they would double the work and none removes a classical primitive.
+
+| Item | Why out |
+|---|---|
+| Mobile hardware ML-DSA keys, custody levels, Expo bridge | The existing helpers are dead code; deleting them is the migration. |
+| Real TEE chain validation | A pre-existing bug at a classical boundary. |
+| Sealed key files, `CustodyKeySource`, sealed SQLite seeds | Custody weakness independent of the algorithm. |
+| `AwsKmsSigner`, `Pkcs11Signer` backends | Only the release builder needs a KMS, and a workflow step calls it. |
+| Witness cosignatures on receipt-log checkpoints | New transparency feature. |
+| `chio key *` CLI family | Only flag renames are required. |
+| OpenTimestamps SPV verifier | The `require_public_witness` claim is withdrawn from the spec until it exists. Rekor is still deleted. |
+| XChaCha20 nonce change, broker subkey split | Symmetric hardening. |
+| RFC 7662 introspection | No second party exists. |
+| Attested key release | The self-quote gate is removed in preparation with no replacement in this migration. The plan says so once, here. |
+| `tls.classical_exceptions[]`, `fips-module` feature, three-tier PKI, `did:web` / `did:key` / `did:jwk` inputs | No named user. Deleted, not deferred. |
+
+---
+
+## 5. Design rulings
+
+### 5.1 Keys, seals and revocation
+
+This replaces my earlier ruling, which the crypto review showed would let one forged signature void the whole archive.
+
+**Key structure per deployment**
+
+1. **Cold root** (SLH-DSA, offline). Signs only: delegation of scoped seal keys, enrolment of operator keys, and suite succession.
+2. **Checkpoint-seal key** (SLH-DSA, warm, delegated, scope `chio.checkpoint_statement.v1`). Seals a checkpoint head about hourly, at shutdown and on demand. It runs in a separate sealer process, not in the kernel.
+3. **Operator key** (ML-DSA, enrolled under the cold root). Enrols and rotates leaf keys.
+4. **Leaf keys** (ML-DSA: receipt epoch keys, capability authority, TLS, transport auth). Enrolled and rotated on the operator's signature alone. A seal here would add nothing: an attacker who can forge ML-DSA forges under keys already enrolled.
+
+**Sealer rule (normative).** A sealer takes its subject from an independent source: the local log store for heads, a human for releases and operator keys. It never seals a signed message received over the network. Every seal is verified before release.
+
+**Two trust modes.** A verifier either pins role keys directly (no key log, no seal; this is what tests and single-node dev use) or pins a cold root and uses the key directory. Nothing else.
+
+**Revocation**
+
+1. A key's status is evaluated **at the artifact's anchored position in the log**, not now. A revocation carries a log position and denies artifacts anchored after it.
+2. An artifact proven under a sealed head that precedes the revocation stays valid.
+3. An unsealed `Revoke` or `Retire` is **provisional**. The next sealed root confirms it or drops it. That is how a forged revocation is undone without re-using a key id [V `chio-keyring/src/state.rs:872-876` forbids re-use].
+4. New event **`Suspend`**: signed by the recovery quorum's ML-DSA keys, unsealed, stops new signatures under the active key being honoured until a sealed `Recover`. This is the emergency path; today the active key cannot be revoked at all [V `state.rs:725-748`].
+5. `AbortRotation` stays unsealed; it needs both the active and pending keys or the recovery quorum [V `state.rs:677-724`].
+
+**Two verification results**, in the spec and every SDK: *signature-verified*, and *archive-verified* (consistency proof to a sealed head). The offline bundle verifier requires the second. No API returns a bare success for the first. This is what makes stripping a seal detectable.
+
+**What the seal delivers, stated exactly.** (a) Releases cannot be forged. (b) Receipts under a sealed head stay provable after a lattice break. (c) A root survives from which a new suite can be enrolled. It does not protect live authorisation. The threat model, `spec/SECURITY.md` and the `root_seal_stripping` threat are written to these three points.
+
+### 5.2 Receipts, checkpoints, capabilities (kernel)
+
+- Signer field is named `signer` in receipts and checkpoints; `issuer`, `subject`, `delegator`, `delegatee` in capabilities; `agent_key_id` in DPoP. All are `KeyId`.
+- `KernelAuthorities` gives each authority its own `RoleSigner`. It lands in the cutover at wave 3, not on main beforehand, so fixtures are regenerated once.
+- **Capability over HTTP.** Tokens no longer fit in a header. `POST /v1/capabilities/present` takes the token in the body and returns a **random 32-byte handle**, stored hashed, valid only on the authenticated session or mTLS identity that presented it. `X-Chio-Capability` carries that handle. A content hash may identify a token; it never authorises one. The `chio_capability` query-parameter fallback at `chio-tower/src/evaluator.rs:331` is deleted.
+- DPoP proofs travel in the request body [V `kernel_service.rs:676`; the MCP edge carrier is experiment 34].
+- OAuth access tokens are opaque 32-byte handles bound to the grant's `cnf` and checked on every lookup. The store holds claims, not a JWS signed and verified by the same process.
+- Selective disclosure replaces BBS with a salted SHA-256 Merkle commitment: `disclosure { projection_version, message_count, root }` in the receipt signing body and outside the receipt-id input. Salts derive from a per-receipt random seed without the receipt id (the first draft was circular). A presentation is signed by the key named as subject in the receipt.
+
+### 5.3 Federation
+
+- **Quorum certificate** replaces FROST: exactly `t` ML-DSA signatures from distinct members, ascending `member_id`, schema `chio.quorum.authorization.v1`. Signatures are independent and never aggregated, so rogue-key attacks do not apply.
+- **Roster chain is in the log.** Epoch checkpoints and completed-slot checkpoints are leaves of the witnessed, sealed log. Chain walking and historical verification require an inclusion proof for each link and that the predecessor precedes the successor. A rotation certificate's `issued_at` must fall inside the predecessor's validity window. A member removed by a rotation has its key id recorded as retired in the link and is refused afterwards. Rosters have a maximum lifetime.
+- **Claim:** consistency rests on the anchors and the log; authorisation rests on the quorum. Single-key anchors are accepted on that basis.
+- No confidential key distribution remains, so nothing is sealed to a recipient.
+- **iroh:** a third provider in `chio-tls`, `MLKEM1024` only. The Ed25519 endpoint key is a dial address, not an identity; `PeerAuthV1` (exporter-bound mutual ML-DSA) runs above it. No 0-RTT and no application data before `PeerAuthV1` completes. `directoryDigest` must be the verifier's current directory version or within a stated staleness bound. Admission to the gossip and blobs lanes rests on Ed25519 alone and is in the register. Decision 4 applies if the pure group fails.
+
+### 5.4 Transport and identity
+
+- **`chio-tls`** is the only place a TLS config is built. `Profile::Chio`: TLS 1.3, `MLKEM1024`, ML-DSA-87 certificates. `Profile::External`: TLS 1.3, `X25519MLKEM768` or `SECP384R1MLKEM1024` required, WebPKI. A gate fails the build on any other constructor.
+- **`chio-pki`**: root and leaf, ML-DSA-87, 7-day leaves, on `rcgen` ≥ 0.14.12.
+- `ring` and `ureq` 2 leave the tree.
+- **`did:chio:<KeyId>`** is the only DID method. RFC 9964 JOSE (`AKP`, `ML-DSA-87`, `kid` = `KeyId`) for Chio-issued JWTs. The credential proof `type` is a fixed constant with no year in it.
+- Standards status [W]: `draft-ietf-tls-mlkem-11` is in the RFC Editor queue; `draft-ietf-tls-mldsa-06` is on stream hold. Both ends are Chio's, so a stalled draft breaks nothing. rustls 0.23.49 exports `MLKEM1024`.
+
+### 5.5 Chain and third-party boundary
+
+- Escrow and bond release are authorised on chain by an LM-OTS signature. The key is bound off chain by an ML-DSA-signed offer. `EscrowTerms` gains `releaseKeyOfferDigest` so `escrowId` commits to the exact offer; the beneficiary verifies the offer before performing. HKDF `info` uses fixed-width fields. The release secret store is keyed to the master secret's identity so a restored backup cannot re-arm a used key; WS6 owns that store.
+- On-chain messages are Keccak digests carrying type hash, chain id and contract address. `ecrecover`, EIP-712 release signing, `permit` and the Solana path are deleted.
+- No algorithm fields in Chio-native evidence bodies (`classical: true`, `peer_leaf_key_alg` and the like are cut). A body records the third-party artifact's digest and its register tag. `max_classical_root_ttl_secs` stays as the one behavioural control.
+
+### 5.6 Release signing
+
+- A release manifest carries the builder's ML-DSA signature (KMS key, reached from the release workflow) and an SLH-DSA seal from a delegated release-seal key.
+- **Project key directory, owned by WS6:** a flat file. For each release key: the enrolment statement bytes, and the cold project root's SLH-DSA signature over its wrapper. `verify-release.sh` is then a handful of `openssl pkeyutl -verify` calls with OpenSSL 3.5 and `sha256sum` (experiment 18 proves or kills this claim).
+- Rollback protection is the manifest's sequence number, enforced by the verifier.
+- The root pin reaches users through docs and installers served over WebPKI. That bootstrap is a register row.
+- Sigstore, cosign and Rekor are deleted. Registry-native provenance is labelled non-load-bearing.
+
+---
+
+## 6. Schedule
+
+One size scale: **S** under a day, **M** about three days, **L** a week or more.
+
+### Phase A: on arc main, green PRs
+
+The mirror to chio freezes at A1. None of these depends on ML-DSA.
+
+| # | Item | Size | Owner |
+|---|---|---|---|
+| A0 | Tracking issue (cited by every regression-test deletion); run experiments 1 to 9, 13, 23, 36 on workstation2 or in CI | M | WS7 |
+| A1 | Delete floors, hybrid, P-256/P-384, features `pq`/`pq-kat`/`fips` in eleven manifests [V]. **Same PR:** compliance-certificate schema and codegen losing `crypto_floor`; `chio-tee-fips.yml` steps and the contract checks that pin them; threat `pq_signature_downgrade` with its test and evidence; the self-quote gate in `boot.rs`; `pq` features in WS6's crates; `accepts_hybrid_signatures` | L | WS1 with WS2, WS5, WS7 |
+| A2 | Route every direct classical-crate signer through the signing trait | L | WS2, WS3 |
+| A3 | Add `spec/schemas/chio-crypto/v1/encodings.schema.json` with today's patterns; point all 388 schema files at it by `$ref`. No loosened interval; the cutover edits one file | L, mechanical | WS5 |
+| A4 | `cargo xtask regen-signed --check\|--write`: regenerates into a temp tree with the KAT signer and diffs | M | WS7 |
+| A5 | Gates in report-only mode, allowlists filled from main | M | WS7 |
+| A6 | Suite crates as dev-dependencies of `chio-pq-crosscheck` only; exact pins; cargo-vet entries; vendored ACVP and Wycheproof vectors. No removals yet | M | WS1 |
+| A7 | **TLS track**: `chio-tls`, `chio-pki`, every client and server switched in one merge, `ring` and `ureq` 2 removed. Shares only the vendored aws-lc-rs with the signature work | L + L | WS4 |
+| A8 | Capability-by-reference transport; opaque OAuth handles; entropy-misuse fixes (`Keypair::generate()` used as an RNG); Solana deletion; `webauthn-rs` bump | M each | WS5 (`chio-tower`), WS4, WS2, WS6 |
+
+### Phase B: `project/pq-cutover`, red, one merge
+
+A workflow on `project/**` reads a committed frontier file and runs `cargo test -p` for every crate below it. **A wave is done when its crates' tests pass**, not when they compile. Only the wave-8 worker regenerates baselines, manifests and hashes.
+
+| Wave | Content | Depth | Workers |
+|---|---|---|---|
+| 1 | `chio-core-types`: suite module, wrapper v2, core types, `KeyId`, `KeySet`, `RoleSigner`, seal types; remove `ed25519-dalek`; `chio-test-support` helpers | 0-1 | 1 (WS1) |
+| **Freeze** | **Body freeze**: every signed body, `keys` placement per envelope, and the role of every schema id, delivered as schema files | | WS2 with WS1; WS3, WS4, WS6 supply their rows |
+| 2 | `chio-kernel-core`, `chio-keyring` (provisional revocation, `Suspend`, delegations), `chio-did`, `chio-federation` (quorum certificate, roster chain), economy leaves | 2-8 | 4 |
+| 3 | `chio-binding-helpers` and the xtask vector generator **first**; then `chio-core`, `chio-credentials`, `chio-settle`, `chio-kernel` with `KernelAuthorities` | 9-12 | 2 |
+| SDK start | SDKs begin against generated vectors: Rust KAT signer writes, Go reproduces byte for byte, Python and Node verify | | WS5 |
+| 4 | Protocol adapters, `chio-anchor`, guards, `chio-http-core`, iroh | 13-17 | 3 |
+| 5 | `chio-store-sqlite` (371 length constraints [V]), `chio-proof-room`, `chio-control-plane` | 18-20 | 2 |
+| 6 | Products, `chio-mcp-remote`, `chio-cli` | 21-23 | 2 |
+| C | **`project/pq-contracts`**, branched after wave 1, merged into the cutover before wave 8: `chio-lms`, the Solidity verifier, escrow and bond changes | | WS6 |
+| 7 | `sdks/`, `fuzz/`, `formal/`, `tests/`, `examples/` | | 4 |
+| 8 | `regen-signed --write`: vectors, 7,312 proof-room fixture files, goldens, corpus seeds | | 1, on workstation2 |
+| 9 | Spec, IETF draft, CLAIMS, threat model, docs (drafting starts at wave 1) | | 2, with chio-docs |
+
+### Phase C: on main after the merge, before the mirror
+
+Release signing (project root ceremony, KMS builder key, `verify-release.sh`), satellites (eight repos), then `scripts/mirror-to-chio.sh` and `0.2.0-alpha.1`.
+
+### Ownership of items no plan claimed
+
+| Item | Owner |
+|---|---|
+| `RoleSigner`, `AuthorityRole` hosting; receipt `disclosure` type | WS1 |
+| Role assignment for every schema id; body freeze; key-directory and evidence-bundle spec text; DPoP `agent_key_id`; scoped enrolment of seal keys; sealer process | WS2 |
+| Federation epoch and slot checkpoints as log leaves | WS3, on WS2's log |
+| Disclosure logic | WS4 |
+| Capability-by-reference including `chio-tower` | WS5 |
+| LM-OTS secret store; project key directory; release runbook | WS6 |
+| `deny.toml`, all gates, the boundary register file, the single schedule, cargo-vet budget per track | WS7 |
+
+---
+
+## 7. Boundary register
+
+One file, owned by WS7; the classical-crypto gate uses its row tags as its allowlist vocabulary. Rows 1 to 10 are in `ws6-third-party-boundary.md` section 3 with containment and residual risk.
+
+| # | Classical dependency | Controlled by |
+|---|---|---|
+| 1 | secp256k1 account signatures, including the account that submits `release` and `anchor` transactions | Ethereum, Base |
+| 2 | Chain consensus and sequencing | Ethereum, Base |
+| 3 | ERC-20 token contracts | Token issuers |
+| 4 | Price-feed signatures in `chio-link` | Oracle networks |
+| 5 | TEE quote chains | AMD, Intel, AWS, Azure, Google |
+| 6 | WebAuthn authenticators (ES256) | Authenticator vendors |
+| 7 | App Attest, Play Integrity | Apple, Google |
+| 8 | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
+| 9 | Registry signatures and provenance | Registries, Sigstore |
+| 10 | Bitcoin proof-of-work via OpenTimestamps (no signature) | Bitcoin |
+| 11 | iroh Ed25519 endpoint key and handshake; sole admission control on gossip and blobs lanes | iroh |
+| 12 | Public WebPKI chains, and the **P-384 leaf keys Chio generates** for browser-facing listeners | CAs, browsers |
+| 13 | Hybrid groups offered to third parties in `Profile::External` | Peers |
+| 14 | External IdP JWT algorithms | IdPs |
+| 15 | KMS and Vault transport: server authentication is classical WebPKI, so a forged certificate reads a KEK | Cloud providers |
+| 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
+
+Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit collision strength (decision 3).
+
+---
+
+## 8. Verification and gates
+
+- **Known answers.** NIST ACVP sigGen and sigVer for ML-DSA-87 and SLH-DSA-SHA2-256s, plus Wycheproof, on every verifier: aws-lc, RustCrypto, OpenSSL (through Node and pyca), Go. If aws-lc-rs cannot take a supplied `rnd` (experiment 1), sigGen runs on the portable backend and Go, and aws-lc is covered by sigVer and cross-verification.
+- **Differential.** `chio-pq-crosscheck` on x86-64, aarch64 and wasm32. The wasm verifier is fuzzed against aws-lc with structured mutation of valid signatures (hint encoding, `z` bounds, `c~`). Arbitrary bytes never reach those paths.
+- **Negative vectors.** A body with an `algorithm` member, a v1 wrapper, an Ed25519 key, a seal-stripped head presented for archive verification, a forged unsealed `Revoke` against a receipt under an earlier sealed head, a provisional revocation omitted from the next sealed root, a roster link with no log inclusion, a content hash presented as a capability handle.
+- **Formal.** `ASSUME-ED25519` is replaced by `ASSUME-MLDSA` and `ASSUME-SLHDSA`. Kani keeps the wrapper and exempt-format disjointness obligation. Lean and TLA+ models are believed abstract over the scheme (experiment 31).
+- **Timing.** dudect on ML-DSA signing is informational.
+- **Gates, WS7 only:** `deny.toml` bans (`ed25519-dalek`, `frost-*`, `ring`, `p256`, `p384`, `x25519-dalek`, `bls12_381`, `hpke`, `ml-kem`, `openssl`), `check-classical-crypto.py` with the register as allowlist, a feature gate, SDK dependency check, vector completeness against `registry.json`, the TLS-constructor gate.
+- **Pins.** Exact versions for `ml-dsa`, `slh-dsa`, rustls and aws-lc-rs; any bump is a reviewed change with the full ACVP and Wycheproof run. `ml-dsa` 0.1.3 is two days old and rustls 0.23.49 was released today [W].
+- **Review.** The owner is the second reviewer for the body freeze and the gate allowlists; agents do not review each other's baselines.
+
+---
+
+## 9. Unverified assumptions
+
+The full table of 37, each with its cheapest experiment and what it blocks, is section (c) of `review-consistency.md`. Experiment 4 (HPKE) no longer matters. These gate the first week and run in A0:
+
+| # | Assumption | Blocks |
+|---|---|---|
+| 1 | Vendored aws-lc-rs 1.18.1 ML-DSA-87 signing is hedged and keeps the seed | Wave 1 |
+| 2 | `ml-dsa` 0.1.3 builds `no_std` for wasm32 | A6 |
+| 3 | `slh-dsa` 0.2.0 verifies SHA2-256s in about 1 ms | Wave 1 |
+| 5 | Vendored aws-lc-rs satisfies rustls 0.23.49 for `MLKEM1024` and ML-DSA-87 certificates | A7 |
+| 6, 7 | rustls loads seed-only ML-DSA keys; `rcgen` issues ML-DSA-87; a pure handshake completes | A7 |
+| 8, 9 | reqwest, ureq 3 and sqlx accept the `chio-tls` config | A7 |
+| 13 | iroh without `ring`, negotiating pure `MLKEM1024` | Decision 4 |
+| 17 | Go `SignDeterministic` equals the Rust KAT output byte for byte | Vector freeze |
+| 18 | `openssl pkeyutl` verifies pure ML-DSA-87 over a raw 152-byte message, and SLH-DSA-SHA2-256s; **and signs SLH-DSA-SHA2-256s hedged** | Sealer, release signing |
+| 23 | Test wall time with ML-DSA in the dev profile | Wave 2 |
+| 36 | cargo-deny `wrappers` and feature bans behave as assumed | A5 |
+
+Also unverified: the 2030 and 2035 dates in NIST IR 8547 (one PDF read, not re-checked); that the 0.1.0 packages are live on the registries; every speed figure.
+
+---
+
+## 10. Definition of done
+
+**Cutover merge.** Each line is a command that succeeds or prints nothing on arc main.
+
+- `cargo deny check bans advisories licenses sources` passes with the section 8 bans.
+- `python3 scripts/check-classical-crypto.py` passes; every allowlist entry carries a register tag.
+- `git grep -nE 'crypto_floor|CryptoFloor|allow_classical|allow_hybrid|pq_required|HybridBackend|SigningAlgorithm|signing-wrapper\.v1|MlDsa65|ML_DSA_(44|65)|KeyKind' origin/main -- crates sdks spec tests fuzz formal xtask scripts` prints nothing.
+- `git grep -nE '^(pq|pq-kat|fips) *=' origin/main -- '**/Cargo.toml'` prints nothing.
+- `git grep -nE 'ed25519-dalek|frost-(ed25519|core)|hpke|ml-kem|fips203' origin/main -- Cargo.toml 'crates/**/Cargo.toml'` prints nothing; `fips204` and `fips205` appear only in the `chio-pq-crosscheck` manifest.
+- `test ! -e crates/security/chio-seal`.
+- `cargo test -p chio-pq-crosscheck` passes on x86-64, aarch64 and wasm32; ACVP reports zero skipped ML-DSA-87 and SLH-DSA-SHA2-256s cases.
+- `cargo xtask regen-signed --check` passes; `sha256sum -c tests/bindings/vectors/MANIFEST.sha256` passes; vector completeness reports every registry id covered.
+- The negative vectors of section 8 exist and pass in Rust and every SDK.
+- `scripts/check-threat-coverage.sh`, `check-formal-proofs.sh`, `run-kani-manifest.sh`, `check-portable-kernel.sh` pass; `pq_signature_downgrade` is gone.
+- The four required CI contexts are green on the merge commit; nightly, fuzz, sanitizers, Miri, SDK parity and the bench lane have each run once and are green; `grep -c 'provisional = true' bench/budgets.toml` prints 0.
+- `spec/ietf/CLAIMS.md` names the merge commit as its baseline and states the security claim of decision 3.
+
+**First mirror.** In addition:
+
+- Decisions 5 to 8 are answered.
+- The cold project root exists, the release keys are enrolled, and `verify-release.sh` verifies a real release artifact on a machine with only OpenSSL 3.5.
+- `scripts/mirror-to-chio.sh --dry-run` succeeds and the greps above print nothing on the filtered tree.
+
+---
+
+## 11. Review findings and where each is resolved
+
+| Finding | Resolution |
+|---|---|
+| B1 unsealed revocation voids the archive | 5.1 revocation rules; `Suspend` |
+| M1 cold root signing hourly; no sealer rule | 5.1 key structure; sealer rule |
+| M2 seal is no hedge for enrolment | 5.1 "what the seal delivers"; leaf keys unsealed |
+| M3 roster chain has no fork choice | 5.3 roster chain in the log |
+| M4, R1 `chio-seal` has no consumer | Cut; section 3, section 10 |
+| M5 unaudited crates in signing paths | Section 3 implementations; decision 5 |
+| M6 content hash as bearer credential | 5.2 random bound handle |
+| X1 `RoleSigner` placed too high | 3.1 |
+| S1 three schedules | Section 6 is the only one |
+| S2 A1 cannot be green | A1 rescoped |
+| O1 project key directory unowned | 5.6; WS6 |
+| C1 fallible `generate()` | 3.1 infallible |
+| X2 to X8 contradictions | 5.2 field names; WS5's SDK minimums and vector contract stand; 5.3 iroh; section 3 hashes; gates WS7 only |
+| O2 to O9 unowned work | Ownership table in section 6; O6 is out of scope (section 4) |
+| S3 to S8 sequencing | Per-wave tests; generator first in wave 3; A3 by `$ref`; Phase C; two-key model in 5.1 |
+| R2, R3, R7 discriminators | Section 3 encodings; 3.1; 5.5 |
+| R4 scope creep | Section 4 |
+| U1, U2 | 5.6 flat directory; 5.1 two verification results |
+| E1 effort | One scale; section 1 size |
+| m1 to m12 | m1, m2 in section 3; m3 in section 4; m4 in section 3; m5 in section 3; m6 in 5.6; m7 in 5.3; m8 decision 2; m9 in 5.5; m10 in section 8; m11, m12 in 5.2 |
+
+---
+
+## 12. Where the workstream files are superseded
+
+Workers read the workstream file for detail and apply these corrections.
+
+| File | Superseded parts |
+|---|---|
+| `ws1-core-suite.md` | Delete `chio-seal`, all KEM types, `KeyKind`, kind bytes, `kem1.`, `chio.root-seal.v1`, `RootSealBody`, the `fips203` oracle, `SUITE` constant, `fips-module` feature. `generate()` infallible. `RoleSigner` and `AuthorityRole` are hosted here. `ml-dsa` is not in the std signing path. Seals are signed by OpenSSL. Roster and pin digests are SHA-256. Revocation text in 1.3 is replaced by 5.1. |
+| `ws2-kernel-authorities.md` | Its phases A, B, C are replaced by section 6. Revocation and seal rules replaced by 5.1. `KernelAuthorities` lands at wave 3. Out: C4 backends, C5 sealed files, C8 CLI family, witness cosignatures. `kind` members and column removed. Field name is `signer`. New owned items per the ownership table. |
+| `ws3-federation-threshold.md` | Roster chain gains log inclusion and ordering (5.3). No hybrid fallback on iroh. `roster_digest` is SHA-256. iroh auth conditions in 5.3. |
+| `ws4-transport-identity.md` | Lands on main as A7, before the cutover. Out: `classical_exceptions`, three-tier PKI, `did:web`/`did:key`/`did:jwk`, introspection, stored JWS, XChaCha20 change, `HandshakeFacts`, ML-DSA-44/65 in `JwsAlgorithm`, "algorithm-agile". `External` groups cut to two. Disclosure salt fixed per 5.2. Pins are SHA-256. |
+| `ws5-sdks-spec-vectors.md` | `X-Chio-Capability` carries a bound random handle, not a content hash. `trustedIssuers` required. Two verification results. Mobile hardware keys out. SDK work starts after the generator in wave 3. |
+| `ws6-third-party-boundary.md` | LM-OTS single key per decision 2 (LMS tree only if the owner keeps partial release). Offer digest in terms. Flat project key directory. Out: TEE chain validation, OpenTimestamps SPV verifier, passkey presence record. No `classical` fields. Register moves to WS7's file with rows 11 to 16. |
+| `ws7-verification-rollout.md` | Phases and waves replaced by section 6. Definition of done replaced by section 10. No `chio-seal` or HPKE lines. `openidconnect` leaves with Sigstore and needs no wrapper entry. Tests gate each wave. |
+
+---
+
+## 13. What was not done
+
+- No code was built, run or changed. Every implementation fact about a crate version comes from documentation or a registry page.
+- Most `path:line` citations in the workstream files were not re-checked. The consistency reviewer checked 21 claims: 17 held, 2 were wrong (both corrected here) and 2 could not be checked.
+- The chio mirror, the satellites, the Lean, Kani and TLA+ artifacts, and contracts other than `ChioEscrow.sol` were not reviewed in depth.
+- Side-channel behaviour of every implementation is unexamined.
+- The affected algorithm family in the 2026-12-05 joint statement is still unnamed by any primary source. This plan does not depend on which it is.
