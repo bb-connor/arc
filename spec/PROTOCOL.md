@@ -5719,9 +5719,8 @@ The profile is intentionally narrow:
   that `JWKS`
 - a signature that an external wallet makes under a classical algorithm (for
   example a key-binding JWT) is third-party evidence and never a Chio
-  signature. `TODO(pq-code)`: confirm whether wallet key-binding algorithms
-  are recorded under boundary-register row 14 or need a register row of their
-  own
+  signature. It is boundary-register row 19
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15)
 - any identity assertion remains optional and verifier-scoped; Chio does not
   make external identity providers mandatory for wallet presentation
 - missing metadata, stale requests, replayed or contradictory wallet exchange

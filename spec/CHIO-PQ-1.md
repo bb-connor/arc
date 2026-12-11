@@ -552,6 +552,7 @@ digest and its register tag, never an algorithm member.
 | 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
 | 17 | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
 | 18 | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
+| 19 | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
