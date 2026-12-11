@@ -21,7 +21,7 @@ const MAX_PASSES: usize = 4;
 /// Fixture trees whose bytes bind the file identity of the SQLite store that
 /// generated them, so no two regenerations match. The proof-room check step
 /// verifies them against their sources; convergence ignores their bytes.
-const SOURCE_BOUND_FIXTURE_DIRS: &[&str] =
+pub(crate) const SOURCE_BOUND_FIXTURE_DIRS: &[&str] =
     &["fixtures/proof-room/public-stages/recursive-runtime-swarm/"];
 
 /// How one step runs.
@@ -1230,7 +1230,7 @@ fn in_coverage_scope(path: &str) -> bool {
 }
 
 /// Every owner whose pattern matches `path`, labelled by kind.
-fn owners(path: &str) -> Vec<String> {
+pub(crate) fn owners(path: &str) -> Vec<String> {
     let mut found = Vec::new();
     for step in STEPS {
         if step

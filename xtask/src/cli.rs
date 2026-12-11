@@ -81,6 +81,25 @@ pub enum Command {
         #[command(subcommand)]
         command: ToolsCommand,
     },
+    /// Regenerate every signed fixture in a scratch copy and compare or apply.
+    #[command(
+        name = "regen-signed",
+        group(clap::ArgGroup::new("mode").required(true).args(["check", "write"]))
+    )]
+    RegenSigned {
+        /// Fail when regeneration would change, add or delete a file.
+        #[arg(long)]
+        check: bool,
+        /// Copy the regenerated files into the working tree.
+        #[arg(long)]
+        write: bool,
+        /// Fail when a signed fixture set has no owning generator.
+        #[arg(long = "require-complete")]
+        require_complete: bool,
+        /// Scratch directory (default: a stable directory under the system temp dir).
+        #[arg(long)]
+        scratch: Option<PathBuf>,
+    },
 
     // -- Flat leaf aliases that forward to the noun-group handlers. --
     /// (alias) Validate conformance scenarios against their `$schema`.
@@ -502,6 +521,69 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn regen_signed_requires_exactly_one_of_check_and_write() {
+        match Cli::try_parse_from(["xtask", "regen-signed"]) {
+            Ok(cli) => panic!("regen-signed without a mode parsed: {:?}", cli.command),
+            Err(err) => assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "got: {err}"
+            ),
+        }
+        match Cli::try_parse_from(["xtask", "regen-signed", "--check", "--write"]) {
+            Ok(cli) => panic!("regen-signed with both modes parsed: {:?}", cli.command),
+            Err(err) => assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "got: {err}"
+            ),
+        }
+        assert!(matches!(
+            parse(&["xtask", "regen-signed", "--check"]),
+            Command::RegenSigned {
+                check: true,
+                write: false,
+                require_complete: false,
+                scratch: None
+            }
+        ));
+        assert!(matches!(
+            parse(&["xtask", "regen-signed", "--write"]),
+            Command::RegenSigned {
+                check: false,
+                write: true,
+                require_complete: false,
+                scratch: None
+            }
+        ));
+    }
+
+    #[test]
+    fn regen_signed_parses_scratch_and_require_complete() {
+        match parse(&[
+            "xtask",
+            "regen-signed",
+            "--write",
+            "--require-complete",
+            "--scratch",
+            "/var/tmp/regen",
+        ]) {
+            Command::RegenSigned {
+                check,
+                write,
+                require_complete,
+                scratch,
+            } => {
+                assert!(!check);
+                assert!(write);
+                assert!(require_complete);
+                assert_eq!(scratch, Some(PathBuf::from("/var/tmp/regen")));
+            }
+            other => panic!("expected regen-signed, got {other:?}"),
+        }
     }
 
     #[test]

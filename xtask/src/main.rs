@@ -17,6 +17,8 @@
 //! cargo xtask check web3-free-closure [--mode <name>]... [--root <crate>]...
 //! cargo xtask gen proof-coverage [--check]
 //! cargo xtask gen decision-model --rules <json> --thresholds <json> --out <cdm> [--check]
+//! cargo xtask gen signed-fixtures [--check] [--require-complete]
+//! cargo xtask regen-signed (--check | --write) [--require-complete] [--scratch <dir>]
 //! cargo xtask formal itf-to-regression --trace <path> --spec <family>
 //! ```
 //!
@@ -111,6 +113,7 @@ mod launch_acceptance;
 mod proof_coverage;
 mod qualify;
 mod recovery_authority_vectors;
+mod regen_signed;
 mod rust_packages;
 mod scenarios;
 mod signed_fixtures;

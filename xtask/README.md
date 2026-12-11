@@ -32,6 +32,7 @@ Cargo workspace, or nonmember package stops root discovery.
 | `verify launch-acceptance` | Assemble a Proof Room acceptance bundle |
 | `formal itf-to-regression` | Convert the ReceiptBeforeAllow ITF replay family |
 | `release rust-preview` | Assemble an offline registry and external consumer |
+| `regen-signed` | Regenerate every signed fixture in a scratch copy, then compare or apply |
 
 Generation leaves support `--check` for drift detection. Formal mirrors use
 check mode by default and write recorded hashes with `--bless`.
@@ -56,6 +57,47 @@ required in CI.
 cargo xtask check web3-free-closure
 cargo xtask check web3-free-closure --mode default --root chio-core-types
 ```
+
+## Signed fixtures
+
+`cargo xtask gen signed-fixtures` is the in-place engine. It runs every
+signed-fixture generator in order and repeats passes until the tree stops
+changing. With `--check` it runs each generator's own check mode instead.
+It writes to the checkout it runs in.
+
+`cargo xtask regen-signed` drives that engine in a scratch tree and never
+regenerates in the checkout:
+
+```sh
+cargo xtask regen-signed --check
+cargo xtask regen-signed --write
+```
+
+Each run makes the scratch tree hold exactly the checkout's tracked and
+untracked, non-ignored files (bytes, executable bit and symlink targets) and
+commits that state in the scratch tree's own Git repository. It then runs
+`gen signed-fixtures` and `gen signed-fixtures --check` there. `git status` in
+the scratch tree is the set of files a fresh regeneration adds, modifies or
+deletes.
+
+- `--check` prints one line per file (`A`, `M` or `D`, the path and its owning
+  generator, or `unowned`) and then `regen-signed: <n> file(s) would change`.
+  It exits non-zero when `n` is not 0. Files under the source-bound
+  proof-room directories are left out, because their bytes bind the SQLite
+  store of each run; the scratch `--check` pass verifies them.
+- `--write` copies the changed files into the checkout and removes deleted
+  ones, source-bound files included. It writes only after the scratch run has
+  converged and checked, and refuses with nothing written when the checkout
+  changed during the run.
+- `--require-complete` fails when a signed fixture set has no generator.
+
+The scratch tree is a plain directory, not a linked worktree. By default it
+is `chio-regen-signed-<hash>` under the system temp directory, one per
+checkout, and it is kept after the run so the next run reuses its build.
+`--scratch <dir>` picks another directory. That directory must lie outside
+the checkout, and a non-empty directory is used only when it carries the
+`.chio-regen-signed` marker. The first run builds the generators a second
+time for the scratch path, so check free disk space first.
 
 Flat aliases retain `codegen`, `errors regen`, `snippets regen`,
 `freeze-vectors`, and `eval-receipt-regen` spellings.
