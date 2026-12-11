@@ -1835,12 +1835,13 @@ it satisfies the structural conjunction of the `chio.mediated_spend.v1` profile:
   decodes, so a rolling upgrade does not fail at parse time, but it is denied at
   verification. That prevents a nonce from being presented for a different
   request that shares the other five fields.
-- The execution nonce and the receipt are ML-DSA-87 signatures by the
-  admitted kernel's keys. The verifier resolves each signer by `KeyId` for the
-  role of its schema id and requires both keys to belong to the same admitted
-  kernel authority set. `TODO(pq-code)`: confirm the role of
-  `chio.execution_nonce.v1` and whether the nonce and the receipt share one
-  key.
+- The execution nonce and the receipt are ML-DSA-87 signatures by two
+  different keys of the admitted kernel: the nonce under a key enrolled for
+  the Dispatch role, the receipt under a key enrolled for the Receipt role. A
+  nonce authorises a live execution, while a receipt is evidence, so a holder
+  of a receipt key cannot mint a dispatch authorisation. The verifier resolves
+  each signer by `KeyId` for the role of its schema id and requires both keys
+  to belong to the same admitted kernel authority set.
 
 Advisory (`advisory_evaluation`) records and label-only receipts are never
 authorization. A guarantee level (`single_node_atomic`, `ha_linearizable`,

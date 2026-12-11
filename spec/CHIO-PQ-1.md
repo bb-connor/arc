@@ -360,10 +360,16 @@ There is no default trust set.
 
 The role set is closed. `TODO(pq-code)`: the final list is fixed in
 `chio-core-types` (`AuthorityRole`) before wave 1. The working list from the
-plan is: Receipt, Capability, Checkpoint, CheckpointSeal, ReleaseSeal,
-ActiveResponse, FindingPool, Revocation, KeyLogOperator, KeyLogWitness,
+plan is: Receipt, Dispatch, Capability, Checkpoint, CheckpointSeal,
+ReleaseSeal, ActiveResponse, FindingPool, Revocation, KeyLogOperator, KeyLogWitness,
 Recovery, Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
 Subject, FederationMember.
+
+The Dispatch role signs `chio.execution_nonce.v1`,
+`chio.operation_execution_nonce.v1` and `chio.caller-dispatch-authorization.v1`.
+These artifacts authorise a live execution. A receipt is evidence, and receipt
+keys are epoch keys enrolled without a seal, so the Receipt role never signs a
+dispatch artifact.
 
 ### 8.1 Single-node profile
 

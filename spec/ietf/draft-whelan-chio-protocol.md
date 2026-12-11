@@ -1908,7 +1908,7 @@ body, including each optional body member that is present, under
 `chio.execution_nonce.v1`. The signature is beside nonce,
 not inside it. The kernel signs the nonce with an ML-DSA-87 key
 enrolled for the role that owns `chio.execution_nonce.v1`
-({{signing-wrapper}}). `TODO(pq-code)`: confirm that role. Reference nonce identifiers are UUIDv7 strings and
+({{signing-wrapper}}), the Dispatch role. It is never the receipt key. Reference nonce identifiers are UUIDv7 strings and
 the default lifetime is 30 seconds. Enforcement of this body-only
 profile is an explicit runtime choice and is off by default.
 
