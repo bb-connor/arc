@@ -860,27 +860,6 @@ pub(crate) const STEPS: &[Step] = &[
         ],
     },
     Step {
-        name: "Solana release example",
-        regenerate: cargo_env(
-            &[
-                "test",
-                "-p",
-                "chio-settle",
-                "--lib",
-                "solana::tests::release_example_is_the_generator_output",
-            ],
-            &[("CHIO_WRITE_WEB3_REFERENCE_ARTIFACTS", "1")],
-        ),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-settle",
-            "--lib",
-            "solana::tests::release_example_is_the_generator_output",
-        ]),
-        owns: &["docs/standards/CHIO_SETTLE_SOLANA_RELEASE_EXAMPLE.json"],
-    },
-    Step {
         name: "three-vendor, attestation loopback and pheromone relay fixtures",
         regenerate: Invocation::Internal(InternalGenerator::ThreeVendorFixtures),
         check: Invocation::Internal(InternalGenerator::ThreeVendorFixtures),

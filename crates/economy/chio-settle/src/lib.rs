@@ -1,9 +1,7 @@
 //! Chio settlement runtime over the official web3 contract family.
 //!
 //! `chio-settle` turns approved Chio capital instructions into real contract
-//! calls, projects on-chain state back into the frozen web3 receipt family, and
-//! exposes the bounded Solana-native settlement model used for Ed25519-first
-//! parity checks.
+//! calls and projects on-chain state back into the frozen web3 receipt family.
 
 #![forbid(unsafe_code)]
 #![cfg(feature = "web3")]
@@ -22,7 +20,6 @@ mod ops;
 mod outcome_store;
 mod payments;
 mod retry;
-mod solana;
 
 use chio_core::capability::scope::MonetaryAmount;
 use serde::{Deserialize, Serialize};
@@ -130,11 +127,6 @@ pub use retry::{
     classify_attempt, DeadLetterRecord, RetryDecision, RetryPolicy, RetryPolicyError,
     DEFAULT_BACKOFF_CAP_MS, DEFAULT_BACKOFF_MULTIPLIER, DEFAULT_INITIAL_BACKOFF_MS,
     DEFAULT_MAX_RETRIES, SETTLE_DEAD_LETTER_SCHEMA,
-};
-pub use solana::{
-    compare_commitments, prepare_solana_settlement, verify_solana_binding_and_receipt,
-    CommitmentConsistencyReport, PreparedSolanaSettlement, SolanaSettlementConfig,
-    SolanaSettlementRequest, SOLANA_ED25519_PROGRAM_ID,
 };
 
 pub const SETTLEMENT_COMPLETION_FLOW_ROW_ID_PREFIX: &str = "economic-completion-flow:";

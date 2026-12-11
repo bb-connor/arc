@@ -51,7 +51,7 @@ Runtime-hardening overlays include:
 - concurrency-safe escrow and bond identity derived from contract truth rather
   than local mutable nonce state
 - mandatory durable receipt storage, kernel-signed checkpoint issuance, and
-  evidence-export gating for every claimed Merkle or Solana evidence lane
+  evidence-export gating for every claimed Merkle evidence lane
 - explicit contract/runtime parity checks plus bond-reserve and oracle-
   authority reconciliation
 
@@ -106,7 +106,7 @@ overlay artifacts parse against the bounded types in `chio-anchor` and
   remain explicit regulated-role declarations in the trust profile.
 - Local policy activation remains mandatory. No web3 package, chain proof, or
   external execution implicitly becomes trusted by observation alone.
-- Merkle and Solana evidence lanes are only claimed when Chio has local durable
+- Merkle evidence lanes are only claimed when Chio has local durable
   receipt storage plus kernel-signed checkpoint issuance; append-only remote
   receipt mirrors do not satisfy this boundary.
 - Bitcoin secondary evidence is only claimed when the imported OpenTimestamps

@@ -54,18 +54,6 @@
       "notes": "The runtime exposes bounded bond transaction builders plus lifecycle observation instead of hiding reserve posture in off-chain bookkeeping."
     },
     {
-      "id": "solana-parity",
-      "name": "Solana-native Ed25519 settlement preparation preserves commitment parity with the EVM lane",
-      "requirementIds": [
-        "SETTLEX-03",
-        "SETTLEX-04"
-      ],
-      "scenario": "solana_preparation_and_commitment_comparison",
-      "expectedOutcome": "pass",
-      "observedOutcome": "pass",
-      "notes": "The Solana lane verifies Chio receipt signatures and compares settlement commitments instead of claiming unaudited cross-chain equivalence."
-    },
-    {
       "id": "finality-recovery",
       "name": "Confirmation, dispute-window, and reorg recovery remain visible and bounded",
       "requirementIds": [
@@ -80,7 +68,7 @@
     },
     {
       "id": "evidence-substrate-required",
-      "name": "Merkle and Solana settlement lanes require durable receipts plus kernel-signed checkpoints",
+      "name": "Merkle settlement lanes require durable receipts plus kernel-signed checkpoints",
       "requirementIds": [
         "SETTLEX-01",
         "SETTLEX-03",

@@ -254,7 +254,6 @@ for f in \
   docs/standards/CHIO_WEB3_AUTOMATION_QUALIFICATION_MATRIX.json \
   docs/standards/CHIO_SETTLE_FINALITY_REPORT_EXAMPLE.json \
   docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json \
-  docs/standards/CHIO_SETTLE_SOLANA_RELEASE_EXAMPLE.json \
   docs/standards/CHIO_SETTLE_QUALIFICATION_MATRIX.json \
   docs/standards/CHIO_WEB3_OPERATIONS_QUALIFICATION_MATRIX.json \
   docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json \

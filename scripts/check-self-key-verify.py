@@ -227,7 +227,6 @@ EMBEDDED_KEY_CALLERS: dict[tuple[str, str], tuple[str, int]] = {
     ("crates/economy/chio-settle/src/channel/state.rs", "verify_channel_receipt_binding"): ("PINNED", 1),
     ("crates/economy/chio-settle/src/channel/terminal_outcome.rs", "verify_channel_terminal_outcome_commitment"): ("PINNED", 2),
     ("crates/economy/chio-settle/src/evm/prepare.rs", "prepare_dual_sign_release"): ("PINNED", 1),
-    ("crates/economy/chio-settle/src/solana.rs", "verify_solana_binding_and_receipt"): ("PINNED", 1),
     ("crates/kernel/chio-kernel-browser/src/pure.rs", "verify_receipt_pure"): ("GUARDED", 1),
     ("crates/kernel/chio-kernel-core/src/capability_verify.rs", "verify_capability_base"): ("GUARDED", 1),
     ("crates/kernel/chio-kernel/src/admission_operation/governed_approval_claim.rs", "from_token"): ("GUARDED", 1),
