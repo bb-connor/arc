@@ -41,7 +41,7 @@ Evidence tags used below: **[V]** read on arc `origin/main` by a planner or revi
 
 | Topic | Decision |
 |---|---|
-| Signature | **ML-DSA-87** (FIPS 204), pure, hedged, empty context. A failed entropy draw is an error. Deterministic signing exists only in the KAT test build. |
+| Signature | **ML-DSA-87** (FIPS 204), pure, hedged, empty context. A failed entropy draw is an error. Deterministic signing exists only in the KAT test build. The KAT signer uses the external pure interface (`ML-DSA.Sign`, empty context, `rnd` fixed to 32 zero bytes), never `Sign_internal`, which is what the old `pq-kat` feature called. |
 | Signed bytes | **Signing wrapper v2, 152 bytes:** `"chio.signing-wrapper.v2\0"` (24) ‖ SHA-512(schema id) (64) ‖ SHA-512(canonical body) (64). |
 | Exempt formats | JWS signing input and DSSE PAE only. `SigningMessage::exempt` validates shape at run time: JWS input is base64url with exactly one `.`; PAE starts with `DSSEv1 `; anything starting with the wrapper prefix is refused. A key enrolled for an exempt format is refused for every wrapper schema, and the reverse. |
 | Key identity | **`KeyId`** = SHA-256(`"chio.key-id.v1\0"` ‖ private kind constant ‖ key bytes); 64 lowercase hex in JSON and SQLite, `bytes32` on chain. Signed bodies carry key ids. Full keys travel once, in a key directory or an unsigned `keys` side table that is re-hashed on load; two different keys for one id reject the whole set. |
