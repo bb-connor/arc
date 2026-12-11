@@ -538,27 +538,33 @@ only places classical cryptography appears in a Chio deployment. A Chio
 evidence body that records one of them carries the third-party artifact's
 digest and its register tag, never an algorithm member.
 
-| # | Classical dependency | Controlled by |
-|---|---|---|
-| 1 | secp256k1 account signatures, including the account that submits `release` and `anchor` transactions | Ethereum, Base |
-| 2 | Chain consensus and sequencing, including Solana for the `chio-anchor` memo lane (a timestamp memo; Chio verifies no Ed25519 signature there) | Ethereum, Base, Solana |
-| 3 | ERC-20 token contracts | Token issuers |
-| 4 | Price-feed signatures in `chio-link` | Oracle networks |
-| 5 | TEE quote chains | AMD, Intel, AWS, Azure, Google |
-| 6 | WebAuthn authenticators (ES256) | Authenticator vendors |
-| 7 | App Attest, Play Integrity | Apple, Google |
-| 8 | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
-| 9 | Registry signatures and provenance | Registries, Sigstore |
-| 10 | Bitcoin proof-of-work via OpenTimestamps (no signature) | Bitcoin |
-| 11 | iroh Ed25519 endpoint key: classical key held, no security reliance. An addressing label only; identity is the ML-DSA-87 exporter signature above the transport | iroh |
-| 12 | Public WebPKI chains, and the P-384 leaf keys Chio generates for browser-facing listeners | CAs, browsers |
-| 13 | Hybrid groups offered to third parties in `Profile::External` | Peers |
-| 14 | External identity-provider JWT algorithms | Identity providers |
-| 15 | KMS and Vault transport: server authentication is classical WebPKI | Cloud providers |
-| 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
-| 17 | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
-| 18 | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
-| 19 | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
+The machine-readable register,
+`spec/security/chio-classical-boundary-register.v1.json`, is the only source
+of the tag strings and of each row's algorithm classes. This table copies the
+tags from it. Where they differ, the JSON file wins and this table is
+corrected.
+
+| # | Tag | Classical dependency | Controlled by |
+|---|---|---|---|
+| 1 | `chain-account-secp256k1` | secp256k1 account signatures, including the account that submits `release` and `anchor` transactions | Ethereum, Base |
+| 2 | `chain-consensus` | Chain consensus and sequencing, including Solana for the `chio-anchor` memo lane (a timestamp memo; Chio verifies no Ed25519 signature there) | Ethereum, Base, Solana |
+| 3 | `erc20-token` | ERC-20 token contracts | Token issuers |
+| 4 | `oracle-price-feed` | Price-feed signatures in `chio-link` | Oracle networks |
+| 5 | `tee-quote-chain` | TEE quote chains | AMD, Intel, AWS, Azure, Google |
+| 6 | `webauthn-es256` | WebAuthn authenticators (ES256) | Authenticator vendors |
+| 7 | `mobile-app-attest` | App Attest, Play Integrity | Apple, Google |
+| 8 | `github-oidc` | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
+| 9 | `registry-provenance` | Registry signatures and provenance | Registries, Sigstore |
+| 10 | `bitcoin-pow-ots` | Bitcoin proof-of-work via OpenTimestamps (no signature) | Bitcoin |
+| 11 | `iroh-endpoint-ed25519` | iroh Ed25519 endpoint key: classical key held, no security reliance. An addressing label only; identity is the ML-DSA-87 exporter signature above the transport | iroh |
+| 12 | `webpki-public` | Public WebPKI chains, and the P-384 leaf keys Chio generates for browser-facing listeners | CAs, browsers |
+| 13 | `tls-external-hybrid` | Hybrid groups offered to third parties in `Profile::External` | Peers |
+| 14 | `idp-jwt` | External identity-provider JWT algorithms | Identity providers |
+| 15 | `kms-vault-transport` | KMS and Vault transport: server authentication is classical WebPKI | Cloud providers |
+| 16 | `release-bootstrap` | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
+| 17 | `database-link` | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
+| 18 | `quic-initial-aes128` | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
+| 19 | `oid4vp-wallet-key-binding` | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
