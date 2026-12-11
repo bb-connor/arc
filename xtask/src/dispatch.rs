@@ -16,6 +16,7 @@ use crate::launch_acceptance;
 use crate::proof_coverage;
 use crate::qualify;
 use crate::recovery_authority_vectors;
+use crate::regen_signed::{self, Mode};
 use crate::signed_fixtures;
 use crate::web3_free_closure;
 use crate::XtaskError;
@@ -84,6 +85,16 @@ pub(crate) fn dispatch(command: cli::Command) -> Result<(), XtaskError> {
                 crate::rust_packages::run(&out, allow_dirty)
             }
         },
+        cli::Command::RegenSigned {
+            check: _,
+            write,
+            require_complete,
+            scratch,
+        } => regen_signed::run(regen_signed::Options {
+            mode: if write { Mode::Write } else { Mode::Check },
+            require_complete,
+            scratch,
+        }),
         // -- noun-group parents with no implemented leaves (fail closed) --
         cli::Command::Fuzz { .. }
         | cli::Command::Mutants { .. }
