@@ -14,8 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/check-schema-encodings.py"
 SITES = "scripts/schema-encoding-sites.json"
-ENCODINGS = "spec/schemas/chio-crypto/v1/encodings.schema.json"
-ENCODINGS_ID = "https://chio.world/schemas/chio-crypto/v1/encodings.schema.json"
+ENCODINGS = "spec/schemas/crypto-encodings.v1.schema.json"
+ENCODINGS_ID = "https://chio.world/schemas/crypto-encodings.v1.schema.json"
 TOKEN = "spec/schemas/chio-wire/v1/capability/token.schema.json"
 ROSTER = "spec/schemas/chio-frost/v1/roster.schema.json"
 GENERATOR = "spec/schemas/signed-artifact-schemas.json"

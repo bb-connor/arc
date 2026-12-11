@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "encodings": "spec/schemas/chio-crypto/v1/encodings.schema.json",
+  "encodings": "spec/schemas/crypto-encodings.v1.schema.json",
   "exempt": [
     {"file": "spec/schemas/chio-trust/v1/passport-revocation-root.schema.json", "pointer": "/properties/signedRoot/properties/signature/properties/signer_id", "reason": "64-hex identifier, not confirmed to be a public key"},
     {"file": "spec/schemas/chio-wire/v1/federation/bilateral-signature-slice-envelope.schema.json", "pointer": "/properties/signatures/items/properties/keyid", "reason": "64-hex identifier, not confirmed to be a public key"}

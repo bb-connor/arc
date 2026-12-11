@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://chio.world/schemas/chio-crypto/v1/encodings.schema.json",
+  "$id": "https://chio.world/schemas/crypto-encodings.v1.schema.json",
   "title": "Chio key, signature and DID string encodings",
   "description": "Canonical string patterns for public keys, signatures and did:chio identifiers. scripts/check-schema-encodings.py keeps every mapped site in spec/schemas byte-equal to the definition it is mapped to.",
   "$defs": {

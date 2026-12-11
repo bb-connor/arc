@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep every key, signature and did:chio pattern in spec/schemas canonical.
 
-`spec/schemas/chio-crypto/v1/encodings.schema.json` is the canonical table of
+`spec/schemas/crypto-encodings.v1.schema.json` is the canonical table of
 the string patterns that describe public keys, signatures and `did:chio`
 identifiers. Schema files stay self-contained: each site keeps its own inline
 `pattern`, and no site points at the table by `$ref`. This gate proves that
@@ -70,8 +70,8 @@ import sys
 
 
 SCHEMAS_DIR = "spec/schemas"
-ENCODINGS = "spec/schemas/chio-crypto/v1/encodings.schema.json"
-ENCODINGS_ID = "https://chio.world/schemas/chio-crypto/v1/encodings.schema.json"
+ENCODINGS = "spec/schemas/crypto-encodings.v1.schema.json"
+ENCODINGS_ID = "https://chio.world/schemas/crypto-encodings.v1.schema.json"
 SITES = "scripts/schema-encoding-sites.json"
 GENERATOR_INPUT = "spec/schemas/signed-artifact-schemas.json"
 EXCLUDED_FILES = frozenset({"spec/schemas/registry.json", ENCODINGS})
