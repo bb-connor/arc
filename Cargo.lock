@@ -5310,7 +5310,6 @@ version = "0.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
- "bs58",
  "chio-anchor",
  "chio-core",
  "chio-credit",
