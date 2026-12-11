@@ -28,12 +28,44 @@ Evidence tags used below: **[V]** read on arc `origin/main` by a planner or revi
 | 1 | Chio-to-Chio TLS key exchange: pure `MLKEM1024`, or the `SECP384R1MLKEM1024` hybrid? | **Pure**, following "all in". | Dropping the hybrid removes the only protection link confidentiality would have if ML-KEM or its implementation fails, and adds no security in return. Signatures get a hash-based second line; key exchange gets none. The crypto reviewer recommends the hybrid as the one stated exception. Switching later is a one-constant change in `chio-tls`. | TLS track, item 2 |
 | 2 | One settlement per escrow (remainder refunded), or several receipt-bound partial releases? | **One settlement**, with a single LM-OTS key. | Partial release exists in the contract today [V `contracts/src/ChioEscrow.sol:230-262`] and would be removed. Keeping it means a Merkle verifier, a leaf counter and stateful-key hazards in audited Solidity. | Contracts branch |
 | 3 | What does Chio claim about its security level? | **"ML-DSA-87 signatures over a 128-bit-collision hash layer."** Not "category 5". | The honest claim is weaker-sounding. Every Merkle root, content id and key id is SHA-256. | Spec and docs |
-| 4 | Keep the iroh transport if it cannot negotiate pure `MLKEM1024`? | **Delete it** in that case. No hybrid fallback on one transport only. | Loses the peer-to-peer lanes until iroh supports the group. Experiment 13 answers this in a day. | Wave 4 |
+| 4 | Keep the iroh transport if it cannot negotiate pure `MLKEM1024`? **Settled by experiment 13: it can, so iroh stays (D2).** | **Delete it** in that case. No hybrid fallback on one transport only. | Loses the peer-to-peer lanes until iroh supports the group. Experiment 13 answers this in a day. | Wave 4 |
 | 5 | External audit of the pinned `ml-dsa` and `slh-dsa` versions and the on-chain verifier: when? | **Before any long-lived key is generated or any escrow funded.** | Delays the first real key ceremony, not the code. | First key ceremony |
 | 6 | Which KMS account holds the release-builder key? | None chosen. | | Release signing |
 | 7 | Who holds the cold project root and the release-seal key, and how many copies? | None chosen. | | Release signing |
 | 8 | The 0.1.0 npm, PyPI and crates.io packages are published and marked deprecated [V `CHANGELOG.md:10-13`]. Yank, or leave? | Leave, deprecated. I did not check the registries. | | First mirror |
 | 9 | Run a catch-up mirror of arc to chio before the work starts? | **No.** The mirror freezes at the first preparation PR and reopens at `0.2.0-alpha.1`. | chio stays at its October state for about three months. | Nothing |
+
+---
+
+## 2a. Lead decisions after the A0 experiments
+
+Made by chio-lead on 2026-12-11 under the owner's delegation, from `a0-results.md`. They amend the sections named.
+
+**D1. Database links are a boundary, not a Chio-to-Chio link** (amends 5.4, section 7). sqlx 0.8.6 cannot take a restricted rustls config, and managed Postgres does not speak pure ML-KEM-1024. The database server belongs to the operator.
+
+- sqlx switches to `tls-rustls-aws-lc-rs`. That removes `ring` and gives rustls's default groups, with `X25519MLKEM768` preferred. A classical group can still be negotiated if the server offers nothing else.
+- sqlx-core is not patched or vendored, and no tunnel is added.
+- The docs recommend a private network or a local socket for the database.
+- The TLS-constructor gate allowlists sqlx's provider by name. Register row 17.
+
+**D2. iroh stays** (settles owner decision 4; amends 5.3). iroh 1.7 with `tls-aws-lc-rs` negotiates pure `MLKEM1024`, so the delete trigger did not fire. Conditions:
+
+- (a) Every endpoint injects the restricted provider through `Builder::crypto_provider`. The default provider never offers `MLKEM1024`.
+- (b) QUIC cipher suites are `[AES-256-GCM, AES-128-GCM]`. RFC 9001 requires AES-128-GCM for Initial packets. This is a QUIC-only exception. Register row 18.
+- (c) No n0 relays and no DoH: disabled or self-hosted, because the injected provider also governs their TLS.
+- (d) Peer authentication is an ML-DSA-87 signature over the TLS exporter, bound above the transport, extending ADR-0014's bound transport key. The Ed25519 endpoint key is an addressing label with no security weight. Register row 11 is reworded to "classical key held, no security reliance".
+
+**D3. Engineering fixes accepted** (amend section 3, section 8 and the cards named).
+
+- RustCrypto `signature::Signer` on `ml-dsa` and `slh-dsa` keys is deterministic. Production code calls the hedged entry points; the trait is kept out of non-KAT builds, and a gate fails on its use. (Wave 1)
+- `opt-level = 3` profile overrides in dev and test for the ML-DSA, SLH-DSA and aws-lc crates, and a 4 MiB test thread stack. Without them the portable verifier is about 130 times slower and overflows the stack. (A6, Wave 1)
+- cargo-deny bans are versioned, never `version = "*"`, which lets prereleases through. The other three divergences in `a0-results.md` row 36 are fixed in A5.
+- `ring` arriving through `jsonwebtoken` in `chio-custody-hw` is dropped or moved to aws-lc. (TLS track)
+- `chio-tls` asserts at startup that the provider and key-exchange groups are the expected ones, because reqwest silently falls back when rustls versions differ. (TLS track)
+- Seals use OpenSSL's hedged default and never pass `deterministic:1`.
+- KATs are generated by `fips204` or `ml-dsa`. aws-lc-rs has no deterministic signing in its Rust API and is covered by sigVer and cross-verification.
+
+Experiments 6, 7 and 8 have source-only answers and are provisional until the build lane runs them.
 
 ---
 
@@ -135,7 +167,7 @@ This replaces my earlier ruling, which the crypto review showed would let one fo
 - **Roster chain is in the log.** Epoch checkpoints and completed-slot checkpoints are leaves of the witnessed, sealed log. Chain walking and historical verification require an inclusion proof for each link and that the predecessor precedes the successor. A rotation certificate's `issued_at` must fall inside the predecessor's validity window. A member removed by a rotation has its key id recorded as retired in the link and is refused afterwards. Rosters have a maximum lifetime.
 - **Claim:** consistency rests on the anchors and the log; authorisation rests on the quorum. Single-key anchors are accepted on that basis.
 - No confidential key distribution remains, so nothing is sealed to a recipient.
-- **iroh:** a third provider in `chio-tls`, `MLKEM1024` only. The Ed25519 endpoint key is a dial address, not an identity; `PeerAuthV1` (exporter-bound mutual ML-DSA) runs above it. No 0-RTT and no application data before `PeerAuthV1` completes. `directoryDigest` must be the verifier's current directory version or within a stated staleness bound. Admission to the gossip and blobs lanes rests on Ed25519 alone and is in the register. Decision 4 applies if the pure group fails.
+- **iroh:** a third provider in `chio-tls`, `MLKEM1024` only. The Ed25519 endpoint key is a dial address, not an identity; `PeerAuthV1` (exporter-bound mutual ML-DSA) runs above it. No 0-RTT and no application data before `PeerAuthV1` completes. `directoryDigest` must be the verifier's current directory version or within a stated staleness bound. Under D2 (d) the Ed25519 key carries no security weight, so `PeerAuthV1` must gate every lane, gossip and blobs included; a lane that cannot be gated behind it is not used. Decision 4 applies if the pure group fails.
 
 ### 5.4 Transport and identity
 
@@ -234,12 +266,14 @@ One file, owned by WS7; the classical-crypto gate uses its row tags as its allow
 | 8 | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
 | 9 | Registry signatures and provenance | Registries, Sigstore |
 | 10 | Bitcoin proof-of-work via OpenTimestamps (no signature) | Bitcoin |
-| 11 | iroh Ed25519 endpoint key and handshake; sole admission control on gossip and blobs lanes | iroh |
+| 11 | iroh Ed25519 endpoint key: classical key held, no security reliance (D2). An addressing label only; identity is the ML-DSA-87 exporter signature above the transport | iroh |
 | 12 | Public WebPKI chains, and the **P-384 leaf keys Chio generates** for browser-facing listeners | CAs, browsers |
 | 13 | Hybrid groups offered to third parties in `Profile::External` | Peers |
 | 14 | External IdP JWT algorithms | IdPs |
 | 15 | KMS and Vault transport: server authentication is classical WebPKI, so a forged certificate reads a KEK | Cloud providers |
 | 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
+| 17 | Database links: TLS to the operator's Postgres through sqlx with default groups (D1) | Operator, database vendor |
+| 18 | AES-128-GCM for QUIC Initial packets on iroh links (D2; a protocol requirement, not a classical public-key dependency) | RFC 9001 |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit collision strength (decision 3).
 
