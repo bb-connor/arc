@@ -35,10 +35,12 @@ ignore = [
     # compatible upstream upgrade.
     "RUSTSEC-2024-0370",
     "RUSTSEC-2026-0173",
-    # last-checked = 2026-08-29. rsa has no patched release. Production Chio
+    # last-checked = 2026-12-11. rsa has no patched release. Production Chio
     # paths use it only for RSA public-key signature verification in JWT,
-    # attestation, and Sigstore validation. Private-key operations are limited
-    # to local tests, outside an attacker-observable signing service.
+    # attestation, Sigstore validation and WebAuthn authenticator assertions
+    # (verify-only at the WebAuthn boundary, no private-key RSA operations).
+    # Private-key operations are limited to local tests, outside an
+    # attacker-observable signing service.
     "RUSTSEC-2023-0071",
 ]
 
