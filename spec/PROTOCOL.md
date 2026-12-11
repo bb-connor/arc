@@ -375,7 +375,8 @@ Rules:
   `parameters_inline`, `result_inline`, `metadata`) are opaque values; the
   rule covers every Chio-defined object around them.
 - Signature encoding: `sig1.` followed by base64url without padding, 6,175
-  characters (4,627 bytes). Key encoding: `pk1.`, 3,460 characters. Decoders
+  characters including the label (4,627 bytes). Key encoding: `pk1.`, 3,460
+  characters including the label. Decoders
   check the label, then the exact length, then canonical base64url
   ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6). SQLite stores raw BLOBs.
 - Hash strength: the wrapper digests are SHA-512. Every identifier and digest
@@ -1655,7 +1656,7 @@ The current pre-release v1 receipt envelope is `ChioReceipt` from
 | `tenant_id` | Optional authenticated tenant id |
 | `disclosure` | Optional selective-disclosure commitment `{ projection_version, message_count, root }`: a salted SHA-256 Merkle root over the receipt's disclosable messages. Inside the signed body and outside the receipt-id input |
 | `signer` | `KeyId` of the Receipt-role key that signed the receipt, 64 lowercase hex characters. The full key is never in the receipt |
-| `signature` | ML-DSA-87 signature, `sig1.` followed by 6,175 base64url characters (4,627 bytes), over the signing wrapper under `chio.receipt.v1` of the canonical JSON of `ChioReceiptSigningBody { id, body }` |
+| `signature` | ML-DSA-87 signature, `sig1.` followed by 6,170 base64url characters (6,175 with the label; 4,627 bytes), over the signing wrapper under `chio.receipt.v1` of the canonical JSON of `ChioReceiptSigningBody { id, body }` |
 
 `chio_internal` identifies a Chio-owned operation such as a cage decision or
 kernel session report. It is not an external tool-execution claim and grants no
@@ -1760,7 +1761,7 @@ that key in `signer` by `KeyId`. A signed receipt is about 6 KB.
 The wire shapes are:
 
 ```text
-signature -> "sig1." followed by 6,175 base64url characters (4,627 bytes)
+signature -> "sig1." followed by 6,170 base64url characters (4,627 bytes)
 signer    -> ^[0-9a-f]{64}$
 ```
 
