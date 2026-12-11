@@ -204,15 +204,11 @@ The security boundary that matters is constant across these surfaces:
 ### 4.1 Canonical JSON
 
 Signed Chio artifacts serialize their signing body as RFC 8785 canonical JSON.
-The signature covers the 88-byte signing wrapper over that canonical body and
+The signature covers the 152-byte signing wrapper over that canonical body and
 the artifact's registered schema id (section 4.5), not the canonical body
-itself. Classical artifacts remain Ed25519 by default. Post-quantum hybrid
-artifacts use the `hybrid:<classical>:<pq>:<alg_set>` string prefix, where
-`pq` is ML-DSA-65 bytes encoded as lowercase hex and `alg_set` is one of
-`ed25519+mldsa65`, `p256+mldsa65`, or `p384+mldsa65`. A verifier takes the
-signature algorithm from the pinned key it verifies against and rejects a
-signature whose prefix differs, or malformed or mismatched hybrid halves,
-fail-closed.
+itself. Every Chio signature is ML-DSA-87 under the single suite `chio-pq-1`,
+defined normatively in [CHIO-PQ-1.md](CHIO-PQ-1.md). No artifact names its
+signature algorithm.
 
 This includes capability tokens, receipts, manifests, checkpoints, verifier
 policies, passport presentations, and certification artifacts.
@@ -268,39 +264,43 @@ describe it literally:
 
 ### 4.4 Identity
 
-Chio uses Ed25519 keys as the primary cryptographic identity primitive.
-Hybrid public keys are encoded with the same self-describing prefix discipline
-as signatures: `hybrid:<classical-public-key>:<mldsa65-public-key>:<alg_set>`.
-Classical encodings remain byte-identical.
+Chio identifies a key by its `KeyId`: the SHA-256 of a domain string, a
+private kind constant and the raw key bytes, rendered as 64 lowercase hex
+characters ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 5). Signed bodies carry key
+ids, never full public keys. A full ML-DSA-87 public key travels as `pk1.`
+followed by base64url without padding (3,460 characters), either in pinned
+configuration, in the key directory, or in the unsigned `keys` side table
+beside a signed artifact. A verifier re-hashes every side-table key and refuses
+the whole table if two different keys share an id (CHIO-PQ-1 section 5.2).
 
-`did:chio` remains the shipped self-certifying DID method for those keys in
-this release:
+`did:chio` is the only DID method Chio accepts or emits:
 
 ```text
-did:chio:{64-hex-ed25519-public-key}
+did:chio:{64-hex-KeyId}
 ```
 
-Resolution is local and self-certifying. Optional service endpoints, such as a
-receipt-log URL, may be attached by the resolving environment.
-
-Broader public identity profiles may also name `did:web`, `did:key`, and
-`did:jwk` as compatibility inputs for wallet or issuer interoperability, but
-those methods do not replace `did:chio` as Chio's canonical provenance anchor in
-this release.
+Resolution is local and self-certifying: the DID names a key id, and the key
+bytes come from the same three sources as any other key id. Optional service
+endpoints, such as a receipt-log URL, may be attached by the resolving
+environment. `did:web`, `did:key` and `did:jwk` are not accepted as inputs.
 
 ### 4.5 Signing Wrapper
 
-Every Chio signature over bytes Chio defines signs an 88-byte signing wrapper
+Every Chio signature over bytes Chio defines signs a 152-byte signing wrapper
 instead of the body. This covers capabilities, delegation links, Chio DPoP
 proofs, receipts, root policies, identity-provider key snapshots,
 checkpoints, export commitments, readiness probes, challenges and every other
 artifact in the Signed-Artifact Registry (section 5).
 
 ```text
-wrapper = "chio.signing-wrapper.v1" || 0x00          (24 bytes)
-       || SHA-256(utf8(schema_id))                     (32 bytes)
-       || SHA-256(canonical_body)                      (32 bytes)
+wrapper = "chio.signing-wrapper.v2" || 0x00          (24 bytes)
+       || SHA-512(utf8(schema_id))                     (64 bytes)
+       || SHA-512(canonical_body)                      (64 bytes)
 ```
+
+The signature is ML-DSA-87 (FIPS 204), pure, hedged, with an empty context
+string, over these 152 bytes. [CHIO-PQ-1.md](CHIO-PQ-1.md) section 3 is the
+normative definition. The rules below apply to every artifact.
 
 Rules:
 
@@ -314,48 +314,53 @@ Rules:
   verifies as another.
 - `canonical_body` is the RFC 8785 canonical JSON of the artifact's signing
   body. For receipts it is the canonical
-  `ChioReceiptSigningBody { id, body, bbs_signature? }`, so BBS signature
-  material stays covered by the authoritative signature through this hash.
+  `ChioReceiptSigningBody { id, body }`. A receipt that supports selective
+  disclosure carries a `disclosure { projection_version, message_count, root }`
+  commitment inside `body` (section 6), so the authoritative signature covers
+  it. `TODO(pq-code)`: confirm the signing body members at the wave-1 body
+  freeze.
 - The schema id is the only signature domain separation. No signing input
   carries a domain prefix of its own. A body that is signed together with its
-  signer's key is the object `{"body": <body>, "signer": <key>}`. A signature
+  signer is the object `{"body": <body>, "signer": <KeyId>}`. A signature
   that would cover a digest of a Chio object covers the wrapper over that
   object's canonical body instead. Domain strings inside hash and commitment
   inputs (digests, identifiers, commitments) are not signature prefixes and
   are unaffected.
 - Domain separation: no Chio key signs any message other than wrapper bytes,
-  except keys that sign one of the exempt formats below. A JWS signing input
-  is base64url text plus `.` and never contains `0x00`; byte 23 of every
+  except keys enrolled for one of the exempt formats below. A JWS signing
+  input is base64url text plus `.` and never contains `0x00`; byte 23 of every
   wrapper is `0x00`. A DSSE pre-authentication encoding opens with
-  `DSSEv1 `, and every wrapper opens with `chio.signing-wrapper.v1`. The
-  message spaces are therefore disjoint. A key that signs JWS signing inputs
-  is still required to differ from every wrapper-signing key.
-- Algorithm binding: every verification key admits exactly one signature
-  algorithm, derived from its self-describing encoding (section 4.4). A
-  signature whose prefix does not match the key's algorithm rejects before
-  any cryptographic check. A verifier holding a hybrid key rejects a bare
-  classical signature.
-- Algorithm selection: a verifier derives the signature algorithm only from
-  the typed key it verifies against. It never reads the algorithm from an
-  `algorithm` member or any other member that names a scheme, and no such
-  member changes which verifier runs. Signed artifacts carry no `algorithm`
-  member. An artifact that carries one fails strict decoding before any
-  verifier is chosen.
-- Key binding: a verification under a key the artifact itself carries
-  (a `signer_key`, `kernel_key`, `issuer` or similar member) establishes
-  integrity only. Before acting on the result, the verifier MUST bind that
-  key to a trusted key: equality with a key pinned in its configuration, or
-  membership in a trusted set it holds. Every production call site of such a
-  verification is classified as PINNED (verified only under a trusted key),
-  GUARDED (the carried key is compared with a trusted key before use),
-  INTEGRITY-ONLY (no authorization decision depends on the result) or
-  NEEDS-TRUST-CONTEXT (an authorization path whose trusted key is not yet
-  wired), and `scripts/check-self-key-verify.py` refuses an unclassified
-  site. Kernel call sites are PINNED or GUARDED. Each NEEDS-TRUST-CONTEXT
-  site is one row of `scripts/self-key-verify-baseline.tsv`. Until its row
-  is deleted, that path provides integrity only and makes no claim of
-  verification under a trusted key, and the release gate fails while the
-  file holds any row.
+  `DSSEv1 `, and every wrapper opens with `chio.signing-wrapper.v2`. The
+  message spaces are therefore disjoint. A key enrolled for an exempt format
+  is refused for every wrapper schema, and the reverse.
+- One suite: every verification key is an ML-DSA-87 key and every signature is
+  an ML-DSA-87 signature. Signed artifacts carry no `algorithm` member and no
+  other member that names a scheme. An artifact that carries one fails strict
+  decoding before any verification. A message that is not exactly 152 bytes
+  with the v2 prefix is refused before any cryptographic check.
+- Role binding: every registered schema id belongs to exactly one authority
+  role, and every key is enrolled for exactly one role
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8). A role signer refuses a wrapper
+  whose schema digest is outside its role. A verifier resolves the key for the
+  role it expects and refuses a key enrolled for another role.
+- Key binding: signed bodies name their signer by `KeyId`. Before acting on a
+  verification result, the verifier MUST resolve that key id to a trusted key:
+  a key pinned in its configuration for the expected role, or a key enrolled
+  for that role in the key directory at the artifact's anchored log position.
+  A key found only in an unsigned `keys` side table proves which bytes the id
+  names and grants no trust. Every production call site of a verification is
+  classified as PINNED (verified only under a trusted key), GUARDED (the
+  resolved key is compared with a trusted key before use), INTEGRITY-ONLY (no
+  authorization decision depends on the result) or NEEDS-TRUST-CONTEXT (an
+  authorization path whose trusted key is not yet wired), and
+  `scripts/check-self-key-verify.py` refuses an unclassified site. Kernel call
+  sites are PINNED or GUARDED. Each NEEDS-TRUST-CONTEXT site is one row of
+  `scripts/self-key-verify-baseline.tsv`. Until its row is deleted, that path
+  provides integrity only and makes no claim of verification under a trusted
+  key, and the release gate fails while the file holds any row.
+- Verification results: a verifier reports `signature-verified` or
+  `archive-verified`, never a bare success ([CHIO-PQ-1.md](CHIO-PQ-1.md)
+  section 11).
 - Strict decoding: a signed artifact rejects an unknown member, even when
   the signature over the body that carries it verifies. A tagged union
   rejects an unknown member in every variant, including variants that carry
@@ -367,35 +372,41 @@ Rules:
   Members whose value is caller data by definition (an opening's `payload`,
   `parameters_inline`, `result_inline`, `metadata`) are opaque values; the
   rule covers every Chio-defined object around them.
-- Ed25519 signs the 88 wrapper bytes.
-- ML-DSA-65 signs the 88 wrapper bytes with an empty FIPS 204 context string.
-- P-256 signs with ECDSA over SHA-256 of the wrapper. P-384 signs with ECDSA
-  over SHA-384 of the wrapper.
-- Hybrid signatures sign the same 88 bytes with both halves.
-- Both inner hashes are SHA-256, which caps the collision resistance of every
-  signature at 128 bits, including P-384 and ML-DSA-65. Changing either hash
-  or the layout requires a new prefix string and a change to this section.
-- Signature encodings are unchanged: bare 128-hex Ed25519, `p256:<DER hex>`,
-  `p384:<DER hex>` and the hybrid form of section 4.4.
+- Signature encoding: `sig1.` followed by base64url without padding, 6,175
+  characters (4,627 bytes). Key encoding: `pk1.`, 3,460 characters. Decoders
+  check the label, then the exact length, then canonical base64url
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6). SQLite stores raw BLOBs.
+- Hash strength: the wrapper digests are SHA-512. Every identifier and digest
+  outside the wrapper (key ids, Merkle roots, content ids, roster digests,
+  trust pins) is SHA-256, so objects bound by hash are bound at 128-bit
+  collision strength. The security claim is "ML-DSA-87 signatures over a
+  128-bit-collision hash layer". Changing either wrapper hash or the layout
+  requires a new prefix string and a change to this section.
 - Exempt formats, a closed list: JWS signing inputs (RFC 7515, including
   local authorization server access tokens, other JWTs, OpenID4VP request
   and response objects and SD-JWT) and DSSE pre-authentication encoding. An
   external standard fixes their signing bytes, so they do not use the
-  wrapper. Every other signature does.
+  wrapper. Every other signature does. Chio-issued JWTs use RFC 9964 JOSE
+  (`AKP`, `ML-DSA-87`, `kid` equal to the signing KeyId).
 - Remote and rotating signers carry the typed message across their boundary.
-  A remote signer accepts only an 88-byte message that opens with the
-  wrapper prefix and refuses every other request, including any exempt
-  format, before a signing call.
+  A remote signer accepts only a 152-byte message that opens with the
+  wrapper prefix and whose schema digest belongs to its role, and refuses
+  every other request, including any exempt format, before a signing call.
+  The client verifies the returned signature under the pinned key before use.
 - Implementations expose one signing helper and one verification helper for
   the wrapper. No path signs a canonical body directly. Generic signing
   helpers in the SDKs and bindings take the schema id as an argument and
   reject an unregistered id; no helper signs raw caller text.
-- The key-log event authorizations (bootstrap, old key, new key proof of
-  possession, recovery) all sign `chio.key-log.event.v1`. Each is checked
-  against a distinct expected key, and each states the same thing: the key
-  approves this exact event body.
+- The key-log event authorizations (enrolment, old key, new key proof of
+  possession, recovery, suspend) all sign `chio.key-log.event.v1`. Each is
+  checked against a distinct expected key, and each states the same thing:
+  the key approves this exact event body.
+- Sealed subjects: key-log and receipt-log checkpoint heads, release
+  manifests and cold-root statements also carry an SLH-DSA-SHA2-256s seal
+  over the same 152 wrapper bytes ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9).
+  No other artifact is sealed.
 
-Every signing preimage is 88 bytes, so no remote signer's message-size limit
+Every signing preimage is 152 bytes, so no remote signer's message-size limit
 constrains any artifact.
 
 Wrapper schema ids, one per signed artifact type:
@@ -501,7 +512,6 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedPassportVerifierPolicy` | `chio.passport-verifier-policy.v1` |
 | `PasskeyCapability` | `chio.passkey-capability.v1` |
 | `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` |
-| `DkgPackage` transport signature | `chio.frost.dkg-package.v1` |
 | `RelayAlertAssuranceArchivePackageManifest` | `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1` |
 | `RelayAlertAssuranceExportManifest` | `chio.pheromone.relay-alert-assurance-export-manifest.v1` |
 | `PeerDirectoryBundleDocument` | `chio.pheromone.peer-directory-bundle.v1` |
@@ -541,6 +551,10 @@ Wrapper schema ids, one per signed artifact type:
 | WASM guard module | `chio.wasm-module.v1` |
 | TEE capture frame | `chio.tee-capture-frame.v1` |
 | Passport revocation epoch root | `chio.trust.passport-revocation-root.v1` |
+| Key enrolment | `chio.key-enrolment.v1` |
+| Seal-key delegation | `chio.seal-key-delegation.v1` |
+| Suite succession | `chio.suite-succession.v1` |
+| Quorum certificate member signature | `chio.quorum.authorization.v1` |
 
 A signed artifact type with no registered schema id cannot be signed or
 verified. Every id in this table is listed in `spec/schemas/registry.json` and
