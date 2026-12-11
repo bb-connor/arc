@@ -207,7 +207,7 @@ The mirror to chio freezes at A1. None of these depends on ML-DSA.
 | A0 | Tracking issue (cited by every regression-test deletion); run experiments 1 to 9, 13, 23, 36 on workstation2 or in CI | M | WS7 |
 | A1 | Delete floors, hybrid, P-256/P-384, features `pq`/`pq-kat`/`fips` in eleven manifests [V]. **Same PR:** compliance-certificate schema and codegen losing `crypto_floor`; `chio-tee-fips.yml` steps and the contract checks that pin them; threat `pq_signature_downgrade` with its test and evidence; the self-quote gate in `boot.rs`; `pq` features in WS6's crates; `accepts_hybrid_signatures` | L | WS1 with WS2, WS5, WS7 |
 | A2 | Route every direct classical-crate signer through the signing trait | L | WS2, WS3 |
-| A3 | Add `spec/schemas/chio-crypto/v1/encodings.schema.json` with today's patterns; point all 388 schema files at it by `$ref`. No loosened interval; the cutover edits one file | L, mechanical | WS5 |
+| A3 | Add `spec/schemas/chio-crypto/v1/encodings.schema.json` as the canonical table of key, signature and `did:chio` patterns, with a committed site map (148 schema files, 253 sites [V]). Schema files keep inline patterns; a required `--check` fails unless every site is byte-equal to its canonical definition, and `--write` re-stamps all sites. The cutover edits the table and runs `--write`. No loosened interval. Steward ruling 2026-12-11: stamped patterns in place of a cross-file `$ref`, because codegen, about 12 test registries, one production validator and the Python and TypeScript validators have no resolver for it. Digest patterns are out of scope | M | WS5 |
 | A4 | `cargo xtask regen-signed --check\|--write`: regenerates into a temp tree with the KAT signer and diffs | M | WS7 |
 | A5 | Gates in report-only mode, allowlists filled from main | M | WS7 |
 | A6 | Suite crates as dev-dependencies of `chio-pq-crosscheck` only; exact pins; cargo-vet entries; vendored ACVP and Wycheproof vectors. No removals yet | M | WS1 |
@@ -358,7 +358,7 @@ Also unverified: the 2030 and 2035 dates in NIST IR 8547 (one PDF read, not re-c
 | C1 fallible `generate()` | 3.1 infallible |
 | X2 to X8 contradictions | 5.2 field names; WS5's SDK minimums and vector contract stand; 5.3 iroh; section 3 hashes; gates WS7 only |
 | O2 to O9 unowned work | Ownership table in section 6; O6 is out of scope (section 4) |
-| S3 to S8 sequencing | Per-wave tests; generator first in wave 3; A3 by `$ref`; Phase C; two-key model in 5.1 |
+| S3 to S8 sequencing | Per-wave tests; generator first in wave 3; A3 by stamped patterns; Phase C; two-key model in 5.1 |
 | R2, R3, R7 discriminators | Section 3 encodings; 3.1; 5.5 |
 | R4 scope creep | Section 4 |
 | U1, U2 | 5.6 flat directory; 5.1 two verification results |
