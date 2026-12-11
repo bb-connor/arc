@@ -71,159 +71,109 @@ Chio exceeds this with:
 
 ## 2. FIPS 140-2/140-3 Cryptographic Path
 
-### 2.1 The Problem
+### 2.1 The suite and the FIPS standards
 
-Chio uses Ed25519 exclusively for all cryptographic signing:
+Chio has one cryptographic suite, `chio-pq-1`
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)). Every algorithm in it that Chio
+uses to sign or bind data is specified in a FIPS publication:
 
-```rust
-// crates/core/chio-core-types/src/capability
-//! Capability tokens: Ed25519-signed, scoped, time-bounded authorizations.
-```
+| Purpose | Algorithm | Standard |
+|---------|-----------|----------|
+| Every Chio signature | ML-DSA-87, pure, hedged, empty context | FIPS 204 |
+| Hash-based seal on three subject classes | SLH-DSA-SHA2-256s | FIPS 205 |
+| Identifiers, digests, Merkle trees | SHA-256 | FIPS 180-4 |
+| Signing wrapper digests | SHA-512 | FIPS 180-4 |
+| Chio-to-Chio TLS key exchange | ML-KEM-1024 (`MLKEM1024`) | FIPS 203 |
 
-Ed25519 (defined in RFC 8032) is widely used and well-regarded, but it is
-not universally approved under FIPS 140-2 or FIPS 140-3. NIST added Ed25519
-to FIPS 186-5 (Digital Signature Standard, February 2023), but validation
-status depends on the specific cryptographic module implementation. FedRAMP
-requires FIPS 140-2 Level 1 (minimum) validated cryptographic modules for
-all cryptographic operations in federal information systems.
+There is no algorithm negotiation and no feature flag that selects a scheme.
+Section 17 of the suite lists what is removed.
 
-This blocks Chio adoption in:
+Chio makes exactly one claim about its security level:
 
-- U.S. federal agencies (FedRAMP)
-- Defense contractors (ITAR/DFARS)
-- Some healthcare deployments (HIPAA Security Rule, where covered entities
-  require FIPS-validated encryption)
-- Financial institutions with FIPS-mandated security policies
+> **ML-DSA-87 signatures over a 128-bit-collision hash layer.**
 
-### 2.2 Option A: NIST Curve Signing (P-256/P-384) Behind Feature Flag
+Compliance mappings, procurement answers and marketing must use this claim
+and no other ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 1.1).
 
-Add P-256 (secp256r1) and P-384 (secp384r1) as alternative signing
-algorithms. These are universally FIPS-approved and available in every
-FIPS-validated cryptographic module.
+Two parts of the stack are outside the FIPS approved set:
 
-**Implementation approach:**
+- **Symmetric encryption.** ChaCha20-Poly1305 is unchanged by the suite. It is
+  not a FIPS-approved algorithm. HKDF and HMAC-SHA-256 are.
+- **On-chain release authorisation.** LM-OTS (RFC 8554) runs in software,
+  inside escrow contracts only. Software LMS is outside the hardware-module
+  condition of NIST SP 800-208, so no FIPS claim attaches to it.
 
-1. Define a `SigningAlgorithm` enum in `chio-core-types`:
+### 2.2 Approved algorithm is not validated module
 
-```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SigningAlgorithm {
-    /// Ed25519 (RFC 8032). Default. Not universally FIPS-validated.
-    Ed25519,
-    /// ECDSA P-256 (FIPS 186-4/5). FIPS-validated in all major modules.
-    EcdsaP256,
-    /// ECDSA P-384 (FIPS 186-4/5). Required by some government profiles.
-    EcdsaP384,
-}
-```
+FedRAMP and similar regimes require cryptography performed by a module
+validated under FIPS 140-3 (CMVP), operated within the conditions of its
+certificate. Using an algorithm that a FIPS standard specifies is necessary
+but not sufficient. The suite change gives Chio approved signature algorithms.
+It does not, by itself, give Chio a validated module.
 
-2. Gate behind a Cargo feature flag (`fips-signing`) so the default build
-   remains Ed25519-only with no additional dependencies.
+### 2.3 Implementations and their validation status
 
-3. Update all signing/verification paths: `CapabilityToken`, `ChioReceipt`,
-   `KernelCheckpoint`, `SessionComplianceCertificate`, `SignedExportEnvelope`,
-   DPoP proofs.
+| Operation | Implementation | Validation status in Chio |
+|-----------|----------------|---------------------------|
+| ML-DSA-87 sign and verify, std targets | aws-lc-rs (vendored) | Not validated: Chio builds the non-FIPS `aws-lc-sys` |
+| ML-KEM-1024 in TLS | aws-lc-rs, through rustls | Not validated, as above |
+| ML-DSA-87 verify, wasm32 and `no_std` | RustCrypto `ml-dsa`, exact-pinned | Not validated |
+| SLH-DSA-SHA2-256s seal signing | OpenSSL 3.5 on the sealing host | No validation claim |
+| SLH-DSA-SHA2-256s verify | RustCrypto `slh-dsa`, verify only | Not validated |
 
-4. Add algorithm identifier to signed artifacts so verifiers know which
-   algorithm to use without trial-and-error.
+AWS-LC publishes a FIPS 140-3 validated build (AWS-LC-FIPS), and its 4.x
+certificates list ML-KEM and ML-DSA as approved. Chio does not build against
+it. The `fips` Cargo feature is deleted, and the plan for this migration
+deletes the proposed `fips-module` feature rather than deferring it. **No Chio
+build uses a FIPS 140-3 validated module, and Chio makes no FIPS 140-3
+validation claim.**
 
-**Impact on artifact formats:**
+The suite was chosen so that a validated module can be adopted later without
+a format change: ML-DSA is used in pure mode with an empty context string,
+which is the form validated modules, JOSE (RFC 9964) and most KMS and HSM
+interfaces expose.
 
-- `CapabilityToken.signature` and `ChioReceipt.signature` already carry the
-  signature bytes. The algorithm identifier must be added as a new field or
-  encoded in the signature structure.
-- Canonical JSON serialization is algorithm-agnostic (it defines byte ordering,
-  not signing). No changes needed.
-- Receipt format gains an `algorithm` field. Old receipts without the field
-  are assumed Ed25519 for backward compatibility.
-- DPoP proofs gain an `algorithm` field in the proof body.
+### 2.4 Key custody: KMS and HSM
 
-### 2.3 Option B: FIPS-Validated Cryptographic Module
+Regulated deployments usually require that signing keys are not extractable
+in plaintext.
 
-Use a FIPS 140-2/140-3 validated implementation of Ed25519 itself, avoiding
-the need for algorithm changes:
+- Every signer is behind the `Signer` trait in `chio-core-types`. A remote
+  signer, such as a KMS or HSM, lives behind that trait.
+- A remote signer accepts only a 152-byte message that opens with the signing
+  wrapper prefix, or only one exempt format if it is configured for one
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 4). It also applies the
+  role check on the wrapper's schema digest (section 8).
+- Private keys are 32-byte FIPS 204 seeds. Import and export between custody
+  systems use the seed, or PKCS#8 with the seed-only choice of RFC 9881.
+- The operator key may be held in a KMS or HSM
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.2).
 
-- **AWS-LC (aws-lc-rs):** AWS's fork of BoringSSL. FIPS 140-3 validated
-  (Certificate #4631). Supports Ed25519. Available as a Rust crate.
-- **BoringCrypto:** Google's FIPS module. Validated but harder to consume
-  from Rust directly.
-- **ring with FIPS module:** The `ring` crate (which Chio likely uses
-  transitively) does not have FIPS validation, but `aws-lc-rs` is a
-  drop-in replacement for many `ring` APIs.
+The release builder key is the only key the migration places in a KMS; the
+release workflow calls it directly ([PUBLISHING.md](../install/PUBLISHING.md)).
+General KMS and HSM signer backends for the kernel (for example AWS KMS and
+PKCS#11) are a separate project outside this migration. Whether HashiCorp
+Vault Transit supports ML-DSA-87 has not been checked.
 
-**Implementation approach:**
+The transport to a KMS or Vault is authenticated with classical WebPKI. That
+dependency is boundary-register row 15
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
 
-1. Add `aws-lc-rs` as an optional dependency behind a `fips` feature flag.
-2. Replace `ed25519-dalek` (or `ring`) signing/verification calls with
-   `aws-lc-rs` equivalents when the `fips` flag is active.
-3. No artifact format changes needed -- same algorithm, different module.
+### 2.5 What a FIPS 140-3 claim would need
 
-**Trade-offs:**
+A future claim that Chio performs its cryptography in a validated module
+would need, at least:
 
-- Simpler than Option A (no new algorithm, no format changes).
-- Depends on a single vendor's FIPS validation.
-- `aws-lc-rs` is a C dependency (not pure Rust), which affects the WASM
-  kernel compilation target.
+1. A build of every signing and key-exchange path against a validated module,
+   on every target that makes such a claim. The wasm32 and `no_std` verifier
+   has no validated module today.
+2. Operation within the security policy of that module's certificate.
+3. A FIPS-approved replacement or exclusion for ChaCha20-Poly1305.
+4. A decision on the SLH-DSA sealing host's module.
 
-### 2.4 Option C: HSM Integration for Key Storage
-
-Regardless of the signing algorithm, regulated deployments require hardware
-security module (HSM) or key management service (KMS) integration for key
-storage. Private keys should never be extractable in plaintext.
-
-**Target integrations:**
-
-| KMS/HSM | Protocol | Priority |
-|---------|----------|----------|
-| HashiCorp Vault Transit | REST API | P1 -- most common in enterprise |
-| AWS CloudHSM / KMS | AWS SDK | P1 -- required for FedRAMP on AWS |
-| Azure Key Vault | REST API | P2 |
-| GCP Cloud KMS | REST API | P2 |
-| PKCS#11 (generic HSM) | C FFI | P3 -- covers Thales, Entrust, etc. |
-
-**Implementation approach:**
-
-1. Define a `SigningBackend` trait in `chio-core`:
-
-```rust
-pub trait SigningBackend: Send + Sync {
-    /// The identity this backend signs with now. An unreadable identity is an
-    /// error; the algorithm is `public_key()?.algorithm()`.
-    fn public_key(&self) -> Result<PublicKey>;
-    /// Sign the given bytes and return the signature.
-    fn sign_bytes(&self, message: &[u8]) -> Result<Signature>;
-}
-```
-
-2. Implement `LocalSigningBackend` (current behavior: in-memory Ed25519
-   keypair) and `VaultTransitBackend`, `AwsKmsBackend`, etc.
-
-3. The kernel accepts a `Box<dyn SigningBackend>` instead of a raw `Keypair`.
-   All signing operations go through the trait.
-
-4. Configuration in `chio.yaml`:
-
-```yaml
-signing:
-  backend: vault_transit
-  vault_address: "https://vault.internal:8200"
-  key_name: "chio-kernel-prod"
-  algorithm: ecdsa_p256
-```
-
-### 2.5 Recommended Path
-
-Implement all three options in phases:
-
-| Phase | Work | Outcome |
-|-------|------|---------|
-| Phase 1 | `SigningBackend` trait + `LocalSigningBackend` | Abstraction layer without behavior change |
-| Phase 2 | `aws-lc-rs` backend behind `fips` feature flag | FIPS-validated Ed25519 for non-HSM deployments |
-| Phase 3 | P-256/P-384 algorithm support | Full NIST curve support for strictest policies |
-| Phase 4 | Vault Transit + AWS KMS backends | HSM-backed signing for production |
-
-Phase 1 is prerequisite for all others and should ship first.
+None of these is planned in the post-quantum migration. Until one is done,
+mappings in this roadmap must state that Chio uses FIPS 204 and FIPS 205
+algorithms and must not state that it uses a FIPS 140-3 validated module.
 
 ---
 

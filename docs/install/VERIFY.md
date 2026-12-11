@@ -1,197 +1,198 @@
 # Verifying Chio Release Artifacts
 
-The release signer policy is **`bb-connor/arc`**, with the GitHub Actions OIDC
-issuer **`https://token.actions.githubusercontent.com`**. This repository and
-owner were confirmed through GitHub's repository API on 2026-10-02. A fork,
-renamed repository or future organization transfer requires a reviewed policy
-change. Consumers must not substitute an owner supplied by a download site.
+Every Chio release ships a release manifest. The manifest lists every release
+artifact with its digests. It carries two signatures of two different schemes,
+and both must verify:
 
-The release workflows produce detached cosign signatures (`.sig`) and Fulcio
-certificates (`.pem`). These instructions describe the signed pipeline. They do
-not establish that any historical release ran through that pipeline, or that a
-candidate is published or accepted. An older release without both sidecars fails
-verification; do not install it by bypassing verification.
+- the release builder's **ML-DSA-87** signature, and
+- an **SLH-DSA-SHA2-256s** seal from the delegated release-seal key.
+
+Forging a release therefore needs a break of both schemes. You verify a
+release with `verify-release.sh`, which needs only OpenSSL 3.5 or later and
+`sha256sum`. No Chio binary is needed. [PUBLISHING.md](PUBLISHING.md)
+describes how the manifest is produced, and
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.3 is the normative rule.
 
 No signed release is published yet. The first will be a `0.2.0-alpha.N`
-preview, a GitHub prerelease selected by its exact tag. The deprecated `v0.1.0`
-release has no signing sidecars and always fails this policy. Never resolve a
-tag through `releases/latest`, which points at `v0.1.0`.
+preview, a GitHub prerelease selected by its exact tag. The deprecated
+`v0.1.0` release has no manifest and always fails verification. Never resolve
+a tag through `releases/latest`, which points at `v0.1.0`.
 
-## Exact signer policy
+## What you need
 
-Each artifact family uses one workflow and the **exact tag selected by the
-consumer**, including prerelease and build metadata when present:
+- OpenSSL 3.5 or later. Check with `openssl version`. Earlier versions cannot
+  verify ML-DSA or SLH-DSA.
+- `sha256sum` (GNU coreutils). On macOS, `shasum -a 256` gives the same
+  digests.
+- A POSIX shell.
+- `scripts/verify-release.sh` from a trusted checkout of the reviewed source.
+  The script is part of your trust boundary. Do not fetch it from the
+  artifact's download location.
+- The **release root pin** (next section).
 
-| Artifact family | Workflow | Permitted tag shape |
-|---|---|---|
-| Native archive or signed checksum index | `release-binaries.yml` | `v<semver>` |
-| PyPI wheel or sdist | `release-pypi.yml` | `py/v<semver>` or `py/<slug>-v<semver>` |
-| npm tarball | `release-npm.yml` | `ts/v<semver>` or `ts/<slug>-v<semver>` |
+## The release root pin
 
-For example, the native tag `v0.2.0-alpha.1` requires this literal certificate SAN:
+Every release key is enrolled by the cold project root, an SLH-DSA-SHA2-256s
+key held offline. You pin that root by its `KeyId`, 64 lowercase hex
+characters:
 
 ```text
-https://github.com/bb-connor/arc/.github/workflows/release-binaries.yml@refs/tags/v0.2.0-alpha.1
+CHIO_RELEASE_ROOT=TODO(pq-code): root KeyId, published after the project root ceremony
 ```
 
-A certificate for another tag, source commit, branch, owner, repository or
-workflow fails even if its signature is otherwise valid. Consumers must pin the
-full source commit independently of the downloaded artifact and certificate.
-Selecting a fleet tag does not authorize a
-package-specific tag, or the reverse. Registry trusted publisher settings are
-separate operator configuration; they do not replace this consumer policy.
+`TODO(pq-code)`: the root `KeyId` exists only after the project root ceremony,
+which waits on owner decision 7 (who holds the cold project root).
 
-## Executable verification command
+The pin reaches you through these docs and through the installers, both
+served over WebPKI from GitHub. That delivery is classical. It is row 16 of
+the boundary register ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+An attacker who controls that delivery can give you a different pin, so
+compare the pin you use against more than one of the channels that publish
+it. Once you hold the right pin, every later check rests on ML-DSA-87,
+SLH-DSA-SHA2-256s and SHA-256 alone.
 
-Use Python 3 and cosign **v2.4.1**, matching the workflows. Run from a trusted
-checkout of the reviewed source. The script is part of the verifier's trust
-boundary; do not fetch it from the artifact's untrusted download location.
+## What gets downloaded
 
-[`scripts/verify-release-identity.py`](../../scripts/verify-release-identity.py)
-validates tag syntax, chooses the workflow from the artifact family and invokes
-`cosign verify-blob` with `--certificate-identity`,
-`--certificate-oidc-issuer` and `--certificate-github-workflow-sha`. Cosign compares
-the supplied source SHA with the signed GitHub workflow SHA certificate extension
-(`1.3.6.1.4.1.57264.1.3`). Identity and source commit are compared literally. The
-script has no repository override and leaves public Fulcio chain, SCT and Rekor
-checks enabled.
-See the [pinned cosign command reference](https://github.com/sigstore/cosign/blob/v2.4.1/doc/cosign_verify-blob.md)
-and [Sigstore verification guidance](https://docs.sigstore.dev/cosign/verifying/verify/).
+Each release attaches these files beside the artifacts:
 
-Set `CHIO_CHECKOUT` to the trusted checkout, `CHANNEL` to `binaries`, `pypi` or
-`npm`, `TAG` to the exact tag, `SOURCE_SHA` to the full lowercase 40-character
-source commit from independently trusted release qualification, and `ARTIFACT`
-to the downloaded file. Obtain the expected SHA from the accepted source record
-or a reviewed, trusted checkout. A mutable tag lookup, artifact metadata or the
-certificate being verified cannot supply this expectation: a tag can be moved
-after an earlier run signs different source bytes. Place its
-nonempty `.sig` and `.pem` siblings in the same directory, then run:
+| File | Content |
+| --- | --- |
+| `chio-<version>.release.json` | The manifest: RFC 8785 canonical JSON listing every artifact with `sha256`, `sha512` and size, and the manifest's sequence number |
+| Builder signature | ML-DSA-87 signature over the manifest's signing wrapper |
+| Release seal | SLH-DSA-SHA2-256s seal over the same wrapper |
+| Project key directory | For each release key: its enrolment statement and the cold project root's SLH-DSA signature over that statement |
 
-<!-- release-verification-command -->
-```bash
-python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
-  --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
-```
+`TODO(pq-code)`: file names for the signature, the seal and the project key
+directory, from the WS6 release runbook.
 
-A nonzero exit denies use of the artifact. Missing, empty or corrupt signing
-material, a mismatched issuer, signer identity or source commit, a missing source
-certificate extension, and changed artifact bytes must fail. The source SHA is
-required; the verifier never infers it from the certificate. Do not add flags
-that skip certificate or transparency verification.
+The shipped manifest bytes are the signed body. Nobody re-canonicalizes them
+before hashing, and you must not either.
 
-To inspect the literal identity before verification:
+## What `verify-release.sh` checks
 
-```bash
-python3 scripts/verify-release-identity.py identity \
-  --channel binaries --tag v0.2.0-alpha.1
-```
+The script fails closed. Any non-zero exit denies use of the artifact.
 
-## Download examples
+1. **Root.** It recomputes the cold project root's `KeyId` from its `rpk1.`
+   key and checks that it equals your pin.
+2. **Enrolment.** For the builder key and the release-seal key, it verifies
+   the root's SLH-DSA signature over the enrolment statement in the project
+   key directory, recomputes the key's `KeyId`, and checks that the statement
+   names that `KeyId`. The builder key must be enrolled as the release
+   builder. The release-seal key must be delegated with the release-manifest
+   schema id as its only scope.
+3. **Wrapper.** It builds the 152-byte signing wrapper from the shipped
+   manifest bytes: the 24-byte prefix `chio.signing-wrapper.v2` and a zero
+   byte, then SHA-512 of the manifest schema id, then SHA-512 of the manifest
+   bytes ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 3).
+4. **Builder signature.** It verifies the ML-DSA-87 signature over the wrapper
+   with `openssl pkeyutl -verify` (pure ML-DSA, empty context).
+5. **Seal.** It verifies the SLH-DSA-SHA2-256s seal over the **same** wrapper
+   under the release-seal key. A manifest with a valid builder signature and
+   no valid seal fails.
+6. **Sequence.** It refuses a manifest whose sequence number is lower than the
+   highest one you have already accepted (see
+   [Rollback protection](#rollback-protection)).
+7. **Artifact.** It checks the artifact's SHA-256 against the manifest entry
+   with `sha256sum -c`.
 
-The versions below illustrate naming; they do not assert these signed releases
-exist. For unpublished drafts, downloading also requires maintainer access.
-Select the actual intended release tag and independently accepted source commit
-before fetching. Each example requires `SOURCE_SHA` to be set to that commit.
+`TODO(pq-code)`: the manifest schema id (the plan uses
+`chio.release-manifest.v1`), and the enrolment statement schemas for the
+builder key and the release-seal key.
 
-### Native archive
+## Running the verifier
 
-```bash
+`TODO(pq-code)`: the exact interface of `verify-release.sh`, from WS6. The
+commands below show the intended shape and must be checked against the script
+once it exists.
+
+```sh
 CHIO_CHECKOUT="$PWD"
-CHANNEL=binaries
 TAG=v0.2.0-alpha.1
-: "${SOURCE_SHA:?Set the independently accepted full source commit}"
 ARTIFACT=chio-0.2.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz
 
-gh release download "$TAG" --repo bb-connor/arc \
-  --pattern "$ARTIFACT" --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
-python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
-  --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
+gh release download "$TAG" --repo bb-connor/arc --pattern "$ARTIFACT" \
+  --pattern 'chio-0.2.0-alpha.1.release.json' # plus signature, seal and key directory
+sh "${CHIO_CHECKOUT}/scripts/verify-release.sh" \
+  --root "$CHIO_RELEASE_ROOT" \
+  --manifest chio-0.2.0-alpha.1.release.json \
+  "$ARTIFACT"
 ```
 
-Verify each target separately. A signed checksum index uses the same `binaries`
-channel and exact tag. Checksums alone provide no signer authentication.
+The tag and file names illustrate naming. They do not assert that the release
+exists. Verify each platform archive separately.
 
-### PyPI wheel or sdist
+### The same checks by hand
 
-```bash
-CHIO_CHECKOUT="$PWD"
-CHANNEL=pypi
-TAG=py/chio-crewai-v0.2.0
-: "${SOURCE_SHA:?Set the independently accepted full source commit}"
-ARTIFACT=chio_crewai-0.2.0-py3-none-any.whl
+These are the OpenSSL steps the script runs. OpenSSL 3.5 verifies pure
+ML-DSA-87 over the raw 152-byte message with its default empty context and no
+prehash, and it verifies SLH-DSA-SHA2-256s the same way. `TODO(pq-code)`:
+confirm every command against the final script, including the key and
+signature file formats it ships.
 
-pip download --no-deps --dest . 'chio-crewai==0.2.0'
-gh release download "$TAG" --repo bb-connor/arc \
-  --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
-python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
-  --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
+```sh
+SCHEMA_ID='chio.release-manifest.v1'   # TODO(pq-code): confirm
+MANIFEST=chio-0.2.0-alpha.1.release.json
+
+# Build the 152-byte wrapper.
+{
+  printf 'chio.signing-wrapper.v2\000'
+  printf '%s' "$SCHEMA_ID" | openssl dgst -sha512 -binary
+  openssl dgst -sha512 -binary < "$MANIFEST"
+} > wrapper.bin
+test "$(wc -c < wrapper.bin)" -eq 152
+
+# Builder signature: ML-DSA-87, pure, empty context.
+openssl pkeyutl -verify -pubin -inkey builder.pub.pem \
+  -in wrapper.bin -sigfile builder.sig
+
+# Release seal: SLH-DSA-SHA2-256s over the same wrapper.
+openssl pkeyutl -verify -pubin -inkey release-seal.pub.pem \
+  -in wrapper.bin -sigfile release.seal
+
+# Artifact digest against the manifest entry.
+sha256sum -c artifact.sha256
 ```
 
-Use the actual wheel filename. An sdist uses its `.tar.gz` filename and sidecars.
-For a fleet release, set `TAG=py/v0.2.0` explicitly instead.
+The enrolment checks of step 2 build a wrapper over each enrolment statement
+in the same way and verify the root's SLH-DSA signature over it.
 
-### npm tarball
+## Rollback protection
 
-```bash
-CHIO_CHECKOUT="$PWD"
-CHANNEL=npm
-TAG=ts/express-v0.2.0
-: "${SOURCE_SHA:?Set the independently accepted full source commit}"
-ARTIFACT=chio-protocol-express-0.2.0.tgz
+Each manifest carries a sequence number, and the verifier enforces it. A
+verifier records the highest sequence number it has accepted and refuses any
+manifest with a lower one. This stops an attacker from serving an older,
+correctly signed release with a known flaw.
 
-gh release download "$TAG" --repo bb-connor/arc \
-  --pattern "$ARTIFACT" --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
-python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
-  --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
-```
+`TODO(pq-code)`: where `verify-release.sh` stores the accepted sequence
+number, and how a first-time verifier with no stored state is told the
+current minimum.
 
-Use the actual `npm pack` filename. For a fleet release, set `TAG=ts/v0.2.0`
-explicitly. To verify registry bytes, fetch the exact package version with
-`npm pack @chio-protocol/express@0.2.0`, then run the same command on that tarball
-with the release sidecars. A byte mismatch fails; investigate the cause rather
-than accepting a different file. npm provenance is a separate registry check.
+## Other distribution channels
 
-## Local executable documentation checks
+The manifest is the only load-bearing record for every channel. Registry
+signatures and registry-native provenance (npm provenance, PyPI attestations,
+SLSA provenance) are classical public records. They are not load-bearing for
+Chio, and these docs give no recipe that relies on them (boundary rows 8 and
+9).
 
-```bash
-python3 scripts/tests/release-identity.test.py
-```
+| Channel | How to verify | What stays classical |
+| --- | --- | --- |
+| GitHub release archives | `verify-release.sh` against the manifest | Transport |
+| npm tarballs, PyPI wheels and sdists | The file's digest appears in the manifest; the `sha512` matches lockfile integrity | Registry signatures and provenance |
+| Container images | Deploy by the image digest listed in the manifest | Registry transport |
+| Homebrew | Formula digests are generated from the manifest | Tap delivery |
+| Guard modules | Publisher ML-DSA-87 signature over the module manifest (signing wrapper v2) | None |
 
-This test executes the marked command above through real cosign v2.4.1. It
-creates local EC signatures and CA-issued certificates carrying the expected SAN
-and OIDC issuer and source SHA extensions. The isolated test adapter supplies
-that local CA and disables SCT/Rekor checks because the fixtures have no public
-log entries. Those
-options exist only in the test adapter; the production verifier exposes no bypass.
-The test covers all three artifact families, wrong owner/repository/workflow/tag,
-a branch identity, wrong OIDC issuer, wrong/missing source SHA, invalid or omitted
-expected SHA, missing/empty/corrupt sidecars and altered bytes. It executes every
-active verification example in the installation docs against a wrong-source
-certificate. CI runs it in [`release-identity-check.yml`](../../.github/workflows/release-identity-check.yml).
+For an npm or PyPI package, download the exact version
+(`npm pack @chio-protocol/express@0.2.0`, or
+`pip download --no-deps 'chio-crewai==0.2.0'`), then check its digest against
+the manifest of the release that lists it. A byte mismatch fails. Investigate
+the cause rather than accepting a different file.
 
-**This proves local command behavior, not hosted keyless identity.** Hosted
-acceptance still requires an actual artifact signed by the exact tagged workflow,
-with production Fulcio, SCT and Rekor validation enabled. Account ownership,
-registry trusted publisher registration, protected environments, signed release
-publication and release acceptance remain operator gates.
+## What this verification does not cover
 
-All three artifact build jobs run exact-source qualification before building or
-signing canonical artifacts. The native checksum signer repeats that gate before
-rendering the index. The gate requires the clean immutable event checkout, the
-matching tag and successful required main workflows for that same commit. SDK
-dispatch dry runs remain unsigned. Publication jobs repeat qualification before
-uploading release bytes; signature verification alone does not establish operator
-publication approval.
-
-## Rust callers and other artifact types
-
-[`chio-attest-verify`](../../crates/trust/chio-attest-verify/README.md) has an
-`ExpectedIdentity` API whose identity field accepts a regex. A Rust caller must
-construct an anchored regex from the **escaped full literal identity** returned
-by this policy (for example `format!("^{}$", regex::escape(&identity))`), and pin
-the issuer above. Broad owner/version alternatives do not implement this policy.
-These CLI fixture tests do not qualify that crate's verification behavior.
-
-OCI image and SLSA provenance verification are described in
-[PUBLISHING.md](PUBLISHING.md). Source qualification, provenance, per-platform
-runtime acceptance and publication approval are additional release gates.
+Verification proves that the bytes are the ones the release builder signed
+and a maintainer sealed. It does not establish that a candidate was accepted
+on any platform, that a host qualification passed, or that a release was
+approved for publication. Those are separate release gates in
+[PUBLISHING.md](PUBLISHING.md).

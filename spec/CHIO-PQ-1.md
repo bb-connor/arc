@@ -5,8 +5,8 @@ Normative once the cutover merges. Until then the code on `main` does not
 implement this document.
 **Governs:** every signature Chio makes or checks, every key Chio holds, and
 every encoding of a key, key id, signature or seal.
-**Source:** `docs/research/post-quantum/plan/MASTER-PLAN.md`, sections 2, 3,
-5 and 7. Where this document and the plan disagree, the plan wins and this
+**Source:** `docs/research/post-quantum/plan/MASTER-PLAN.md`, sections 2, 2a,
+3, 5 and 7. Where this document and the plan disagree, the plan wins and this
 document is corrected.
 
 Markers: `TODO(pq-code)` names a value or path that the implementation fixes
@@ -77,7 +77,9 @@ already enrolled.
   operating system's random source. A failed entropy draw is a signing
   error. An implementation MUST NOT fall back to deterministic signing.
   Deterministic signing exists only in the known-answer test build, which
-  MUST NOT be reachable from a release build.
+  MUST NOT be reachable from a release build. A signing interface that is
+  deterministic by construction (such as the RustCrypto `signature::Signer`
+  trait on ML-DSA and SLH-DSA keys) MUST NOT be used outside that build.
 - **Private key form.** The 32-byte FIPS 204 seed `xi`. Expanded private keys
   MUST NOT be stored, logged or transported. Import and export between custody
   systems use the 32-byte seed, or PKCS#8 with the seed-only choice of
@@ -419,6 +421,8 @@ schemes. Cold-root statements have only the SLH-DSA signature.
    leaves the sealing process.
 4. The checkpoint sealer runs as a separate process from the kernel. Checkpoint
    issuance does not wait for it.
+5. Seals are hedged. A sealer MUST NOT request deterministic SLH-DSA signing
+   (for example OpenSSL's `deterministic:1` option).
 
 ### 9.3 Release manifests
 
@@ -492,7 +496,19 @@ artifact of another suite.
 - External listeners (`Profile::External`): TLS 1.3, group `X25519MLKEM768`
   or `SECP384R1MLKEM1024` required, WebPKI certificates. Browser-facing
   listeners use P-384 leaf keys. These are register rows 12 and 13.
-- `chio-tls` is the only place a TLS configuration is built.
+- `chio-tls` is the only place a TLS configuration is built. At startup it
+  asserts that the provider and key-exchange groups are the expected ones.
+- iroh links use `Profile::Chio`: every endpoint injects the restricted
+  provider, so the group is `MLKEM1024`. QUIC cipher suites are AES-256-GCM
+  and AES-128-GCM, because RFC 9001 requires AES-128-GCM for Initial packets
+  (register row 18). n0 relays and DNS-over-HTTPS are disabled or
+  self-hosted.
+- Database links are a boundary, not a Chio-to-Chio link (register row 17).
+  The database driver uses its default groups, which prefer `X25519MLKEM768`
+  but can negotiate a classical group if the server offers nothing else, and
+  the negotiated group cannot be checked. Operators SHOULD reach the database
+  over a private network or a local socket, and SHOULD run a database server
+  built against OpenSSL 3.5 or later so the hybrid group is offered.
 - There are no Chio KEM key types outside TLS, no HPKE, and no sealing of
   data to a recipient key.
 
@@ -519,7 +535,7 @@ digest and its register tag, never an algorithm member.
 | # | Classical dependency | Controlled by |
 |---|---|---|
 | 1 | secp256k1 account signatures, including the account that submits `release` and `anchor` transactions | Ethereum, Base |
-| 2 | Chain consensus and sequencing | Ethereum, Base |
+| 2 | Chain consensus and sequencing, including Solana for the `chio-anchor` memo lane (a timestamp memo; Chio verifies no Ed25519 signature there) | Ethereum, Base, Solana |
 | 3 | ERC-20 token contracts | Token issuers |
 | 4 | Price-feed signatures in `chio-link` | Oracle networks |
 | 5 | TEE quote chains | AMD, Intel, AWS, Azure, Google |
@@ -528,20 +544,24 @@ digest and its register tag, never an algorithm member.
 | 8 | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
 | 9 | Registry signatures and provenance | Registries, Sigstore |
 | 10 | Bitcoin proof-of-work via OpenTimestamps (no signature) | Bitcoin |
-| 11 | iroh Ed25519 endpoint key and handshake; sole admission control on gossip and blobs lanes | iroh |
+| 11 | iroh Ed25519 endpoint key: classical key held, no security reliance. An addressing label only; identity is the ML-DSA-87 exporter signature above the transport | iroh |
 | 12 | Public WebPKI chains, and the P-384 leaf keys Chio generates for browser-facing listeners | CAs, browsers |
 | 13 | Hybrid groups offered to third parties in `Profile::External` | Peers |
 | 14 | External identity-provider JWT algorithms | Identity providers |
 | 15 | KMS and Vault transport: server authentication is classical WebPKI | Cloud providers |
 | 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
+| 17 | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
+| 18 | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
 
 The P-384 leaf keys of row 12 are the only classical private keys Chio holds.
-The iroh endpoint key of row 11 is a dial address, not an identity: peers
-authenticate with exporter-bound mutual ML-DSA (`PeerAuthV1`) before any
-application data.
+The iroh endpoint key of row 11 is an addressing label with no security
+weight: peers authenticate with an ML-DSA-87 signature over the TLS exporter
+(`PeerAuthV1`) before any application data, and `PeerAuthV1` gates every iroh
+lane, gossip and blobs included. A lane that cannot be gated is not offered.
+No lane admits a peer on its Ed25519 key alone.
 
 ---
 

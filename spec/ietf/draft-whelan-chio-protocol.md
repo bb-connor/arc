@@ -2,11 +2,13 @@
 title: "The Chio Protocol: Signed Capabilities and Receipts for Mediated Tool Execution"
 abbrev: "Chio Protocol"
 category: std
-docname: draft-whelan-chio-protocol-00
+docname: draft-whelan-chio-protocol-01
 submissiontype: IETF
 ipr: trust200902
 v: 3
-date: 2026-09-30
+# TODO(pq-code): set the date to the posting date of -01, and bump REV in
+# Makefile and the output file names (build tooling) when -01 is regenerated.
+date: 2026-12-11
 keyword:
   - agent
   - tool
@@ -26,20 +28,23 @@ author:
     organization: Backbay Industries
     email: connor@backbay.io
 
+# TODO(pq-code): generated/appendix-a.md and appendix-b.md (tools/render_vectors.py)
+# still describe Ed25519 and wrapper v1 and cite RFC8032; regenerate them for
+# ML-DSA-87 and wrapper v2 before building -01.
 normative:
   RFC7515:
   RFC7519:
   RFC7662:
   RFC9728:
-  RFC3279:
+  RFC4648:
   RFC8126:
   RFC8259:
-  RFC8032:
   RFC8446:
   RFC8785:
   RFC9110:
   RFC9162:
   RFC9449:
+  RFC9964:
   FIPS180-4:
     title: "Secure Hash Standard (SHS)"
     author:
@@ -49,15 +54,6 @@ normative:
       FIPS PUB: 180-4
       DOI: 10.6028/NIST.FIPS.180-4
     target: https://doi.org/10.6028/NIST.FIPS.180-4
-  FIPS186-5:
-    title: "Digital Signature Standard (DSS)"
-    author:
-      - org: National Institute of Standards and Technology
-    date: 2023-02
-    seriesinfo:
-      FIPS PUB: 186-5
-      DOI: 10.6028/NIST.FIPS.186-5
-    target: https://doi.org/10.6028/NIST.FIPS.186-5
   FIPS204:
     title: "Module-Lattice-Based Digital Signature Standard"
     author:
@@ -67,12 +63,15 @@ normative:
       FIPS PUB: 204
       DOI: 10.6028/NIST.FIPS.204
     target: https://doi.org/10.6028/NIST.FIPS.204
-  SEC1:
-    title: "SEC 1: Elliptic Curve Cryptography, Version 2.0"
+  FIPS205:
+    title: "Stateless Hash-Based Digital Signature Standard"
     author:
-      - org: Standards for Efficient Cryptography Group
-    date: 2009-05
-    target: https://www.secg.org/sec1-v2.pdf
+      - org: National Institute of Standards and Technology
+    date: 2024-08
+    seriesinfo:
+      FIPS PUB: 205
+      DOI: 10.6028/NIST.FIPS.205
+    target: https://doi.org/10.6028/NIST.FIPS.205
   ISO4217:
     title: "Codes for the representation of currencies"
     author:
@@ -103,11 +102,14 @@ normative:
 informative:
   RFC7942:
   RFC8693:
+  RFC8554:
   RFC8792:
   RFC9334:
   RFC9396:
   RFC9635:
+  RFC9881:
   RFC9943:
+  I-D.ietf-tls-mlkem-11:
   I-D.ietf-wimse-arch-08:
   VC-DATA-MODEL-2.0:
     title: "Verifiable Credentials Data Model v2.0"
@@ -243,17 +245,18 @@ A record of receipt-bearing outcomes:
   distinguishes allowed, denied, canceled, and incomplete calls.
 
 Portable verification:
-: A party that holds a receipt and the kernel's public key can verify
-  the receipt without contacting the kernel.
+: A party that holds a receipt and a trusted key for the receipt's
+  signer can verify the receipt without contacting the kernel.
 
 Transport independence:
 : The native transport and the MCP binding use the same signed capability
   and receipt formats. Native replies carry receipts; the hosted MCP
   binding records receipt-bearing outcomes for query.
 
-Algorithm agility:
-: Keys and signatures identify their own algorithm, so classical and
-  post-quantum hybrid signature suites can coexist in one deployment.
+One cryptographic suite:
+: Every Chio signature is ML-DSA-87 under the single suite `chio-pq-1`
+  ({{signature-suites}}). No artifact names its signature algorithm,
+  and no exchange negotiates one.
 
 ## Scope {#scope}
 
@@ -317,6 +320,10 @@ Capability token:
 : A signed, time-bounded JSON object that grants a capability to a
   subject key ({{capabilities}}).
 
+Key identifier (KeyId):
+: The SHA-256 digest that names a public key ({{key-id}}). Signed
+  bodies name keys by KeyId.
+
 Issuer:
 : The key that signs a capability token.
 
@@ -355,6 +362,10 @@ Decision:
 Checkpoint:
 : A signed statement by a kernel that commits to a batch of receipts in
   a Merkle tree ({{checkpoints}}).
+
+Seal:
+: A hash-based signature over a signed subject's signing wrapper, made
+  for three classes of subject only ({{seals}}).
 
 Code-formatted words such as `expires_at` are protocol element names
 and values, which are case-sensitive. JSON is defined in {{RFC8259}}.
@@ -526,67 +537,171 @@ they are not required to be hashes. Merkle hashes are serialized as `0x` followe
 hexadecimal digits. A hash of canonical JSON means the hash of its UTF-8
 bytes, rather than a hash of an application language's object storage.
 
-## Signature Suites {#signature-suites}
+Every identifier and digest that this document defines, including key
+identifiers ({{key-id}}), Merkle roots, content hashes, and scope
+hashes, is a SHA-256 value. SHA-512 {{FIPS180-4}} appears only inside
+the signing wrapper ({{signing-wrapper}}). Anything that Chio binds by
+hash is therefore bound at 128-bit collision strength
+({{security-suite}}).
 
-This document defines Ed25519 {{RFC8032}}, ECDSA P-256 with SHA-256,
-ECDSA P-384 with SHA-384 {{FIPS186-5}}, and a composite of each classical
-suite with ML-DSA-65 {{FIPS204}}. ECDSA signatures use ASN.1 DER
-encoding {{RFC3279}}. ML-DSA-65 uses an empty context string. Composite
-verification requires both components over identical message bytes and
-matching encoded algorithm sets.
+## Cryptographic Suite {#signature-suites}
 
-A verifier dispatches from the parsed key and signature material. It
-MUST reject a key/signature algorithm mismatch. A composite verifier
-MUST reject a different algorithm set on the key and signature, an
-invalid component pairing, or either failed component signature.
-An unsupported suite fails verification. Capability and receipt v1
-verification uses ordinary Ed25519 verification; it does not imply the
-additional weak-key checks of a strict-verification profile.
+Chio has one cryptographic suite, `chio-pq-1`. The suite has no
+algorithm negotiation. No artifact has a member that names a signature
+scheme, and no configuration or build option selects one. A verifier
+does not read an artifact made under another suite.
 
-Cryptographic floors are `allow_classical`, `allow_hybrid`, and
-`pq_required`. They respectively accept classical suites only, classical
-or composite suites, and composite suites only. A floor-aware verifier
-MUST reject an artifact disallowed by the configured floor. On artifacts with
-an `algorithm` envelope hint, a verifier MUST reject a present hint
-inconsistent with the signature encoding, whether or not it applies a
-floor. A missing hint does not override a self-describing signature.
+Every Chio signature is an ML-DSA-87 signature {{FIPS204}}, made and
+checked as follows:
+
+* Pure mode. The message is the 152-octet signing wrapper
+  ({{signing-wrapper}}) or the bytes of an exempt format. HashML-DSA
+  MUST NOT be used.
+
+* Empty context. The FIPS 204 context string is always the empty
+  string. Domain separation is in the signed bytes.
+
+* Hedged signing. Each signature draws a fresh 32-octet `rnd` value
+  from the operating system's random source. A failed entropy draw is a
+  signing error. A signer MUST NOT fall back to deterministic signing.
+
+* Private keys. A private key is held as its 32-octet FIPS 204 seed.
+  An expanded private key MUST NOT be stored, logged, or transported.
+  Transfer between custody systems uses the seed, or PKCS#8 with the
+  seed-only private key form of {{RFC9881}}.
+
+* Post-sign check. A signer MUST verify its own signature before it
+  releases the signature. If that check fails, the signer discards the
+  signature and the signing operation fails.
+
+* Verification. A verifier applies the FIPS 204 verification checks in
+  full, including the fixed signature length, the hint encoding, and
+  the norm bounds. This document defines one verification procedure and
+  no strict or lenient variant of it.
+
+Two signatures over the same wrapper under the same key are both valid,
+and their bytes differ. No identifier is derived from signature bytes,
+except where an identifier is defined over a whole signed envelope,
+such as a Merkle leaf over a signed receipt ({{merkle-tree}}).
+
+The suite also defines a hash-based seal: an SLH-DSA-SHA2-256s
+signature {{FIPS205}} on exactly three classes of subject ({{seals}}).
+Chio-to-Chio TLS uses ML-KEM-1024 key exchange
+({{security-transport}}). Settlement profiles that are outside this
+document authorize on-chain release with LM-OTS {{RFC8554}}; no
+artifact in this document uses LM-OTS.
+
+A later suite needs a change to this specification. That change
+defines new encoding labels ({{key-encoding}}), and a deployment
+enrolls the new suite with a suite-succession statement signed by its
+cold root ({{trust-modes}}). A verifier that does not implement a suite
+refuses every artifact of that suite.
 
 ## Key and Signature Encodings {#key-encoding}
 
-Ed25519 public keys are 32 octets encoded as 64 lowercase hexadecimal
-characters; signatures are 64 octets encoded as 128 such characters.
-These encodings have no algorithm prefix. ECDSA keys use uncompressed
-SEC1 points {{SEC1}}: `p256:` followed by hexadecimal of `04 || X || Y`
-(65 octets), or `p384:` followed by the corresponding 97-octet point.
-ECDSA signatures use the same prefix followed by hexadecimal of DER
-signature bytes.
+In JSON, a public key, signature, or seal is a label, followed by the
+base64url encoding of its raw octets without padding ({{RFC4648}},
+Section 5).
 
-The composite format for keys and signatures is:
+| Label | Content | Raw octets | Characters, label included |
+|---|---|---|---|
+| `pk1.` | ML-DSA-87 public key | 2592 | 3460 |
+| `sig1.` | ML-DSA-87 signature | 4627 | 6175 |
+| `rpk1.` | SLH-DSA-SHA2-256s public key | 64 | 91 |
+| `rsig1.` | SLH-DSA-SHA2-256s signature (seal) | 29792 | 39729 |
+{: #tab-encodings title="Key, Signature, and Seal Encodings"}
+
+A decoder applies these checks in order and refuses the value at the
+first check that fails:
+
+1. The label is the label expected at that position. A `pk1.` value
+   where an `rpk1.` value is expected, or the reverse, is refused.
+
+2. The total length equals the length in {{tab-encodings}}.
+
+3. The base64url text is canonical: it has no padding, no character
+   outside the base64url alphabet, and zero trailing bits.
+
+4. The decoded length equals the raw length in {{tab-encodings}}.
+
+5. A public key passes the key decoding checks of FIPS 204 or FIPS 205.
+
+No other text encoding of a Chio key, signature, or seal exists. A
+hexadecimal key, a value with another prefix, and a value with a label
+of another suite are refused. Binary forms carry the raw octets of
+{{tab-encodings}} and no type octet.
+
+## Key Identifiers {#key-id}
+
+A key identifier (KeyId) names a public key. It is computed over the
+raw key octets, so that a party can derive it without a JSON
+canonicalizer:
 
 ~~~
-hybrid:<classical-encoding>:<pq-hex>:<algorithm-set>
+KeyId = SHA-256("chio.key-id.v1" || 0x00 || kind || key_octets)
 ~~~
 
-The classical component retains its own prefix when it is ECDSA. The
-algorithm set is exactly `ed25519+mldsa65`, `p256+mldsa65`, or
-`p384+mldsa65`. ML-DSA-65 public keys occupy 1952 octets and signatures
-3309 octets. Components are separated from the right, since an ECDSA
-classical encoding contains a colon. Composites cannot nest. This version
-defines no standalone ML-DSA wire encoding.
+`kind` is one octet: 0x01 for an ML-DSA-87 public key and 0x02 for an
+SLH-DSA-SHA2-256s public key. `TODO(pq-code)`: confirm both values
+against the implementation's key identifier module. `kind` is an input
+to the hash only. It appears in no encoding, and no artifact has a
+member that carries it. In JSON, a KeyId is 64 lowercase hexadecimal
+characters with no prefix.
 
-Producers emit lowercase hexadecimal and no `0x` on classical material.
-Classical decoders also accept uppercase hexadecimal and an optional
-`0x`; typed serialization normalizes those spellings before verification.
+A 32-octet identifier is sufficient. An honest key holder needs second
+preimage resistance of the identifier, which SHA-256 provides. A key
+holder who constructs two keys with the same identifier gains nothing,
+because ML-DSA hashes the full public key into the message
+representative ({{FIPS204}}, Section 3.1), so a signature verifies only
+under the key that made it.
+
+Signed bodies carry key identifiers, never full public keys. The
+members that name a key in a signed body carry a KeyId. They include
+`signer` in receipts and checkpoint statements; `issuer` and `subject`
+in capability tokens; `delegator` and `delegatee` in delegation links;
+and `agent_key_id` in a Chio sender proof ({{sender-constraint}}).
+Other members that this document describes as the key of a signer,
+approver, issuer, or subject also carry a KeyId. `TODO(pq-code)`: the
+complete list of key members for each artifact, as fixed at the
+implementation's body freeze.
+
+A verifier obtains the full public key for a KeyId from one of three
+sources and no other:
+
+1. its pinned configuration (trust mode A, {{trust-modes}});
+
+2. the key directory (trust mode B, {{trust-modes}}); or
+
+3. an unsigned `keys` side table that a transport envelope carries
+   beside a signed artifact.
+
+The side table is untrusted. A verifier MUST build its key set from the
+side table as follows, and MUST refuse the whole table if a step
+fails:
+
+1. Decode each entry as a `pk1.` value ({{key-encoding}}).
+
+2. Compute the KeyId of each entry from its decoded octets.
+
+3. If two different keys produce the same KeyId, refuse the table.
+
+4. Index the set by the computed KeyId. An entry does not state its own
+   KeyId.
+
+A key found only in the side table proves which octets a KeyId names.
+It grants no trust. Trust comes from the role binding of
+{{signing-wrapper}}: the KeyId is also pinned for the expected role, or
+is enrolled for that role in the key directory.
 
 ## Signing Wrapper {#signing-wrapper}
 
-Every Chio signature over bytes Chio defines signs an 88-byte signing
+Every Chio signature over bytes Chio defines signs a 152-octet signing
 wrapper instead of the body.
 
 ~~~
-wrapper = "chio.signing-wrapper.v1" || 0x00          (24 bytes)
-       || SHA-256(utf8(schema_id))                     (32 bytes)
-       || SHA-256(canonical_body)                      (32 bytes)
+wrapper = "chio.signing-wrapper.v2" || 0x00          (24 octets)
+       || SHA-512(utf8(schema_id))                     (64 octets)
+       || SHA-512(canonical_body)                      (64 octets)
 ~~~
 
 `schema_id` is the signed artifact's registered schema id, never the id
@@ -599,7 +714,8 @@ member of the artifact being verified. A signature over one artifact
 type therefore never verifies as another.
 
 `canonical_body` is the RFC 8785 canonical JSON of the artifact's
-signing body ({{canonical-json}}).
+signing body ({{canonical-json}}). A body that is signed together with
+its signer is the object `{"body": <body>, "signer": <KeyId>}`.
 
 The schema id is the only signature domain separation. No signing input
 carries a domain prefix of its own. A signature that would cover a
@@ -607,45 +723,241 @@ digest of a Chio object covers the wrapper over that object's canonical
 body instead. Domain strings inside hash and commitment inputs (digests,
 identifiers, commitments) are not signature prefixes and are unaffected.
 
-Ed25519 signs the 88 wrapper bytes. ML-DSA-65 signs the 88 wrapper bytes
-with an empty FIPS 204 context string. P-256 signs with ECDSA over
-SHA-256 of the wrapper. P-384 signs with ECDSA over SHA-384 of the
-wrapper. Hybrid signatures sign the same 88 bytes with both halves.
-Signature encodings are unchanged ({{key-encoding}}).
+A verifier MUST refuse a message whose length is not 152 octets, or
+whose first 24 octets differ from the prefix above, before any
+cryptographic check. A signer signs no canonical body directly and no
+text that a caller supplies. Changing either wrapper hash or the layout
+requires a new prefix string.
 
-Both inner hashes are SHA-256, which caps the collision resistance of
-every signature at 128 bits, including P-384 and ML-DSA-65. Changing
-either hash or the layout requires a new prefix string.
+Each registered schema id belongs to exactly one authority role, such
+as receipt signing, capability issuance, or checkpoint signing, and
+each key is enrolled for exactly one role. A role signer MUST refuse a
+wrapper whose schema digest (octets 24 through 87) is not the digest of
+a schema id of its role. A verifier resolves keys for the role that it
+expects at the call site, and MUST refuse a key enrolled for another
+role even when the signature is valid. `TODO(pq-code)`: the closed list
+of authority roles, as fixed in the implementation.
 
 Exempt formats, a closed list: JWS signing inputs ({{RFC7515}},
 including local authorization server access tokens, other JWTs,
 OpenID4VP request and response objects and SD-JWT) and DSSE
 pre-authentication encoding. An external standard fixes their signing
-bytes, so they do not use the wrapper. Every other signature does.
+bytes, so they do not use the wrapper. Every other signature does. The
+message spaces are disjoint: a JWS signing input never contains a zero
+octet, octet 23 of every wrapper is zero, and a DSSE pre-authentication
+encoding opens with `DSSEv1` and a space. A key enrolled for an exempt
+format MUST be refused for every wrapper schema id, and a key enrolled
+for wrapper schema ids MUST be refused for every exempt format. A JWT
+that Chio issues uses the JOSE encoding of {{RFC9964}}: `kty` is `AKP`,
+`alg` is `ML-DSA-87`, and `kid` is the hexadecimal KeyId of the signing
+key.
 
 ## Artifact Signing Inputs {#signing-input}
 
 The projection is part of the protocol. Each signed artifact defines its
 signing body and its schema id, and its signature covers the signing
 wrapper ({{signing-wrapper}}) of that body under that id. Capability
-tokens include their schema and exclude their signature and algorithm
-hint. A receipt's signing body holds the computed identifier and
-identity projection. Delegation links, approvals, child receipts, and
+tokens include their schema and exclude their signature. A receipt's
+signing body holds the computed identifier and identity projection.
+Delegation links, approvals, child receipts, and
 checkpoints use their own body projections. Copying a signing rule from
 one artifact to another is not valid. The relevant sections define the
 exact bodies and schema ids.
 
-## Chio Key Identifiers {#did-chio}
+A signed artifact carries no member that names a signature algorithm.
+A strict decoder refuses an artifact that carries an `algorithm` member,
+or any other member that names a scheme, before any verification.
 
-The `did:chio` form in this version is `did:chio:` followed by the
-64 lowercase hexadecimal characters of an Ed25519 public key. It does
-not encode an ECDSA or composite key. Resolution constructs a local
-key document; it does not perform an online trust lookup. The key method
-identifier is the DID plus `#key-1`, with type
-`Ed25519VerificationKey2020`. Its `publicKeyMultibase` is `z` followed
-by base58btc of `0xed 0x01` and the raw key. Authentication and assertion
-references identify that method. Knowing the DID does not establish
-permission to issue capabilities or sign receipts for an operator.
+## Trust Modes and Key Directory {#trust-modes}
+
+A verifier uses exactly one of two trust modes:
+
+Mode A, pinned role keys:
+: The verifier's configuration lists, for each role that it checks,
+  the KeyIds that it trusts. There is no key directory and no seal.
+  Tests and single-node development use this mode. Mode A yields at
+  most the `signature-verified` result ({{verification-results}}).
+
+Mode B, pinned cold root:
+: The verifier pins one SLH-DSA-SHA2-256s cold-root public key
+  (`rpk1.`) and resolves every other key through the key directory.
+  The `archive-verified` result requires mode B.
+
+{{tab-key-structure}} lists the keys of a deployment in mode B.
+
+| Key | Scheme | Signs |
+|---|---|---|
+| Cold root | SLH-DSA-SHA2-256s, held offline | Seal-key delegations, operator-key enrolments, and suite succession, and nothing else |
+| Checkpoint-seal key | SLH-DSA-SHA2-256s | Seals of checkpoint heads ({{seals}}) |
+| Release-seal key | SLH-DSA-SHA2-256s | Seals of release manifests |
+| Operator key | ML-DSA-87 | Enrolment and rotation of leaf keys |
+| Leaf keys | ML-DSA-87 | Receipts, capability tokens, checkpoints, TLS certificates, transport authentication, and every other role |
+{: #tab-key-structure title="Keys of a Deployment"}
+
+The cold root delegates each seal key with exactly one scope, a schema
+id. The cold root enrolls each operator key. An operator key enrolls
+and rotates leaf keys on its own signature; a leaf enrolment carries no
+seal. A seal on a leaf enrolment would add nothing, because an attacker
+who can forge ML-DSA-87 signatures can already forge them under
+enrolled keys. Each enrolment names exactly one role and, for an
+exempt-format key, exactly one exempt format. The cold-root statements
+sign under `chio.key-enrolment.v1`, `chio.seal-key-delegation.v1`, and
+`chio.suite-succession.v1`.
+
+The key directory is an append-only key log: a sequence of signed
+events (`Genesis`, `Enrol`, `Rotate`, `AbortRotation`, `Retire`,
+`Revoke`, `Suspend`, and `Recover`) whose heads are checkpoints sealed
+as in {{seals}}. A verifier in mode B resolves a KeyId for role R at log
+position P by replaying the directory to P. It returns the key only if
+the key is enrolled for R and its status at P permits verification
+({{key-status}}). This document does not define the event bodies.
+`TODO(pq-code)`: event names and bodies, as fixed at the
+implementation's body freeze.
+
+## Seals {#seals}
+
+A seal is an SLH-DSA-SHA2-256s signature ({{FIPS205}}; pure, empty
+context, with a fresh `opt_rand` for each seal) over the subject's own
+152-octet signing wrapper. It covers the same octets as the subject's
+ML-DSA-87 signature. A seal has no separate body and no schema id of
+its own. A sealed subject carries the subject with its ML-DSA-87
+signature, the KeyId of the seal key, and the seal as an `rsig1.`
+value. `TODO(pq-code)`: member names and placement for each stored
+record.
+
+Exactly three classes of subject carry a seal, and no other artifact is
+sealed:
+
+| Class | Sealed by | When |
+|---|---|---|
+| Checkpoint heads of the receipt log ({{checkpoints}}) and of the key log ({{trust-modes}}) | Checkpoint-seal key | About hourly, at clean shutdown, and on demand before an evidence export |
+| Release manifests | Release-seal key, beside the release builder's ML-DSA-87 signature | Each release |
+| Cold-root statements: operator enrolment, seal-key delegation, and suite succession | Cold root, whose signature is itself the seal | Each statement |
+{: #tab-sealed-classes title="Sealed Subject Classes"}
+
+In mode B, a verifier of a sealed class requires both a valid
+ML-DSA-87 signature and a valid seal, so a forgery needs a break of
+both schemes. A cold-root statement carries only its SLH-DSA-SHA2-256s
+signature. A verifier MUST refuse a seal whose key is not delegated for
+the subject's schema id, is not yet delegated at the subject's log
+position, or is revoked.
+
+A sealer:
+
+1. takes its subject from an independent source: the local log store
+   for a checkpoint head, and a human operator for a release manifest
+   or an operator key;
+
+2. MUST NOT seal a signed message that it received over a network;
+
+3. MUST verify every seal that it produces before it releases the
+   seal, because a fault during hash-based signing can disclose key
+   material; and
+
+4. for checkpoint heads, runs as a process separate from the kernel.
+   Checkpoint issuance does not wait for the sealer.
+
+{{security-suite}} states what the seal delivers and what it does not.
+
+## Key Status and Revocation {#key-status}
+
+These rules govern the status of a key in the key directory. They are
+separate from the revocation of capability tokens ({{revocation}}).
+
+1. A key's status is evaluated at the artifact's anchored position in
+   the log, not at the time of verification. A key revocation carries a
+   log position and denies artifacts anchored after that position.
+
+2. An artifact that is proven under a sealed checkpoint head that
+   precedes a revocation stays valid.
+
+3. An unsealed `Revoke` or `Retire` event is provisional. The next
+   sealed head confirms it or drops it. A verifier reports a
+   provisional revocation as provisional. Until the next sealed head
+   rules on it, a provisional revocation denies new artifacts under the
+   key. A forged revocation is undone this way without re-use of a
+   KeyId, which the key log forbids.
+
+4. A `Suspend` event is signed by the ML-DSA-87 keys of the recovery
+   quorum and is unsealed. It stops new signatures under the active key
+   from being honored until a sealed `Recover` event. It is the
+   emergency path for an active key that cannot otherwise be revoked.
+
+5. An `AbortRotation` event is unsealed. It needs the signatures of
+   both the active and the pending key, or of the recovery quorum.
+
+6. No unsealed event reinstates a revoked key. Reinstatement is a new
+   enrolment.
+
+## Quorum Certificates {#quorum-certificates}
+
+Where a decision needs the agreement of several key holders, Chio
+collects independent signatures and does not aggregate them. A quorum
+certificate holds exactly `t` entries from distinct members, in
+ascending order of `member_id`, a KeyId. Each entry is an ML-DSA-87
+signature over the signing wrapper under
+`chio.quorum.authorization.v1`. A verifier MUST refuse a certificate
+that holds a number of entries other than `t`, repeats a member, is out
+of order, names a key that is not a member, or has an entry whose
+signature does not verify. The signatures are independent, so
+rogue-key attacks on aggregated signatures do not apply.
+`TODO(pq-code)`: the body that each member signs.
+
+This document uses quorum certificates only for the recovery quorum of
+{{key-status}}. Federation rosters are companion work
+({{related-work}}). Threshold approval ({{threshold-approval}}) also
+counts independent signatures, under its own schema ids.
+
+## Verification Results {#verification-results}
+
+A verifier reports one of two results, and never a bare success:
+
+| Result | Meaning | Trust mode |
+|---|---|---|
+| `signature-verified` | The ML-DSA-87 signature is valid over the expected wrapper, under a key trusted for the expected role. | A or B |
+| `archive-verified` | Signature-verified; the artifact is included under a checkpoint; a consistency proof links that checkpoint to a sealed head whose seal verifies under a delegated checkpoint-seal key; and every signer key had a status that permits verification at the artifact's anchored position. | B |
+{: #tab-verification-results title="Verification Results"}
+
+An offline verifier of an evidence bundle MUST require
+`archive-verified`. A checkpoint head presented for archive
+verification without its seal yields at most `signature-verified`, so a
+verifier that requires `archive-verified` detects a stripped seal.
+`TODO(pq-code)`: the evidence-bundle format and the error code for
+each failed condition.
+
+## Sizes and Presentation {#sizes}
+
+An ML-DSA-87 public key is 2592 octets, a signature is 4627 octets, and
+a seal is 29792 octets. A receipt is about 6 KB, a capability token
+with three delegation links is about 25 KB, and a sealed checkpoint
+head is about 46 KB.
+
+A capability token does not fit in an HTTP header. An HTTP surface that
+presents tokens by reference takes the token once in a request body and
+returns a random 32-octet handle. The handle is valid only on the
+authenticated session or mutual-TLS identity that presented the token.
+A content hash of a token can identify the token, but it never
+authorizes a call. A Chio sender proof is carried in a request body,
+never in an HTTP header. The HTTP presentation surface is outside this
+document; the native transport and the MCP binding defined here do not
+use handles.
+
+## Chio DIDs {#did-chio}
+
+`did:chio` is the only DID method that Chio accepts or emits. A
+`did:chio` identifier is `did:chio:` followed by a KeyId
+({{key-id}}) as 64 lowercase hexadecimal characters. The `did:web`,
+`did:key`, and `did:jwk` methods are not accepted as inputs.
+
+Resolution is local and self-certifying. It does not perform an online
+trust lookup. The DID names a KeyId, and the key octets come from the
+three sources of {{key-id}}. The key method identifier is the DID plus
+`#key-1`. Its public key is a JSON Web Key with `kty` `AKP` and `alg`
+`ML-DSA-87` ({{RFC9964}}). `TODO(pq-code)`: the verification method
+type name. Authentication and assertion references identify that
+method. A resolving environment can attach service endpoints, such as
+a receipt-log URL. Knowing the DID does not establish permission to
+issue capabilities or sign receipts for an operator.
 
 # Capability Tokens {#capabilities}
 
@@ -660,7 +972,7 @@ the kernel can dispatch a request.
 |---|---|---|
 | `schema` | `chio.capability.v1` string | Always |
 | `id` | String | Always |
-| `issuer`, `subject` | Encoded public keys | Always |
+| `issuer`, `subject` | KeyIds ({{key-id}}) | Always |
 | `scope` | Scope object | Always |
 | `issued_at`, `expires_at` | Unsigned 64-bit Unix seconds | Always |
 | `delegation_chain` | Array of links | When nonempty |
@@ -669,17 +981,16 @@ the kernel can dispatch a request.
 | `scope_attenuations` | Array | When nonempty |
 | `attenuation_proof` | Proof object | When present |
 | `budget_share_bps` | Unsigned 16-bit integer | When present |
-| `algorithm` | Algorithm hint | When non-default |
-| `signature` | Encoded signature | Always |
+| `signature` | `sig1.` signature ({{key-encoding}}) | Always |
 {: #tab-capability-fields title="Capability Token Fields"}
 
 The signing input is one flattened object containing every typed member
-above except `algorithm` and `signature`, with the same omission rules.
+above except `signature`, with the same omission rules.
 The `schema` member equals `chio.capability.v1`. A token that omits it
 or carries another value fails validation. The signature covers the
 signing wrapper ({{signing-wrapper}}) of the canonical JSON of that
 object under `chio.capability.v1`. The issuer MUST reject a signing
-operation whose actual key differs from `issuer`.
+operation whose actual key has a KeyId other than `issuer`.
 {{example-capability}} gives exact generated bytes.
 
 Verification uses only this signing body. A signature over the token
@@ -787,7 +1098,8 @@ When any matching tool grant has `dpop_required: true`, the hosted
 kernel requires a valid proof before invocation. The native proof is
 `{body,signature}`. Its body has `schema` (`chio.dpop_proof.v1`),
 `replay_authority`, `capability_id`, `tool_server`, `tool_name`,
-`action_hash`, `nonce`, `issued_at` (Unix seconds), and `agent_key`.
+`action_hash`, `nonce`, `issued_at` (Unix seconds), and `agent_key_id`,
+the KeyId of the subject key ({{key-id}}).
 `replay_authority` names the durable replay domain the verifier selects
 independently of the proof: `destination_store_uuid`,
 `dpop_authority_id`, `expectation_id`, `proof_ttl_secs`, and
@@ -795,11 +1107,14 @@ independently of the proof: `destination_store_uuid`,
 signing wrapper ({{signing-wrapper}}) of the canonical JSON of that body
 under `chio.dpop_proof.v1`. `action_hash` hashes canonical
 arguments only. This is capability/action proof of possession; it is
-distinct from the HTTP-method and URI JWT binding in {{RFC9449}}.
+distinct from the HTTP-method and URI JWT binding in {{RFC9449}}. A
+surface that carries this proof carries it in the request body, never
+in an HTTP header ({{sizes}}).
 
 The kernel checks schema, that `replay_authority` equals its activated
-authority, subject key, capability/server/tool/action bindings,
-freshness, signature, and durable nonce replay state. Freshness uses the
+authority, that `agent_key_id` equals the token's `subject`,
+capability/server/tool/action bindings, freshness, the signature under
+the subject key, and durable nonce replay state. Freshness uses the
 authority's `proof_ttl_secs` and `max_clock_skew_secs`; the expiration
 comparison is inclusive. The nonce's replay identity is
 `(nonce, capability_id)` within that authority and is retained through
@@ -809,13 +1124,13 @@ kernel with no activated replay authority refuses every required proof.
 
 ## Delegation {#delegation}
 
-A delegation link requires `capability_id`, `delegator`, `delegatee`,
-`timestamp`, `scope_hash` ({{chain-binding}}), and `signature`. It
+A delegation link requires `capability_id`, `delegator` and `delegatee`
+(both KeyIds), `timestamp`, `scope_hash` ({{chain-binding}}), and `signature`. It
 includes `attenuations` when nonempty, and `aggregate_budget` and
 `cumulative_approval` when present. The delegator signs the signing
 wrapper ({{signing-wrapper}}) of the canonical JSON of those typed
 fields except `signature` under `chio.delegation-link.v1`; the link has
-no schema member. The signer has to match `delegator`.
+no schema member. The signer's KeyId has to equal `delegator`.
 
 A chain verifier checks each link's signature and `scope_hash` presence,
 adjacent key connectivity, nondecreasing timestamps, and final delegatee
@@ -924,23 +1239,27 @@ it (lane COOP, After the test).
 ## Verification {#capability-verification}
 
 Portable full verification checks, in order: peer profile validity;
-issuer trust; optional-feature negotiation; algorithm-hint consistency
-and cryptographic floor; schema and signature; time; supplied direct-root
+issuer trust; optional-feature negotiation; schema and signature; time; supplied direct-root
 capability, if present; aggregate and cumulative budget bindings; chain shape; chain
 binding; and sibling-share admission. Time is valid exactly when
 `issued_at <= now < expires_at`, with no capability clock-skew allowance.
 The chain-binding step rejects a proof-bearing token with more than one
 delegation link; see the open issue in {{chain-binding}}.
 
+Issuer trust means that `issuer` resolves to a key trusted for the
+capability-issuance role ({{signing-wrapper}}, {{trust-modes}}). A
+successful signature check yields the `signature-verified` result
+({{verification-results}}).
+
 Failures deny admission. They distinguish untrusted issuer, invalid
-signature, rejected cryptographic floor, not-yet-valid, expired,
+signature, not-yet-valid, expired,
 attenuation violation, and budget split rejection. Some schema or proof
 errors occur inside signature reconstruction and surface as internal
 verification failures. The wire mapping is specified in {{errors}}.
 
 Hosted admission adds token/ancestor revocation, stored delegation
-lineage, exact subject binding (`agent_id` equals normalized subject-key
-encoding), scope resolution, proof of possession, governance, guards,
+lineage, exact subject binding (`agent_id` equals the subject KeyId;
+`TODO(pq-code)`: confirm the session agent identifier form), scope resolution, proof of possession, governance, guards,
 runtime and budget admission, credential reservation, and immediate
 dispatch revalidation. Checks can repeat across that boundary. A token
 verified earlier is not exempt from later revocation or changed state.
@@ -975,7 +1294,8 @@ features, not the complete `chio.capabilities.v1` negotiation object.
 
 # Receipts {#receipts}
 
-A receipt binds a kernel key to a recorded outcome. Its signature permits
+A receipt binds a kernel's signing key, named by its KeyId, to a
+recorded outcome. Its signature permits
 a verifier to detect changes to the signed record. The verifier separately
 decides whether to trust that key and what authority the recorded boundary
 supports. A trace of an observed call does not establish that the kernel
@@ -1007,9 +1327,9 @@ field to insert into the wire object. All names below are case-sensitive.
 | `trust_level` | Trust string | Always |
 | `metadata` | JSON value | When present |
 | `tenant_id` | String | When present |
-| `kernel_key` | Encoded public key | Always |
-| `algorithm` | Algorithm hint | When non-default |
-| `signature` | Encoded signature | Always |
+| `disclosure` | Disclosure commitment | When present |
+| `signer` | KeyId ({{key-id}}) | Always |
+| `signature` | `sig1.` signature ({{key-encoding}}) | Always |
 {: #tab-receipt-fields title="Receipt Fields"}
 
 The action has `parameters` (any JSON value) and `parameter_hash`.
@@ -1089,23 +1409,34 @@ this check.
 
 Let `J(x)` be the canonical JSON UTF-8 encoding in {{canonical-json}} and
 let `H(x)` be lowercase hexadecimal SHA-256. Construct the identity
-projection `I` from all typed receipt fields except `id`, `algorithm`,
-`signature`, and the selective-disclosure extension signature. Preserve
-the omission rules of {{receipt-structure}}. The identifier is:
+projection `I` from all typed receipt fields except `id`, `disclosure`,
+and `signature`. Preserve the omission rules of {{receipt-structure}}.
+The identifier is:
 
 ~~~
 id = H(J(I))
 ~~~
 
-Thus the kernel key, decision, content binding, action, evidence,
+Thus the signer, decision, content binding, action, evidence,
 attribution, metadata, and tenant are bound into the identifier. Field
 order in an incoming JSON object does not affect it. Unknown members
 discarded by a typed parser are outside this projection; consumers cannot
 infer that such members were authenticated. Extensions that change the
-projection need a separately defined profile. A base-profile consumer
-MUST reject `bbs_projection_version` or `bbs_signature`, or route the
-object to the separately defined selective-disclosure profile. This
-document does not define that extension's projection or signing wrapper.
+projection need a separately defined profile.
+
+A receipt that supports selective disclosure carries a `disclosure`
+object with the members `projection_version`, `message_count`, and
+`root`. `root` is the root of a salted SHA-256 Merkle commitment over
+the receipt's disclosable fields. The salts derive from a random seed
+chosen for each receipt, not from the receipt identifier. `disclosure`
+is outside the identity projection `I` and inside the signing body
+({{receipt-signing}}), so the receipt signature covers it. A
+presentation of disclosed fields is signed by the key that the receipt
+names as its subject. This document does not define the projection,
+the salt derivation, or the presentation format; selective disclosure
+is companion work ({{related-work}}). `TODO(pq-code)`:
+confirm the commitment members and the signing body at the
+implementation's body freeze.
 
 ## Signing {#receipt-signing}
 
@@ -1119,21 +1450,21 @@ under `original_metadata` before the nonce is inserted. An empty
 pre-binding identifier does not insert a nonce. A verifier cannot assume
 every receipt carries one.
 
-Without selective-disclosure extension material, the signing body is
-exactly the canonical UTF-8 encoding of:
+The signing body is exactly the canonical UTF-8 encoding of:
 
 ~~~
-{"id": <computed identifier>, "body": <identity projection I>}
+{"id": <computed identifier>, "body": <projection B>}
 ~~~
 
-The angle-bracket notation describes a projection, not a JSON example.
-The kernel MUST reject a signing operation whose actual key differs from
-the embedded `kernel_key`. The signature covers the signing wrapper
-({{signing-wrapper}}) of that body under `chio.receipt.v1`, not the
-wire envelope or the identity projection by itself. The optional
-`algorithm` hint is outside the signed projection. {{key-encoding}}
-defines the self-describing signature encodings. {{examples}} contains
-a generated receipt, its exact signing body, and its signing wrapper.
+`B` is the identity projection `I` plus the `disclosure` member when
+the receipt carries one. The angle-bracket notation describes a
+projection, not a JSON example. The kernel MUST reject a signing
+operation whose actual key has a KeyId other than `signer`. The
+signature is an ML-DSA-87 signature ({{signature-suites}}) over the
+signing wrapper ({{signing-wrapper}}) of that body under
+`chio.receipt.v1`, not over the wire envelope or the identity
+projection by itself. {{examples}} contains a generated receipt, its
+exact signing body, and its signing wrapper.
 
 ## Receipt Lineage {#receipt-lineage}
 
@@ -1148,8 +1479,9 @@ The lineage statement uses camelCase names. Its signed body contains
 `schema` (`chio.receipt_lineage_statement.v1`), `id`, `parentReceiptId`,
 `childReceiptId`, `parentRequestId`, `childRequestId`,
 `parentSessionAnchor`, `childSessionAnchor`, `relationKind`,
-`evidenceClass`, `issuedAt`, and `kernelKey`; `continuationTokenId` is
-included when present. The session-anchor reference and governed
+`evidenceClass`, `issuedAt`, and `kernelKey`, the KeyId of the signing
+kernel key; `continuationTokenId` is included when present.
+`TODO(pq-code)`: confirm the member name of the signer KeyId. The session-anchor reference and governed
 continuation are defined in {{call-chain-continuation}}. Relations in
 this document are `local_child` and `continued`. The signature covers
 the signing wrapper ({{signing-wrapper}}) of the canonical body,
@@ -1169,8 +1501,9 @@ child-ordinal claim for ordinary receipt verification.
 A child operation can end without being a mediated tool decision. Its
 receipt carries `id`, `session_id`, `parent_request_id`, `request_id`,
 `operation_kind`, `timestamp`, `terminal_state`, `outcome_hash`,
-`policy_hash`, `kernel_key`, and `signature`. `metadata` and `algorithm`
-use the ordinary presence rules. Its identifier is a producer-assigned
+`policy_hash`, `signer` (a KeyId), and `signature`. `metadata` uses the
+ordinary presence rules. `TODO(pq-code)`: confirm the child receipt
+signer member name. Its identifier is a producer-assigned
 string, not the content address of {{receipt-identifier}}.
 
 Operation kinds are `tool_call`, `create_message`, `create_elicitation`,
@@ -1181,16 +1514,16 @@ Operation kinds are `tool_call`, `create_message`, `create_elicitation`,
 with a string `reason`.
 
 The child signature covers the signing wrapper ({{signing-wrapper}}) of
-the canonical JSON of its body, including `id` and excluding `algorithm`
-and `signature`, under `chio.child-request-receipt.v1`. It has no
+the canonical JSON of its body, including `id` and excluding
+`signature`, under `chio.child-request-receipt.v1`. It has no
 ordinary receipt signing body or signing nonce. A successful child
 outcome hashes canonical JSON of `{"outcome":"result","result":value}`;
 an error hashes `{"outcome":"error","message":text}`. An ordinary
 operation error can be a completed child operation. Child completion
 therefore does not mean that its result succeeded or was authorized. A
-child verifier MUST verify the canonical child body under its embedded
-signing key, and a consumer accepting it as evidence MUST separately
-authorize that signer and apply any configured cryptographic floor. It
+child verifier MUST verify the canonical child body under the key that
+`signer` names, and a consumer accepting it as evidence MUST resolve
+that KeyId to a key trusted for the receipt-signing role. It
 MUST NOT apply the ordinary receipt content-addressed identifier or
 signing body to a child receipt. Signature verification does not
 recompute `outcome_hash`.
@@ -1203,26 +1536,27 @@ the distinct preimage and checks in {{child-receipts}}:
 1. Parse the typed fields and apply the kind, boundary, decision, and
    trust coherence rules in {{receipt-kinds}}.
 2. Reconstruct `I`, recompute `H(J(I))`, and reject a different `id`.
-3. Reconstruct the signing body and its signing wrapper under
-   `chio.receipt.v1`, and verify the signature using the
-   embedded key and signature encoding. Reject an algorithm mismatch
-   between the key and signature. The verifier MUST reject a present
-   `algorithm` hint that does not match the signature encoding, whether
-   or not it applies a cryptographic floor; the hint is outside the
-   signed wrapper, so altering it leaves the signature valid. When a
-   cryptographic floor is applied, also enforce the floor.
-4. Check whether the kernel key belongs to the verifier's configured
-   trusted set. A self-consistent record signed by an untrusted key is
-   not accepted as evidence of that verifier's kernel.
+3. Resolve `signer` to a key trusted for the receipt-signing role: a
+   key pinned for that role (trust mode A) or a key enrolled for that
+   role in the key directory at the receipt's anchored position (trust
+   mode B) ({{trust-modes}}, {{key-status}}). A key found only in an
+   unsigned `keys` side table names octets but grants no trust
+   ({{key-id}}). A self-consistent record signed by an untrusted key
+   is not accepted as evidence of that verifier's kernel.
+4. Reconstruct the signing body and its signing wrapper under
+   `chio.receipt.v1`, and verify the ML-DSA-87 signature under the
+   resolved key. Success yields `signature-verified`
+   ({{verification-results}}). A verifier that also checks inclusion
+   under a sealed checkpoint head ({{checkpoints}}) can report
+   `archive-verified`.
 5. If checking action integrity, recompute `parameter_hash` from
    `action.parameters`. If checking content integrity, obtain the output
    and its producer profile, then recompute its content binding.
 6. Evaluate the policy identity, time, tenant, attribution, and any
    lineage evidence against the verifier's own application policy.
 
-Generic signature verification supplies steps 1 through 3. The binding
-verification profile additionally checks parameter integrity and signer
-membership. Freshness, external content, and the operational meaning of
+Signature verification supplies steps 1 through 4. The binding
+verification profile additionally checks parameter integrity. Freshness, external content, and the operational meaning of
 metadata remain separate checks. A field named `trust_level` or
 `evidenceClass` never replaces those checks.
 
@@ -1374,13 +1708,12 @@ The token's `aggregate_invocation_budget` is an object with `scope`
 a root binding and delegation. Delegation-family scope requires one.
 Neither this object nor its root body has an epoch member.
 
-The signed root binding has `body`, `signature`, and the non-default
-`algorithm` hint when supplied. The body has:
+The signed root binding has `body` and `signature`. The body has:
 
 * `schema`: `chio.aggregate-budget-root.v1`.
 * `root_capability_id`, `root_capability_hash`, `root_scope_hash`:
   strings committing the root token and scope.
-* `root_issuer`, `root_subject`: encoded public keys.
+* `root_issuer`, `root_subject`: KeyIds ({{key-id}}).
 * `max_invocations`: unsigned 32-bit integer.
 * `root_expires_at`: unsigned 64-bit Unix seconds.
 
@@ -1429,16 +1762,15 @@ B. A root-binding signer MUST use the key identified by B.root_issuer
 and sign the signing wrapper ({{signing-wrapper}}) of C(B) under
 `chio.aggregate-budget-root.v1`.
 
-The signature is placed beside body, with a non-default algorithm
-hint when supplied. A verifier MUST reject an unsupported body schema,
-a present algorithm hint inconsistent with the signature, or a failed
-signature under B.root_issuer. A verifier comparing the binding with
+The signature is placed beside body. A verifier MUST reject an
+unsupported body schema or a failed signature under the key that
+B.root_issuer names. A verifier comparing the binding with
 R MUST require equality of root_capability_id, root_capability_hash,
 root_issuer, root_subject, max_invocations, root_expires_at, and
 root_scope_hash with their recomputed root values.
 
-For the complete binding E, including its signature and any
-non-default algorithm hint, the descendant marker digest is:
+For the complete binding E, including its signature, the descendant
+marker digest is:
 
     H("chio.aggregate-budget-root-binding-digest.v1" || 0x00 || C(E))
 
@@ -1561,9 +1893,9 @@ A `chio.execution_nonce.v1` signer MUST sign the signing wrapper
 ({{signing-wrapper}}) of the typed canonical JSON of the complete nonce
 body, including each optional body member that is present, under
 `chio.execution_nonce.v1`. The signature is beside nonce,
-not inside it. Reference kernel issuance uses its Ed25519 key; the
-schema's additional signature spellings do not establish an additional
-nonce issuance backend. Reference nonce identifiers are UUIDv7 strings and
+not inside it. The kernel signs the nonce with an ML-DSA-87 key
+enrolled for the role that owns `chio.execution_nonce.v1`
+({{signing-wrapper}}). `TODO(pq-code)`: confirm that role. Reference nonce identifiers are UUIDv7 strings and
 the default lifetime is 30 seconds. Enforcement of this body-only
 profile is an explicit runtime choice and is off by default.
 
@@ -1590,8 +1922,9 @@ A consumer recognizing chio.mediated_spend.v1 through the
 authoritative-spend receipt predicate MUST reject the receipt unless
 every following condition holds:
 
-1. The receipt signature is valid under its embedded kernel_key and
-   that key belongs to the consumer's admitted kernel signer set.
+1. The receipt signature is valid under the key that its signer
+   KeyId names, and that key belongs to the consumer's admitted kernel
+   signer set.
 2. receipt_kind is mediated_decision, boundary_class is prevent,
    trust_level is mediated, the decision is allow, and
    observation_outcome is absent.
@@ -1604,8 +1937,8 @@ every following condition holds:
 6. The nonce's capability_id, tool_server, tool_name, and
    parameter_hash equal the receipt's corresponding call fields.
 7. The nonce signature over the signing wrapper of the complete nonce
-   body under chio.execution_nonce.v1 verifies under the same admitted
-   kernel_key.
+   body under chio.execution_nonce.v1 verifies under a key that the
+   same admitted kernel holds for the nonce-signing role.
 
 This predicate does not independently check nonce subject_id,
 request_id, schema, expiry, replay state, or the guarantee floor.
@@ -1673,7 +2006,7 @@ the required fields below and omit an optional field that has no value.
 | budget_remaining | unsigned 64-bit integer | required | Recorded remaining amount. Reconciled paths subtract committed units from the recorded total, saturating at zero; an exhaustion denial can record the total without reading current usage. |
 | budget_total | unsigned 64-bit integer | required | Recorded grant ceiling or path-specific bounded envelope. The inline path uses the maximum u64 value when no total ceiling exists. |
 | delegation_depth | unsigned 32-bit integer | required | Recorded delegation-chain depth. |
-| root_budget_holder | string | required | Recorded holder identifier; inline receipts use the capability issuer key encoding. |
+| root_budget_holder | string | required | Recorded holder identifier; inline receipts use the capability issuer KeyId. |
 | settlement_status | string | required | not_applicable, pending, settled, or failed. |
 | payment_reference | string | omitted when absent | Optional external reference; settlement rails are outside this document. |
 | cost_breakdown | JSON value | omitted when absent | Optional itemized report. |
@@ -1927,9 +2260,9 @@ deny the call if any item fails:
    * `parentRequestId` differs from the call's request identifier;
 
    * if the capability token has a delegation chain ({{delegation}}),
-     `delegatorSubject` equals the public key string ({{key-encoding}})
-     of the `delegator` of the last link, and `originSubject` equals
-     that of the first link;
+     `delegatorSubject` equals the KeyId ({{key-id}}) in the
+     `delegator` of the last link, and `originSubject` equals that of
+     the first link;
 
    * if the kernel evaluates the call within a parent request of the
      same session, `parentRequestId` equals that parent's request
@@ -2086,27 +2419,29 @@ one request by one subject. All member names are snake_case.
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `id` | string | REQUIRED | Token identifier. |
-| `approver` | string | REQUIRED | Public key of the signer ({{key-encoding}}). |
-| `subject` | string | REQUIRED | Subject key of the capability token that authorizes the call. |
+| `approver` | string | REQUIRED | KeyId of the signer ({{key-id}}). |
+| `subject` | string | REQUIRED | Subject KeyId of the capability token that authorizes the call. |
 | `governed_intent_hash` | string | REQUIRED | Intent hash ({{governed-intent-hash}}). |
 | `request_id` | string | REQUIRED | Request identifier of the call. |
 | `threshold_proposal_hash` | string | OPTIONAL | Digest of the proposal that the token votes on ({{threshold-approval}}). |
 | `issued_at` | integer | REQUIRED | Start of validity, Unix seconds. |
 | `expires_at` | integer | REQUIRED | End of validity, exclusive, Unix seconds. |
 | `decision` | string | REQUIRED | `approved` or `denied`. |
-| `algorithm` | string | OPTIONAL | `ed25519`, `p256`, `p384`, or `hybrid`. Informational; omitted when absent or `ed25519`. |
-| `signature` | string | REQUIRED | Signature by `approver` ({{signature-suites}}). |
+| `signature` | string | REQUIRED | ML-DSA-87 signature by `approver` ({{key-encoding}}). |
 {: #tab-approval-token title="Approval Token Members"}
 
 The approver signs the signing wrapper ({{signing-wrapper}}) of the
-canonical JSON of the token without `algorithm` and `signature` under
+canonical JSON of the token without `signature` under
 `chio.governed-approval-token.v1`.
 The token digest is the lowercase hexadecimal SHA-256 digest of the
 ASCII bytes `chio.governed-approval-token.v1`, one zero byte, and the
 canonical JSON of the whole token, `signature` included.
 
 The following token is taken from the schema fixtures of the reference
-implementation. Its hashes and signature are placeholders. It is a vote
+implementation. Its hashes, KeyIds, and signature are placeholders. The
+signature is shortened; a `sig1.` value has 6175 characters
+({{key-encoding}}). `TODO(pq-code)`: refresh this example from the
+regenerated schema fixtures. It is a vote
 on a threshold proposal; a singular token omits
 `threshold_proposal_hash`.
 
@@ -2127,9 +2462,7 @@ on a threshold proposal; a singular token omits
   "issued_at": 110,
   "expires_at": 190,
   "decision": "approved",
-  "signature": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\
-  aaaaaaaaaa"
+  "signature": "sig1.AAAA...AAAA"
 }
 ~~~
 
@@ -2191,9 +2524,10 @@ out of scope ({{scope}}). A requirement has:
   kernel's active policy hash;
 
 * an eligible set of 1 to 32 approvers, each a JSON object with the
-  string members `identifier` and `public_key`. Identifiers are unique,
-  not empty, free of leading and trailing white space and of control
-  characters; public keys are unique;
+  string members `identifier` and `public_key`, the approver's KeyId.
+  Identifiers are unique, not empty, free of leading and trailing white
+  space and of control characters; KeyIds are unique.
+  `TODO(pq-code)`: confirm the member name of the approver KeyId;
 
 * a threshold from 1 to the number of eligible approvers;
 
@@ -2222,9 +2556,8 @@ a proposal with members that {{tab-threshold-proposal}} does not list.
 | `eligible_set_digest` | string | REQUIRED | Eligible set digest. |
 | `proposal_created_at` | integer | REQUIRED | Start of the voting window, Unix seconds. |
 | `proposal_deadline` | integer | REQUIRED | End of the voting window, exclusive, Unix seconds. |
-| `policy_authority` | string | REQUIRED | Public key of the signer. |
-| `algorithm` | string | OPTIONAL | As for approval tokens. |
-| `signature` | string | REQUIRED | Signature by `policy_authority`. |
+| `policy_authority` | string | REQUIRED | KeyId of the signer. |
+| `signature` | string | REQUIRED | ML-DSA-87 signature by `policy_authority`. |
 {: #tab-threshold-proposal title="Threshold Proposal Members"}
 
 The four digest members are 64 lowercase hexadecimal characters.
@@ -2232,14 +2565,16 @@ The four digest members are 64 lowercase hexadecimal characters.
 trailing white space. `threshold` is greater than 0, and
 `proposal_created_at` is less than `proposal_deadline`. The policy
 authority signs the signing wrapper ({{signing-wrapper}}) of the
-canonical JSON of the proposal without `algorithm` and `signature` under
+canonical JSON of the proposal without `signature` under
 `chio.threshold-approval-proposal.v1`. The proposal digest is the
 SHA-256 digest, in lowercase hexadecimal, of the ASCII bytes
 `chio.threshold-approval-proposal.v1`, one zero byte, and the canonical
 JSON of the whole proposal, `signature` included.
 
 The following proposal is taken from the schema fixtures of the
-reference implementation; its digests and signature are placeholders.
+reference implementation; its digests, KeyIds, and signature are
+placeholders, and the signature is shortened as in the approval token
+example.
 
 ~~~ json
 =============== NOTE: '\' line wrapping per RFC 8792 ================
@@ -2263,9 +2598,7 @@ reference implementation; its digests and signature are placeholders.
   "proposal_deadline": 200,
   "policy_authority": \
   "6666666666666666666666666666666666666666666666666666666666666666",
-  "signature": "7777777777777777777777777777777777777777777777777777\
-  777777777777777777777777777777777777777777777777777777777777777777\
-  7777777777"
+  "signature": "sig1.BBBB...BBBB"
 }
 ~~~
 
@@ -2302,8 +2635,8 @@ The kernel MUST verify a threshold set as follows, at the current time
    than `proposal_deadline`, and its `expires_at` is at most
    `proposal_deadline`.
 
-8. Each token's `approver` is the public key of an eligible approver,
-   and its signature verifies. The kernel's trusted issuer keys do not
+8. Each token's `approver` is the KeyId of an eligible approver, and
+   its signature verifies under that key. The kernel's trusted issuer keys do not
    apply to votes.
 
 9. No two tokens share an `id`, a token digest, or an `approver`. The
@@ -2410,7 +2743,7 @@ of the canonical JSON of all its members except `signature`, under
 An upstream proof is a statement by the delegator that handed the call
 chain to the caller. It has the call-chain members of
 {{tab-governed-call-chain}} together with `signer` and `subject`
-(public key strings), `issuedAt` and `expiresAt` (integers, Unix
+(KeyIds), `issuedAt` and `expiresAt` (integers, Unix
 seconds), and `signature`. The kernel MUST deny the call unless the
 signature verifies; `issuedAt <= now < expiresAt`; `subject` equals the
 capability token's `subject`; the capability token has a delegation
@@ -2425,13 +2758,13 @@ child call:
 |---|---|---|---|
 | `schema` | string | REQUIRED | Continuation schema. |
 | `tokenId` | string | REQUIRED | Token identifier. |
-| `signer` | string | REQUIRED | Public key of the signer. |
-| `subject` | string | REQUIRED | Subject key of the child's capability token. |
+| `signer` | string | REQUIRED | KeyId of the signer. |
+| `subject` | string | REQUIRED | Subject KeyId of the child's capability token. |
 | `chainId`, `parentRequestId`, `originSubject`, `delegatorSubject` | string | REQUIRED | As in {{tab-governed-call-chain}}. |
 | `parentReceiptId` | string | OPTIONAL | As in {{tab-governed-call-chain}}. |
 | `parentReceiptHash` | string | OPTIONAL | SHA-256 digest of the canonical JSON of the parent receipt, signature included, with no prefix. |
 | `parentSessionAnchor` | object | OPTIONAL | Reference to the parent's session anchor: `sessionAnchorId` and `sessionAnchorHash`, both strings. |
-| `currentSubject` | string | REQUIRED | Public key string of the child's subject. |
+| `currentSubject` | string | REQUIRED | KeyId of the child's subject. |
 | `parentCapabilityId` | string | OPTIONAL | `capability_id` of the last delegation link. |
 | `delegationLinkHash` | string | OPTIONAL | SHA-256 digest of the canonical JSON of the last delegation link without its `signature`. |
 | `governedIntentHash` | string | OPTIONAL | Intent hash of the child call. |
@@ -2450,7 +2783,7 @@ the call if a step fails:
 2. `issuedAt <= now < expiresAt`.
 
 3. `subject` equals the capability token's `subject`, and
-   `currentSubject` equals its public key string.
+   `currentSubject` equals that KeyId.
 
 4. `signer` is the kernel's own key, one of its trusted issuer keys
    ({{capability-verification}}), or the `delegator` of the last link
@@ -2466,8 +2799,8 @@ the call if a step fails:
    delegated capability token.
 
 7. If `parentReceiptId` names a receipt that the kernel holds, that
-   receipt's signature verifies under the kernel's algorithm policy
-   ({{receipt-verification}}). If it names no such receipt, the token
+   receipt's signature verifies under a key trusted for the
+   receipt-signing role ({{receipt-verification}}). If it names no such receipt, the token
    carries neither `parentReceiptHash` nor `parentSessionAnchor`. A
    token without `parentReceiptId` carries no `parentReceiptHash`.
 
@@ -2565,7 +2898,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 | `tree_size` | Positive integer | REQUIRED |
 | `merkle_root` | 32-octet hash | REQUIRED |
 | `issued_at` | Unsigned 64-bit integer | REQUIRED |
-| `kernel_key` | Public-key string ({{key-encoding}}) | REQUIRED |
+| `signer` | KeyId ({{key-id}}) | REQUIRED |
 | `previous_checkpoint_sha256` | String | OPTIONAL |
 | `chain_root` | 32-octet hash | OPTIONAL |
 {: #tab-checkpoint-fields title="Checkpoint Statement Body"}
@@ -2579,7 +2912,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 | `tree_size` | Number of leaves in this batch, not a cumulative log size. |
 | `merkle_root` | Root of the receipt batch tree. |
 | `issued_at` | Positive Unix timestamp in seconds. |
-| `kernel_key` | Key used to verify the statement signature. |
+| `signer` | KeyId of the key that signs the statement. |
 | `previous_checkpoint_sha256` | SHA-256 of the preceding canonical body, exactly 64 lowercase hexadecimal characters without `0x`. |
 | `chain_root` | Commitment to the checkpoint chain, subject to {{merkle-tree}}. |
 {: #tab-checkpoint-fields-meaning title="Checkpoint Statement Body Meanings"}
@@ -2590,8 +2923,8 @@ The body has no `log_id`. Producers MUST encode `merkle_root` and
 `chain_root` as `0x` followed by 64 lowercase hexadecimal characters.
 The compatibility decoder also accepts typed hashes without the `0x`
 prefix and accepts hexadecimal digits in either case; typed
-reserialization restores the producer form. Key and signature input
-compatibility follows {{key-encoding}}.
+reserialization restores the producer form. The `signer` KeyId and the
+`sig1.` signature follow {{key-id}} and {{key-encoding}} exactly.
 
 A verifier MUST reject an unsupported schema, a zero checkpoint number,
 zero batch start, inverted range, zero tree size, zero timestamp, or
@@ -2603,12 +2936,18 @@ The signer MUST sign the signing wrapper ({{signing-wrapper}}) of the
 canonical typed encoding of `body` alone, without the envelope
 signature, under `chio.checkpoint_statement.v1`. A verifier MUST
 reconstruct that typed body, serialize it according to
-{{canonical-json}}, build its signing wrapper, and verify the signature
-using `kernel_key` over the wrapper. It does not require the received
-JSON bytes to equal the signed body bytes. The reference issuer uses
-Ed25519; the generic verifier dispatches on matching encoded key and
-signature suites. Its ordinary Ed25519 check does not imply the
-additional weak-key checks of a strict-verification profile.
+{{canonical-json}}, build its signing wrapper, and verify the ML-DSA-87
+signature over the wrapper under the key that `signer` names, resolved
+for the checkpoint-signing role ({{signing-wrapper}}). It does not
+require the received JSON bytes to equal the signed body bytes.
+
+A checkpoint statement is a checkpoint head. A sealed checkpoint head
+also carries a seal by a delegated checkpoint-seal key over the same
+152-octet wrapper ({{seals}}). The checkpoint-seal key seals a head
+about hourly, at clean shutdown, and on demand before an evidence
+export; not every head is sealed. A receipt included under a
+checkpoint that a consistency proof links to a sealed head can be
+`archive-verified` ({{verification-results}}).
 
 `tree_size` is represented as a machine-sized unsigned integer in the
 reference implementation. Checkpoint sequence numbers used as chain-tree
@@ -2622,7 +2961,7 @@ For the local claim-log checkpointing profile, a checkpoint issuer MUST
 select a gap-free inclusive range ordered by claim-log entry sequence.
 For each `tool_receipt` or `child_receipt`, leaf data MUST be the
 canonical typed JSON of the full verified signed receipt, including its
-signature and kernel key. Other entry kinds are invalid for this batch
+signature and `signer`. Other entry kinds are invalid for this batch
 projection. Receipt identifiers alone are not the leaf data.
 
 For leaf data `b`, an implementation MUST compute its leaf hash as
@@ -2652,8 +2991,8 @@ checkpoint number 1, batch start 1, and no predecessor digest. Those
 store-genesis rules are separate from standalone statement validation.
 
 A local store accepting a checkpoint MUST verify the covered receipts,
-require every receipt's `kernel_key` to equal the checkpoint's
-`kernel_key`, and require the rebuilt batch's leaf count and root to
+require every receipt's `signer` to equal the checkpoint's `signer`,
+and require the rebuilt batch's leaf count and root to
 equal the signed `tree_size` and `merkle_root`. A mixed-signer receipt
 batch is invalid for this store profile.
 
@@ -2715,9 +3054,8 @@ when the path is empty. The nested inclusion objects have the format in
 {{inclusion-proofs}} and accept unknown members in the reference typed
 parser. Parsing acceptance does not establish a valid proof.
 
-The log identifier is `local-log-` followed by 64 lowercase hexadecimal
-characters: SHA-256 of the raw Ed25519 key bytes, or of the UTF-8 bytes
-of the normalized prefixed public-key encoding for another suite.
+The log identifier is `local-log-` followed by the checkpoint signer's
+KeyId ({{key-id}}). `TODO(pq-code)`: confirm the log identifier form.
 This proof profile supports adjacent checkpoints under one derived log
 identifier. A consistency verifier MUST reject a pair with different
 derived identifiers, and MUST compare every metadata field against the
@@ -2817,12 +3155,12 @@ explicitly; absence of a proof establishes no membership.
 ## Checkpoint Verification {#checkpoint-verification}
 
 A consumer that treats a checkpoint as evidence from an expected kernel
-MUST check its `kernel_key` against a separately configured trusted-key
-policy. Signature validity under a key carried in the statement does
-not establish that key's authority. This is a consumer-policy check;
-the reference standalone and checkpoint-set APIs do not take a
-trusted-key input. A stricter consumer profile can also require strict
-signature verification and signer validity intervals.
+MUST resolve its `signer` to a key trusted for the checkpoint-signing
+role, pinned (trust mode A) or enrolled in the key directory (trust
+mode B) ({{trust-modes}}). A signature under a key that only an
+unsigned side table supplies does not establish that key's authority.
+`TODO(pq-code)`: confirm that the standalone and checkpoint-set
+verification interfaces take the expected role and trusted keys.
 
 A checkpoint-set verifier for this profile MUST validate every
 statement and signature, reject duplicate checkpoint numbers and
@@ -2847,6 +3185,8 @@ continuity for the supplied, anchored views. It does not establish public
 append-only publication, complete receipt-family sequencing, or strong
 non-repudiation. A verifier can detect conflicting statements that it
 receives; it cannot detect a hidden competing view from these bytes alone.
+A seal does not change this. Forging a sealed head needs a break of both
+ML-DSA-87 and SLH-DSA-SHA2-256s, but the seal does not publish the head.
 External witnessing and publication policies need separate protocols and
 qualification and are outside this document.
 
@@ -3275,9 +3615,12 @@ The edge accepts tokens in one configured mode:
 
 * a static token, which has to equal the configured value;
 
-* a JWT {{RFC7519}}, signed with EdDSA, RS256, RS384, RS512, PS256,
-  PS384, PS512, ES256, or ES384 under a configured key or key set. The
-  edge rejects the token before its `nbf` time or at or after its `exp`
+* a JWT {{RFC7519}}, signed under a configured key or key set. A JWT
+  that Chio issues is signed with ML-DSA-87 ({{RFC9964}},
+  {{signing-wrapper}}). A JWT from an external identity provider can be
+  signed with EdDSA, RS256, RS384, RS512, PS256, PS384, PS512, ES256, or
+  ES384; these algorithms belong to the identity provider, not to Chio
+  ({{security-suite}}). The edge rejects the token before its `nbf` time or at or after its `exp`
   time when those claims are present. When the corresponding expected issuer, audience, or protected
   resource is configured, it checks `iss`, the audience or `resource`
   claim; it also checks configured scopes;
@@ -3668,14 +4011,14 @@ tenant authority ({{trust-control-credentials}}).
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
-| `subjectPublicKey` | string | REQUIRED | Subject key ({{key-encoding}}) |
+| `subjectPublicKey` | string | REQUIRED | Subject's ML-DSA-87 public key, a `pk1.` value ({{key-encoding}}) |
 | `scope` | object | REQUIRED | Requested scope ({{scope-and-grants}}) |
 | `ttlSeconds` | integer | REQUIRED | Requested lifetime in seconds |
 | `runtimeAttestation` | object | OPTIONAL | Runtime attestation statement; omitted when absent |
 {: #tab-issue-request title="Issuance Request Members"}
 
-The service signs the token with its authority key. The token's
-`subject` is `subjectPublicKey`, its `issued_at` is the current time,
+The service signs the token with its capability-issuance key. The
+token's `subject` is the KeyId of `subjectPublicKey` ({{key-id}}), its `issued_at` is the current time,
 and its `expires_at` is `issued_at` plus `ttlSeconds`, saturating at the
 unsigned 64-bit maximum (2^64 - 1). Its scope is the
 requested scope, to whose grants the service's issuance policy can add
@@ -3735,7 +4078,7 @@ encoding of `body` ({{signing-input}}).
 | `issuer` | string | REQUIRED | Party that grants the delegation |
 | `partner` | string | REQUIRED | Party that receives it |
 | `verifier` | string | REQUIRED | Service that may issue under the policy |
-| `signerPublicKey` | string | REQUIRED | Key that signs the policy ({{key-encoding}}) |
+| `signerPublicKey` | string | REQUIRED | Key that signs the policy ({{key-encoding}}). `TODO(pq-code)`: confirm whether this member carries a `pk1.` key or a KeyId. |
 | `createdAt` | integer | REQUIRED | Start of validity, in Unix seconds |
 | `expiresAt` | integer | REQUIRED | End of validity, in Unix seconds |
 | `ttlSeconds` | integer | REQUIRED | Largest lifetime of an issued token |
@@ -3815,7 +4158,7 @@ and the filters that are present all apply.
 | `minCost` | integer | whose charged cost, in minor units ({{monetary-amounts}}), is at least the value |
 | `maxCost` | integer | whose charged cost is at most the value |
 | `costCurrency` | string | whose charged cost is in this currency ({{ISO4217}}) |
-| `agentSubject` | string | whose subject key equals the value; the capability's subject key is used only when the receipt subject is absent |
+| `agentSubject` | string | whose subject KeyId equals the value; the capability's subject is used only when the receipt subject is absent |
 | `cursor` | integer | after this position ({{receipt-query-paging}}) |
 | `limit` | integer | up to this many; default 50, clamped to the range 1 to 200 |
 {: #tab-receipt-query title="Receipt Query Parameters"}
@@ -3970,6 +4313,11 @@ is empty; and `head`, the highest stored entry sequence number. Both
 forms answer 409 if the service has no revocation store and 503 if the
 store fails.
 
+Capability revocation is separate from the status of keys in the key
+directory ({{key-status}}). A revoked capability stays revoked. A key
+revocation denies the artifacts under that key that are anchored after
+the revocation's log position.
+
 A kernel learns of a revocation only when it checks. Before it
 dispatches a call, the kernel checks the revocation state of the
 token's `id` and of each capability in the token's delegation chain
@@ -4075,7 +4423,7 @@ or the MCP binding, inside the kernel at admission, from the kernel to a
 tool server at dispatch, and from the kernel to any verifier through the
 receipt. The kernel is the component that must be trusted at every
 boundary except the last, where the receipt lets a verifier check the
-kernel's statements with the kernel's public key.
+kernel's statements with a key that it trusts for the kernel.
 
 ## Transport Security {#security-transport}
 
@@ -4095,6 +4443,16 @@ A deployment that is missing a transport property that
 itself to a local development configuration. A deployment MUST NOT claim
 confidentiality, peer authentication, or replay resistance for traffic it
 carries in plaintext across a network.
+
+When both ends of a connection are Chio components, the connection MUST
+use TLS 1.3 with the key exchange group `MLKEM1024`
+{{I-D.ietf-tls-mlkem-11}} and no other group, and ML-DSA-87
+certificates. A listener that serves third parties uses TLS 1.3, MUST
+require the group `X25519MLKEM768` or `SECP384R1MLKEM1024`, and uses
+WebPKI certificates. A browser-facing listener uses a P-384 leaf key,
+because the WebPKI requires one; that key is the only classical private
+key that a Chio deployment holds. Chio performs no key exchange outside
+TLS and encrypts no data to a recipient's public key.
 
 A hosted edge can run behind a proxy that terminates TLS and passes the
 client certificate's thumbprint to the edge in a request header. The
@@ -4119,6 +4477,12 @@ constraint for sensitive or cross-host flows where the surface supports
 it, and SHOULD revoke a token as soon as its holder is suspected of
 compromise ({{revocation}}).
 
+An HTTP surface that presents capability tokens by reference
+({{sizes}}) returns a random handle bound to the session or mutual-TLS
+identity that presented the token. A stolen handle is useless on
+another session. A content hash of a token identifies the token but
+never authorizes a call, so knowing a token's hash grants nothing.
+
 A kernel records the nonces of sender proofs it has accepted, and a
 kernel that restarts or fails over without that record accepts a replayed
 proof again within the proof's lifetime. Deployments that run several
@@ -4127,11 +4491,14 @@ durable storage.
 
 ## Kernel Impersonation and Receipt Trust {#security-kernel-trust}
 
-A receipt carries the public key that signed it (`kernel_key`), so a
-valid signature proves only that the holder of that key signed the
-receipt. A verifier MUST check that `kernel_key` is a key it trusts for
-the kernel that it expects to have made the decision, using a key it
-obtained out of band, before it treats a receipt as evidence. Receipt
+A receipt names the key that signed it by KeyId (`signer`), so a valid
+signature proves only that the holder of that key signed the receipt.
+A verifier MUST resolve `signer` to a key that it trusts for the
+receipt-signing role of the kernel that it expects to have made the
+decision, pinned in its configuration or enrolled in a key directory
+whose cold root it pins ({{trust-modes}}), before it treats a receipt
+as evidence. A key that arrives only in an unsigned side table does not
+qualify ({{key-id}}). Receipt
 verification therefore depends on how a deployment distributes kernel
 keys; this document does not define a public transparency system for
 them ({{checkpoint-claims}}).
@@ -4170,16 +4537,68 @@ not share that state each admit children up to the full share, so a
 deployment that spreads one delegation family across kernel instances
 needs a single authority for that state to keep the bound.
 
-## Signature Algorithm Downgrade {#security-downgrade}
+## Cryptographic Suite and Security Claim {#security-suite}
 
-Keys and signatures identify their own algorithm ({{key-encoding}}), and
-a verifier rejects an `algorithm` hint that disagrees with the encoded
-signature. A verifier that requires post-quantum protection MUST enforce
-a minimum accepted signature suite and MUST reject a classical signature
-where that minimum requires a hybrid one ({{signature-suites}}). A
-verifier that enforces no minimum accepts classical and hybrid
-signatures alike, and so does not protect against an attacker who can
-produce a classical signature for a key the verifier trusts.
+Chio makes exactly one claim about its security level:
+
+> ML-DSA-87 signatures over a 128-bit-collision hash layer.
+
+Every KeyId, Merkle root, content hash, and scope hash is a SHA-256
+value, so anything that Chio binds by hash is bound at 128-bit
+collision strength. A signature's binding to its body goes through
+SHA-512 inside the signing wrapper ({{signing-wrapper}}). This document
+makes no other claim about security level.
+
+The SLH-DSA-SHA2-256s seal ({{seals}}) delivers exactly three things:
+
+1. Releases cannot be forged.
+
+2. Receipts under a sealed checkpoint head stay provable after a break
+   of ML-DSA-87.
+
+3. A cold root survives from which a replacement suite can be enrolled
+   ({{signature-suites}}).
+
+The seal does not protect live authorization. Capability tokens,
+sender proofs, session traffic, approvals, and unsealed receipts rest
+on ML-DSA-87 alone. An attacker who can forge ML-DSA-87 signatures can
+forge them under keys that are already enrolled.
+
+Chio has one suite and no member that names an algorithm, so there is
+no weaker suite for an attacker to select. A verifier refuses an
+artifact that carries an `algorithm` member ({{signing-input}}), a
+signed message that is not a 152-octet version 2 wrapper
+({{signing-wrapper}}), and any key or signature encoding outside
+{{tab-encodings}}.
+
+An attacker who removes the seal from a checkpoint head reduces at most
+an `archive-verified` result to `signature-verified`
+({{verification-results}}). A verifier that requires
+`archive-verified`, as an offline evidence verifier does, detects the
+stripped seal.
+
+An attacker who forges an unsealed key revocation achieves at most a
+provisional revocation, which the next sealed head drops
+({{key-status}}). Until then, the forged revocation denies new
+artifacts under the key; it does not invalidate artifacts proven under
+an earlier sealed head. A `Suspend` event needs the signatures of the
+recovery quorum.
+
+A signer that cannot draw fresh randomness fails rather than signing
+deterministically ({{signature-suites}}). A fault during hash-based
+signing can disclose key material, so a sealer verifies each seal
+before release and never seals a message that it received over a
+network ({{seals}}).
+
+A Chio deployment also depends on cryptography that third parties
+control: the algorithms of external identity providers' JWTs
+({{hosted-admission}}), WebPKI certificates and the hybrid key exchange
+groups of listeners that serve third parties ({{security-transport}}),
+attestation evidence chains ({{issuance}}), and the accounts and
+consensus of external ledgers used by settlement profiles. Their
+security is that of the third party. A Chio artifact that records such
+a dependency carries the third-party artifact's digest, not an
+algorithm member.
 
 ## Canonicalization {#security-canonicalization}
 
@@ -4238,7 +4657,9 @@ decides how independent the approvers are.
 
 A kernel signs its own checkpoints, so a kernel whose key is compromised,
 or a dishonest operator, can sign two checkpoints that disagree and show
-each to a different verifier. Consistency proofs let a verifier detect
+each to a different verifier. The checkpoint sealer takes its heads from
+the local log store ({{seals}}), so a sealed head does not prevent an
+operator who controls that store from equivocation. Consistency proofs let a verifier detect
 the disagreement when it holds both checkpoints
 ({{consistency-proofs}}); nothing in this document makes a verifier hold
 both. {{checkpoint-claims}} states what a verified checkpoint establishes.
@@ -4343,11 +4764,10 @@ registry group. Each uses Specification Required as defined in
 allocations below are requests, not assertions that IANA has assigned
 these values.
 
-String values in the message and artifact registries are case-sensitive
-ASCII names of 1 to 96 octets using lowercase letters, digits, underscore,
-hyphen, and period. Signature-suite names additionally permit plus.
-These are proposed registration rules; compatibility decoders can accept
-other key spellings as specified in {{key-encoding}}.
+String values in the suite, message, and artifact registries are
+case-sensitive ASCII names of 1 to 96 octets using lowercase letters,
+digits, underscore, hyphen, and period. These are proposed registration
+rules.
 
 A registration identifies its value, name, description, and a stable
 specification. The designated experts check uniqueness, complete
@@ -4556,25 +4976,30 @@ public specification before assigning any reserved value.
   Related-profile diagnostic name: `transaction_verifier_context_invalid`.
   Correct the pinned verifier trust context (keys, digests, authority documents, or settlement settings) and rerun the verifier.
 
-## Chio Signature Suites {#iana-signature-suites}
+## Chio Cryptographic Suites {#iana-signature-suites}
 
-The registration template is: suite name; public-key encoding;
-signature encoding; message preparation and hash; verification rule;
-and reference. Experts check that key and signature encodings are
-unambiguous and that composite suites specify every component and
-require all components to verify. {{signature-suites}} and
-{{key-encoding}} define the initial values:
+The registration template is: suite name; signature scheme and its
+parameters; seal scheme, if any; text encoding labels for keys,
+signatures, and seals, with their lengths; signing wrapper; key
+identifier derivation; and reference. Experts check that every encoding
+label is unique across all registered suites, that no label of one
+suite can be decoded as a value of another, and that the suite defines
+its key identifier derivation and its suite-succession statement.
 
-* `ed25519`: Ed25519, bare hexadecimal key and signature.
-* `p256`: ECDSA P-256 with SHA-256; SEC1 uncompressed key and DER signature.
-* `p384`: ECDSA P-384 with SHA-384; SEC1 uncompressed key and DER signature.
-* `ed25519+mldsa65`: Ed25519 and ML-DSA-65, composite encoding.
-* `p256+mldsa65`: ECDSA P-256 and ML-DSA-65, composite encoding.
-* `p384+mldsa65`: ECDSA P-384 and ML-DSA-65, composite encoding.
+No artifact carries a suite name. A suite is selected by a change to
+this specification and enrolled by a suite-succession statement
+({{signature-suites}}). Registering a value does not make an
+implementation accept artifacts of that suite.
 
-The envelope hint `hybrid` identifies a composite. It is not a seventh
-suite and does not select its components. The composite's encoded
-algorithm set selects them.
+The initial value is:
+
+`chio-pq-1`:
+: Signatures: ML-DSA-87 {{FIPS204}}, pure, hedged, with an empty
+  context string. Seal: SLH-DSA-SHA2-256s {{FIPS205}}, on the subject
+  classes of {{seals}}. Labels: `pk1.`, `sig1.`, `rpk1.`, and `rsig1.`
+  ({{key-encoding}}). Signing wrapper: `chio.signing-wrapper.v2`
+  ({{signing-wrapper}}). Key identifier: {{key-id}}. Reference: this
+  document.
 
 ## Chio Native Message Types {#iana-message-types}
 
@@ -4624,6 +5049,14 @@ Initial values in the scope of this document are:
   ({{threshold-approval}}).
 * `chio.checkpoint_statement.v1`: signed receipt checkpoint
   ({{checkpoint-statement}}).
+* `chio.key-enrolment.v1`: enrolment of a key into a role
+  ({{trust-modes}}).
+* `chio.seal-key-delegation.v1`: cold-root delegation of a seal key
+  ({{trust-modes}}, {{seals}}).
+* `chio.suite-succession.v1`: cold-root enrolment of a replacement
+  suite ({{signature-suites}}).
+* `chio.quorum.authorization.v1`: one member signature in a quorum
+  certificate ({{quorum-certificates}}).
 
 Approval tokens, delegation links, and child receipts do not gain a
 new schema member from this registration. Unsigned proof records do
@@ -4642,8 +5075,11 @@ The Chio Rust implementation is available at
 The contact is Connor Whelan, <mailto:connor@backbay.io>. It implements
 capability tokens, signed receipts, framed native messages, hosted MCP,
 trust-control endpoints, governed transactions, budget accounting, and
-receipt checkpoints. Cryptographic suite and operational support depend
-on the enabled build features and configuration.
+receipt checkpoints. It implements one cryptographic suite,
+`chio-pq-1`, and no build feature or configuration selects another.
+Operational support depends on configuration. `TODO(pq-code)`: confirm
+this paragraph, and the implementation revision that it describes,
+against the cutover merge.
 
 The inspected implementation profile is leader-local single-writer
 trust-control with eventual repair; hosted admission on one node or a
@@ -4670,9 +5106,9 @@ verification, budget holds, and governed transaction validation. A
 producer or consumer claiming conformance states its supported profile;
 parsing an artifact does not establish enforcement of its constraints.
 
-The implementation departs from two requirements of this document. Both
-are tracked for alignment and are recorded here, not as protocol
-behavior. First, it checks `scope_hash` on delegation links only when a
+The implementation departs from one requirement of this document. It
+is tracked for alignment and is recorded here, not as protocol
+behavior. The implementation checks `scope_hash` on delegation links only when a
 token carries an attenuation proof, nonempty `scope_attenuations`, or a
 budget share ({{chain-binding}}). For a plain delegation chain its
 compatibility path verifies link signatures, key connectivity,
@@ -4680,12 +5116,7 @@ timestamps, and depth, and accepts links that omit `scope_hash`, so it
 admits tokens that a conforming verifier rejects (work item
 DELEG-SCOPE-HASH). The binding vector `valid_delegated_capability`
 ({{test-vectors}}) has such a link; its corpus result does not cover
-this requirement. Second, its ordinary receipt signature check does not
-compare a present `algorithm` hint with the signature encoding; only its
-floor-aware receipt verifier does. A receipt whose unsigned hint was
-altered therefore passes the ordinary check, although
-{{receipt-verification}} requires rejecting it (work item
-RCPT-ALG-HINT).
+this requirement.
 
 The native conformance suite is in `tests/conformance/native/`. Its
 six scenario descriptors cover capability validation, delegation
@@ -4762,7 +5193,7 @@ do not establish a uniqueness claim against other capability systems.
 The WIMSE architecture {{I-D.ietf-wimse-arch-08}} addresses identity for
 workloads that call one another across systems, and RATS {{RFC9334}}
 defines how a verifier appraises attestation evidence. A Chio subject
-is a public key. A deployment can bind that key to a workload identity
+is a public key, named by its KeyId. A deployment can bind that key to a workload identity
 or accept attestation evidence at issuance ({{trust-control}}), but
 attestation does not by itself authorize a call ({{security}}).
 
@@ -4803,6 +5234,16 @@ not specify. Each could be specified in its own document:
 
 # Document History {#history}
 {:removeinrfc="true"}
+
+draft-whelan-chio-protocol-01:
+: Adopts the single cryptographic suite `chio-pq-1`: ML-DSA-87
+  signatures over a 152-octet signing wrapper, `pk1.` and `sig1.`
+  encodings, and KeyIds in signed bodies. Adds trust modes and the key
+  directory, SLH-DSA-SHA2-256s seals on three subject classes, key
+  status and provisional revocation, quorum certificates, the two
+  verification results, the selective-disclosure commitment, and the
+  Chio-to-Chio TLS profile. Rewrites the security claim and the suite
+  registry.
 
 draft-whelan-chio-protocol-00:
 : Initial version.

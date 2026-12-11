@@ -180,8 +180,11 @@ Residual risk:
 - trust rests on the integrity of the pinned key ids or cold root pin; the
   release root pin, installers and docs reach users over WebPKI (register
   row 16)
-- admission to the iroh gossip and blobs lanes rests on the Ed25519 endpoint
-  key alone (register row 11)
+- the iroh Ed25519 endpoint key is held but carries no security weight
+  (register row 11); `PeerAuthV1` gates every iroh lane, gossip and blobs
+  included, and a lane that cannot be gated is not offered
+- database links negotiate the driver's default groups and may fall back to a
+  classical group (register row 17)
 - an attacker who can forge ML-DSA-87 can impersonate a kernel on every live
   path (section 2.27)
 

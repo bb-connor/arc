@@ -86,7 +86,7 @@ The shipped v1 contract covers:
   report, receipt policy, and qualification artifact family for conservative
   cross-currency budget enforcement over that official web3 stack
 - one bounded `chio-anchor` runtime profile, discovery artifact, imported
-  OpenTimestamps secondary-lane contract, shared proof-bundle
+  OpenTimestamps and Solana memo secondary-lane contract, shared proof-bundle
   contract, and qualification artifact family over the official web3 stack
 - one bounded `chio-settle` runtime profile, finality report, qualification
   artifact family, and runbook over the official web3
@@ -135,7 +135,7 @@ The shipped v1 contract does not claim:
   compatibility beyond Chio's documented public identity-profile and routing
   contract
 - permissionless anchor discovery or arbitrary chain anchoring beyond Chio's
-  documented EVM and OpenTimestamps lanes
+  documented EVM, OpenTimestamps, and Solana memo lanes
 - arbitrary cross-chain fund routing, generic keeper authority, or direct fund
   release from Functions or paymaster infrastructure beyond Chio's documented
   bounded web3 interop surfaces
@@ -3336,13 +3336,20 @@ signer member name in `BatchHashInput`.
 
 #### Anchor batch public-witness lane (W2.3)
 
-The one witness lane is `ots`: an OpenTimestamps calendar commitment of the
-batch body hash, backed by Bitcoin proof-of-work. It carries no signature and
-is boundary-register row 10 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15). A local
-parse of an OpenTimestamps proof plus a Bitcoin attestation marker is
-self-assertable without trusted block-header evidence, and this version has no
-verifier for that evidence. An `ots` witness receipt is therefore advisory
-telemetry only.
+There are two witness lanes, both outside Chio's control:
+
+- `ots`: an OpenTimestamps calendar commitment of the batch body hash, backed
+  by Bitcoin proof-of-work. It carries no signature and is boundary-register
+  row 10 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15).
+- `solana_memo`: a timestamp memo carrying the batch body hash on Solana. Chio
+  verifies no Ed25519 signature on this lane. The chain's consensus is
+  boundary-register row 2.
+
+A local parse of an OpenTimestamps proof plus a Bitcoin attestation marker,
+or of a Solana memo transaction, is self-assertable without trusted chain
+evidence, and this version has no verifier for that evidence. A witness
+receipt from either lane is therefore advisory telemetry only. The Rekor lane
+is deleted.
 
 This version makes no public-witness claim. A verifier policy has no
 `require_public_witness` setting, no witness state upgrades a batch to a

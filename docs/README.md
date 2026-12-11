@@ -35,8 +35,8 @@ separate live contracts from reference material and historical roadmaps.
 - [Install guide](install/README.md) - how to obtain and run Chio
 - [Binary Distribution](install/BINARY_DISTRIBUTION.md) - prebuilt binary channels
 - [Homebrew](install/homebrew.md) - Homebrew tap and formula
-- [Publishing](install/PUBLISHING.md) - release publishing workflow
-- [Verify](install/VERIFY.md) - verifying downloaded artifacts
+- [Publishing](install/PUBLISHING.md) - release publishing workflow and release signing (ML-DSA-87 builder signature, SLH-DSA release seal)
+- [Verify](install/VERIFY.md) - verifying downloaded artifacts with `verify-release.sh` and OpenSSL 3.5
 - [Format Stability](release/FORMAT_STABILITY.md) - what previews promise about formats
 
 ## Release
@@ -78,7 +78,7 @@ The primary live release documents. Auditors and operators start here.
 ### Identity and trust
 
 - [Agent Passport Guide](reference/AGENT_PASSPORT_GUIDE.md) - Chio agent passports, verifier infra, and portable issuance
-- [DID Chio Method](reference/DID_CHIO_METHOD.md) - the `did:chio` method spec and its legacy-compatibility status
+- [DID Chio Method](reference/DID_CHIO_METHOD.md) - the `did:chio:<KeyId>` method, Chio's only DID method, and its resolution
 - [DPoP Integration Guide](reference/DPOP_INTEGRATION_GUIDE.md) - sender-constrained invocation profile bound to agent keypairs
 - [Identity Federation Guide](reference/IDENTITY_FEDERATION_GUIDE.md) - OAuth bearer admission via JWT verification and introspection
 - [Workload Identity Runbook](reference/WORKLOAD_IDENTITY_RUNBOOK.md) - supported operator boundary for SPIFFE and Azure attestation
@@ -126,7 +126,7 @@ The primary live release documents. Auditors and operators start here.
 - [Security launch ledger](security/launch-plan.md) - integrated roadmap, qualification results, remaining implementation and pilot gates
 - [Threshold approval collection](security/threshold-approval-collection.md) - trusted request context, retained-record migration and delivery retry contract
 - [Session report receipts](security/session-report-receipts.md) - kernel-owned failure observations, persisted conflict denials and execution-authority separation
-- [Cryptographic wire decoding](security/crypto-wire-decoding.md) - finite hybrid grammar, decode allocation bounds and verification boundaries
+- [Cryptographic wire decoding](security/crypto-wire-decoding.md) - single-suite (chio-pq-1) wire grammar: `pk1.`/`sig1.`/`rpk1.`/`rsig1.` decoding and size bounds
 - [Threat coverage](security/threat-coverage.md) - mapped threats and mitigations
 - [Active defense rollout](security/active-defense-rollout.md) - shadow evidence, staged promotion, and fail-closed rollback contract
 - [Committed Linux evidence](security/committed-linux-evidence.md) - trusted capture, publication, revocation, and merge-authority contract

@@ -157,7 +157,7 @@ Each hop is a signed link that the kernel rechecks on every call the child makes
 | Two children together outspending their parent | Budgets split in basis points, and a [per-parent registry](../../spec/PROTOCOL.md#sibling-sum-budget-enforcement-w12) rejects oversubscribed siblings at every level of the tree. |
 | A revoked ancestor's workers carrying on | Every ancestor is checked against a [Merkle revocation oracle](../../crates/trust/chio-revocation-oracle) with signed epoch roots. One revocation cuts off the whole subtree beneath it. |
 | A leaked token replayed somewhere else | [Caveats](../../crates/core/chio-core-types/src/capability/caveat.rs) bind the token to a session, an audience, a region, or a time window. |
-| A broken signature scheme | Ed25519 today, with a [hybrid ML-DSA-65 mode](../../crates/core/chio-core-types/src/pq.rs) where post-quantum is required. |
+| A broken signature scheme | Every Chio signature is [ML-DSA-87](../../spec/CHIO-PQ-1.md) (FIPS 204). Release manifests, the receipt archive under sealed checkpoint heads, and the cold root also carry an SLH-DSA-SHA2-256s seal. |
 
 For recursive swarms, the [swarm authority](../../crates/kernel/chio-swarm-authority) verifies the whole task graph before a child task runs. The [example above](../../crates/kernel/chio-swarm-authority/examples/agent_os.rs) builds one end to end.
 
@@ -186,7 +186,7 @@ receipt.
 
 | Primitive | What it does |
 | --- | --- |
-| **[Attenuated capabilities](../../spec/PROTOCOL.md#capability-attenuation)** | Ed25519-signed, time-bounded, budgeted tokens. Delegation proves it is a subset of its parent, so authority can only narrow, never widen. Post-quantum hybrid (ML-DSA-65) is supported. |
+| **[Attenuated capabilities](../../spec/PROTOCOL.md#capability-attenuation)** | ML-DSA-87-signed, time-bounded, budgeted tokens. Delegation proves it is a subset of its parent, so authority can only narrow, never widen. Signed bodies name keys by 32-byte key id, and a capability at delegation depth 3 is about 25 KB. |
 | **[Forgery-resistant receipts](../../spec/PROTOCOL.md#wysiwys-signing-invariant)** | Receipt identity is the hash of its own canonical content; the kernel recomputes that hash before signing and refuses on mismatch. `allow`, `deny`, `cancelled`, and `incomplete` are each signed. |
 | **[A verifiable log](../../spec/PROTOCOL.md#65-checkpoints)** | A content-addressed receipt DAG committed in RFC 6962 Merkle checkpoints. Canonical JSON (RFC 8785) makes a receipt signed in Rust verify byte-for-byte in TypeScript, Python, or Go. |
 | **[A Lean-4 modeled core](../../formal/lean4)** | The pure admission core (verify, resolve, evaluate, sign) is mechanically modeled with a published assumption boundary. |
@@ -199,9 +199,9 @@ receipt.
 | --- | --- |
 | **[Policy that compiles to guards](../../crates/guards/chio-policy)** | HushSpec YAML (allow / warn / deny, with inheritance) compiles directly into native guards. No external policy engine. |
 | **[A guard pipeline you can sandbox](../../crates/guards/chio-guards)** | Forbidden-path, egress/SSRF, secret and PII/PHI, velocity, data-flow, jailbreak, and semantic SQL/vector checks. Custom guards run as fuel-metered WASM with no host access; cloud guardrails attach behind circuit breakers. |
-| **[Self-certifying identity](../../crates/trust/chio-did)** | A `did:chio` is the agent's Ed25519 key: no registry, no CA. Agent Passports and BBS+ selective disclosure travel with the agent and verify with no storage dependency. |
+| **[Self-certifying identity](../reference/DID_CHIO_METHOD.md)** | A `did:chio` is the key id of the agent's ML-DSA-87 key: 64 hex characters of SHA-256 over the key, with no registry and no CA. Agent Passports travel with the agent and verify with no storage dependency. Selective disclosure uses a salted SHA-256 Merkle commitment (`disclosure { projection_version, message_count, root }`) inside the signed receipt body. |
 | **[Authority without a central issuer](../../crates/trust/chio-federation)** | Federation shares trust evidence while each operator activates locally. Governance charters, capability leases, and threshold multi-party approvals bind who may do what, to which request, for how long. |
-| **[One verifier for provenance](../../crates/trust/chio-attest-verify)** | A single fail-closed Sigstore verifier gates guard artifacts, signed model cards, and attestations; revocation is a signed sparse-Merkle oracle. |
+| **[Signed provenance](../install/VERIFY.md)** | Releases verify against a manifest that carries the builder's ML-DSA-87 signature and an SLH-DSA seal, checkable with OpenSSL 3.5 alone. Guard modules verify against their publisher's ML-DSA-87 signature. TEE quote chains keep their vendors' classical algorithms, as a recorded third-party boundary. Revocation is a signed sparse-Merkle oracle. |
 
 ### Economic protocol
 
@@ -212,7 +212,7 @@ receipt.
 | **[Metering and budgets](../../crates/economy/chio-metering)** | Per-call compute, data, and API cost, with durable pre-execution budget holds against a capability's caps, sealed into signed economic receipt metadata. |
 | **[Proof-carrying commerce](../guides/ECONOMIC-LAYER.md)** | One signed receipt binds what was authorized, how it was priced, what it metered, and its settlement status, so credit and insurance decisions cite prior signed truth. |
 | **[Markets, credit, and insurance](../../crates/economy/chio-market)** | Discoverable service markets with open bidding and reputation-tiered pricing, credit lines and bonded execution, and liability underwriting and insurance. |
-| **[Settlement and anchoring](../../crates/economy/chio-settle)** | Settlement and checkpoint-anchoring runtimes for EVM, Bitcoin, and Solana, with the Chio settlement contracts. They are qualified on local devnets as rehearsal evidence only; mainnet deployment and custody are blocked on external audit. |
+| **[Settlement and anchoring](../../crates/economy/chio-settle)** | An EVM settlement runtime with the Chio settlement contracts, and checkpoint anchoring to EVM, Bitcoin (OpenTimestamps) and a Solana timestamp memo. Escrow release is authorised on chain by a hash-based LM-OTS signature; chain account keys stay classical as a recorded third-party boundary. They are qualified on local devnets as rehearsal evidence only; mainnet deployment and custody are blocked on external audit. |
 
 ## Quickstart
 
@@ -417,7 +417,7 @@ any registry or artifact mismatch fails closed.
 
 | Step | What happens |
 | --- | --- |
-| **1 &middot; Present** | The agent calls a tool and presents a capability token (Ed25519-signed, time-bounded, scoped) rather than ambient credentials. |
+| **1 &middot; Present** | The agent calls a tool with a capability token (ML-DSA-87-signed, time-bounded, scoped) rather than ambient credentials. Over HTTP the token is presented once to `POST /v1/capabilities/present`, and later calls carry the returned random 32-byte handle in `X-Chio-Capability`, not the token. |
 | **2 &middot; Verify** | The kernel runs the full capability check: signature and expiry, target within granted scope, delegation attenuates (the child scope is a proven subset of its parent), neither the capability nor any ancestor is revoked, and DPoP when the grant requires it. |
 | **3 &middot; Budget** | If the grant carries monetary caps, the kernel places a durable pre-execution hold. An over-budget call is denied before anything runs. |
 | **4 &middot; Guard (in)** | Input guards run in sequence over the parameters (forbidden paths, egress and SSRF, secrets, velocity, data-flow, jailbreak, semantic data checks). Any deny denies the call. |
@@ -625,24 +625,26 @@ The kernel is the entire trusted base. Around it, five layers of defense, each o
   and output before it crosses a trust boundary.
 - **Active defense.** Information-flow control, deception (canary capabilities and honey-tools),
   and reversible quarantine correlate and contain anomalous behavior.
-- **Signed evidence.** Every decision is sealed into a canonical-JSON (RFC 8785),
-  post-quantum-ready receipt, so receipts and attestations verify byte-for-byte across languages.
+- **Signed evidence.** Every decision becomes an ML-DSA-87-signed, canonical-JSON (RFC 8785)
+  receipt (signing wrapper v2). Receipts under an SLH-DSA-sealed checkpoint head stay provable as
+  archive evidence, and receipts and attestations verify byte-for-byte across languages. The
+  security claim is exactly "ML-DSA-87 signatures over a 128-bit-collision hash layer".
 
 ### The threat model
 
-[spec/SECURITY.md](../../spec/SECURITY.md) names twenty threats, each with its shipped controls,
+[spec/SECURITY.md](../../spec/SECURITY.md) names twenty-seven threats, each with its shipped controls,
 required mitigations, and residual risk. Eight of them:
 
 | Threat | What stops it |
 | --- | --- |
-| [Capability token theft](../../spec/SECURITY.md#21-capability-token-theft) | Tokens are bound to a subject key, expire, and can require DPoP proof of possession. Revocation is an epoch-rooted Merkle oracle every ancestor is checked against. |
-| [Kernel impersonation](../../spec/SECURITY.md#22-kernel-impersonation) | Receipts verify against a pinned kernel key, and the kernel recomputes a receipt's content hash inside its trust boundary before signing. |
+| [Capability token theft](../../spec/SECURITY.md#21-capability-token-theft) | Tokens are bound to a subject key id, expire, and can require DPoP proof of possession; DPoP proofs travel in the request body. Revocation is evaluated at the artifact's anchored log position, and every ancestor is checked against an epoch-rooted Merkle oracle. |
+| [Kernel impersonation](../../spec/SECURITY.md#22-kernel-impersonation) | Receipts verify against a pinned kernel key id, and the kernel recomputes a receipt's content hash inside its trust boundary before signing. A verifier reports *signature-verified* or, with a sealed checkpoint head, *archive-verified*; never a bare success. |
 | [Tool server escape](../../spec/SECURITY.md#23-tool-server-escape) | Tool servers run as sandboxed processes with no handle to the kernel or to each other. Only the kernel dispatches. |
 | [Delegation chain abuse](../../spec/SECURITY.md#26-delegation-chain-abuse) | Scope-hash chain binding, the sibling-sum budget registry, and ancestor revocation checks, covered in [Delegation and swarms](#delegation-and-swarms). |
 | [SSRF via the HTTP substrate](../../spec/SECURITY.md#27-ssrf-via-http-substrate) | Every outbound target passes a declared [egress contract](../../crates/protocol/chio-egress-contract). A missing or invalid contract fails closed. |
 | [PII and PHI in responses](../../spec/SECURITY.md#28-piiphi-exposure-in-responses) | Response sanitization guards redact secrets, PII, and internal data from tool results before they reach the agent. |
 | [WASM guard resource exhaustion](../../spec/SECURITY.md#212-wasm-guard-resource-exhaustion) | Custom guards run [fuel-metered with no host access](../../crates/guards/chio-wasm-guards). |
-| [Post-quantum signature downgrade](../../spec/SECURITY.md#213-post-quantum-signature-downgrade) | Hybrid Ed25519 and ML-DSA-65 signatures, with verifiers dispatching from the signature prefix and rejecting a mismatched algorithm hint. |
+| [Root seal stripping](../../spec/SECURITY.md#213-root-seal-stripping) | There is one suite and no algorithm field, so there is nothing to downgrade to. A seal signs its subject's own signing wrapper, and a head presented without a valid seal yields at most *signature-verified*, never *archive-verified*. |
 
 Coverage state per threat is generated into
 [docs/security/threat-coverage.md](../security/threat-coverage.md), with a conformance test
