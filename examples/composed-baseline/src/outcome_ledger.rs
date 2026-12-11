@@ -8,7 +8,8 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair, PublicKey, Signature};
+use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, PublicKey, Signature};
+use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -240,7 +241,11 @@ impl ReceiverLedger {
         let job = &evidence.body.slot;
         let rule = load_rule(&tx, job)?;
         verify(&rule, evidence, effect, server, tool, now)?;
-        let handle = sha256_hex(Keypair::generate().public_key().to_hex().as_bytes());
+        let mut entropy = [0u8; 32];
+        OsRng
+            .try_fill_bytes(&mut entropy)
+            .map_err(|_| "authorization handle entropy unavailable".to_owned())?;
+        let handle = sha256_hex(&entropy);
         tx.execute("INSERT INTO authorizations(handle,receiver,workflow,step,evidence_json,effect_json) VALUES(?1,?2,?3,?4,?5,?6)",
             params![handle,job.receiver_id,job.workflow_id,job.step_id,
                 serde_json::to_string(evidence).map_err(|e|e.to_string())?,
