@@ -448,12 +448,6 @@ criteria = "safe-to-deploy"
 version = "0.22.1"
 notes = "Top-centrality certification seed. Reviewed for dependency role, declared build behavior, and no new trust-boundary expansion."
 
-[[audits.base64urlsafedata]]
-who = "Chio supply-chain reviewer"
-criteria = "safe-to-deploy"
-version = "0.5.2"
-notes = "cargo-vet drift closure. Reviewed for current workspace use and required cargo-vet criterion; deeper supplier evidence remains tracked separately."
-
 [[audits.bitfield]]
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-deploy"
@@ -941,24 +935,6 @@ who = "Chio supply-chain reviewer"
 criteria = "safe-to-deploy"
 version = "1.21.4"
 notes = "Lazy initialization primitives by matklad; widely used, no IO."
-
-[[audits.openssl]]
-who = "Chio supply-chain reviewer"
-criteria = "safe-to-deploy"
-version = "0.10.78"
-notes = "cargo-vet drift closure. Reviewed for current workspace use and required cargo-vet criterion; deeper supplier evidence remains tracked separately."
-
-[[audits.openssl-macros]]
-who = "Chio supply-chain reviewer"
-criteria = "safe-to-deploy"
-version = "0.1.1"
-notes = "cargo-vet drift closure. Reviewed for current workspace use and required cargo-vet criterion; deeper supplier evidence remains tracked separately."
-
-[[audits.openssl-sys]]
-who = "Chio supply-chain reviewer"
-criteria = "safe-to-deploy"
-version = "0.9.114"
-notes = "cargo-vet drift closure. Reviewed for current workspace use and required cargo-vet criterion; deeper supplier evidence remains tracked separately."
 
 [[audits.option-ext]]
 who = "Chio supply-chain reviewer"

@@ -35,10 +35,12 @@ ignore = [
     # compatible upstream upgrade.
     "RUSTSEC-2024-0370",
     "RUSTSEC-2026-0173",
-    # last-checked = 2026-08-29. rsa has no patched release. Production Chio
+    # last-checked = 2026-12-11. rsa has no patched release. Production Chio
     # paths use it only for RSA public-key signature verification in JWT,
-    # attestation, and Sigstore validation. Private-key operations are limited
-    # to local tests, outside an attacker-observable signing service.
+    # attestation, Sigstore validation and WebAuthn authenticator assertions
+    # (verify-only at the WebAuthn boundary, no private-key RSA operations).
+    # Private-key operations are limited to local tests, outside an
+    # attacker-observable signing service.
     "RUSTSEC-2023-0071",
 ]
 
@@ -158,22 +160,22 @@ name = "webauthn-rs-proto"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-# last-checked = 2026-05-02. webauthn-rs-core is part of the same
+# last-checked = 2026-12-11. webauthn-rs-core is part of the same
 # WebAuthn passkey custody stack as webauthn-rs and webauthn-rs-proto.
 # Keep the MPL-2.0 exception pinned to this crate name.
 name = "webauthn-rs-core"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-# last-checked = 2026-05-02. webauthn-attestation-ca provides
+# last-checked = 2026-12-11. webauthn-attestation-ca provides
 # passkey attestation certificate parsing for the custody stack.
 name = "webauthn-attestation-ca"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-# last-checked = 2026-05-02. base64urlsafedata is a WebAuthn
-# support crate pulled only through webauthn-attestation-ca.
-name = "base64urlsafedata"
+# last-checked = 2026-12-11. crypto-glue is the RustCrypto facade that
+# webauthn-rs-core 0.6 and webauthn-attestation-ca 0.6 use in place of OpenSSL.
+name = "crypto-glue"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
@@ -359,9 +361,6 @@ version = "1"
 
 [[bans.skip]]
 name = "dashmap"
-
-[[bans.skip]]
-name = "half"
 
 [[bans.skip]]
 name = "redox_users"
@@ -679,6 +678,101 @@ name = "windows_x86_64_gnullvm"
 
 [[bans.skip]]
 name = "windows_x86_64_msvc"
+
+[[bans.skip]]
+# last-checked = 2026-12-11. webauthn-rs 0.6 replaces OpenSSL with the
+# RustCrypto 0.10/0.14 generation through crypto-glue (and der-parser 10 /
+# asn1-rs 0.7 directly from webauthn-rs-core), while the rest of the
+# workspace is still on the previous majors. crypto-glue also needs
+# wasm-bindgen >= 0.2.121, whose macro support pulls syn 3. Each skip below is
+# pinned to the version this stack introduces; remove them when the rest of
+# the workspace moves to the same generation.
+name = "aead"
+version = "0.6"
+
+[[bans.skip]]
+name = "aes"
+version = "0.9"
+
+[[bans.skip]]
+name = "aes-gcm"
+version = "0.11"
+
+[[bans.skip]]
+name = "asn1-rs"
+version = "0.7"
+
+[[bans.skip]]
+name = "asn1-rs-derive"
+version = "0.6"
+
+[[bans.skip]]
+name = "block-padding"
+version = "0.4"
+
+[[bans.skip]]
+name = "cbc"
+version = "0.2"
+
+[[bans.skip]]
+name = "ctr"
+version = "0.10"
+
+[[bans.skip]]
+name = "der_derive"
+version = "0.8"
+
+[[bans.skip]]
+name = "der-parser"
+version = "10"
+
+[[bans.skip]]
+name = "ghash"
+version = "0.6"
+
+[[bans.skip]]
+name = "hkdf"
+version = "0.13"
+
+[[bans.skip]]
+name = "p384"
+version = "0.14"
+
+[[bans.skip]]
+name = "pkcs1"
+version = "0.8"
+
+[[bans.skip]]
+name = "pkcs5"
+version = "0.8"
+
+[[bans.skip]]
+name = "polyval"
+version = "0.7"
+
+[[bans.skip]]
+name = "primeorder"
+version = "0.14"
+
+[[bans.skip]]
+name = "rsa"
+version = "0.10"
+
+[[bans.skip]]
+name = "sha1"
+version = "0.11"
+
+[[bans.skip]]
+name = "syn"
+version = "3"
+
+[[bans.skip]]
+name = "universal-hash"
+version = "0.6"
+
+[[bans.skip]]
+name = "x509-cert"
+version = "0.3"
 
 [sources]
 unknown-registry = "deny"

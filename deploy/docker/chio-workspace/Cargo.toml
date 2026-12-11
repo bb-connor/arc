@@ -190,8 +190,8 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 rs_merkle = "1.5"
 uuid = "1"
 url = "2"
-webauthn-rs = "=0.5.2"
-webauthn-rs-proto = "=0.5.2"
+webauthn-rs = "=0.6.3"
+webauthn-rs-proto = "=0.6.3"
 proptest = "1.10"
 criterion = "0.5"
 dhat = "0.3"
@@ -276,7 +276,7 @@ chio-fiscal = { version = "=0.1.0", path = "crates/economy/chio-fiscal" }
 chio-cross-protocol = { version = "=0.1.0", path = "crates/protocol/chio-cross-protocol" }
 # `default-features = false` at the workspace root so consumers can opt out of
 # the `default = ["passkey", "sqlite-store"]` graph (e.g. mobile staticlib and
-# conformance fixtures that must avoid the webauthn-rs/OpenSSL dependencies).
+# conformance fixtures that must avoid the webauthn-rs dependencies).
 # Consumers that need the default custody path re-enable the features explicitly.
 chio-custody-hw = { version = "=0.1.0", path = "crates/trust/chio-custody-hw", default-features = false }
 chio-data-guards = { version = "=0.1.0", path = "crates/guards/chio-data-guards" }
