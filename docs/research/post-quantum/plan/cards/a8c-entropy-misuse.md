@@ -181,3 +181,9 @@ Run from the arc repo root on the build host, on `pq/a8c`.
 - **[U]** The `--lib` filter names in step 6 match module paths; they were chosen from file paths.
 - **[U]** `cmd_finding_operator_init` can be driven in a unit test with a temp directory. If it cannot, replace `payload_key_is_not_a_role_signing_seed` with a test of the smaller function that builds the profile.
 - **[U]** `chio-tee`'s cargo-vet and deny posture accepts a direct `rand_core` dependency. It is already a workspace dependency used by sibling crates [V].
+
+## 10. Corrections after implementation (steward, 2026-12-11)
+
+- One site outside `crates` was missed: `examples/composed-baseline/src/outcome_ledger.rs:243` hashes a generated public key to make a handle. It is fixed on `pq/a8c` the same way as the others.
+- Section 8 step 6: `chio-cli` has no lib target, so its tests run with `--bin chio`. The `remote_mcp` filter misses `oauth_helpers::tests`, so `chio-mcp-remote` lib tests run unfiltered.
+- Three files were added beyond section 3 and are accepted: `crates/protocol/chio-a2a-edge/src/error.rs`, `crates/protocol/chio-a2a-edge/src/tests/boundaries.rs`, `crates/products/chio-cli/src/cli/dispatch/finding/operator_tests.rs`.

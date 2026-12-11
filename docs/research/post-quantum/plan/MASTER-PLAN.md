@@ -276,6 +276,7 @@ One file, owned by WS7; the classical-crypto gate uses its row tags as its allow
 | 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
 | 17 | Database links: TLS to the operator's Postgres through sqlx with default groups (D1) | Operator, database vendor |
 | 18 | AES-128-GCM for QUIC Initial packets on iroh links (D2; a protocol requirement, not a classical public-key dependency) | RFC 9001 |
+| 19 | OID4VP wallet key-binding algorithms: a third-party wallet proves key binding with the classical algorithm it supports (lead ruling 2026-12-11; the row is defined in CHIO-PQ-1 section 15) | Wallet vendors |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit collision strength (decision 3).
 
