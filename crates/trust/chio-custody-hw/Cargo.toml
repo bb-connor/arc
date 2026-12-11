@@ -15,14 +15,14 @@ name = "chio_custody_hw"
 # The durable SQLite-backed stores (revocation oracle + nonce store) are
 # the WIRED-BY-DEFAULT custody path: a default build persists revocation
 # and replay state across issuer restarts. Mobile attestation consumers
-# that only need verification (and want to avoid the rusqlite/OpenSSL
-# graph in iOS staticlib builds) disable default features; the in-memory
+# that only need verification (and want to avoid the rusqlite graph in
+# iOS staticlib builds) disable default features; the in-memory
 # stores remain available for tests and single-process deployments.
 default = ["passkey", "sqlite-store"]
 # Passkey/WebAuthn relying-party verification is enabled for the custody
 # issuer by default. Mobile attestation consumers can disable default
-# features to avoid pulling the OpenSSL-backed webauthn-rs graph into iOS
-# staticlib builds.
+# features to avoid pulling the webauthn-rs graph into iOS staticlib
+# builds.
 passkey = ["dep:webauthn-rs", "dep:webauthn-rs-proto"]
 # Enable post-quantum HybridBackend signing for issuer mint paths. The
 # `pq` feature pulls in `chio-core-types/pq` (ML-DSA-65 via FIPS 204).
@@ -89,6 +89,9 @@ serde_json = { workspace = true }
 proptest = { workspace = true }
 rusqlite = { workspace = true }
 tempfile = { workspace = true }
+# Signer for the software ES256 passkey authenticator in the verifier's unit
+# tests. Test only; p256 0.13 is already in the lockfile.
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem"] }
 # Enable the synthetic mobile-attestation fixtures for this crate's own
 # integration tests. Integration tests link the regular (non-`cfg(test)`)
 # library, so the development-fixture helpers would otherwise be compiled
@@ -96,7 +99,7 @@ tempfile = { workspace = true }
 # without making `dev-fixtures` a default feature of the shipped crate.
 # `default-features = false` so a `--no-default-features` (mobile/staticlib)
 # test profile is not silently re-enabled with `default = ["passkey"]` (and the
-# OpenSSL-backed webauthn-rs graph) via feature unification on this self edge.
+# webauthn-rs graph) via feature unification on this self edge.
 chio-custody-hw = { version = "=0.1.0", path = ".", default-features = false, features = ["dev-fixtures"] }
 
 [lints]

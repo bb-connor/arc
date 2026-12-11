@@ -1,6 +1,6 @@
 //! WebAuthn assertion verifier.
 //!
-//! [`PasskeyVerifier`] wraps the `webauthn-rs` 0.5 relying-party surface so
+//! [`PasskeyVerifier`] wraps the `webauthn-rs` 0.6 relying-party surface so
 //! the rest of the chio workspace can verify a passkey assertion through a
 //! single fail-closed entry point. The verifier keeps the underlying
 //! [`Webauthn`] instance opaque; callers do not get to bypass the wrapper.
@@ -173,7 +173,7 @@ impl PasskeyVerifier {
         // form so downstream capability minting and the revocation
         // oracle key on a stable transport-friendly identifier.
         let cred_id = result.cred_id();
-        let credential_id_b64 = base64_url_no_pad(cred_id.as_ref());
+        let credential_id_b64 = base64_url_no_pad(cred_id.as_slice());
 
         // Replay resistance. Record the (credential_id, challenge) pair;
         // a duplicate is a replayed assertion and is denied fail-closed.
@@ -221,7 +221,7 @@ fn challenge_from_assertion(assertion: &PublicKeyCredential) -> Result<String, C
         challenge: String,
     }
 
-    let raw = assertion.response.client_data_json.as_ref();
+    let raw = assertion.response.client_data_json.as_slice();
     if raw.is_empty() {
         return Err(CustodyError::AssertionRejected(
             "assertion clientDataJSON is empty".into(),
@@ -372,8 +372,9 @@ mod tests {
         // successful assertion. This test pins the exact keying the
         // verifier uses against the nonce store: the SAME pair recorded
         // twice is a replay. (The full verify_assertion path additionally
-        // requires a cryptographically-valid assertion, exercised by the
-        // integration suite; here we isolate the replay-keying contract.)
+        // requires a cryptographically-valid assertion, exercised by
+        // `soft_authenticator_es256_assertion_is_accepted`; here we isolate
+        // the replay-keying contract.)
         let store = InMemoryPasskeyNonceStore::new();
         let cred = "Y3JlZA";
         let challenge = "Q0hBTExFTkdF";
@@ -401,6 +402,273 @@ mod tests {
             };
             assert!(matches!(error, CustodyError::Input(_)));
             assert!(!format!("{error} {error:?}").contains("secret-sentinel"));
+        }
+    }
+
+    #[test]
+    fn public_key_credential_wire_shape_survives_bump() {
+        let raw =
+            r#"{"type":"webauthn.get","challenge":"Q0hBTExFTkdF","origin":"https://example.test"}"#;
+        let cred = assertion_with_client_data(raw);
+        assert_eq!(cred.response.client_data_json.as_slice(), raw.as_bytes());
+    }
+
+    // Software ES256 authenticator. The registration and assertion messages
+    // are built byte by byte from the WebAuthn formats and signed with
+    // `p256`, so the authenticator is independent of the library under test
+    // and no `danger-*` feature of `webauthn-rs` is needed.
+
+    const SOFT_RP_ID: &str = "example.test";
+    const SOFT_ORIGIN: &str = "https://example.test";
+    const SOFT_CREDENTIAL_ID: [u8; 16] = *b"chio-soft-cred-1";
+    // Fixed P-256 private scalar, test only.
+    const SOFT_KEY_SCALAR: [u8; 32] = [0x11; 32];
+    // User present | user verified.
+    const FLAGS_UP_UV: u8 = 0x05;
+    // User present | user verified | attested credential data.
+    const FLAGS_UP_UV_AT: u8 = 0x45;
+
+    struct SoftAssertion {
+        state: PasskeyAuthentication,
+        credential: PublicKeyCredential,
+        signature_der: Vec<u8>,
+        auth_data: Vec<u8>,
+        client_data_json: String,
+    }
+
+    fn b64u(bytes: &[u8]) -> String {
+        use base64ct::{Base64UrlUnpadded, Encoding};
+        Base64UrlUnpadded::encode_string(bytes)
+    }
+
+    fn sha256(bytes: &[u8]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes).into()
+    }
+
+    fn soft_signing_key() -> p256::ecdsa::SigningKey {
+        match p256::ecdsa::SigningKey::from_slice(&SOFT_KEY_SCALAR) {
+            Ok(key) => key,
+            Err(err) => panic!("soft authenticator scalar must be a valid P-256 key: {err}"),
+        }
+    }
+
+    fn challenge_b64u<T: serde::Serialize>(options: &T) -> String {
+        let value = match serde_json::to_value(options) {
+            Ok(v) => v,
+            Err(err) => panic!("challenge options must serialise: {err}"),
+        };
+        match value["publicKey"]["challenge"].as_str() {
+            Some(c) => c.to_string(),
+            None => panic!("challenge options carry no publicKey.challenge string: {value}"),
+        }
+    }
+
+    fn client_data_json(kind: &str, challenge_b64u: &str) -> String {
+        format!(
+            r#"{{"type":"{kind}","challenge":"{challenge_b64u}","origin":"{SOFT_ORIGIN}","crossOrigin":false}}"#
+        )
+    }
+
+    /// COSE EC2 ES256 public key, 77 bytes of canonical CBOR.
+    fn soft_cose_key(key: &p256::ecdsa::SigningKey) -> Vec<u8> {
+        let point = key.verifying_key().to_encoded_point(false);
+        let (x, y) = match (point.x(), point.y()) {
+            (Some(x), Some(y)) => (x, y),
+            _ => panic!("uncompressed P-256 point must carry both coordinates"),
+        };
+        let mut out = Vec::with_capacity(77);
+        out.push(0xA5); // map, 5 pairs
+        out.extend_from_slice(&[0x01, 0x02]); // kty = EC2
+        out.extend_from_slice(&[0x03, 0x26]); // alg = ES256 (-7)
+        out.extend_from_slice(&[0x20, 0x01]); // crv = P-256
+        out.extend_from_slice(&[0x21, 0x58, 0x20]); // x, bstr(32)
+        out.extend_from_slice(x);
+        out.extend_from_slice(&[0x22, 0x58, 0x20]); // y, bstr(32)
+        out.extend_from_slice(y);
+        assert_eq!(out.len(), 77);
+        out
+    }
+
+    fn soft_registration_auth_data(key: &p256::ecdsa::SigningKey) -> Vec<u8> {
+        let mut out = Vec::with_capacity(148);
+        out.extend_from_slice(&sha256(SOFT_RP_ID.as_bytes()));
+        out.push(FLAGS_UP_UV_AT);
+        out.extend_from_slice(&0u32.to_be_bytes()); // signature counter
+        out.extend_from_slice(&[0u8; 16]); // AAGUID
+        out.extend_from_slice(&16u16.to_be_bytes()); // credential id length
+        out.extend_from_slice(&SOFT_CREDENTIAL_ID);
+        out.extend_from_slice(&soft_cose_key(key));
+        assert_eq!(out.len(), 148);
+        out
+    }
+
+    /// "none" attestation object: `{"fmt": "none", "attStmt": {}, "authData": <bytes>}`.
+    fn soft_attestation_object(auth_data: &[u8]) -> Vec<u8> {
+        let len = match u8::try_from(auth_data.len()) {
+            Ok(len) => len,
+            Err(_) => panic!("registration authData must fit a one-byte CBOR length"),
+        };
+        let mut out = vec![0xA3]; // map, 3 pairs
+        out.extend_from_slice(&[0x63, b'f', b'm', b't']);
+        out.extend_from_slice(&[0x64, b'n', b'o', b'n', b'e']);
+        out.extend_from_slice(&[0x67, b'a', b't', b't', b'S', b't', b'm', b't']);
+        out.push(0xA0); // empty map
+        out.extend_from_slice(&[0x68, b'a', b'u', b't', b'h', b'D', b'a', b't', b'a']);
+        out.extend_from_slice(&[0x58, len]);
+        out.extend_from_slice(auth_data);
+        out
+    }
+
+    /// Assertion authData: rpIdHash, flags, counter zero (no counter).
+    fn soft_assertion_auth_data() -> [u8; 37] {
+        let mut out = [0u8; 37];
+        out[..32].copy_from_slice(&sha256(SOFT_RP_ID.as_bytes()));
+        out[32] = FLAGS_UP_UV;
+        out
+    }
+
+    fn soft_register(verifier: &PasskeyVerifier) -> webauthn_rs::prelude::Passkey {
+        let (ccr, reg_state) = match verifier.inner.start_passkey_registration(
+            webauthn_rs::prelude::Uuid::from_bytes([7u8; 16]),
+            "soft-user",
+            "Soft User",
+            None,
+        ) {
+            Ok(pair) => pair,
+            Err(err) => panic!("start_passkey_registration must succeed: {err:?}"),
+        };
+        let cdj = client_data_json("webauthn.create", &challenge_b64u(&ccr));
+        let attestation_object =
+            soft_attestation_object(&soft_registration_auth_data(&soft_signing_key()));
+        let json = serde_json::json!({
+            "id": b64u(&SOFT_CREDENTIAL_ID),
+            "rawId": b64u(&SOFT_CREDENTIAL_ID),
+            "type": "public-key",
+            "response": {
+                "attestationObject": b64u(&attestation_object),
+                "clientDataJSON": b64u(cdj.as_bytes()),
+            },
+            "extensions": {},
+        });
+        let reg: webauthn_rs::prelude::RegisterPublicKeyCredential =
+            match serde_json::from_value(json) {
+                Ok(r) => r,
+                Err(err) => panic!("registration fixture must deserialise: {err}"),
+            };
+        match verifier.inner.finish_passkey_registration(&reg, &reg_state) {
+            Ok(passkey) => passkey,
+            Err(err) => {
+                panic!("finish_passkey_registration must accept the soft credential: {err:?}")
+            }
+        }
+    }
+
+    fn assertion_from_parts(
+        auth_data: &[u8],
+        client_data_json: &str,
+        signature_der: &[u8],
+    ) -> PublicKeyCredential {
+        let json = serde_json::json!({
+            "id": b64u(&SOFT_CREDENTIAL_ID),
+            "rawId": b64u(&SOFT_CREDENTIAL_ID),
+            "type": "public-key",
+            "response": {
+                "authenticatorData": b64u(auth_data),
+                "clientDataJSON": b64u(client_data_json.as_bytes()),
+                "signature": b64u(signature_der),
+            },
+        });
+        match serde_json::from_value(json) {
+            Ok(c) => c,
+            Err(err) => panic!("assertion fixture must deserialise: {err}"),
+        }
+    }
+
+    fn soft_assert(
+        verifier: &PasskeyVerifier,
+        passkey: &webauthn_rs::prelude::Passkey,
+    ) -> SoftAssertion {
+        use p256::ecdsa::signature::Signer;
+
+        let (rcr, state) = match verifier
+            .inner
+            .start_passkey_authentication(std::slice::from_ref(passkey))
+        {
+            Ok(pair) => pair,
+            Err(err) => panic!("start_passkey_authentication must succeed: {err:?}"),
+        };
+        let client_data_json = client_data_json("webauthn.get", &challenge_b64u(&rcr));
+        let auth_data = soft_assertion_auth_data().to_vec();
+        let mut message = auth_data.clone();
+        message.extend_from_slice(&sha256(client_data_json.as_bytes()));
+        let signature: p256::ecdsa::Signature = soft_signing_key().sign(&message);
+        let signature_der = signature.to_der().as_bytes().to_vec();
+        let credential = assertion_from_parts(&auth_data, &client_data_json, &signature_der);
+        SoftAssertion {
+            state,
+            credential,
+            signature_der,
+            auth_data,
+            client_data_json,
+        }
+    }
+
+    fn soft_verifier() -> PasskeyVerifier {
+        match PasskeyVerifier::new(SOFT_RP_ID, &parse_origin(SOFT_ORIGIN)) {
+            Ok(v) => v,
+            Err(err) => panic!("soft verifier must build: {err}"),
+        }
+    }
+
+    #[test]
+    fn soft_authenticator_es256_assertion_is_accepted() {
+        let verifier = soft_verifier();
+        let passkey = soft_register(&verifier);
+        let soft = soft_assert(&verifier, &passkey);
+
+        match verifier.verify_assertion(&soft.state, &soft.credential, 1_000) {
+            Ok(v) => {
+                assert_eq!(v.credential_id_b64, b64u(&SOFT_CREDENTIAL_ID));
+                assert!(v.user_verified, "UV flag was set by the soft authenticator");
+            }
+            Err(err) => panic!("valid ES256 assertion must be accepted: {err:?}"),
+        }
+
+        // The replay store advanced only because the first call was a real
+        // acceptance; presenting the same assertion again is a replay.
+        match verifier.verify_assertion(&soft.state, &soft.credential, 1_000) {
+            Err(CustodyError::ReplayDetected { .. }) => {}
+            other => panic!("second presentation must be a replay: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn soft_authenticator_assertion_with_flipped_signature_bit_is_rejected() {
+        let verifier = soft_verifier();
+        let passkey = soft_register(&verifier);
+        let soft = soft_assert(&verifier, &passkey);
+
+        // Flip the low bit of `s`. The DER framing stays valid, so the
+        // rejection comes from the signature check, not from parsing.
+        let mut tampered_sig = soft.signature_der.clone();
+        match tampered_sig.last_mut() {
+            Some(byte) => *byte ^= 0x01,
+            None => panic!("DER signature must not be empty"),
+        }
+        let tampered = assertion_from_parts(&soft.auth_data, &soft.client_data_json, &tampered_sig);
+
+        match verifier.verify_assertion(&soft.state, &tampered, 1_000) {
+            Err(CustodyError::AssertionRejected(_)) => {}
+            other => panic!("flipped signature bit must be rejected: {other:?}"),
+        }
+
+        // The untampered assertion still verifies under the same state: the
+        // rejection was caused by the flipped bit alone, and a rejected
+        // assertion did not advance the replay store.
+        match verifier.verify_assertion(&soft.state, &soft.credential, 1_000) {
+            Ok(_) => {}
+            Err(err) => panic!("untampered assertion must still be accepted: {err:?}"),
         }
     }
 }
