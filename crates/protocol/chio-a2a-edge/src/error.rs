@@ -34,6 +34,10 @@ pub enum A2aEdgeError {
     #[error("kernel error: {0}")]
     Kernel(String),
 
+    /// The operating-system random source failed.
+    #[error("entropy unavailable: {0}")]
+    Entropy(chio_core::rng::RngError),
+
     /// Manifest construction failed.
     #[error("manifest error: {0}")]
     Manifest(#[from] chio_manifest::ManifestError),

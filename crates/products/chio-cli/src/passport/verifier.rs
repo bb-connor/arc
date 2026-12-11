@@ -221,6 +221,17 @@ pub(crate) fn cmd_passport_policy_delete(
     Ok(())
 }
 
+/// 32 bytes from the operating-system CSPRNG as 64 lowercase hex characters.
+/// A failed draw is an error; nothing substitutes other bytes.
+pub(crate) fn random_hex_32() -> Result<String, CliError> {
+    use chio_core_types::rng::Rng as _;
+    let mut bytes = [0u8; 32];
+    chio_kernel::rng::OsEntropyRng
+        .fill_bytes(&mut bytes)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    Ok(hex::encode(bytes))
+}
+
 pub(crate) fn cmd_passport_challenge_create(
     args: PassportChallengeCreateArgs<'_>,
 ) -> Result<(), CliError> {
@@ -282,8 +293,8 @@ pub(crate) fn cmd_passport_challenge_create(
         let challenge = create_passport_presentation_challenge_with_reference(
             chio_credentials::PassportPresentationChallengeArgs {
                 verifier: verifier.to_string(),
-                challenge_id: Some(Keypair::generate().public_key().to_hex()),
-                nonce: Keypair::generate().public_key().to_hex(),
+                challenge_id: Some(random_hex_32()?),
+                nonce: random_hex_32()?,
                 issued_at: now,
                 expires_at: crate::input::time::deadline(now, ttl_secs)?,
                 options: PassportPresentationOptions {

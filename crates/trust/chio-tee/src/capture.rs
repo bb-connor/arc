@@ -27,6 +27,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use chio_core::crypto::Keypair;
+use rand_core::{OsRng, RngCore};
 
 use crate::frame::{
     canonicalize, signing_body, Frame, FrameError, FrameInputs, TEE_CAPTURE_FRAME_SCHEMA,
@@ -45,6 +46,10 @@ pub enum CaptureError {
     /// computed.
     #[error("signing payload error: {0}")]
     SigningPayload(String),
+    /// The operating-system random source failed while drawing event-id
+    /// entropy.
+    #[error("event id entropy unavailable from the OS random source")]
+    Entropy,
     /// Capture run id was empty, padded, or contained non-filename-safe bytes.
     #[error("invalid capture run_id: {0}")]
     InvalidRunId(String),
@@ -62,47 +67,18 @@ pub enum CaptureError {
 /// Generate a 26-char Crockford base32 ULID.
 ///
 /// The first 48 bits encode `unix_millis` (lexicographically sortable); the
-/// remaining 80 bits are filled from a fresh [`Keypair`] seed, which draws
-/// from the platform CSPRNG. Using the keypair seed avoids taking a direct
-/// `rand`/`getrandom` dependency: the same OS entropy source the signing keys
-/// use produces the ULID entropy.
-#[must_use]
-pub fn new_event_id(unix_millis: u64) -> String {
+/// remaining 80 bits are drawn directly from the operating-system CSPRNG.
+///
+/// # Errors
+///
+/// Returns [`CaptureError::Entropy`] when the OS random source fails. The
+/// caller must not emit a frame without a fresh event id.
+pub fn new_event_id(unix_millis: u64) -> Result<String, CaptureError> {
     let mut entropy = [0u8; 10];
-    // The keypair seed is 32 CSPRNG bytes; the low 10 are the ULID entropy.
-    let seed = Keypair::generate().seed_hex();
-    let seed_bytes = decode_seed_low_bytes(&seed);
-    entropy.copy_from_slice(&seed_bytes);
-    encode_ulid(unix_millis & 0x0000_FFFF_FFFF_FFFF, entropy)
-}
-
-/// Decode the low 10 bytes of a 64-char hex seed. The seed always decodes to
-/// 32 bytes, so this never falls back; the explicit zero-fill keeps the
-/// function total without an `unwrap`.
-fn decode_seed_low_bytes(seed_hex: &str) -> [u8; 10] {
-    let mut out = [0u8; 10];
-    let bytes = seed_hex.as_bytes();
-    // Each byte is two hex chars. Take the final 20 hex chars (10 bytes).
-    let start = bytes.len().saturating_sub(20);
-    let tail = &bytes[start..];
-    for (i, chunk) in tail.chunks(2).enumerate() {
-        if i >= out.len() {
-            break;
-        }
-        let hi = hex_val(chunk.first().copied().unwrap_or(b'0'));
-        let lo = hex_val(chunk.get(1).copied().unwrap_or(b'0'));
-        out[i] = (hi << 4) | lo;
-    }
-    out
-}
-
-fn hex_val(c: u8) -> u8 {
-    match c {
-        b'0'..=b'9' => c - b'0',
-        b'a'..=b'f' => c - b'a' + 10,
-        b'A'..=b'F' => c - b'A' + 10,
-        _ => 0,
-    }
+    OsRng
+        .try_fill_bytes(&mut entropy)
+        .map_err(|_| CaptureError::Entropy)?;
+    Ok(encode_ulid(unix_millis & 0x0000_FFFF_FFFF_FFFF, entropy))
 }
 
 /// Encode a 48-bit timestamp + 80-bit entropy into a 26-char Crockford ULID.
@@ -290,7 +266,7 @@ mod tests {
 
     fn sample_inputs() -> FrameInputs {
         FrameInputs {
-            event_id: new_event_id(1_745_603_731_418),
+            event_id: new_event_id(1_745_603_731_418).test_unwrap(),
             ts: rfc3339_millis(1_745_603_731_418),
             tee_id: "tee-capture-test".to_string(),
             upstream: Upstream {
@@ -318,7 +294,7 @@ mod tests {
 
     #[test]
     fn event_id_is_26_char_crockford() {
-        let id = new_event_id(1_745_603_731_418);
+        let id = new_event_id(1_745_603_731_418).test_unwrap();
         assert_eq!(id.len(), 26);
         for c in id.chars() {
             assert!(
@@ -330,11 +306,28 @@ mod tests {
 
     #[test]
     fn event_id_timestamp_prefix_is_sortable() {
-        let early = new_event_id(1_000_000_000_000);
-        let late = new_event_id(2_000_000_000_000);
+        let early = new_event_id(1_000_000_000_000).test_unwrap();
+        let late = new_event_id(2_000_000_000_000).test_unwrap();
         // The 48-bit timestamp prefix dominates the first ~10 chars, so a
         // later timestamp sorts strictly after an earlier one.
         assert!(early < late, "{early} should sort before {late}");
+    }
+
+    #[test]
+    fn new_event_id_has_ulid_shape_and_fresh_entropy() {
+        let first = new_event_id(1_745_603_731_418).test_unwrap();
+        let second = new_event_id(1_745_603_731_418).test_unwrap();
+        for id in [&first, &second] {
+            assert_eq!(id.len(), 26);
+            assert!(
+                id.bytes().all(|c| CROCKFORD_ALPHABET.contains(&c)),
+                "{id} has a char outside the Crockford alphabet"
+            );
+        }
+        // The first 10 chars carry the 48-bit timestamp; the remaining 16
+        // carry the 80 entropy bits, which must be drawn fresh per call.
+        assert_eq!(&first[..10], &second[..10]);
+        assert_ne!(&first[10..], &second[10..]);
     }
 
     #[test]

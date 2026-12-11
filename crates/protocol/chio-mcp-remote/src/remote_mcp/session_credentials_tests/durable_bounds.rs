@@ -82,7 +82,7 @@ fn wrapped_completion(pending: &CredentialCall, event: &Value) -> CredentialCall
         request_hash: pending.request_hash.clone(),
         receipt_id: signed.id,
         result_hash: signed.content_hash,
-        acknowledgement: URL_SAFE_NO_PAD.encode(Keypair::generate().seed_bytes()),
+        acknowledgement: URL_SAFE_NO_PAD.encode(random_32().unwrap()),
     };
     let mut response = event.clone();
     response["result"]["_meta"]["chioDelivery"] = serde_json::to_value(&delivery).unwrap();
@@ -438,4 +438,16 @@ fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement()
         serde_json::from_value(delivered["result"]["_meta"]["chioDelivery"].clone()).unwrap();
     acknowledge_at(&path, &keypair, &credential, &acknowledgement)
         .unwrap_or_else(|_| panic!("acknowledge persisted delivery"));
+}
+
+#[test]
+fn session_token_body_is_32_random_bytes() {
+    let first = new_session_token().unwrap();
+    let second = new_session_token().unwrap();
+    for token in [&first, &second] {
+        let body = token.strip_prefix(PREFIX).unwrap();
+        assert_eq!(body.len(), 43);
+        assert_eq!(URL_SAFE_NO_PAD.decode(body).unwrap().len(), 32);
+    }
+    assert_ne!(first, second);
 }

@@ -9,9 +9,30 @@ pub(super) fn pkce_s256(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-pub(super) fn generate_authorization_code() -> String {
-    let entropy = Keypair::generate().public_key().to_hex();
-    format!("code-{}", sha256_hex(entropy.as_bytes()))
+/// 32 bytes from the operating-system CSPRNG. A failed draw is an error;
+/// nothing substitutes other bytes.
+pub(super) fn random_32() -> Result<[u8; 32], chio_core::rng::RngError> {
+    use chio_core::rng::Rng as _;
+    let mut bytes = [0u8; 32];
+    chio_kernel::rng::OsEntropyRng.fill_bytes(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The OAuth error a handler returns when it cannot draw fresh entropy.
+pub(super) fn entropy_unavailable(error: chio_core::rng::RngError) -> Response {
+    crate::input::with_source(
+        oauth_token_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            OAuthError::ServerError,
+            "authorization entropy unavailable",
+        ),
+        error,
+    )
+}
+
+pub(super) fn generate_authorization_code() -> Result<String, Response> {
+    let entropy = random_32().map_err(entropy_unavailable)?;
+    Ok(format!("code-{}", sha256_hex(&entropy)))
 }
 
 pub(super) fn sign_jwt(keypair: &Keypair, claims: &serde_json::Value) -> Result<String, Response> {
@@ -153,4 +174,28 @@ pub(super) fn jsonrpc_http_error(status: StatusCode, code: i64, message: &str) -
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authorization_code_has_stable_shape() {
+        let (Ok(first), Ok(second)) =
+            (generate_authorization_code(), generate_authorization_code())
+        else {
+            panic!("authorization code entropy unavailable");
+        };
+        for code in [&first, &second] {
+            let Some(digest) = code.strip_prefix("code-") else {
+                panic!("{code} lacks the code- prefix");
+            };
+            assert_eq!(digest.len(), 64);
+            assert!(digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        }
+        assert_ne!(first, second);
+    }
 }

@@ -1202,7 +1202,8 @@ pub(crate) fn build_oid4vp_request_for_service(
     })?;
     let _ = configured_verifier_challenge_db_path(config)?;
     let ttl_seconds = payload.ttl_seconds.unwrap_or(300).clamp(30, 600);
-    let entropy = Keypair::generate().public_key().to_hex();
+    let entropy = crate::signed_input::random_hex_32()
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let request_id = generate_oid4vp_token(
         "oid4vp",
         &format!(

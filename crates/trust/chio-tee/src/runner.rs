@@ -359,7 +359,7 @@ impl ShadowRunner {
         // 5. Build, sign, and append the frame.
         let unix_millis = receipt.timestamp.saturating_mul(1000);
         let inputs = FrameInputs {
-            event_id: new_event_id(unix_millis),
+            event_id: new_event_id(unix_millis)?,
             ts: rfc3339_millis(unix_millis),
             tee_id: self.config.tee_id.clone(),
             upstream: self.upstream_for(receipt),

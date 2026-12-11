@@ -113,6 +113,11 @@ fn unavailable() -> Response {
     unauthorized_bearer_response("invalid, expired, or revoked session credential", None)
 }
 
+/// A bearer token: the prefix, then 32 OS CSPRNG bytes as unpadded base64url.
+fn new_session_token() -> Result<String, chio_core::rng::RngError> {
+    Ok(format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(random_32()?)))
+}
+
 fn open_db(path: &FsPath) -> Result<rusqlite::Connection, CliError> {
     let conn = open_session_state_db(path)?;
     conn.execute_batch(&format!(
@@ -264,10 +269,9 @@ async fn issue(
     if expires_at <= now {
         return unavailable();
     }
-    let token = format!(
-        "{PREFIX}{}",
-        URL_SAFE_NO_PAD.encode(Keypair::generate().seed_bytes())
-    );
+    let Ok(token) = new_session_token() else {
+        return unavailable();
+    };
     let record = SessionCredential {
         schema: SCHEMA.to_owned(),
         token_hash: sha256_hex(token.as_bytes()),
@@ -760,7 +764,7 @@ fn reserve_at(
         state: "pending".to_owned(),
         response: None,
         delivery_ack: None,
-        reservation_id: URL_SAFE_NO_PAD.encode(Keypair::generate().seed_bytes()),
+        reservation_id: URL_SAFE_NO_PAD.encode(random_32().map_err(storage_error)?),
     };
     write_call(&tx, keypair, &call)?;
     tx.commit().map_err(storage_error)?;
@@ -806,7 +810,7 @@ fn finish_at(
             request_hash: pending.request_hash.clone(),
             receipt_id: completed.receipt.id,
             result_hash: completed.receipt.content_hash,
-            acknowledgement: URL_SAFE_NO_PAD.encode(Keypair::generate().seed_bytes()),
+            acknowledgement: URL_SAFE_NO_PAD.encode(random_32().map_err(storage_error)?),
         };
         response["result"]["_meta"]["chioDelivery"] =
             serde_json::to_value(&delivery).map_err(storage_error)?;

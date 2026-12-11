@@ -32,6 +32,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 arc-swap = { workspace = true }
 base64 = { workspace = true }
+rand_core = { workspace = true }
 chrono = { workspace = true }
 toml = "0.8"
 # Pinned to 1.8.x; the derive feature provides the `Zeroize` + `ZeroizeOnDrop`

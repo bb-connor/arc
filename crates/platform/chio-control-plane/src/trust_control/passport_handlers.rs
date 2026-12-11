@@ -653,11 +653,20 @@ pub(crate) async fn handle_create_passport_challenge(
     } else {
         (None, payload.policy.clone())
     };
+    let (Ok(challenge_id), Ok(nonce)) = (
+        crate::signed_input::random_hex_32(),
+        crate::signed_input::random_hex_32(),
+    ) else {
+        return plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "challenge entropy is unavailable from the OS random source",
+        );
+    };
     let challenge = match create_passport_presentation_challenge_with_reference(
         chio_credentials::PassportPresentationChallengeArgs {
             verifier: payload.verifier,
-            challenge_id: Some(Keypair::generate().public_key().to_hex()),
-            nonce: Keypair::generate().public_key().to_hex(),
+            challenge_id: Some(challenge_id),
+            nonce,
             issued_at: now,
             expires_at: now.saturating_add(payload.ttl_seconds),
             options: chio_credentials::PassportPresentationOptions {
