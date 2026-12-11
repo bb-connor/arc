@@ -1,0 +1,318 @@
+# W1a: `chio-core-types` signs and verifies with ML-DSA-87 over wrapper v2
+
+Master plan section 6, wave 1, first of two cards. Size L. Owner WS1, one worker.
+
+Wave 1 is split in two. **Order: W1a, then W1b** (`w1b-keyset-roles-seal.md`: `KeySet`, `AuthorityRole`, `RoleSigner`, seal types). W1a is the breaking rewrite; W1b only adds.
+
+Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5` on 2026-12-11 by the card author or an inventory pass run for this card; **[A0]** `a0-results.md`; **[U]** not verified (section 9). Line numbers are `origin/main` numbers and shift once A1a and A2 land; the item names do not.
+
+## 1. Goal
+
+On this branch `chio-core-types` has one signature scheme. `Keypair`, `PublicKey` and `Signature` keep their names and are ML-DSA-87; the signed bytes are the 152-byte wrapper v2; keys and signatures are `pk1.` and `sig1.` text; `KeyId` exists; one `Signer` trait replaces `SigningBackend`; `ed25519-dalek` is gone from the crate. The crate's own tests pass, apart from the tests listed in section 7 that wait for regenerated fixtures and are marked for wave 8. Every other crate in the workspace is expected to be red.
+
+## 2. Branch
+
+`pq/w1a`, from `project/pq-cutover`. Merges back into `project/pq-cutover`. The cutover branch starts from main with A1a, A2 and A6 merged. If A1b was cancelled, this card also deletes the P-256, P-384 and hybrid forms; the rewrite below leaves no room for them either way.
+
+## 3. Files and crates
+
+### 3.1 Public API after this card (`chio_core_types::crypto`)
+
+```rust
+pub const PUBLIC_KEY_LEN: usize = 2592;
+pub const SIGNATURE_LEN: usize = 4627;
+pub const SEED_LEN: usize = 32;
+pub const PUBLIC_KEY_TEXT_LEN: usize = 3460;   // "pk1."  + 3456 base64url characters
+pub const SIGNATURE_TEXT_LEN: usize = 6175;    // "sig1." + 6170 base64url characters
+pub const SIGNING_WRAPPER_PREFIX: &[u8; 24] = b"chio.signing-wrapper.v2\0";
+pub const SIGNING_WRAPPER_LEN: usize = 152;    // 24 + SHA-512(schema id) + SHA-512(canonical body)
+
+/// SHA-256("chio.key-id.v1\0" || kind constant || key bytes). 64 lowercase hex in text.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct KeyId([u8; 32]);
+impl KeyId {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self;
+    pub const fn as_bytes(&self) -> &[u8; 32];
+    pub fn from_hex(text: &str) -> Result<Self>;   // exactly 64 characters of [0-9a-f]; no "0x", no upper case
+    pub fn to_hex(&self) -> String;
+}
+
+#[derive(Clone)]
+pub struct PublicKey { /* shared 2,592 bytes and the cached KeyId */ }
+impl PublicKey {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self>;        // length check, then id
+    pub fn as_bytes(&self) -> &[u8; PUBLIC_KEY_LEN];
+    pub fn id(&self) -> KeyId;
+    pub fn from_text(text: &str) -> Result<Self>;
+    pub fn to_text(&self) -> String;
+}
+// PublicKey: PartialEq, Eq, Hash, PartialOrd, Ord (by id, then bytes), Debug (prints the id only),
+// Display (text form), Serialize and Deserialize (text form).
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Signature { /* shared 4,627 bytes */ }
+impl Signature {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self>;
+    pub fn as_bytes(&self) -> &[u8; SIGNATURE_LEN];
+    pub fn from_text(text: &str) -> Result<Self>;
+    pub fn to_text(&self) -> String;
+}
+
+pub struct Keypair { /* 32-byte seed (zeroized on drop), PublicKey, backend key */ }
+impl Keypair {
+    pub fn generate() -> Self;                               // infallible; ends the process if the OS RNG fails
+    pub fn from_seed(seed: &[u8; 32]) -> Self;               // infallible
+    pub fn from_seed_hex(hex_str: &str) -> Result<Self>;
+    pub fn public_key(&self) -> PublicKey;
+    pub fn sign_wrapped(&self, schema_id: &str, canonical: &CanonicalBytes<CanonicalJsonWitness>) -> Result<Signature>;
+    pub fn sign_exempt(&self, format: ExemptFormat, bytes: &[u8]) -> Result<Signature>;   // now fallible
+    pub fn seed_bytes(&self) -> [u8; 32];
+    pub fn seed_hex(&self) -> String;
+}
+
+pub struct SigningOutcome { pub public_key: PublicKey, pub signature: Signature }
+
+pub trait Signer: Send + Sync {
+    fn public_key(&self) -> Result<PublicKey>;
+    fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome>;
+}
+impl Signer for Keypair { .. }
+
+pub fn sign_wrapped<T: Serialize>(signer: &dyn Signer, schema_id: &str, value: &T)
+    -> Result<(SigningOutcome, CanonicalBytes<CanonicalJsonWitness>)>;
+pub fn sign_wrapped_for_identity<T: Serialize>(signer: &dyn Signer, expected_key: &PublicKey, schema_id: &str, value: &T)
+    -> Result<(SigningOutcome, CanonicalBytes<CanonicalJsonWitness>)>;
+pub fn sign_wrapped_bytes(signer: &dyn Signer, schema_id: &str, canonical: &CanonicalBytes<CanonicalJsonWitness>) -> Result<SigningOutcome>;
+pub fn sign_shared_wrapped(signer: &dyn Signer, schema_id: &str, canonical: SharedCanonicalBytes) -> Result<SignedCanonicalPayload>;
+pub fn verify_wrapped<T: Serialize>(pinned: &PublicKey, schema_id: &str, value: &T, signature: &Signature) -> Result<()>;
+pub fn verify_wrapped_bytes(..) -> Result<()>;   // parameters as today
+pub fn verify_wrapper(..) -> Result<()>;         // parameters as today
+pub fn verify_exempt(pinned: &PublicKey, format: ExemptFormat, bytes: &[u8], signature: &Signature) -> Result<()>;
+pub fn ensure_pinned_signer(carried: &PublicKey, pinned: &PublicKey) -> Result<()>;
+
+impl SigningWrapper {
+    pub fn new(schema_id: &str, canonical: &[u8]) -> Result<Self>;       // as today; SHA-512 digests
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self>;                      // exactly 152 bytes with the v2 prefix
+    pub fn as_bytes(&self) -> &[u8; SIGNING_WRAPPER_LEN];
+    pub fn schema_digest(&self) -> &[u8; 64];                             // bytes 24..88
+}
+impl<'a> SigningMessage<'a> {
+    pub fn exempt(format: ExemptFormat, bytes: &'a [u8]) -> Result<Self>; // now validates shape
+    pub fn exempt_format(&self) -> Option<ExemptFormat>;
+    pub fn wrapper_schema_digest(&self) -> Option<&[u8; 64]>;
+}
+
+#[cfg(feature = "kat")]
+pub mod kat {
+    /// Deterministic signer for vector generation. Test builds only.
+    pub struct KatSigner(/* Keypair */);
+    impl KatSigner { pub fn from_seed(seed: &[u8; 32]) -> Self; }
+    impl super::Signer for KatSigner { .. }
+}
+```
+
+Rules behind the signatures.
+
+- **Signing.** Pure ML-DSA-87 (FIPS 204 `ML-DSA.Sign`), empty context, hedged. A failed entropy draw is `Err`, never a fallback to deterministic signing. Every signature is verified under the signer's own public key before it is returned; a failure is `Error::SigningFailed`.
+- **Backends.** With feature `std` on a target that is not wasm32: aws-lc-rs signs, verifies and does the post-sign check (hedged and seed-keeping [A0 row 1]; `PqdsaKeyPair::from_seed`, `third_party/aws-lc-rs-chio/aws-lc-rs/src/pqdsa/key_pair.rs:175`, sign and verify with no context at `pqdsa.rs:155,161` [V]). Without `std`, or on wasm32: RustCrypto `ml-dsa` through `sign_randomized`. The RustCrypto `signature::Signer` trait is deterministic on these keys [A0 row 2] and is never imported outside `crypto/kat.rs`.
+- **`generate()` and `from_seed`** stay infallible (master plan 3.1; 3,864 call sites). Key expansion from a seed cannot fail mathematically; a backend error there is handled like an RNG failure, by one private `fn fatal_keygen() -> !`.
+- **Text forms.** `pk1.` and `sig1.` followed by base64url without padding. Decoding checks, in this order: total length against the constant (before any decoding), the label, the alphabet, and that unused trailing bits are zero. Anything else is an error: no hex form, no `0x`, no upper-case label, no whitespace, no padding.
+- **`KeyId` kind constant.** `"pk1\0"` for these keys (W1b uses `"rpk1\0"` for seal keys). It is private to `crypto/key_id.rs`. Next to the type, write the argument from master plan section 3 for why 32 bytes is enough.
+- **Wrapper v2.** `"chio.signing-wrapper.v2\0"` ‖ SHA-512(schema id) ‖ SHA-512(canonical body). The schema id must be registered, as today.
+- **Exempt formats.** `SigningMessage::exempt` refuses: any input that starts with `chio.signing-wrapper.`; a `JwsSigningInput` that is not two non-empty runs of base64url characters joined by exactly one `.`; a `DssePae` that does not start with `DSSEv1 `. `verify_exempt` applies the same checks before verifying.
+- **`kat`.** `KatSigner` signs through the external pure interface with an empty context and `rnd` of 32 zero bytes, using `ml-dsa`. It never calls a `Sign_internal` entry point with the bare message. Its output for the A0 reference message must equal the digests pinned in the A6 card.
+
+Deleted with no replacement: `SigningAlgorithm`, `SigningBackend` and its provided methods, `Ed25519Backend`, `SigningOutcome.algorithm`, `Error::SignatureAlgorithmMismatch`, `PublicKey::{from_hex, to_hex, algorithm, is_weak_ed25519, verify_strict, with_hex_bytes, ed25519_bytes}`, `Keypair::public_key_bytes`, `Signature::{from_hex, to_hex, to_bytes, encoded_text_len, algorithm}`, `MAX_KEY_WIRE_BYTES`, the per-thread verification cache.
+
+### 3.2 crates/core/chio-core-types
+
+| Path | Change |
+|---|---|
+| `Cargo.toml` | Delete `ed25519-dalek` (line 28) and `"ed25519-dalek/std"` in `std` (line 76) [V]. Add `ml-dsa = { version = "=0.1.3", default-features = false, features = ["rand_core"] }` and a direct `zeroize` dependency. Under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` add `aws-lc-rs = { version = "=1.18.1", default-features = false, features = ["aws-lc-sys"], optional = true }`; `std` gains `"dep:aws-lc-rs"`. Add `kat = []`. Keep `rand_core`, `hex`, `sha2`, `subtle`, the wasm `getrandom` block, `kani`, `wrapper-capture`, `tenant-index`. |
+| `src/crypto.rs` | Rewrite to the API in 3.1. Keep `SharedCanonicalBytes`, `SignedCanonicalPayload`, `sha256_hex`, `sha256_hex_bytes`, `canonical_json_bytes`, `canonical_json_shared_bytes`, `canonical_json_string`, `wrapped_verdict`. Rewrite the module doc (lines 1-38). |
+| `src/crypto/suite.rs` (new) | The constants of 3.1 and the labels `pk1.`, `sig1.`. |
+| `src/crypto/key_id.rs` (new) | `KeyId` and its derivation. |
+| `src/crypto/base64url.rs` (new) | `pub(crate) fn encode_into(bytes: &[u8], out: &mut String)` and `pub(crate) fn decode_exact(text: &str, out: &mut [u8]) -> Result<()>`; `no_std`, strict, no padding. |
+| `src/crypto/wire.rs` | Rewrite: the two text codecs with the checks of 3.1, and `seed_from_hex` (unchanged). The hex key and signature decoders and every length constant at lines 18-25 go [V]. |
+| `src/crypto/backend_awslc.rs`, `src/crypto/backend_portable.rs` (new) | Each exposes `pub(super) fn keypair_from_seed`, `sign_hedged`, `verify`. The portable module is compiled under `cfg(any(not(feature = "std"), target_arch = "wasm32", feature = "kat", test))`. |
+| `src/crypto/kat.rs` (new) | 3.1. |
+| `src/crypto/wrapper.rs` | Prefix v2, length 152, SHA-512, `schema_digest()`, shape checks in `SigningMessage::exempt`, `wrapper_schema_digest()`. The `#[cfg(kani)]` constructor becomes `from_digests(schema_digest: [u8; 64], body_digest: [u8; 64])` (lines 68-76) [V]. |
+| `src/crypto/wrapper_capture.rs` | Follows `SIGNING_WRAPPER_LEN` (lines 30, 42, 56) [V]. |
+| `src/crypto/encoding.rs` | Keep the digest hex encoder used by `sha256_hex`; delete the prefix handling and its Kani branches [V]. |
+| `src/crypto/ed25519_verification.rs` | Delete the file. |
+| `src/error.rs` | Delete `SignatureAlgorithmMismatch` (84-91, 150-153). Add `SigningFailed(String)`, `EntropyUnavailable`, `InvalidKeyId(String)`, `ExemptFormatRejected(&'static str)`, each with a `std` message and a `no_std` `Display` arm [V shape]. |
+| `src/lib.rs` | Re-export block 91-100: remove `Ed25519Backend`, `SigningAlgorithm`, `SigningBackend`; add `KeyId`, `Signer`, `sign_wrapped_bytes`, the constants. Fix the `AgentId` doc at 178-179 [V]. |
+| `src/signer_binding.rs` | One `pub(crate) fn ensure_signer_matches_embedded_key(signer: &dyn Signer, embedded: &PublicKey) -> Result<()>` replaces `ensure_keypair_matches_embedded_key` (18 call sites) and `ensure_backend_matches_embedded_key` (10); `sign_wrapped_for_embedded_key` (7 call sites) keeps its name and takes `&dyn Signer` [V]. |
+| `src/capability/token.rs` | Collapse the five pairs to `sign`, `sign_with_security_binding`, `sign_aggregate_family_root`, `sign_cumulative_approval_family_root`, `sign_cumulative_approval_family_root_at_epoch`, each taking `signer: &dyn Signer` in place of `keypair: &Keypair`; delete the five `*_with_backend*` functions (727-859); `sign_attenuated` (610) takes `&dyn Signer` [V]. |
+| `src/capability/aggregate_invocation.rs`, `src/capability/cumulative_approval.rs` | One `sign(body, signer: &dyn Signer)` each; delete `sign_with_backend` (124; 127) and the `_with_backend` helper of each pair (192; 279) [V]. |
+| `src/capability/governance.rs` | `GovernedApprovalToken::sign` (1475) and `ThresholdApprovalProposal::sign` (1794) absorb their `sign_with_backend` twins (1503, 1809); `GovernedUpstreamCallChainProof::sign` (273) and `CallChainContinuationToken::sign` (474) take `&dyn Signer` [V]. |
+| `src/capability/attenuation.rs` | `DelegationLink::sign` (118) and `delegate` (1037) take `&dyn Signer`; the error text at 1058-1059 prints `id().to_hex()` [V]. |
+| `src/capability/caveat.rs` | Lines 59 and 66: `from_text`, and the canonical-spelling check compares with `to_text()` [V]. |
+| `src/capability/threshold_approval.rs` | Lines 106, 107, 131: order and de-duplicate by `KeyId`, not by hex text [V]. |
+| `src/declassification.rs`, `src/security_event.rs`, `src/session/anchor.rs` | `SignedDeclassificationGrant::sign(body, signer: &dyn Signer)` replaces both functions (32, 36); `SignedSecurityEvent::sign_with_backend` (30) is renamed `sign` and takes `&dyn Signer`; `SessionAnchor::sign` (165) takes `&dyn Signer` [V]. |
+| `src/receipt/body.rs` | `ChioReceipt::sign` and `sign_with_handle` take `&dyn Signer`; delete `sign_with_backend` (305) and `sign_with_backend_using_handle` (371); the three BBS signers (382, 401, 447) take `&dyn Signer`; the algorithm comparison at 313-314 goes [V]. |
+| `src/receipt/lineage.rs` | `ChildRequestReceipt::sign` (125), `ReceiptLineageStatement::sign` (374), `SignedExportEnvelope::sign` (481) take `&dyn Signer`; delete the two `sign_with_backend` (153, 492) [V]. |
+| `src/receipt/evidence.rs` | 530-531, 570, 572: text form [V]. |
+| `src/receipt/checkpoint.rs`, `src/receipt/signing.rs` | Doc lines 202 and 50. |
+| `src/recovery/authority.rs` | In `macro_rules! signed_authority` (53-110) one `pub fn sign(body: $body, signer: &dyn Signer) -> Result<Self>` replaces `sign` and `sign_with_backend`; it expands to 19 types [V]. |
+| `src/recovery/confinement.rs`, `explanation.rs`, `knowledge.rs`, `product.rs`, `semantic.rs` | Import lines only (3, 3, 4, 3, 4); the `compile_fail` doctest at `semantic.rs:109-112` is checked to still fail for its intended reason [V]. |
+| `src/economic_continuity.rs`, `src/economic_continuity/anchor.rs` | `seal` (909; 249) and `EconomicEffectDispatchCommitV1::sign` (1020) take `&dyn Signer`. The private helpers at 1479 and 1492 become `sign_wrapped_text` and `verify_wrapped_text`. The three `validate_fixed_hex("anchor_signature", .., 128)` calls (`economic_continuity.rs:927`; `anchor.rs:263, 1085`) are replaced by `Signature::from_text` on the field; the field stays a `String` [V]. |
+| `src/root_authority/root_policy.rs`, `src/root_authority/verifier_trust.rs` | Delete the weak-key checks (503; 173, 261) and the variants `RootPolicyLoadError::WeakExchangeKey` and `VerifierTrustError::WeakKey`; 193 and 257 use the text form [V]. |
+| `src/root_authority/wire.rs` | `canonical_public_key` (412-413) and `canonical_signature` (439-440): parse with `from_text` and require `to_text() == text` [V]. |
+| `src/signed_artifact/schema_specs/core_artifacts.rs`, `ecosystem_artifacts.rs` | The crypto-context label `"signing-wrapper-v1"` (24 lines; fn `signing_wrapper` at 779-784) becomes `"signing-wrapper-v2"` [V]. |
+| `README.md`, `ARCHITECTURE.md` | README 25-49: feature table (`kat` in, no `fips` / `pq`), signing text. ARCHITECTURE 7, 18, 34-40, 57-58, 63-64, 67, 81 [V]. |
+
+Test files in the crate, grouped by what happens to them.
+
+| Path | Change |
+|---|---|
+| `src/crypto.rs` `mod tests` (1365-1708) | Rewrite. Deleted and new tests are in section 7. |
+| `src/capability/backend_identity_tests.rs`, `src/receipt/tests/backend_identity.rs`, `tests/signing_backend_identity.rs` | Rewrite over a custom `impl Signer` (the fault that lied about the algorithm goes; the faults that return another key or another key's signature stay). Rename the third file `tests/signer_identity.rs`. |
+| `src/capability/aggregate_invocation_tests.rs`, `src/capability/cumulative_approval_tests.rs`, `src/capability/tests.rs`, `src/capability/caveat_and_delegation_guard_tests.rs`, `src/receipt/tests.rs`, `src/signer_binding_tests.rs`, `src/delegation_receipt.rs` (test module), `src/declassification.rs` (test module), `tests/canonical_signature_boundary.rs`, `tests/signer_binding.rs`, `tests/signed_security_event.rs`, `tests/no_std_build.rs`, `tests/signing_wrapper_negatives.rs`, `tests/wire_protocol_schema.rs`, `tests/signed_artifact_schema.rs` | Mechanical: `Ed25519Backend::new(kp)` becomes `kp`; `*_with_backend` calls become `sign`; `to_hex()` on a key or signature becomes `to_text()`; `.algorithm()` assertions go; `sign_exempt(..)` gains `?`. Two tests compare two separately made signatures for equality and must compare verification results instead: `crypto.rs:1527` and `tests/signer_binding.rs:457` [V]. |
+| `src/receipt/tests/strict_evidence.rs` | The three identity-point forgery tests are Ed25519-specific; delete them (section 7). |
+| `src/economic_continuity_tests.rs` | The test at line 100 flips the first character of `anchor_signature` between `'0'` and `'1'` (118-123); flip a character after the `sig1.` label [V]. |
+| `tests/root_authority_consistency.rs` | The placeholder `"signature": "00".repeat(64)` in `policy_json` (98-110) and `snapshot_signed_by` (750-760) becomes a well-formed all-zero `sig1.` text; delete `policy_load_refuses_a_weak_exchange_key` (881) [V]. |
+| `tests/verifier_trust.rs` | Delete `WEAK_KEY` (9) and `weak_ed25519_key_refuses` (93) [V]. |
+| `tests/crypto_wire_bounds.rs` | Rewrite for the text codecs (section 7). The two `Hash` tests (378, 399) stay as they are. |
+| `tests/hex_wire_compatibility.rs` | Delete the key test at 21; keep the digest test at 59 [V]. |
+| Fixture-bound tests (list in section 7) | Compile fix, then `#[ignore = "pq-cutover-wave-8: <fixture path>"]` or `#[ignore = "pq-cutover-freeze: <schema path>"]`. |
+
+### 3.3 Outside the crate
+
+| Path | Change |
+|---|---|
+| `crates/tooling/chio-test-support/src/lib.rs`, `src/stack.rs` (new), `README.md` | `pub mod stack` with `pub fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T` (4 MiB thread; lead decision D3). The crate does not depend on `chio-core-types` [V] and must not start to; key fixtures stay local to each test file. |
+| `supply-chain/audits.toml` | The `ml-dsa` 0.1.3 audit and those of its dependencies move from `safe-to-run` (A6) to `safe-to-deploy`. WS7 reviews. |
+| `Cargo.lock` | Regenerated by the build lane. |
+| The cutover frontier file | Add `chio-core-types` and `chio-test-support` [U path; owned by WS7's cutover workflow card]. |
+
+## 4. Plan corrections that apply
+
+- Master plan section 3 and 3.1 in full; they override `ws1-core-suite.md` wherever the two differ.
+- Section 12 row for `ws1-core-suite.md`: no `KeyKind`, no kind byte, no `SUITE` constant, no `fips-module` feature, no KEM types, no `chio-seal`; `generate()` infallible; `ml-dsa` is not in the std signing path.
+- Section 3, "Hashes": SHA-512 only inside the wrapper; every identifier is SHA-256. The 128-hex validators go.
+- Section 3, "Encodings": no `kind` member anywhere; SQLite forms are raw BLOBs (a later wave; this crate only supplies `as_bytes` and `from_bytes`).
+- Lead decision D3: `signature::Signer` stays out of non-KAT code; KATs come from `ml-dsa` or `fips204`, never aws-lc; test thread stack of 4 MiB for the portable code.
+- Section 5.2: fields of type `PublicKey` inside signed bodies become key ids at the body freeze, **not here**. This card changes how a key is encoded, not which fields exist.
+- Section 6, wave table: "a wave is done when its crates' tests pass" and "only the wave-8 worker regenerates". Section 7 reconciles the two with the ignore markers.
+
+## 5. Dependencies and overlaps
+
+- **Must be on the cutover branch first:** A1a (floors and features gone), A2 (no direct `ed25519_dalek` user outside this crate), A6 (pins, vet entries, profile overrides, the reference digests).
+- **W1b** stacks on this card and owns `src/signed_artifact.rs` and the new `key_set.rs`, `role.rs`, `seal.rs`.
+- **Body freeze** (WS2 with WS1) follows W1b and changes body fields; it owns `spec/schemas/**`.
+- **Wave 2** fixes `chio-kernel-core`, including its Kani harness that calls `SigningWrapper::from_digests([0; 32], [0; 32])` and `SigningMessage::of_wrapper` (`crates/kernel/chio-kernel-core/src/receipts.rs:174-178`; `kani_public_harnesses.rs:1832-1842`) [V]. **Wave 3** fixes `chio-core` re-exports (`crates/core/chio-core/src/lib.rs:172-179`) and the FFI error code 31 mapping in `chio-binding-helpers` and `chio-bindings-ffi`.
+- No file of this card is shared with an open Phase A card once the cutover branch exists.
+
+## 6. Must not change
+
+- Which fields a signed body has, and every schema id. The BBS members of the receipt stay until the disclosure work.
+- Canonical JSON, `Hash`, `sha256_hex`, Merkle code, HMAC subkeys in `tenant_index`, `JwkCurve` in `root_authority/jwk.rs` (external IdP vocabulary).
+- `src/_generated/chio_wire_v1.rs` and everything under `spec/`, `tests/bindings/`, `fuzz/corpus/`: regenerated at the freeze and in wave 8.
+- `chio-test-support` gains no cryptographic dependency.
+- The seed stays 32 bytes; `from_seed`, `from_seed_hex`, `seed_bytes`, `seed_hex` keep their signatures.
+- No type alias, re-export or function with an old name is left behind.
+
+## 7. Tests
+
+**Add**
+
+`src/crypto.rs` `mod tests`
+- `sizes_match_the_suite` (2,592; 4,627; text lengths 3,460 and 6,175)
+- `sign_and_verify`, `wrong_message_fails`, `wrong_key_fails`
+- `hedged_signatures_differ_and_both_verify`
+- `from_seed_is_deterministic_for_the_public_key`
+- `key_id_matches_the_definition` (recomputed in the test with `sha2`)
+- `key_id_hex_is_strict` (63 and 65 characters, upper case and `0x` refused)
+- `signer_trait_round_trip` and `sign_wrapped_for_identity_refuses_another_key`
+- `signer_returning_a_bad_signature_is_refused` (a custom `Signer` whose signature does not verify)
+- `backends_agree` (std only, on the big stack: aws-lc and `ml-dsa` derive the same public key from a seed and accept each other's signatures)
+
+`src/crypto/wrapper.rs` tests
+- `wrapper_is_152_bytes_with_nul_at_23`
+- `wrapper_matches_the_reference_bytes` (expected hex produced by `python3 -I -c 'import hashlib;p=b"chio.signing-wrapper.v2\0";print((p+hashlib.sha512(SCHEMA).digest()+hashlib.sha512(b"{}").digest()).hex())'` with `SCHEMA` set to the value of `CHIO_RECEIPT_SCHEMA`; the command is quoted in a comment)
+- `v1_wrapper_bytes_are_refused`
+- `exempt_refuses_wrapper_prefixed_input`, `exempt_jws_requires_exactly_one_dot`, `exempt_pae_requires_the_dsse_prefix`
+
+`tests/crypto_wire_bounds.rs`
+- `oversized_text_is_refused_before_decoding`
+- `wrong_label_padding_whitespace_and_case_are_refused`
+- `nonzero_trailing_bits_are_refused` (signature text)
+- `hex_and_legacy_prefixed_forms_are_refused` (a 64-hex key, a 128-hex signature, `p256:`, `hybrid:`)
+- `text_round_trips_for_keys_and_signatures` (property test)
+- `serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy` (kept, new encodings)
+
+`tests/signing_wrapper_negatives.rs`
+- `nonempty_context_signature_is_refused` (made with `ml-dsa` in the test, on the big stack)
+- `signature_over_the_bare_body_is_refused`
+- keep `capability_with_algorithm_member_fails_decoding` and `receipt_with_algorithm_member_fails_decoding`
+
+`tests/kat_signer.rs` (new, `required-features = ["kat"]`)
+- `kat_signer_matches_the_crosscheck_reference` (same seed, message and digests as the A6 card)
+- `kat_signer_is_deterministic`, `kat_signature_verifies_with_the_production_verifier`
+
+`crates/tooling/chio-test-support`: `on_big_stack_runs_and_returns` in `src/stack.rs`.
+
+**Delete** (PR body: `refs #2054 <path>` per file; none matches the `regression_*.rs` guard)
+
+- #2054 `crates/core/chio-core-types/src/crypto/ed25519_verification.rs`: its four cache tests.
+- #2054 `crates/core/chio-core-types/src/crypto.rs`: `signature_encoded_text_len_matches_existing_encoding`, `signature_encoded_text_len_overflow_refuses`, `strict_verification_rejects_weak_ed25519_key`, `pubkey_hex_roundtrip`, `pubkey_hex_with_0x_prefix`, `signature_hex_roundtrip`, `ed25519_backend_round_trip`, `ed25519_hex_is_bare_64_chars`, `algorithm_enum_defaults_to_ed25519`, and the two that A1b would have deleted if it was cancelled.
+- #2054 `crates/core/chio-core-types/src/receipt/tests/strict_evidence.rs`: `tool_receipt_rejects_identity_key_forgery`, `child_receipt_rejects_identity_key_forgery` and the third test built on `identity_forgery()`.
+- #2054 `crates/core/chio-core-types/tests/root_authority_consistency.rs`: `policy_load_refuses_a_weak_exchange_key`.
+- #2054 `crates/core/chio-core-types/tests/verifier_trust.rs`: `weak_ed25519_key_refuses`.
+- #2054 `crates/core/chio-core-types/tests/hex_wire_compatibility.rs`: `every_key_family_preserves_hex_and_serialized_bytes`.
+- #2054 `crates/core/chio-core-types/tests/crypto_wire_bounds.rs`: every hex, `0x`, prefix and `with_hex_bytes` test (replaced by the list above).
+- #2054 `crates/core/chio-core-types/tests/signing_wrapper_negatives.rs`: `wrapper_is_88_bytes_with_nul_at_23` (replaced).
+
+**Ignored until later waves.** These tests compare against committed files that hold Ed25519 keys or signatures, or validate live values against published schema patterns. They are compile-fixed and carry one of two markers, so that `git grep -c` can count them and wave 8 can prove the count is zero.
+
+- Marker `pq-cutover-wave-8`: every test in `tests/signing_wrapper_vectors.rs`; `tests/signed_wire_vectors.rs::committed_signed_security_event_matches_the_signing_path`; in `tests/protocol_primitives_generated.rs` the tests at 114, 389, 413; in `tests/wire_protocol_schema/security_binding.rs` the tests at 50 and 389; `tests/recovery_semantic_contracts.rs` (720, 729, 406), `tests/recovery_explanation_contracts.rs` (183, 57), `tests/recovery_knowledge_contracts.rs` (193, 200), `tests/recovery_product_contracts.rs` (393), `tests/recovery_authority_contracts.rs` (73); `tests/root_authority_generated_examples.rs::placeholder_example_signatures_are_refused`; `tests/placeholder_child_request_receipt.rs::committed_placeholder_child_request_receipt_is_refused` [V].
+- Marker `pq-cutover-freeze`: `tests/wire_protocol_schema.rs` (94, 118 and any test that validates a freshly signed value against `spec/schemas/chio-wire/v1/**`); `src/economic_continuity_anchor_tests.rs` (1037); the schema checks in `src/economic_continuity_tests.rs` (672-711); and whichever tests in `tests/recovery_contracts.rs`, `tests/recovery_confinement_contracts.rs`, `tests/signed_artifact_registration.rs`, `tests/security_generated_vectors.rs`, `tests/root_authority_examples.rs`, `tests/root_authority_decoders.rs`, `tests/root_authority_presentation.rs` fail for that reason [U which].
+
+No test may be ignored for any other reason, and none without a marker.
+
+## 8. Acceptance evidence
+
+Run by the build lane on `pq/w1a`.
+
+```
+cargo test --locked -p chio-core-types
+cargo test --locked -p chio-core-types --features kat
+cargo test --locked -p chio-test-support
+cargo clippy --locked -p chio-core-types --all-targets --features kat -- -D warnings
+cargo build --locked -p chio-core-types --no-default-features --lib
+cargo build --locked -p chio-core-types --no-default-features --lib --target wasm32-unknown-unknown
+cargo tree --locked -p chio-core-types -e normal -i ed25519-dalek        # must fail: package not found in the tree
+cargo tree --locked -p chio-core-types -e normal --target wasm32-unknown-unknown -i aws-lc-rs   # must fail the same way
+cargo vet --locked
+```
+
+The first command prints the count of ignored tests; the lane records it. `git grep -c 'pq-cutover-wave-8\|pq-cutover-freeze' HEAD -- crates/core/chio-core-types` must equal that count, and `git grep -n '#\[ignore' HEAD -- crates/core/chio-core-types` must show no ignore without a marker other than the ones on main today (the `#[ignore]` regenerators).
+
+Must print nothing:
+
+```
+git grep -nE 'ed25519|Ed25519|dalek' HEAD -- crates/core/chio-core-types/src crates/core/chio-core-types/Cargo.toml ':!crates/core/chio-core-types/src/_generated' ':!crates/core/chio-core-types/src/root_authority/jwk.rs'
+git grep -nE 'SigningAlgorithm|SigningBackend|Ed25519Backend|sign_with_backend|sign_bytes|signing-wrapper\.v1|signing-wrapper-v1|is_weak_ed25519|verify_strict|with_hex_bytes|public_key_bytes|encoded_text_len|KeyKind' HEAD -- crates/core/chio-core-types/src crates/core/chio-core-types/tests ':!crates/core/chio-core-types/src/_generated'
+git grep -nE 'signature::Signer|sign_internal|_internal_sign' HEAD -- crates/core/chio-core-types/src ':!crates/core/chio-core-types/src/crypto/kat.rs'
+git grep -nE 'validate_fixed_hex\([^)]*128' HEAD -- crates/core/chio-core-types/src
+```
+
+The cutover frontier workflow is green for `chio-core-types` and `chio-test-support`.
+
+After the merge, the lane measures sign and verify time on workstation2 and writes the numbers to `bench/budgets.toml` as provisional entries (master plan section 3, "Speed") [U whether the file exists yet].
+
+## 9. Unverified
+
+- Nothing was compiled. The API in 3.1 is a design, and the call-site lists come from greps and partial reads of about 20,000 test lines.
+- That `Keypair` built on aws-lc-rs is `Send + Sync` and cheap enough to clone; if the aws-lc key type is not `Clone`, `Keypair` holds it behind the same shared-pointer switch `crypto.rs:42-47` uses.
+- The exact aws-lc-rs 1.18.1 paths for ML-DSA-87 in the vendored fork, and whether a feature beyond `aws-lc-sys` is needed.
+- Whether `ml-dsa` 0.1.3 offers a public deterministic external signing function for `KatSigner`, or only `ExpandedSigningKey::sign_internal` with a hand-built `0x00 ‖ 0x00 ‖ M` prefix [A0 row 2]. Either gives the same bytes; the gate pattern in section 8 allows `crypto/kat.rs` only.
+- Whether workspace lints allow the `fatal_keygen` path (`panic!` or `abort`); `unwrap` and `expect` are denied.
+- Whether any hard-coded ordering or digest inside the crate depends on the old hex text of a key (for example sorted approver sets in signed bodies). The known sites are in 3.2.
+- Whether `Hash` deserialization shares `wire_text::deserialize` and whether `Error::InvalidHex` is still produced once the key decoders go; the variant is kept.
+- The contents of the fixture files outside the crate; the ignore list is inferred from the Rust that reads them.
+- Whether renaming the `"signing-wrapper-v1"` label changes a generated schema output outside the crate (`spec/schemas/registry.json`). If it does, that output is regenerated at the freeze.
+- The path and format of the cutover frontier file, and the existence of `bench/budgets.toml`.
+- A `no_std` test run. Section 8 builds `no_std` and wasm32; running tests there is the differential lane's job.
+- Other crates that implement `SigningBackend` or call `from_digests` / `of_wrapper` were searched only under `crates/kernel` and `crates/core`.

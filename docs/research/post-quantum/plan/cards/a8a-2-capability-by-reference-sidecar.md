@@ -1,6 +1,6 @@
 # A8a-2: capability by reference, `chio-api-protect` proxy and sidecar
 
-Card 2 of 3 for master plan item A8 "capability-by-reference transport". Order: `a8a-capability-by-reference.md`, then this card, then `a8a-3-capability-by-reference-sdks.md`.
+Card 2 of 4 for master plan item A8 "capability-by-reference transport". Order: `a8a-capability-by-reference.md`, then this card, then `a8a-3-capability-by-reference-sdks.md`.
 
 ## 1. Goal
 
@@ -59,7 +59,9 @@ All paths checked on arc `origin/main` at `2949907fc5`. Line numbers are from th
   .route("/chio/capabilities/present", post(sidecar_capability_present_handler))
   ```
 
-  `/chio/capabilities/present` goes inside the same `require_sidecar_control_middleware` route layer that guards the other `/chio/*` control routes (the layers at lines 33, 46 and 55). `/v1/capabilities/present` is a caller-facing route and gets no control-token layer.
+  `/chio/capabilities/present` is reachable only with the sidecar control credential. Its handler calls `require_sidecar_control_request(&request, state.sidecar_control_token.as_deref())` (`src/proxy/control.rs:118-140`) as its first statement and returns that function's response on failure, exactly as `sidecar_mint_handler` does at `src/proxy/sidecar.rs:210`. With no token configured the function refuses every caller, so the endpoint fails closed. `/v1/capabilities/present` is a caller-facing route and gets no control credential; it binds to the caller's own verified identity instead.
+
+  **Do not copy `/chio/evaluate`.** On `origin/main` `/chio/evaluate` is registered on the outer router at line 61, outside all three `require_sidecar_control_middleware` layers, and `sidecar_evaluate_handler` (`src/proxy/sidecar.rs:3-71`) makes no control check. Any local process can call it. That is reported to the plan steward as a finding and is not changed by this card.
 
 - `find_revoked_capability_id`, `revoked_proxy_response` (line 382) and `revoked_sidecar_evaluate_response` (line 484) run on the resolved token. Each call site resolves the handle first with `state.evaluator.resolve_presented_handle`; a handle that does not resolve skips the revocation pre-check and falls through to the evaluator, which denies with a signed receipt.
 - Suggestion text at line 258 becomes `"present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"`.
@@ -89,6 +91,8 @@ pub(crate) struct SidecarCapabilityPresentRequest {
 }
 ```
 
+Identity rule, both handlers: a handle is bound only to a verified source of the caller (card 1: the mTLS peer certificate, or a proof of possession under `capability.subject`, both supplied by `a8i-verified-caller-identity`). Proxy mode builds the caller from the connection and the request; with no verified source the answer is `401`. Sidecar mode accepts the envelope `caller` only because the request carries the control credential (`a8h-sidecar-evaluate-auth.md`): the SDK middleware states which source it verified. An envelope caller with no verified source is `401`. How a proof of possession that the middleware received is passed to the sidecar for verification is defined by a8i; this card passes the caller through and verifies nothing itself.
+
 Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode: plus 4,096 bytes for the envelope) with `axum::body::to_bytes`, decode with `input::decode_arguments`, and answer with the status table of card 1 section 3 (`405` is produced by axum's method routing). Response headers: `content-type: application/json`, `cache-control: no-store`. The handle and the token are never logged.
 
 **`src/proxy/sidecar.rs`.** `sidecar_evaluate_handler` (line 3): replace `extract_transport_capability(&parts.headers, &transport_query)` at line 9 with `extract_transport_capability_handle(&parts.headers)`, delete the now unused `transport_query`, and pass the handle to `evaluate_chio_request`. The revocation pre-check at line 31 receives the resolved token.
@@ -107,10 +111,11 @@ Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode
 
 - Section 5.2, "Capability over HTTP": random bound handle; a content hash never authorises; no query-parameter transport.
 - Section 12, row `ws5-sdks-spec-vectors.md`: "`X-Chio-Capability` carries a bound random handle, not a content hash."
-- Section 5.2 also says DPoP proofs travel in the request body. The execution nonce header (`CHIO_EXECUTION_NONCE_HEADER`, read in `src/proxy/http.rs` `extract_execution_nonce_from_maps`) carries a signed object and has the same size problem. It is out of scope here and is listed for the plan steward in Unverified.
+- Section 5.2 also says DPoP proofs travel in the request body. The execution nonce header (`CHIO_EXECUTION_NONCE_HEADER`, read in `src/proxy/http.rs` `extract_execution_nonce_from_maps`) carries a signed object and has the same size problem. It is handled by `a8g-execution-nonce-by-reference.md`.
 
 ## 5. Dependencies and overlaps
 
+- `a8h-sidecar-evaluate-auth.md` and `a8i-verified-caller-identity` (WS4) must merge first.
 - `a8a-capability-by-reference.md` must merge first (it adds `CapabilityHandleRegistry`, `CAPABILITY_PRESENT_PATH`, `HttpAuthority::present_capability`).
 - `a8a-3-capability-by-reference-sdks.md` must merge after this card; the SDK middleware call `/chio/capabilities/present`.
 - `spec/HTTP-SUBSTRATE.md` subsection 6.1: card 1 creates it, this card appends the sidecar paragraph, card 3 does not touch it.
@@ -137,7 +142,14 @@ Add in `crates/products/chio-api-protect/src/proxy/tests.rs` (or a new `src/prox
 - `proxy_present_rejects_untrusted_issuer`
 - `proxy_forwards_chio_capability_query_parameter_untouched`
 - `proxy_never_forwards_capability_handle_upstream`
-- `sidecar_present_requires_control_credential`
+- `sidecar_present_refuses_request_without_control_credential`
+- `sidecar_present_refuses_wrong_control_credential`
+- `sidecar_present_refuses_every_caller_when_no_control_token_is_configured`
+- `sidecar_present_refuses_envelope_caller_with_no_verified_source`
+- `proxy_present_refuses_caller_with_no_verified_source`
+- `proxy_present_succeeds_with_mtls_source`
+- `proxy_present_succeeds_with_subject_proof_source`
+- `sidecar_evaluate_with_handle_and_a_different_envelope_source_is_denied`
 - `sidecar_present_binds_handle_to_envelope_caller`
 - `sidecar_evaluate_resolves_handle_from_transport_header`
 - `sidecar_evaluate_resolves_handle_from_request_headers_map`
@@ -176,8 +188,7 @@ Prints two route lines.
 ## 9. Unverified
 
 - The construction sites of `RequestEvaluator` and the full body of `proxy_handler` (`router.rs:150-366`) were not read line by line; the card names the functions that touch the capability, found by `git grep` for their names.
-- Which of the three `require_sidecar_control_middleware` layers `/chio/evaluate` itself sits behind. If `/chio/evaluate` is outside all of them, `/chio/capabilities/present` takes the same protection as `/chio/evaluate`, and the test `sidecar_present_requires_control_credential` is renamed to match. Ask the plan steward if `/chio/evaluate` is unauthenticated: an unauthenticated present endpoint that trusts an envelope `caller` lets any local process mint a handle for any identity.
-- In sidecar mode the binding identity is asserted by the SDK middleware in the request envelope. The sidecar cannot verify it. This is the same trust the sidecar already places in `ChioHttpRequest.caller`.
+- **The a8i interface.** `a8i-verified-caller-identity` was not written when this card was. On `origin/main` `caller_identity_from_headers` in `src/evaluator.rs` sets `verified: false` on every identity (lines 517 and 535), so proxy mode cannot present until a8i lands. Which function a8i changes in this crate, and how the sidecar envelope carries a proof of possession, were not known. If a8i leaves the sidecar envelope with a bare `verified` flag and no source, stop and ask the plan steward.
 - Whether the crate's `README.md` or `ARCHITECTURE.md` mention the capability header (no hit for the header name in a search of `crates/products/chio-api-protect` other than source and tests).
-- The execution nonce header carries a `SignedExecutionNonce` and will not fit in a header after the cutover. No card in this set moves it.
+- The execution nonce header is moved to a handle by `a8g-execution-nonce-by-reference.md`, not by this card.
 - `docs/protocols/AGENT-FRAMEWORK-INTEGRATION.md:253` uses `chio_capability` as a Python attribute name, not the query parameter; left alone.

@@ -143,11 +143,19 @@ pub struct IssuedLeaf {
 // Debug prints not_after only.
 ```
 
+```rust
+/// One self-signed ML-DSA-87 end-entity certificate with a fresh key, for a loopback link whose
+/// client pins this exact certificate (the secret broker's local adapters). Same validity bounds
+/// as a leaf.
+pub fn self_signed_leaf(request: &LeafRequest, now: u64) -> Result<IssuedLeaf, PkiError>;
+```
+
 Rules for the implementation:
 
 - Root: `rcgen::KeyPair::generate_for(&rcgen::PKCS_ML_DSA_87)` [D][A0]; `CertificateParams::new(Vec::<String>::new())`; distinguished name is one `DnType::CommonName`; `is_ca = IsCa::Ca(BasicConstraints::Constrained(0))`, so a root can never sign another CA; `key_usages = [KeyCertSign, CrlSign]`; `not_before = now - BACKDATE_SECS`, `not_after = now + validity_secs`; `params.self_signed(&key)` [D]. Keep the issuer as `rcgen::Issuer::new(params, key)` [D].
 - `from_pem`: `rcgen::KeyPair::from_pem(private_key_pem)`; refuse unless `key.is_compatible(&rcgen::PKCS_ML_DSA_87)` [U]; `rcgen::Issuer::from_ca_cert_pem(certificate_pem, key)` (needs rcgen's `x509-parser` feature [D]).
 - Leaf: fresh `KeyPair::generate_for(&PKCS_ML_DSA_87)` per call; `is_ca = IsCa::ExplicitNoCa`; `key_usages = [DigitalSignature]`; `extended_key_usages` is `ServerAuth`, `ClientAuth` or both, from `usage`; subject alternative names are `SanType::DnsName` and `SanType::IpAddress`; common name is the first DNS name, or the first IP address in text; `params.signed_by(&leaf_key, &self.issuer)` [D].
+- `self_signed_leaf` (below) builds the same leaf parameters and calls `params.self_signed(&leaf_key)`. The certificate is an end entity, not a CA, and is meant to be trusted by SHA-256 pin as its own anchor.
 - Times: `time::OffsetDateTime::from_unix_timestamp(i64)`, any range error is `PkiError::Time`. No call to a system clock inside the crate; the caller passes `now`.
 - Serial numbers: leave `serial_number` as `None` [U].
 - The private key leaves rcgen as `key.serialize_pem()` and `key.serialize_der()`; both are the 54-byte seed-only PKCS#8 form [A0]. Wrap both in `Zeroizing` at once.
@@ -196,6 +204,8 @@ pub struct Fixture {
 pub fn chio_fixture(names: &[&str]) -> Result<Fixture, PkiError>;
 /// A second leaf under the same root.
 pub fn chio_fixture_pair(names: &[&str]) -> Result<(Fixture, Fixture), PkiError>;
+/// One self-signed ML-DSA-87 certificate from `self_signed_leaf`; `root_der` and `leaf_der` are the same certificate.
+pub fn chio_self_signed_fixture(names: &[&str]) -> Result<Fixture, PkiError>;
 /// P-384 root and leaf, for tests of the `External` profile only. Not reachable without the feature.
 pub fn external_fixture(names: &[&str]) -> Result<Fixture, PkiError>;
 ```
@@ -293,6 +303,7 @@ No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the 
 | `from_pem_refuses_a_p384_root_key` | A P-384 key PEM with a matching self-signed certificate returns `PkiError::RootKeyNotMlDsa87`. |
 | `private_key_pem_is_seed_only_pkcs8` | The decoded DER is 54 bytes and ends with `0x80, 0x20` followed by 32 bytes. |
 | `issued_chain_completes_a_chio_profile_handshake` | `chio_tls::chio_server` with the leaf and `chio_tls::chio_client` trusting the root complete an in-memory handshake; `chio_tls::ensure_negotiated(.., Profile::Chio)` passes on both sides. Copy the `handshake` helper described in a7a section 7 into this test module. |
+| `self_signed_leaf_is_accepted_only_under_its_own_pin` | `chio_client` with `ChioTrust::from_roots(vec![cert]).with_leaf_pin(leaf_sha256(&cert))` completes a handshake with `chio_server` holding that certificate; a second self-signed certificate for the same name is refused with `rustls::Error::InvalidCertificate(_)`. |
 | `leaf_usage_sets_extended_key_usage` | `Server` has only server auth; `Client` only client auth; `ServerAndClient` both. |
 | `client_leaf_is_refused_as_a_server_certificate` | A `Client` leaf used by `chio_server`: the handshake fails with `rustls::Error::InvalidCertificate(_)` on the client or `AlertReceived(_)` on the server. |
 | `public_listener_request_is_p384` | The key PEM loads as `rcgen::PKCS_ECDSA_P384_SHA384`; the request PEM begins with `-----BEGIN CERTIFICATE REQUEST-----`. |
@@ -317,7 +328,7 @@ No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the 
 Run from the arc repo root on the build host, on `pq/a7b`.
 
 1. `cargo check -p chio-pki --all-targets --all-features` must end with `Finished`.
-2. `cargo test -p chio-pki --all-features` must end with `test result: ok`, `0 failed`, 16 tests run.
+2. `cargo test -p chio-pki --all-features` must end with `test result: ok`, `0 failed`, 17 tests run.
 3. `cargo test -p chio-cli --lib pki_issue_leaf_parses` and `cargo test -p chio-cli --test pki` must each end with `test result: ok`, `0 failed`.
 4. `cargo clippy -p chio-pki --all-targets --all-features -- -D warnings` must end with `Finished`.
 5. No `ring` in the crate's graph: `cargo tree -p chio-pki -e normal -i ring` must print nothing or fail with "did not match any packages".
@@ -344,5 +355,7 @@ Run from the arc repo root on the build host, on `pq/a7b`.
 - **[U]** rcgen's `x509-parser` feature pulls `x509-parser` 0.18 (already in the lock [V]) and, with `aws_lc_rs`, its `verify-aws` feature and not `ring`. Step 5 checks it.
 - **[U]** `crates/products/chio-cli/tests/certify.rs` runs the built `chio` binary; its exact helper for locating the binary was not read. Follow whatever that file does.
 - **[U]** A two-year ceiling and a one-year default for root validity are this card's choice; the master plan gives only the leaf lifetime. Reported to the plan steward.
+- **[U]** rustls accepts a self-signed end-entity certificate as its own trust anchor. The broker does this today with classical certificates (`crates/security/chio-secret-broker/src/generic_https/rustls_transport.rs:49-68` [V]); it was not run with ML-DSA-87.
+- **[U]** `self_signed_leaf` has no `chio pki` command. Operators of broker adapters make the certificate with their own tool (for example OpenSSL 3.5) or a later command; reported to the plan steward with the 7-day cap on a pinned loopback certificate.
 - **[U]** Leaf keys are generated by the issuer and delivered as files. A request-based flow (the node keeps its key and sends a request) is not in this card. Reported to the plan steward.
 - **[U]** Whether `scripts/check-dependency-budget.py` or the cargo-vet configuration needs an entry for `time` as a direct dependency. `time` is already in the lock [V].

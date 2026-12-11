@@ -202,6 +202,9 @@ Site map format, `scripts/schema-encoding-sites.json`, sorted by file then point
 {
   "version": 1,
   "encodings": "spec/schemas/chio-crypto/v1/encodings.schema.json",
+  "exempt": [
+    {"file": "spec/schemas/chio-trust/v1/passport-revocation-root.schema.json", "pointer": "/properties/signedRoot/properties/signature/properties/signer_id", "reason": "64-hex identifier, not confirmed to be a public key"}
+  ],
   "sites": [
     {"file": "spec/schemas/chio-wire/v1/capability/token.schema.json", "pointer": "/properties/issuer", "def": "publicKey"},
     {"file": "spec/schemas/signed-artifact-schemas.json", "artifact": "chio.fincred.settlement-reliability.v1", "override": "/evidence/sourceCompletenessAttestations", "pointer": "/items/properties/signerKey", "def": "ed25519PublicKey"}
@@ -215,6 +218,8 @@ Site map format, `scripts/schema-encoding-sites.json`, sorted by file then point
 2. Every site in the map exists, is a JSON object with `"type": "string"`, names a definition that exists, and its `pattern` is byte-equal to that definition's pattern.
 3. No site outside the map has a pattern that contains `p256:`, `hybrid:`, `{128}` or `did:chio:`.
 4. No site outside the map sits at a location in the rule 2 table.
+4a. **New 64-hex key sites, caught by name.** A site outside the map whose pattern is `^[0-9a-f]{64}$` or `^[0-9a-fA-F]{64}$` fails when its member name matches the key-name expression below, unless the map's `exempt` list names it. The member name is the last pointer segment, or the one before it when the last is `items` or an array index. Expression, case-insensitive: `(key|keys|signer|issuer|subject|authority|seller|buyer|witness|delegator|delegatee|operator)$|key_?id$|signer_?id$`. On `origin/main` it matches 42 of the 462 64-hex pattern sites: the 40 mapped ones and exactly two others, which `--init-sites` writes to `exempt` with a reason: `chio-trust/v1/passport-revocation-root.schema.json` `/properties/signedRoot/properties/signature/properties/signer_id` and `chio-wire/v1/federation/bilateral-signature-slice-envelope.schema.json` `/properties/signatures/items/properties/keyid` (both "64-hex identifier, not confirmed to be a public key"). An author who adds such a site must either map it or exempt it with a reason, so the choice is visible in review.
+4b. **What the gate cannot catch, stated plainly.** A new 64-hex key member is missed when its name does not match the expression, or when it has no inline pattern and takes its type from a local digest definition by `$ref` (four such members exist today and are listed in section 9). These two cases are a review item: a reviewer of any PR that adds a schema must ask whether each 64-hex member is a key. The error text of rule 4a and the script's `--help` say so.
 5. Every definition is used by at least one site.
 6. The map is sorted and has no duplicate site.
 7. The map's site count per definition is printed on success, one line per definition, then `schema encodings: 261 sites in 148 files match 19 definitions`.
@@ -289,6 +294,10 @@ Add `scripts/tests/check-schema-encodings.test.py` with:
 - `test_unmapped_128_hex_pattern_fails`
 - `test_unmapped_did_chio_pattern_fails`
 - `test_unmapped_key_location_fails`
+- `test_unmapped_64_hex_site_with_key_like_name_fails`
+- `test_exempt_64_hex_site_with_key_like_name_passes`
+- `test_exempt_entry_without_reason_fails`
+- `test_64_hex_key_typed_by_local_ref_is_not_caught` (pins the stated limit)
 - `test_digest_site_is_not_flagged`
 - `test_definition_with_extra_keyword_fails`
 - `test_unused_definition_fails`
@@ -363,3 +372,9 @@ spec/schemas/chio-crypto/v1/encodings.schema.json
 - `.github/workflows/schema-breaking-change.yml` runs `json-schema-diff-validator` on changed schema files; an added file is skipped by the workflow's own `A` branch.
 - Schema copies outside `spec/schemas` are not scanned. `crates/trust/chio-pheromone-runtime/schemas/transit-policy.schema.json` and `peer-weights.schema.json` are byte-identical to the `spec/schemas/chio-pheromone/v1` files today and carry a mapped signature pattern; the cutover card must restamp them by hand or extend the scanned set.
 - Counts (261, 148, 19, 448, 373) come from an in-memory scan of `git archive origin/main spec/schemas`; the script written from this card is the authority, and `test_real_tree_passes_and_reports_261_sites_in_148_files` pins them.
+
+## 10. Corrections after implementation (steward, 2026-12-11)
+
+- The canonical table lives at `spec/schemas/crypto-encodings.v1.schema.json`, with `$id` `https://chio.world/schemas/crypto-encodings.v1.schema.json`, not under `spec/schemas/chio-crypto/v1/`. `scripts/check-chio-schema-registry.sh` requires a `registry.json` row for every `*.schema.json` under its checked roots, and a registry row would make the table an accepted signed-artifact id. Every definitions-only schema on main sits outside the checked roots (`fiscal-defs.v1.schema.json`, `financial-credential-defs.v1.schema.json`). Read the old path as the new one everywhere in this card.
+- The generator input holds 8 mapped sites, not 5. Totals are unchanged.
+- `chio-finding/v1/challenge-outcome.schema.json` has a duplicate `$defs/ed25519PublicKey` member on main with equal values. The script checks and restamps both and fails if they differ. The schema is not edited by this card.

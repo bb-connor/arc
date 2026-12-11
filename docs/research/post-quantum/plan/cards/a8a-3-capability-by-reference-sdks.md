@@ -1,6 +1,6 @@
 # A8a-3: capability by reference, SDK middleware, clients, examples
 
-Card 3 of 3 for master plan item A8 "capability-by-reference transport". Order: `a8a-capability-by-reference.md`, `a8a-2-capability-by-reference-sidecar.md`, then this card.
+Card 3 of 4 for master plan item A8 "capability-by-reference transport". Order: `a8a-capability-by-reference.md`, `a8a-2-capability-by-reference-sidecar.md`, then this card.
 
 ## 1. Goal
 
@@ -21,7 +21,7 @@ Each middleware package gets the same four edits. Names follow each language's c
 1. **Header only.** The capability value is the `X-Chio-Capability` request header. Delete the `chio_capability` query lookup, any duplicate-query-parameter check that exists only for it, and any code that strips `chio_capability` from the query forwarded in `ChioHttpRequest.query`. The parameter becomes an ordinary query parameter.
 2. **Opaque handle.** The middleware does not parse, validate or log the value. It passes it to the sidecar in the `X-Chio-Capability` header of the `/chio/evaluate` call, as it passes the token today. Variables and option names called `capabilityToken` on this path are renamed `capabilityHandle`. No alias for the old name is kept.
 3. **Presentation relay.** A request with method `POST` and path exactly `/v1/capabilities/present` is handled by the middleware and never reaches the application. The middleware reads at most 65,536 bytes of body (larger is `413` with `{"error":"capability_presentation_too_large"}`), extracts the caller identity with the same function it uses for evaluation, and calls the sidecar client's presentation method. It relays the sidecar's status code and JSON body unchanged and adds `cache-control: no-store`. If the sidecar cannot be reached the response is `503` with `{"error":"capability_presentation_unavailable"}`. Fail-open settings do not apply to this path. Any other method on the path is `405`.
-4. **Client method.** The sidecar client gains one method. It posts `{"caller": <CallerIdentity JSON>, "capability": "<token JSON string>"}` to `/chio/capabilities/present` with the same control credential and timeout the client uses for `/chio/evaluate`, and returns `{handle, capability_id, expires_at}`. The denial suggestion string becomes `"present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"`.
+4. **Client method.** The sidecar client gains one method. It posts `{"caller": <CallerIdentity JSON>, "capability": "<token JSON string>"}` to `/chio/capabilities/present` with `Authorization: Bearer <sidecar control token>` and the timeout the client uses for `/chio/evaluate`, and returns `{handle, capability_id, expires_at}`. The sidecar refuses this call without the control credential (card 2). The client's control-token option is added by `a8h-sidecar-evaluate-auth.md`, which must merge first; this card reuses it and adds none. With no token configured the method fails before any network call. The middleware relays only for a caller it has verified: it sends `caller.verified = true` only when its own identity step verified the credential, and answers `401` itself otherwise. The denial suggestion string becomes `"present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"`.
 
 ### TypeScript (`sdks/typescript/packages`)
 
@@ -78,7 +78,7 @@ Each driver sends `capabilityTokenFor(...)` in `x-chio-capability`. Each one now
 - `dotnet/Program.cs` line 327
 - `jvm/src/main/kotlin/Driver.kt` line 249
 - `k8s/main.go` line 348
-- `lambda/src/lib.rs` line 278 (see Unverified: the Lambda extension itself is not in this card)
+- `lambda/src/lib.rs` line 278 (this driver posts to the sidecar's `/chio/evaluate`, line 49, not to the Lambda extension)
 
 ### Examples
 
@@ -112,7 +112,8 @@ Each smoke script that sends token JSON in the header or the query first posts t
 
 ## 5. Dependencies and overlaps
 
-- `a8a-2-capability-by-reference-sidecar.md` must merge first: the middleware call `/chio/capabilities/present`.
+- `a8h-sidecar-evaluate-auth.md` and `a8a-2-capability-by-reference-sidecar.md` must merge first: a8h adds the control-token option to every sidecar client, a8a-2 adds `/chio/capabilities/present`.
+- `a8i-verified-caller-identity` (WS4) must merge first: a handle binds only to a verified caller identity.
 - Every SDK file here is edited again by the wave 3 SDK cards (signing, key types, encodings). Those cards own signing and types; this card owns the capability transport lines only. Merge this card first.
 - `sdks/go/chio-go-http/types.go`, `sdks/typescript/packages/conformance/src/_generated/index.ts` and `sdks/python/chio-sdk-python/src/chio_sdk/_generated/**` are generated and belong to A3 and the codegen lane. Not edited.
 - `examples/istio-ext-authz/**` and `docs/protocols/ENVOY-EXT-AUTHZ-INTEGRATION.md` use the Envoy header `x-chio-capability-token` and are not edited.
@@ -137,6 +138,9 @@ Add, per package, with these names in the language's test naming style (shown in
 - `present_route_rejects_oversized_body`
 - `present_route_returns_503_when_sidecar_is_down_even_when_fail_open`
 - `client_present_capability_posts_envelope_and_parses_handle` (sidecar client packages)
+- `client_present_capability_sends_control_credential`
+- `client_present_capability_fails_without_control_token_before_any_request`
+- `present_route_answers_401_for_unverified_caller_without_calling_sidecar`
 
 Files:
 
@@ -200,7 +204,7 @@ Exits 0 where the verdict matrix drivers are exercised by the lane that already 
 
 ## 9. Unverified
 
-- **`sdks/lambda/chio-lambda-extension` is not covered.** `src/main.rs:347-354` parses token JSON from `x-chio-capability` itself; it is a third server-side reader beside `chio-tower` and `chio-api-protect`. It needs its own card (`a8a-4`) or a ruling that it is deleted or reworked with the wave 3 SDK cards. Until then it still accepts token JSON in the header, and `crates/tooling/chio-conformance/verdict_matrix/drivers/lambda/src/lib.rs` cannot switch to handles. If the ruling is "own card", remove the lambda driver line from section 3 of this card.
+- `sdks/lambda/chio-lambda-extension` is handled by `a8a-4-capability-lambda-extension.md`. It shares no file with this card.
 - Only the lines returned by `git grep` for the header name and the query name were read in each SDK file. The surrounding functions, the exact class that owns each sidecar call, the names of existing response models, and where each framework lets a middleware answer a request itself were not read. The method signatures in section 3 state the required shape; the worker fits them to the receiver type each file already has.
 - The test commands in section 8 (package scripts, `uv`, Gradle task names, `dotnet test` project layout) were not checked against each package's manifest. The C++ SDK's test command was not found and is left to the build lane.
 - Whether `sdks/typescript/packages/express`, `chio-next`, `deno`, `edge` and `workers` reach the capability only through `node-http` (no direct hit for the header or query name in those packages) was inferred from the absence of hits, not read.

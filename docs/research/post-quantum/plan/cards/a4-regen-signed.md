@@ -223,3 +223,8 @@ Expected, exactly: `xtask/README.md`, `xtask/src/cli.rs`, `xtask/src/dispatch.rs
 - That A1 edits `xtask/src/signed_fixtures.rs` is an inference from the `CLOSED_SETS` entry for the `pq` fixture directory, not something the master plan states.
 - Question for a ruling: the two `UNOWNED_SETS` need generators before wave 8. Proposed as a separate small card owned by WS7 (`a4b-unowned-fixture-sets`), after A4.
 - Question for a ruling: no workflow runs any signed-fixture check today. A scheduled `regen-signed --check` job is possible but costs a full fixture regeneration per run; this card does not add one.
+
+## 10. Corrections after implementation (steward, 2026-12-11)
+
+- Section 8: on the build machine every `regen-signed` command passes `--scratch /srv/build/cargo/pq-regen-scratch`. The default scratch is under the system temp directory and holds a full tree copy plus its own cargo build, which breaks the workspace disk rule that build output goes to the shared build root.
+- Write-back validates every change before the first write but is not atomic across files. `xtask/README.md` says so and gives the recovery.

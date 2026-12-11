@@ -1,10 +1,10 @@
 # A8a: capability by reference, shared core and `chio-tower`
 
-Card 1 of 3 for master plan item A8 "capability-by-reference transport". Order: this card, then `a8a-2-capability-by-reference-sidecar.md`, then `a8a-3-capability-by-reference-sdks.md`.
+Card 1 of 4 for master plan item A8 "capability-by-reference transport". Order: this card, then `a8a-2-capability-by-reference-sidecar.md`, then `a8a-3-capability-by-reference-sdks.md`.
 
 ## 1. Goal
 
-`chio-http-core` owns one implementation of capability handles: a random 32-byte handle, stored only as a SHA-256 hash, bound to the authenticated caller that presented the token. `chio-tower` serves `POST /v1/capabilities/present`, reads a handle (never a token) from `X-Chio-Capability`, and no longer reads the `chio_capability` query parameter. Nothing in this card depends on ML-DSA; it lands green on main with today's Ed25519 tokens.
+`chio-http-core` owns one implementation of capability handles: a random 32-byte handle, stored only as a SHA-256 hash, bound to the verified source of the caller that presented the token: an mTLS peer certificate, or a proof of possession under the capability's subject key. A caller with neither cannot present and cannot use a handle. `chio-tower` serves `POST /v1/capabilities/present`, reads a handle (never a token) from `X-Chio-Capability`, and no longer reads the `chio_capability` query parameter. Nothing in this card depends on ML-DSA; it lands green on main with today's Ed25519 tokens.
 
 ## 2. Branch
 
@@ -40,7 +40,7 @@ pub const MAX_PRESENTED_CAPABILITY_BYTES: usize = crate::input::MAX_CAPABILITY_B
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CapabilityHandleError {
-    #[error("capability presentation requires an authenticated caller")]
+    #[error("capability presentation requires a verified caller identity")]
     Unauthenticated,
     #[error("capability handle is malformed")]
     Malformed,
@@ -56,7 +56,7 @@ pub enum CapabilityHandleError {
     Store(String),
 }
 
-/// SHA-256 over the domain tag and the caller's canonical `AuthMethod`.
+/// SHA-256 over the domain tag and the caller's canonical verified source.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CapabilityHandleBinding([u8; 32]);
 
@@ -134,9 +134,14 @@ Rules the implementation must follow:
 - Handle bytes come from `Rng::fill_bytes` on a `[u8; 32]`. An entropy error is `CapabilityHandleError::Entropy`. No fallback source.
 - Wire form: `caph1.` plus `hex::encode(bytes)`. Parsing accepts exactly 70 bytes, the exact label, and 64 characters from `0-9a-f`. Anything else is `Malformed`. A bare 64-hex string (a content hash) is `Malformed`.
 - Stored key: `SHA-256(b"chio.capability-handle.v1\0" || handle_bytes)`. The raw handle is never stored and never logged. `PresentedCapabilityHandle` and `CapabilityHandleRecord` get hand-written `Debug` impls that print `handle: "<redacted>"` and omit `token_json`.
-- Binding: `SHA-256(b"chio.capability-handle-binding.v1\0" || canonical_json_bytes(&caller.auth_method))`, using `chio_core_types::canonical::canonical_json_bytes` (re-exported at `src/lib.rs:95`). `AuthMethod::Anonymous` returns `Unauthenticated`. `subject`, `verified`, `tenant` and `agent_id` are not part of the binding. The result binds the handle to the bearer token, API key, session cookie or mTLS certificate fingerprint that presented it (`src/identity.rs:8-37`).
+- **Verified source (ruled 2026-12-11).** A handle binds to a verified source of the caller and to nothing else. `a8i-verified-caller-identity` adds two sources to the caller identity: the mTLS peer certificate fingerprint taken from the TLS session, and a per-request proof of possession that `HttpAuthority` has verified under a subject key. This card is written against "a `CallerIdentity` with a verified flag and a source". Until a8i fixes the type, read it here as `caller.verified_source() -> Option<VerifiedCallerSource>` with the two cases `MtlsPeer { fingerprint }` and `SubjectProof { subject_key }`. Use the names a8i merged; if its shape differs from this in more than names, stop and ask the plan steward.
+- Binding: `SHA-256(b"chio.capability-handle-binding.v1\0" || canonical_json_bytes(&source))`, using `chio_core_types::canonical::canonical_json_bytes` (re-exported at `src/lib.rs:95`). `subject`, `tenant`, `agent_id` and `auth_method` are not part of the binding. A bearer token, API key or cookie is not a source: a handle bound to a claim nobody verified would be a bearer token with extra steps.
+- `for_caller` returns `Unauthenticated` when `caller.verified` is `false` or the caller has no verified source. This is the first check in `present`, before any entropy is drawn. `present` refuses only when neither source is present. When both are present, the binding uses the proof of possession source.
+- **Proof of possession source.** `present` also requires the source's subject key to equal `capability.subject`; otherwise it returns `Unauthenticated`. Because the source exists only on a request whose proof a8i verified, a handle bound this way needs a fresh proof on every use: a request with the handle and no proof has no such source, so `resolve` returns `Unknown`. This card adds no proof parsing or verification of its own.
+- **mTLS source.** The handle is usable only on a connection whose peer certificate has the bound fingerprint.
+- Consequence that the README and the spec text must state: a deployment with neither mutual TLS nor proof of possession cannot present a capability, and every request that needs one is denied. `chio_tower::extract_identity` (`crates/protocol/chio-tower/src/identity.rs`) sets `verified: false` on `origin/main`; the sources come from a8i. No default is changed in this card to make presentation easier.
 - `present`: derive the binding, draw the handle, compute `expires_at = min(token_expires_at, now + ttl_secs)`. If `expires_at <= now` return `Unknown`. Insert, then return the wire handle.
-- `resolve`: parse the wire form, hash, `get`, then compare the stored binding with the caller's binding using `subtle::ConstantTimeEq`. A missing record, an expired record and a binding mismatch all return `Unknown`, so the error is not an oracle. `Anonymous` callers return `Unknown` on resolve.
+- `resolve`: parse the wire form, hash, `get`, then compare the stored binding with the caller's binding using `subtle::ConstantTimeEq`. A missing record, an expired record and a binding mismatch all return `Unknown`, so the error is not an oracle. A caller with no verified source gets `Unknown` on resolve.
 - A handle is reusable until it expires. Presenting the same token twice gives two different handles.
 - No `unwrap`, `expect` or `panic!` outside `#[cfg(test)]`. A poisoned mutex maps to `CapabilityHandleError::Store`.
 
@@ -183,7 +188,7 @@ impl HttpAuthority {
 }
 ```
 
-`present_capability` body, in order: reject `AuthMethod::Anonymous` first (`Handle(Unauthenticated)`), read `now` the way `prepare` does (`self.kernel.authority_clock_reading()?.unix_millis().as_secs()`), call the private `validate_capability_token(token_json, self.trusted_capability_issuers(), None, None, now)` (line 1359) and map its error to `Rejected(reason.to_string())`, call the private `presented_capability_revocation(&token, &|id| self.kernel.is_capability_revoked(id)...)` (line 1256) and map `Ok(Some(reason))` to `Rejected` and `Err(reason)` to `Revocation`, then `registry.present(caller, token_json, &token.id, token.expires_at, now)`. `resolve_capability_handle` reads `now` the same way and calls `registry.resolve`.
+`present_capability` body, in order: reject a caller with no verified source first (`Handle(Unauthenticated)`), read `now` the way `prepare` does (`self.kernel.authority_clock_reading()?.unix_millis().as_secs()`), call the private `validate_capability_token(token_json, self.trusted_capability_issuers(), None, None, now)` (line 1359) and map its error to `Rejected(reason.to_string())`, call the private `presented_capability_revocation(&token, &|id| self.kernel.is_capability_revoked(id)...)` (line 1256) and map `Ok(Some(reason))` to `Rejected` and `Err(reason)` to `Revocation`, then `registry.present(caller, token_json, &token.id, token.expires_at, now)`. `resolve_capability_handle` reads `now` the same way and calls `registry.resolve`.
 
 **`src/lib.rs`.** Add `mod capability_handle;` and re-export every public item listed above, plus `CapabilityPresentError` in the existing `pub use authority::{...}` block (line 44) and `CAPABILITY_PRESENT_PATH` in the existing `pub use routes::{...}` block (line 77).
 
@@ -258,7 +263,7 @@ impl HttpAuthority {
   | Method is not `POST` | 405 | `{"error":"method_not_allowed"}` |
   | Body over `MAX_PRESENTED_CAPABILITY_BYTES` | 413 | `{"error":"capability_presentation_too_large"}` |
   | Body empty or not UTF-8 | 400 | `{"error":"capability_presentation_malformed"}` |
-  | `Handle(Unauthenticated)` | 401 | `{"error":"capability_presentation_unauthenticated"}` |
+  | `Handle(Unauthenticated)` (no verified source, or proof key is not `capability.subject`) | 401 | `{"error":"capability_presentation_unauthenticated"}` |
   | `Rejected(_)` | 403 | `{"error":"capability_presentation_rejected"}` |
   | `Handle(BindingQuotaExceeded)` | 429 | `{"error":"capability_presentation_quota"}` |
   | `Handle(StoreFull)`, `Handle(Entropy)`, `Handle(Store)`, `Clock`, `Revocation` | 503 | `{"error":"capability_presentation_unavailable"}` |
@@ -270,11 +275,11 @@ impl HttpAuthority {
 
 **`README.md`.** Under "Guarantees", state: unsafe methods need a handle in `X-Chio-Capability`, handles come from `POST /v1/capabilities/present`, the path is reserved by the middleware, query parameters never carry a capability.
 
-**`tests/axum_integration.rs`, `tests/tonic_integration.rs`.** Every request that sets `x-chio-capability` to token JSON (axum line 238; tonic lines 118, 164, 216) first presents the token with `POST /v1/capabilities/present` using the same `Authorization: Bearer` value, then sends the returned handle. Requests in these tests that had no credential gain a bearer token, because an anonymous caller cannot present.
+**`tests/axum_integration.rs`, `tests/tonic_integration.rs`.** Every request that sets `x-chio-capability` to token JSON (axum line 238; tonic lines 118, 164, 216) first presents the token with `POST /v1/capabilities/present`, then sends the returned handle. Each test gives its caller a verified source through the test helper a8i provides (a subject proof under the test capability's subject key unless the test is about mTLS), on the present request and on every request that uses the handle, because a caller with no verified source cannot present.
 
 ### Spec
 
-**`spec/HTTP-SUBSTRATE.md`.** Replace the unsafe-methods bullet at lines 482-484 and add a subsection "6.1 Capability presentation" that states, normatively: the endpoint and method; request body is the token; response fields; the `caph1.` wire form; the handle is 32 random bytes and the server stores only its SHA-256 hash; the handle is valid only for the credential that presented it; lifetime is the smaller of token expiry and 900 seconds; a content hash, token id or token JSON in `X-Chio-Capability` MUST be denied; a capability MUST NOT be read from a query parameter; the status table above.
+**`spec/HTTP-SUBSTRATE.md`.** Replace the unsafe-methods bullet at lines 482-484 and add a subsection "6.1 Capability presentation" that states, normatively: the endpoint and method; request body is the token; response fields; the `caph1.` wire form; the handle is 32 random bytes and the server stores only its SHA-256 hash; the handle is valid only for the verified source that presented it (the mTLS peer certificate, or a proof of possession under the capability's subject key, which is then required on every use); a caller with neither MUST be refused; lifetime is the smaller of token expiry and 900 seconds; a content hash, token id or token JSON in `X-Chio-Capability` MUST be denied; a capability MUST NOT be read from a query parameter; the status table above.
 
 ## 4. Plan corrections that apply
 
@@ -286,7 +291,7 @@ impl HttpAuthority {
 
 ## 5. Dependencies and overlaps
 
-- No card must merge first.
+- `a8i-verified-caller-identity` (WS4, depends on `a7a`) must merge first. It supplies the verified identity sources a handle binds to. This card is authored now against that card's stated interface and held until it merges.
 - `a8a-2-capability-by-reference-sidecar.md` and `a8a-3-capability-by-reference-sdks.md` build on the `chio-http-core` API added here and must merge after this card.
 - `crates/platform/chio-http-core/src/authority.rs` is also edited by the suite cutover cards (issuer keys become `KeyId`). This card adds two methods and one error enum and changes no existing line; the cutover card owns everything else in the file.
 - `spec/HTTP-SUBSTRATE.md`: this card owns section 6 only. The WS5 spec rewrite card owns the rest.
@@ -310,9 +315,18 @@ Add in `crates/platform/chio-http-core/src/capability_handle.rs` (`#[cfg(test)] 
 - `handle_wire_form_is_label_plus_64_hex`
 - `store_keeps_only_the_handle_hash`
 - `resolve_returns_token_for_presenting_caller`
-- `resolve_rejects_a_different_bearer_token`
+- `resolve_rejects_a_different_subject_proof_key`
 - `resolve_rejects_a_different_mtls_fingerprint`
 - `anonymous_caller_cannot_present`
+- `verified_flag_without_a_source_cannot_present`
+- `bearer_only_caller_cannot_present`
+- `caller_without_a_source_cannot_resolve_a_handle`
+- `subject_proof_handle_is_unknown_on_a_request_without_a_proof`
+- `subject_proof_key_other_than_capability_subject_cannot_present`
+- `both_sources_present_binds_to_the_subject_proof`
+- `subject_proof_caller_presents_and_resolves`
+- `verified_mtls_caller_presents_and_resolves`
+- `unverified_present_draws_no_entropy_and_stores_nothing`
 - `content_hash_presented_as_handle_is_malformed`
 - `token_json_presented_as_handle_is_malformed`
 - `uppercase_hex_handle_is_malformed`
@@ -341,6 +355,10 @@ Add in `crates/protocol/chio-tower/src/service.rs` tests:
 - `service_denies_handle_presented_by_another_credential`
 - `service_ignores_chio_capability_query_parameter`
 - `present_requires_authenticated_caller`
+- `present_refuses_caller_with_no_verified_source`
+- `present_succeeds_with_mtls_source`
+- `present_succeeds_with_subject_proof_source`
+- `handle_use_is_denied_when_the_source_is_absent_on_a_later_request`
 - `present_rejects_oversized_body_with_413`
 - `present_rejects_non_post_with_405`
 - `present_never_reaches_inner_service`
@@ -397,8 +415,10 @@ Prints nothing (the pattern is the UTF-8 em dash).
 
 ## 9. Unverified
 
-- The wire label `caph1.`, the 900 second lifetime cap, the 65,536 store capacity and the 64 handles per caller quota are this card's choices. The master plan fixes only "random 32-byte handle, stored hashed, bound". A ruling may change the constants; nothing else depends on their values.
-- The master plan says the handle is valid "on the authenticated session or mTLS identity". `chio-tower` has no session object; this card binds to the canonical `AuthMethod` (credential hash or certificate fingerprint). `extract_identity` sets `verified: false` for every caller, so the binding proves possession of the same credential, not that the credential is valid.
+- The constants (`caph1.`, 900 s, 65,536, 64 per caller) were confirmed by the plan steward on 2026-12-11.
+- **The a8i interface.** `a8i-verified-caller-identity` was not written when this card was. The accessor and the two case names in section 3 are placeholders. The tests in section 7 build callers with each source through whatever constructor or test helper a8i provides.
+- Whether a8i attaches the proof of possession source in `chio-tower`'s `IdentityExtractor`, in `HttpAuthority`, or in a layer between them. This card needs it on the `CallerIdentity` that reaches `present_capability` and `resolve_capability_handle`.
+- The per-caller limit of 64 live handles counts by binding. With the proof of possession source that is 64 per subject key.
 - Whether workspace lints deny `unwrap`/`expect` in non-test code was inferred from the style of the files read, not from `Cargo.toml` `[workspace.lints]`.
 - `chio_kernel::rng::OsEntropyRng` and `chio_core_types::rng::Rng` were read at `crates/kernel/chio-kernel/src/rng.rs` and `crates/core/chio-core-types/src/rng.rs:10-19`; that `Rng` is usable as `dyn Rng + Send + Sync` was not compiled.
 - `ClockError`'s path (`chio_security_types::clock::ClockError`) is copied from `HttpAuthorityError::Clock` at `authority.rs:163`; that `chio-tower` can name it was not compiled (it depends on `chio-security-types`).
