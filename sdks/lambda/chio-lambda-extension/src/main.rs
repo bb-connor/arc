@@ -25,8 +25,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::body::Body;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -75,6 +75,12 @@ const GUARDS_ENV: &str = "CHIO_GUARDS";
 const LISTEN_ADDR_ENV: &str = "CHIO_EXTENSION_ADDR";
 const TRUSTED_ISSUERS_ENV: &str = "CHIO_TRUSTED_ISSUERS";
 const CAPABILITY_TOKENS_ENV: &str = "CHIO_CAPABILITY_TOKENS_JSON";
+
+/// Largest `/v1/evaluate` request body the evaluator reads, in bytes. It
+/// equals the sidecar's request body cap `MAX_BODY_BYTES` in
+/// `crates/products/chio-api-protect/src/proxy/input.rs`; this crate is
+/// outside the Chio workspace and cannot import it.
+const MAX_EVALUATE_BODY_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 enum BootError {
@@ -292,10 +298,14 @@ async fn serve(listener: TcpListener, state: Arc<AppState>) -> std::io::Result<(
     }
 }
 
-async fn handle(
-    req: Request<Incoming>,
+async fn handle<B>(
+    req: Request<B>,
     state: Arc<AppState>,
-) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
+) -> Result<Response<Full<Bytes>>, std::convert::Infallible>
+where
+    B: Body,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     let response = match (method.as_str(), path.as_str()) {
@@ -304,25 +314,34 @@ async fn handle(
             extension: EXTENSION_NAME,
         }),
         ("POST", "/v1/evaluate") => {
-            let (parts, body) = req.into_parts();
-            match read_body(body).await {
-                Ok(body) => match decode_evaluate_request(&body) {
-                    Ok(mut request) => {
-                        if let Err(error) =
-                            hydrate_request_from_headers(&parts.headers, &mut request)
-                        {
-                            error_json(StatusCode::BAD_REQUEST, "invalid_capability", error)
-                        } else {
-                            evaluate(request, state).await
-                        }
-                    }
-                    Err(err) => error_json(StatusCode::BAD_REQUEST, "invalid_json", err),
-                },
-                Err(err) => error_json(
+            if req.headers().contains_key("x-chio-capability") {
+                error_json(
                     StatusCode::BAD_REQUEST,
-                    "body_read_error",
-                    format!("failed to read request body: {err}"),
-                ),
+                    "capability_header_not_supported",
+                    "send the capability token in the request body member `capability`".to_string(),
+                )
+            } else {
+                match read_body(req.into_body(), MAX_EVALUATE_BODY_BYTES).await {
+                    Ok(body) => match decode_evaluate_request(&body) {
+                        Ok(mut request) => match hydrate_capability_id(&mut request) {
+                            Ok(()) => evaluate(request, state).await,
+                            Err(error) => {
+                                error_json(StatusCode::BAD_REQUEST, "invalid_capability", error)
+                            }
+                        },
+                        Err(err) => error_json(StatusCode::BAD_REQUEST, "invalid_json", err),
+                    },
+                    Err(ReadBodyError::TooLarge) => error_json(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "body_too_large",
+                        format!("request body exceeds {MAX_EVALUATE_BODY_BYTES} bytes"),
+                    ),
+                    Err(ReadBodyError::Transport(err)) => error_json(
+                        StatusCode::BAD_REQUEST,
+                        "body_read_error",
+                        format!("failed to read request body: {err}"),
+                    ),
+                }
             }
         }
         _ => error_json(
@@ -334,28 +353,41 @@ async fn handle(
     Ok(response)
 }
 
-async fn read_body(body: Incoming) -> Result<Vec<u8>, hyper::Error> {
-    let collected = body.collect().await?;
-    Ok(collected.to_bytes().to_vec())
+#[derive(Debug, PartialEq, Eq)]
+enum ReadBodyError {
+    TooLarge,
+    Transport(String),
 }
 
-fn hydrate_request_from_headers(
-    headers: &hyper::HeaderMap,
-    request: &mut EvaluateRequest,
-) -> Result<(), String> {
-    if request.capability.is_none() {
-        if let Some(raw_capability) = headers.get("x-chio-capability") {
-            let raw_capability = raw_capability
-                .to_str()
-                .map_err(|error| format!("invalid x-chio-capability header: {error}"))?;
-            request.capability = Some(
-                UntrustedJsonText::new(raw_capability)
-                    .decode_signed()
-                    .map_err(|error| format!("invalid x-chio-capability JSON: {error}"))?,
-            );
+/// Reads a request body of at most `max` bytes. A body whose declared
+/// length exceeds `max` is refused before any of it is read; a body that
+/// streams past `max` is refused as soon as it does.
+async fn read_body<B>(body: B, max: usize) -> Result<Vec<u8>, ReadBodyError>
+where
+    B: Body,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    if let Some(upper) = body.size_hint().upper() {
+        let too_large = match usize::try_from(upper) {
+            Ok(upper) => upper > max,
+            Err(_) => true,
+        };
+        if too_large {
+            return Err(ReadBodyError::TooLarge);
         }
     }
 
+    let limited = Limited::new(body, max);
+    match limited.collect().await {
+        Ok(collected) => Ok(collected.to_bytes().to_vec()),
+        Err(err) if err.downcast_ref::<LengthLimitError>().is_some() => {
+            Err(ReadBodyError::TooLarge)
+        }
+        Err(err) => Err(ReadBodyError::Transport(err.to_string())),
+    }
+}
+
+fn hydrate_capability_id(request: &mut EvaluateRequest) -> Result<(), String> {
     if request.capability_id.is_empty() {
         if let Some(capability) = request.capability.as_ref() {
             let capability: CapabilityToken = serde_json::from_value(capability.clone())
@@ -563,9 +595,13 @@ mod tests {
     use crate::observation_store::{StoreError, StoreFuture};
     use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
     use chio_core_types::capability::token::CapabilityTokenBody;
+    use hyper::body::{Frame, SizeHint};
+    use std::collections::VecDeque;
     use std::ffi::OsString;
     use std::future::Future;
+    use std::pin::Pin;
     use std::sync::Mutex as StdMutex;
+    use std::task::{Context, Poll};
     use tokio::sync::Mutex;
 
     /// Fixed evaluation time inside every fixture capability window.
@@ -577,6 +613,15 @@ mod tests {
         let _guard = ENV_LOCK.lock().await;
         let previous = std::env::var_os(key);
         std::env::set_var(key, value);
+        let output = future.await;
+        restore_env_var(key, previous);
+        output
+    }
+
+    async fn without_env_var<T>(key: &str, future: impl Future<Output = T>) -> T {
+        let _guard = ENV_LOCK.lock().await;
+        let previous = std::env::var_os(key);
+        std::env::remove_var(key);
         let output = future.await;
         restore_env_var(key, previous);
         output
@@ -870,25 +915,241 @@ mod tests {
         }
     }
 
-    #[test]
-    fn request_hydration_accepts_header_capability_and_arguments() {
+    fn evaluate_body(body: impl Into<Bytes>) -> Full<Bytes> {
+        Full::new(body.into())
+    }
+
+    /// A body that declares an exact length and fails if it is ever polled.
+    struct DeclaredLengthBody(u64);
+
+    impl Body for DeclaredLengthBody {
+        type Data = Bytes;
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+            Poll::Ready(Some(Err(std::io::Error::other("body was read"))))
+        }
+
+        fn size_hint(&self) -> SizeHint {
+            SizeHint::with_exact(self.0)
+        }
+    }
+
+    /// A body streamed in chunks with no declared length.
+    struct ChunkedBody(VecDeque<Bytes>);
+
+    impl ChunkedBody {
+        fn of(sizes: &[usize]) -> Self {
+            Self(
+                sizes
+                    .iter()
+                    .map(|size| Bytes::from(vec![b'a'; *size]))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Body for ChunkedBody {
+        type Data = Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, std::convert::Infallible>>> {
+            Poll::Ready(self.0.pop_front().map(|chunk| Ok(Frame::data(chunk))))
+        }
+    }
+
+    #[tokio::test]
+    async fn evaluate_refuses_capability_header_with_400() {
+        let issuer = Keypair::generate();
+        let token = serde_json::to_string(&signed_capability(&issuer)).unwrap();
+        let body = br#"{"capability_id":"cap","tool_server":"srv","tool_name":"tool"}"#;
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/evaluate")
+            .header("x-chio-capability", token)
+            .body(evaluate_body(Bytes::from_static(body)))
+            .unwrap();
+        let (state, store) = recording_state();
+        let response = handle(request, state).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let parsed = body_json(response).await;
+        assert_eq!(parsed["error"], "capability_header_not_supported");
+        assert_eq!(
+            parsed["message"],
+            "send the capability token in the request body member `capability`"
+        );
+        assert!(parsed.get("decision").is_none());
+        assert!(store.records().is_empty());
+    }
+
+    #[tokio::test]
+    async fn evaluate_refuses_capability_header_even_when_body_carries_a_valid_capability() {
         let issuer = Keypair::generate();
         let capability = signed_capability(&issuer);
-        let mut request: EvaluateRequest = serde_json::from_value(serde_json::json!({
+        let body = serde_json::json!({
+            "capability_id": "cap",
             "tool_server": "srv",
             "tool_name": "tool",
-            "arguments": { "q": "hello" }
-        }))
-        .unwrap();
-        let mut headers = hyper::HeaderMap::new();
-        headers.insert(
-            "x-chio-capability",
-            serde_json::to_string(&capability).unwrap().parse().unwrap(),
-        );
+            "capability": capability,
+        })
+        .to_string();
+        let trusted = serde_json::to_string(&vec![issuer.public_key().to_hex()]).unwrap();
+        let (state, store) = recording_state();
 
-        hydrate_request_from_headers(&headers, &mut request).unwrap();
+        let accepted = Request::builder()
+            .method("POST")
+            .uri("/v1/evaluate")
+            .body(evaluate_body(body.clone()))
+            .unwrap();
+        let response = with_env_var(
+            TRUSTED_ISSUERS_ENV,
+            &trusted,
+            handle(accepted, state.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_json(response).await["decision"], "allow");
+        assert_eq!(store.records().len(), 1);
+
+        let refused = Request::builder()
+            .method("POST")
+            .uri("/v1/evaluate")
+            .header("x-chio-capability", "cap")
+            .body(evaluate_body(body))
+            .unwrap();
+        let response = with_env_var(TRUSTED_ISSUERS_ENV, &trusted, handle(refused, state))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let parsed = body_json(response).await;
+        assert_eq!(parsed["error"], "capability_header_not_supported");
+        assert!(parsed.get("decision").is_none());
+        assert_eq!(store.records().len(), 1);
+    }
+
+    #[test]
+    fn capability_id_is_hydrated_from_inline_body_capability() {
+        let issuer = Keypair::generate();
+        let capability = signed_capability(&issuer);
+        let body = serde_json::json!({
+            "tool_server": "srv",
+            "tool_name": "tool",
+            "capability": capability,
+            "arguments": { "q": "hello" }
+        })
+        .to_string();
+        let mut request = decode_evaluate_request(body.as_bytes()).unwrap();
+        assert!(request.capability_id.is_empty());
+
+        hydrate_capability_id(&mut request).unwrap();
         assert_eq!(request.capability_id, "cap");
         assert_eq!(request.arguments, Some(serde_json::json!({ "q": "hello" })));
+
+        let mut request = decode_evaluate_request(body.as_bytes()).unwrap();
+        request.capability_id = "named".into();
+        hydrate_capability_id(&mut request).unwrap();
+        assert_eq!(request.capability_id, "named");
+
+        let mut request = decode_evaluate_request(
+            br#"{"tool_server":"srv","tool_name":"tool","capability":{"id":7}}"#,
+        )
+        .unwrap();
+        assert!(hydrate_capability_id(&mut request)
+            .unwrap_err()
+            .starts_with("invalid capability token: "));
+    }
+
+    #[tokio::test]
+    async fn request_without_inline_capability_or_configured_token_is_denied() {
+        let body = br#"{"capability_id":"cap","tool_server":"srv","tool_name":"tool"}"#;
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/evaluate")
+            .body(evaluate_body(Bytes::from_static(body)))
+            .unwrap();
+        let (state, store) = recording_state();
+        let response = without_env_var(CAPABILITY_TOKENS_ENV, handle(request, state))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let parsed = body_json(response).await;
+        assert_eq!(parsed["decision"], "deny");
+        assert_eq!(parsed["authorized"], false);
+        assert_eq!(
+            parsed["reason"],
+            format!("missing {CAPABILITY_TOKENS_ENV} and no inline capability token")
+        );
+        let records = store.records();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].decision, "deny");
+    }
+
+    #[tokio::test]
+    async fn read_body_accepts_body_exactly_at_cap() {
+        let read = read_body(evaluate_body(vec![b'a'; 16]), 16).await.unwrap();
+        assert_eq!(read, vec![b'a'; 16]);
+        let read = read_body(ChunkedBody::of(&[8, 8]), 16).await.unwrap();
+        assert_eq!(read, vec![b'a'; 16]);
+    }
+
+    #[tokio::test]
+    async fn read_body_refuses_body_one_byte_over_cap() {
+        assert_eq!(
+            read_body(evaluate_body(vec![b'a'; 17]), 16).await,
+            Err(ReadBodyError::TooLarge)
+        );
+        assert_eq!(
+            read_body(ChunkedBody::of(&[8, 9]), 16).await,
+            Err(ReadBodyError::TooLarge)
+        );
+        assert_eq!(
+            read_body(ChunkedBody::of(&[16, 1]), 16).await,
+            Err(ReadBodyError::TooLarge)
+        );
+    }
+
+    #[tokio::test]
+    async fn read_body_refuses_oversized_declared_length_before_reading() {
+        assert_eq!(
+            read_body(DeclaredLengthBody(17), 16).await,
+            Err(ReadBodyError::TooLarge)
+        );
+        assert_eq!(
+            read_body(DeclaredLengthBody(u64::MAX), 16).await,
+            Err(ReadBodyError::TooLarge)
+        );
+        // A declared length within the cap is read, so the refusal above did
+        // not come from polling the body.
+        assert_eq!(
+            read_body(DeclaredLengthBody(16), 16).await,
+            Err(ReadBodyError::Transport("body was read".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn evaluate_answers_413_for_body_over_cap() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/evaluate")
+            .body(evaluate_body(vec![b' '; MAX_EVALUATE_BODY_BYTES + 1]))
+            .unwrap();
+        let (state, store) = recording_state();
+        let response = handle(request, state).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let parsed = body_json(response).await;
+        assert_eq!(parsed["error"], "body_too_large");
+        assert_eq!(
+            parsed["message"],
+            format!("request body exceeds {MAX_EVALUATE_BODY_BYTES} bytes")
+        );
+        assert!(store.records().is_empty());
     }
 
     #[test]
@@ -916,7 +1177,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_body_header_and_configured_tokens_refuse_a_repeated_key() {
+    async fn request_body_and_configured_tokens_refuse_a_repeated_key() {
         let issuer = Keypair::generate();
         let capability = signed_capability(&issuer);
         let token = serde_json::to_string(&capability).unwrap();
@@ -943,21 +1204,6 @@ mod tests {
 
         let bare = br#"{"tool_server":"srv","tool_name":"tool"}"#;
         let mut request = decode_evaluate_request(bare).unwrap();
-        let mut headers = hyper::HeaderMap::new();
-        headers.insert("x-chio-capability", token.parse().unwrap());
-        hydrate_request_from_headers(&headers, &mut request).unwrap();
-        assert_eq!(request.capability_id, "cap");
-
-        let mut request = decode_evaluate_request(bare).unwrap();
-        headers.insert(
-            "x-chio-capability",
-            repeat_member(&token, member).parse().unwrap(),
-        );
-        assert_eq!(
-            hydrate_request_from_headers(&headers, &mut request).err(),
-            Some(format!("invalid x-chio-capability JSON: {REPEATED_KEY}"))
-        );
-
         request.capability_id = "cap".into();
         let configured = format!(r#"{{"cap":{token}}}"#);
         let resolved = with_env_var(CAPABILITY_TOKENS_ENV, &configured, async {

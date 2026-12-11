@@ -85,33 +85,6 @@ fn body_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-#[test]
-fn header_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::Error>> {
-    let issuer = Keypair::generate();
-    let capability = signed_capability(&issuer);
-    assert!(capability.verify_signature_at(FIXTURE_NOW_SECS)?);
-    let token = serde_json::to_string(&capability)?;
-    let bare = br#"{"tool_server":"srv","tool_name":"tool"}"#;
-    let mut headers = hyper::HeaderMap::new();
-    headers.insert("x-chio-capability", token.parse()?);
-    let mut request = decode_evaluate_request(bare)?;
-    hydrate_request_from_headers(&headers, &mut request)?;
-    assert_eq!(request.capability_id, "cap");
-    assert!(resolve_capability(&request)?.verify_signature_at(FIXTURE_NOW_SECS)?);
-
-    headers.insert("x-chio-capability", exponent_issued_at(&token).parse()?);
-    for id in ["cap", ""] {
-        let mut request = decode_evaluate_request(bare)?;
-        request.capability_id = id.into();
-        assert_eq!(
-            hydrate_request_from_headers(&headers, &mut request).err(),
-            Some(format!("invalid x-chio-capability JSON: {SIGNED_INPUT}"))
-        );
-        assert!(request.capability.is_none());
-    }
-    Ok(())
-}
-
 #[tokio::test]
 async fn configured_tokens_refuse_non_writer_numeric_tokens(
 ) -> Result<(), Box<dyn std::error::Error>> {
