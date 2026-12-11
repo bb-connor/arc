@@ -147,6 +147,10 @@ New ids introduced by this suite:
 | `chio.seal-key-delegation.v1` | Cold root (SLH-DSA) | Delegates a scoped seal key |
 | `chio.suite-succession.v1` | Cold root (SLH-DSA) | Enrols a replacement suite (section 12) |
 | `chio.quorum.authorization.v1` | Each federation member (ML-DSA) | One member signature in a quorum certificate |
+| `chio.quorum.roster-acceptance.v1` | Each roster member (ML-DSA) | A member accepts its seat in a roster |
+| `chio.quorum.epoch-checkpoint.v1` | Epoch anchor key (ML-DSA) | Freshness of the current roster |
+| `chio.quorum.authorization-slot-checkpoint.v1` | Slot anchor key (ML-DSA) | Completed authorization slot, a log leaf |
+| `chio.federation.transport.peer-auth.v1` | Federation peer (ML-DSA) | Exporter-bound mutual authentication (`PeerAuthV1`) |
 
 `TODO(pq-code)`: the body of each new id, fixed at the wave-1 body freeze
 (WS2 with WS1), is added to `spec/schemas/chio-crypto/v1/` and linked here.
