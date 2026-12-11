@@ -45,7 +45,7 @@ Made by chio-lead on 2026-12-11 under the owner's delegation, from `a0-results.m
 
 - sqlx switches to `tls-rustls-aws-lc-rs`. That removes `ring` and gives rustls's default groups, with `X25519MLKEM768` preferred. A classical group can still be negotiated if the server offers nothing else.
 - sqlx-core is not patched or vendored, and no tunnel is added.
-- The docs recommend a private network or a local socket for the database.
+- The docs recommend a private network or a local socket for the database. They also tell operators to run PostgreSQL built against OpenSSL 3.5 or later so the hybrid group is offered. sqlx gives no way to check the negotiated group, so this weakness is documented, not enforced.
 - The TLS-constructor gate allowlists sqlx's provider by name. Register row 17.
 
 **D2. iroh stays** (settles owner decision 4; amends 5.3). iroh 1.7 with `tls-aws-lc-rs` negotiates pure `MLKEM1024`, so the delete trigger did not fire. Conditions:
@@ -54,6 +54,7 @@ Made by chio-lead on 2026-12-11 under the owner's delegation, from `a0-results.m
 - (b) QUIC cipher suites are `[AES-256-GCM, AES-128-GCM]`. RFC 9001 requires AES-128-GCM for Initial packets. This is a QUIC-only exception. Register row 18.
 - (c) No n0 relays and no DoH: disabled or self-hosted, because the injected provider also governs their TLS.
 - (d) Peer authentication is an ML-DSA-87 signature over the TLS exporter, bound above the transport, extending ADR-0014's bound transport key. The Ed25519 endpoint key is an addressing label with no security weight. Register row 11 is reworded to "classical key held, no security reliance".
+- (e) `PeerAuthV1` gates every iroh lane, gossip and blobs included. A lane that cannot be gated is dropped. Ed25519-only admission is not allowed anywhere.
 
 **D3. Engineering fixes accepted** (amend section 3, section 8 and the cards named).
 
@@ -257,7 +258,7 @@ One file, owned by WS7; the classical-crypto gate uses its row tags as its allow
 | # | Classical dependency | Controlled by |
 |---|---|---|
 | 1 | secp256k1 account signatures, including the account that submits `release` and `anchor` transactions | Ethereum, Base |
-| 2 | Chain consensus and sequencing | Ethereum, Base |
+| 2 | Chain consensus and sequencing, including Solana for the `chio-anchor` memo lane (a timestamp memo; Chio verifies no Ed25519 signature there) | Ethereum, Base, Solana |
 | 3 | ERC-20 token contracts | Token issuers |
 | 4 | Price-feed signatures in `chio-link` | Oracle networks |
 | 5 | TEE quote chains | AMD, Intel, AWS, Azure, Google |
