@@ -807,7 +807,9 @@ sign under `chio.key-enrolment.v1`, `chio.seal-key-delegation.v1`, and
 The key directory is an append-only key log: a sequence of signed
 events (`Genesis`, `Enrol`, `Rotate`, `AbortRotation`, `Retire`,
 `Revoke`, `Suspend`, and `Recover`) whose heads are checkpoints sealed
-as in {{seals}}. A verifier in mode B resolves a KeyId for role R at log
+as in {{seals}}. Each event authorization, including those of `Enrol`
+and `Suspend`, signs under `chio.key-log.event.v1`. A verifier in mode
+B resolves a KeyId for role R at log
 position P by replaying the directory to P. It returns the key only if
 the key is enrolled for R and its status at P permits verification
 ({{key-status}}). This document does not define the event bodies.
@@ -852,9 +854,12 @@ A sealer:
 
 3. MUST verify every seal that it produces before it releases the
    seal, because a fault during hash-based signing can disclose key
-   material; and
+   material;
 
-4. for checkpoint heads, runs as a process separate from the kernel.
+4. MUST NOT request deterministic SLH-DSA-SHA2-256s signing; every
+   seal is hedged; and
+
+5. for checkpoint heads, runs as a process separate from the kernel.
    Checkpoint issuance does not wait for the sealer.
 
 {{security-suite}} states what the seal delivers and what it does not.
@@ -893,20 +898,26 @@ separate from the revocation of capability tokens ({{revocation}}).
 
 Where a decision needs the agreement of several key holders, Chio
 collects independent signatures and does not aggregate them. A quorum
-certificate holds exactly `t` entries from distinct members, in
-ascending order of `member_id`, a KeyId. Each entry is an ML-DSA-87
-signature over the signing wrapper under
-`chio.quorum.authorization.v1`. A verifier MUST refuse a certificate
-that holds a number of entries other than `t`, repeats a member, is out
-of order, names a key that is not a member, or has an entry whose
-signature does not verify. The signatures are independent, so
-rogue-key attacks on aggregated signatures do not apply.
-`TODO(pq-code)`: the body that each member signs.
+certificate authorizes one federation action. It holds exactly `t`
+entries, where `t` is the roster threshold. Each entry is an ML-DSA-87
+signature by a distinct roster member over the same signing wrapper
+under `chio.quorum.authorization.v1`, and names its signer by
+`member_id`, a KeyId. Entries are in strictly ascending `member_id`
+order. A verifier MUST refuse a certificate that holds more or fewer
+than `t` entries, has a duplicate or out-of-order `member_id`, names a
+`member_id` that is not in the roster, or has an entry whose signature
+does not verify under the key that the roster names for that member.
+The signed body binds the roster digest, the key epoch, the domain, the
+action digest, and the resource, so a certificate cannot be replayed
+under another roster, epoch, or action. The signatures are
+independent, so rogue-key attacks on aggregated signatures do not
+apply. `TODO(pq-code)`: the authorization body members, as fixed at
+the implementation's body freeze.
 
-This document uses quorum certificates only for the recovery quorum of
-{{key-status}}. Federation rosters are companion work
-({{related-work}}). Threshold approval ({{threshold-approval}}) also
-counts independent signatures, under its own schema ids.
+Rosters, their chain in the receipt log, and the actions that quorum
+certificates authorize are federation mechanisms, which are companion
+work ({{related-work}}). Threshold approval ({{threshold-approval}})
+also counts independent signatures, under its own schema ids.
 
 ## Verification Results {#verification-results}
 
@@ -934,8 +945,9 @@ head is about 46 KB.
 
 A capability token does not fit in an HTTP header. An HTTP surface that
 presents tokens by reference takes the token once in a request body and
-returns a random 32-octet handle. The handle is valid only on the
-authenticated session or mutual-TLS identity that presented the token.
+returns a random 32-octet handle. The service stores only a hash of the
+handle, and the handle is valid only on the authenticated session or
+mutual-TLS identity that presented the token.
 A content hash of a token can identify the token, but it never
 authorizes a call. A Chio sender proof is carried in a request body,
 never in an HTTP header. The HTTP presentation surface is outside this
@@ -1546,8 +1558,9 @@ the distinct preimage and checks in {{child-receipts}}:
 4. Reconstruct the signing body and its signing wrapper under
    `chio.receipt.v1`, and verify the ML-DSA-87 signature under the
    resolved key. Success yields `signature-verified`
-   ({{verification-results}}). A verifier that also checks inclusion
-   under a sealed checkpoint head ({{checkpoints}}) can report
+   ({{verification-results}}). A verifier in trust mode B that also
+   meets the archive conditions of {{tab-verification-results}}, through
+   a sealed checkpoint head ({{checkpoints}}), reports
    `archive-verified`.
 5. If checking action integrity, recompute `parameter_hash` from
    `action.parameters`. If checking content integrity, obtain the output
@@ -4594,8 +4607,10 @@ A Chio deployment also depends on cryptography that third parties
 control: the algorithms of external identity providers' JWTs
 ({{hosted-admission}}), WebPKI certificates and the hybrid key exchange
 groups of listeners that serve third parties ({{security-transport}}),
-attestation evidence chains ({{issuance}}), and the accounts and
-consensus of external ledgers used by settlement profiles. Their
+attestation evidence chains ({{issuance}}), TLS links to an operator's
+database, which can negotiate a classical group when the database
+server offers nothing else, and the accounts and consensus of external
+ledgers used by settlement profiles. Their
 security is that of the third party. A Chio artifact that records such
 a dependency carries the third-party artifact's digest, not an
 algorithm member.
