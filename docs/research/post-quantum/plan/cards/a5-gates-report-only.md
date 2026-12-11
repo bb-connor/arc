@@ -1,12 +1,12 @@
 # A5: regression gates in report-only mode, with the boundary register
 
-Master plan: section 6 item A5, section 7 (boundary register), section 8 ("Gates, WS7 only"), section 10 (definition of done). Size M. Owner WS7.
+Master plan: section 2a (D1, D2, D3), section 6 item A5, section 7 (boundary register, 18 rows), section 8 ("Gates, WS7 only"), section 10 (definition of done); `a0-results.md` row 36. Size M. Owner WS7.
 
 All paths were checked on arc `origin/main` at `2949907fc5c777906839d5e9eb70dc89437fa073` unless the card says otherwise.
 
 ## 1. Goal
 
-Land the six end-state gates of master plan section 8 on main as standalone scripts that report and do not block, each with a self-test and an allowlist filled from main, plus the boundary register file whose row tags are the only allowlist vocabulary. After this card every later card and every cutover wave can see, per pull request, how far the tree is from the end state. No product code changes.
+Land the end-state gates of master plan section 8, plus the `signature::Signer` gate of D3, on main as standalone scripts that report and do not block, each with a self-test and an allowlist filled from main, plus the boundary register file whose row tags are the only allowlist vocabulary. After this card every later card and every cutover wave can see, per pull request, how far the tree is from the end state. No product code changes.
 
 ## 2. Branch
 
@@ -14,7 +14,7 @@ Land the six end-state gates of master plan section 8 on main as standalone scri
 
 ## 3. Files and crates
 
-No crate is touched. Every file below is new except `.github/CODEOWNERS`.
+No crate is touched. Every file below is new except `deny.toml` and `.github/CODEOWNERS`.
 
 ### 3.1 Boundary register
 
@@ -41,12 +41,12 @@ No crate is touched. Every file below is new except `.github/CODEOWNERS`.
 }
 ```
 
-Exactly sixteen rows, `row` 1 to 16 in order, `dependency` and `controlled_by` copied from master plan section 7. Tags and classes:
+Exactly eighteen rows, `row` 1 to 18 in order, `dependency` and `controlled_by` copied from master plan section 7. Tags and classes:
 
 | row | tag | classes |
 |---|---|---|
 | 1 | `chain-account-secp256k1` | `secp256k1` |
-| 2 | `chain-consensus` | `secp256k1`, `bls-pairing` |
+| 2 | `chain-consensus` | `secp256k1`, `bls-pairing`, `ed25519` (Solana, for the `chio-anchor` memo lane) |
 | 3 | `erc20-token` | `secp256k1` |
 | 4 | `oracle-price-feed` | `secp256k1` |
 | 5 | `tee-quote-chain` | `ecdsa-nist`, `rsa` |
@@ -55,12 +55,14 @@ Exactly sixteen rows, `row` 1 to 16 in order, `dependency` and `controlled_by` c
 | 8 | `github-oidc` | `rsa`, `ecdsa-nist` |
 | 9 | `registry-provenance` | `ecdsa-nist`, `ed25519`, `rsa` |
 | 10 | `bitcoin-pow-ots` | (empty list) |
-| 11 | `iroh-endpoint-ed25519` | `ed25519`, `classical-dh` |
+| 11 | `iroh-endpoint-ed25519` | `ed25519` (a classical key held as an addressing label, no security reliance, D2) |
 | 12 | `webpki-public` | `ecdsa-nist`, `rsa` |
 | 13 | `tls-external-hybrid` | `hybrid-kex`, `classical-dh` |
 | 14 | `idp-jwt` | `rsa`, `ecdsa-nist`, `ed25519` |
 | 15 | `kms-vault-transport` | `ecdsa-nist`, `rsa` |
 | 16 | `release-bootstrap` | `ecdsa-nist`, `rsa` |
+| 17 | `database-link` | `hybrid-kex`, `classical-dh`, `ecdsa-nist`, `rsa` (D1) |
+| 18 | `quic-initial-aes128` | (empty list; a symmetric protocol requirement of RFC 9001, D2) |
 
 The register carries no paths. Paths live in the gate allowlists, each row of which names one tag.
 
@@ -77,8 +79,8 @@ MODES = ("report", "ratchet", "enforce")
 class GateError(Exception): ...          # malformed input; exit 2 in every mode
 
 def load_register(root: Path) -> dict[str, frozenset[str]]:
-    """tag -> classes. Raises GateError unless there are exactly 16 rows,
-    row numbers 1..16 in order, unique tags, and only known classes."""
+    """tag -> classes. Raises GateError unless there are exactly 18 rows,
+    row numbers 1..18 in order, unique tags, and only known classes."""
 
 def tracked_files(root: Path, *pathspecs: str) -> list[str]:
     """`git ls-files -z -- <pathspecs>` run in root; sorted repo-relative paths."""
@@ -133,7 +135,7 @@ Seed tags used by `--print` for keys not yet in the allowlist, first match wins,
 | `contracts/`, `crates/economy/chio-settle/`, `crates/economy/chio-anchor/`, `crates/economy/chio-web3/`, `crates/economy/chio-web3-bindings/` | `secp256k1` | `chain-account-secp256k1` |
 | `crates/economy/chio-link/` | `secp256k1` | `oracle-price-feed` |
 | `crates/trust/chio-attest-verify/`, `crates/trust/chio-tee/`, `crates/trust/chio-tee-frame/` | `ecdsa-nist`, `rsa` | `tee-quote-chain` |
-| `crates/trust/chio-custody-hw/` | `ecdsa-nist` | `webauthn-es256` |
+| `crates/trust/chio-custody-hw/` | `ecdsa-nist` | `webauthn-es256` (this covers the `p256` dev-dependency and the hand-built passkey authenticator in the `src/verifier.rs` tests that card a8e adds) |
 | `crates/trust/chio-federation-transport-iroh/` | `ed25519` | `iroh-endpoint-ed25519` |
 
 The seed is narrow on purpose. The owner, as second reviewer, moves rows from `cutover` to a register tag by editing the tag column; the script never does.
@@ -152,41 +154,76 @@ There is no tag column. Every row is `cutover` by definition and `enforce` requi
 
 ### 3.5 Dependency bans
 
-`ci-gates/pq-bans.toml` (new). `ci-gates/` holds four TOML files that their consumers open by exact name (`xtask/src/fixtures.rs:25,28`, `xtask/src/web3_free_closure.rs`, `scripts/check-pheromone-ci.py:40`), so a fifth file is not picked up by anything. It is a cargo-deny configuration holding only:
+This is the one gate that is not report-only: the bans go into `deny.toml`, which the required `cargo-deny` job in `ci.yml` already checks with `cargo deny check bans`. Wrappers are filled from main so the job passes; from then on a new direct dependent of a banned crate fails CI. `a0-results.md` row 36 (cargo-deny 0.19.4) fixes the rules:
+
+- A ban carries a `version` requirement whenever the crate is also in `[[bans.skip]]`; cargo-deny rejects a crate that is in both `[[bans.skip]]` and an unversioned `[[bans.deny]]`. On main the skipped crates among the banned ones are `ed25519-dalek` (`deny.toml:309` and `:597`) and `p256` (`:509`).
+- Never `version = "*"`. It does not match prereleases and lets `ed25519-dalek 3.0.0-rc.0` through.
+- Wrappers are direct parents only, and the gate sees activated edges, not `Cargo.lock`. The lists below come from `Cargo.lock` and are an upper bound. The worker removes every wrapper that `cargo deny` reports as `unused-wrapper` or `unmatched-wrapper` on the build machine (commands in section 8), and adds none without a matching `banned` error.
+
+`deny.toml` (edit):
+
+1. Delete the duplicated skip block. The three entries `curve25519-dalek`, `ed25519`, `ed25519-dalek` appear at lines 303 to 309 and again at lines 591 to 597; remove the second copy with its comment.
+2. After the two existing `[[bans.deny]]` entries (`time`, `chrono`) add the entries below. One wrapper per line, each followed by a comment that is either `# cutover` or `# <register tag>`, with ` dev-only` appended when the edge is a dev-dependency. `scripts/check-pq-bans.py` reads those comments.
 
 ```toml
-[graph]
-all-features = true
-no-default-features = false
-
-[bans]
-multiple-versions = "allow"
-wildcards = "allow"
+# Post-quantum migration bans (master plan section 8). Wrappers are the
+# direct dependents on main and shrink to boundary-register rows in the
+# cutover. scripts/check-pq-bans.py reads the tag after each wrapper.
+[[bans.deny]]
+name = "ed25519-dalek"
+version = "<3"
+reason = "Chio signatures are ML-DSA-87."
+wrappers = [
+    "chio-cli",          # cutover
+    "chio-core",         # cutover
+    "chio-core-types",   # cutover
+    "chio-replay-gate",  # cutover
+    "chio-wasm-guards",  # cutover
+    "openidconnect",     # cutover
+]
 
 [[bans.deny]]
 name = "ed25519-dalek"
-reason = "cutover: Chio signatures are ML-DSA-87. Wrappers are the direct dependents on main."
-wrappers = ["chio-cli", "chio-core", "chio-core-types", "chio-replay-gate", "chio-wasm-guards", "iroh", "iroh-base", "openidconnect"]
+version = ">=3.0.0-rc.0"
+reason = "Chio signatures are ML-DSA-87. iroh holds an Ed25519 endpoint key as an addressing label."
+wrappers = [
+    "iroh",       # iroh-endpoint-ed25519
+    "iroh-base",  # iroh-endpoint-ed25519
+]
 ```
 
-One `[[bans.deny]]` per crate, `name` key as in `deny.toml`. Wrappers from `Cargo.lock` on main:
+The remaining entries, same layout:
 
-| crate | wrappers on main |
-|---|---|
-| `ed25519-dalek` | as above |
-| `frost-ed25519` | `chio-conformance`, `chio-credit`, `chio-federation`, `chio-federation-authority`, `chio-store-sqlite` |
-| `frost-core` | `chio-federation-authority`, `frost-ed25519`, `frost-rerandomized` |
-| `frost-rerandomized` | `frost-ed25519` |
-| `ring` | `aws-sigv4`, `hickory-proto`, `jsonwebtoken`, `noq-proto`, `quinn-proto`, `rcgen`, `rustls`, `rustls-webpki`, `tokio-websockets`, `x509-parser` |
-| `p256` | `aws-sigv4`, `chio-anchor`, `chio-attest-verify`, `chio-cli`, `chio-conformance`, `chio-mcp-remote`, `openidconnect`, `sigstore` |
-| `p384` | `chio-attest-verify`, `chio-cli`, `chio-control-plane`, `chio-mcp-remote`, `openidconnect`, `sev` |
-| `openssl` | `webauthn-attestation-ca`, `webauthn-rs-core` |
-| `bls12_381_plus` | `affinidi-bbs` |
-| `x25519-dalek`, `bls12_381`, `hpke`, `ml-kem` | none (absent from `Cargo.lock`; plain deny) |
+| crate | version | wrappers on main (tag) |
+|---|---|---|
+| `p256` | `<0.13` | `aws-sigv4` (`cutover`) |
+| `p256` | `>=0.13` | `chio-anchor`, `chio-attest-verify`, `chio-cli`, `chio-conformance`, `chio-mcp-remote`, `openidconnect`, `sigstore` (all `cutover`) |
+| `p384` | none | `chio-attest-verify`, `chio-cli`, `chio-control-plane`, `chio-mcp-remote`, `openidconnect`, `sev` (all `cutover`) |
+| `frost-ed25519` | none | `chio-conformance`, `chio-credit`, `chio-federation`, `chio-federation-authority`, `chio-store-sqlite` (all `cutover`) |
+| `frost-core` | none | `chio-federation-authority`, `frost-ed25519`, `frost-rerandomized` (all `cutover`) |
+| `frost-rerandomized` | none | `frost-ed25519` (`cutover`) |
+| `ring` | none | `aws-sigv4`, `hickory-proto`, `jsonwebtoken`, `noq-proto`, `quinn-proto`, `rcgen`, `rustls`, `rustls-webpki`, `tokio-websockets`, `x509-parser` (all `cutover`) |
+| `openssl` | none | `webauthn-attestation-ca`, `webauthn-rs-core` (`webauthn-es256`) |
+| `bls12_381_plus` | none | `affinidi-bbs` (`cutover`) |
+| `x25519-dalek`, `bls12_381`, `hpke`, `ml-kem` | none | no wrappers (absent from `Cargo.lock`) |
 
-`scripts/check-pq-bans.py` (new). It needs no cargo. It parses `ci-gates/pq-bans.toml` and `Cargo.lock` with `tomllib` and reports: a banned crate with a direct dependent that is not a wrapper (`new`); a wrapper that is no longer a direct dependent (`stale`); a ban list that differs from the thirteen names above (exit 2). `cutover` is the number of bans that still have a wrapper. It takes `--mode` and `--print` (prints the wrapper table) like the others.
+"none" in the version column means no `version` key, which matches every version including prereleases. Those crates are not in `[[bans.skip]]`, so the unversioned form is valid, and a range would let a future major escape.
 
-`deny.toml` is not edited by this card. The bans move into `deny.toml`, and the wrappers shrink to the register rows, in the cutover (wave 9).
+`p256 >=0.13` also takes the wrapper `"chio-custody-hw",  # webauthn-es256 dev-only` (a dev-dependency for the hand-built passkey authenticator in the `src/verifier.rs` tests, register row 6). Card a8e adds that dependency. Add the wrapper in this card only if a8e has merged; otherwise a8e adds the line, because an unused wrapper fails the check below.
+
+`scripts/check-pq-bans.py` (new). Interface: `--mode {report,ratchet,enforce}`, `--deny-toml PATH` (default `deny.toml`), and `--all-json FILE --runtime-json FILE` to read saved cargo-deny output; without the two JSON options it runs both passes itself:
+
+```
+cargo deny --format json --manifest-path Cargo.toml check bans
+cargo deny --format json --manifest-path Cargo.toml --exclude-dev check bans
+```
+
+It reads the JSON diagnostics (one object per line on stderr, with `fields.code` and `fields.severity`) and the wrapper comments in `deny.toml`, and applies:
+
+- Pass 1 (all edges): any `unused-wrapper` or `unmatched-wrapper` diagnostic is exit 1 in every mode. cargo-deny treats them as warnings, so this script is what makes CI fail on them. A `banned` error is exit 1 in every mode (the required job fails on it too).
+- Pass 2 (`--exclude-dev`): the set of wrappers reported unused must equal the set tagged `dev-only`. A difference is exit 1 in every mode. This replaces the custom `cargo metadata` script of `ws7-verification-rollout.md` section 4.1.
+- Every wrapper line under one of the thirteen banned names has a tag comment naming `cutover` or a register tag; the set of banned names equals the list in the table. Otherwise exit 2.
+- `cutover` is the number of wrappers tagged `cutover`. `enforce` fails while it is above zero.
 
 ### 3.6 SDK dependency check
 
@@ -240,18 +277,35 @@ Scan set: tracked `*.rs` under `crates`, `xtask`, `tests`, `bench`, `examples`, 
 | `tokio-rustls` | `Tls(Connector\|Acceptor)::from` |
 | `quic-endpoint` | `Endpoint::builder\|Quic(Client\|Server)Config` |
 | `sqlx-tls` | `PgConnectOptions\|PgSslMode\|MySqlSslMode\|\bssl_mode\(` |
+| `sqlx-provider` | not a source pattern; see below |
 | `native-tls` | `native_tls::\|openssl::ssl::` |
 | `tls-opt-out` | `danger_accept_invalid\|\.dangerous\(\)\|use_preconfigured_tls\|use_rustls_tls\|use_native_tls` |
 
 Profile column: `chio`, `external`, `test` or `cutover`. `--print` writes `test` for a path that contains `/tests/` or `/benches/` or ends in `_tests.rs` or `/tests.rs`, and `cutover` for the rest. `enforce` fails on any `cutover` row. File counts on main for orientation: 4 files with `ClientConfig::builder`, 8 with `ServerConfig::builder`, 9 with `builder_with_provider`, 10 with `default_provider(`, 1 with `install_default(`, 45 with a reqwest client constructor, 4 with a ureq agent, 2 with a tokio-rustls connector or acceptor, 14 with `Endpoint::builder`, 2 with sqlx TLS options.
 
+sqlx is allowlisted by name (D1, register row 17). sqlx builds its own rustls config and cannot take one from `chio-tls`, so `--print` writes `sqlx-tls` rows with profile `external`, and those rows pass `enforce`. In exchange the gate reads the `sqlx` entry in the root `Cargo.toml` `[workspace.dependencies]` and every `sqlx` dependency entry in a tracked manifest, and emits one `sqlx-provider` finding per manifest whose `features` list lacks `tls-rustls-aws-lc-rs` or contains any other `tls-*` feature or `runtime-tokio-rustls` (which selects ring). On main the root manifest has `features = ["runtime-tokio-rustls", "postgres"]` (`Cargo.toml:446`), so there is one `sqlx-provider` row with profile `cutover`; the TLS track removes it. No other third-party crate is allowlisted by name. iroh is not: D2 requires every endpoint to inject the restricted provider, so `quic-endpoint` findings stay `cutover` until they move behind `chio-tls`.
+
 This gate is separate from `scripts/http_egress_client_scan.py` and `scripts/check-http-egress-contract.sh`, which stay as they are.
 
-### 3.9 Self-tests
+### 3.9 Signer-trait gate (D3)
 
-Six new files under `scripts/tests/`, written as `unittest` modules in the style of `scripts/tests/check-external-wildcard-deps.test.py` (temp directory, copy the script and `pq_gate_common.py`, `git init` the temp tree so `git ls-files` works, run with `python3 -I`). Names are in section 7.
+`scripts/check-pq-signer-trait.py` (new). RustCrypto `signature::Signer` on `ml-dsa` and `slh-dsa` keys signs deterministically (`a0-results.md` rows 2 and 3). Production code must call the hedged entry points, so the trait is kept out of non-KAT code.
 
-### 3.10 Workflow
+Scan set: tracked `*.rs` under `crates`, `xtask`, `tests`, `bench`, `examples`, `sdks`, `fuzz`. A file is in scope when it matches `\b(ml_dsa|slh_dsa)\b`. Exempt paths: any path with a segment named `kat`, a file named `kat.rs` or ending in `_kat.rs`, and any path with a segment named `chio-pq-crosscheck`. Findings in an in-scope, non-exempt file, one per matching line:
+
+| kind | pattern |
+|---|---|
+| `signer-trait-import` | `\bsignature::(\{[^}]*)?\b(Signer\|DigestSigner\|MultipartSigner)\b` (this also matches `ml_dsa::signature::Signer` and `slh_dsa::signature::Signer`) |
+| `signer-trait-bound` | `\b(impl\|dyn)\s+Signer\s*<\|:\s*Signer\s*<` |
+| `signer-method-call` | `\.(try_)?sign\(` |
+
+`RandomizedSigner`, `try_sign_with_context` and `sign_randomized` are the hedged entry points and do not match. There is no allowlist: no file on main is in scope (`ml-dsa` and `slh-dsa` are not dependencies yet), so the workflow runs this gate with `--mode enforce` from the first day. `report` prints the findings and exits 0; `ratchet` and `enforce` exit 1 on any finding. This gate does not replace `scripts/check-signing-exemptions.py`, which WS1 updates for the `kat` feature.
+
+### 3.10 Self-tests
+
+Seven new files under `scripts/tests/`, written as `unittest` modules in the style of `scripts/tests/check-external-wildcard-deps.test.py` (temp directory, copy the script and `pq_gate_common.py`, `git init` the temp tree so `git ls-files` works, run with `python3 -I`). Names are in section 7.
+
+### 3.11 Workflow
 
 `.github/workflows/pq-gates.yml` (new). Not a required check context. `scripts/check-security-ci-contract.py:2205-2262` walks every workflow file and rejects an `environment`, an `actions: write` grant, or a reference to the whole secrets context; this file has none of them.
 
@@ -293,37 +347,56 @@ jobs:
       - name: Gate self-tests
         run: |
           set -euo pipefail
-          for t in classical-crypto crypto-features pq-bans sdk-crypto-deps signed-artifact-vectors tls-constructors; do
+          for t in classical-crypto crypto-features pq-bans pq-signer-trait sdk-crypto-deps signed-artifact-vectors tls-constructors; do
             python3 -I "scripts/tests/check-${t}.test.py"
           done
       - name: Gates (report mode)
         run: |
           set -euo pipefail
-          for g in classical-crypto crypto-features pq-bans sdk-crypto-deps signed-artifact-vectors tls-constructors; do
+          for g in classical-crypto crypto-features sdk-crypto-deps signed-artifact-vectors tls-constructors; do
             python3 -I "scripts/check-${g}.py" --mode report
           done
+      - name: Signer-trait gate (enforced)
+        run: python3 -I scripts/check-pq-signer-trait.py --mode enforce
+
+  bans:
+    name: pq-gates (ban wrappers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-rust
+        with:
+          protoc: "false"
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.19.4
+      - name: Ban wrappers, all edges and without dev-dependencies
+        run: python3 scripts/check-pq-bans.py --mode ratchet
 ```
 
-A second job that runs `cargo deny check --config ci-gates/pq-bans.toml bans` with cargo-deny 0.19.4 is added only after experiment 36 is recorded in `ASSUMPTIONS.md`. Until then `scripts/check-pq-bans.py` is the bans gate.
+The `bans` job installs the same cargo-deny version as the `cargo-deny` job in `ci.yml`. It exists because that job does not fail on wrapper warnings and has no `--exclude-dev` pass.
 
-`ci.yml`, `scripts/structural-gates.sh` and `deny.toml` are not edited. Promotion to `run_gate` lines in `ci.yml` and to `--mode enforce` is cutover work (wave 9).
+`ci.yml` and `scripts/structural-gates.sh` are not edited. Promotion of the report-mode gates to `run_gate` lines in `ci.yml` and to `--mode enforce` is cutover work (wave 9).
 
-### 3.11 CODEOWNERS
+### 3.12 CODEOWNERS
 
-`.github/CODEOWNERS` (edit): add four lines owned by `@backbay-labs/chio-maintainers`, matching the existing column style: `spec/security/chio-classical-boundary-register.v1.json`, `scripts/*-allowlist.tsv`, `ci-gates/pq-bans.toml`, `scripts/check-*crypto*.py`. This carries the review rule in master plan section 8.
+`.github/CODEOWNERS` (edit): add lines owned by `@backbay-labs/chio-maintainers`, matching the existing column style: `spec/security/chio-classical-boundary-register.v1.json`, `scripts/*-allowlist.tsv`, `scripts/check-*crypto*.py`, `scripts/check-pq-*.py`. This carries the review rule in master plan section 8.
 
 ## 4. Plan corrections that apply
 
 - Master plan section 12, row `ws7-verification-rollout.md`: no `chio-seal` or HPKE lines; `openidconnect` leaves with Sigstore and gets no permanent wrapper. It is a wrapper here only because it is a direct dependent on main.
 - Master plan section 8 lists `bls12_381`. The crate in `Cargo.lock` is `bls12_381_plus` (from `affinidi-bbs`). Both names are banned.
 - Master plan section 8 lists `frost-*`. cargo-deny has no name globs, so the three crates in the lockfile are named one by one.
-- `ws7-verification-rollout.md` section 4 put the bans in `deny.toml` and the gates in `ci.yml` during preparation. This card keeps both files untouched so that A1 and A7 own them without conflict (section 5).
+- `ws7-verification-rollout.md` section 4.1 is corrected by `a0-results.md` row 36 in four ways, all applied in 3.5: versioned bans where a skip exists and never `version = "*"`; wrappers from activated edges, not `Cargo.lock`; a second cargo-deny pass with `--exclude-dev` in place of the custom metadata script; CI fails on `unused-wrapper` and `unmatched-wrapper`. The duplicated `ed25519-dalek` skip in `deny.toml` is removed.
+- `ws7-verification-rollout.md` section 4 put the other gates in `ci.yml` during preparation. This card runs them from a separate advisory workflow and leaves `ci.yml` to A1 and A7.
+- Master plan section 2a: the register has 18 rows (D1 adds row 17, D2 adds row 18 and rewords row 11); D3 adds the signer-trait gate; D1 makes sqlx the one named exception in the TLS-constructor gate.
 - The rule "only the wave-8 worker regenerates baselines" has one exception: this card writes the first allowlists.
 
 ## 5. Dependencies and overlaps
 
-- Blocked by experiment 36 only for the optional cargo-deny job. The six scripts do not depend on any experiment.
-- **Files A1 also touches: none.** A1 edits `deny.toml` (skip entries for crates it removes), `.github/workflows/chio-tee-fips.yml`, `.github/workflows/ci.yml` (the `nonce-fips-contract` job and line 314), `scripts/check-security-ci-contract.py`, `scripts/tests/check-fips-ci-contract.test.py`, `spec/security/chio-threat-model.v1.json` and eleven `Cargo.toml` files. This card adds a sibling file in `spec/security/` and reads the manifests and `Cargo.lock`.
+- Experiment 36 is done (`a0-results.md` row 36); nothing in this card waits on an experiment.
+- **Files A1 also touches: `deny.toml`.** A1 removes the workspace's own `p256` and `p384` uses, so it must delete the wrappers it empties from the `p256` and `p384` entries added here (an unused wrapper fails the `bans` job) and any `[[bans.skip]]` entry that stops being needed. Ownership proposed: this card owns the `[[bans.deny]]` entries; any card that removes the last use of a banned crate in a wrapper crate deletes that wrapper line in the same pull request. If A1 merges first, this card writes the lists from main as it then is. A1 also edits `.github/workflows/chio-tee-fips.yml`, `.github/workflows/ci.yml` (the `nonce-fips-contract` job and line 314), `scripts/check-security-ci-contract.py`, `scripts/tests/check-fips-ci-contract.test.py`, `spec/security/chio-threat-model.v1.json` and eleven `Cargo.toml` files; this card touches none of those.
+- Card a8e adds `p256` as a dev-dependency of `chio-custody-hw`; see 3.5 for who adds the wrapper line.
 - A1, A6 and A7 change what the gates observe (features, `p256` and `p384` dependents, `ring`, `ureq`). In report mode that produces `stale` and `new` lines and no failure. Whichever of A1 and A5 merges second reruns the six `--print` commands in section 8 before merge. Nobody else regenerates until wave 8.
 - A7 creates `chio-tls`; the TLS gate already exempts that directory name.
 - WS1 supplies allowlist content (its item 12). It arrives as review comments on the allowlist files, not as edits to the scripts.
@@ -331,11 +404,11 @@ A second job that runs `cargo deny check --config ci-gates/pq-bans.toml bans` wi
 
 ## 6. Must not change
 
-- `deny.toml`, `.github/workflows/ci.yml`, `scripts/structural-gates.sh`, `scripts/check-security-ci-contract.py`, `.github/actionlint.yaml`.
+- In `deny.toml`: everything except the new `[[bans.deny]]` entries and the removed duplicate skip block. `.github/workflows/ci.yml`, `scripts/structural-gates.sh`, `scripts/check-security-ci-contract.py`, `.github/actionlint.yaml`.
 - Any `Cargo.toml`, `Cargo.lock`, any file under `crates/`, `sdks/`, `tests/`, `spec/schemas/`.
 - `scripts/http_egress_client_scan.py`, `scripts/check-http-egress-contract.sh`, `scripts/http-egress-marker-allowlist.tsv`, `scripts/check-signing-exemptions.py`.
-- The four existing files in `ci-gates/`.
-- No gate may exit non-zero in `report` mode for a finding. No gate may exit 0 in any mode on a malformed register or allowlist.
+- Anything under `ci-gates/`.
+- No report-mode gate may exit non-zero for a finding (the bans check and the signer-trait gate are the two stated exceptions). No gate may exit 0 in any mode on a malformed register or allowlist.
 
 ## 7. Tests
 
@@ -349,7 +422,7 @@ Add (each a `unittest.TestCase` method):
 - `test_enforce_passes_with_only_register_tagged_rows`
 - `test_unknown_tag_is_exit_2_in_report_mode`
 - `test_class_outside_tag_classes_is_exit_2`
-- `test_register_must_have_sixteen_ordered_rows`
+- `test_register_must_have_eighteen_ordered_rows`
 - `test_hybrid_group_name_is_not_counted_as_classical_dh`
 - `test_short_terms_need_word_boundaries` (`String::`, `parsable`, `es256k` against `es256`)
 - `test_print_keeps_existing_tags_and_seeds_new_rows`
@@ -362,12 +435,25 @@ Add (each a `unittest.TestCase` method):
 - `test_kat_in_dependencies_or_default_is_a_finding`
 - `test_enforce_requires_an_empty_allowlist`
 
-`scripts/tests/check-pq-bans.test.py`
-- `test_new_direct_dependent_is_new`
-- `test_removed_dependent_is_stale_not_failing`
+`scripts/tests/check-pq-bans.test.py` (feeds saved JSON through `--all-json` and `--runtime-json`; needs no cargo)
+- `test_unused_wrapper_fails_in_report_mode`
+- `test_unmatched_wrapper_fails_in_report_mode`
+- `test_banned_error_fails`
+- `test_dev_only_tags_must_equal_wrappers_unused_without_dev`
+- `test_wrapper_without_tag_comment_is_exit_2`
+- `test_unknown_tag_is_exit_2`
 - `test_ban_list_must_equal_the_fixed_names`
-- `test_absent_crate_with_wrappers_is_exit_2`
-- `test_enforce_fails_while_any_wrapper_remains`
+- `test_skipped_crate_needs_a_version_and_star_is_rejected`
+- `test_enforce_fails_while_a_cutover_wrapper_remains`
+
+`scripts/tests/check-pq-signer-trait.test.py`
+- `test_file_without_ml_dsa_or_slh_dsa_is_out_of_scope`
+- `test_signer_import_is_found_in_brace_and_path_forms`
+- `test_signer_bound_is_found`
+- `test_sign_and_try_sign_calls_are_found`
+- `test_hedged_entry_points_do_not_match`
+- `test_kat_paths_and_crosscheck_crate_are_exempt`
+- `test_report_exits_zero_and_enforce_exits_one`
 
 `scripts/tests/check-sdk-crypto-deps.test.py`
 - one `test_extracts_<ecosystem>` per manifest kind (ten methods: `package_json`, `pyproject`, `go_mod`, `cargo_toml`, `gradle_kts`, `csproj`, `package_swift`, `conanfile`, `vcpkg`, `cmake`)
@@ -387,20 +473,23 @@ Add (each a `unittest.TestCase` method):
 - `test_chio_tls_directory_is_exempt`
 - `test_print_marks_test_paths_as_test`
 - `test_enforce_fails_on_cutover_rows_only`
+- `test_sqlx_tls_rows_print_as_external_and_pass_enforce`
+- `test_sqlx_without_aws_lc_provider_feature_is_a_finding`
+- `test_sqlx_with_a_second_tls_feature_is_a_finding`
 
 Delete: none.
 
 ## 8. Acceptance evidence
 
-Run on the build machine from the repo root. None of these needs cargo.
+Run on the build machine from the repo root. Only the two `check-pq-bans.py` commands and `cargo deny` need cargo (cargo-deny 0.19.4 installed); they resolve the graph and compile nothing.
 
 ```
-for t in classical-crypto crypto-features pq-bans sdk-crypto-deps signed-artifact-vectors tls-constructors; do python3 -I scripts/tests/check-$t.test.py || exit 1; done
+for t in classical-crypto crypto-features pq-bans pq-signer-trait sdk-crypto-deps signed-artifact-vectors tls-constructors; do python3 -I scripts/tests/check-$t.test.py || exit 1; done
 ```
-Expected: six `OK` lines, exit 0.
+Expected: seven `OK` lines, exit 0.
 
 ```
-for g in classical-crypto crypto-features pq-bans sdk-crypto-deps signed-artifact-vectors tls-constructors; do python3 -I scripts/check-$g.py --mode ratchet || exit 1; done
+for g in classical-crypto crypto-features sdk-crypto-deps signed-artifact-vectors tls-constructors; do python3 -I scripts/check-$g.py --mode ratchet || exit 1; done
 ```
 Expected: exit 0 and `new=0 stale=0` on each summary line. This proves the allowlists equal main at the branch tip. CI runs `--mode report`.
 
@@ -415,25 +504,42 @@ Expected: each prints nothing.
 
 ```
 python3 -I scripts/check-classical-crypto.py --mode enforce; echo $?
+python3 -I scripts/check-pq-signer-trait.py --mode enforce; echo $?
 ```
-Expected: `1` (the tree is classical today; this shows the mode is live).
+Expected: `1` for the first (the tree is classical today; this shows the mode is live) and `0` for the second.
+
+```
+cargo deny check bans
+cargo deny --format json --manifest-path Cargo.toml check bans 2>&1 | grep -E '"code":"(unused|unmatched)-wrapper"'
+python3 scripts/check-pq-bans.py --mode ratchet
+python3 scripts/check-pq-bans.py --mode enforce; echo $?
+python3 scripts/check-cargo-deny-duplicate-baseline.py
+git grep -c 'name = "ed25519-dalek"' -- deny.toml
+```
+Expected: the first exits 0 (no `banned` error, and no configuration error about a crate that is both skipped and denied); the `grep` prints nothing; `ratchet` exits 0; `enforce` prints `1`; the duplicate-baseline check exits 0; the count is `deny.toml:3` (one skip, two bans). To trim the wrapper lists, run the second command, delete each wrapper it names, and repeat until it prints nothing.
 
 ```
 python3 scripts/tests/check-security-ci-contract.test.py
 python3 scripts/check-security-ci-contract.py
 python3 scripts/tests/check-actions-workflow-syntax.test.py
 python3 scripts/check-review-slices.py
-git diff --name-only origin/main...HEAD -- deny.toml .github/workflows/ci.yml scripts/structural-gates.sh crates sdks Cargo.toml Cargo.lock
-git grep -n $'-' -- scripts/pq_gate_common.py 'scripts/check-*crypto*.py' scripts/check-pq-bans.py scripts/check-signed-artifact-vectors.py scripts/check-tls-constructors.py spec/security/chio-classical-boundary-register.v1.json .github/workflows/pq-gates.yml
+git diff --name-only origin/main...HEAD -- .github/workflows/ci.yml scripts/structural-gates.sh crates sdks Cargo.toml Cargo.lock
+git grep -n $'\xe2\x80\x94' -- scripts/pq_gate_common.py 'scripts/check-*crypto*.py' 'scripts/check-pq-*.py' scripts/check-signed-artifact-vectors.py scripts/check-tls-constructors.py spec/security/chio-classical-boundary-register.v1.json .github/workflows/pq-gates.yml deny.toml
 ```
 Expected: the four scripts exit 0 with the arguments `ci.yml` gives them (copy the invocations from the "Workspace structural gates" step); the last two commands print nothing.
 
 ## 9. Unverified
 
 - Nothing was run. No script in this card has been executed, and the file counts in 3.3 and 3.8 come from `git grep -l` with simpler patterns than the ones specified. The `bls-pairing` count is unknown (a loose pattern matched 290 files, mostly false positives).
-- cargo-deny 0.19.4: that `check --config <file> bans` accepts a second configuration, how `wrappers` behave with `all-features = true`, and whether an unused wrapper is a warning or an error (assumption 36). The optional job waits on this.
+- The wrapper lists in 3.5 come from `Cargo.lock`, which is an upper bound; `a0-results.md` row 36 says some lock edges are not activated. The trim loop in section 8 settles them on the build machine.
+- The cargo-deny JSON shape the bans script parses (`fields.code`, `fields.severity`, one object per line on stderr) and the exact spelling of the `--exclude-dev` flag position are from memory of cargo-deny 0.19, not from a run.
+- That an unversioned `[[bans.deny]]` matches prereleases. Row 36 established that `version = "*"` does not and that an unversioned ban cannot coexist with a skip; it does not state the prerelease behaviour of the unversioned form. If it does not match them, give those entries explicit ranges.
+- Which other banned crates besides `ed25519-dalek` and `p256` are in `[[bans.skip]]`. Lines 94 to 691 of `deny.toml` were searched by name for the thirteen crates; `ring` appears only as a licence exception.
+- Whether `scripts/check-cargo-deny-duplicate-baseline.py` or another gate pins the skip list that step 1 of 3.5 shortens.
+- The exempt path names in 3.9 (`kat`, `chio-pq-crosscheck`) and the hedged method names come from the workstream files and `a0-results.md`; the suite crates do not exist on main.
+- The sqlx feature name `tls-rustls-aws-lc-rs` is taken from master plan D1 and was not checked against sqlx 0.8.6.
 - Whether `scripts/check-actions-workflow-syntax.py` or another gate requires new workflows to be listed somewhere (for example in `.github/workflows/README.md` or an inventory in a test). `scripts/tests/check-security-ci-contract.test.py:113-125` has a fixed `WORKFLOWS` tuple of eleven names that looks like a fixture list, not an inventory of all 83 workflows; not confirmed.
-- Whether any gate reads `.github/CODEOWNERS` in a way four new lines would break. `scripts/tests/lane-gate.test.sh:1661` reads it; the check appears to require protection, not forbid additions.
+- Whether any gate reads `.github/CODEOWNERS` in a way new lines would break. `scripts/tests/lane-gate.test.sh:1661` reads it; the check appears to require protection, not forbid additions.
 - Whether `scripts/check-review-slices.py` classifies `spec/security/**`. `scripts/**`, `ci-gates/**` and `.github/**` are in its `ci-tooling-workspace` slice.
 - Why `wrapper_cases` has 705 entries against 706 registry ids. The gate will name the missing id.
 - The Rust registry and `registry.json` may disagree (assumption 35). This gate reads `registry.json` only.
