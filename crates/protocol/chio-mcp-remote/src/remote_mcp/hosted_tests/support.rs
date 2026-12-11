@@ -67,13 +67,24 @@ impl Drop for ServerGuard {
     }
 }
 
+/// The first `len` of 32 OS CSPRNG bytes as lowercase hex.
+fn random_hex(len: usize) -> String {
+    use std::fmt::Write as _;
+    crate::random_32().expect("OS entropy")[..len]
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 pub fn start_http_server(token: &str) -> TestServer {
     start_http_server_with_lifecycle_tuning(token, LifecycleTuning::default())
 }
 
 pub fn start_http_server_with_lifecycle_tuning(token: &str, tuning: LifecycleTuning) -> TestServer {
     let spawn_tuning = tuning.clone();
-    let admin_token = format!("hosted-admin-{}", Keypair::generate().public_key().to_hex());
+    let admin_token = format!("hosted-admin-{}", random_hex(32));
     start_server(
         token.to_string(),
         admin_token.clone(),

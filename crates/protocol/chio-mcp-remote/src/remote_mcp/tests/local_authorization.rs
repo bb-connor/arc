@@ -1,6 +1,17 @@
 use super::clock_custody::{reading, TestClock};
 use super::*;
 
+/// The first `len` of 32 OS CSPRNG bytes as lowercase hex.
+fn random_hex(len: usize) -> String {
+    use std::fmt::Write as _;
+    crate::random_32().expect("OS entropy")[..len]
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 fn redirect_query(response: Response) -> Vec<(String, String)> {
     let location = response
         .headers()
@@ -62,7 +73,7 @@ fn local_authorization_server_redirect_carries_iss() {
     let directory = std::env::temp_dir().join(format!(
         "chio-local-authorization-{}-{}",
         std::process::id(),
-        &Keypair::generate().public_key().to_hex()[..16]
+        random_hex(8)
     ));
     std::fs::create_dir_all(&directory).expect("create authorization server directory");
     #[cfg(unix)]
@@ -176,7 +187,7 @@ fn local_authorization_server_rejects_missing_or_plain_code_challenge() {
     let directory = std::env::temp_dir().join(format!(
         "chio-local-authorization-pkce-{}-{}",
         std::process::id(),
-        &Keypair::generate().public_key().to_hex()[..16]
+        random_hex(8)
     ));
     std::fs::create_dir_all(&directory).expect("create authorization server directory");
     #[cfg(unix)]

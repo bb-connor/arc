@@ -175,3 +175,52 @@ fn package_failures_are_reclaimable_while_admission_failures_remain_retryable() 
         FindingSellerSubmissionError::Pending(_)
     ));
 }
+
+#[test]
+fn random_token_is_label_plus_64_hex() {
+    let first = random_token("buyer").unwrap();
+    let second = random_token("buyer").unwrap();
+    for token in [&first, &second] {
+        let suffix = token.strip_prefix("buyer_").unwrap();
+        assert_eq!(suffix.len(), 64);
+        assert!(suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    }
+    assert_ne!(first, second);
+}
+
+#[test]
+fn payload_key_is_not_a_role_signing_seed() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = new_operator_profile(
+        "127.0.0.1:8787".parse().unwrap(),
+        root.path().to_str().unwrap(),
+        "buyer:local",
+        "0x1111111111111111111111111111111111111111",
+        "seller:local",
+        "0x2222222222222222222222222222222222222222",
+    )
+    .unwrap();
+    let payload_key = profile.payload_key_hex.as_str();
+    assert_eq!(payload_key.len(), 64);
+    assert!(payload_key
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    let serde_json::Value::Object(role_seeds) = serde_json::to_value(&profile.secrets).unwrap()
+    else {
+        panic!("role seeds serialize as an object");
+    };
+    assert_eq!(role_seeds.len(), 18);
+    for (role, seed) in &role_seeds {
+        assert_ne!(seed.as_str(), Some(payload_key), "{role} seed reused");
+    }
+    for seed in profile
+        .buyers
+        .iter()
+        .map(|buyer| &buyer.signing_seed)
+        .chain(profile.sellers.iter().map(|seller| &seller.signing_seed))
+    {
+        assert_ne!(seed.as_str(), payload_key);
+    }
+}

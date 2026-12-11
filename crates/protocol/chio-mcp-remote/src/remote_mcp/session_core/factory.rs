@@ -393,7 +393,14 @@ impl RemoteSessionFactory {
         &self,
         auth_context: SessionAuthContext,
     ) -> Result<Arc<RemoteSession>, CliError> {
-        let session_id = Keypair::generate().public_key().to_hex();
+        let session_id = random_32()
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?
+            .iter()
+            .fold(String::with_capacity(64), |mut hex, byte| {
+                use std::fmt::Write as _;
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
         let loaded_policy = load_policy(&self.config.policy_path)?;
         let dpop_authority = self.config.dpop_replay_authority.clone();
         let auth_mode_fingerprint = self.auth_contract_fingerprint(&auth_context)?;

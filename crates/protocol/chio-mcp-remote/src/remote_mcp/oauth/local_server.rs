@@ -61,8 +61,8 @@ fn consent_refusal(detail: &str) -> Response {
 
 impl LocalAuthorizationServer {
     fn issue_consent_nonce(&self, request: &AuthorizationRequest) -> Result<String, Response> {
-        let entropy = Keypair::generate().public_key().to_hex();
-        let nonce = format!("consent-{}", sha256_hex(entropy.as_bytes()));
+        let entropy = random_32().map_err(entropy_unavailable)?;
+        let nonce = format!("consent-{}", sha256_hex(&entropy));
         let mut consents = self
             .consents
             .lock()
@@ -234,7 +234,7 @@ impl LocalAuthorizationServer {
         )?;
 
         let scopes = resolve_requested_scopes(request.scope.as_deref(), &self.supported_scopes)?;
-        let code = generate_authorization_code();
+        let code = generate_authorization_code()?;
         let mut codes = self
             .codes
             .lock()
@@ -647,7 +647,7 @@ impl LocalAuthorizationServer {
             "resource": input.resource,
             "iat": now,
             "exp": expires_at,
-            "jti": generate_authorization_code(),
+            "jti": generate_authorization_code()?,
         });
         if let Some(details) = input.authorization_details {
             claims[CHIO_OAUTH_REQUEST_TIME_AUTHORIZATION_DETAILS_CLAIM] = json!(details);

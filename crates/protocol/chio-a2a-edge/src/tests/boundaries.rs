@@ -297,3 +297,16 @@ fn final_dispatch_expiry_removes_the_retained_task() {
     assert!(edge.tasks.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn task_namespace_is_64_hex_and_unique_per_edge() {
+    let first = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
+    let second = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
+    for namespace in [&first.task_namespace, &second.task_namespace] {
+        assert_eq!(namespace.len(), 64);
+        assert!(namespace
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    }
+    assert_ne!(first.task_namespace, second.task_namespace);
+}

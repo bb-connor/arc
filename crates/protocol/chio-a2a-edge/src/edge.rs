@@ -133,6 +133,23 @@ fn test_registry_from_unverified_manifests(
     Ok(registry)
 }
 
+/// 32 bytes from the operating-system CSPRNG as 64 lowercase hex characters.
+/// A failed draw is an error; nothing substitutes other bytes.
+fn random_hex_32() -> Result<String, A2aEdgeError> {
+    use chio_core::rng::Rng as _;
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 32];
+    chio_kernel::rng::OsEntropyRng
+        .fill_bytes(&mut bytes)
+        .map_err(A2aEdgeError::Entropy)?;
+    Ok(bytes
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        }))
+}
+
 impl ChioA2aEdge {
     /// Create a new A2A edge from authenticated, policy-admitted manifests.
     #[cfg(not(test))]
@@ -284,7 +301,7 @@ impl ChioA2aEdge {
             // A random identifier prevents stale client task records from
             // aliasing unrelated work after this process loses its task table.
             // This public value is not a trust root.
-            task_namespace: chio_core::crypto::Keypair::generate().public_key().to_hex(),
+            task_namespace: random_hex_32()?,
             tasks: BTreeMap::new(),
         })
     }
@@ -347,6 +364,7 @@ impl ChioA2aEdge {
             }
             A2aEdgeError::Bridge(BridgeError::InvalidAttenuation(_) | BridgeError::Canonical(_))
             | A2aEdgeError::Kernel(_)
+            | A2aEdgeError::Entropy(_)
             | A2aEdgeError::Manifest(_) => {
                 Self::internal_jsonrpc_error_fields(error, A2A_INTERNAL_ERROR_MESSAGE.to_string())
             }
