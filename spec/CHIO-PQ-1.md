@@ -553,8 +553,12 @@ application data.
 | Sealed checkpoint head | about 46 KB |
 
 Capability tokens do not fit in an HTTP header. A token is presented once in
-a request body and referenced afterwards by a random 32-byte handle (see
-`spec/HTTP-SUBSTRATE.md` section 6). DPoP proofs travel in the request body.
+a request body to `POST /v1/capabilities/present` and referenced afterwards
+by a random 32-byte handle, stored hashed and valid only on the session or
+mTLS identity that presented it. A content hash may identify a token; it never
+authorises one. DPoP proofs travel in the request body.
+`TODO(pq-code)`: link the normative route text once it lands in
+`spec/HTTP-SUBSTRATE.md` and `spec/PROTOCOL.md` section 5.
 
 ---
 

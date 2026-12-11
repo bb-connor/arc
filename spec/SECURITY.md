@@ -1,8 +1,9 @@
 # Chio Security And Threat Model
 
 **Version:** 1.0  
-**Date:** 2026-04-13  
-**Status:** Normative shipped surface
+**Date:** 2026-12-11  
+**Status:** Draft for the post-quantum cutover. Normative once the cutover
+merges, together with [CHIO-PQ-1.md](CHIO-PQ-1.md).
 
 This document defines the standalone threat model for the Chio agent-kernel-tool
 trust boundary. It complements [WIRE_PROTOCOL.md](WIRE_PROTOCOL.md): that
@@ -11,6 +12,29 @@ attacks those flows must resist and the minimum transport security posture
 required for safe deployment.
 
 The keywords **MUST**, **SHOULD**, and **MAY** are normative in this document.
+
+## Security claim
+
+Every Chio signature is made under the single suite `chio-pq-1`
+([CHIO-PQ-1.md](CHIO-PQ-1.md)). Chio makes exactly one claim about its
+security level:
+
+> **ML-DSA-87 signatures over a 128-bit-collision hash layer.**
+
+Key ids, Merkle roots, content ids, roster digests and trust pins are SHA-256
+values, so they bind at 128-bit collision strength. No document, comment or
+release note may state any other security level for Chio
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 1.1).
+
+An SLH-DSA-SHA2-256s seal backs up ML-DSA-87 in exactly three places: release
+manifests, receipts under sealed checkpoint heads, and the cold root. The seal
+does not protect live authorisation ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
+1.2). Sections 2.13 and 2.27 state what this means for an attacker.
+
+Classical cryptography appears in a Chio deployment only where a third party
+controls it. The complete list is the boundary register in
+[CHIO-PQ-1.md](CHIO-PQ-1.md) section 15. This document cites its rows as
+"register row N".
 
 ## 1. Boundary
 
@@ -37,6 +61,8 @@ Primary assets protected by this boundary:
 - kernel authenticity
 - tool-server execution confinement
 - receipt integrity and policy verdict provenance
+- the cold root, the seal keys, and the sealed archive of checkpoint heads
+- the key directory and the status of every enrolled key
 - availability of the mediated runtime
 
 The machine-readable companion artifact for this document is:
@@ -61,14 +87,21 @@ The required threats for the shipped Chio boundary are:
 | `cumulative_data_exfiltration` | an attacker exfiltrates data through many small requests that individually appear benign | session data flow |
 | `behavioral_sequence_attack` | an attacker chains tool invocations in dangerous sequences (e.g., execute then overwrite, or skip required initialization) | session tool sequence |
 | `wasm_guard_resource_exhaustion` | a malicious or buggy WASM guard module consumes unbounded CPU or memory | WASM guard runtime |
-| `pq_signature_downgrade` | an attacker substitutes a classical-only signature where a post-quantum protected artifact is required | receipt, capability, and compliance-certificate verification |
-| `tee_quote_forgery` | an attacker forges, replays, or misbinds a TEE quote to claim execution in a trusted runtime | hosted or native attestation verification |
-| `passkey_credential_theft` | an attacker steals or abuses a passkey-backed credential path to obtain fresh capabilities | passkey issuer, capability issuance |
+| `root_seal_stripping` | a sealed subject is presented with its SLH-DSA seal stripped, withheld, or replaced, so it is accepted on its ML-DSA-87 signature alone | release verification, evidence-bundle verification, key-directory resolution |
+| `tee_quote_forgery` | an attacker forges, replays, or misbinds a TEE quote to claim execution in a trusted runtime (register row 5) | hosted or native attestation verification |
+| `passkey_credential_theft` | an attacker steals or abuses a passkey-backed credential path to obtain fresh capabilities (register row 6) | passkey issuer, capability issuance |
 | `audience_confusion` | a capability minted for one audience is presented to another runtime or tool boundary | passkey issuer, kernel admission |
 | `weights_hash_spoof` | a provider lies about loaded model weights to satisfy a signed model-card check | provider binding, model-card verification |
-| `mobile_attestation_replay` | a replayed App Attest assertion or Play Integrity token bypasses issuer freshness checks | mobile capability issuance |
-| `device_key_extraction` | mobile signing material is exported or misclassified outside Secure Enclave, StrongBox, or TEE custody | mobile device custody |
-| `play_integrity_token_replay` | a stale Play Integrity JWS is reused to mint a fresh mobile capability | Android capability issuance |
+| `mobile_attestation_replay` | a replayed App Attest assertion or Play Integrity token bypasses issuer freshness checks (register row 7) | mobile capability issuance |
+| `device_key_extraction` | a mobile Chio signing seed is exported from the host app, or a mobile key is described as hardware-held when it is not | mobile device custody |
+| `play_integrity_token_replay` | a stale Play Integrity JWS is reused to mint a fresh mobile capability (register row 7) | Android capability issuance |
+| `forged_unsealed_revocation` | a forged unsealed `Revoke`, `Retire` or `Suspend` voids archived evidence or denies service under a key | key directory, archive verification |
+| `key_id_substitution` | an attacker substitutes a key under a trusted `KeyId` through the unsigned `keys` side table, or relies on a `KeyId` collision | key resolution at every verifier |
+| `sealer_oracle` | an attacker makes a sealer seal a subject that came from the network instead of from an independent source | checkpoint sealer, release sealing |
+| `seal_key_scope_misuse` | a seal key or the cold root signs outside its delegated scope, or a seal is accepted outside its delegation window | key directory, seal verification |
+| `capability_handle_theft` | a capability handle is stolen and replayed on another session, or a content hash is presented as a handle | HTTP capability presentation, hosted edge |
+| `exempt_format_key_confusion` | a signature over an exempt format (JWS, DSSE) is accepted as a wrapper signature, or the reverse | signing helpers, remote signers, JWT verification |
+| `ml_dsa_lattice_break` | a cryptanalytic break of ML-DSA-87 lets an attacker forge signatures under enrolled keys (accepted residual) | every ML-DSA-87 signature |
 
 ### 2.1 Capability Token Theft
 
@@ -79,6 +112,8 @@ handle and attempts to reuse it from a different caller or at a later time.
 Existing controls:
 
 - capabilities are signed and time-bounded
+- over HTTP a capability is referenced by a session-bound handle, not carried
+  as a bearer token in a header (section 2.25)
 - the kernel can require Chio-native DPoP per grant
 - the hosted edge can enforce sender-constrained DPoP and mTLS thumbprint
   continuity
@@ -108,21 +143,32 @@ that pretends to be the Chio kernel or hosted edge.
 
 Existing controls:
 
-- capabilities and receipts are signed artifacts rather than unsigned JSON
+- capabilities and receipts are ML-DSA-87 signed artifacts rather than
+  unsigned JSON, and each names its signer by `KeyId`
+- every verifier entry point takes the expected authority role and resolves
+  keys for that role only, so a key enrolled for another role never verifies
+  a kernel artifact ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8)
 - threshold approval proposals are signed by an explicitly trusted active
   policy authority and bind the complete approval window and eligible set
 - version negotiation is explicit on the hosted edge and exact-match on the
   native lane
-- production tool-server transport is modeled as authenticated transport rather
-  than anonymous raw TCP
+- Chio-to-Chio links use `Profile::Chio` TLS with ML-DSA-87 certificates from
+  `chio-pki` (section 3)
+- on the iroh lanes, peers complete exporter-bound mutual ML-DSA-87
+  authentication (`PeerAuthV1`) before any application data; the iroh Ed25519
+  endpoint key is a dial address, not an identity (register row 11)
 
 Required mitigations:
 
 - any cross-host hosted MCP or trust-control deployment **MUST** use TLS
 - any cross-host native deployment **MUST** use TLS and **MUST** authenticate
   the remote peer before authority is treated as valid
-- operator distributions **SHOULD** pin or otherwise securely provision Chio
-  verifier keys, service certificates, or equivalent trust anchors
+- verifiers **MUST** use one of the two trust modes of
+  [CHIO-PQ-1.md](CHIO-PQ-1.md) section 7.1: pinned role keys (mode A) or a
+  pinned cold root with the key directory (mode B)
+- operator distributions **MUST** provision the pinned role key ids or the
+  cold root public key (`rpk1.`) out of band, never from the peer being
+  verified
 - approval collectors **MUST** reject stale policy hashes, mutated proposals,
   ineligible or duplicate signer keys, replayed token IDs or digests, and tokens
   outside the signed proposal window
@@ -131,8 +177,13 @@ Residual risk:
 
 - plaintext local-development modes do not provide confidentiality or peer
   authenticity
-- receipt verification still depends on the deployment's trust-anchor
-  distribution discipline rather than one public transparency system
+- trust rests on the integrity of the pinned key ids or cold root pin; the
+  release root pin, installers and docs reach users over WebPKI (register
+  row 16)
+- admission to the iroh gossip and blobs lanes rests on the Ed25519 endpoint
+  key alone (register row 11)
+- an attacker who can forge ML-DSA-87 can impersonate a kernel on every live
+  path (section 2.27)
 
 ### 2.3 Tool Server Escape
 
@@ -460,40 +511,73 @@ Residual risk:
 - compilation of WASM modules is not fuel-metered; a pathologically complex
   module could consume significant CPU during compilation
 
-### 2.13 Post-Quantum Signature Downgrade
+### 2.13 Root Seal Stripping
 
 Attack:
-an attacker replaces or strips post-quantum signature material so a verifier
-accepts a classical-only artifact even when policy requires a post-quantum
-protected receipt, capability, or compliance certificate.
+an attacker presents a sealed subject with its SLH-DSA-SHA2-256s seal
+stripped, withheld, or replaced by a seal that does not verify, so a verifier
+accepts it on its ML-DSA-87 signature alone. After a break of ML-DSA-87
+(section 2.27) that signature is forgeable, so a verifier that skips the seal
+accepts forged releases, forged archive evidence, or forged cold-root
+statements. Exactly three subject classes carry a seal
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.1), and the attack targets each of
+the three things the seal delivers:
+
+1. **Releases.** A release manifest is presented with only the builder's
+   ML-DSA-87 signature, so a forged manifest installs.
+2. **The sealed archive.** A checkpoint head of the receipt log or the key
+   log is presented without its seal, so receipts under a forged head are
+   accepted as archive evidence.
+3. **The cold root.** An operator enrolment, seal-key delegation, or suite
+   succession is presented without a valid cold-root signature, so a forged
+   key or suite is enrolled.
 
 Existing controls:
 
-- capabilities and receipts are already signed artifacts
-- capability, receipt, and compliance-certificate verifier surfaces preserve
-  explicit algorithm identity for classical and hybrid signing paths
-- capability verification, compliance-certificate verification, the core
-  receipt verifier API, and governed parent-receipt validation can enforce
-  `allow_classical`, `allow_hybrid`, or `pq_required`
+- a seal signs the subject's own 152-byte wrapper, so it cannot be moved to
+  another subject or another artifact type
+- a verifier in trust mode B requires both the ML-DSA-87 signature and a valid
+  seal on every sealed subject; forging one needs a break of both schemes
+- a verifier reports one of two results, `signature-verified` or
+  `archive-verified`, and no API returns a bare success
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11)
+- a seal-stripped head yields at most `signature-verified`, so stripping is
+  detectable (negative vector 4, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 18)
+- cold-root statements carry only the SLH-DSA signature; there is no ML-DSA-87
+  path to an operator enrolment, a seal-key delegation, or a suite succession
 
 Required mitigations:
 
-- signed artifacts that opt into the post-quantum profile **MUST** carry
-  policy-visible algorithm metadata
-- receipt, capability, and compliance-certificate verification **MUST** reject
-  classical-only artifacts when the configured cryptographic floor requires
-  post-quantum protection
-- migration tests **SHOULD** cover both classical compatibility and rejection
-  of downgraded artifacts under a post-quantum-required policy
+- release verifiers **MUST** refuse a release manifest that lacks a valid seal
+  from a release-seal key enrolled in the project key directory, and **MUST**
+  enforce the manifest sequence number against rollback
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.3)
+- the offline evidence-bundle verifier **MUST** require `archive-verified`
+  and **MUST** refuse a bundle that reaches only `signature-verified`
+- a consumer that needs archive evidence **MUST NOT** accept a
+  `signature-verified` result in its place
+- a verifier or SDK that cannot verify SLH-DSA **MUST NOT** report
+  `archive-verified` and **MUST NOT** expose a function that accepts a sealed
+  subject after checking only its ML-DSA-87 signature
+- a mode B verifier **MUST** refuse any operator enrolment, seal-key
+  delegation, or suite succession that does not verify under its pinned cold
+  root
 
 Residual risk:
 
-- verifier paths that do not receive a policy `crypto_floor` still use the
-  explicit `allow_hybrid` compatibility floor, which accepts classical and
-  hybrid receipts but does not require post-quantum protection
-- third-party or compatibility callers that invoke compatibility helpers such as
-  receipt `verify_signature()` directly are not enforcing a post-quantum floor
-  unless they route through the floor-aware verifier API
+- the seal does not protect live authorisation: capabilities, DPoP proofs,
+  session traffic, leaf-key enrolment and unsealed receipts rest on ML-DSA-87
+  alone, and none of them carries a seal to strip
+- receipts anchored after the most recent sealed head are at most
+  `signature-verified` until the next seal, which runs about hourly, at clean
+  shutdown, and on demand before evidence export
+- a sealer that is down or withheld leaves new heads unsealed; archive
+  verification of the receipts under them fails closed, which is a loss of
+  availability, not of integrity
+- a trust mode A verifier never reaches `archive-verified`; deployments that
+  need archive evidence must run mode B
+- `TODO(pq-code)`: the evidence-bundle format and the error code for each
+  failed archive condition, from WS2
 
 ### 2.14 TEE Quote Forgery or Misbinding
 
@@ -502,19 +586,30 @@ an attacker forges, replays, or misbinds TEE quote evidence so a verifier
 accepts a runtime as confidential or hardware-attested when the quote does
 not correspond to the kernel signing key and receipt root being verified.
 
+TEE quote chains are signed by the hardware and cloud vendors with classical
+keys (AMD, Intel, AWS, Azure, Google). They are a third-party boundary,
+register row 5. Chio does not sign them and cannot change them.
+
 Existing controls:
 
 - receipt signatures already provide artifact integrity once the verifier has
   accepted the signing key
 - attestation alone is not sufficient authorization under the transport rules
   in this document
+- a quote never gates the loading of a Chio signing key; the kernel loads its
+  ML-DSA-87 key from custody, and no classical quote decides whether it may
+- a Chio evidence body that records a quote carries the quote's digest and
+  its register tag, never an algorithm member
 
 Required mitigations:
 
 - quote verifiers **MUST** validate platform evidence for Intel TDX, AMD
   SEV-SNP, and AWS Nitro before accepting confidential-runtime claims
-- accepted quotes **MUST** bind report data to the kernel signing key and
-  receipt root
+- accepted quotes **MUST** bind report data to the `KeyId` of the kernel's
+  ML-DSA-87 signing key and to the receipt root; `TODO(pq-code)`: the exact
+  report-data construction, from WS6
+- an accepted quote is freshness-bounded evidence at verification time;
+  verifiers **MUST NOT** re-verify a stored quote later as a basis for trust
 - verifiers **MUST** fail closed on malformed, stale, mismatched, or
   unsupported quote evidence
 - pinned positive and negative fixtures **SHOULD** cover each supported
@@ -523,9 +618,12 @@ Required mitigations:
 Residual risk:
 
 - platform quote verification is planned but not yet implemented in the
-  shipped verifier crate
+  shipped verifier crate; full vendor chain validation is outside the
+  post-quantum migration
 - TEE deployment claims currently depend on external operator evidence rather
   than independent Chio quote verification
+- an attacker who can forge the vendor's classical signatures can fake an
+  attested environment inside the freshness window (register row 5)
 
 ### 2.15 Passkey Credential Theft
 
@@ -533,9 +631,15 @@ Attack:
 an attacker steals, compromises, or abuses a passkey-backed credential path
 and attempts to obtain fresh Chio capabilities from the issuer.
 
+WebAuthn authenticators sign assertions with ES256, a classical scheme the
+authenticator vendors control. This is a third-party boundary, register row 6.
+A passkey assertion is a live user-presence signal at mint time. It is never a
+Chio signature and never a Chio identity.
+
 Existing controls:
 
-- capabilities remain signed, time-bounded, and revocable
+- capabilities remain signed by the issuer's ML-DSA-87 key, time-bounded, and
+  revocable
 - kernel admission verifies capability signatures before use
 
 Required mitigations:
@@ -543,6 +647,10 @@ Required mitigations:
 - passkey-backed browser flows **MUST** present WebAuthn assertions to a
   server-side issuer rather than mint authority in the browser
 - browser clients **MUST NOT** hold root capability or issuer signing material
+- issuers **MUST** verify each assertion once, at mint time, against a
+  server-issued single-use challenge
+- issuers **MUST NOT** re-verify a stored assertion later as authority, and
+  **MUST NOT** use a passkey public key as a Chio key or identity
 - issuers **MUST** bind minted capabilities to the credential id, audience,
   scope set, and short expiry
 - issuers **MUST** reject failed WebAuthn assertions and treat authenticator,
@@ -552,6 +660,8 @@ Residual risk:
 
 - a compromised authenticator or issuer account can still request fresh
   capabilities until revocation propagates
+- an attacker who can forge the ES256 credential key can mint short-lived
+  capabilities for that user's scopes (register row 6)
 - phishing resistance depends on correct relying-party and origin
   configuration by the deployment
 
@@ -619,12 +729,19 @@ Attack:
 an attacker replays a valid App Attest assertion or Play Integrity token
 against a later capability-mint request, bypassing issuer freshness checks.
 
+App Attest and Play Integrity are signed by Apple and Google with classical
+keys. They are a third-party boundary, register row 7. They are device-integrity
+evidence at mint or enrolment time, never a Chio signature.
+
 Existing controls:
 
 - mobile capability issuance is modeled as an issuer-mediated flow rather than
   a local-only bearer token grant
 - Chio already treats missing attestation freshness as a deny-or-downgrade
   condition under the transport rules
+- the capability that a successful mint yields is signed by the issuer's
+  ML-DSA-87 key; no receipt, capability or DPoP check depends on the raw
+  attestation afterwards
 
 Required mitigations:
 
@@ -632,6 +749,8 @@ Required mitigations:
   issuer challenge or nonce
 - the mobile issuer **MUST** reject stale, reused, or audience-mismatched
   attestation evidence fail-closed
+- the issuer **MUST** verify attestation evidence once, at mint or enrolment
+  time, and **MUST NOT** re-trust a stored raw attestation later
 - verifier fixtures **SHOULD** include replayed assertion and wrong-audience
   cases before coverage flips to covered
 
@@ -639,34 +758,56 @@ Residual risk:
 
 - platform attestation services cannot compensate for deployments that reuse
   broad audiences or keep replay nonce state only in a volatile local process
+- an attacker who can forge Apple's or Google's classical attestation
+  signatures can pass a fake device through issuance (register row 7)
 
 ### 2.19 Device Key Extraction
 
 Attack:
-a compromised mobile process exports or misclassifies signing material that
-should remain bound to Secure Enclave, StrongBox, or TEE custody.
+a compromised mobile app or OS exports the seed of a Chio signing key used on
+a mobile device, or a deployment relies on a claim that the key is
+hardware-held when it is not.
+
+What Chio claims:
+
+- no Chio signing key is hardware-held on mobile in this migration; no Chio
+  key lives in the Secure Enclave, StrongBox, or the Android TEE
+- the mobile kernel signs with a software ML-DSA-87 key whose 32-byte FIPS
+  204 seed the host app supplies; the expanded private key is never stored
+- the mobile hardware key helpers are deleted; the only keys the platform
+  holds for Chio flows are the App Attest and Play Integrity keys, which are
+  Apple's and Google's classical attestation keys (register row 7) and never
+  sign a Chio artifact
+
+What Chio does not claim:
+
+- non-exportability of the mobile signing seed
+- hardware custody or a custody level for any mobile key
+- protection of the seed against a compromised app process or OS
 
 Existing controls:
 
-- Chio mobile receipts are signed artifacts and capability issuance can bind
-  the audience to a device-attested key id
+- mobile receipts are ML-DSA-87 signed artifacts, and the signing key is an
+  enrolled key with its own `KeyId` and its own revocation
 - the mobile kernel adapter keeps the JSON-in / JSON-out boundary separate
-  from platform keystore implementation details
+  from host storage details
 
 Required mitigations:
 
-- iOS signing keys **MUST** remain in Secure Enclave or App Attest managed
-  storage
-- Android signing keys **SHOULD** use StrongBox on API 28+ and **MUST** mark
-  TEE fallback explicitly on API 26-27
-- mobile receipts **MUST NOT** rely on exportable long-lived signing seeds
-  when a hardware-backed key is available
+- documentation, SDKs, and evidence bodies **MUST NOT** describe a mobile
+  Chio key as hardware-held, hardware-backed, or non-exportable
+- host apps **SHOULD** keep the seed only in the platform's protected
+  storage and **SHOULD** use a key per device so one device can be revoked
+  alone
+- operators **SHOULD** revoke a device's key in the key directory as soon as
+  the device is suspected compromised
 
 Residual risk:
 
+- an attacker who controls the app process or the OS can read the seed and
+  sign as that device until the key is revoked
 - a fully compromised mobile OS can still manipulate UI, timing, and network
-  behavior; M07's custody claim is scoped to non-exportability and evidence
-  binding, not total device compromise prevention
+  behavior
 
 ### 2.20 Play Integrity Token Replay
 
@@ -674,6 +815,9 @@ Attack:
 an attacker reuses a stale Google Play Integrity JWS to mint a fresh mobile
 capability after the original issuer nonce should have expired or been
 consumed.
+
+The Play Integrity verdict is signed by Google with ES256. It is a third-party
+boundary, register row 7.
 
 Existing controls:
 
@@ -688,6 +832,9 @@ Required mitigations:
   issuer-generated nonce state
 - accepted Play Integrity nonces **MUST** be consumed once and rejected on
   duplicate presentation
+- Play Integrity verification keys **MUST** come from operator configuration;
+  the verifier **MUST** fail closed when none is configured, and non-test code
+  **MUST NOT** carry a pinned fixture key
 - stale, wrong-nonce, and wrong-package JWS fixtures **SHOULD** be part of the
   M07 verifier corpus before coverage flips to covered
 
@@ -696,21 +843,344 @@ Residual risk:
 - Google-signed verdict freshness still depends on issuer nonce durability and
   clock policy; weak deployments can make valid tokens replayable by accepting
   stale nonce state
+- an attacker who can forge Google's ES256 verdict key can mint a verdict for
+  any nonce (register row 7)
+
+### 2.21 Forged Unsealed Revocation
+
+Attack:
+an attacker emits a forged `Revoke`, `Retire` or `Suspend` event in the key
+directory. The goal is to void receipts that are already archived, to stop an
+honest key, or to reinstate a revoked key by an unsealed event. The forgery
+may come from a stolen operator or recovery key, or from a break of ML-DSA-87
+(section 2.27).
+
+Existing controls:
+
+- a key's status is evaluated at the artifact's anchored position in the log,
+  not at the time of verification; a revocation carries a log position and
+  denies only artifacts anchored after it
+- an artifact proven under a sealed head that precedes a revocation stays
+  valid (negative vector 5, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 18)
+- an unsealed `Revoke` or `Retire` is provisional; the next sealed head of the
+  key log confirms it or drops it (negative vector 6)
+- `Suspend` is signed by the recovery quorum's ML-DSA-87 keys and holds only
+  until a sealed `Recover`
+- no unsealed event reinstates a revoked key; reinstatement is a fresh
+  enrolment, and the key log forbids re-use of a key id
+- [CHIO-PQ-1.md](CHIO-PQ-1.md) section 10 is the normative rule set
+
+Required mitigations:
+
+- verifiers **MUST** evaluate key status at the artifact's anchored position
+- verifiers **MUST** report a provisional revocation as provisional, and
+  **MUST** deny new artifacts under the key until the next sealed head rules
+  on it
+- verifiers **MUST NOT** let a provisional revocation or a `Suspend` void an
+  artifact that is `archive-verified` under an earlier sealed head
+- recovery quorum keys **SHOULD** be held by independent custodians
+
+Residual risk:
+
+- a forged provisional revocation denies new artifacts under the key until the
+  next sealed head drops it, about one seal interval; this is a loss of
+  availability, accepted
+- a forged `Suspend` stops a key until a sealed `Recover`
+- an honest revocation is also provisional until the next seal; it still
+  denies new artifacts at once, so this delay does not let a revoked key sign
+
+### 2.22 Key Substitution Through The Side Table
+
+Attack:
+an attacker places a key of its own in the unsigned `keys` side table under
+the `KeyId` of a trusted key, supplies two different keys for one `KeyId` so
+the verifier picks the wrong one, or builds two keys whose ids collide.
+
+Existing controls:
+
+- signed bodies carry key ids, never full public keys
+- a verifier re-computes the `KeyId` of every side-table entry from its bytes;
+  an entry never names its own id
+- two different keys with one `KeyId` cause the whole set to be refused
+  (negative vector 9)
+- a key found in the side table proves only which bytes a key id names; it
+  grants no trust
+- a key owner who builds two keys with one id gains nothing, because ML-DSA-87
+  hashes the full public key into every signature, so a signature verifies
+  only under the key that made it ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 5)
+
+Required mitigations:
+
+- verifiers **MUST** build the `KeySet` exactly as
+  [CHIO-PQ-1.md](CHIO-PQ-1.md) section 5.2 states and refuse the whole set if
+  any step fails
+- verifiers **MUST** trust a key only when its `KeyId` is pinned for the
+  expected role (mode A) or enrolled for that role in the key directory at
+  the artifact's anchored position (mode B)
+- key encodings **MUST** be decoded with the label, length and canonical
+  base64url checks of [CHIO-PQ-1.md](CHIO-PQ-1.md) section 6
+
+Residual risk:
+
+- `KeyId` is a SHA-256 value, so it binds at 128-bit collision strength; this
+  is the recorded residual of the security claim, not a classical dependency
+- a verifier that takes trust from the side table is nonconformant and open
+  to substitution
+
+### 2.23 Sealer Oracle
+
+Attack:
+an attacker gets a sealer to seal a subject the attacker chose. Examples are a
+checkpoint head built around forged receipts, a release manifest submitted
+over the network, or a signed message replayed to a sealing endpoint. A seal
+over such a subject turns an ML-DSA-87 forgery into `archive-verified`
+evidence or a valid release.
+
+Existing controls:
+
+- the sealer rule ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.2): a sealer takes
+  its subject from an independent source, meaning the local log store for
+  checkpoint heads and a human operator for releases and operator keys
+- the checkpoint sealer runs as a separate process from the kernel, and
+  checkpoint issuance does not wait for it
+- the cold root is offline and signs only seal-key delegations, operator
+  enrolments and suite succession
+
+Required mitigations:
+
+- a sealer **MUST NOT** seal a signed message it received over the network,
+  and **MUST NOT** expose an interface that accepts a subject to seal
+- the checkpoint sealer **MUST** read the head from the local log store
+- a release or cold-root statement **MUST** be sealed only on the instruction
+  of a human operator who has the subject from an independent source
+- a sealer **MUST** verify every seal it produces before releasing it, because
+  a faulted hash-based signature can leak key material
+
+Residual risk:
+
+- an attacker with write access to the local log store, or control of the
+  sealing host, can have its content sealed
+- a release operator who is deceived about the manifest can seal a malicious
+  release; the builder's ML-DSA-87 signature and the manifest sequence number
+  are the remaining checks
+- a seal vouches for the head the local log store held; it does not re-check
+  the ML-DSA-87 signatures under that head
+
+### 2.24 Seal Key Scope Misuse
+
+Attack:
+a seal key signs outside its delegated scope (for example, a checkpoint-seal
+key seals a release manifest), a seal is accepted from a key that was not yet
+delegated or was revoked at the subject's log position, or the cold root is
+used for routine signing.
+
+Existing controls:
+
+- the cold root delegates each seal key with exactly one scope, a schema id
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 7.2)
+- a seal signs the subject's own wrapper, which contains the digest of the
+  subject's schema id, so a seal never moves between artifact types
+- SLH-DSA keys have their own key and signature types and are never a Chio
+  `Signer`; an SLH-DSA key id uses its own kind constant and the `rpk1.` and
+  `rsig1.` labels
+- the cold root signs only three statement types
+
+Required mitigations:
+
+- verifiers **MUST** refuse a seal whose key is not delegated for the
+  subject's schema id, is not yet delegated at the subject's log position, or
+  is revoked
+- verifiers **MUST** refuse an `rpk1.` value where `pk1.` is expected, and the
+  reverse
+- operators **MUST** keep the cold root offline and use it only for seal-key
+  delegation, operator enrolment, and suite succession
+- `TODO(pq-code)`: the statement that revokes a seal-key delegation and its
+  schema id, from WS2
+
+Residual risk:
+
+- a stolen seal key can seal any subject inside its own scope until its
+  delegation is revoked; together with an ML-DSA-87 forgery this defeats the
+  seal for that scope
+- a compromised cold root can delegate seal keys and enrol operator keys; it
+  has no second line
+
+### 2.25 Capability Handle Theft
+
+Attack:
+an attacker steals a capability handle (from logs, a proxy, or a shared
+client) and replays it on another session, guesses a handle, or presents a
+capability content hash as if it were a handle.
+
+ML-DSA-87 capability tokens are too large for an HTTP header
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16). A client presents the token once,
+in a request body, and receives a handle that later requests carry.
+
+Existing controls:
+
+- `POST /v1/capabilities/present` takes the token in the request body and
+  returns a random 32-byte handle
+- the server stores the handle hashed, and the handle is valid only on the
+  authenticated session or mTLS identity that presented the token
+- `X-Chio-Capability` carries only the handle; there is no query-parameter
+  fallback
+- a content hash may identify a token; it never authorises one (negative
+  vector 8)
+- DPoP proofs travel in the request body and name the sender key by
+  `agent_key_id`
+
+Required mitigations:
+
+- servers **MUST** refuse a handle presented on any session or mTLS identity
+  other than the one that presented the token
+- servers **MUST** refuse a capability content hash presented as a handle
+- servers **MUST** draw handles from a cryptographic random source and
+  **MUST NOT** derive them from the token
+- grants for sensitive operations **SHOULD** also require DPoP, so a handle
+  alone is not enough
+- `TODO(pq-code)`: handle lifetime, and how revocation of the capability
+  reaches existing handles, from WS5
+
+Residual risk:
+
+- an attacker who controls the presenting session can use the handle within
+  that session, as it could use the token
+- a handle stays usable for its lifetime unless the session ends or the
+  capability is revoked
+
+### 2.26 Exempt-Format And Wrapper Key Confusion
+
+Attack:
+an attacker gets a signature over a JWS signing input or a DSSE
+pre-authentication encoding accepted as a signature over a 152-byte wrapper,
+or the reverse. Other forms are a request to a remote signer to sign raw
+bytes of the attacker's choice, and an external identity provider's classical
+JWT accepted as a Chio-issued JWT.
+
+Existing controls:
+
+- the message spaces are disjoint: byte 23 of every wrapper is `0x00`, a JWS
+  signing input never contains `0x00`, and a DSSE input opens with `DSSEv1 `
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 4)
+- the exempt signing call checks the shape at run time and refuses anything
+  that starts with the wrapper prefix
+- a key is enrolled for wrapper schemas or for exactly one exempt format; it
+  is refused for the other (negative vector 10)
+- a role signer refuses any wrapper whose schema digest is not assigned to its
+  role, and a remote signer applies the same check
+- no helper signs raw caller text
+
+Required mitigations:
+
+- remote signers **MUST** accept only a 152-byte message with the wrapper
+  prefix, unless configured for one exempt format, in which case they
+  **MUST** accept only that format
+- verifiers **MUST** refuse a wrapper of any length other than 152 bytes or
+  with any prefix other than the v2 prefix, before any cryptographic check
+- JWT verifiers **MUST** select the expected issuer and key from their own
+  configuration, never from the JWS header; a Chio-issued JWT uses `alg`
+  `ML-DSA-87` and `kid` equal to the signing key's `KeyId`
+- a JWT from an external identity provider **MUST NOT** be accepted where a
+  Chio-issued artifact is expected
+
+Residual risk:
+
+- external identity-provider JWTs may use classical algorithms (register row
+  14); their authenticity rests on the provider's key
+
+### 2.27 ML-DSA-87 Lattice Break (Accepted Residual)
+
+Attack:
+a cryptanalytic or implementation break lets an attacker forge ML-DSA-87
+signatures under keys that are already enrolled. Chio accepts this as a
+residual risk. It has no second line for live authorisation, because a
+second signature on every artifact would cost more than Chio can carry.
+
+What survives the break:
+
+- **Releases.** A release manifest also needs an SLH-DSA seal from the
+  release-seal key, so a forged release does not verify.
+- **The sealed archive.** Receipts under a sealed checkpoint head stay
+  `archive-verified`. A forged head has no valid seal, and a forged
+  revocation cannot void history under an earlier sealed head.
+- **The cold root.** The cold root is SLH-DSA, so its delegations and
+  enrolments stand, and it can enrol a replacement suite with a
+  `chio.suite-succession.v1` statement ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
+  12).
+
+What does not survive:
+
+- capabilities, delegation links, and quorum certificates
+- DPoP proofs and session traffic authentication, including `Profile::Chio`
+  certificates and `PeerAuthV1`
+- receipts and key-log events anchored after the most recent sealed head
+- leaf-key enrolment and rotation, which rest on the operator key's ML-DSA-87
+  signature
+- `Suspend` and provisional revocations, which a forger can emit (section
+  2.21)
+- Chio-issued JWTs and other exempt-format signatures
+
+Existing controls:
+
+- hedged signing, a post-sign self-check, and one full verification path
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 2)
+- known-answer, Wycheproof, and cross-implementation tests on every verifier
+- the seal on the three subject classes of section 2.13
+
+Required mitigations:
+
+- deployments that rely on archive evidence **MUST** run trust mode B and
+  **MUST** require `archive-verified`
+- after a break is known, operators **MUST** stop accepting
+  `signature-verified` results as evidence and **SHOULD** request a seal on
+  demand so the newest honest receipts are covered before the break is
+  exploited
+- operators **MUST** keep the cold root offline and recoverable, because it
+  is the path to a replacement suite
+
+Residual risk:
+
+- live authorisation is forgeable until a replacement suite is enrolled and
+  deployed
+- a seal made after the break vouches for the head the local log store held;
+  it does not show that every ML-DSA-87 signature under that head was honest
 
 ## 3. Transport Security Requirements
 
+Every TLS configuration in Chio is built in `chio-tls` and nowhere else. It
+offers two profiles ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 13):
+
+- **`Profile::Chio`**, for every link where both ends are Chio components:
+  TLS 1.3 only, key-exchange group `MLKEM1024` only (pure, no hybrid), and
+  ML-DSA-87 certificates from `chio-pki` (root and leaf, 7-day leaves).
+- **`Profile::External`**, for listeners that third-party clients and
+  browsers reach: TLS 1.3, group `X25519MLKEM768` or `SECP384R1MLKEM1024`
+  required, and WebPKI certificates (register rows 12 and 13). Browser-facing
+  listeners use P-384 leaf keys. These are the only classical private keys
+  Chio holds.
+
+The iroh lanes use a third `chio-tls` provider limited to `MLKEM1024`, with
+`PeerAuthV1` above it (section 2.2). There are no Chio KEM keys outside TLS,
+no HPKE, and no sealing of data to a recipient key.
+
 Transport requirements are surface-specific. The matrix below defines the
-minimum shipped rules.
+minimum rules.
 
 | Surface | TLS requirement | mTLS requirement | DPoP requirement | When transport security is absent |
 | --- | --- | --- | --- | --- |
-| Native Chio direct transport | **MUST** use TLS for any cross-host or untrusted-network deployment. Same-host UDS or loopback development **MAY** omit TLS. | **MUST** use mTLS when the remote peer identity is itself part of the authorization trust decision or when operators cross an untrusted boundary. | **MUST** use DPoP whenever the matched grant requires it. | Only same-host UDS or loopback development is conformant. Otherwise the deployment is nonconformant and capability/session material is considered exposed. |
-| Hosted MCP HTTP (`/mcp`) | **MUST** use TLS for any remote or non-loopback deployment. Plain HTTP is only for loopback or explicit test harnesses. | **MUST** use mTLS when the active sender-constrained session profile binds to an mTLS thumbprint. Otherwise mTLS is optional, not universal. | **MUST** use DPoP when the active sender-constrained profile or downstream matched grant requires it. Missing required proof is a denial, not a downgrade. | Remote plaintext deployment is nonconformant. Session ids, proofs, and authority material are treated as observable and replayable. |
-| Trust-control HTTP (`/v1/...`) | **MUST** use TLS for any remote or non-loopback deployment. Plain HTTP is only for local development and test harnesses. | **MUST** use mTLS for operator-internal service-to-service deployments that rely on transport identity rather than bearer auth alone. | DPoP is not the primary trust-control transport mechanism today. If sender-constrained issuance inputs are used, the receiving profile **MUST** preserve their required proof semantics downstream. | Remote plaintext deployment is nonconformant and downgrades issuance, revocation, and receipt-query confidentiality and authenticity to local-dev-only posture. |
-| Kernel-to-tool transport | Same-host UDS **SHOULD** be preferred. If TCP or another network transport is used, TLS is implicit in the mTLS requirement. | Cross-host or cross-process TCP transport **MUST** use mTLS. Same-host UDS does not need mTLS because the OS path is the authenticated boundary. | DPoP does not replace kernel-to-tool transport authentication. Sender proof binds the caller to the capability, not the tool server to the kernel. | Unauthenticated network transport is nonconformant for production. Tool identity and confidentiality are not established. |
+| Native Chio direct transport | **MUST** use TLS for any cross-host or untrusted-network deployment, with `Profile::Chio`. Same-host UDS or loopback development **MAY** omit TLS. | **MUST** use mTLS when the remote peer identity is itself part of the authorization trust decision or when operators cross an untrusted boundary. | **MUST** use DPoP whenever the matched grant requires it. | Only same-host UDS or loopback development is conformant. Otherwise the deployment is nonconformant and capability/session material is considered exposed. |
+| Hosted MCP HTTP (`/mcp`) | **MUST** use TLS for any remote or non-loopback deployment: `Profile::External` for third-party clients and browsers, `Profile::Chio` when both ends are Chio. Plain HTTP is only for loopback or explicit test harnesses. | **MUST** use mTLS when the active sender-constrained session profile binds to an mTLS thumbprint. Otherwise mTLS is optional, not universal. | **MUST** use DPoP when the active sender-constrained profile or downstream matched grant requires it. Proofs travel in the request body. Missing required proof is a denial, not a downgrade. | Remote plaintext deployment is nonconformant. Session ids, capability handles, proofs, and authority material are treated as observable and replayable. |
+| Trust-control HTTP (`/v1/...`) | **MUST** use TLS for any remote or non-loopback deployment, with `Profile::Chio` between Chio services. Plain HTTP is only for local development and test harnesses. | **MUST** use mTLS for operator-internal service-to-service deployments that rely on transport identity rather than bearer auth alone. | DPoP is not the primary trust-control transport mechanism today. If sender-constrained issuance inputs are used, the receiving profile **MUST** preserve their required proof semantics downstream. | Remote plaintext deployment is nonconformant and downgrades issuance, revocation, and receipt-query confidentiality and authenticity to local-dev-only posture. |
+| Kernel-to-tool transport | Same-host UDS **SHOULD** be preferred. If TCP or another network transport is used, TLS is implicit in the mTLS requirement, with `Profile::Chio` when the tool server is a Chio component. | Cross-host or cross-process TCP transport **MUST** use mTLS. Same-host UDS does not need mTLS because the OS path is the authenticated boundary. | DPoP does not replace kernel-to-tool transport authentication. Sender proof binds the caller to the capability, not the tool server to the kernel. | Unauthenticated network transport is nonconformant for production. Tool identity and confidentiality are not established. |
+
+`TODO(pq-code)`: confirm which profile each listener and client uses, from the
+WS4 `chio-tls` call-site list.
 
 Additional rules:
 
+- A TLS configuration built outside `chio-tls` is nonconformant.
+- A `Profile::Chio` endpoint **MUST NOT** offer or accept any group other
+  than `MLKEM1024`, or any TLS version other than 1.3.
 - Attestation alone never substitutes for sender proof. If a profile binds an
   attestation digest, it **MUST** still pair that with DPoP or mTLS continuity
   over the same request.
@@ -732,6 +1202,23 @@ Additional rules:
 - Tool servers are not made safe by transport security alone. Chio mediation
   protects admission and auditability, but host-level sandboxing remains the
   operator's responsibility.
+- Pick one trust mode per verifier. Use mode A (pinned role keys) for tests
+  and single-node development, and mode B (pinned cold root) wherever
+  evidence must outlive a key compromise or an ML-DSA-87 break.
+- Treat `signature-verified` and `archive-verified` as different answers.
+  Ask for the one the decision needs, and never collapse them into a single
+  success flag.
+- Pass the expected role and the trusted issuers to every verifier call.
+  There is no default trust set.
+- Run the checkpoint sealer as its own process on its own key, and keep the
+  cold root offline.
+- Present capabilities by handle over HTTP. Never log, forward, or reuse a
+  handle outside the session that obtained it.
+- Record a third-party artifact (a TEE quote, an attestation, a WebAuthn
+  assertion) by its digest and its register tag, never by an algorithm
+  member.
+- State Chio's security level only in the words of the security claim at the
+  top of this document.
 
 ## 5. Machine-Readable Register
 
@@ -744,3 +1231,8 @@ representation of:
 
 Implementations and future standards work **SHOULD** treat that artifact as the
 stable registry for the shipped threat model.
+
+`TODO(pq-code)`: the JSON register still lists `pq_signature_downgrade` and
+lacks the threats added in sections 2.13 and 2.21 to 2.27. Each entry is tied
+to a conformance test and an evidence file by
+`scripts/check-threat-coverage.sh`, so the JSON changes land with those tests.
