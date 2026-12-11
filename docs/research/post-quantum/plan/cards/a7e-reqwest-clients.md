@@ -4,7 +4,7 @@ Master plan: section 5.4, section 6 item A7, section 2a D3 (startup assertion), 
 
 Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5c777906839d5e9eb70dc89437fa073` on 2026-12-11; **[A0]** `a0-results.md` row 8 and note 10; **[D]** library docs or source, not compiled; **[U]** not verified (section 9).
 
-Fifth card of the TLS track. The split is in `a7a-chio-tls.md`. **Lands in one merge with a7c, a7d and a7f.**
+Fifth card of the TLS track. The split is in `a7a-chio-tls.md`. **Lands in one merge with a7c, a7d, a7f and a7h.**
 
 ## 1. Goal
 
@@ -14,7 +14,7 @@ All reqwest clients in the tree reach third-party services, operator back ends, 
 
 ## 2. Branch
 
-`pq/a7e`, from arc `main` after `pq/a7a` has merged. One of the four branches of the joint merge; the build lane runs section 8 on `pq/a7-joint`.
+`pq/a7e`, from arc `main` after `pq/a7a` has merged. One of the five branches of the joint merge; the build lane runs section 8 on `pq/a7-joint`.
 
 ## 3. Files and crates
 
@@ -105,14 +105,14 @@ At each site below, the builder chain gains one call before `.build()`:
 
 ## 5. Dependencies and overlaps
 
-**Must merge first:** `a7a-chio-tls.md`. **Same merge:** a7c, a7d, a7f.
+**Must merge first:** `a7a-chio-tls.md`. **Same merge:** a7c, a7d, a7f, a7h.
 
 | File | Other card | Owner |
 |---|---|---|
 | `crates/protocol/chio-egress-contract/Cargo.toml` | a7f rewrites the `ureq`, `webpki-roots`, `rcgen` lines and the `ureq-egress` feature | a7e owns the `chio-tls` line and the `reqwest-egress` feature line. a7f also needs `chio-tls` under `ureq-egress`; whichever lands second in the joint branch keeps one `chio-tls` line listed in both features. |
 | `crates/protocol/chio-egress-contract/ARCHITECTURE.md` | a7f adds its own paragraph | Different paragraphs. |
-| `crates/products/chio-cli/Cargo.toml` | a7b, a7f, a7g, A1 | a7e owns the `chio-tls` line. a7f needs the same line; one line in the joint branch. |
-| `crates/products/chio-cli/src/main.rs` | none in the TLS track | a7e. |
+| `crates/products/chio-cli/Cargo.toml` | a7b, a7h, A1 | a7e owns the `chio-tls` line. |
+| `crates/products/chio-cli/src/main.rs` | a7h adds the control TLS root call after the install block | a7e owns the install block. |
 | `crates/tooling/chio-conformance/Cargo.toml` | a7g (`jsonwebtoken`), wave 4 (`iroh`) | a7e owns the `chio-tls` line. |
 | `Cargo.toml` (root) | all | a7e changes nothing in it unless the build lane must raise `reqwest` to 0.13.5 (section 9). |
 

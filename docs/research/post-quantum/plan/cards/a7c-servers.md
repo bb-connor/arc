@@ -4,7 +4,7 @@ Master plan: section 5.4, section 6 item A7 ("every client and server switched i
 
 Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5c777906839d5e9eb70dc89437fa073` on 2026-12-11; **[A0]** `a0-results.md` rows 6 to 8; **[D]** library docs, not compiled; **[U]** not verified (section 9).
 
-Third card of the TLS track. The split is in `a7a-chio-tls.md`. **This card, a7d, a7e and a7f land on main in one merge**: after this card a Chio listener speaks only `MLKEM1024` with an ML-DSA-87 certificate, and no unconverted client can reach it.
+Third card of the TLS track. The split is in `a7a-chio-tls.md`. **This card, a7d, a7e, a7f and a7h land on main in one merge**: after this card a Chio listener speaks only `MLKEM1024` with an ML-DSA-87 certificate, and no unconverted client can reach it.
 
 ## 1. Goal
 
@@ -12,7 +12,7 @@ The two server-side TLS builders outside the secret broker, `chio-http-serve` an
 
 ## 2. Branch
 
-`pq/a7c`, from arc `main` after `pq/a7a` and `pq/a7b` have merged. Not merged alone: it is one of the four branches of the joint merge (a7c, a7d, a7e, a7f). The build lane integrates the four on `pq/a7-joint` and runs each card's section 8 there.
+`pq/a7c`, from arc `main` after `pq/a7a` and `pq/a7b` have merged. Not merged alone: it is one of the five branches of the joint merge (a7c, a7d, a7e, a7f, a7h). The build lane integrates the five on `pq/a7-joint` and runs each card's section 8 there.
 
 ## 3. Files and crates
 
@@ -127,15 +127,15 @@ The hosted edge is a public endpoint (`public_endpoint`, optional client CA) [V]
 
 ## 5. Dependencies and overlaps
 
-**Must merge first:** `a7a-chio-tls.md`, `a7b-chio-pki.md`. **Same merge:** a7d, a7e, a7f.
+**Must merge first:** `a7a-chio-tls.md`, `a7b-chio-pki.md`. **Same merge:** a7d, a7e, a7f, a7h.
 
 | File | Other card | Owner |
 |---|---|---|
-| `crates/platform/chio-control-plane/Cargo.toml` | a7f (ureq line 92), a7g (`rcgen` line 134), A1 (pq feature text) | a7c owns the two added dev-dependency lines only. |
+| `crates/platform/chio-control-plane/Cargo.toml` | a7h (ureq line 92, `chio-tls` dependency), a7g (`rcgen` line 134), A1 (pq feature text) | a7c owns the two added dev-dependency lines only. |
 | `crates/products/chio-api-protect/Cargo.toml`, `crates/protocol/chio-mcp-remote/Cargo.toml` | a8b touches no manifest; A1 may | a7c owns the dev-dependency edits. |
 | `crates/protocol/chio-mcp-remote/src/remote_mcp/tests/revocation_transport.rs` | none | a7c. |
-| `crates/products/chio-cli/src/cli/types.rs` | a7b (`PkiCommands`), a7f (client TLS arguments) | a7c owns `ServerTransportArgs`, `TlsProfileArg` and the `From` impl. |
-| `crates/products/chio-cli/src/main_tests_parsing.rs` | a7b, a7f add other tests | Different tests. |
+| `crates/products/chio-cli/src/cli/types.rs` | a7b (`PkiCommands`), a7h (`control_tls_root`) | a7c owns `ServerTransportArgs`, `TlsProfileArg` and the `From` impl. |
+| `crates/products/chio-cli/src/main_tests_parsing.rs` | a7b, a7h add other tests | Different tests. |
 | `crates/platform/chio-control-plane/src/trust_control/service_runtime/init/tests.rs` | a7e lists this file's reqwest constructor as test code it does not touch | a7c. |
 | `scripts/tls-constructors-allowlist.tsv` | A5 | Not touched. In report mode the gate prints `stale` lines for the constructors this card removes; that is expected until wave 8. |
 
@@ -147,7 +147,7 @@ The hosted edge is a public endpoint (`public_endpoint`, optional client CA) [V]
 - Hot reload and last-known-good behaviour in `HostedTlsState`.
 - Client certificate authentication is not added to `chio-http-serve`.
 - Bearer tokens, DPoP and every HTTP route.
-- `crates/security/chio-secret-broker` (a7d) and every client crate (a7e, a7f).
+- `crates/security/chio-secret-broker` (a7d) and every client crate (a7e, a7f, a7h).
 
 ## 7. Tests
 
@@ -180,7 +180,7 @@ The three TLS tests in control-plane, api-protect and mcp-remote keep their name
 
 ## 8. Acceptance evidence
 
-Run from the arc repo root on the build host, on `pq/a7-joint` (this card with a7d, a7e, a7f).
+Run from the arc repo root on the build host, on `pq/a7-joint` (this card with a7d, a7e, a7f, a7h).
 
 1. `cargo check -p chio-http-serve -p chio-finding-hosted-edge -p chio-control-plane -p chio-api-protect -p chio-mcp-remote -p chio-cli --all-targets` must end with `Finished`.
 2. ```

@@ -273,15 +273,15 @@ Dispatch rules: read the root key with `chio_control_plane::read_private_signing
 | File | Other card | Owner |
 |---|---|---|
 | `Cargo.toml` (root) | every TLS-track card | Each card owns its own lines. |
-| `crates/products/chio-cli/Cargo.toml` | a7c, a7e, a7f, a7g, A1 | a7b owns the one `chio-pki` line. |
-| `crates/products/chio-cli/src/cli/types.rs` | a7c adds fields to `ServerTransportArgs` (line 1221 [V]); a7f adds client TLS arguments | Different items in the file. a7b owns `Commands::Pki`, `PkiCommands`, `PkiLeafUsage`. |
+| `crates/products/chio-cli/Cargo.toml` | a7e, a7h, A1 | a7b owns the one `chio-pki` line. |
+| `crates/products/chio-cli/src/cli/types.rs` | a7c adds fields to `ServerTransportArgs` (line 1221 [V]); a7h adds a client TLS argument | Different items in the file. a7b owns `Commands::Pki`, `PkiCommands`, `PkiLeafUsage`. |
 | `crates/products/chio-cli/src/cli/dispatch/mod.rs` | none in the TLS track | a7b. |
 | `crates/products/chio-cli/src/main_tests_parsing.rs` | a7c adds a transport parsing test | Different tests. |
 
 ## 6. Must not change
 
 - `chio cert` (compliance certificates, `CertCommands`) and `src/cert.rs`: a different feature with a similar name.
-- Every existing `rcgen` dev-dependency and its users. They move to the fixtures in a7c to a7f.
+- Every existing `rcgen` dev-dependency and its users. They move to the fixtures in a7c, a7d and a7f, and to rcgen 0.14 in a7g.
 - `chio-tls`.
 - Signing keys, `Keypair`, authority seed files: `chio-pki` keys are TLS keys only and are never used to sign a Chio artifact.
 

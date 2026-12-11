@@ -128,11 +128,10 @@ Cluster peers use the same factory (`build_cluster_peer_client`, line 23 [V]), s
 | File | Other card | Owner |
 |---|---|---|
 | `crates/platform/chio-control-plane/Cargo.toml` | a7c (two dev-dependencies), a7g (`rcgen`), A1 | a7h owns the `ureq` line and the `chio-tls` dependency line. |
-| `crates/products/chio-cli/Cargo.toml` | a7b, a7e, a7g | a7h owns the `ureq` line. |
+| `crates/products/chio-cli/Cargo.toml` | a7b, a7e | a7h owns the `ureq` line. |
 | `crates/products/chio-cli/src/cli/types.rs` | a7b (`PkiCommands`), a7c (`ServerTransportArgs`) | a7h owns `control_tls_root`. |
 | `crates/products/chio-cli/src/main.rs` | a7e (install block) | a7h adds its lines after a7e's. |
 | `crates/products/chio-cli/src/cli/dispatch/finding/operator.rs` | A8c changes `random_token` and `payload_key_hex` in the same file | Different functions; A8c merges first, a7h rebases. |
-| `crates/platform/chio-control-plane/src/trust_control/config_and_public.rs` | not touched here (its ureq-free) | A8c owns its edit there. |
 | `docs/security/http-transport.md` | a7c | a7c owns the listener sections; a7h adds one section. |
 | `scripts/http-egress-marker-allowlist.tsv` | none | a7h. |
 | `supply-chain/config.toml` | a7a, a7f | a7h owns the deleted ureq 2 block. |

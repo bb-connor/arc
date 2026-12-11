@@ -10,14 +10,14 @@ On this branch no crate outside `chio-core-types` imports `ed25519_dalek`, and e
 
 ## 2. Branch
 
-`pq/a2`, stacked on `pq/a1`. Merges to arc `main` as a green PR after A1.
+`pq/a2`, branched from `pq/a1a`. Merges to arc `main` as a green PR after A1a and A8c.
 
 ## 3. Files and crates
 
 Rules that hold for every file below.
 
 - The trait is `chio_core_types::crypto::SigningBackend`. Do not add a trait, a wrapper type, `RoleSigner`, `AuthorityRole` or `KernelAuthorities`. Those belong to the cutover.
-- **Precondition, supplied by A1:** `impl SigningBackend for Keypair` exists in `chio-core-types`. On `origin/main` only `Ed25519Backend` implements the trait (`crypto.rs:1081` [V]); `Keypair` does not. With the impl, a caller that passes `&keypair` to a parameter of type `&dyn SigningBackend` compiles unchanged by unsized coercion. That is why the caller files (about 150 call sites [V], counted in section 5) are not in this card. If the impl is missing on `pq/a1` when work starts, stop and ask the plan steward. Do not add it here: A2 never edits `crypto.rs`.
+- **Precondition, supplied by A1a (`a1a-delete-floors-features.md`):** `impl SigningBackend for Keypair` exists in `chio-core-types`. On `origin/main` only `Ed25519Backend` implements the trait (`crypto.rs:1081` [V]); `Keypair` does not. With the impl, a caller that passes `&keypair` to a parameter of type `&dyn SigningBackend` compiles unchanged by unsized coercion. That is why the caller files (about 150 call sites [V], counted in section 5) are not in this card. If the impl is missing on `pq/a1a` when work starts, stop and ask the plan steward. Do not add it here: A2 never edits `crypto.rs`.
 - Sign with `signer.sign_wrapped(SCHEMA, &canonical)` or `signer.sign_bytes(SigningMessage::exempt(..))` and take `.signature` from the `SigningOutcome`. Where the body carries the signer's key, read the key once with `signer.public_key()?` and sign with `sign_wrapped_for_identity(&key, ..)` so the body and the signature cannot name different keys.
 - A signing error is returned. No fallback to a second key, no retry with a locally built backend.
 - No renames of public functions, public struct fields or types. A parameter may be renamed inside a function this card edits (`keypair` to `signer`); public struct fields keep their names and change type only. The cutover renames them once.
@@ -40,9 +40,9 @@ Rules that hold for every file below.
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Delete line 121, `ed25519-dalek = { workspace = true }` [V]. Leave both `rand_core` lines. **Also holds `pq` feature text; A1 owns this file.** |
+| `Cargo.toml` | Delete line 121, `ed25519-dalek = { workspace = true }` [V]. Leave both `rand_core` lines. A1a does not edit this manifest. |
 | `src/guards/sign.rs` | Delete `use ed25519_dalek::{Signer, SigningKey};` (line 23 [V]). `load_signing_key` returns `Keypair` (`Keypair::from_seed(&seed)` after the existing hex and length checks, with the same error messages). `cmd_guard_sign` calls `chio_wasm_guards::manifest::sign_module(&wasm_bytes, name, version, &keypair)` and no longer builds the message itself. `write_random_seed` (test only) becomes `Keypair::generate()` plus `seed_hex()`. `cmd_guard_verify` is unchanged. |
-| `src/cli/replay/validate.rs` | `verify_tenant_sig` (line 148 [V]) keeps its signature `(frame, &[u8; 32])` and delegates to `chio_tee_frame::verify_tenant_sig` (`crates/trust/chio-tee-frame/src/schema.rs:131` [V]); delete the local `ed25519_dalek` calls (lines 154 to 157 [V]) and the local `decode_tenant_sig` if nothing else uses it. Map the error to `ValidateError::TenantSig`. Test module (line 296 [V]): sign with `Keypair::from_seed(&[7; 32])` and `sign_wrapped(TEE_CAPTURE_FRAME_SCHEMA, ..)`; where a test passes `kp.verifying_key().to_bytes()` use `kp.public_key_bytes()`. **One comment line mentions a removed algorithm; A1 may touch this file.** |
+| `src/cli/replay/validate.rs` | `verify_tenant_sig` (line 148 [V]) keeps its signature `(frame, &[u8; 32])` and delegates to `chio_tee_frame::verify_tenant_sig` (`crates/trust/chio-tee-frame/src/schema.rs:131` [V]); delete the local `ed25519_dalek` calls (lines 154 to 157 [V]) and the local `decode_tenant_sig` if nothing else uses it. Map the error to `ValidateError::TenantSig`. Test module (line 296 [V]): sign with `Keypair::from_seed(&[7; 32])` and `sign_wrapped(TEE_CAPTURE_FRAME_SCHEMA, ..)`; where a test passes `kp.verifying_key().to_bytes()` use `kp.public_key_bytes()`. A1a does not edit this file. |
 | `src/cli/replay/bless.rs` | Test module only (line 80 [V]): same replacement, seed `[19; 32]` kept. |
 | `src/cli/replay/execute.rs` | Test module only (line 482 [V]): same, seed `[7; 32]` kept. |
 | `src/cli/replay/traffic.rs` | Test module only (line 246 [V]): same. |
@@ -89,7 +89,7 @@ Rules that hold for every file below.
 
 | Path | Change |
 |---|---|
-| `src/receipt_store.rs` | Line 2254 to 2256 [V]: context literal `keypair: &signer.keypair` becomes `signer: &signer.keypair`. Nothing else. **One line mentions hybrid; A1 may touch this file.** |
+| `src/receipt_store.rs` | Line 2254 to 2256 [V]: context literal `keypair: &signer.keypair` becomes `signer: &signer.keypair`. Nothing else. **Shared with A1a, which owns this file** (it drops the floor import at line 20). A2 applies this one hunk on top of A1a's version. |
 | `src/receipt_store/support/checkpoint_validate.rs` | Lines 862 to 864 and 1229 to 1231 [V]: same one-line change in each context literal. |
 
 The store's public method `create_next_receipt_checkpoint(&self, max_batch, keypair: &Keypair)` and the `ReceiptStore` trait method of the same name are **not** changed here; see section 6.
@@ -114,13 +114,7 @@ The store's public method `create_next_receipt_checkpoint(&self, max_batch, keyp
 
 | Path | Change |
 |---|---|
-| `src/lanes/bilateral.rs` | `BilateralCoSignHandler.origin_keypair` (line 611 [V]) becomes `Arc<dyn SigningBackend>`; `new` (line 635 [V]) takes `impl SigningBackend + 'static`; line 763 [V] signs with it. Fix the field doc at lines 609 to 610. **The module doc at lines 49 to 50 lists removed algorithms; A1 may touch this file.** |
-
-### crates/core/chio-core
-
-| Path | Change |
-|---|---|
-| `Cargo.toml` | Line 37, `ed25519-dalek = { workspace = true }` [V]. No file under `crates/core/chio-core` uses `ed25519_dalek` [V], so the line is dead; delete it. **Holds `pq` feature lines; A1 owns this file.** If A1 already deletes the line, drop this row. |
+| `src/lanes/bilateral.rs` | `BilateralCoSignHandler.origin_keypair` (line 611 [V]) becomes `Arc<dyn SigningBackend>`; `new` (line 635 [V]) takes `impl SigningBackend + 'static`; line 763 [V] signs with it. Fix the field doc at lines 609 to 610. Leave the module doc at lines 49 to 50 alone. A1a does not edit this file. |
 
 ## 4. Plan corrections that apply
 
@@ -129,23 +123,28 @@ The store's public method `create_next_receipt_checkpoint(&self, max_batch, keyp
 - Section 3, signed bytes: wrapper v2 arrives at wave 1. A2 keeps v1 and must not write the literal 88 anywhere new; existing doc comments that say "88 bytes" are left.
 - Section 5.2: the signer field in receipts and checkpoints is named `signer` after the cutover. A2 does not rename `kernel_key` in `KernelCheckpointBody`.
 - Section 5.3 and the WS3 table (`ws3-federation-threshold.md` section 4): the DSSE predicate's `alg` members and the 64-byte signature decoding are removed in wave 2, not here.
-- Ruling from the orchestrator on the A1 overlap: A1 owns every file both cards touch, and A2 never edits `crates/core/chio-core-types/src/crypto.rs`.
+- Ruling from the orchestrator on the A1 overlap: A1a owns every file both cards touch, and A2 never edits `crates/core/chio-core-types/src/crypto.rs`.
 
 ## 5. Dependencies and overlaps
 
-**Must merge first:** A1 (`a1-delete-floors-hybrid.md`), including `impl SigningBackend for Keypair`.
+**Must merge first:**
 
-**Files of this card that also hold floor, hybrid or pq-feature text on `origin/main` [V]** (A1 owns each if it edits it; A2 then rebases its hunk on top):
+1. A1a (`a1a-delete-floors-features.md`, branch `pq/a1a`). It supplies `impl SigningBackend for Keypair`. A2 branches from `pq/a1a`.
+2. A8c (`a8c-entropy-misuse.md`). It edits `new_event_id` in `crates/trust/chio-tee/src/capture.rs`; A2 rebases its `sign_frame` hunk on it.
 
-- `crates/products/chio-cli/Cargo.toml`
-- `crates/core/chio-core/Cargo.toml`
-- `crates/products/chio-cli/src/cli/replay/validate.rs`
-- `crates/platform/chio-store-sqlite/src/receipt_store.rs`
-- `crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs`
+**Shared with A1a**, computed against section 5 and the file tables of the A1a card. A1a owns every shared file.
 
-Every other file in section 3 has no such text [V by pattern search].
+| File | A1a's change | A2's change |
+|---|---|---|
+| `crates/platform/chio-store-sqlite/src/receipt_store.rs` | Line 20: drops the floor import | Lines 2254 to 2256: one context-literal field |
 
-**Shared with A8c:** `crates/trust/chio-tee/src/capture.rs`. A8c owns `new_event_id` and `decode_seed_low_bytes` (lines 62 to 90); A2 owns `sign_frame` (lines 166 to 190). A8c branches from main and is small, so it merges first and A2 rebases. Both cards touch the `use chio_core::crypto::Keypair;` line 29: after both, the import is needed only by the test module.
+That is the only shared file. `crates/core/chio-core/Cargo.toml` is no longer in this card: A1a deletes its dead `ed25519-dalek` line (line 37) itself.
+
+A1a does not edit `crates/products/chio-cli/Cargo.toml`, `crates/products/chio-cli/src/cli/replay/validate.rs` or `crates/trust/chio-federation-transport-iroh/src/lanes/bilateral.rs`; A2 edits them alone. If A1b (`a1b-delete-alt-key-types.md`) is revived, A1b owns `validate.rs` and `lanes/bilateral.rs` (it changes doc lines in each) and A2 rebases on it.
+
+A1a also edits other files in crates this card touches (`crates/trust/chio-federation/tests/trust_establishment.rs`, `crates/tooling/chio-bundle-verify/Cargo.toml`, `src/verify.rs`, `tests/hybrid.rs`, `crates/trust/chio-tee/Cargo.toml`). None of them is in section 3.
+
+**Shared with A8c:** `crates/trust/chio-tee/src/capture.rs`. A8c owns `new_event_id` and `decode_seed_low_bytes` (lines 62 to 90); A2 owns `sign_frame` (lines 166 to 190). A8c merges first (steward ruling) and A2 rebases. Both cards touch the `use chio_core::crypto::Keypair;` line 29: after both, the import is needed only by the test module.
 
 **Files this card deliberately does not touch**, because the `Keypair` impl keeps them compiling: the callers of the bilateral DSSE sign functions (10 files outside `chio-federation` [V], for example `crates/kernel/chio-kernel/src/kernel/construction.rs:1609`, `crates/trust/chio-attest-loopback/src/package.rs:200`), the callers of `build_checkpoint*` (including `fuzz/fuzz_targets/merkle_checkpoint.rs:88`), the users of `Ed25519RootSigner` (18 files [V]), and the users of `InProcessCoSigner::new`, `BilateralCoSignHandler::new`, `KernelTrustExchange::new` and `LocalBilateralInvocationFixtureRequest` (24 files [V]). If the build lane reports a coercion failure in one of them (a `&&Keypair`, or a generic context), fix that call site with an explicit `&*` or `as &dyn SigningBackend` and report the file so the overlap list is corrected.
 
@@ -198,9 +197,9 @@ Run from the arc repo root on the build host, on `pq/a2`.
    Must print nothing.
 2. No manifest outside the core crate depends on the classical crate:
    ```
-   git grep -nE '^ed25519-dalek' HEAD -- 'crates/*/Cargo.toml' 'crates/*/*/Cargo.toml' tests/replay/Cargo.toml
+   git grep -nE '^ed25519-dalek' HEAD -- 'crates/*/*/Cargo.toml' tests/replay/Cargo.toml
    ```
-   Must print exactly one line, in `crates/core/chio-core-types/Cargo.toml`.
+   Must print exactly one line, in `crates/core/chio-core-types/Cargo.toml` (A1a removed the dead line in `chio-core`).
 3. No signing function in the touched federation code builds its own backend:
    ```
    git grep -nE 'Ed25519Backend::(new|generate)' HEAD -- crates/trust/chio-federation/src crates/trust/chio-federation-transport-iroh/src
@@ -213,12 +212,12 @@ Run from the arc repo root on the build host, on `pq/a2`.
    Must print nothing.
 5. The core crate's signing file is untouched by this branch:
    ```
-   git diff --name-only pq/a1...HEAD -- crates/core/chio-core-types
+   git diff --name-only pq/a1a...HEAD -- crates/core/chio-core-types
    ```
    Must print nothing.
 6. The branch changed only files this card lists:
    ```
-   git diff --name-only pq/a1...HEAD
+   git diff --name-only pq/a1a...HEAD
    ```
    Every line must be a path in section 3 (plus any call site reported under section 5's coercion note).
 7. Workspace builds, all targets:
@@ -247,9 +246,8 @@ Run from the arc repo root on the build host, on `pq/a2`.
 
 ## 9. Unverified
 
-- **[U]** That `pq/a1` carries `impl SigningBackend for Keypair`. The plan steward ruled on 2026-12-11 that A1 adds it; the A1 card was not in the folder to confirm. Without it this card grows by roughly 40 caller files and must be re-scoped.
-- **[U]** Which of the five flagged files A1 actually edits; the A1 card was not in the folder when this card was written.
-- **[U]** `PublicKey::from_hex` and `Signature::from_hex` accept exactly the bare 64-hex and 128-hex Ed25519 forms the sidecar carries today, after A1 removes the other encodings. The existing test `signed_artifact_capture_wasm_module` (`manifest.rs:965` [V]) shows `to_hex()` output verifies under the current decoder, which supports this.
+- **[U]** That the merged `pq/a1a` carries `impl SigningBackend for Keypair`. The A1a card commits to it (its section 5 and the steward ruling of 2026-12-11); the branch does not exist yet. Without it this card grows by roughly 40 caller files and must be re-scoped.
+- **[U]** `PublicKey::from_hex` and `Signature::from_hex` accept exactly the bare 64-hex and 128-hex Ed25519 forms the sidecar carries today. A1a keeps the other key encodings in `chio-core-types` (removing them was A1b), so `from_hex` may also parse a prefixed non-Ed25519 key; the trusted-key comparison runs first and the pinned key decides, so this is no wider than the manifest pin. The existing test `signed_artifact_capture_wasm_module` (`manifest.rs:965` [V]) shows `to_hex()` output verifies under the current decoder, which supports this.
 - **[U]** `chio_tee_frame::verify_tenant_sig` takes `(&Frame, &[u8; 32])` and builds the same wrapper the CLI's local `signing_payload` builds. The name and line were checked; the body was not read.
 - **[U]** The file behind `pub mod typestate;` (`crates/trust/chio-federation/src/bilateral_dsse.rs:59` [V]) was not found in the folder listing. If it names `org_b_keypair` or `Keypair`, it joins the file list.
 - **[U]** Whether `tests/replay` goldens embed anything derived from `ScenarioDriver::sign`. No caller was found outside `driver.rs` [V], so none is expected.

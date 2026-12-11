@@ -2,7 +2,7 @@
 
 Master plan section 6, item A1, second of two cards. Size L. Owner WS1, with WS5 (SDK tests, vectors) and WS7 (Kani pins).
 
-**Status: blocked on a ruling. Do not start.** The required Kani lane on main proves its harnesses over P-256 keys, because the Ed25519 key holds a decompressed curve point that Kani cannot handle and the P-256 key is a plain byte vector [V, section 4]. Removing the P-256 key type on main means redesigning those proofs against a type that wave 1 replaces a few weeks later. The author's recommendation is to cancel this card and let wave 1 delete these forms, where `PublicKey` becomes a plain byte container and the Kani fixtures move to it directly. The card is written out so the ruling can be made on the real file list. If the ruling is "do it on main", section 4 gives the design.
+**Status: CANCELLED by chio-lead on 2026-12-11. Do not start.** Wave 1 (card `w1a-core-suite-types.md`) deletes these forms and moves the Kani harnesses to the new `PublicKey` byte container. The card is kept as the file inventory for that work. Reason: the required Kani lane on main proves its harnesses over P-256 keys, because the Ed25519 key holds a decompressed curve point that Kani cannot handle and the P-256 key is a plain byte vector [V, section 4]; redesigning those proofs on main would be thrown away at wave 1.
 
 Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5` on 2026-12-11 by the card author or an inventory pass run for this card; **[U]** not verified (section 9).
 

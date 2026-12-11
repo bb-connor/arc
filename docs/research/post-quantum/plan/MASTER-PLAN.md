@@ -70,6 +70,17 @@ Experiments 6, 7 and 8 have source-only answers and are provisional until the bu
 
 ---
 
+## 2b. External audit scope (owner decision 5)
+
+The audit before any long-lived key is generated covers at least:
+
+- RustCrypto `ml-dsa` and `slh-dsa` at the pinned versions, and the on-chain LM-OTS verifier.
+- The crates that entered the tree with `webauthn-rs` 0.6.3 through `crypto-glue` (card a8e, lead decision 2026-12-11). They replaced OpenSSL at the WebAuthn boundary and are held under cargo-vet exemptions, not audits: 40 new packages, among them `rsa` 0.10.0, `p256` 0.14, `p384` 0.14, `p521`, `ecdsa` 0.17, `aes-gcm` 0.11, `aes-kw`, `argon2`, `md5`, `sha1`, `x509-cert` 0.3 and the prerelease `kbkdf` 0.1.0-rc.1. The 59 exemptions added to `supply-chain/config.toml` on `pq/a8e` are the list.
+- The two generations of `p256` and `p384` (0.13 and 0.14) now in the lock.
+- `rsa` is in the lock twice: 0.9.10 (already on main, used by `chio-control-plane`, `chio-cli` and `chio-mcp-remote` to verify third-party JWTs and attestation) and 0.10.0 (new, through `crypto-glue`). Outside test code, nothing in the tree performs an RSA private-key operation (checked on `pq/a8e`, 2026-12-11). The existing `deny.toml` ignore for RUSTSEC-2023-0071 rests on that fact and must name the WebAuthn boundary as verify-only too. A non-test RSA private-key operation anywhere removes the ground for the ignore.
+
+---
+
 ## 3. The suite, `chio-pq-1`
 
 | Topic | Decision |
@@ -206,7 +217,7 @@ The mirror to chio freezes at A1. None of these depends on ML-DSA.
 | # | Item | Size | Owner |
 |---|---|---|---|
 | A0 | Tracking issue (cited by every regression-test deletion); run experiments 1 to 9, 13, 23, 36 on workstation2 or in CI | M | WS7 |
-| A1 | Delete floors, hybrid, P-256/P-384, features `pq`/`pq-kat`/`fips` in eleven manifests [V]. **Same PR:** compliance-certificate schema and codegen losing `crypto_floor`; `chio-tee-fips.yml` steps and the contract checks that pin them; threat `pq_signature_downgrade` with its test and evidence; the self-quote gate in `boot.rs`; `pq` features in WS6's crates; `accepts_hybrid_signatures` | L | WS1 with WS2, WS5, WS7 |
+| A1 | Delete floors, the hybrid, ML-DSA-65, P-256 and P-384 signing backends, features `pq`/`pq-kat`/`fips` in eleven manifests [V]. The P-256, P-384 and hybrid key and signature data forms stay on main, parsed and never verified, and are deleted in wave 1 (card W1a), because the required Kani lane builds its fixtures on the P-256 key type (lead decision 2026-12-11; card A1b cancelled). **Same PR:** compliance-certificate schema and codegen losing `crypto_floor`; `chio-tee-fips.yml` steps and the contract checks that pin them; threat `pq_signature_downgrade` with its test and evidence; the self-quote gate in `boot.rs`; `pq` features in WS6's crates; `accepts_hybrid_signatures` | L | WS1 with WS2, WS5, WS7 |
 | A2 | Route every direct classical-crate signer through the signing trait | L | WS2, WS3 |
 | A3 | Add `spec/schemas/crypto-encodings.v1.schema.json` as the canonical table of key, signature and `did:chio` patterns, with a committed site map (148 schema files, 261 sites [V]). Schema files keep inline patterns; a required `--check` fails unless every site is byte-equal to its canonical definition, and `--write` re-stamps all sites. The cutover edits the table and runs `--write`. No loosened interval. Steward ruling 2026-12-11: stamped patterns in place of a cross-file `$ref`, because codegen, about 12 test registries, one production validator and the Python and TypeScript validators have no resolver for it. Digest patterns are out of scope | M | WS5 |
 | A4 | `cargo xtask regen-signed --check\|--write`: regenerates into a temp tree with the KAT signer and diffs | M | WS7 |

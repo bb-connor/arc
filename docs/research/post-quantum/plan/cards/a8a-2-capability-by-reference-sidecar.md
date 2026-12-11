@@ -111,7 +111,7 @@ Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode
 
 - Section 5.2, "Capability over HTTP": random bound handle; a content hash never authorises; no query-parameter transport.
 - Section 12, row `ws5-sdks-spec-vectors.md`: "`X-Chio-Capability` carries a bound random handle, not a content hash."
-- Section 5.2 also says DPoP proofs travel in the request body. The execution nonce header (`CHIO_EXECUTION_NONCE_HEADER`, read in `src/proxy/http.rs` `extract_execution_nonce_from_maps`) carries a signed object and has the same size problem. It is handled by `a8g-execution-nonce-by-reference.md`.
+- Section 5.2 also says DPoP proofs travel in the request body. The execution nonce header (`CHIO_EXECUTION_NONCE_HEADER`, read in `src/proxy/http.rs` `extract_execution_nonce_from_maps`) carries a signed object and has the same size problem. `a8g-execution-nonce-by-reference.md` deletes that header transport.
 
 ## 5. Dependencies and overlaps
 
@@ -190,5 +190,5 @@ Prints two route lines.
 - The construction sites of `RequestEvaluator` and the full body of `proxy_handler` (`router.rs:150-366`) were not read line by line; the card names the functions that touch the capability, found by `git grep` for their names.
 - **The a8i interface.** `a8i-verified-caller-identity` was not written when this card was. On `origin/main` `caller_identity_from_headers` in `src/evaluator.rs` sets `verified: false` on every identity (lines 517 and 535), so proxy mode cannot present until a8i lands. Which function a8i changes in this crate, and how the sidecar envelope carries a proof of possession, were not known. If a8i leaves the sidecar envelope with a bare `verified` flag and no source, stop and ask the plan steward.
 - Whether the crate's `README.md` or `ARCHITECTURE.md` mention the capability header (no hit for the header name in a search of `crates/products/chio-api-protect` other than source and tests).
-- The execution nonce header is moved to a handle by `a8g-execution-nonce-by-reference.md`, not by this card.
+- The execution nonce header transport is deleted by `a8g-execution-nonce-by-reference.md`, not by this card.
 - `docs/protocols/AGENT-FRAMEWORK-INTEGRATION.md:253` uses `chio_capability` as a Python attribute name, not the query parameter; left alone.

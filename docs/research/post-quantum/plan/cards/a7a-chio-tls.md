@@ -10,11 +10,14 @@ This is the first card of the TLS track. The track is split as follows; every la
 |---|---|---|
 | `a7a-chio-tls.md` | this card | first, alone, green |
 | `a7b-chio-pki.md` | `chio-pki` crate, `chio pki` commands, test fixtures | second, alone, green |
-| `a7c-servers.md` | every TLS listener built through `chio-tls` | with a7d, a7e, a7f in one merge |
+| `a7c-servers.md` | every TLS listener built through `chio-tls` | with a7d, a7e, a7f, a7h in one merge |
 | `a7d-secret-broker.md` | secret broker client and host listener, `ring` feature out | same merge |
 | `a7e-reqwest-clients.md` | every production reqwest client | same merge |
-| `a7f-ureq3.md` | ureq 2 to 3, every ureq client | same merge |
-| `a7g-sqlx-aws-ring-removal.md` | sqlx feature, AWS SDK clients, last `ring` paths | after the joint merge |
+| `a7f-ureq3-egress-contract.md` | ureq 3 in the egress contract's blocking agent; the A2A adapter | same merge |
+| `a7h-ureq3-direct-users.md` | trust-control client, `chio finding`, remote signer on ureq 3; ureq 2 removed | same merge, on top of a7f |
+| `a7g-sqlx-jwt-ring-removal.md` | sqlx feature, `rcgen` 0.13, `jsonwebtoken`, `x509-parser`, AWS SDK docs | after the joint merge |
+
+Why one merge for five cards: once a listener is on the `Chio` profile, a client that still builds a stock rustls, reqwest or ureq configuration cannot connect to it, and the reverse. a7a and a7b add crates nobody uses yet, so they merge first and alone. a7g changes no Chio link, so it merges last and alone.
 
 ## 1. Goal
 

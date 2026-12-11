@@ -4,7 +4,7 @@ Master plan: section 5.4, section 6 item A7, section 7 row 13. Size M. Owner WS4
 
 Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5c777906839d5e9eb70dc89437fa073` on 2026-12-11; **[A0]** `a0-results.md` rows 6 to 8; **[U]** not verified (section 9).
 
-Fourth card of the TLS track. The split is in `a7a-chio-tls.md`. **Lands in one merge with a7c, a7e and a7f.**
+Fourth card of the TLS track. The split is in `a7a-chio-tls.md`. **Lands in one merge with a7c, a7e, a7f and a7h.**
 
 ## 1. Goal
 
@@ -12,7 +12,7 @@ Fourth card of the TLS track. The split is in `a7a-chio-tls.md`. **Lands in one 
 
 ## 2. Branch
 
-`pq/a7d`, from arc `main` after `pq/a7a` and `pq/a7b` have merged. One of the four branches of the joint merge; the build lane runs section 8 on `pq/a7-joint`.
+`pq/a7d`, from arc `main` after `pq/a7a` and `pq/a7b` have merged. One of the five branches of the joint merge; the build lane runs section 8 on `pq/a7-joint`.
 
 ## 3. Files and crates
 
@@ -69,7 +69,7 @@ The key file stays raw PKCS#8 DER. With ML-DSA-87 that is the 54-byte seed-only 
 
 ## 5. Dependencies and overlaps
 
-**Must merge first:** `a7a-chio-tls.md`, `a7b-chio-pki.md` (for `chio_self_signed_fixture` and `external_fixture`). **Same merge:** a7c, a7e, a7f.
+**Must merge first:** `a7a-chio-tls.md`, `a7b-chio-pki.md` (for `chio_self_signed_fixture` and `external_fixture`). **Same merge:** a7c, a7e, a7f, a7h.
 
 | File | Other card | Owner |
 |---|---|---|
