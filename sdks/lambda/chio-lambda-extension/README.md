@@ -111,9 +111,10 @@ Request:
 }
 ```
 
-The capability token is supplied inline as `capability`, in the
-`x-chio-capability` header, or by ID through `CHIO_CAPABILITY_TOKENS_JSON`.
-Trusted issuers come only from `CHIO_TRUSTED_ISSUERS`. Unknown fields,
+The capability token is supplied inline as `capability` or by ID through
+`CHIO_CAPABILITY_TOKENS_JSON`. A request that carries an `x-chio-capability`
+header is refused with HTTP 400 (`capability_header_not_supported`). Request
+bodies over 10 MiB are refused with HTTP 413 (`body_too_large`). Trusted issuers come only from `CHIO_TRUSTED_ISSUERS`. Unknown fields,
 including `scope` and `trusted_issuers`, are rejected with HTTP 400.
 
 Response (HTTP 200):
