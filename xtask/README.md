@@ -88,7 +88,10 @@ deletes.
 - `--write` copies the changed files into the checkout and removes deleted
   ones, source-bound files included. It writes only after the scratch run has
   converged and checked, and refuses with nothing written when the checkout
-  changed during the run.
+  changed during the run. Every path is checked before the first write, but
+  the copy is not atomic across files: an I/O error partway through leaves
+  some files written. Run `--write` again, or `git checkout` the affected
+  paths, to recover.
 - `--require-complete` fails when a signed fixture set has no generator.
 
 The scratch tree is a plain directory, not a linked worktree. By default it
