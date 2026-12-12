@@ -652,13 +652,13 @@ notes = "cargo-vet drift closure. Reviewed for current workspace use and require
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.5.0"
-notes = "Dev-dependency of chio-pq-crosscheck only (ML-DSA-87 test oracle; it must not reach a product crate). Registry archive SHA-256 a823e139c2d539b1b735d31cdce8b0b356671585eac3d54dec79d1d15052093b, integritychain/fips204 commit 66129c49273f3daa1338f9634acdf84ee8d1faf8. no_std pure compute, #![deny(unsafe_code)], no unsafe token in src, no build script, no file, network, process or environment access. Default features off; only ml-dsa-87. The acvp-internal and dudect test hooks stay off."
+notes = "Recorded by the migration agent (A6, 2026-12-11): registry archive downloaded, SHA-256 and upstream commit (.cargo_vcs_info.json) recorded; signing, verification and trait APIs read; whole source scanned for unsafe, build script and file, network, process or environment access (none found; crate is #![deny(unsafe_code)]). Not a full source review or an independent audit. Archive SHA-256 a823e139c2d539b1b735d31cdce8b0b356671585eac3d54dec79d1d15052093b, integritychain/fips204 commit 66129c49273f3daa1338f9634acdf84ee8d1faf8. Dev-only test oracle in chio-pq-crosscheck; feature ml-dsa-87 only, acvp-internal and dudect off."
 
 [[audits.fips205]]
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.5.0"
-notes = "Dev-dependency of chio-pq-crosscheck only (SLH-DSA-SHA2-256s test oracle; it must not reach a product crate). Registry archive SHA-256 4a5a5dcc490a93ad15deabf0534af8b2b6e9d20e01e8066f6fcba4da7e316100, integritychain/fips205 commit 9199add82e2b647c908e416c4c7ece2c92112ae2. no_std pure compute, #![deny(unsafe_code)], no unsafe token in src, no build script, no file, network, process or environment access. Default features off; only slh-dsa-sha2-256s. The acvp-internal test hook stays off."
+notes = "Recorded by the migration agent (A6, 2026-12-11): registry archive downloaded, SHA-256 and upstream commit (.cargo_vcs_info.json) recorded; signing, keygen, verification and trait APIs read; whole source scanned for unsafe, build script and file, network, process or environment access (none found; crate is #![deny(unsafe_code)]). Not a full source review or an independent audit. Archive SHA-256 4a5a5dcc490a93ad15deabf0534af8b2b6e9d20e01e8066f6fcba4da7e316100, integritychain/fips205 commit 9199add82e2b647c908e416c4c7ece2c92112ae2. Dev-only test oracle in chio-pq-crosscheck; feature slh-dsa-sha2-256s only, acvp-internal off."
 
 [[audits.foreign-types]]
 who = "Chio supply-chain reviewer"
@@ -856,7 +856,7 @@ notes = "Exemption chase-down certification. Reviewed current workspace dependen
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.2.3"
-notes = "Transitive dev-dependency through shake (ml-dsa, slh-dsa) in chio-pq-crosscheck. Registry archive SHA-256 6e02f1e37c90b7e3bbc99980de74d43c7e4c926069ab6265c66237d9b1e90fa8, RustCrypto/sponges commit 2c0e67a858fd773911a3476257eb4d967cf46d43. no_std Keccak-f permutation. unsafe is confined to the CPU-feature backends (aarch64 SHA3, x86 SIMD intrinsics) and their dispatch in lib.rs; no build script, no file, network, process or environment access. Run-only criterion: deployment use needs a deeper review."
+notes = "Recorded by the migration agent (A6, 2026-12-11): registry archive downloaded, SHA-256 and upstream commit (.cargo_vcs_info.json) recorded; source not read beyond a scan for build script and file, network, process or environment access (none found) and a listing of the files holding unsafe (lib.rs dispatch and the aarch64 SHA3 and x86 SIMD backends); the unsafe was not reviewed. Not a source review or an independent audit. Archive SHA-256 6e02f1e37c90b7e3bbc99980de74d43c7e4c926069ab6265c66237d9b1e90fa8, RustCrypto/sponges commit 2c0e67a858fd773911a3476257eb4d967cf46d43. Transitive dev-dependency through shake."
 
 [[audits.landlock]]
 who = "Codex (direct source review)"
@@ -922,13 +922,13 @@ notes = "cargo-vet drift closure. Reviewed for current workspace use and require
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.1.3"
-notes = "Dev-dependency of chio-pq-crosscheck; production use in wave 1 escalates the criterion. Registry archive SHA-256 38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f, RustCrypto/signatures commit 358f4a76d033b9e440d1e2caf3f916af009b4ea1. no_std pure compute, no unsafe token in src, no build script, no file, network, process or environment access. Features: rand_core only. The signature::Signer impls sign deterministically; Chio code calls sign_randomized. Written review: supply-chain/reviews/ml-dsa-0.1.3.md."
+notes = "Recorded by the migration agent; source inventory, not an independent audit; see supply-chain/reviews/ml-dsa-0.1.3.md. Dev-dependency of chio-pq-crosscheck only. Registry archive SHA-256 38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f, RustCrypto/signatures commit 358f4a76d033b9e440d1e2caf3f916af009b4ea1. Features: rand_core only. The signature::Signer impls sign deterministically."
 
 [[audits.module-lattice]]
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.2.6"
-notes = "Transitive dev-dependency through ml-dsa in chio-pq-crosscheck. Registry archive SHA-256 fd2d44726fa99101900dbaee1ee3821fecffe3eac435ac75ffa18be3a538e8aa, RustCrypto/KEMs commit 65955a2b65e1e212887a5c5b99ced39819bdccb2. no_std lattice arithmetic and encoding, no unsafe token in src, no build script, no file, network, process or environment access."
+notes = "Recorded by the migration agent (A6, 2026-12-11): registry archive downloaded, SHA-256 and upstream commit (.cargo_vcs_info.json) recorded; source not read beyond a scan for unsafe, build script and file, network, process or environment access (none found). Not a source review or an independent audit. Archive SHA-256 fd2d44726fa99101900dbaee1ee3821fecffe3eac435ac75ffa18be3a538e8aa, RustCrypto/KEMs commit 65955a2b65e1e212887a5c5b99ced39819bdccb2. Transitive dev-dependency through ml-dsa."
 
 [[audits.notify]]
 who = "Chio supply-chain reviewer"
@@ -1222,7 +1222,7 @@ notes = "Top-centrality certification seed. Reviewed for dependency role, declar
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.1.0"
-notes = "Transitive dev-dependency through ml-dsa and slh-dsa in chio-pq-crosscheck. Registry archive SHA-256 09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a, RustCrypto/XOFs commit 8f3e56dc4e197b8adbc3d5a9ed109e326d6b159c. no_std SHAKE XOF over keccak, #![forbid(unsafe_code)], no build script, no file, network, process or environment access."
+notes = "Recorded by the migration agent (A6, 2026-12-11): registry archive downloaded, SHA-256 and upstream commit (.cargo_vcs_info.json) recorded; source not read beyond a scan for unsafe, build script and file, network, process or environment access (none found; crate is #![forbid(unsafe_code)]). Not a source review or an independent audit. Archive SHA-256 09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a, RustCrypto/XOFs commit 8f3e56dc4e197b8adbc3d5a9ed109e326d6b159c. Transitive dev-dependency through ml-dsa and slh-dsa."
 
 [[audits.sigstore-bundle]]
 who = "Codex (direct source review)"
@@ -1252,7 +1252,7 @@ notes = "Reviewed checksum-verified manifests and all nine source modules. No un
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.2.0"
-notes = "Dev-dependency of chio-pq-crosscheck; production use in wave 1 escalates the criterion. Registry archive SHA-256 0dd7976c8380341ee0de5d3f492465e8dd7d4f8a8d77819676346de9143313a8, RustCrypto/signatures commit 69d25bc5ba2f1512104e0341e1155801af28d053. no_std pure compute, no unsafe token in src, no build script, no file, network, process or environment access. Default features off. Signing code always compiles; the signature::Signer impl signs deterministically. Written review: supply-chain/reviews/slh-dsa-0.2.0.md."
+notes = "Recorded by the migration agent; source inventory, not an independent audit; see supply-chain/reviews/slh-dsa-0.2.0.md. Dev-dependency of chio-pq-crosscheck only. Registry archive SHA-256 0dd7976c8380341ee0de5d3f492465e8dd7d4f8a8d77819676346de9143313a8, RustCrypto/signatures commit 69d25bc5ba2f1512104e0341e1155801af28d053. Default features off. The signature::Signer impl signs deterministically."
 
 [[audits.smallvec]]
 who = "Chio supply-chain reviewer"
@@ -1282,7 +1282,7 @@ notes = "Local cargo-vet review of the full published-source diff after upstream
 who = "Chio supply-chain reviewer"
 criteria = "safe-to-run"
 version = "0.1.0"
-notes = "Transitive dev-dependency through shake in chio-pq-crosscheck. Registry archive SHA-256 3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620, RustCrypto/utils commit 9c8674f4fdf00fb524cd06d89da29d125db07582. no_std sponge buffer cursor. Five unsafe sites: two unreachable_unchecked after bounds established by the caller, three casts of a u64 state array to a byte array of the rate size (little-endian targets). No build script, no file, network, process or environment access. Run-only criterion."
+notes = "Recorded by the migration agent (A6, 2026-12-11): registry archive downloaded, SHA-256 and upstream commit (.cargo_vcs_info.json) recorded; the five unsafe sites were read (two unreachable_unchecked, three casts of the u64 state array to a byte array of the rate size); the rest of the source was only scanned for build script and file, network, process or environment access (none found). Not a full source review or an independent audit. Archive SHA-256 3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620, RustCrypto/utils commit 9c8674f4fdf00fb524cd06d89da29d125db07582. Transitive dev-dependency through shake."
 
 [[audits.sqlx]]
 who = "Chio supply-chain reviewer"

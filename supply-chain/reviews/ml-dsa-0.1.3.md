@@ -70,5 +70,5 @@ OpenSSL 3.5 for the deterministic variant.
 ## Criterion
 
 `safe-to-run` for this dev-only use (`supply-chain/audits.toml`). Wave 1 adds
-the crate to `chio-core-types` and must escalate the criterion with a deeper
-review.
+the crate to `chio-core-types`. Escalating the criterion to `safe-to-deploy`
+needs a deeper review and is a human decision; a worker must not make it.
