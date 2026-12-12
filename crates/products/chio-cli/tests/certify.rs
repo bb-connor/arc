@@ -350,11 +350,11 @@ fn run_certify_check(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    certifier_key(output_path)
+    signer_public_key_of(output_path)
 }
 
 /// The signer public key of the certification check at `artifact_path`.
-fn certifier_key(artifact_path: &Path) -> String {
+fn signer_public_key_of(artifact_path: &Path) -> String {
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(artifact_path).expect("read certification artifact"))
             .expect("parse certification artifact");
@@ -699,7 +699,7 @@ fn certify_verify_accepts_signed_artifact() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -717,7 +717,7 @@ fn certify_verify_accepts_signed_artifact() {
             "--input",
             output_path.to_str().expect("artifact path"),
             "--trusted-certification-key",
-            &certifier_key,
+            &signer_key,
         ])
         .output()
         .expect("run chio certify verify");
@@ -749,7 +749,7 @@ fn certify_verify_and_local_publish_refuse_an_unpinned_certifier() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -758,7 +758,7 @@ fn certify_verify_and_local_publish_refuse_an_unpinned_certifier() {
         Some("Demo Server"),
     );
     let other_key = Keypair::generate().public_key().to_hex();
-    assert_ne!(other_key, certifier_key);
+    assert_ne!(other_key, signer_key);
     let artifact = output_path.to_str().expect("artifact path");
     let registry = registry_path.to_str().expect("registry path");
 
@@ -818,7 +818,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -847,7 +847,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
             "--trusted-certification-key",
-            &certifier_key,
+            &signer_key,
         ])
         .output()
         .expect("run local certification publish");
@@ -880,7 +880,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
             "--trusted-certification-key",
-            &certifier_key,
+            &signer_key,
         ])
         .output()
         .expect("run replacement certification publish");
@@ -1070,7 +1070,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1088,7 +1088,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
         None,
         None,
         None,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     let base_url = format!("http://{listen}");
@@ -1299,7 +1299,7 @@ fn certify_registry_discover_reports_per_operator_public_state() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1319,7 +1319,7 @@ fn certify_registry_discover_reports_per_operator_public_state() {
         None,
         None,
         None,
-        &certifier_key,
+        &signer_key,
     );
     let _service_b = spawn_trust_service(
         listen_b,
@@ -1328,7 +1328,7 @@ fn certify_registry_discover_reports_per_operator_public_state() {
         None,
         None,
         None,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     let base_url_a = format!("http://{listen_a}");
@@ -1418,7 +1418,7 @@ fn certify_registry_publish_network_and_remote_discover_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1440,7 +1440,7 @@ fn certify_registry_publish_network_and_remote_discover_work() {
         None,
         None,
         None,
-        &certifier_key,
+        &signer_key,
     );
     let _service_b = spawn_trust_service(
         listen_b,
@@ -1449,7 +1449,7 @@ fn certify_registry_publish_network_and_remote_discover_work() {
         None,
         None,
         None,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     let base_url_a = format!("http://{listen_a}");
@@ -1473,7 +1473,7 @@ fn certify_registry_publish_network_and_remote_discover_work() {
         Some(&network_path),
         None,
         None,
-        &certifier_key,
+        &signer_key,
     );
     wait_for_trust_service(&client, &base_url_aggregator);
 
@@ -1607,7 +1607,7 @@ fn certify_registry_discover_fails_closed_on_stale_and_mismatched_public_metadat
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1632,7 +1632,7 @@ fn certify_registry_discover_fails_closed_on_stale_and_mismatched_public_metadat
         None,
         Some(&base_url_good),
         None,
-        &certifier_key,
+        &signer_key,
     );
     let _service_stale = spawn_static_certification_metadata_service(
         listen_stale,
@@ -1661,7 +1661,7 @@ fn certify_registry_discover_fails_closed_on_stale_and_mismatched_public_metadat
         None,
         Some("https://mismatch.example"),
         None,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     wait_for_trust_service(&client, &base_url_good);
@@ -1756,7 +1756,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1781,7 +1781,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
         None,
         Some(&base_url_alpha),
         None,
-        &certifier_key,
+        &signer_key,
     );
     let _service_beta = spawn_trust_service(
         listen_beta,
@@ -1790,7 +1790,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
         None,
         Some(&base_url_beta),
         None,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     wait_for_trust_service(&client, &base_url_alpha);
@@ -1810,7 +1810,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
         Some(&network_path),
         Some(&base_url_aggregator),
         None,
-        &certifier_key,
+        &signer_key,
     );
     wait_for_trust_service(&client, &base_url_aggregator);
 
@@ -2069,7 +2069,7 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
 
     write_scenario(&scenarios_dir, "generic-listing");
     write_results(&results_dir, "generic-listing", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2088,7 +2088,7 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
         &base_url,
         &receipt_db_path,
         &authority_db_path,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -2215,7 +2215,7 @@ fn certify_public_generic_listings_skip_a_certification_from_an_unpinned_certifi
 
     write_scenario(&scenarios_dir, "generic-unpinned");
     write_results(&results_dir, "generic-unpinned", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2238,7 +2238,7 @@ fn certify_public_generic_listings_skip_a_certification_from_an_unpinned_certifi
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
             "--trusted-certification-key",
-            &certifier_key,
+            &signer_key,
         ])
         .output()
         .expect("run local certification publish");
@@ -2348,7 +2348,7 @@ fn certify_generic_registry_trust_activation_requires_explicit_local_activation_
 
     write_scenario(&scenarios_dir, "generic-activation");
     write_results(&results_dir, "generic-activation", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2367,7 +2367,7 @@ fn certify_generic_registry_trust_activation_requires_explicit_local_activation_
         &base_url,
         &receipt_db_path,
         &authority_db_path,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -2599,7 +2599,7 @@ fn certify_generic_registry_governance_charters_and_cases_enforce_bounded_open_g
 
     write_scenario(&scenarios_dir, "generic-governance");
     write_results(&results_dir, "generic-governance", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2618,7 +2618,7 @@ fn certify_generic_registry_governance_charters_and_cases_enforce_bounded_open_g
         &base_url,
         &receipt_db_path,
         &authority_db_path,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -2934,7 +2934,7 @@ fn certify_open_market_fee_schedules_and_slashing_require_explicit_bounded_autho
 
     write_scenario(&scenarios_dir, "open-market");
     write_results(&results_dir, "open-market", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2953,7 +2953,7 @@ fn certify_open_market_fee_schedules_and_slashing_require_explicit_bounded_autho
         &base_url,
         &receipt_db_path,
         &authority_db_path,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -3348,7 +3348,7 @@ fn certify_adversarial_multi_operator_open_market_preserves_visibility_without_t
 
     write_scenario(&scenarios_dir, "adversarial-open-market");
     write_results(&results_dir, "adversarial-open-market", "pass");
-    let certifier_key = run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -3367,7 +3367,7 @@ fn certify_adversarial_multi_operator_open_market_preserves_visibility_without_t
         &base_url,
         &receipt_db_path,
         &authority_db_path,
-        &certifier_key,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
