@@ -7,7 +7,7 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 1. Every workspace crate on the cutover is owned by **exactly one** card, which delivers it compiling and tested on the stack: mechanical migration plus semantic changes. Feature cards that touch an owned crate (for example w3a on chio-kernel, w8k on chio-cli) layer on after the owner card merges.
 2. A card migrates its crates only after every workspace dependency of those crates is migrated. A card's wave is at least the wave of its deepest dependency; it may be later, never earlier.
 3. A crate the cutover deletes is deleted before anything migrates it, by its deletion card, at the start of the cutover (wave 1x).
-4. **Dev-dependency back edges.** Where a crate's tests need a crate of a later wave (20 edges, listed below), the earlier card's acceptance runs its lib, bins and every test target whose dev-dependencies are migrated; the owner card of the later crate re-runs the earlier crate's remaining test targets in its own acceptance. No `cfg` gate or feature is added to hide a test.
+4. **Dev-dependency back edges.** Where a crate's tests need a crate of a later wave (20 later-wave edges plus the same-wave settlement to kernel constraint listed below), the earlier card's acceptance runs its lib, bins and every test target whose dev-dependencies are migrated; the owner card of the later crate re-runs the earlier crate's remaining test targets in its own acceptance. No `cfg` gate or feature is added to hide a test. **Amended (steward, 2026-12-12, from w3a-0 F-d):** cargo applies dev-dependencies to the whole package, so while any later-wave dev-dependency is unmigrated, no test target of the earlier crate compiles in the committed tree. The earlier card therefore commits `--lib`, bins and clippy green, and runs a **lane probe**: on the lane only, a scratch copy of the manifest drops the later-wave dev-dependencies, and every test target and bench that does not use them is run. The probe is never committed, and the PR body records its command and results. The later owner re-runs all of the earlier crate's targets in the committed tree.
 5. Each wave has one **sweep** card that owns every crate whose family has under 60 hits in that wave, including crates with no hits (they must still build and pass tests on the stack).
 6. Mechanical rewrites use committed codemods (`plan/tools/codemods/`), named in the owning card.
 
@@ -15,22 +15,22 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 
 | Card | Wave | Crates | Hits | Size | Status |
 |---|---|---|---|---|---|
-| `w1-sweep` | 1 | 33 | 25 | S | to write |
+| `w1-sweep` | 1 | 33 | 25 | S | card written |
 | `w1a` | 1 | 1 | 1228 | XL | card written |
 | `w1x-pheromone-transit-deletion` | 1 | 2 | 1 | XS | to write |
-| `w2-sweep` | 2 | 26 | 223 | M | to write |
-| `w2-trust` | 2 | 9 | 245 | M | to write |
+| `w2-sweep` | 2 | 26 | 223 | M | card written |
+| `w2-trust` | 2 | 9 | 245 | M | card written |
 | `w2a` | 2 | 1 | 246 | M | card written |
 | `w2b` | 2 | 1 | 24 | S | card written |
 | `w2c` | 2 | 1 | 61 | M | card written |
 | `w2d` | 2 | 1 | 118 | M | card written |
-| `w2e` | 2 | 12 | 282 | L | to write |
+| `w2e` | 2 | 12 | 282 | L | card written |
 | `w3-platform` | 3 | 1 | 19 | S | to write |
-| `w3-sweep` | 3 | 8 | 140 | M | to write |
-| `w3a-0` | 3 | 1 | 1094 | XL | to write |
+| `w3-sweep` | 3 | 8 | 140 | M | card written |
+| `w3a-0` | 3 | 1 | 1094 | XL | card written |
 | `w3c` | 3 | 3 | 160 | L (subject proofs added; steward 2026-12-12) | card written |
-| `w3d` | 3 | 2 | 147 | M | to write |
-| `w3e` | 3 | 3 | 50 | S | to write |
+| `w3d` | 3 | 2 | 147 | M | card written |
+| `w3e` | 3 | 3 | 50 | S | card written |
 | `w3r` | 3 | 1 | 65 | M | card written |
 | `w3x` | 3 | 2 | 74 | M | to write |
 | `w4-guards` | 4 | 5 | 123 | M | to write |
@@ -262,12 +262,42 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 | `chio-quarantine` (`w2-sweep`) | `chio-kernel` (`w3a-0`) |
 | `chio-runtime-core` (`w4-kernel`) | `chio-store-sqlite` (`w5-store-sqlite`) |
 | `chio-security-kernel` (`w4-sweep`) | `chio-store-sqlite` (`w5-store-sqlite`) |
-| `chio-settle` (`w3e`) | `chio-anchor` (`w4-sweep`) |
+| `chio-settle` (`w3e`) | `chio-anchor` (`w4-sweep`), `chio-kernel` (until w3e-3 removes the dev edge) |
 | `chio-tower` (`w4-protocol`) | `chio-store-sqlite` (`w5-store-sqlite`) |
 | `chio-web3-bindings` (`w2e`) | `chio-core` (`w3d`) |
 | `chio-web3-bindings` (`w2e`) | `chio-link` (`w3e`) |
 | `chio-weights` (`w2-trust`) | `chio-provider-conformance` (`w4-protocol`) |
 | `xtask` (`w3x`) | `chio-formal-diff-tests` (`w4-sweep`) |
+
+## Deferred test targets ledger (chio-lead, 2026-12-12)
+
+Under amended rule 4, cargo applies dev-dependencies to the whole package, so every test target and bench of a crate with a back edge is deferred until its last later-wave dev-dependency is migrated. The earlier card's lane probe runs the targets that do not use the blocking crate, but the committed tree runs them only when the re-run owner lands.
+
+**Rules:**
+- The card that lands an entry adds the exact target names it could not run in the committed tree, and its lane probe results.
+- The re-run owner runs every listed target in the committed tree and marks the row `cleared` with the commit.
+- The w9 checklist requires every row to be `cleared`, or `deleted` where the crate is deleted.
+
+| Crate | Deferred targets | Blocked by (dev-dep) | Re-run owner | Status |
+|---|---|---|---|---|
+| `chio-core-types` | all test targets and benches | `chio-semantic-contracts` | `w2-sweep` | open |
+| `chio-pheromone-relay` | all | `chio-pheromone` | none: w1x deletes the crate | open until w1x deletion is verified |
+| `chio-web3-bindings` | all, including `tests/parity.rs` | `chio-core`, `chio-link` | `w3e` (the later of w3d and w3e) | open |
+| `chio-weights` | all | `chio-provider-conformance` | `w4-protocol` | open |
+| `chio-quarantine` | lib unit tests; tests correlation, response_dispatch, response_dry_run, response_executor, response_scheduler, response_simulation_projection, rules, state_machine (the probe runs correlation, response_dry_run, response_executor, response_scheduler, rules, state_machine) | `chio-kernel` | `w3a-0` (PR-B) | open |
+| `chio-finding-market-store-postgres` | lib unit tests; tests postgres_store (feature postgres-integration), worker_lease_api; example agent_jobs (the probe runs lib, worker_lease_api, postgres_store) | `chio-secret-broker` | `w5-security` | open |
+| `chio-kernel` | all 29 test targets and 13 benches | `chio-store-sqlite` | `w5-store-sqlite` | open |
+| `chio-settle` | all | `chio-anchor`, `chio-kernel` | `w3e-3` proves kernel edge gone, `w4-sweep` re-runs all | open |
+| `xtask` | all | `chio-formal-diff-tests` | `w4-sweep` | open |
+| `chio-acp-edge`, `chio-mcp-edge`, `chio-tower` | all | `chio-store-sqlite` | `w5-store-sqlite` | open |
+| `chio-guards` | all | `chio-store-sqlite` | `w5-store-sqlite` | open |
+| `chio-http-core` | all | `chio-store-sqlite` | `w5-store-sqlite` | open |
+| `chio-process`, `chio-runtime-core` | all | `chio-store-sqlite` | `w5-store-sqlite` | open |
+| `chio-security-kernel` | all | `chio-store-sqlite` | `w5-store-sqlite` | open |
+| `chio-revocation-oracle` | the two test targets that need w2d and w2c crates (w2-trust B6) | w2d and w2c crates | `w2d` | open |
+| `chio-conformance` | all | `chio-api-protect`, `chio-mcp-remote` | the later of `w6-products` and `w6-protocol` | open |
+
+"all" is replaced by the exact target names when the landing card records them.
 
 ## New crates created by the cutover (not on main)
 

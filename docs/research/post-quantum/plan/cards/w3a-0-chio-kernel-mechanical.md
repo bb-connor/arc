@@ -262,3 +262,16 @@ The second-to-last checks that no feature was added or changed (the bench rename
 | 9 | Replay, downgrade, confused deputy | Downgrade: algorithm predicates go because there is one suite (w1a). Confused deputy between roles: the role signers make each signing role explicit, though one key still serves all roles until w3a (F3). Replay: unchanged. |
 
 **Works today, not correct by construction (flagged, not fixed here):** one kernel key across Receipt, Checkpoint and Capability roles (w3a F3); `*_hex` wire fields carrying key text (freeze); `KernelKeyResolver` built from a list the caller supplies (w3a makes it the authorities' table); the approval set reservation without its requirement until commit 6 (F-f).
+
+## Steward review (2026-12-12)
+**Accepted:** the PR-A and PR-B split, the three codemods (idempotent, with refusal exit codes), the pairing rule for `to_hex`, and the subject-based fix for `collection_context.rs:137`. Rulings:
+- **F-d. ACCEPTED, and map rule 4 is amended to match** (crate-migration-order rule 4): `--lib`, bins and clippy are committed green, plus a lane probe that drops the later-wave dev-dependencies in a scratch manifest. The probe is never committed, and the PR body records its results. w5-store-sqlite re-runs every chio-kernel target.
+- **F-f. CONFIRMED:** w3b items 1 and 2 go in PR-A commit 6 as reviewed semantic changes. The PR body marks that commit "semantic, not mechanical", and it carries the w3b negative tests named in w3b.
+- **F-a, F-c.** `verify_integrity_embedded_key` and the replacement of `config.keypair` stay with w3a.
+- **F-b.** Accepted: tests keep `Keypair::generate`, and use `from_seed` where a value is pinned.
+- **F-e.** Accepted: the role types are adopted with today's keys, and `KernelKeyResolver` is minimal (w3a extends it).
+- **F-g.** w3a section 5 is corrected: the w2a edge is dropped, and the w2e, w2-trust, w2-sweep, w1-sweep and w3-sweep owner rows are added. There is one frontier row per crate: w3a EXTENDS the `chio-kernel` row that w3a-0 adds, and never adds a second.
+- **F-h.** w3d (author running).
+- **Negative tests.** None are needed for the mechanical commits. Commit 6 carries w3b's.
+- **Blocks.** w2e is now indexed and reviewed. w2-trust, w2-sweep and w3d have authors running. w1-sweep, w3e and w3-sweep are next in the queue.
+- **Commit 4 gap (steward, 2026-12-12): option (a).** The active-response plan fields `plan.submitter` and `plan.operator_capability.executor_subject` (typed `RecordId`, at most 256 bytes) carry the KeyId hex, not a key text. The kernel compares `KeyId::from_hex(field)` with `capability.subject.id()` at `active_response_admission.rs:691, 874` and `active_response_committed_recovery.rs:1255`, and `parse_canonical_public_key` (`:1004`) goes. `ActiveResponseExecutorAuthorityIdentity` hashes the KeyId, not the full key (`active_response_executor.rs:44-60`). That changes the `authority_id` derivation, so it goes to the freeze (freeze-README). The pairing rule (3.3 item 2) is amended: `executor_subject` is an identifier (KeyId), not a key text. Test: `executor_subject_of_another_key_is_refused`. The kernel active-response executor is live. Only the authority request and response protocol is cut.

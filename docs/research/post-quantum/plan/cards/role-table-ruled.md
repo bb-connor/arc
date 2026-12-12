@@ -49,6 +49,10 @@ CR-2 replaces the one shared `Recovery` role with three roles, yielding 35. CR-7
 - **Count test.** Applied alone to the pin, CR-2 changes no row count, CR-7 adds one and CR-1 adds one. That projection has 288 single-role ids (Subject 132), 450 total. Recompute the actual totals on each integration, including other new ids and deletions. Neither projection is an end-state schema count.
 - **Refusal matrix.** Give each recovery role a distinct resolver set and signer. Check every mapped id with its own role as a positive control. For each of the four recovery roles and Capability, require all 20 ordered cross-role combinations to refuse both signing and verification on representative native ids, including valid signatures presented under the wrong role. Reject an aliased key in two recovery sets, a missing root, a removed `recovery` wire value and an unknown role. Include `capability_key_cannot_sign_authority_recovery` and `lifecycle_schema_refuses_recover_transition`. Require exactly 36 distinct names and wire values and no empty wrapper role.
 
+### w2e-4 surviving bodies
+
+The Web3 settlement proof bundle and the nine autonomy bodies listed in w2e-4 retain their validators. Move all ten from pending deletion to unsigned-body in that implementation change. Against the baseline alone this gives 49 unsigned and 111 pending, preserving 448 total. Require refusal at all signing entry points and test the retained validators. This is an additional planned delta, not a count observed at `4a714068aa`.
+
 ## Historical evidence for the 206 unassigned ids and `chio.sd.presentation.v1`
 
 

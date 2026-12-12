@@ -65,7 +65,7 @@ In short, three features are removed whole because nothing in production reaches
 | Portable agent passport verify (public Swift SDK `Chio.verifyPassport`, mobile and C ABI bindings) | Never signed in production, and the verifiers took a caller-supplied issuer key | A production passport issuer and a pinned issuer role |
 | `chio proof verify` branches for the eight commerce D2 ids and the four risk ids | Signed only by the proof fixture generator | A production commerce or risk signer |
 | Passkey capability issuance and WebAuthn (`chio-custody-hw`), OQ 23 | No production caller; classical ES256 | A login-only boundary design, if wanted |
-| BBS selective-disclosure projections (`chio-selective-disclosure`), if Step 1 finds a live caller | Pairing-based, classical | A PQ selective-disclosure scheme |
+| BBS selective-disclosure projections (`chio-selective-disclosure`), including the buyer proof package requirement (`chio-attest-buyer-core/src/proof_package.rs:52-54`) and CLI and loopback fixtures | Pairing-based, classical | A PQ selective-disclosure scheme |
 | Public SDK package `@chio-protocol/passkey` 0.1.0, with `docs/demo/passkey/` and its release, CI and fuzz references (deleted by w7-sdks) | Passkeys deleted (OQ 23). Not published: the npm registry returns 404 for the package (checked 2026-12-12), so no registry deprecation is needed | A login-only boundary design, if wanted |
 | Destructive admission: gated by a refusal now | The pheromone policy gate (`chio-runtime-core` `pheromone_policy.rs:30-34`) goes with pheromone. Destructive admission refuses (`DestructiveAdmissionGateUnavailable`) until the replacement gate lands | The GovernanceAuthority-signed destructive-action approval (recommended to chio-lead 2026-12-12) |
 
