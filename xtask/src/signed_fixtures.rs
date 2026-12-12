@@ -417,7 +417,7 @@ pub(crate) const STEPS: &[Step] = &[
             "-p",
             "chio-decoy",
             "--test",
-            "watermark_vectors",
+            "watermark_regenerate",
             "--",
             "--ignored",
             "--exact",

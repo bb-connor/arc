@@ -94,6 +94,7 @@ run_exact_target --label "signed watermark lifecycle" --expected \
   -- cargo test -p chio-decoy --test watermark
 
 run_exact_target --label "signed watermark vectors" --expected \
+  committed_watermark_vectors_match_generator \
   shared_watermark_vector_pins_rust_bytes_and_signature \
   unsafe_integer_rejection_vector_is_fail_closed_in_rust \
   -- cargo test -p chio-decoy --test watermark_vectors
