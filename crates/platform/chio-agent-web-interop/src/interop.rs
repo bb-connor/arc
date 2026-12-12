@@ -21,11 +21,7 @@ use chio_transaction_passport::{
     TransactionPassport, TransactionPassportError,
 };
 
-mod artifacts;
-mod claims;
-mod evidence;
-mod policy;
-mod protocols;
+use super::{artifacts, claims, evidence, policy, protocols};
 
 /// Ids of every source protocol registered in the projection manifest, in
 /// registration order.
@@ -102,7 +98,7 @@ impl AgentWebReplayScope {
         &self.0
     }
 
-    fn from_digest(digest: [u8; 32]) -> Self {
+    pub(super) fn from_digest(digest: [u8; 32]) -> Self {
         Self(hex::encode(digest))
     }
 }
@@ -343,7 +339,7 @@ fn validate_replay_capacities(
     Ok(())
 }
 
-fn validate_standard_webhook_id(webhook_id: &str) -> Result<(), String> {
+pub(super) fn validate_standard_webhook_id(webhook_id: &str) -> Result<(), String> {
     if webhook_id.is_empty()
         || webhook_id.len() > MAX_STANDARD_WEBHOOK_ID_BYTES
         || webhook_id
@@ -477,7 +473,7 @@ impl AgentWebVerifierTrust {
             .any(|trusted_key| trusted_key == key)
     }
 
-    fn trusts_envelope_sidecar_key(&self, key: &PublicKey) -> bool {
+    pub(super) fn trusts_envelope_sidecar_key(&self, key: &PublicKey) -> bool {
         self.trusted_envelope_sidecar_keys
             .iter()
             .any(|trusted_key| trusted_key == key)
@@ -540,15 +536,12 @@ impl AgentWebVerifierTrust {
             ),
             None => store.check_and_insert(replay_window.now_unix_seconds, entries),
         };
-        result
-            .map_err(|error| match error {
-                AgentWebReplayStoreError::Replayed(_) => {
-                    claim_failed("replayed Standard Webhooks id")
-                }
-                AgentWebReplayStoreError::Unavailable(message) => claim_failed(format!(
-                    "Standard Webhooks replay store unavailable: {message}"
-                )),
-            })
+        result.map_err(|error| match error {
+            AgentWebReplayStoreError::Replayed(_) => claim_failed("replayed Standard Webhooks id"),
+            AgentWebReplayStoreError::Unavailable(message) => claim_failed(format!(
+                "Standard Webhooks replay store unavailable: {message}"
+            )),
+        })
     }
 }
 
@@ -687,9 +680,13 @@ fn verify_agent_web_interop_with_trust_mode(
     expected_read_only_report: Option<&AgentWebInteropReport>,
 ) -> Result<AgentWebInteropReport, TransactionPassportError> {
     chio_transaction_passport::validate_evidence_budget(
-        [bundle.evidence_graph_bytes.as_slice(), bundle.verifier_policy_bytes.as_slice()]
-            .into_iter().chain(bundle.root_evidence_graph_bytes.as_deref())
-            .chain(bundle.artifacts.values().map(Vec::as_slice)),
+        [
+            bundle.evidence_graph_bytes.as_slice(),
+            bundle.verifier_policy_bytes.as_slice(),
+        ]
+        .into_iter()
+        .chain(bundle.root_evidence_graph_bytes.as_deref())
+        .chain(bundle.artifacts.values().map(Vec::as_slice)),
     )?;
     trust.validate_signer_role_separation()?;
     let signed_evidence_graph_bytes = bundle
@@ -763,11 +760,8 @@ fn verify_agent_web_interop_with_trust_mode(
                 envelope_node.schema
             )));
         }
-        let envelope: AgentWebProofEnvelope = parse_artifact(
-            bundle,
-            envelope_node,
-            CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA,
-        )?;
+        let envelope: AgentWebProofEnvelope =
+            parse_artifact(bundle, envelope_node, CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA)?;
         validate_envelope(&bundle.passport, &passport_scope_sha256, &envelope, trust)?;
         if !envelope_ids.insert(envelope.envelope_id.clone()) {
             return Err(claim_failed(format!(
@@ -1115,7 +1109,8 @@ fn validate_order_context_binding(
     payment_bytes: &[u8],
     source_protocol: &str,
 ) -> Result<(), TransactionPassportError> {
-    let payment: serde_json::Value = chio_transaction_passport::decode_evidence_json(payment_bytes)?;
+    let payment: serde_json::Value =
+        chio_transaction_passport::decode_evidence_json(payment_bytes)?;
     let payment_order_id = payment
         .get("order_id")
         .and_then(serde_json::Value::as_str)
@@ -1153,7 +1148,9 @@ fn validate_order_context_binding(
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| claim_failed("missing acp-commerce order context digest"))?;
             if order_context_digest != chio_core_types::sha256_hex(order_bytes) {
-                return Err(digest_mismatch("acp-commerce order context digest mismatch"));
+                return Err(digest_mismatch(
+                    "acp-commerce order context digest mismatch",
+                ));
             }
         }
         if source_protocol == "ap2" {
@@ -1369,7 +1366,7 @@ fn extend_unique(target: &mut Vec<String>, values: &[String]) {
     }
 }
 
-fn claim_failed(message: impl Into<String>) -> TransactionPassportError {
+pub(super) fn claim_failed(message: impl Into<String>) -> TransactionPassportError {
     TransactionPassportError::AgentWebClaimFailed(message.into())
 }
 

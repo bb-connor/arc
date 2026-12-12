@@ -15,13 +15,15 @@ verification required by the host remains upstream of evidence production.
 
 ## Structure
 
-`lib.rs` includes `interop.rs`, which defines the public
-bundle/trust/report/replay APIs and composes verification. `evidence.rs`
-handles graph/byte bindings; `policy.rs` and `claims.rs` handle required and
+`lib.rs` re-exports the public API from the private `interop` module.
+`interop.rs` defines bundles, trust settings, reports, and replay storage.
+It coordinates verification across the other modules. `evidence.rs` binds graph
+nodes to artifact bytes. `policy.rs` and `claims.rs` handle required and
 limited claims. `artifacts.rs` checks envelope signatures, manifests, and
 external-subject dispatch. Its protocol submodules and `protocols.rs`
 provide protocol-specific field/version checks. Integration tests are split
-into envelope, projection, protocol, and input cases.
+into envelope, projection, protocol, and input cases. Projection cases run
+under `core_tests::projection_tests`.
 
 ## Data and control flow
 
