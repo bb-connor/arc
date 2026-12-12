@@ -360,22 +360,23 @@ enforced in two places:
 SDK verifiers take the trusted issuers for each role as a required argument.
 There is no default trust set.
 
-The role set is closed. It has 24 roles (`AuthorityRole` in
-`chio-core-types`):
+The role set is closed. It has 23 roles (`AuthorityRole` in
+`chio-core-types`; the serialized names are the snake_case forms):
 
 Receipt, Dispatch, Capability, Checkpoint, ActiveResponse, FindingPool,
 Revocation, KeyLogOperator, KeyLogWitness, Recovery, Manifest, GuardModule,
-CaptureFrame, Swarm, StopRoot, ClusterPeer, Subject, QuorumMember,
-EpochAnchor, SlotAnchor, TransportPeer, JoseIssuer, DsseCosigner,
-ReleaseBuilder.
+CaptureFrame, Swarm, StopRoot, ClusterPeer, Subject, QuorumMember, Anchor,
+TransportAuth, ReleaseBuilder, ExemptJws, ExemptDsse.
+
+ReleaseBuilder signs only `chio.release-manifest.v1`. Anchor covers both the
+epoch anchor and the slot anchor of a quorum roster.
 
 Roles name ML-DSA-87 signing authorities only. Seal keys and the cold root are
 a separate key type (section 9) and have no role. X.509 certificates are
-signed outside the role signer and have no role either. JoseIssuer and
-DsseCosigner keys are the keys enrolled for an exempt format (section 4).
+signed outside the role signer and have no role either. ExemptJws and
+ExemptDsse keys are the keys enrolled for an exempt format (section 4).
 
-`TODO(pq-code)`: two merges are still open (ReleaseBuilder into
-DsseCosigner, ClusterPeer with TransportPeer). The role of each registered
+`TODO(pq-code)`: the body freeze may still split Anchor. The role of each registered
 schema id is fixed at the wave-1 body freeze, and about 60 ids get their role
 only then; the table of ids per role is published from
 `spec/schemas/registry.json` after the freeze, not here.
@@ -588,7 +589,7 @@ corrected.
 | 17 | `database-link` | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
 | 18 | `quic-initial-aes128` | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
 | 19 | `oid4vp-wallet-key-binding` | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
-| 20 | `TODO(pq-code)` (tag from the register) | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
+| 20 | `aws-sdk-link` | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
