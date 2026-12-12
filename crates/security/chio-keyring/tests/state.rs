@@ -320,16 +320,19 @@ impl Fixture {
                 log_id: events[activation_index].body.log_id.clone(),
                 event_id: events[activation_index].body.event_id.clone(),
                 checkpoint_hash: checkpoint.checkpoint_hash().test_unwrap(),
-                checkpoint_body_hash: checkpoint.checkpoint_body_hash().test_unwrap(),
                 checkpoint_sequence: checkpoint.body.checkpoint_sequence,
                 tree_size: checkpoint.body.tree_size,
                 root_hash: checkpoint.body.root_hash,
                 event_leaf_hash: events[activation_index].merkle_leaf_hash().test_unwrap(),
-                witness_set_hash: checkpoint.witness_set_hash().test_unwrap(),
-                witness_signatures: checkpoint.witness_signatures.clone(),
+                witness_ids: checkpoint
+                    .witness_signatures
+                    .iter()
+                    .map(|slot| slot.witness_id.clone())
+                    .collect(),
                 committed_at: checkpoint.body.issued_at + 10,
                 signing_epoch: 1,
             },
+            checkpoint.witness_signatures.clone(),
             &self.operator,
         )
         .test_unwrap();
@@ -749,14 +752,16 @@ fn witnessed_rotation_uses_signed_commit_time_and_strict_majority() {
     assert_eq!(state.signing_epoch(), 1);
 
     let mut insufficient_body = commit.body.clone();
-    insufficient_body.witness_signatures.pop();
-    insufficient_body.witness_set_hash = {
-        let mut checkpoint = checkpoints[1].clone();
-        checkpoint.witness_signatures = insufficient_body.witness_signatures.clone();
-        checkpoint.witness_set_hash().test_unwrap()
-    };
-    let insufficient =
-        SignedKeyActivationCommit::sign(insufficient_body, &fixture.operator).test_unwrap();
+    insufficient_body.witness_ids.truncate(1);
+    let insufficient = SignedKeyActivationCommit::sign(
+        insufficient_body,
+        commit.witness_signatures[..1].to_vec(),
+        &fixture.operator,
+    )
+    .test_unwrap();
+    insufficient
+        .verify_operator(&role_key(&fixture.operator))
+        .test_unwrap();
     assert!(WitnessedActivationSet::verify_complete(
         &events,
         &checkpoints,
@@ -770,6 +775,7 @@ fn witnessed_rotation_uses_signed_commit_time_and_strict_majority() {
             committed_at: 2_999,
             ..commit.body
         },
+        commit.witness_signatures,
         &fixture.operator,
     )
     .test_unwrap();
@@ -1449,16 +1455,18 @@ fn largest_event_and_activation_commit_fit_the_record_limit() {
             log_id: genesis.body.log_id.clone(),
             event_id: genesis.body.event_id.clone(),
             checkpoint_hash: checkpoint.checkpoint_hash().test_unwrap(),
-            checkpoint_body_hash: checkpoint.checkpoint_body_hash().test_unwrap(),
             checkpoint_sequence: checkpoint.body.checkpoint_sequence,
             tree_size: checkpoint.body.tree_size,
             root_hash: checkpoint.body.root_hash,
             event_leaf_hash: genesis.merkle_leaf_hash().test_unwrap(),
-            witness_set_hash: checkpoint.witness_set_hash().test_unwrap(),
-            witness_signatures,
+            witness_ids: witness_signatures
+                .iter()
+                .map(|slot| slot.witness_id.clone())
+                .collect(),
             committed_at: checkpoint.body.issued_at + 10,
             signing_epoch: 1,
         },
+        witness_signatures,
         &fixture.operator,
     )
     .test_unwrap();

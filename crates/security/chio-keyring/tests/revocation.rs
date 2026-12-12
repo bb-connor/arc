@@ -458,6 +458,7 @@ struct PendingFork {
     fixture: LogFixture,
     path: std::path::PathBuf,
     pin: chio_keyring::KeyLogPin,
+    accepted: SignedKeyLogCheckpoint,
     candidate: chio_keyring::KeyLogSyncResponse,
 }
 
@@ -488,6 +489,7 @@ impl PendingFork {
                 fixture,
                 path,
                 pin,
+                accepted: head(&first, 0),
                 candidate,
             },
             verifier,
@@ -532,6 +534,125 @@ impl PendingFork {
         ));
         pair
     }
+}
+
+#[test]
+fn operator_signed_wrong_inner_schema_cannot_poison_a_pin() {
+    use chio_core_types::{sign_wrapped, verify_wrapped};
+    use chio_keyring::{KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_WITNESS_STATEMENT_SCHEMA};
+
+    const WRONG: &str = "chio.key-log.checkpoint.v999";
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let mut response = fork.candidate.clone();
+    let candidate = &mut response.checkpoints[0];
+    candidate.body = fork.accepted.body.clone();
+    candidate.body.schema = WRONG.into();
+    assert_ne!(
+        candidate.checkpoint_hash().test_unwrap(),
+        fork.pin.checkpoint_hash
+    );
+    let operator = &fork.fixture.operator;
+    assert!(matches!(
+        SignedKeyLogCheckpoint::sign(candidate.body.clone(), operator),
+        Err(KeyringError::UnsupportedSchema(schema)) if schema == WRONG
+    ));
+
+    // Model a nonconforming producer. The wrapper uses the correct schema
+    // and every signature covers the changed bytes, including the witnesses.
+    let (outcome, _) =
+        sign_wrapped(operator, KEY_LOG_CHECKPOINT_SCHEMA, &candidate.body).test_unwrap();
+    candidate.operator_signature = outcome.signature;
+    let key = log_fixture::role_key(operator);
+    assert_eq!(candidate.operator_key_id, key.id());
+    verify_wrapped(
+        &key,
+        KEY_LOG_CHECKPOINT_SCHEMA,
+        &candidate.body,
+        &candidate.operator_signature,
+    )
+    .test_unwrap();
+    let statement = serde_json::json!({
+        "schema": KEY_LOG_WITNESS_STATEMENT_SCHEMA,
+        "checkpoint_hash": candidate.checkpoint_hash().test_unwrap(),
+    });
+    assert_eq!(candidate.witness_signatures.len(), 2);
+    for (slot, signature) in candidate.witness_signatures.iter_mut().enumerate() {
+        assert_eq!(
+            signature.witness_id.as_str(),
+            log_fixture::WITNESS_IDS[slot]
+        );
+        let witness = &fork.fixture.witnesses[slot];
+        signature.signature = sign_wrapped(witness, KEY_LOG_WITNESS_STATEMENT_SCHEMA, &statement)
+            .test_unwrap()
+            .0
+            .signature;
+    }
+    assert!(matches!(
+        candidate.verify_operator(&key),
+        Err(KeyringError::UnsupportedSchema(schema)) if schema == WRONG
+    ));
+    assert!(matches!(
+        verifier.apply_sync(&response),
+        Err(KeyringError::UnsupportedSchema(schema)) if schema == WRONG
+    ));
+    fork.assert_healthy(&verifier);
+    drop(verifier);
+    fork.assert_healthy(&fork.reopen().test_unwrap());
+}
+
+#[test]
+fn fresh_operator_signature_on_same_head_survives_witness_gossip_and_reopen() {
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let checkpoint =
+        SignedKeyLogCheckpoint::sign(fork.accepted.body.clone(), &fork.fixture.operator)
+            .test_unwrap();
+    assert_ne!(
+        checkpoint.operator_signature,
+        fork.accepted.operator_signature
+    );
+    assert_eq!(
+        checkpoint.checkpoint_hash().test_unwrap(),
+        fork.pin.checkpoint_hash
+    );
+    let witness_id = chio_keyring::WitnessId::new(log_fixture::WITNESS_IDS[2]).test_unwrap();
+    assert!(fork
+        .accepted
+        .witness_signatures
+        .iter()
+        .all(|slot| slot.witness_id != witness_id));
+    let gossip = chio_keyring::CheckpointGossip {
+        witness_signature: chio_keyring::WitnessSignature::sign(
+            &checkpoint,
+            witness_id,
+            &fork.fixture.witnesses[2],
+        )
+        .test_unwrap(),
+        checkpoint,
+    };
+    verifier.import_gossip(&gossip).test_unwrap();
+    fork.assert_healthy(&verifier);
+    drop(verifier);
+    let reopened = fork.reopen().test_unwrap();
+    fork.assert_healthy(&reopened);
+    assert_eq!(reopened.gossip_observations().test_unwrap(), vec![gossip]);
+    let db = rusqlite::Connection::open_with_flags(
+        &fork.path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .test_unwrap();
+    let stored: Vec<u8> = db
+        .query_row(
+            "SELECT canonical_checkpoint FROM verifier_checkpoints WHERE checkpoint_sequence = 0",
+            [],
+            |row| row.get(0),
+        )
+        .test_unwrap();
+    assert_eq!(
+        stored,
+        chio_core_types::canonical_json_bytes(&fork.accepted).test_unwrap()
+    );
 }
 
 #[test]
@@ -630,7 +751,52 @@ fn correctly_hashed_same_head_pair_is_corruption_not_equivocation() {
     let mut pair = fork.retain_fork(verifier);
     let original = pair.evidence_hash().test_unwrap();
     pair.conflicting = pair.first.clone();
-    let encoded = chio_core_types::canonical_json_bytes(&pair).test_unwrap();
+    assert_corrupt_pair(&fork, original, &pair);
+}
+
+#[test]
+fn correctly_hashed_distinct_positions_are_not_a_conflict() {
+    use chio_keyring::CheckpointConflictKind;
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let mut pair = fork.retain_fork(verifier);
+    let branch = fork
+        .fixture
+        .store_with_genesis(&trusted_temp_path(&directory, "branch.sqlite"), 3_000);
+    let rotation = fork.fixture.rotation(&fork.fixture.genesis(), 2_000);
+    fork.fixture.append_witnessed(&branch, &rotation);
+    let next = head(&branch, 1);
+    assert_eq!(
+        next.body.previous_checkpoint_hash.as_ref(),
+        Some(&fork.pin.checkpoint_hash)
+    );
+    assert_ne!(
+        pair.first.body.checkpoint_sequence,
+        next.body.checkpoint_sequence
+    );
+    assert_ne!(pair.first.body.tree_size, next.body.tree_size);
+    assert_ne!(
+        pair.first.checkpoint_hash().test_unwrap(),
+        next.checkpoint_hash().test_unwrap()
+    );
+    let mut original = pair.evidence_hash().test_unwrap();
+    pair.conflicting = next;
+    for kind in [
+        CheckpointConflictKind::CheckpointSequence,
+        CheckpointConflictKind::TreeSize,
+    ] {
+        pair.kind = kind;
+        assert_corrupt_pair(&fork, original, &pair);
+        original = pair.evidence_hash().test_unwrap();
+    }
+}
+
+fn assert_corrupt_pair(
+    fork: &PendingFork,
+    original: chio_core_types::Hash,
+    pair: &chio_keyring::CheckpointEquivocationEvidence,
+) {
+    let encoded = chio_core_types::canonical_json_bytes(pair).test_unwrap();
     let digest = sha256(&encoded);
     assert_ne!(original, digest);
     let db = rusqlite::Connection::open(&fork.path).test_unwrap();

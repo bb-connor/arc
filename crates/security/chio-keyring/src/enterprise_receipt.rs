@@ -5,15 +5,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::signing::{sign_role_value, verify_role_value};
 use crate::{
-    EventId, KeyLogPolicy, KeyringError, LogId, RecoveryAuthorizerId, Result,
-    SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessRosterId,
+    EventId, KeyActivationCommitBody, KeyLogPolicy, KeyringError, LogId, RecoveryAuthorizerId,
+    Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessRosterId,
     WitnessSignature, MAX_CANONICAL_RECORD_BYTES, MAX_WITNESS_SIGNATURES,
 };
 
 pub const KEY_ENTERPRISE_RECEIPT_SCHEMA: &str = "chio.key-log.enterprise-receipt.v1";
-const TRANSACTION_ID_DOMAIN: &[u8] = b"chio.key-log.enterprise-transaction-id.v1\0";
+const TRANSACTION_ID_DOMAIN: &[u8] = b"chio.key-log.enterprise-transaction-id.v2\0";
 const RECEIPT_ID_DOMAIN: &[u8] = b"chio.key-log.enterprise-receipt-id.v1\0";
-const ACTIVATION_HASH_DOMAIN: &[u8] = b"chio.key-log.activation-envelope.v1\0";
+const ACTIVATION_HASH_DOMAIN: &[u8] = b"chio.key-log.activation-commit-body.v1\0";
 const MAX_RECEIPT_IDENTIFIER_BYTES: usize = 128;
 const MAX_SOURCE_RECEIPT_IDS: usize = 64;
 
@@ -63,7 +63,7 @@ pub struct KeyEnterpriseReceiptBody {
     pub event_sequence: u64,
     /// [`SignedKeyLogEvent::event_hash`]: the body digest, so a re-signed
     /// event keeps its receipt identity.
-    pub event_hash: Hash,
+    pub event_body_hash: Hash,
     pub event_signers: Vec<KeyEventSignerId>,
     pub stage: KeyEnterpriseReceiptStage,
     pub tree_size: u64,
@@ -208,7 +208,7 @@ impl SignedKeyEnterpriseReceipt {
             || self.body.log_id != policy.log_id
             || self.body.event_id != event.body.event_id
             || self.body.event_sequence != event.body.sequence
-            || self.body.event_hash != event.event_hash()?
+            || self.body.event_body_hash != event.body.body_digest()?
             || self.body.event_signers != event_signers
             || self.body.tree_size != checkpoint.body.tree_size
             || self.body.root_hash != checkpoint.body.root_hash
@@ -236,22 +236,27 @@ impl SignedKeyEnterpriseReceipt {
             }
             (KeyEnterpriseReceiptStage::Active, Some(activation)) => {
                 activation.verify_operator(&policy.operator_key)?;
-                checkpoint.verify_witnesses(&policy.witness_keys)?;
-                if activation.body.event_id != event.body.event_id
+                if activation.body.log_id != policy.log_id
+                    || activation.body.event_id != event.body.event_id
+                    || activation.body.event_leaf_hash != event.merkle_leaf_hash()?
                     || activation.body.checkpoint_hash != checkpoint_hash
                     || activation.body.checkpoint_sequence != checkpoint.body.checkpoint_sequence
                     || activation.body.tree_size != checkpoint.body.tree_size
                     || activation.body.root_hash != checkpoint.body.root_hash
-                    || activation.body.witness_signatures != checkpoint.witness_signatures
                     || self.body.issued_at != activation.body.committed_at
-                    || self.body.witness_signatures != activation.body.witness_signatures
-                    || self.body.activation_commit_hash != Some(activation_hash(activation)?)
+                    || self.body.activation_commit_hash != Some(activation_hash(&activation.body)?)
                     || self.body.signing_epoch != Some(activation.body.signing_epoch)
                 {
                     return Err(KeyringError::StateInvariant(
                         "active key receipt does not match witnessed activation",
                     ));
                 }
+                verify_receipt_witnesses(
+                    &self.body.witness_signatures,
+                    activation,
+                    checkpoint,
+                    policy,
+                )?;
             }
             _ => {
                 return Err(KeyringError::StateInvariant(
@@ -283,7 +288,7 @@ impl SignedKeyEnterpriseReceipt {
             log_id: event.body.log_id.clone(),
             event_id: event.body.event_id.clone(),
             event_sequence: event.body.sequence,
-            event_hash: event.event_hash()?,
+            event_body_hash: event.body.body_digest()?,
             event_signers: event_signers(event),
             stage: KeyEnterpriseReceiptStage::Pending,
             tree_size: checkpoint.body.tree_size,
@@ -325,7 +330,7 @@ impl SignedKeyEnterpriseReceipt {
             log_id: event.body.log_id.clone(),
             event_id: event.body.event_id.clone(),
             event_sequence: event.body.sequence,
-            event_hash: event.event_hash()?,
+            event_body_hash: event.body.body_digest()?,
             event_signers: event_signers(event),
             stage: KeyEnterpriseReceiptStage::Active,
             tree_size: checkpoint.body.tree_size,
@@ -335,7 +340,7 @@ impl SignedKeyEnterpriseReceipt {
             operator_key_id: checkpoint.operator_key_id,
             witness_roster_id: policy.witness_roster_id.clone(),
             witness_signatures: checkpoint.witness_signatures.clone(),
-            activation_commit_hash: Some(activation_hash(activation)?),
+            activation_commit_hash: Some(activation_hash(&activation.body)?),
             signing_epoch: Some(activation.body.signing_epoch),
             source_receipt_ids,
             outcome: KeyEnterpriseReceiptOutcome::Activated,
@@ -363,6 +368,46 @@ impl SignedKeyEnterpriseReceipt {
             operator_signature: outcome.signature,
         })
     }
+}
+
+/// A hedged witness can sign the same checkpoint more than once. Bind the
+/// ordered IDs across all three records and verify every distinct signature
+/// against the policy key, counting only the checkpoint quorum.
+fn verify_receipt_witnesses(
+    receipt: &[WitnessSignature],
+    activation: &SignedKeyActivationCommit,
+    checkpoint: &SignedKeyLogCheckpoint,
+    policy: &KeyLogPolicy,
+) -> Result<()> {
+    let ids = &activation.body.witness_ids;
+    for signatures in [
+        receipt,
+        &activation.witness_signatures,
+        &checkpoint.witness_signatures,
+    ] {
+        if !signatures.iter().map(|w| &w.witness_id).eq(ids.iter()) {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
+    }
+    checkpoint.verify_witnesses(&policy.witness_keys)?;
+    for ((stored, committed), signed) in checkpoint
+        .witness_signatures
+        .iter()
+        .zip(&activation.witness_signatures)
+        .zip(receipt)
+    {
+        let key = policy
+            .witness_keys
+            .get(&stored.witness_id)
+            .ok_or(KeyringError::InvalidSignature)?;
+        if committed != stored {
+            committed.verify(checkpoint, key)?;
+        }
+        if signed != stored && signed != committed {
+            signed.verify(checkpoint, key)?;
+        }
+    }
+    Ok(())
 }
 
 fn event_signers(event: &SignedKeyLogEvent) -> Vec<KeyEventSignerId> {
@@ -397,7 +442,7 @@ fn event_signers(event: &SignedKeyLogEvent) -> Vec<KeyEventSignerId> {
 }
 
 fn transaction_id(event: &SignedKeyLogEvent) -> Result<String> {
-    let hash = domain_hash(TRANSACTION_ID_DOMAIN, event.event_hash()?.as_bytes())?;
+    let hash = domain_hash(TRANSACTION_ID_DOMAIN, event.body.signing_body()?.as_bytes())?;
     Ok(format!("key-tx:{}", hash.to_hex()))
 }
 
@@ -424,8 +469,8 @@ fn receipt_id(
     ))
 }
 
-fn activation_hash(activation: &SignedKeyActivationCommit) -> Result<Hash> {
-    domain_hash(ACTIVATION_HASH_DOMAIN, &activation.canonical_bytes()?)
+fn activation_hash(body: &KeyActivationCommitBody) -> Result<Hash> {
+    domain_hash(ACTIVATION_HASH_DOMAIN, &canonical_json_bytes(body)?)
 }
 
 fn validate_receipt_identifier(value: &str, kind: &'static str) -> Result<()> {

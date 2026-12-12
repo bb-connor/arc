@@ -6,7 +6,7 @@ use chio_core_types::{canonical_json_bytes, AuthorityRole, Hash, RoleSigner, Sig
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-use crate::gossip::ConflictArchive;
+use crate::gossip::Archive;
 use crate::{
     verify_retained_history, verify_sync_update, Clock, KeyLogPolicy, KeyLogSyncResponse,
     KeyringError, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
@@ -210,7 +210,7 @@ impl SqliteKeyLogWitness {
                 .validate_checkpoint_time(checkpoint.body.issued_at, now)?;
         }
         if let Some((first, conflicting, kind)) = response_conflict(&transaction, response)? {
-            persist_conflict(&transaction, &first, &conflicting, kind, now)?;
+            persist_conflict(&transaction, &self.policy, &first, &conflicting, kind, now)?;
             transaction.commit()?;
             return Err(KeyringError::EquivocationDetected);
         }
@@ -224,7 +224,7 @@ impl SqliteKeyLogWitness {
         };
         for checkpoint in std::iter::once(candidate).chain(&response.checkpoints) {
             if let Some((retained, kind)) = gossip_conflict(&retained_gossip, checkpoint)? {
-                persist_conflict(&transaction, &retained, checkpoint, kind, now)?;
+                persist_conflict(&transaction, &self.policy, &retained, checkpoint, kind, now)?;
                 transaction.commit()?;
                 return Err(KeyringError::EquivocationDetected);
             }
@@ -280,6 +280,7 @@ impl SqliteKeyLogWitness {
             }
             persist_conflict(
                 &transaction,
+                &self.policy,
                 &checkpoint,
                 candidate,
                 CheckpointConflictKind::CheckpointSequence,
@@ -294,6 +295,7 @@ impl SqliteKeyLogWitness {
             if existing.checkpoint_hash()? != candidate.checkpoint_hash()? {
                 persist_conflict(
                     &transaction,
+                    &self.policy,
                     &existing,
                     candidate,
                     CheckpointConflictKind::CheckpointSequence,
@@ -307,6 +309,7 @@ impl SqliteKeyLogWitness {
             if existing.checkpoint_hash()? != candidate.checkpoint_hash()? {
                 persist_conflict(
                     &transaction,
+                    &self.policy,
                     &existing,
                     candidate,
                     CheckpointConflictKind::TreeSize,
@@ -381,7 +384,7 @@ impl SqliteKeyLogWitness {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Authentication precedes retention. Authentic disagreement is retained
         // with the refusal so a restart cannot erase a known signed split view.
-        persist_gossip(&transaction, gossip)?;
+        Archive::Witness.persist_gossip(&transaction, gossip)?;
         match validate_retained_gossip(&transaction, &self.policy, now) {
             Ok(_) => {}
             Err(KeyringError::EquivocationDetected) => {
@@ -442,7 +445,7 @@ impl SqliteKeyLogWitness {
 
     pub fn conflicts(&self) -> Result<Vec<CheckpointEquivocationEvidence>> {
         crate::gossip::scoped_conflicts(
-            ConflictArchive::Witness.load(&*self.connection()?)?,
+            Archive::Witness.load_conflicts(&*self.connection()?)?,
             &self.policy,
         )
     }
@@ -659,6 +662,7 @@ fn persist_pin(connection: &Connection, pin: &crate::KeyLogPin) -> Result<()> {
 
 fn persist_conflict(
     connection: &Connection,
+    policy: &KeyLogPolicy,
     first: &SignedKeyLogCheckpoint,
     conflicting: &SignedKeyLogCheckpoint,
     kind: CheckpointConflictKind,
@@ -671,7 +675,7 @@ fn persist_conflict(
         conflicting: conflicting.clone(),
         detected_at,
     };
-    ConflictArchive::Witness.persist(connection, &evidence)
+    Archive::Witness.persist_conflict(connection, policy, &evidence)
 }
 
 fn load_events(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {
@@ -770,20 +774,6 @@ fn gossip_conflict(
     Ok(None)
 }
 
-fn persist_gossip(connection: &Connection, gossip: &CheckpointGossip) -> Result<()> {
-    connection.execute(
-        "INSERT OR IGNORE INTO witness_gossip (checkpoint_hash, witness_id, checkpoint_sequence, tree_size, canonical_gossip) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            gossip.checkpoint.checkpoint_hash()?.to_string(),
-            gossip.witness_signature.witness_id.as_str(),
-            to_i64(gossip.checkpoint.body.checkpoint_sequence)?,
-            to_i64(gossip.checkpoint.body.tree_size)?,
-            canonical_json_bytes(gossip)?,
-        ],
-    )?;
-    Ok(())
-}
-
 fn load_gossip(connection: &Connection) -> Result<Vec<CheckpointGossip>> {
     let mut statement = connection.prepare(
         "SELECT CASE WHEN length(canonical_gossip) <= 1048576 THEN canonical_gossip END FROM witness_gossip ORDER BY checkpoint_sequence, checkpoint_hash, witness_id",
@@ -805,7 +795,7 @@ fn validate_retained_gossip(
     now: u64,
 ) -> Result<Vec<CheckpointGossip>> {
     let observations = crate::gossip::scoped_gossip(load_gossip(connection)?, policy, now)?;
-    crate::gossip::scoped_conflicts(ConflictArchive::Witness.load(connection)?, policy)?;
+    crate::gossip::scoped_conflicts(Archive::Witness.load_conflicts(connection)?, policy)?;
     let checkpoints = load_checkpoints(connection)?;
     for checkpoint in &checkpoints {
         crate::gossip::ensure_local_checkpoint(checkpoint, policy)?;
@@ -823,6 +813,7 @@ fn validate_retained_gossip(
             if first.checkpoint_hash()? != hash {
                 persist_conflict(
                     connection,
+                    policy,
                     first,
                     checkpoint,
                     CheckpointConflictKind::CheckpointSequence,
@@ -835,6 +826,7 @@ fn validate_retained_gossip(
             if first.checkpoint_hash()? != hash {
                 persist_conflict(
                     connection,
+                    policy,
                     first,
                     checkpoint,
                     CheckpointConflictKind::TreeSize,

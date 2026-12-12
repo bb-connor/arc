@@ -7,7 +7,7 @@ use chio_core_types::{canonical_json_bytes, Hash, KeyId};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha512};
 
-use crate::gossip::ConflictArchive;
+use crate::gossip::Archive;
 use crate::{
     verify_retained_history, verify_sync_update, ArtifactTimeAnchorKind, ArtifactTimeEvidence,
     CheckpointConflictKind, CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin,
@@ -155,7 +155,7 @@ impl SqlitePinnedKeyLogVerifier {
             Err(error) => return Err(error),
         };
         if let Some(conflict) = find_response_conflict(&transaction, response, &gossip, now)? {
-            ConflictArchive::Verifier.persist(&transaction, &conflict)?;
+            Archive::Verifier.persist_conflict(&transaction, &self.policy, &conflict)?;
             transaction.commit()?;
             return Err(KeyringError::EquivocationDetected);
         }
@@ -195,7 +195,7 @@ impl SqlitePinnedKeyLogVerifier {
             .validate_checkpoint_time(gossip.checkpoint.body.issued_at, now)?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        persist_gossip(&transaction, gossip)?;
+        Archive::Verifier.persist_gossip(&transaction, gossip)?;
         match validate_retained_gossip(&transaction, &self.policy, now) {
             Ok(_) => {}
             Err(KeyringError::EquivocationDetected) => {
@@ -322,7 +322,7 @@ impl SqlitePinnedKeyLogVerifier {
 
     pub fn conflicts(&self) -> Result<Vec<CheckpointEquivocationEvidence>> {
         crate::gossip::scoped_conflicts(
-            ConflictArchive::Verifier.load(&*self.connection()?)?,
+            Archive::Verifier.load_conflicts(&*self.connection()?)?,
             &self.policy,
         )
     }
@@ -689,20 +689,6 @@ fn checkpoint_query(
         .transpose()
 }
 
-fn persist_gossip(connection: &Connection, gossip: &CheckpointGossip) -> Result<()> {
-    connection.execute(
-        "INSERT OR IGNORE INTO verifier_gossip (checkpoint_hash, witness_id, checkpoint_sequence, tree_size, canonical_gossip) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            gossip.checkpoint.checkpoint_hash()?.to_string(),
-            gossip.witness_signature.witness_id.as_str(),
-            to_i64(gossip.checkpoint.body.checkpoint_sequence)?,
-            to_i64(gossip.checkpoint.body.tree_size)?,
-            canonical_json_bytes(gossip)?,
-        ],
-    )?;
-    Ok(())
-}
-
 fn load_gossip(connection: &Connection) -> Result<Vec<CheckpointGossip>> {
     load_bounded_rows(
         connection,
@@ -715,7 +701,7 @@ fn load_gossip(connection: &Connection) -> Result<Vec<CheckpointGossip>> {
 /// branch. Replaying the installed history alone would therefore miss a fork.
 /// Only authenticated evidence for this log halts use of its unsealed state.
 fn ensure_no_local_conflicts(connection: &Connection, policy: &KeyLogPolicy) -> Result<()> {
-    if !crate::gossip::scoped_conflicts(ConflictArchive::Verifier.load(connection)?, policy)?
+    if !crate::gossip::scoped_conflicts(Archive::Verifier.load_conflicts(connection)?, policy)?
         .is_empty()
     {
         return Err(KeyringError::EquivocationDetected);
@@ -745,8 +731,9 @@ fn validate_retained_gossip(
         let hash = checkpoint.checkpoint_hash()?;
         if let Some(first) = sequences.get(&checkpoint.body.checkpoint_sequence) {
             if first.checkpoint_hash()? != hash {
-                ConflictArchive::Verifier.persist(
+                Archive::Verifier.persist_conflict(
                     connection,
+                    policy,
                     &evidence(
                         (*first).clone(),
                         checkpoint.clone(),
@@ -759,8 +746,9 @@ fn validate_retained_gossip(
         }
         if let Some(first) = tree_sizes.get(&checkpoint.body.tree_size) {
             if first.checkpoint_hash()? != hash {
-                ConflictArchive::Verifier.persist(
+                Archive::Verifier.persist_conflict(
                     connection,
+                    policy,
                     &evidence(
                         (*first).clone(),
                         checkpoint.clone(),

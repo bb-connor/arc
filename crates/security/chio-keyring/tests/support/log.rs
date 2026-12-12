@@ -369,16 +369,19 @@ impl LogFixture {
                 log_id: events[index].body.log_id.clone(),
                 event_id: events[index].body.event_id.clone(),
                 checkpoint_hash: checkpoint.checkpoint_hash().test_unwrap(),
-                checkpoint_body_hash: checkpoint.checkpoint_body_hash().test_unwrap(),
                 checkpoint_sequence: checkpoint.body.checkpoint_sequence,
                 tree_size: checkpoint.body.tree_size,
                 root_hash: checkpoint.body.root_hash,
                 event_leaf_hash: events[index].merkle_leaf_hash().test_unwrap(),
-                witness_set_hash: checkpoint.witness_set_hash().test_unwrap(),
-                witness_signatures: checkpoint.witness_signatures.clone(),
+                witness_ids: checkpoint
+                    .witness_signatures
+                    .iter()
+                    .map(|slot| slot.witness_id.clone())
+                    .collect(),
                 committed_at: checkpoint.body.issued_at + 10,
                 signing_epoch: 1,
             },
+            checkpoint.witness_signatures.clone(),
             &self.operator,
         )
         .test_unwrap();

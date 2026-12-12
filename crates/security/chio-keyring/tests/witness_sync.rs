@@ -321,6 +321,233 @@ fn authenticated_unseen_gossip_is_durable_for_witness_and_verifier() {
     );
 }
 
+fn exercise_gossip_retention(
+    path: &Path,
+    table: &str,
+    import: impl Fn(&CheckpointGossip) -> chio_keyring::Result<()>,
+    original: &CheckpointGossip,
+    resigned: &CheckpointGossip,
+    fork: &CheckpointGossip,
+) {
+    import(original).test_unwrap();
+    import(original).test_unwrap();
+    // Refresh each signature independently before replaying both together.
+    import(&CheckpointGossip {
+        checkpoint: resigned.checkpoint.clone(),
+        witness_signature: original.witness_signature.clone(),
+    })
+    .test_unwrap();
+    import(&CheckpointGossip {
+        checkpoint: original.checkpoint.clone(),
+        witness_signature: resigned.witness_signature.clone(),
+    })
+    .test_unwrap();
+    import(resigned).test_unwrap();
+
+    // Neither the operator nor the standalone witness signs the attached
+    // vector. Keep both authentic signatures while breaking archive decoding.
+    let mut invalid = fork.clone();
+    invalid.checkpoint.witness_signatures = vec![fork.witness_signature.clone(); 2];
+    assert!(matches!(
+        import(&invalid),
+        Err(KeyringError::StateInvariant(
+            "gossip observation cannot round trip"
+        ))
+    ));
+    invalid
+        .checkpoint
+        .witness_signatures
+        .resize(256, fork.witness_signature.clone());
+    assert!(
+        chio_core_types::canonical_json_bytes(&invalid)
+            .test_unwrap()
+            .len()
+            > chio_keyring::MAX_CANONICAL_RECORD_BYTES
+    );
+    assert!(matches!(
+        import(&invalid),
+        Err(KeyringError::StateInvariant(
+            "gossip observation exceeds byte limit"
+        ))
+    ));
+
+    // A separate connection owns the importer, so use a trigger confined to
+    // the private fixture file and remove it before asserting the outcome.
+    let db = rusqlite::Connection::open(path).test_unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER suppress_gossip BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"
+    ))
+    .test_unwrap();
+    let result = import(fork);
+    db.execute_batch("DROP TRIGGER suppress_gossip;")
+        .test_unwrap();
+    assert!(matches!(
+        result,
+        Err(KeyringError::StateInvariant(
+            "gossip observation was not retained"
+        ))
+    ));
+    let rows: i64 = db
+        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .test_unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn gossip_import_requires_authenticated_retention_on_witness_and_verifier() {
+    let directory = private_tempdir().test_unwrap();
+    let fixture = Fixture::new();
+    let store = fixture.store(&trusted_temp_path(&directory, "operator.sqlite"));
+    let head = store
+        .append_event(&fixture.genesis(), &fixture.operator)
+        .test_unwrap();
+    let witness_path = trusted_temp_path(&directory, "witness.sqlite");
+    let verifier_path = trusted_temp_path(&directory, "verifier.sqlite");
+    let witness = fixture.witness(&witness_path, 0);
+    let peer = fixture.witness(&trusted_temp_path(&directory, "peer.sqlite"), 1);
+    witness_checkpoint(&store, &head, &[&witness, &peer]);
+    let verifier = SqlitePinnedKeyLogVerifier::provision(
+        &verifier_path,
+        fixture.policy.clone(),
+        Arc::new(FixedClock(5_000)),
+    )
+    .test_unwrap();
+    let pin = verifier
+        .apply_sync(&store.synchronization_response(None).test_unwrap())
+        .test_unwrap();
+    assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+
+    let original = peer.gossip_for_sequence(0).test_unwrap().test_unwrap();
+    let sign = |body| {
+        let checkpoint = SignedKeyLogCheckpoint::sign(body, &fixture.operator).test_unwrap();
+        let witness_signature = WitnessSignature::sign(
+            &checkpoint,
+            original.witness_signature.witness_id.clone(),
+            &fixture.witnesses[1],
+        )
+        .test_unwrap();
+        CheckpointGossip {
+            checkpoint,
+            witness_signature,
+        }
+    };
+    let mut resigned = sign(head.body.clone());
+    resigned.checkpoint.witness_signatures = original.checkpoint.witness_signatures.clone();
+    assert_eq!(original.checkpoint.body, resigned.checkpoint.body);
+    assert_eq!(
+        original.checkpoint.operator_key_id,
+        resigned.checkpoint.operator_key_id
+    );
+    assert_eq!(
+        original.witness_signature.witness_id,
+        resigned.witness_signature.witness_id
+    );
+    assert_eq!(
+        resigned.checkpoint.checkpoint_hash().test_unwrap(),
+        pin.checkpoint_hash
+    );
+    assert_ne!(
+        original.checkpoint.operator_signature,
+        resigned.checkpoint.operator_signature
+    );
+    assert_ne!(
+        original.witness_signature.signature,
+        resigned.witness_signature.signature
+    );
+    let mut fork_body = head.body.clone();
+    fork_body.issued_at += 1;
+    let fork = sign(fork_body);
+    assert_ne!(
+        fork.checkpoint.checkpoint_hash().test_unwrap(),
+        pin.checkpoint_hash
+    );
+
+    exercise_gossip_retention(
+        &witness_path,
+        "witness_gossip",
+        |g| witness.import_gossip(g),
+        &original,
+        &resigned,
+        &fork,
+    );
+    exercise_gossip_retention(
+        &verifier_path,
+        "verifier_gossip",
+        |g| verifier.import_gossip(g),
+        &original,
+        &resigned,
+        &fork,
+    );
+    let healthy = |w: &SqliteKeyLogWitness, v: &SqlitePinnedKeyLogVerifier| {
+        assert_eq!(w.pin().test_unwrap().as_ref(), Some(&pin));
+        assert_eq!(v.pin().test_unwrap().as_ref(), Some(&pin));
+        assert!(w.conflicts().test_unwrap().is_empty());
+        assert!(v.conflicts().test_unwrap().is_empty());
+        for rows in [w.gossip_observations(), v.gossip_observations()] {
+            assert_eq!(
+                rows.test_unwrap().as_slice(),
+                std::slice::from_ref(&original)
+            );
+        }
+    };
+    healthy(&witness, &verifier);
+    drop((witness, verifier));
+    let witness = fixture.witness(&witness_path, 0);
+    let open_verifier = || {
+        SqlitePinnedKeyLogVerifier::open(
+            &verifier_path,
+            fixture.policy.clone(),
+            Arc::new(FixedClock(5_000)),
+        )
+    };
+    let verifier = open_verifier().test_unwrap();
+    healthy(&witness, &verifier);
+
+    // Retry the exact suppressed observation. Both stores must now retain
+    // the disagreement without advancing their accepted histories.
+    for result in [witness.import_gossip(&fork), verifier.import_gossip(&fork)] {
+        assert!(matches!(result, Err(KeyringError::EquivocationDetected)));
+    }
+    for rows in [
+        witness.gossip_observations(),
+        verifier.gossip_observations(),
+    ] {
+        let rows = rows.test_unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&original));
+        assert!(rows.contains(&fork));
+    }
+    for conflicts in [witness.conflicts(), verifier.conflicts()] {
+        let pairs = conflicts.test_unwrap();
+        assert_eq!(pairs.len(), 1);
+        let hashes = [
+            pairs[0].first.checkpoint_hash().test_unwrap(),
+            pairs[0].conflicting.checkpoint_hash().test_unwrap(),
+        ];
+        assert!(hashes.contains(&pin.checkpoint_hash));
+        assert!(hashes.contains(&fork.checkpoint.checkpoint_hash().test_unwrap()));
+    }
+    assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+    assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&pin));
+    drop((witness, verifier));
+    assert!(matches!(
+        open_verifier(),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    assert!(matches!(
+        SqliteKeyLogWitness::open(
+            &witness_path,
+            fixture.policy.clone(),
+            WitnessId::new("witness.a").test_unwrap(),
+            Fixture::witness_signer(0),
+            Arc::new(FixedClock(5_000)),
+        ),
+        Err(KeyringError::EquivocationDetected)
+    ));
+}
+
 #[test]
 fn review_witness_refuses_candidate_conflicting_with_retained_gossip() {
     let directory = private_tempdir().test_unwrap();
@@ -751,8 +978,12 @@ fn contiguous_sync_activation_fresh_verifier_and_monitor_preserve_pins() {
     let mut future_commit = full.activation_commits[0].body.clone();
     future_commit.committed_at = 5_101;
     let mut future_activation = full.clone();
-    future_activation.activation_commits[0] =
-        SignedKeyActivationCommit::sign(future_commit, &fixture.operator).test_unwrap();
+    future_activation.activation_commits[0] = SignedKeyActivationCommit::sign(
+        future_commit,
+        full.activation_commits[0].witness_signatures.clone(),
+        &fixture.operator,
+    )
+    .test_unwrap();
     let future_verifier = SqlitePinnedKeyLogVerifier::provision(
         trusted_temp_path(&directory, "future-verifier.sqlite"),
         fixture.policy.clone(),

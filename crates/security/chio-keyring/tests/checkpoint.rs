@@ -3,10 +3,11 @@ use chio_test_support::prelude::*;
 use std::collections::BTreeMap;
 
 use chio_core_types::canonical::UntrustedJsonError;
-use chio_core_types::{sha256, AuthorityRole, RoleSigner, Signer};
+use chio_core_types::{canonical_json_bytes, sha256, AuthorityRole, RoleSigner, Signer};
 use chio_keyring::{
-    KeyLogCheckpointExpectation, KeyringError, LogId, SignedKeyLogCheckpoint, WitnessId,
-    WitnessSignature, KEY_LOG_CHECKPOINT_SCHEMA, MAX_WITNESS_SIGNATURES,
+    EventId, KeyActivationCommitBody, KeyLogCheckpointExpectation, KeyringError, LogId,
+    SignedKeyActivationCommit, SignedKeyLogCheckpoint, WitnessId, WitnessSignature,
+    KEY_ACTIVATION_COMMIT_SCHEMA, KEY_LOG_CHECKPOINT_SCHEMA, MAX_WITNESS_SIGNATURES,
 };
 
 #[path = "support/keys.rs"]
@@ -76,6 +77,23 @@ fn checkpoint_operator_signature_and_identity_are_canonical() {
     let canonical = checkpoint.canonical_body_bytes().test_unwrap();
     let restored_body: chio_keyring::KeyLogCheckpointBody =
         serde_json::from_slice(&canonical).test_unwrap();
+
+    let mut body_input = b"chio.key-log.checkpoint-body.v1\0".to_vec();
+    body_input.extend(canonical_json_bytes(&checkpoint.body).test_unwrap());
+    let identity = checkpoint.checkpoint_hash().test_unwrap();
+    assert_eq!(identity, sha256(&body_input));
+    // The retired envelope commitment excluded witnesses but included the
+    // operator signature. Reconstruct it without using either hash helper.
+    let mut old_input = b"chio.key-log.checkpoint-envelope.v1\0".to_vec();
+    old_input.extend(
+        canonical_json_bytes(&serde_json::json!({
+            "body": checkpoint.body,
+            "operator_key_id": checkpoint.operator_key_id,
+            "operator_signature": checkpoint.operator_signature,
+        }))
+        .test_unwrap(),
+    );
+    assert_ne!(identity, sha256(&old_input));
 
     assert_eq!(restored_body, checkpoint.body);
     checkpoint
@@ -155,14 +173,47 @@ fn witness_signatures_bind_checkpoint_hash_and_require_distinct_known_quorum() {
     assert_eq!(checkpoint.checkpoint_hash().test_unwrap(), identity_before);
     assert_eq!(checkpoint.verify_witnesses(&keys).test_unwrap().len(), 2);
 
+    // ARC #2054 K2: witnesses bind only the checkpoint body. The operator
+    // signature still needs its own check against the independent pin.
+    let pin = operator.public_key().test_unwrap();
+    let mut resigned =
+        SignedKeyLogCheckpoint::sign(checkpoint.body.clone(), &operator).test_unwrap();
+    assert_ne!(resigned.operator_signature, checkpoint.operator_signature);
+    resigned.witness_signatures = checkpoint.witness_signatures.clone();
+    resigned.verify_operator(&pin).test_unwrap();
+    assert_eq!(resigned.checkpoint_hash().test_unwrap(), identity_before);
+    assert_eq!(resigned.verify_witnesses(&keys).test_unwrap().len(), 2);
+
     let mut altered_operator_envelope = checkpoint.clone();
     altered_operator_envelope.operator_signature =
         checkpoint_issued_at(&operator, 2_000).operator_signature;
-    let result = altered_operator_envelope.verify_witness_signatures(&keys);
-    assert!(
-        matches!(result, Err(KeyringError::InvalidSignature)),
-        "{result:?}"
+    assert!(matches!(
+        altered_operator_envelope.verify_operator(&pin),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert_eq!(
+        altered_operator_envelope.checkpoint_hash().test_unwrap(),
+        identity_before
     );
+    assert_eq!(
+        altered_operator_envelope
+            .verify_witnesses(&keys)
+            .test_unwrap()
+            .len(),
+        2
+    );
+
+    let mut changed = checkpoint.clone();
+    changed.body.issued_at = 2_000;
+    assert_ne!(changed.checkpoint_hash().test_unwrap(), identity_before);
+    assert!(matches!(
+        changed.verify_operator(&pin),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert!(matches!(
+        changed.verify_witness_signatures(&keys),
+        Err(KeyringError::InvalidSignature)
+    ));
 
     let mut insufficient = checkpoint.clone();
     insufficient.witness_signatures.pop();
@@ -250,4 +301,138 @@ fn checkpoint_validation_rejects_root_size_sequence_and_predecessor_mismatch() {
         ),
         "{tree_size_result:?}"
     );
+}
+
+fn activation(operator: &RoleSigner) -> SignedKeyActivationCommit {
+    let head = checkpoint(operator);
+    let witnesses = [("witness.a", 20), ("witness.b", 21)].map(|(id, seed)| {
+        WitnessSignature::sign(&head, WitnessId::new(id).test_unwrap(), &witness(seed))
+            .test_unwrap()
+    });
+    let body = KeyActivationCommitBody {
+        schema: KEY_ACTIVATION_COMMIT_SCHEMA.to_string(),
+        log_id: head.body.log_id.clone(),
+        event_id: EventId::new("event.rotation").test_unwrap(),
+        checkpoint_hash: head.checkpoint_hash().test_unwrap(),
+        checkpoint_sequence: head.body.checkpoint_sequence,
+        tree_size: head.body.tree_size,
+        root_hash: head.body.root_hash,
+        event_leaf_hash: head.body.root_hash,
+        witness_ids: witnesses
+            .iter()
+            .map(|slot| slot.witness_id.clone())
+            .collect(),
+        committed_at: head.body.issued_at + 10,
+        signing_epoch: 1,
+    };
+    SignedKeyActivationCommit::sign(body, witnesses.into(), operator).test_unwrap()
+}
+
+fn reject_activation_wire(value: &impl serde::Serialize, case: &str) {
+    let bytes = canonical_json_bytes(value).test_unwrap();
+    assert!(
+        matches!(
+            SignedKeyActivationCommit::from_canonical_bytes(&bytes),
+            Err(KeyringError::UntrustedInput(UntrustedJsonError::Decode(_)))
+        ),
+        "wire accepted malformed activation or rejected it outside decoding: {case}"
+    );
+}
+
+#[test]
+fn activation_wire_requires_envelope_signatures_and_body_ids_only() {
+    let operator = operator(10);
+    let commit = activation(&operator);
+    let bytes = commit.canonical_bytes().test_unwrap();
+    let restored = SignedKeyActivationCommit::from_canonical_bytes(&bytes).test_unwrap();
+    assert_eq!(restored, commit);
+    restored
+        .verify_operator(&operator.public_key().test_unwrap())
+        .test_unwrap();
+
+    let wire = serde_json::to_value(&commit).test_unwrap();
+    let mut missing = wire.clone();
+    missing
+        .as_object_mut()
+        .test_unwrap()
+        .remove("witness_signatures")
+        .test_unwrap();
+    reject_activation_wire(&missing, "missing envelope signatures");
+    let mut missing = wire.clone();
+    missing["body"]
+        .as_object_mut()
+        .test_unwrap()
+        .remove("witness_ids")
+        .test_unwrap();
+    reject_activation_wire(&missing, "missing body IDs");
+    for (name, value) in [
+        (
+            "checkpoint_body_hash",
+            wire["body"]["checkpoint_hash"].clone(),
+        ),
+        (
+            "witness_set_hash",
+            serde_json::json!(sha256(b"retired witness set")),
+        ),
+        ("witness_signatures", wire["witness_signatures"].clone()),
+    ] {
+        let mut changed = wire.clone();
+        changed["body"][name] = value;
+        reject_activation_wire(&changed, name);
+    }
+}
+
+#[test]
+fn activation_signing_and_wire_require_the_same_bounded_ordered_witness_list() {
+    let operator = operator(10);
+    let commit = activation(&operator);
+    let reject = |case: &str, slots: Vec<WitnessSignature>, match_ids: bool| {
+        let mut changed = commit.clone();
+        changed.witness_signatures = slots;
+        if match_ids {
+            changed.body.witness_ids = changed
+                .witness_signatures
+                .iter()
+                .map(|slot| slot.witness_id.clone())
+                .collect();
+        }
+        reject_activation_wire(&changed, case);
+        assert!(
+            matches!(
+                SignedKeyActivationCommit::sign(
+                    changed.body,
+                    changed.witness_signatures,
+                    &operator
+                ),
+                Err(KeyringError::InvalidWitnessActivation)
+            ),
+            "signing accepted {case}"
+        );
+    };
+    let a = commit.witness_signatures[0].clone();
+    let b = commit.witness_signatures[1].clone();
+    let c = WitnessSignature::sign(
+        &checkpoint(&operator),
+        WitnessId::new("witness.c").test_unwrap(),
+        &witness(22),
+    )
+    .test_unwrap();
+    reject("missing slot", vec![a.clone()], false);
+    reject("extra slot", vec![a.clone(), b.clone(), c.clone()], false);
+    reject("substituted slot", vec![a.clone(), c], false);
+    reject("reordered slots", vec![b.clone(), a.clone()], false);
+    reject("duplicate slots", vec![a.clone(), a.clone()], false);
+    reject("matching empty lists", vec![], true);
+    reject("matching unordered lists", vec![b, a.clone()], true);
+    reject("matching duplicate lists", vec![a.clone(), a.clone()], true);
+
+    // Isolate structural bounds with distinct ordered labels. Roster trust
+    // and verification of each witness are separate history checks.
+    let oversized = (0..=MAX_WITNESS_SIGNATURES)
+        .map(|index| WitnessSignature {
+            witness_id: WitnessId::new(format!("witness.{index:03}")).test_unwrap(),
+            signature: a.signature.clone(),
+        })
+        .collect();
+    reject("matching oversized lists", oversized, true);
 }

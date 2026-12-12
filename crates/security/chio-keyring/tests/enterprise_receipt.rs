@@ -3,13 +3,16 @@ use chio_test_support::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chio_core_types::{canonical_json_bytes, AuthorityRole, Keypair, RoleSigner, Signer};
+use chio_core_types::{
+    canonical_json_bytes, sha256, sign_wrapped, AuthorityRole, Hash, Keypair, RoleSigner, Signer,
+};
 use chio_keyring::{
     AuthorityId, BootstrapAuthorization, EventId, EventReason, KeyEnterpriseReceiptOutcome,
     KeyEnterpriseReceiptStage, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation,
-    KeyLogPolicy, KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
-    RecoveryPolicyId, SignedKeyEnterpriseReceipt, SignedKeyLogEvent, SigningTopology,
-    SqliteKeyLogStore, WitnessId, WitnessRosterId, WitnessSignature, KEY_LOG_EVENT_SCHEMA,
+    KeyLogPolicy, KeyLogPolicyConfig, KeyringError, LogId, NewKeyProofOfPossession,
+    OldKeyAuthorization, RecoveryPolicyId, SignedKeyActivationCommit, SignedKeyEnterpriseReceipt,
+    SignedKeyLogCheckpoint, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore, WitnessId,
+    WitnessRosterId, WitnessSignature, KEY_ENTERPRISE_RECEIPT_SCHEMA, KEY_LOG_EVENT_SCHEMA,
 };
 use serde_json::Value;
 
@@ -192,7 +195,7 @@ fn production_store_emits_pending_and_active_enterprise_receipts_atomically() {
         vec![genesis_pending.body.receipt_id.clone()]
     );
     assert_eq!(
-        rotation_pending.body.event_hash,
+        rotation_pending.body.event_body_hash,
         rotation.event_hash().test_unwrap()
     );
     assert_eq!(
@@ -251,6 +254,21 @@ fn production_store_emits_pending_and_active_enterprise_receipts_atomically() {
         .verify_against(&rotation, &witnessed_checkpoint, &policy, Some(activation))
         .test_unwrap();
 
+    check_body_domains(active, &rotation, &witnessed_checkpoint, activation);
+    let resigned = fixture.rotation(&genesis, &new);
+    assert_eq!(rotation.body, resigned.body);
+    assert_ne!(rotation.authorizations, resigned.authorizations);
+    resigned
+        .verify_rotation(&fixture.old.public_key())
+        .test_unwrap();
+    check_resigned_evidence(
+        &fixture,
+        active,
+        &resigned,
+        &witnessed_checkpoint,
+        activation,
+    );
+
     let retry = store
         .activate_rotation(&rotation.body.event_id, &checkpoint_hash, &fixture.operator)
         .test_unwrap();
@@ -260,6 +278,130 @@ fn production_store_emits_pending_and_active_enterprise_receipts_atomically() {
     drop(store);
     let reopened = SqliteKeyLogStore::open(&path, policy).test_unwrap();
     assert_eq!(reopened.load_enterprise_receipts().test_unwrap(), receipts);
+}
+
+// Derive the identities from literal wire domains and unsigned bodies,
+// independently of the key-log hashing and receipt construction helpers.
+fn check_body_domains(
+    receipt: &SignedKeyEnterpriseReceipt,
+    event: &SignedKeyLogEvent,
+    checkpoint: &SignedKeyLogCheckpoint,
+    activation: &SignedKeyActivationCommit,
+) {
+    fn digest(domain: &[u8], value: &impl serde::Serialize) -> Hash {
+        let mut bytes = domain.to_vec();
+        bytes.push(0);
+        bytes.extend(canonical_json_bytes(value).test_unwrap());
+        sha256(&bytes)
+    }
+    let body = &receipt.body;
+    let tx = digest(b"chio.key-log.enterprise-transaction-id.v2", &event.body);
+    assert_eq!(body.transaction_id, format!("key-tx:{}", tx.to_hex()));
+    assert_eq!(
+        body.event_body_hash,
+        digest(b"chio.key-log.event-body-digest.v1", &event.body)
+    );
+    assert_eq!(
+        body.checkpoint_hash,
+        digest(b"chio.key-log.checkpoint-body.v1", &checkpoint.body)
+    );
+    assert_eq!(
+        body.activation_commit_hash,
+        Some(digest(
+            b"chio.key-log.activation-commit-body.v1",
+            &activation.body
+        ))
+    );
+    let reference = serde_json::json!({
+        "transaction_id": body.transaction_id,
+        "stage": "active",
+        "checkpoint_hash": body.checkpoint_hash,
+    });
+    let id = digest(b"chio.key-log.enterprise-receipt-id.v1", &reference);
+    assert_eq!(body.receipt_id, format!("key-receipt:{}", id.to_hex()));
+    let wire = serde_json::to_value(body).test_unwrap();
+    assert_eq!(
+        wire["event_body_hash"],
+        serde_json::json!(body.event_body_hash)
+    );
+    assert!(wire.get("event_hash").is_none());
+    assert!(wire.get("event_envelope_hash").is_none());
+}
+
+fn check_resigned_evidence(
+    fixture: &Fixture,
+    receipt: &SignedKeyEnterpriseReceipt,
+    event: &SignedKeyLogEvent,
+    checkpoint: &SignedKeyLogCheckpoint,
+    activation: &SignedKeyActivationCommit,
+) {
+    let policy = fixture.policy();
+    let mut head =
+        SignedKeyLogCheckpoint::sign(checkpoint.body.clone(), &fixture.operator).test_unwrap();
+    assert_ne!(head.operator_signature, checkpoint.operator_signature);
+    let sign = |id, witness: &RoleSigner| {
+        WitnessSignature::sign(&head, WitnessId::new(id).test_unwrap(), witness).test_unwrap()
+    };
+    let signatures = vec![
+        sign("witness.a", &fixture.witness_a),
+        sign("witness.b", &fixture.witness_b),
+    ];
+    let substitute = sign("witness.c", &fixture.witness_c);
+    let wrong_key = sign("witness.a", &fixture.witness_c);
+    assert_ne!(signatures, activation.witness_signatures);
+    let mut commit =
+        SignedKeyActivationCommit::sign(activation.body.clone(), signatures, &fixture.operator)
+            .test_unwrap();
+    assert_ne!(commit.operator_signature, activation.operator_signature);
+    head.witness_signatures = checkpoint.witness_signatures.clone();
+    receipt
+        .verify_against(event, &head, &policy, Some(&commit))
+        .test_unwrap();
+
+    // A legitimate re-signing of the receipt's witnesses also needs a fresh
+    // operator signature over the receipt itself, while its ID stays fixed.
+    let mut updated = receipt.clone();
+    updated.body.witness_signatures = commit.witness_signatures.clone();
+    let resign = |record: &mut SignedKeyEnterpriseReceipt| {
+        record.operator_signature = sign_wrapped(
+            &fixture.operator,
+            KEY_ENTERPRISE_RECEIPT_SCHEMA,
+            &record.body,
+        )
+        .test_unwrap()
+        .0
+        .signature;
+    };
+    assert!(matches!(
+        updated.verify_operator(&fixture.operator.public_key().test_unwrap()),
+        Err(KeyringError::InvalidSignature)
+    ));
+    resign(&mut updated);
+    updated
+        .verify_against(event, &head, &policy, Some(&commit))
+        .test_unwrap();
+
+    // A valid majority with a different member cannot replace the ordered set.
+    updated.body.witness_signatures[1] = substitute;
+    resign(&mut updated);
+    assert!(matches!(
+        updated.verify_against(event, &head, &policy, Some(&commit)),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+
+    // An operator signature alone cannot make a wrong witness key valid.
+    updated.body.witness_signatures = receipt.body.witness_signatures.clone();
+    updated.body.witness_signatures[0] = wrong_key.clone();
+    resign(&mut updated);
+    assert!(matches!(
+        updated.verify_against(event, &head, &policy, Some(&commit)),
+        Err(KeyringError::InvalidSignature)
+    ));
+    commit.witness_signatures[0] = wrong_key;
+    assert!(matches!(
+        receipt.verify_against(event, &head, &policy, Some(&commit)),
+        Err(KeyringError::InvalidSignature)
+    ));
 }
 
 #[test]
@@ -312,7 +454,7 @@ fn review_activated_checkpoint_preserves_committed_witness_set_after_late_signat
     let stored = store.store_witness_signature(&hash, &late).test_unwrap();
     assert_eq!(
         stored.checkpoint.witness_signatures,
-        committed[0].body.witness_signatures
+        committed[0].witness_signatures
     );
 
     // A genuine witness signature, but over another checkpoint's statement.

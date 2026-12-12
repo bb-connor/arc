@@ -602,14 +602,14 @@ impl WitnessedActivationSet {
                 .get(checkpoint_index)
                 .ok_or(KeyringError::NumericRange)?;
             let mut witnessed_checkpoint = checkpoint.clone();
-            witnessed_checkpoint.witness_signatures = commit.body.witness_signatures.clone();
+            witnessed_checkpoint
+                .witness_signatures
+                .clone_from(&commit.witness_signatures);
             witnessed_checkpoint.verify_witnesses(&policy.witness_keys)?;
-            if commit.body.checkpoint_body_hash != checkpoint.checkpoint_body_hash()?
-                || commit.body.checkpoint_sequence != checkpoint.body.checkpoint_sequence
+            if commit.body.checkpoint_sequence != checkpoint.body.checkpoint_sequence
                 || commit.body.tree_size != checkpoint.body.tree_size
                 || commit.body.root_hash != checkpoint.body.root_hash
                 || commit.body.event_leaf_hash != event.merkle_leaf_hash()?
-                || commit.body.witness_set_hash != witnessed_checkpoint.witness_set_hash()?
             {
                 return Err(KeyringError::InvalidWitnessActivation);
             }

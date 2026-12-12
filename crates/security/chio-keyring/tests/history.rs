@@ -175,16 +175,19 @@ impl HistoryFixture {
                 log_id: self.policy.log_id().clone(),
                 event_id: self.events[1].body.event_id.clone(),
                 checkpoint_hash: self.checkpoints[1].checkpoint_hash().test_unwrap(),
-                checkpoint_body_hash: self.checkpoints[1].checkpoint_body_hash().test_unwrap(),
                 checkpoint_sequence: self.checkpoints[1].body.checkpoint_sequence,
                 tree_size: self.checkpoints[1].body.tree_size,
                 root_hash: self.checkpoints[1].body.root_hash,
                 event_leaf_hash: self.events[1].merkle_leaf_hash().test_unwrap(),
-                witness_set_hash: self.checkpoints[1].witness_set_hash().test_unwrap(),
-                witness_signatures: self.checkpoints[1].witness_signatures.clone(),
+                witness_ids: self.checkpoints[1]
+                    .witness_signatures
+                    .iter()
+                    .map(|slot| slot.witness_id.clone())
+                    .collect(),
                 committed_at: 3_100,
                 signing_epoch: 1,
             },
+            self.checkpoints[1].witness_signatures.clone(),
             &self.operator,
         )
         .test_unwrap()
@@ -250,13 +253,20 @@ fn history_rejects_omission_fork_chain_break_and_insufficient_witnesses() {
     let commit = SignedKeyActivationCommit::sign(
         KeyActivationCommitBody {
             checkpoint_hash: insufficient[1].checkpoint_hash().test_unwrap(),
-            witness_set_hash: insufficient[1].witness_set_hash().test_unwrap(),
-            witness_signatures: insufficient[1].witness_signatures.clone(),
+            witness_ids: insufficient[1]
+                .witness_signatures
+                .iter()
+                .map(|slot| slot.witness_id.clone())
+                .collect(),
             ..fixture.commit().body
         },
+        insufficient[1].witness_signatures.clone(),
         &fixture.operator,
     )
     .test_unwrap();
+    commit
+        .verify_operator(&fixture.operator.public_key().test_unwrap())
+        .test_unwrap();
     assert!(WitnessedActivationSet::verify_complete(
         &fixture.events,
         &insufficient,
@@ -269,8 +279,10 @@ fn history_rejects_omission_fork_chain_break_and_insufficient_witnesses() {
 #[test]
 fn activation_commit_signature_epoch_and_time_are_verified() {
     let fixture = HistoryFixture::new();
-    let mut wrong_signer = fixture.commit();
-    wrong_signer = SignedKeyActivationCommit::sign(wrong_signer.body, &operator(99)).test_unwrap();
+    let original = fixture.commit();
+    let wrong_signer =
+        SignedKeyActivationCommit::sign(original.body, original.witness_signatures, &operator(99))
+            .test_unwrap();
     assert!(WitnessedActivationSet::verify_complete(
         &fixture.events,
         &fixture.checkpoints,
@@ -284,6 +296,7 @@ fn activation_commit_signature_epoch_and_time_are_verified() {
             committed_at: 2_999,
             ..fixture.commit().body
         },
+        fixture.checkpoints[1].witness_signatures.clone(),
         &fixture.operator,
     )
     .test_unwrap();
@@ -300,6 +313,7 @@ fn activation_commit_signature_epoch_and_time_are_verified() {
             signing_epoch: 2,
             ..fixture.commit().body
         },
+        fixture.checkpoints[1].witness_signatures.clone(),
         &fixture.operator,
     )
     .test_unwrap();
@@ -310,4 +324,37 @@ fn activation_commit_signature_epoch_and_time_are_verified() {
         &fixture.policy,
     )
     .is_err());
+}
+
+#[test]
+fn activation_operator_rejects_substituted_or_truncated_witness_envelope() {
+    let fixture = HistoryFixture::new();
+    let pin = fixture.operator.public_key().test_unwrap();
+    let mut commit = fixture.commit();
+    commit.verify_operator(&pin).test_unwrap();
+
+    // C is an authorized witness for this same checkpoint. [A, C] remains
+    // sorted and quorate, but the operator signed exactly [A, B].
+    let third = witness(22);
+    let checkpoint = &fixture.checkpoints[1];
+    let replacement = WitnessSignature::sign(
+        checkpoint,
+        WitnessId::new("witness.c").test_unwrap(),
+        &third,
+    )
+    .test_unwrap();
+    replacement
+        .verify(checkpoint, &third.public_key().test_unwrap())
+        .test_unwrap();
+    commit.witness_signatures[1] = replacement;
+    assert!(matches!(
+        commit.verify_operator(&pin),
+        Err(chio_keyring::KeyringError::InvalidWitnessActivation)
+    ));
+
+    commit.witness_signatures.truncate(1);
+    assert!(matches!(
+        commit.verify_operator(&pin),
+        Err(chio_keyring::KeyringError::InvalidWitnessActivation)
+    ));
 }

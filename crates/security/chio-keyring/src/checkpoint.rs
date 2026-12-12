@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::marker::PhantomData;
+
+use chio_core_types::canonical::JsonObject;
 
 use chio_core_types::{
     canonical_json_bytes, sha256, AuthorityRole, CanonicalBytes, Hash, KeyId, PublicKey,
@@ -11,35 +14,40 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::signing::{sign_role_value, verify_role_value};
 use crate::{KeyringError, LogId, Result, WitnessId};
 
+mod wire;
+
 pub const KEY_LOG_CHECKPOINT_SCHEMA: &str = "chio.key-log.checkpoint.v1";
 pub const KEY_ACTIVATION_COMMIT_SCHEMA: &str = "chio.key-log.activation-commit.v1";
-const CHECKPOINT_HASH_DOMAIN: &[u8] = b"chio.key-log.checkpoint-envelope.v1\0";
 const CHECKPOINT_BODY_HASH_DOMAIN: &[u8] = b"chio.key-log.checkpoint-body.v1\0";
 pub const KEY_LOG_WITNESS_STATEMENT_SCHEMA: &str = "chio.key-log.witness-statement.v1";
-const WITNESS_SET_HASH_DOMAIN: &[u8] = b"chio.key-log.witness-set.v1\0";
 pub const MAX_WITNESS_SIGNATURES: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct KeyLogCheckpointBody {
     pub schema: String,
     pub log_id: LogId,
     pub checkpoint_sequence: u64,
     pub tree_size: u64,
     pub root_hash: Hash,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_checkpoint_hash: Option<Hash>,
     pub issued_at: u64,
 }
 
 impl KeyLogCheckpointBody {
+    fn check_schema(&self) -> Result<()> {
+        if self.schema != KEY_LOG_CHECKPOINT_SCHEMA {
+            return Err(KeyringError::UnsupportedSchema(self.schema.clone()));
+        }
+        Ok(())
+    }
+
     pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self> {
         crate::from_bounded_json(bytes)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WitnessSignature {
     pub witness_id: WitnessId,
     pub signature: Signature,
@@ -70,7 +78,7 @@ struct SignedKeyLogCheckpointWire {
     body: KeyLogCheckpointBody,
     operator_key_id: KeyId,
     operator_signature: Signature,
-    #[serde(default, deserialize_with = "deserialize_witness_signatures")]
+    #[serde(default, deserialize_with = "deserialize_witness_items")]
     witness_signatures: Vec<WitnessSignature>,
 }
 
@@ -79,7 +87,7 @@ impl<'de> Deserialize<'de> for SignedKeyLogCheckpoint {
     where
         D: Deserializer<'de>,
     {
-        let wire = SignedKeyLogCheckpointWire::deserialize(deserializer)?;
+        let JsonObject(wire) = JsonObject::<SignedKeyLogCheckpointWire>::deserialize(deserializer)?;
         if wire
             .witness_signatures
             .array_windows::<2>()
@@ -98,19 +106,18 @@ impl<'de> Deserialize<'de> for SignedKeyLogCheckpoint {
     }
 }
 
-fn deserialize_witness_signatures<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Vec<WitnessSignature>, D::Error>
+fn deserialize_witness_items<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
+    T: Deserialize<'de>,
 {
-    struct WitnessVisitor;
+    struct WitnessVisitor<T>(PhantomData<T>);
 
-    impl<'de> Visitor<'de> for WitnessVisitor {
-        type Value = Vec<WitnessSignature>;
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for WitnessVisitor<T> {
+        type Value = Vec<T>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("at most 64 sorted witness signatures")
+            formatter.write_str("at most 64 witness entries")
         }
 
         fn visit_seq<A>(self, mut sequence: A) -> std::result::Result<Self::Value, A::Error>
@@ -121,9 +128,7 @@ where
                 .size_hint()
                 .is_some_and(|size| size > MAX_WITNESS_SIGNATURES)
             {
-                return Err(serde::de::Error::custom(
-                    "witness signature count exceeds 64",
-                ));
+                return Err(serde::de::Error::custom("witness entry count exceeds 64"));
             }
             let capacity = sequence
                 .size_hint()
@@ -132,9 +137,7 @@ where
             let mut signatures = Vec::with_capacity(capacity);
             while let Some(signature) = sequence.next_element()? {
                 if signatures.len() == MAX_WITNESS_SIGNATURES {
-                    return Err(serde::de::Error::custom(
-                        "witness signature count exceeds 64",
-                    ));
+                    return Err(serde::de::Error::custom("witness entry count exceeds 64"));
                 }
                 signatures.push(signature);
             }
@@ -142,15 +145,7 @@ where
         }
     }
 
-    deserializer.deserialize_seq(WitnessVisitor)
-}
-
-#[derive(Serialize)]
-#[serde(deny_unknown_fields)]
-struct CheckpointCommitment<'a> {
-    body: &'a KeyLogCheckpointBody,
-    operator_key_id: KeyId,
-    operator_signature: &'a Signature,
+    deserializer.deserialize_seq(WitnessVisitor(PhantomData))
 }
 
 #[derive(Serialize)]
@@ -160,31 +155,28 @@ struct WitnessStatement {
     checkpoint_hash: Hash,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct KeyActivationCommitBody {
     pub schema: String,
     pub log_id: LogId,
     pub event_id: crate::EventId,
     pub checkpoint_hash: Hash,
-    pub checkpoint_body_hash: Hash,
     pub checkpoint_sequence: u64,
     pub tree_size: u64,
     pub root_hash: Hash,
     pub event_leaf_hash: Hash,
-    pub witness_set_hash: Hash,
-    #[serde(deserialize_with = "deserialize_witness_signatures")]
-    pub witness_signatures: Vec<WitnessSignature>,
+    /// Ordered witness identities. Their signatures are carried on the envelope.
+    pub witness_ids: Vec<WitnessId>,
     pub committed_at: u64,
     pub signing_epoch: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SignedKeyActivationCommit {
     pub body: KeyActivationCommitBody,
     pub operator_key_id: KeyId,
     pub operator_signature: Signature,
+    pub witness_signatures: Vec<WitnessSignature>,
 }
 
 impl SignedKeyLogCheckpoint {
@@ -194,6 +186,7 @@ impl SignedKeyLogCheckpoint {
 
     /// `operator` must be bound to [`AuthorityRole::KeyLogOperator`].
     pub fn sign(body: KeyLogCheckpointBody, operator: &RoleSigner) -> Result<Self> {
+        body.check_schema()?;
         let outcome = sign_role_value(
             operator,
             AuthorityRole::KeyLogOperator,
@@ -212,35 +205,24 @@ impl SignedKeyLogCheckpoint {
         Ok(canonical_json_bytes(&self.body)?)
     }
 
+    /// Stable identity of a checkpoint. Neither a fresh operator signature
+    /// nor additional witness signatures change the head it identifies.
     pub fn checkpoint_hash(&self) -> Result<Hash> {
-        let canonical = canonical_json_bytes(&CheckpointCommitment {
-            body: &self.body,
-            operator_key_id: self.operator_key_id,
-            operator_signature: &self.operator_signature,
-        })?;
-        domain_hash(CHECKPOINT_HASH_DOMAIN, &canonical)
+        domain_hash(CHECKPOINT_BODY_HASH_DOMAIN, &self.canonical_body_bytes()?)
     }
 
     /// The 152-byte signing wrapper of the checkpoint body under
     /// `chio.key-log.checkpoint.v1`: what a seal over this head signs.
     pub fn seal_wrapper(&self) -> Result<SigningWrapper> {
+        self.body.check_schema()?;
         Ok(SigningWrapper::new(
             KEY_LOG_CHECKPOINT_SCHEMA,
             &CanonicalBytes::from_serializable(&self.body)?,
         )?)
     }
 
-    pub fn checkpoint_body_hash(&self) -> Result<Hash> {
-        let canonical = canonical_json_bytes(&self.body)?;
-        domain_hash(CHECKPOINT_BODY_HASH_DOMAIN, &canonical)
-    }
-
-    pub fn witness_set_hash(&self) -> Result<Hash> {
-        let canonical = canonical_json_bytes(&self.witness_signatures)?;
-        domain_hash(WITNESS_SET_HASH_DOMAIN, &canonical)
-    }
-
     pub fn verify_operator(&self, operator_key: &PublicKey) -> Result<()> {
+        self.body.check_schema()?;
         if operator_key.id() != self.operator_key_id {
             return Err(KeyringError::InvalidSignature);
         }
@@ -302,9 +284,7 @@ impl SignedKeyLogCheckpoint {
     }
 
     pub fn validate(&self, expected: KeyLogCheckpointExpectation<'_>) -> Result<()> {
-        if self.body.schema != KEY_LOG_CHECKPOINT_SCHEMA {
-            return Err(KeyringError::UnsupportedSchema(self.body.schema.clone()));
-        }
+        self.body.check_schema()?;
         if &self.body.log_id != expected.log_id {
             return Err(KeyringError::IdentityMismatch);
         }
@@ -334,13 +314,43 @@ impl SignedKeyLogCheckpoint {
     }
 }
 
+impl KeyActivationCommitBody {
+    fn validate_witness_ids(&self) -> Result<()> {
+        if self.schema != KEY_ACTIVATION_COMMIT_SCHEMA
+            || !(1..=MAX_WITNESS_SIGNATURES).contains(&self.witness_ids.len())
+            || !self.witness_ids.is_sorted_by(|a, b| a < b)
+        {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
+        Ok(())
+    }
+
+    fn validate_witness_slots(&self, signatures: &[WitnessSignature]) -> Result<()> {
+        self.validate_witness_ids()?;
+        if signatures.len() != self.witness_ids.len()
+            || self
+                .witness_ids
+                .iter()
+                .ne(signatures.iter().map(|slot| &slot.witness_id))
+        {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
+        Ok(())
+    }
+}
+
 impl SignedKeyActivationCommit {
     pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self> {
         crate::from_bounded_json(bytes)
     }
 
     /// `operator` must be bound to [`AuthorityRole::KeyLogOperator`].
-    pub fn sign(body: KeyActivationCommitBody, operator: &RoleSigner) -> Result<Self> {
+    pub fn sign(
+        body: KeyActivationCommitBody,
+        witness_signatures: Vec<WitnessSignature>,
+        operator: &RoleSigner,
+    ) -> Result<Self> {
+        body.validate_witness_slots(&witness_signatures)?;
         let outcome = sign_role_value(
             operator,
             AuthorityRole::KeyLogOperator,
@@ -350,13 +360,17 @@ impl SignedKeyActivationCommit {
         Ok(Self {
             body,
             operator_key_id: outcome.public_key.id(),
+            witness_signatures,
             operator_signature: outcome.signature,
         })
     }
 
+    /// Authenticate the operator and exact witness roster. The history
+    /// verifier also checks every witness signature against the independently
+    /// configured keys and requires a quorum for this checkpoint.
     pub fn verify_operator(&self, operator_key: &PublicKey) -> Result<()> {
-        if self.body.schema != KEY_ACTIVATION_COMMIT_SCHEMA
-            || operator_key.id() != self.operator_key_id
+        self.body.validate_witness_slots(&self.witness_signatures)?;
+        if operator_key.id() != self.operator_key_id
             || verify_role_value(
                 AuthorityRole::KeyLogOperator,
                 operator_key,
@@ -411,6 +425,7 @@ impl WitnessSignature {
 }
 
 fn witness_statement(checkpoint: &SignedKeyLogCheckpoint) -> Result<WitnessStatement> {
+    checkpoint.body.check_schema()?;
     Ok(WitnessStatement {
         schema: KEY_LOG_WITNESS_STATEMENT_SCHEMA,
         checkpoint_hash: checkpoint.checkpoint_hash()?,

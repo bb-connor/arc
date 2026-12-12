@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::{
     CheckpointConflictKind, CheckpointEquivocationEvidence, CheckpointGossip, KeyLogPolicy,
     KeyLogSyncResponse, KeyringError, Result, SignedKeyLogCheckpoint,
-    CHECKPOINT_EQUIVOCATION_SCHEMA, KEY_LOG_CHECKPOINT_SCHEMA,
+    CHECKPOINT_EQUIVOCATION_SCHEMA,
 };
 
 pub(crate) fn ensure_local_checkpoint(
@@ -43,11 +43,6 @@ fn verify_checkpoint_evidence(
     checkpoint: &SignedKeyLogCheckpoint,
     policy: &KeyLogPolicy,
 ) -> Result<()> {
-    if checkpoint.body.schema != KEY_LOG_CHECKPOINT_SCHEMA {
-        return Err(KeyringError::UnsupportedSchema(
-            checkpoint.body.schema.clone(),
-        ));
-    }
     checkpoint.verify_operator(&policy.operator_key)
 }
 
@@ -95,9 +90,8 @@ pub(crate) fn scoped_conflicts(
     Ok(local)
 }
 
-/// A pair proves equivocation only when different operator commitments
-/// claim the same position in the same log. Witnesses are not part of
-/// those commitments. Compare the checkpoint hashes used by the log.
+/// Different checkpoint bodies must claim the same position in one log.
+/// Re-signing a checkpoint or adding a witness is not a fork.
 fn validate_pair(evidence: &CheckpointEquivocationEvidence) -> Result<()> {
     let first = &evidence.first;
     let other = &evidence.conflicting;
@@ -121,39 +115,113 @@ fn validate_pair(evidence: &CheckpointEquivocationEvidence) -> Result<()> {
 /// Both stores retain the same evidence format. The caller owns the
 /// transaction and the decision whether a retained fork stops all replay.
 #[derive(Clone, Copy)]
-pub(crate) enum ConflictArchive {
+pub(crate) enum Archive {
     Verifier,
     Witness,
 }
 
-impl ConflictArchive {
-    fn table(self) -> &'static str {
+impl Archive {
+    fn gossip_table(self) -> &'static str {
+        match self {
+            Self::Verifier => "verifier_gossip",
+            Self::Witness => "witness_gossip",
+        }
+    }
+
+    /// Import is transactional. The caller authenticates the incoming
+    /// observation before writing, then authenticates the retained set before
+    /// committing. A duplicate may carry fresh operator or witness signatures.
+    pub(crate) fn persist_gossip(
+        self,
+        connection: &rusqlite::Transaction<'_>,
+        gossip: &CheckpointGossip,
+    ) -> Result<()> {
+        let bytes = canonical_json_bytes(gossip)?;
+        if bytes.len() > crate::MAX_CANONICAL_RECORD_BYTES {
+            return Err(KeyringError::StateInvariant(
+                "gossip observation exceeds byte limit",
+            ));
+        }
+        if !matches!(crate::from_bounded_json::<CheckpointGossip>(&bytes),
+            Ok(ref checked) if checked == gossip)
+        {
+            return Err(KeyringError::StateInvariant(
+                "gossip observation cannot round trip",
+            ));
+        }
+        let table = self.gossip_table();
+        let hash = gossip.checkpoint.checkpoint_hash()?.to_string();
+        let witness = gossip.witness_signature.witness_id.as_str();
+        let body = &gossip.checkpoint.body;
+        let sequence =
+            i64::try_from(body.checkpoint_sequence).map_err(|_| KeyringError::NumericRange)?;
+        let size = i64::try_from(body.tree_size).map_err(|_| KeyringError::NumericRange)?;
+        connection.execute(
+            &format!(
+                "INSERT INTO {table} (checkpoint_hash, witness_id, checkpoint_sequence, tree_size, canonical_gossip) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(checkpoint_hash, witness_id) DO NOTHING"
+            ),
+            params![hash, witness, sequence, size, bytes],
+        )?;
+        let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
+            .map_err(|_| KeyringError::NumericRange)?;
+        let stored: Option<Vec<u8>> = connection.query_row(
+            &format!(
+                "SELECT canonical_gossip FROM {table} WHERE checkpoint_hash = ?1 AND witness_id = ?2 \
+                 AND checkpoint_sequence = ?3 AND tree_size = ?4 AND length(canonical_gossip) <= ?5"
+            ),
+            params![hash, witness, sequence, size, limit],
+            |row| row.get(0),
+        ).optional()?;
+        let stored = stored.ok_or(KeyringError::StateInvariant(
+            "gossip observation was not retained",
+        ))?;
+        if stored != bytes {
+            let previous: CheckpointGossip = crate::from_bounded_json(&stored)?;
+            if previous.checkpoint.body != *body
+                || previous.checkpoint.operator_key_id != gossip.checkpoint.operator_key_id
+                || previous.witness_signature.witness_id != gossip.witness_signature.witness_id
+            {
+                return Err(KeyringError::StateInvariant(
+                    "gossip observation was not retained",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn conflict_table(self) -> &'static str {
         match self {
             Self::Verifier => "verifier_conflicts",
             Self::Witness => "witness_conflicts",
         }
     }
 
-    pub(crate) fn persist(
+    pub(crate) fn persist_conflict(
         self,
         connection: &Connection,
+        policy: &KeyLogPolicy,
         evidence: &CheckpointEquivocationEvidence,
     ) -> Result<()> {
+        // Apply the same authentication rules as reopen before making a
+        // rejected candidate part of the durable audit record.
+        for head in [&evidence.first, &evidence.conflicting] {
+            ensure_local_checkpoint(head, policy)?;
+            verify_checkpoint_evidence(head, policy)?;
+        }
         validate_pair(evidence)?;
         let bytes = canonical_json_bytes(evidence)?;
         // A bounded response can produce an oversized pair with a retained
         // checkpoint. Typed callers can also bypass wire-only witness checks.
-        if crate::from_bounded_json::<CheckpointEquivocationEvidence>(&bytes)
-            .as_ref()
-            .ok()
-            != Some(evidence)
+        if !matches!(crate::from_bounded_json::<CheckpointEquivocationEvidence>(&bytes),
+            Ok(ref checked) if checked == evidence)
         {
             return Err(KeyringError::StateInvariant(
                 "conflict evidence cannot round trip",
             ));
         }
         let hash = sha256(&bytes).to_string();
-        let table = self.table();
+        let table = self.conflict_table();
         connection.execute(
             &format!(
                 "INSERT INTO {table} (conflict_hash, canonical_evidence) VALUES (?1, ?2) \
@@ -178,14 +246,14 @@ impl ConflictArchive {
         Ok(())
     }
 
-    pub(crate) fn load(
+    pub(crate) fn load_conflicts(
         self,
         connection: &Connection,
     ) -> Result<Vec<CheckpointEquivocationEvidence>> {
         let mut statement = connection.prepare(&format!(
             "SELECT conflict_hash, CASE WHEN length(canonical_evidence) <= ?1 \
              THEN canonical_evidence END FROM {} ORDER BY conflict_hash",
-            self.table()
+            self.conflict_table()
         ))?;
         let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
             .map_err(|_| KeyringError::NumericRange)?;

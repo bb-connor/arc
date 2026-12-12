@@ -595,16 +595,20 @@ impl SqliteKeyLogStore {
                 log_id: self.policy.log_id.clone(),
                 event_id: event_id.clone(),
                 checkpoint_hash: *checkpoint_hash,
-                checkpoint_body_hash: stored.checkpoint.checkpoint_body_hash()?,
                 checkpoint_sequence: stored.checkpoint.body.checkpoint_sequence,
                 tree_size: stored.checkpoint.body.tree_size,
                 root_hash: stored.checkpoint.body.root_hash,
                 event_leaf_hash: event.merkle_leaf_hash()?,
-                witness_set_hash: stored.checkpoint.witness_set_hash()?,
-                witness_signatures: stored.checkpoint.witness_signatures.clone(),
+                witness_ids: stored
+                    .checkpoint
+                    .witness_signatures
+                    .iter()
+                    .map(|witness| witness.witness_id.clone())
+                    .collect(),
                 committed_at,
                 signing_epoch,
             },
+            stored.checkpoint.witness_signatures.clone(),
             operator,
         )?;
         activation_commits.push(activation.clone());
