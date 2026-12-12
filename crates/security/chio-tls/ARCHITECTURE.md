@@ -53,8 +53,8 @@ on certificates issued by `rcgen` in the test. They check the contents of both
 providers; a `Chio` handshake on `MLKEM1024` with ML-DSA-87; a client that
 offers `X25519` first and `MLKEM1024` second, which ends on `MLKEM1024`
 through a HelloRetryRequest; an External client that offers only
-`secp384r1MLKEM1024`, which ends on that group in one round; refusal of a
-stock rustls client, an External server, a P-384 key, an ML-DSA-65 chain and a
+`secp384r1MLKEM1024`, which ends on that group in one round; refusal of an
+`X25519`-only client, a stock rustls client, an External server, a P-384 key, an ML-DSA-65 chain and a
 classical-only peer; the leaf pin; required client authentication; an
 External handshake on `X25519MLKEM768`; the profile checks; empty and invalid
 inputs; the provider parts; and that `Identity` does not print key bytes.
