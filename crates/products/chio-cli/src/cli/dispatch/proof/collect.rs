@@ -1328,7 +1328,7 @@ fn write_collected_trust_roots(
             }
         ]
     });
-    sign_collected_json_artifact(&mut trust_roots, keypair)?;
+    sign_collected_json_artifact(&mut trust_roots, PROOF_ROOM_TRUST_ROOTS_SCHEMA, keypair)?;
     let path = bundle.join(PROOF_ROOM_TRUST_ROOTS_PATH);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -1338,19 +1338,24 @@ fn write_collected_trust_roots(
 
 fn sign_collected_json_artifact(
     value: &mut serde_json::Value,
+    schema_id: &'static str,
     keypair: &chio_core::Keypair,
 ) -> Result<(), CliError> {
     let object = value.as_object_mut().ok_or_else(|| {
         CliError::cli_other_error("collected proof artifact must be a JSON object")
     })?;
-    object.remove("signature");
-    let schema_id = object
+    let found = object
         .get("schema")
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| CliError::cli_other_error("collected proof artifact must carry a schema"))?
-        .to_owned();
+        .ok_or_else(|| CliError::cli_other_error("collected proof artifact must carry a schema"))?;
+    if found != schema_id {
+        return Err(CliError::cli_other_error(format!(
+            "collected proof artifact carries schema {found}, expected {schema_id}"
+        )));
+    }
+    object.remove("signature");
     let signature = chio_core::canonical::CanonicalBytes::from_serializable(value)
-        .and_then(|canonical| keypair.sign_wrapped(&schema_id, &canonical))
+        .and_then(|canonical| keypair.sign_wrapped(schema_id, &canonical))
         .map_err(|error| {
             CliError::cli_other_error(format!("failed to sign collected proof artifact: {error}"))
         })?;
@@ -1370,4 +1375,89 @@ fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     encoded.push(b' ');
     encoded.extend_from_slice(payload);
     encoded
+}
+
+#[cfg(test)]
+mod fixed_schema_tests {
+    use super::{sign_collected_json_artifact, PROOF_ROOM_TRUST_ROOTS_SCHEMA};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn test_keypair() -> chio_core::Keypair {
+        chio_core::Keypair::from_seed(&[0x5a; 32])
+    }
+
+    #[test]
+    fn collected_artifact_with_expected_schema_is_signed() -> TestResult {
+        let keypair = test_keypair();
+        let mut value = serde_json::json!({
+            "schema": PROOF_ROOM_TRUST_ROOTS_SCHEMA,
+            "id": "trust-roots-collected-test",
+            "roots": []
+        });
+        let unsigned = value.clone();
+        sign_collected_json_artifact(&mut value, PROOF_ROOM_TRUST_ROOTS_SCHEMA, &keypair)?;
+        let signature_hex = value
+            .get("signature")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("signed artifact must carry a signature")?;
+        let signature = chio_core::Signature::from_hex(signature_hex)?;
+        chio_core::crypto::verify_wrapped(
+            &keypair.public_key(),
+            PROOF_ROOM_TRUST_ROOTS_SCHEMA,
+            &unsigned,
+            &signature,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn collected_artifact_with_other_schema_is_refused_and_unsigned() -> TestResult {
+        let keypair = test_keypair();
+        let mut value = serde_json::json!({
+            "schema": "chio.receipt.v1",
+            "id": "receipt-test",
+            "signature": "00"
+        });
+        let before = value.clone();
+        let Err(error) =
+            sign_collected_json_artifact(&mut value, PROOF_ROOM_TRUST_ROOTS_SCHEMA, &keypair)
+        else {
+            return Err("a document under another schema must be refused".into());
+        };
+        assert!(error.to_string().contains(&format!(
+            "collected proof artifact carries schema chio.receipt.v1, expected {PROOF_ROOM_TRUST_ROOTS_SCHEMA}"
+        )));
+        assert_eq!(value, before);
+
+        let mut unsigned = serde_json::json!({ "schema": "chio.receipt.v1" });
+        let unsigned_before = unsigned.clone();
+        let Err(error) =
+            sign_collected_json_artifact(&mut unsigned, PROOF_ROOM_TRUST_ROOTS_SCHEMA, &keypair)
+        else {
+            return Err("an unsigned document under another schema must be refused".into());
+        };
+        assert!(error.to_string().contains(&format!(
+            "collected proof artifact carries schema chio.receipt.v1, expected {PROOF_ROOM_TRUST_ROOTS_SCHEMA}"
+        )));
+        assert_eq!(unsigned, unsigned_before);
+        assert!(unsigned.get("signature").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn collected_artifact_without_schema_is_refused() -> TestResult {
+        let keypair = test_keypair();
+        let mut value = serde_json::json!({ "id": "trust-roots-collected-test" });
+        let Err(error) =
+            sign_collected_json_artifact(&mut value, PROOF_ROOM_TRUST_ROOTS_SCHEMA, &keypair)
+        else {
+            return Err("a document without a schema must be refused".into());
+        };
+        assert!(error
+            .to_string()
+            .contains("collected proof artifact must carry a schema"));
+        assert!(value.get("signature").is_none());
+        Ok(())
+    }
 }
