@@ -95,7 +95,19 @@ In `crates/kernel/chio-runtime-core/src`, the library loads `admission::preparat
 - `pheromone_policy.rs:138` in the tests directory supplies `chio_native_runtime_policy_material_emits_chio_decision`.
 - `trust.rs:362,437,528,671` in the same directory supplies `runtime_trust_floor_rejects_rollback_after_restart`, `runtime_trust_floor_rejects_same_version_conflict_without_advancing_state`, `runtime_trust_floor_commit_propagates_store_error` and `runtime_trust_floor_store_reads_existing_json_and_normalizes_on_write`.
 
-Static selection passed. Require W4D's negative-only run with all five tests and the unchanged CLI filter. The runner rejects zero matches (`xtask/src/fixtures.rs:831-857`). Full policy acceptance separately requires schema checks and the runtime spine (`xtask/src/fixtures_runtime.rs:705-726`). Reconcile selectors again when the Wave 4 pheromone cut changes the policy surface.
+Static selection passed. W4D reports negative-only exit 0 in 455 seconds. The runner suppresses individual counts, so exact runtime counts remain unverified. The runner rejects zero matches (`xtask/src/fixtures.rs:831-857`). Full policy acceptance separately requires schema checks and the runtime spine (`xtask/src/fixtures_runtime.rs:705-726`). Reconcile selectors again when the Wave 4 pheromone cut changes the policy surface.
+
+### Runtime spine coverage HOLD, 01:03 ET
+
+W4C verified [draft #2100](https://github.com/bb-connor/arc/pull/2100) at `c9e55d2663c290e71fd9cb1ae1da46cec05155ef` on `2949907fc5`. The manifest parses identically. All five negative-only selectors have active definitions on Unix. The retired CLI parser refuses both commands. W4D queued spine negative-only then proof parity all, which includes spine all. Keep this pin separate from the lead's follow-up.
+
+| Coverage | Independent findings and required evidence |
+|---|---|
+| Request binding | The active library regression changes only the argument digest from repeated a to repeated d, requires rejected `request_binding_mismatch` and no verifier floor. Preserve it outside the retiring pheromone module. The integration target does not mount the old preparation file. |
+| Report and advisory | The standalone CLI is retired. The operation-owned report still exists at `src/admission/operation_owned.rs:109–139`. Assert accepted report, schema, admission ID, destructive flag and matching observe-only advisory in the report and signed receipt. Schema probes rejected explicit false in the top-level advisory but accepted its omission, missing metadata fields and nested false. Synthetic kernel `observe_only` is a different field. |
+| Store and floor | `layered_store_keeps_trust_floor_separate_from_admission_state` checks one bundle, no inline trust floors or consumed lease IDs, one separate floor entry and rollback on reopen. The v1 store schema still requires `consumedLeaseIds`. A shape probe with the actual bundle failed on precisely that property. Reconcile the schema and check produced bytes. Retain the advanced-floor dispatch refusal. |
+| Retry and separate reuse | Exact retry and restart return the same canonical receipt with unchanged history and one invocation. A separate operation must fail against a committed lease. Combined crash and contention tests share all three resources. Isolate the lease as the only collision, assert the resource conflict, no further invocation and unchanged custody. Exercise release before dispatch separately. |
+| W1x | At `69d8535314` the local predicate refuses unclassified bundles. W4C's unchanged predicate with field stubs passed the veto and unclassified tests. Binding rejection remains before classification. The old qualified receipt selector disappears and combined dispatch still expects Allow. Replace selectors and retain equivalent lower-level custody and signed evidence controls before integration. An earlier denial cannot establish replay or floor coverage. |
 
 ## 8. Acceptance evidence
 
