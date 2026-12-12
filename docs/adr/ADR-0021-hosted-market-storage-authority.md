@@ -1,6 +1,6 @@
 # ADR-0021: Hosted Market Storage Authority And Transition-Rule Ownership
 
-- Status: Accepted
+- Status: Superseded by ADR-0040 (built on the signed hosted authority-transition artifact, which the cutover deletes)
 - Decision owner: cognition-market hosted lane
 - Related: ADR-0017, ADR-0019, ADR-0020
 

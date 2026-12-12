@@ -1,6 +1,6 @@
 # ADR-0017: Cognition-Market Finding Artifacts And Reveal-As-Governed-Call
 
-- Status: Accepted (2026-07-31)
+- Status: Superseded by ADR-0040 (its disclosure design rests on BBS, a classical pairing-based scheme)
 - Implementation record: M0-M6, M8, and M9 implement and qualify the
   single-operator profile. The default-off implementation gate was removed
   after the full workspace qualification gate passed. M7 remains conditional
@@ -178,6 +178,10 @@ projected disclosure may authenticate its projection and disclosed fields,
 but cannot claim the concealed originals' receipt-authenticity,
 checkpoint-membership, or either cost-backing facet. The verifier returns an
 explicit per-facet report and never silently upgrades a claim.
+Projected authentication uses the externally pinned BBS issuer
+fingerprint/key, epoch, trusted registry, validity, rotation, and revocation
+policy from the reusable verifier profile. An issuer key embedded in the
+projection cannot authorize itself.
 
 `deterministic_replay` is relative to a governance-authorized,
 content-addressed verifier profile transitively committed by the replay

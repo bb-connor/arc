@@ -3,7 +3,7 @@
 - Status: Accepted (2026-10-27)
 - Decision owner: kernel and spend control-plane lane
 - Related invariant: fail-closed enforcement; "authoritative" is a structural conjunction over the kernel signature, not a label
-- Consumed by: the settlement receipt
+- Consumed by: the comptroller surface-report contract (`chio.comptroller.surface-report.v1`) and the settlement receipt
 
 > **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Clause 4 changes: the crypto floors are deleted, and one ML-DSA-87 suite covers the execution nonce and the receipt. The nonce is signed by the kernel's Dispatch-role key and the receipt by its Receipt-role key. Clauses 1 to 3 of the predicate are unchanged.
 
@@ -69,7 +69,7 @@ normative so downstream consumers can pin to a stable shape. It covers the
    once it signs execution nonces with its receipt-signing backend; the
    predicate stays unchanged.
 5. Prepay authority (owned by the kernel enforcement lane, threaded to the
-   settlement receipt): the budget
+   comptroller surface-report projection and the settlement receipt): the budget
    hold authorizes the grant's worst case, `max_cost_per_invocation`, and
    reconciles down to the realized cost, clamped to the reserved amount (a
    realized cost above the reservation settles at the reservation). A
@@ -79,18 +79,19 @@ normative so downstream consumers can pin to a stable shape. It covers the
    only a cumulative limit is denied. `MustPrepay` capture is preventive: the
    kernel denies a `MustPrepay` intent when no payment adapter is configured,
    and refuses the execution nonce unless capture reports `Settled`. The
-   authoritative number the settlement receipt gates charges on is this
-   authorize-then-reconcile pair,
+   authoritative number the comptroller surface-report projection reports and
+   the settlement receipt gate charges is this authorize-then-reconcile pair,
    not either endpoint alone.
-6. Reserved linkage slots (populated as `None` in v1): the settlement receipt
-   MUST carry `execution_nonce_ref: Option<String>` and
-   `hold_ref: Option<String>` (`executionNonceRef` and `holdRef` on the wire,
-   omitted when `None`).
+6. Reserved linkage slots (populated as `None` in v1): the comptroller
+   surface-report contract `chio.comptroller.surface-report.v1` carries
+   `execution_nonce_ref: Option<String>` and `hold_ref: Option<String>`
+   (`executionNonceRef` and `holdRef` on the wire, omitted when `None`); the
+   settlement receipt MUST carry the same two slots.
 
 ## Consequences
 
 This ADR is the binding spend contract. It supersedes the "monotonic,
 no-refund" text of ADR-0006 (the kernel refunds via reverse and reconcile).
 Advisory-only consumption is a machine-visible conformance failure, enforced by
-the golden conformance gate in the chio-conformance crate. The settlement
-receipt pins to this shape.
+the golden conformance gate in the chio-conformance crate. The comptroller
+surface-report and settlement receipt pin to this shape.
