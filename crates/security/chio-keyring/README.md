@@ -52,6 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - `KeyLogState::replay` validates sequence, predecessor, identities, time
   ordering, and authorizations. Rotation requires witnessed activation.
+  The verified history binds the complete trust configuration, including
+  the operator key and witness roster. A change to that configuration
+  requires fresh checkpoint verification before replay.
 - An event's identity is the digest of its unsigned body, so two signings of
   one event have one identity. Its Merkle leaf is the body under the
   `chio.key-log.leaf.key-event.v1` domain.

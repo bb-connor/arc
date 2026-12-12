@@ -467,6 +467,9 @@ pub(crate) struct VerifiedActivation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WitnessedActivationSet {
+    // A history can only authorize replay under the trust policy that
+    // authenticated its checkpoints, even when no key was rotated.
+    configuration_binding: Hash,
     activations: BTreeMap<EventId, VerifiedActivation>,
     tree_size: u64,
     final_root: Option<Hash>,
@@ -493,16 +496,16 @@ impl WitnessedActivationSet {
         if events.len() != checkpoints.len() || activation_commits.len() > events.len() {
             return Err(KeyringError::InvalidWitnessActivation);
         }
+        let configuration_binding = policy.configuration_binding()?;
         if events.is_empty() {
-            if activation_commits.is_empty() {
-                return Ok(Self {
-                    activations: BTreeMap::new(),
-                    tree_size: 0,
-                    final_root: None,
-                    last_event_hash: None,
-                });
-            }
-            return Err(KeyringError::InvalidWitnessActivation);
+            // The count check above also excludes commits for an empty log.
+            return Ok(Self {
+                configuration_binding,
+                activations: BTreeMap::new(),
+                tree_size: 0,
+                final_root: None,
+                last_event_hash: None,
+            });
         }
 
         let mut leaves = Vec::with_capacity(events.len());
@@ -629,6 +632,7 @@ impl WitnessedActivationSet {
 
         let final_root = tree.root();
         Ok(Self {
+            configuration_binding,
             activations,
             tree_size: u64::try_from(events.len()).map_err(|_| KeyringError::NumericRange)?,
             final_root: Some(final_root),
@@ -686,11 +690,16 @@ pub struct KeyLogState {
 }
 
 impl KeyLogState {
+    /// Reconstruct state from the same events and policy used for checkpoint
+    /// verification. A policy change requires fresh history verification.
     pub fn replay<'a>(
         events: impl IntoIterator<Item = &'a SignedKeyLogEvent>,
         witnessed_activations: &WitnessedActivationSet,
         policy: &KeyLogPolicy,
     ) -> Result<Self> {
+        if witnessed_activations.configuration_binding != policy.configuration_binding()? {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
         let events = events.into_iter().collect::<Vec<_>>();
         witnessed_activations.verify_event_binding(&events)?;
         let mut state = Self {
