@@ -8,7 +8,7 @@
 use alloc::string::{String, ToString};
 
 use crate::crypto::{ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
-use crate::message::CHIO_EXECUTION_NONCE_SCHEMA;
+use crate::message::{SignedExecutionNonce, CHIO_EXECUTION_NONCE_SCHEMA};
 use crate::receipt::body::{ChioReceipt, CHIO_RECEIPT_SCHEMA};
 use crate::receipt::kinds::{BoundaryClass, ReceiptKind, TrustLevel};
 
@@ -69,9 +69,8 @@ impl BudgetAuthorityReceiptRef {
     }
 }
 
-/// Read-only view of a kernel-signed execution nonce, implemented by
-/// `chio_kernel::execution_nonce::SignedExecutionNonce`. Keeps this contract in
-/// the lowest crate without depending on the kernel.
+/// Read-only access to execution nonce fields. Implementing this interface
+/// does not confer authority to validate spend.
 pub trait PresentedNonceView {
     fn nonce_id(&self) -> &str;
     fn bound_capability_id(&self) -> &str;
@@ -156,11 +155,13 @@ fn mediated_spend_profile(receipt: &ChioReceipt) -> Option<&str> {
 ///
 /// Supply the role resolver and selected Dispatch id from one immutable request
 /// snapshot. A verify-only Dispatch key cannot replace the selected key.
+/// Only the concrete signed nonce can supply the binding and signature together.
+/// Nonce freshness, consumption and request admission are enforced by the kernel.
 pub fn is_authoritative_spend_receipt(
     receipt: &ChioReceipt,
     keys: &dyn RoleKeyResolver,
     dispatch_id: &KeyId,
-    presented_nonce: &dyn PresentedNonceView,
+    presented_nonce: &SignedExecutionNonce,
 ) -> Result<(), NotAuthoritativeReason> {
     // (e) Neither artifact selects the nonce authority. Refuse overlapping
     // identities even when a custom resolver admits the same key in both roles.
@@ -336,7 +337,7 @@ pub fn receipt_meets_guarantee_floor(
 mod tests {
     use super::*;
     use crate::crypto::{sign_wrapped_for_identity, DisjointRoleKeys, Keypair, RoleSigner};
-    use crate::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
+    use crate::message::{ExecutionNonce, NonceBinding};
     use crate::receipt::body::{ChioReceipt, ChioReceiptBody};
     use crate::receipt::decision::{Decision, ToolCallAction};
     use crate::receipt::kinds::{
@@ -350,6 +351,15 @@ mod tests {
     fn sign_receipt(body: ChioReceiptBody, kp: &Keypair) -> ChioReceipt {
         let signer = RoleSigner::new(AuthorityRole::Receipt, Shared::new(kp.clone()));
         ChioReceipt::sign(body, &signer).unwrap()
+    }
+
+    fn resign_receipt(mut body: ChioReceiptBody, kp: &Keypair) -> ChioReceipt {
+        // The original caller nonce is already bound in the signed metadata.
+        // Never substitute the last receipt's derived ID as the next nonce.
+        body.id.clear();
+        let signed = sign_receipt(body, kp);
+        assert!(signed.verify_signature(&kp.public_key()).unwrap());
+        signed
     }
 
     fn authoritative_receipt(kp: &Keypair) -> ChioReceipt {
@@ -552,6 +562,91 @@ mod tests {
         let receipt = authoritative_receipt(&kp);
         let nonce = good_nonce(&receipt);
         assert_eq!(check_spend(&receipt, kp.public_key(), nonce), Ok(()));
+        let resigned = resign_receipt(receipt.body(), &kp);
+        assert_eq!(resigned.id, receipt.id);
+        assert_eq!(resigned.metadata, receipt.metadata);
+        assert_eq!(
+            check_spend(&resigned, kp.public_key(), good_nonce(&receipt)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn spend_rejects_valid_dispatch_wrapper_with_wrong_inner_schema() {
+        let kp = Keypair::generate();
+        let dispatch = Keypair::generate();
+        let receipt = authoritative_receipt(&kp);
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, kp.public_key()),
+            (AuthorityRole::Dispatch, dispatch.public_key()),
+        ])
+        .unwrap();
+        let dispatch_key = dispatch.public_key();
+        let mut body = good_nonce(&receipt);
+        let valid = sign_nonce(body.clone(), &dispatch);
+        assert_eq!(
+            is_authoritative_spend_receipt(&receipt, &keys, &dispatch_key.id(), &valid),
+            Ok(())
+        );
+        body.schema = "chio.execution_nonce.v2".to_string();
+        let invalid = sign_nonce(body, &dispatch);
+        crate::crypto::verify_wrapped(
+            &dispatch_key,
+            CHIO_EXECUTION_NONCE_SCHEMA,
+            &invalid.nonce,
+            &invalid.signature,
+        )
+        .unwrap();
+        assert!(!invalid.verify_signed_by(&dispatch_key));
+        assert_eq!(
+            is_authoritative_spend_receipt(&receipt, &keys, &dispatch_key.id(), &invalid),
+            Err(NotAuthoritativeReason::NonceSignatureInvalid)
+        );
+    }
+
+    #[test]
+    fn signed_spend_requires_allow_and_an_explicit_nonce_link() {
+        let kp = Keypair::generate();
+        let receipt = authoritative_receipt(&kp);
+        let mut denied = receipt.body();
+        denied.decision = Some(Decision::Deny {
+            reason: "blocked".to_string(),
+            guard: "policy".to_string(),
+        });
+        let denied = resign_receipt(denied, &kp);
+        assert_eq!(
+            check_spend(&denied, kp.public_key(), good_nonce(&receipt)),
+            Err(NotAuthoritativeReason::NotAllowDecision)
+        );
+
+        let mut unlinked = receipt.body();
+        let block = unlinked.metadata.as_mut().unwrap()["budget_authority"]
+            .as_object_mut()
+            .unwrap();
+        assert!(block.remove("execution_nonce_id").is_some());
+        let unlinked = resign_receipt(unlinked, &kp);
+        assert_eq!(
+            check_spend(&unlinked, kp.public_key(), good_nonce(&receipt)),
+            Err(NotAuthoritativeReason::NonceLinkMissing)
+        );
+    }
+
+    #[test]
+    fn spend_rejects_independently_signed_call_binding_changes() {
+        let kp = Keypair::generate();
+        let receipt = authoritative_receipt(&kp);
+        for field in ["tool_server", "tool_name", "parameter_hash"] {
+            let mut nonce = good_nonce(&receipt);
+            match field {
+                "tool_server" => nonce.bound_to.tool_server.push_str("-other"),
+                "tool_name" => nonce.bound_to.tool_name.push_str("-other"),
+                _ => nonce.bound_to.parameter_hash = crate::sha256_hex(b"other"),
+            }
+            assert_eq!(
+                check_spend(&receipt, kp.public_key(), nonce),
+                Err(NotAuthoritativeReason::NonceBindingMismatch { field })
+            );
+        }
     }
 
     #[test]
@@ -561,8 +656,7 @@ mod tests {
         let nonce = good_nonce(&original);
         let mut body = original.body();
         body.action.parameters = serde_json::json!({"x": 2});
-        let changed = sign_receipt(body, &kp);
-        assert!(changed.verify_signature(&kp.public_key()).unwrap());
+        let changed = resign_receipt(body, &kp);
         assert_eq!(nonce.bound_to.parameter_hash, changed.action.parameter_hash);
         assert_eq!(
             check_spend(&changed, kp.public_key(), nonce),
@@ -631,7 +725,7 @@ mod tests {
         {
             obj.remove("mediated_spend");
         }
-        let receipt = sign_receipt(receipt.body(), &kp);
+        let receipt = resign_receipt(receipt.body(), &kp);
         let nonce = good_nonce(&receipt);
         assert_eq!(
             check_spend(&receipt, kp.public_key(), nonce),
@@ -657,7 +751,7 @@ mod tests {
                 serde_json::json!("chio.mediated_spend.v9"),
             );
         }
-        let receipt = sign_receipt(receipt.body(), &kp);
+        let receipt = resign_receipt(receipt.body(), &kp);
         let nonce = good_nonce(&receipt);
         assert_eq!(
             check_spend(&receipt, kp.public_key(), nonce),
@@ -674,7 +768,7 @@ mod tests {
         // trusted signer re-signs the stripped body, so the rejection is the
         // structural one and not the signature precondition.
         receipt.metadata = Some(serde_json::json!({}));
-        let receipt = sign_receipt(receipt.body(), &kp);
+        let receipt = resign_receipt(receipt.body(), &kp);
         let nonce = good_nonce(&receipt);
         assert_eq!(
             check_spend(&receipt, kp.public_key(), nonce),
@@ -805,7 +899,7 @@ mod tests {
                 serde_json::json!("single_node_atmoic"),
             );
         }
-        let receipt = sign_receipt(receipt.body(), &kp);
+        let receipt = resign_receipt(receipt.body(), &kp);
         assert_eq!(
             receipt_meets_guarantee_floor(&receipt, "advisory_posthoc"),
             Err(NotAuthoritativeReason::UnknownGuaranteeLevel {
@@ -856,7 +950,7 @@ mod tests {
                 serde_json::json!("ha_linearizable"),
             );
         }
-        let receipt = sign_receipt(receipt.body(), &kp);
+        let receipt = resign_receipt(receipt.body(), &kp);
         assert_eq!(
             receipt_meets_guarantee_floor(&receipt, "ha_linearizable"),
             Ok(())
@@ -943,7 +1037,7 @@ mod tests {
             // Re-sign after mutating the body so each structural rejection is
             // exercised with a valid signature rather than masked by the
             // signature precondition.
-            let receipt = sign_receipt(receipt.body(), &kp);
+            let receipt = resign_receipt(receipt.body(), &kp);
             assert_eq!(
                 check_spend(&receipt, case.admitted.clone(), nonce),
                 Err(case.expected.clone()),

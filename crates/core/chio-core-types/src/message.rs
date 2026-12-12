@@ -44,10 +44,10 @@ pub struct ExecutionNonce {
     pub reserving_request_id: Option<String>,
 }
 
-/// Kernel-signed execution nonce carried across agent/kernel transports.
 /// Signing-wrapper schema id of a signed execution nonce.
 pub const CHIO_EXECUTION_NONCE_SCHEMA: &str = "chio.execution_nonce.v1";
 
+/// Kernel-signed execution nonce carried across agent/kernel transports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedExecutionNonce {
     pub nonce: ExecutionNonce,
@@ -102,13 +102,14 @@ impl crate::receipt::authoritative_spend::PresentedNonceView for SignedExecution
     }
 
     fn verify_signed_by(&self, key: &PublicKey) -> bool {
-        verify_wrapped(
-            key,
-            CHIO_EXECUTION_NONCE_SCHEMA,
-            &self.nonce,
-            &self.signature,
-        )
-        .is_ok()
+        self.nonce.schema == CHIO_EXECUTION_NONCE_SCHEMA
+            && verify_wrapped(
+                key,
+                CHIO_EXECUTION_NONCE_SCHEMA,
+                &self.nonce,
+                &self.signature,
+            )
+            .is_ok()
     }
 }
 
