@@ -124,6 +124,7 @@ Schema ids in the program (registration path in section 7):
 | `chio.finding.settlement-release.v1` | settlement-authority receipt binding delivery inclusion to one escrow release | conditional; ships only with cross-organization escrow |
 | `chio.finding.pool-allocation.v1` | authority-signed pool companion binding one exact unsigned pool digest, qualified-ledger domain and concrete store binding, purchaser, currency, amount, nonce, and validity window | implemented and registered |
 | `chio.finding.rederivation-quote.v1` | optional signed producer estimate for an exact context/recipe and currency | not shipped; future only if authenticated quotes ship |
+| `chio.marketplace.bid-request.v1` etc. | purchase handshake | reuse unchanged (`crates/economy/chio-open-market/src/bidding.rs:33-42`) |
 
 ### 4.1 `chio.finding.v1`
 
