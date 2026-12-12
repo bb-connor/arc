@@ -187,7 +187,9 @@ impl ConflictArchive {
              THEN canonical_evidence END FROM {} ORDER BY conflict_hash",
             self.table()
         ))?;
-        let mut rows = statement.query([crate::MAX_CANONICAL_RECORD_BYTES])?;
+        let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
+            .map_err(|_| KeyringError::NumericRange)?;
+        let mut rows = statement.query([limit])?;
         let mut conflicts = Vec::new();
         while let Some(row) = rows.next()? {
             let bytes = row.get_ref(1)?.as_blob().map_err(|_| {
