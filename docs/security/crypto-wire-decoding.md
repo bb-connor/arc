@@ -47,11 +47,11 @@ See `src/crypto/key_id.rs`, `src/crypto/wire.rs` (`seed_from_hex`) and
 Section 6 specifies this order for the four labeled text forms. Stop at
 the first failed check.
 
-1. **Label.** The label matches the label expected at that position. A
-   `pk1.` value where `rpk1.` is expected, or the reverse, is refused, and so
-   is a `sig1.` value where `rsig1.` is expected.
-2. **Total length.** The text length equals the length in the table above.
-   This check runs before any byte is decoded.
+1. **Total length.** Compare the encoded byte length with the length
+   for the expected type, including its label and dot. Do not trim,
+   normalize or decode the input first.
+2. **Label.** Match the expected label exactly, including case and dot.
+   A different label cannot change the expected type.
 3. **Canonical base64url.** No padding, no characters outside the base64url
    alphabet, and zero trailing bits in the last character.
 4. **Decoded length.** The decoded byte count equals the raw length in the
@@ -59,13 +59,20 @@ the first failed check.
 5. **Key check.** A public key passes the FIPS 204 or FIPS 205 public-key
    decoding check.
 
-**Open implementation difference.** The candidate checks total byte
-length before the label for all four forms. Both checks precede base64url
-decoding. The text constructors build typed bytes. For example,
+**Two failures in one input.** For each of the four forms, start with
+a valid value, uppercase its first letter and drop the final byte. The
+decoder must report the length failure before inspecting the label.
+Restore the missing byte while keeping the uppercase letter. The decoder
+must now report the label failure before decoding any base64url data.
+The original value is the positive control. For example, a `PK1.` value
+of 3,459 bytes fails on length and one of 3,460 bytes fails on its label.
+
+The candidate text constructors build typed bytes. For example,
 `SealPublicKey::from_text` computes the key ID and `verify_seal` later
 constructs the SLH-DSA verifying key. A text parse alone does not establish
-cryptographic validity or trust. `TODO(pq-code)` Reconcile the order with
-section 6 and verify where each public-key check runs at cutover.
+cryptographic validity or trust. `TODO(pq-code)` Verify where each
+public-key check runs at cutover and record the two-failure test for all
+four labels.
 
 ## Allocation bounds
 
