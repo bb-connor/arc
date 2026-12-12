@@ -1,17 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::{Hash, PublicKey, SigningAlgorithm};
+use chio_core_types::{AuthorityRole, Hash, KeyId, PublicKey, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    derive_key_id, AnchorId, ArtifactTimeEvidence, ArtifactTimeVerifier, AuthorityId, Clock,
-    EventId, KeyId, KeyLogOperation, KeyringError, LogId, RecoveryAuthorizerId, RecoveryPolicyId,
-    Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessId,
-    WitnessRosterId, MAX_RECOVERY_AUTHORIZATIONS, MAX_WITNESS_SIGNATURES,
+    AnchorId, ArtifactTimeEvidence, ArtifactTimeVerifier, AuthorityId, Clock, EventId,
+    KeyLogOperation, KeyStatusVerification, KeyringError, LogId, LogPosition, RecoveryAuthorizerId,
+    RecoveryPolicyId, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
+    VerifiedKey, WitnessId, WitnessRosterId, MAX_RECOVERY_AUTHORIZATIONS, MAX_WITNESS_SIGNATURES,
 };
 
 #[derive(Clone, Debug)]
 pub struct KeyLogPolicy {
+    pub(crate) role: AuthorityRole,
+    pub(crate) cold_root: SealPublicKey,
     pub(crate) log_id: LogId,
     pub(crate) authority_id: AuthorityId,
     pub(crate) bootstrap_key: PublicKey,
@@ -29,6 +31,10 @@ pub struct KeyLogPolicy {
 
 #[derive(Clone, Debug)]
 pub struct KeyLogPolicyConfig {
+    /// The one authority role this log's keys sign for.
+    pub role: AuthorityRole,
+    /// The pinned SLH-DSA cold root that delegates seal keys.
+    pub cold_root: SealPublicKey,
     pub log_id: LogId,
     pub authority_id: AuthorityId,
     pub bootstrap_key: PublicKey,
@@ -44,6 +50,8 @@ pub struct KeyLogPolicyConfig {
 impl KeyLogPolicy {
     pub fn new(config: KeyLogPolicyConfig) -> Result<Self> {
         let KeyLogPolicyConfig {
+            role,
+            cold_root,
             log_id,
             authority_id,
             bootstrap_key,
@@ -55,6 +63,9 @@ impl KeyLogPolicy {
             recovery_threshold,
             max_checkpoint_future_skew,
         } = config;
+        if role.is_exempt() {
+            return Err(KeyringError::RoleRefused);
+        }
         if witness_keys.is_empty() || witness_keys.len() > MAX_WITNESS_SIGNATURES {
             return Err(KeyringError::InvalidWitnessActivation);
         }
@@ -71,14 +82,13 @@ impl KeyLogPolicy {
             .chain(witness_keys.values())
             .chain(recovery_keys.values())
         {
-            if key.is_weak_ed25519() {
-                return Err(KeyringError::WeakKey);
-            }
-            if !role_key_ids.insert(derive_key_id(key.algorithm(), key)?) {
+            if !role_key_ids.insert(key.id()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
         }
         Ok(Self {
+            role,
+            cold_root,
             log_id,
             authority_id,
             bootstrap_key,
@@ -93,6 +103,18 @@ impl KeyLogPolicy {
             independent_role_key_ids: role_key_ids,
             max_checkpoint_future_skew,
         })
+    }
+
+    /// The authority role this log's keys sign for.
+    #[must_use]
+    pub fn role(&self) -> AuthorityRole {
+        self.role
+    }
+
+    /// The pinned SLH-DSA cold root.
+    #[must_use]
+    pub fn cold_root(&self) -> &SealPublicKey {
+        &self.cold_root
     }
 
     #[must_use]
@@ -179,6 +201,8 @@ impl KeyLogPolicy {
         #[derive(Serialize)]
         struct Binding<'a> {
             schema: &'static str,
+            role: AuthorityRole,
+            cold_root: &'a SealPublicKey,
             log_id: &'a LogId,
             authority_id: &'a AuthorityId,
             bootstrap_key: &'a PublicKey,
@@ -191,6 +215,8 @@ impl KeyLogPolicy {
         }
         let canonical = chio_core_types::canonical_json_bytes(&Binding {
             schema: "chio.key-log.configuration-binding.v1",
+            role: self.role,
+            cold_root: &self.cold_root,
             log_id: &self.log_id,
             authority_id: &self.authority_id,
             bootstrap_key: &self.bootstrap_key,
@@ -204,19 +230,20 @@ impl KeyLogPolicy {
         Ok(chio_core_types::sha256(&canonical))
     }
 
+    /// Install the time roots once. Replacing them would leave obsolete
+    /// lifecycle exclusions outside the configuration binding.
     pub fn with_artifact_time_roots(
         mut self,
         artifact_time_keys: BTreeMap<AnchorId, PublicKey>,
     ) -> Result<Self> {
-        if artifact_time_keys.is_empty() || artifact_time_keys.len() > MAX_WITNESS_SIGNATURES {
+        if !self.artifact_time_keys.is_empty()
+            || artifact_time_keys.is_empty()
+            || artifact_time_keys.len() > MAX_WITNESS_SIGNATURES
+        {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
         for key in artifact_time_keys.values() {
-            if key.is_weak_ed25519() {
-                return Err(KeyringError::WeakKey);
-            }
-            let key_id = derive_key_id(key.algorithm(), key)?;
-            if !self.independent_role_key_ids.insert(key_id) {
+            if !self.independent_role_key_ids.insert(key.id()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
         }
@@ -232,11 +259,7 @@ impl KeyLogPolicy {
         }
         for (monitor_id, key) in &auditor_keys {
             crate::ipc::validate_service_identifier(monitor_id, "audit monitor identifier")?;
-            if key.is_weak_ed25519() {
-                return Err(KeyringError::WeakKey);
-            }
-            let key_id = derive_key_id(key.algorithm(), key)?;
-            if !self.independent_role_key_ids.insert(key_id) {
+            if !self.independent_role_key_ids.insert(key.id()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
         }
@@ -322,22 +345,123 @@ pub enum KeyStatus {
     Active,
     Pending,
     VerificationOnly,
+    /// Stopped by the recovery quorum until a sealed `Recover`.
+    Suspended,
     Retired,
     Revoked,
+}
+
+impl KeyStatus {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Pending => "pending",
+            Self::VerificationOnly => "verification-only",
+            Self::Suspended => "suspended",
+            Self::Retired => "retired",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
+impl std::fmt::Display for KeyStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyRecord {
     pub key_id: KeyId,
-    pub algorithm: SigningAlgorithm,
     pub public_key: PublicKey,
     pub status: KeyStatus,
     pub activated_at: u64,
+    /// The tree size from which the key verifies artifacts. Absent for a key
+    /// that never became active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activated_position: Option<LogPosition>,
+    /// Time the key stopped signing on a rotation or an abort. A
+    /// rotation-replaced key verifies artifacts anchored before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deactivated_at: Option<u64>,
+    /// The tree size that first includes the `Retire`, `Revoke`, `Suspend`
+    /// or abort that deactivated the key. The key verifies no artifact
+    /// anchored at or after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deactivated_position: Option<LogPosition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_until: Option<u64>,
+}
+
+impl KeyRecord {
+    /// The position rule of master plan 5.1 rule 1, with the time window of
+    /// a rotation-replaced key: the key verifies an artifact anchored at
+    /// `position` and `anchored_at` iff
+    /// `activated_position <= position < deactivated_position`,
+    /// `activated_at <= anchored_at`, and, after a rotation,
+    /// `anchored_at < min(deactivated_at, verify_until)`. A pending key never
+    /// verifies.
+    ///
+    /// The bound comes from the lifecycle state. `Retire`, `Revoke` and
+    /// `Suspend` set no `deactivated_at`. Their bound is the position of the
+    /// deactivating event. A key in one of those states that has no
+    /// deactivation position verifies nothing.
+    #[must_use]
+    pub fn verifies_at(&self, position: LogPosition, anchored_at: u64) -> bool {
+        let deactivation_bound = match self.status {
+            KeyStatus::Pending => return false,
+            KeyStatus::Active | KeyStatus::VerificationOnly => self.deactivated_position,
+            KeyStatus::Suspended | KeyStatus::Retired | KeyStatus::Revoked => {
+                match self.deactivated_position {
+                    Some(deactivated) => Some(deactivated),
+                    None => return false,
+                }
+            }
+        };
+        let in_positions = self
+            .activated_position
+            .is_some_and(|activated| activated <= position)
+            && deactivation_bound.is_none_or(|deactivated| position < deactivated);
+        let in_rotation_window = match self.deactivated_at {
+            None => true,
+            Some(deactivated) => {
+                anchored_at < deactivated
+                    && self.verify_until.is_some_and(|until| anchored_at < until)
+            }
+        };
+        in_positions && anchored_at >= self.activated_at && in_rotation_window
+    }
+}
+
+/// How final a key's last status change is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusSeal {
+    /// The key's status never changed after it became usable.
+    Unchanged,
+    /// The status changed at a position no sealed head covers yet; a sealed
+    /// head that disagrees can still drop the change.
+    PendingSeal(LogPosition),
+    /// A sealed head covers the status change.
+    Sealed(LogPosition),
+}
+
+/// A key's status and how final it is, as `chio key inspect` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyStatusReport {
+    pub status: KeyStatus,
+    pub seal: StatusSeal,
+}
+
+impl std::fmt::Display for KeyStatusReport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.seal {
+            StatusSeal::Unchanged => write!(formatter, "{}", self.status),
+            StatusSeal::PendingSeal(_) => write!(formatter, "{}, pending seal", self.status),
+            StatusSeal::Sealed(_) => write!(formatter, "{}, sealed", self.status),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,6 +472,9 @@ pub(crate) struct VerifiedActivation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WitnessedActivationSet {
+    // A history can only authorize replay under the trust policy that
+    // authenticated its checkpoints, even when no key was rotated.
+    configuration_binding: Hash,
     activations: BTreeMap<EventId, VerifiedActivation>,
     tree_size: u64,
     final_root: Option<Hash>,
@@ -374,16 +501,16 @@ impl WitnessedActivationSet {
         if events.len() != checkpoints.len() || activation_commits.len() > events.len() {
             return Err(KeyringError::InvalidWitnessActivation);
         }
+        let configuration_binding = policy.configuration_binding()?;
         if events.is_empty() {
-            if activation_commits.is_empty() {
-                return Ok(Self {
-                    activations: BTreeMap::new(),
-                    tree_size: 0,
-                    final_root: None,
-                    last_event_hash: None,
-                });
-            }
-            return Err(KeyringError::InvalidWitnessActivation);
+            // The count check above also excludes commits for an empty log.
+            return Ok(Self {
+                configuration_binding,
+                activations: BTreeMap::new(),
+                tree_size: 0,
+                final_root: None,
+                last_event_hash: None,
+            });
         }
 
         let mut leaves = Vec::with_capacity(events.len());
@@ -398,21 +525,21 @@ impl WitnessedActivationSet {
                 &policy.authority_id,
                 previous_event_time,
             )?;
-            leaves.push(event.canonical_envelope_bytes()?);
-            previous_event_hash = Some(event.envelope_hash()?);
+            leaves.push(event.merkle_leaf_input()?);
+            previous_event_hash = Some(event.event_hash()?);
             previous_event_time = Some(event.body.issued_at);
         }
 
+        // One tree over every leaf; each checkpoint's root is a prefix root
+        // of it, so the check is linear in the log, not quadratic.
+        let tree = chio_core_types::MerkleTree::from_leaves(&leaves)?;
         let mut previous_checkpoint_hash = None;
         let mut previous_checkpoint_time = None;
         let mut checkpoint_indices = BTreeMap::new();
         for (index, checkpoint) in checkpoints.iter().enumerate() {
             let sequence = u64::try_from(index).map_err(|_| KeyringError::NumericRange)?;
             let tree_size = sequence.checked_add(1).ok_or(KeyringError::NumericRange)?;
-            let root = chio_core_types::MerkleTree::from_leaves(
-                leaves.get(..=index).ok_or(KeyringError::NumericRange)?,
-            )?
-            .root();
+            let root = tree.prefix_root(index.checked_add(1).ok_or(KeyringError::NumericRange)?)?;
             checkpoint.validate(crate::KeyLogCheckpointExpectation {
                 log_id: &policy.log_id,
                 sequence,
@@ -475,14 +602,14 @@ impl WitnessedActivationSet {
                 .get(checkpoint_index)
                 .ok_or(KeyringError::NumericRange)?;
             let mut witnessed_checkpoint = checkpoint.clone();
-            witnessed_checkpoint.witness_signatures = commit.body.witness_signatures.clone();
+            witnessed_checkpoint
+                .witness_signatures
+                .clone_from(&commit.witness_signatures);
             witnessed_checkpoint.verify_witnesses(&policy.witness_keys)?;
-            if commit.body.checkpoint_body_hash != checkpoint.checkpoint_body_hash()?
-                || commit.body.checkpoint_sequence != checkpoint.body.checkpoint_sequence
+            if commit.body.checkpoint_sequence != checkpoint.body.checkpoint_sequence
                 || commit.body.tree_size != checkpoint.body.tree_size
                 || commit.body.root_hash != checkpoint.body.root_hash
                 || commit.body.event_leaf_hash != event.merkle_leaf_hash()?
-                || commit.body.witness_set_hash != witnessed_checkpoint.witness_set_hash()?
             {
                 return Err(KeyringError::InvalidWitnessActivation);
             }
@@ -508,8 +635,9 @@ impl WitnessedActivationSet {
             previous_activation_time = Some(commit.body.committed_at);
         }
 
-        let final_root = chio_core_types::MerkleTree::from_leaves(&leaves)?.root();
+        let final_root = tree.root();
         Ok(Self {
+            configuration_binding,
             activations,
             tree_size: u64::try_from(events.len()).map_err(|_| KeyringError::NumericRange)?,
             final_root: Some(final_root),
@@ -533,13 +661,13 @@ impl WitnessedActivationSet {
         }
         let leaves = events
             .iter()
-            .map(|event| event.canonical_envelope_bytes())
+            .map(|event| event.merkle_leaf_input())
             .collect::<Result<Vec<_>>>()?;
         let final_root = chio_core_types::MerkleTree::from_leaves(&leaves)?.root();
         let last_event_hash = events
             .last()
             .ok_or(KeyringError::InvalidWitnessActivation)?
-            .envelope_hash()?;
+            .event_hash()?;
         if self.final_root != Some(final_root) || self.last_event_hash != Some(last_event_hash) {
             return Err(KeyringError::InvalidWitnessActivation);
         }
@@ -550,28 +678,45 @@ impl WitnessedActivationSet {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyLogState {
     keys: BTreeMap<KeyId, KeyRecord>,
-    active_key_id: Option<KeyId>,
+    /// The key that signs: active, or suspended until a sealed `Recover`.
+    current_key_id: Option<KeyId>,
     pending_key_id: Option<KeyId>,
     pending_event_id: Option<EventId>,
     signing_epoch: u64,
     artifact_time_policy_binding: Hash,
+    tree_size: LogPosition,
+    /// The highest position a verified seal covers. `None` until seal
+    /// delegations exist (w2a B1), because every seal is refused.
+    sealed_through: Option<LogPosition>,
+    /// Position of a `Recover` that waits for a seal. Until a sealed head
+    /// covers it the event has no effect, and the log takes no further
+    /// event.
+    unsealed_recover: Option<LogPosition>,
 }
 
 impl KeyLogState {
+    /// Reconstruct state from the same events and policy used for checkpoint
+    /// verification. A policy change requires fresh history verification.
     pub fn replay<'a>(
         events: impl IntoIterator<Item = &'a SignedKeyLogEvent>,
         witnessed_activations: &WitnessedActivationSet,
         policy: &KeyLogPolicy,
     ) -> Result<Self> {
+        if witnessed_activations.configuration_binding != policy.configuration_binding()? {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
         let events = events.into_iter().collect::<Vec<_>>();
         witnessed_activations.verify_event_binding(&events)?;
         let mut state = Self {
             keys: BTreeMap::new(),
-            active_key_id: None,
+            current_key_id: None,
             pending_key_id: None,
             pending_event_id: None,
             signing_epoch: 0,
             artifact_time_policy_binding: policy.artifact_time_policy_binding()?,
+            tree_size: LogPosition::from_tree_size(0),
+            sealed_through: None,
+            unsealed_recover: None,
         };
         let mut seen_event_ids = BTreeSet::new();
         let mut introduced_key_ids = BTreeSet::new();
@@ -588,6 +733,7 @@ impl KeyLogState {
                 &policy.authority_id,
                 last_issued_at,
             )?;
+            let position = LogPosition::including_sequence(expected_sequence)?;
             if !seen_event_ids.insert(event.body.event_id.clone()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
@@ -596,9 +742,21 @@ impl KeyLogState {
                     "lifecycle key overlaps an independent trust role",
                 ));
             }
+            if state.unsealed_recover.is_some() {
+                return Err(KeyringError::StateInvariant(
+                    "an unsealed recover blocks the log until a sealed head covers it",
+                ));
+            }
+            if state.is_suspended()?
+                && !matches!(event.body.operation, KeyLogOperation::Recover { .. })
+            {
+                return Err(KeyringError::StateInvariant(
+                    "a suspended log accepts only a sealed recover",
+                ));
+            }
             match &event.body.operation {
                 KeyLogOperation::Genesis => {
-                    if index != 0 || state.active_key_id.is_some() {
+                    if index != 0 || state.current_key_id.is_some() {
                         return Err(KeyringError::StateInvariant("genesis must be first"));
                     }
                     event.verify_genesis(&policy.bootstrap_key)?;
@@ -607,15 +765,16 @@ impl KeyLogState {
                         event.body.key_id,
                         KeyRecord {
                             key_id: event.body.key_id,
-                            algorithm: event.body.algorithm,
                             public_key: event.body.public_key.clone(),
                             status: KeyStatus::Active,
                             activated_at: event.body.effective_at,
+                            activated_position: Some(position),
                             deactivated_at: None,
+                            deactivated_position: None,
                             verify_until: None,
                         },
                     );
-                    state.active_key_id = Some(event.body.key_id);
+                    state.current_key_id = Some(event.body.key_id);
                 }
                 KeyLogOperation::Rotate {
                     previous_key_id,
@@ -636,8 +795,39 @@ impl KeyLogState {
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
                     state.insert_pending(event)?;
                     if let Some(activation) = witnessed_activations.get(&event.body.event_id) {
-                        state.apply_activation(event, activation, false)?;
+                        state.apply_rotation_activation(event, activation, position)?;
                         used_activations.insert(event.body.event_id.clone());
+                    }
+                }
+                KeyLogOperation::Suspend {
+                    recovery_policy_id,
+                    recovery_policy_binding,
+                } => {
+                    let current = state.active_signing_key()?.clone();
+                    if recovery_policy_id != &policy.recovery_policy_id
+                        || *recovery_policy_binding != policy.recovery_policy_binding()?
+                    {
+                        return Err(KeyringError::InvalidAuthorizationSet);
+                    }
+                    if event.body.key_id != current.key_id
+                        || event.body.public_key != current.public_key
+                    {
+                        return Err(KeyringError::StateInvariant(
+                            "suspend does not name the current key",
+                        ));
+                    }
+                    event.verify_recovery(&policy.recovery_keys, policy.recovery_threshold)?;
+                    state.deactivate(&current.key_id, KeyStatus::Suspended, position)?;
+                    // The pending rotation was authorised by the key now in
+                    // doubt, so it ends with the suspension.
+                    if let Some(pending_key_id) = state.pending_key_id.take() {
+                        state.deactivate(&pending_key_id, KeyStatus::Retired, position)?;
+                        let pending = state
+                            .keys
+                            .get_mut(&pending_key_id)
+                            .ok_or(KeyringError::UnknownKey)?;
+                        pending.deactivated_at = Some(event.body.effective_at);
+                        state.pending_event_id = None;
                     }
                 }
                 KeyLogOperation::Recover {
@@ -651,7 +841,7 @@ impl KeyLogState {
                         || *witness_roster_binding != policy.witness_roster_binding()?
                         || recovery_policy_id != &policy.recovery_policy_id
                         || *recovery_policy_binding != policy.recovery_policy_binding()?
-                        || state.active_signing_key()?.key_id != *previous_key_id
+                        || state.current_key()?.key_id != *previous_key_id
                     {
                         return Err(KeyringError::StateInvariant(
                             "recovery policy, roster, or prior key mismatch",
@@ -659,20 +849,15 @@ impl KeyLogState {
                     }
                     event.verify_recovery(&policy.recovery_keys, policy.recovery_threshold)?;
                     introduce_key(&mut introduced_key_ids, event.body.key_id)?;
-                    if let Some(pending_key_id) = state.pending_key_id.take() {
-                        let pending = state
-                            .keys
-                            .get_mut(&pending_key_id)
-                            .ok_or(KeyringError::UnknownKey)?;
-                        pending.status = KeyStatus::Revoked;
-                        pending.deactivated_at = Some(event.body.issued_at);
-                        state.pending_event_id = None;
+                    // A `Recover` takes effect only under a sealed head that
+                    // covers it. No seal is accepted until seal delegations
+                    // exist (w2a B1), so it is retained without effect: the
+                    // current key stays as it is, and no activation may name
+                    // the event.
+                    if witnessed_activations.get(&event.body.event_id).is_some() {
+                        return Err(KeyringError::InvalidWitnessActivation);
                     }
-                    state.insert_pending(event)?;
-                    if let Some(activation) = witnessed_activations.get(&event.body.event_id) {
-                        state.apply_activation(event, activation, true)?;
-                        used_activations.insert(event.body.event_id.clone());
-                    }
+                    state.unsealed_recover = Some(position);
                 }
                 KeyLogOperation::AbortRotation {
                     previous_key_id,
@@ -713,11 +898,11 @@ impl KeyLogState {
                             &pending.public_key,
                         )?;
                     }
+                    state.deactivate(&pending_key_id, KeyStatus::Retired, position)?;
                     let pending = state
                         .keys
                         .get_mut(&pending_key_id)
                         .ok_or(KeyringError::UnknownKey)?;
-                    pending.status = KeyStatus::Retired;
                     pending.deactivated_at = Some(event.body.effective_at);
                     state.pending_key_id = None;
                     state.pending_event_id = None;
@@ -731,38 +916,48 @@ impl KeyLogState {
                         ));
                     }
                     event.verify_active_key_authorization(&active.public_key)?;
-                    let target = state
-                        .keys
-                        .get_mut(&event.body.key_id)
-                        .ok_or(KeyringError::UnknownKey)?;
-                    if target.public_key != event.body.public_key
-                        || target.algorithm != event.body.algorithm
-                    {
+                    let target = state.key(&event.body.key_id)?;
+                    if target.public_key != event.body.public_key {
                         return Err(KeyringError::KeyIdMismatch);
                     }
-                    target.status = if matches!(event.body.operation, KeyLogOperation::Retire) {
+                    let status = if matches!(event.body.operation, KeyLogOperation::Retire) {
                         KeyStatus::Retired
                     } else {
                         KeyStatus::Revoked
                     };
-                    target.deactivated_at = Some(event.body.effective_at);
+                    // Retire ends a verification-only key; revoke may also
+                    // escalate a retired one. Nothing reinstates a key or
+                    // downgrades a revocation.
+                    if !matches!(
+                        (target.status, status),
+                        (KeyStatus::VerificationOnly, _) | (KeyStatus::Retired, KeyStatus::Revoked)
+                    ) {
+                        return Err(KeyringError::StateInvariant(
+                            "retire or revoke does not follow the key's lifecycle",
+                        ));
+                    }
+                    state.deactivate(&event.body.key_id, status, position)?;
                 }
             }
 
-            previous_hash = Some(event.envelope_hash()?);
+            previous_hash = Some(event.event_hash()?);
             last_issued_at = Some(event.body.issued_at);
+            state.tree_size = position;
         }
 
-        if state.active_key_id.is_none()
-            || state
-                .keys
-                .values()
-                .filter(|record| record.status == KeyStatus::Active)
-                .count()
-                != 1
-        {
+        let active_count = state
+            .keys
+            .values()
+            .filter(|record| record.status == KeyStatus::Active)
+            .count();
+        let current_honoured = match state.current_key()?.status {
+            KeyStatus::Active => active_count == 1,
+            KeyStatus::Suspended => active_count == 0,
+            _ => false,
+        };
+        if !current_honoured {
             return Err(KeyringError::StateInvariant(
-                "replay must end with exactly one active key",
+                "replay must end with one active key, or none after a suspend",
             ));
         }
         if used_activations.len() != witnessed_activations.activations.len() {
@@ -771,17 +966,33 @@ impl KeyLogState {
         Ok(state)
     }
 
+    /// The key that signs now. [`KeyringError::Suspended`] while the
+    /// recovery quorum has suspended it.
     pub fn active_signing_key(&self) -> Result<&KeyRecord> {
-        let key_id = self
-            .active_key_id
-            .ok_or(KeyringError::StateInvariant("active key is absent"))?;
-        let record = self.keys.get(&key_id).ok_or(KeyringError::UnknownKey)?;
-        if record.status != KeyStatus::Active {
-            return Err(KeyringError::StateInvariant(
+        let record = self.current_key()?;
+        match record.status {
+            KeyStatus::Active => Ok(record),
+            KeyStatus::Suspended => Err(KeyringError::Suspended),
+            _ => Err(KeyringError::StateInvariant(
                 "active selector names a non-active key",
-            ));
+            )),
         }
-        Ok(record)
+    }
+
+    /// The selector's key, active or suspended.
+    pub fn current_key(&self) -> Result<&KeyRecord> {
+        let key_id = self
+            .current_key_id
+            .ok_or(KeyringError::StateInvariant("active key is absent"))?;
+        self.keys.get(&key_id).ok_or(KeyringError::UnknownKey)
+    }
+
+    /// Whether the recovery quorum has suspended the current key.
+    pub fn is_suspended(&self) -> Result<bool> {
+        Ok(match self.current_key_id {
+            None => false,
+            Some(_) => self.current_key()?.status == KeyStatus::Suspended,
+        })
     }
 
     #[must_use]
@@ -797,6 +1008,42 @@ impl KeyLogState {
     #[must_use]
     pub fn signing_epoch(&self) -> u64 {
         self.signing_epoch
+    }
+
+    /// The tree size of the replayed log.
+    #[must_use]
+    pub fn tree_size(&self) -> LogPosition {
+        self.tree_size
+    }
+
+    /// The highest position a verified seal covers. `None` until seal
+    /// delegations exist (w2a B1).
+    #[must_use]
+    pub fn sealed_through(&self) -> Option<LogPosition> {
+        self.sealed_through
+    }
+
+    /// Position of a `Recover` that waits for a seal, if any.
+    #[must_use]
+    pub fn unsealed_recover(&self) -> Option<LogPosition> {
+        self.unsealed_recover
+    }
+
+    /// The key's status and whether a sealed head covers its last change:
+    /// "revoked, pending seal" against "revoked, sealed".
+    pub fn status_report(&self, key_id: &KeyId) -> Result<KeyStatusReport> {
+        let record = self.key(key_id)?;
+        let seal = match record.deactivated_position {
+            None => StatusSeal::Unchanged,
+            Some(changed) if self.sealed_through.is_some_and(|sealed| changed <= sealed) => {
+                StatusSeal::Sealed(changed)
+            }
+            Some(changed) => StatusSeal::PendingSeal(changed),
+        };
+        Ok(KeyStatusReport {
+            status: record.status,
+            seal,
+        })
     }
 
     /// Without a current time only active keys can grant live authority.
@@ -822,7 +1069,10 @@ impl KeyLogState {
                         KeyStatus::VerificationOnly => {
                             record.verify_until.is_some_and(|until| now < until)
                         }
-                        KeyStatus::Pending | KeyStatus::Retired | KeyStatus::Revoked => false,
+                        KeyStatus::Pending
+                        | KeyStatus::Suspended
+                        | KeyStatus::Retired
+                        | KeyStatus::Revoked => false,
                     }
             })
             .cloned()
@@ -834,40 +1084,43 @@ impl KeyLogState {
         self.pending_event_id.as_ref()
     }
 
-    /// A verification-only key verifies artifacts anchored in the half-open
-    /// interval `[activated_at, min(deactivated_at, verify_until))`, the same
-    /// exclusive deadline live verification applies.
+    /// Judges `key_id` for an artifact at the key-log position its trusted
+    /// time anchor names (master plan 5.1 rule 1), not at "now". A retired,
+    /// revoked or suspended key still verifies artifacts anchored before its
+    /// deactivation event. An anchor beyond the replayed log is refused.
+    ///
+    /// The result is [`KeyStatusVerification::SignatureVerified`], with every
+    /// status change after [`Self::sealed_through`] provisional. The
+    /// archive result needs the sealed head's pin, which only a verified
+    /// seal supplies (w2a B1); until then a covered position still yields
+    /// the weaker result.
     pub fn verification_key_for_artifact(
         &self,
         key_id: &KeyId,
         artifact_hash: &Hash,
         time_evidence: &ArtifactTimeEvidence,
-    ) -> Result<&KeyRecord> {
-        if time_evidence.artifact_hash() != *artifact_hash {
+    ) -> Result<KeyStatusVerification> {
+        if time_evidence.artifact_hash() != *artifact_hash
+            || time_evidence.policy_binding() != self.artifact_time_policy_binding
+        {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
-        if time_evidence.policy_binding() != self.artifact_time_policy_binding {
+        let position = time_evidence.position();
+        if position > self.tree_size {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
         let record = self.key(key_id)?;
-        let valid = match record.status {
-            KeyStatus::Active => time_evidence.anchored_at() >= record.activated_at,
-            KeyStatus::VerificationOnly => {
-                time_evidence.anchored_at() >= record.activated_at
-                    && record
-                        .deactivated_at
-                        .is_some_and(|deactivated| time_evidence.anchored_at() < deactivated)
-                    && record
-                        .verify_until
-                        .is_some_and(|until| time_evidence.anchored_at() < until)
-            }
-            KeyStatus::Pending | KeyStatus::Retired | KeyStatus::Revoked => false,
-        };
-        if valid {
-            Ok(record)
-        } else {
-            Err(KeyringError::InvalidArtifactTimeEvidence)
+        if !record.verifies_at(position, time_evidence.anchored_at()) {
+            return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
+        Ok(KeyStatusVerification::SignatureVerified(VerifiedKey::new(
+            record.clone(),
+            position,
+            Some(
+                self.sealed_through
+                    .unwrap_or(LogPosition::from_tree_size(0)),
+            ),
+        )))
     }
 
     fn insert_pending(&mut self, event: &SignedKeyLogEvent) -> Result<()> {
@@ -878,11 +1131,12 @@ impl KeyLogState {
             event.body.key_id,
             KeyRecord {
                 key_id: event.body.key_id,
-                algorithm: event.body.algorithm,
                 public_key: event.body.public_key.clone(),
                 status: KeyStatus::Pending,
                 activated_at: 0,
+                activated_position: None,
                 deactivated_at: None,
+                deactivated_position: None,
                 verify_until: None,
             },
         );
@@ -891,11 +1145,28 @@ impl KeyLogState {
         Ok(())
     }
 
-    fn apply_activation(
+    /// Sets `status` and keeps the earliest deactivation position.
+    fn deactivate(
+        &mut self,
+        key_id: &KeyId,
+        status: KeyStatus,
+        position: LogPosition,
+    ) -> Result<()> {
+        let record = self.keys.get_mut(key_id).ok_or(KeyringError::UnknownKey)?;
+        record.status = status;
+        record.deactivated_position = Some(
+            record
+                .deactivated_position
+                .map_or(position, |earlier| earlier.min(position)),
+        );
+        Ok(())
+    }
+
+    fn apply_rotation_activation(
         &mut self,
         event: &SignedKeyLogEvent,
         activation: &VerifiedActivation,
-        recovery: bool,
+        position: LogPosition,
     ) -> Result<()> {
         let next_epoch = self
             .signing_epoch
@@ -906,23 +1177,18 @@ impl KeyLogState {
         }
         let activation_time = activation.committed_at;
         let old_key_id = self
-            .active_key_id
+            .current_key_id
             .ok_or(KeyringError::StateInvariant("active key is absent"))?;
         let old = self
             .keys
             .get_mut(&old_key_id)
             .ok_or(KeyringError::UnknownKey)?;
-        old.status = if recovery {
-            KeyStatus::Revoked
-        } else {
-            KeyStatus::VerificationOnly
-        };
+        // A rotation is not a deactivation event: the old key keeps signing
+        // until the activation commit, so it is bounded by time
+        // (`deactivated_at`, `verify_until`), not by position.
+        old.status = KeyStatus::VerificationOnly;
         old.deactivated_at = Some(activation_time);
-        old.verify_until = if recovery {
-            None
-        } else {
-            event.body.verify_until
-        };
+        old.verify_until = event.body.verify_until;
 
         let pending = self
             .keys
@@ -935,7 +1201,8 @@ impl KeyLogState {
         }
         pending.status = KeyStatus::Active;
         pending.activated_at = activation_time;
-        self.active_key_id = Some(event.body.key_id);
+        pending.activated_position = Some(position);
+        self.current_key_id = Some(event.body.key_id);
         self.pending_key_id = None;
         self.pending_event_id = None;
         self.signing_epoch = next_epoch;

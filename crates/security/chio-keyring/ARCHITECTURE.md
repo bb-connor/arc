@@ -15,7 +15,15 @@ service endpoints, trust roots, a clock, and receipt forwarding.
 
 ## Structure
 
-- `event.rs` defines identifiers, lifecycle operations, authorizations, and hashes.
+- `event.rs` defines identifiers, lifecycle operations, the key-authorization
+  statement, recovery authorizations, and the body digest.
+- `leaf.rs` hashes key-log leaves by kind and verifies inclusion by kind.
+- `position.rs` defines `LogPosition`, a key-log tree size.
+- `verification.rs` defines the two results, `KeyStatusVerification`.
+- `seal.rs` defines `SealedKeyLogHead` and refuses every seal until seal
+  delegations exist.
+- `signing.rs` signs through role-bound signers and checks schema roles and
+  own custody before every verification.
 - `checkpoint.rs` defines operator checkpoints, witness signatures, and commits.
 - `state.rs` validates policy roots, witnessed activation sets, and replay.
 - `store.rs`, `sqlite.rs`, `sqlite_parts/`, and `sqlite/` implement persisted
@@ -34,9 +42,22 @@ service endpoints, trust roots, a clock, and receipt forwarding.
 ## Data and control flow
 
 A signed event commits log and authority identities, sequence, predecessor,
-introduced key, operation, and times. Genesis uses bootstrap authorization.
-Rotation uses the active key's authorization and new-key proof of possession.
-Recovery checks the configured recovery threshold and introduced-key possession.
+key, operation, and times. Its identity is the digest of the unsigned body.
+Genesis uses the bootstrap key's authorization. Rotation uses the old key's
+authorization and the new key's proof of possession. `Retire` and `Revoke`
+use the active key's authorization. `AbortRotation` uses the active and pending
+keys, or the recovery quorum. `Suspend` and `Recover` use the recovery quorum;
+`Recover` adds the new key's proof of possession. Each key authorization is a
+`chio.key-log.key-authorization.v1` statement naming the log, the body digest,
+the signer's own key id and its slot; the verifier requires the key the event
+names for that slot.
+
+Replay records, for each key, the tree size from which it verifies and the
+tree size that first includes its deactivating event. `Suspend` stops the
+current key and retires a pending rotation key; after it, replay accepts only
+`Recover`. A `Recover` takes effect only under a sealed head; until seal
+delegations are registered it is retained without effect, and no later event
+is accepted.
 
 `SqliteKeyLogStore::append_event` verifies replay and creates the event, pending
 checkpoint, enterprise receipt, and materialized state in an immediate SQLite
@@ -49,8 +70,9 @@ waits for independent auditor confirmation, activates the selector, and confirms
 the activated history. A post-activation retry resumes confirmation and receipt
 forwarding without rotating the selector again.
 
-`KeyringSigningRouter` checks its retained backend against the durable key and
-signing epoch. It signs the artifact and separate fence evidence, verifies both,
+`KeyringSigningRouter` checks its retained backend against the durable key,
+signing epoch and suspension. It signs the artifact through a signer bound to
+the log's role, and separate own-custody fence evidence, verifies both,
 and persists the result before returning it. Enterprise signing also persists
 an artifact-time anchor. Exact artifact retries use retained evidence and check
 that it still belongs to the active epoch.
@@ -58,18 +80,21 @@ that it still belongs to the active epoch.
 Witnesses and pinned verifiers synchronize authenticated contiguous history.
 They retain conflict evidence and pins in their own SQLite stores. Artifact
 verification uses key status, witnessed history, artifact-time evidence, and
-retained signing evidence to decide whether a historical key is acceptable.
+retained signing evidence to decide whether a historical key is acceptable at
+the artifact's anchored position. The result is `SignatureVerified` until a
+sealed head covers that position.
 
 ## Trust and invariants
 
 Canonical record decoders cap input at 1 MiB and require canonical bytes.
 `validate_common` checks schema, sequence, predecessor, identities, ordering,
-algorithm, weak Ed25519 keys, and derived key ID. `verify_genesis` checks the
+and that the key id is the public key's id. `verify_genesis` checks the
 genesis authorization set and signature; callers use common validation or replay
 for the remaining event invariants.
 
-`KeyLogPolicy::new` requires a nonempty bounded witness roster and rejects
-aliased independent role keys. Its witness threshold is a strict majority.
+`KeyLogPolicy::new` requires a nonempty bounded witness roster, rejects
+aliased independent role keys, and refuses the exempt roles. The policy's
+role and pinned cold root are bound into its configuration binding. Its witness threshold is a strict majority.
 The enterprise readiness composition requires three witnesses and two auditors,
 matching configured roots, distinct processes and storage, and signed challenges.
 These checks supplement the general policy constructor's broader roster bounds.
@@ -87,7 +112,8 @@ cannot substitute for authenticated artifact-time evidence.
 
 ## Dependencies
 
-`chio-core-types` supplies signing backends, canonical JSON, hashes, and Merkle
+`chio-core-types` supplies ML-DSA-87 keys, `Signer` and `RoleSigner`, the
+schema-to-role table, seal key types, canonical JSON, hashes, and Merkle
 operations. `chio-security-types` supplies clocks and shared contracts.
 `rusqlite` implements transactions and durable projections; `rustix` supplies
 file custody and locks. `chio-secure-ipc` supplies shared credential checks.
@@ -95,9 +121,12 @@ Apple builds use `chio-file-custody` for descriptor ACL inspection.
 
 ## Verification
 
-Event and checkpoint tests cover canonical envelopes, authorization sets, weak
-keys, signature tampering, and quorum. State/history tests cover activation and
-recovery; SQLite/router tests cover restarts, writer fencing, and stale epochs.
+Event and checkpoint tests cover canonical envelopes, authorization sets and
+slots, signature tampering, and quorum. State/history tests cover activation,
+the position rule and its boundary; `revocation.rs`, `suspend.rs`, `seal.rs`,
+`roles.rs` and `verification_results.rs` cover provisional revocation,
+suspension, seal refusal, role binding and the two results. SQLite/router tests
+cover restarts, writer fencing, and stale epochs.
 Witness synchronization tests cover foreign-log rejection, forks, rollback, and
 pinned storage identity. Independent-service and deadline tests exercise local
 service topology and bounded accepted streams. Run `cargo test -p chio-keyring`

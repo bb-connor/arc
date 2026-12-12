@@ -3,6 +3,7 @@
 `chio-keyring` implements authority-key transparency: signed lifecycle events,
 operator checkpoints, witness activation, pinned history, and generation-bound
 artifact signing. Its SQLite stores retain the history used by Chio authorities.
+Every key is ML-DSA-87 and every signer is bound to an `AuthorityRole`.
 
 ## Usage
 
@@ -10,15 +11,15 @@ Create and verify a signed genesis envelope offline. Deterministic seeds are
 fixture data. This example validates one event without opening a durable log.
 
 ```rust
-use chio_core_types::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::Keypair;
 use chio_keyring::{
-    derive_key_id, AuthorityId, BootstrapAuthorization, EventId, KeyLogAuthorizations,
-    KeyLogEventBody, KeyLogOperation, LogId, SignedKeyLogEvent, KEY_LOG_EVENT_SCHEMA,
+    AuthorityId, BootstrapAuthorization, EventId, KeyLogAuthorizations, KeyLogEventBody,
+    KeyLogOperation, LogId, SignedKeyLogEvent, KEY_LOG_EVENT_SCHEMA,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let bootstrap = Ed25519Backend::new(Keypair::from_seed(&[1; 32]));
-    let authority = Ed25519Backend::new(Keypair::from_seed(&[2; 32]));
+    let bootstrap = Keypair::from_seed(&[1; 32]);
+    let authority = Keypair::from_seed(&[2; 32]);
     let body = KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.into(),
         log_id: LogId::new("log-a")?,
@@ -26,8 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         event_id: EventId::new("genesis-a")?,
         previous_event_hash: None,
         authority_id: AuthorityId::new("authority-a")?,
-        key_id: derive_key_id(authority.algorithm(), &authority.public_key())?,
-        algorithm: authority.algorithm(),
+        key_id: authority.public_key().id(),
         public_key: authority.public_key(),
         operation: KeyLogOperation::Genesis,
         effective_at: 1_000,
@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let decoded = SignedKeyLogEvent::from_canonical_envelope_bytes(&bytes)?;
     decoded.validate_common(0, None, &event.body.log_id, &event.body.authority_id, None)?;
     decoded.verify_genesis(&bootstrap.public_key())?;
-    assert_eq!(decoded.envelope_hash()?, event.envelope_hash()?);
+    assert_eq!(decoded.event_hash()?, event.event_hash()?);
     Ok(())
 }
 ```
@@ -52,15 +52,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - `KeyLogState::replay` validates sequence, predecessor, identities, time
   ordering, and authorizations. Rotation requires witnessed activation.
+  The verified history binds the complete trust configuration, including
+  the operator key and witness roster. A change to that configuration
+  requires fresh checkpoint verification before replay.
+- An event's identity is the digest of its unsigned body, so two signings of
+  one event have one identity. Its Merkle leaf is the body under the
+  `chio.key-log.leaf.key-event.v1` domain.
+- Key authorizations (bootstrap, old key, new key, active key) are
+  `chio.key-log.key-authorization.v1` statements about the signer's own key,
+  bound to the event body and to one slot.
+- A key's status is judged at the key-log position the artifact's time anchor
+  names: a key verifies an artifact at position `p` iff
+  `activated_position <= p < deactivated_position`. A revoked, retired or
+  suspended key still verifies artifacts anchored before its deactivation.
+- `Retire` and `Revoke` take effect at once and are provisional until a sealed
+  head covers them ("revoked, pending seal").
+- The recovery quorum alone can `Suspend` the current key. Nothing signs while
+  it is suspended, and the log then accepts only `Recover`.
+- `Recover` takes effect only under a sealed head. Seal delegations have no
+  registered schema id yet, so every seal is refused and no `Recover` takes
+  effect.
+- Every artifact verification returns `KeyStatusVerification`:
+  `SignatureVerified`, or `KeyStatusArchiveVerified` when a sealed head covers
+  the anchor position. The second proves the key's status only, not the
+  artifact's own inclusion in a sealed log.
+- Each key log serves one `AuthorityRole`, bound into its configuration
+  binding. The router signs artifacts only under schema ids of that role, and
+  the verifier refuses any other.
 - `SignedKeyLogEvent` uses canonical, domain-separated signed bytes. Canonical
   envelope decoding is bounded to 1 MiB; signature verification is explicit.
 - `SqliteKeyLogStore` binds durable state to configured policy roots, checks
   file custody, and fences its single selector writer. `MultiWorker` is rejected.
-- `KeyringSigningRouter` checks the selected identity and signing epoch and
-  persists artifact evidence before returning a signature result.
+- `KeyringSigningRouter` checks the selected identity, signing epoch and
+  suspension, and persists artifact evidence before returning a signature.
 - `WitnessedRotationRuntime` obtains witnessed checkpoints and independent
-  auditor confirmation around activation. Recovery also requires configured
-  authorization thresholds and proof of possession by the introduced key.
+  auditor confirmation around activation.
 
 ## Status
 

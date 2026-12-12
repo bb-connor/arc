@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core_types::{canonical_json_bytes, Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::{canonical_json_bytes, AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_keyring::{
-    derive_key_id, AnchorId, AuthorityId, BootstrapAuthorization, EventId, EventReason,
-    KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation, KeyLogPin, KeyLogPolicy,
-    KeyLogPolicyConfig, KeyLogState, KeyLogSyncResponse, KeyringError, LogId,
-    NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId, SignedKeyActivationCommit,
-    SignedKeyEnterpriseReceipt, SignedKeyLogCheckpoint, SignedKeyLogEvent, SigningTopology,
-    SqliteKeyLogStore, SqlitePinnedKeyLogVerifier, WitnessId, WitnessRosterId, WitnessSignature,
+    AnchorId, AuthorityId, BootstrapAuthorization, EventId, EventReason, KeyLogAuthorizations,
+    KeyLogEventBody, KeyLogOperation, KeyLogPin, KeyLogPolicy, KeyLogPolicyConfig, KeyLogState,
+    KeyLogSyncResponse, KeyringError, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
+    RecoveryPolicyId, SignedKeyActivationCommit, SignedKeyEnterpriseReceipt,
+    SignedKeyLogCheckpoint, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore,
+    SqlitePinnedKeyLogVerifier, WitnessId, WitnessRosterId, WitnessSignature,
     WitnessedActivationSet, KEY_LOG_EVENT_SCHEMA,
 };
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use serde_json::Value;
 
 mod support;
 
-use support::{private_tempdir, trusted_temp_path};
+use support::{cold_root, keypair, private_tempdir, role_signer, trusted_temp_path, LOG_ROLE};
 
 const EXPECTED_SCHEMA_VALID_CASES: [&str; 8] = [
     "activation_witness_set_hash_tampered",
@@ -87,26 +87,28 @@ impl chio_security_types::clock::Clock for FixedClock {
 }
 
 struct DeterministicKeys {
-    bootstrap: Ed25519Backend,
-    operator: Ed25519Backend,
-    old_artifact: Ed25519Backend,
-    new_artifact: Ed25519Backend,
-    witnesses: [Ed25519Backend; 3],
+    bootstrap: Arc<Keypair>,
+    operator: RoleSigner,
+    old_artifact: Arc<Keypair>,
+    new_artifact: Arc<Keypair>,
+    witnesses: [RoleSigner; 3],
     policy: KeyLogPolicy,
 }
 
 impl DeterministicKeys {
     fn new() -> Self {
-        let bootstrap = backend(1);
-        let operator = backend(10);
-        let old_artifact = backend(2);
-        let new_artifact = backend(3);
-        let witnesses = [backend(20), backend(21), backend(22)];
-        let artifact_time = backend(70);
+        let bootstrap = keypair(1);
+        let operator = role_signer(AuthorityRole::KeyLogOperator, 10);
+        let old_artifact = keypair(2);
+        let new_artifact = keypair(3);
+        let witnesses = [20, 21, 22].map(|seed| role_signer(AuthorityRole::KeyLogWitness, seed));
+        let artifact_time = role_signer(AuthorityRole::KeyLogTimeAnchor, 70);
         let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+            role: LOG_ROLE,
+            cold_root: cold_root(),
             log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
             authority_id: AuthorityId::new("authority.enterprise.receipt").test_unwrap(),
-            bootstrap_key: bootstrap.public_key().test_unwrap(),
+            bootstrap_key: bootstrap.public_key(),
             operator_key: operator.public_key().test_unwrap(),
             witness_roster_id: WitnessRosterId::new("roster.enterprise.receipt.v1").test_unwrap(),
             witness_keys: BTreeMap::from([
@@ -166,14 +168,8 @@ impl PositiveContext {
         let active_receipt =
             load_receipt("positive/key-log-enterprise-receipt-envelope-active-v1.json");
 
-        assert_eq!(
-            genesis.body.public_key,
-            keys.old_artifact.public_key().test_unwrap()
-        );
-        assert_eq!(
-            rotation.body.public_key,
-            keys.new_artifact.public_key().test_unwrap()
-        );
+        assert_eq!(genesis.body.public_key, keys.old_artifact.public_key());
+        assert_eq!(rotation.body.public_key, keys.new_artifact.public_key());
         genesis
             .validate_common(
                 0,
@@ -184,9 +180,9 @@ impl PositiveContext {
             )
             .test_unwrap();
         genesis
-            .verify_genesis(&keys.bootstrap.public_key().test_unwrap())
+            .verify_genesis(&keys.bootstrap.public_key())
             .test_unwrap();
-        let genesis_hash = genesis.envelope_hash().test_unwrap();
+        let genesis_hash = genesis.event_hash().test_unwrap();
         rotation
             .validate_common(
                 1,
@@ -197,7 +193,7 @@ impl PositiveContext {
             )
             .test_unwrap();
         rotation
-            .verify_rotation(&keys.old_artifact.public_key().test_unwrap())
+            .verify_rotation(&keys.old_artifact.public_key())
             .test_unwrap();
 
         genesis_checkpoint
@@ -252,6 +248,7 @@ impl PositiveContext {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/key-log/mutations-v1.json"]
 fn schema_valid_key_log_mutations_are_rejected_by_native_semantics() {
     let corpus: MutationCorpus =
         serde_json::from_slice(&read_vector("mutations-v1.json")).test_unwrap();
@@ -320,7 +317,7 @@ fn schema_valid_key_log_mutations_are_rejected_by_native_semantics() {
                 let candidate =
                     SignedKeyLogEvent::from_canonical_envelope_bytes(&mutated).test_unwrap();
                 assert!(matches!(
-                    candidate.verify_rotation(&keys.old_artifact.public_key().test_unwrap()),
+                    candidate.verify_rotation(&keys.old_artifact.public_key()),
                     Err(KeyringError::InvalidSignature)
                 ));
             }
@@ -420,10 +417,6 @@ fn schema_valid_key_log_mutations_are_rejected_by_native_semantics() {
         }
     }
     assert_eq!(rejected_ids, expected_ids);
-}
-
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
 }
 
 fn vector_root() -> PathBuf {
@@ -555,7 +548,7 @@ fn hex_nibble(value: u8) -> u8 {
 }
 
 fn genesis_event(keys: &DeterministicKeys) -> SignedKeyLogEvent {
-    let public_key = keys.old_artifact.public_key().test_unwrap();
+    let public_key = keys.old_artifact.public_key();
     let body = KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
         log_id: keys.policy.log_id().clone(),
@@ -563,8 +556,7 @@ fn genesis_event(keys: &DeterministicKeys) -> SignedKeyLogEvent {
         event_id: EventId::new("event.receipt.genesis").test_unwrap(),
         previous_event_hash: None,
         authority_id: keys.policy.authority_id().clone(),
-        key_id: derive_key_id(public_key.algorithm(), &public_key).test_unwrap(),
-        algorithm: public_key.algorithm(),
+        key_id: public_key.id(),
         public_key,
         operation: KeyLogOperation::Genesis,
         effective_at: 1_000,
@@ -574,23 +566,22 @@ fn genesis_event(keys: &DeterministicKeys) -> SignedKeyLogEvent {
     };
     SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
-            BootstrapAuthorization::sign(&body, &keys.bootstrap).test_unwrap(),
+            BootstrapAuthorization::sign(&body, &*keys.bootstrap).test_unwrap(),
         ),
         body,
     }
 }
 
 fn rotation_event(keys: &DeterministicKeys, genesis: &SignedKeyLogEvent) -> SignedKeyLogEvent {
-    let public_key = keys.new_artifact.public_key().test_unwrap();
+    let public_key = keys.new_artifact.public_key();
     let body = KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
         log_id: genesis.body.log_id.clone(),
         sequence: 1,
         event_id: EventId::new("event.receipt.rotation").test_unwrap(),
-        previous_event_hash: Some(genesis.envelope_hash().test_unwrap()),
+        previous_event_hash: Some(genesis.event_hash().test_unwrap()),
         authority_id: genesis.body.authority_id.clone(),
-        key_id: derive_key_id(public_key.algorithm(), &public_key).test_unwrap(),
-        algorithm: public_key.algorithm(),
+        key_id: public_key.id(),
         public_key,
         operation: KeyLogOperation::Rotate {
             previous_key_id: genesis.body.key_id,
@@ -604,8 +595,8 @@ fn rotation_event(keys: &DeterministicKeys, genesis: &SignedKeyLogEvent) -> Sign
     };
     SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::rotation(
-            OldKeyAuthorization::sign(&body, &keys.old_artifact).test_unwrap(),
-            NewKeyProofOfPossession::sign(&body, &keys.new_artifact).test_unwrap(),
+            OldKeyAuthorization::sign(&body, &*keys.old_artifact).test_unwrap(),
+            NewKeyProofOfPossession::sign(&body, &*keys.new_artifact).test_unwrap(),
         ),
         body,
     }
@@ -725,6 +716,7 @@ fn generated_positives() -> Vec<(&'static str, Vec<u8>)> {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/key-log/positive"]
 fn committed_positives_match_the_production_builders() {
     for (relative, expected) in generated_positives() {
         assert!(

@@ -2,18 +2,23 @@ use chio_test_support::prelude::*;
 
 use std::io::{BufReader, Cursor};
 
-use chio_core_types::{Ed25519Backend, Keypair, SigningBackend};
+use std::sync::Arc;
+
+use chio_core_types::{sign_wrapped, AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_keyring::{
-    load_key_log_policy, load_witness_seed_backend, read_bounded_json_line, KeyringError,
-    KEY_LOG_POLICY_DOCUMENT_SCHEMA, MAX_CANONICAL_RECORD_BYTES,
+    load_auditor_seed_signer, load_key_log_policy, load_witness_seed_signer,
+    read_bounded_json_line, KeyringError, KEY_LOG_AUDIT_READINESS_SCHEMA,
+    KEY_LOG_POLICY_DOCUMENT_SCHEMA, KEY_LOG_WITNESS_READINESS_SCHEMA, MAX_CANONICAL_RECORD_BYTES,
 };
 
 mod support;
 
-use support::{private_tempdir, trusted_temp_path, write_private_file};
+use support::{
+    cold_root, keypair, private_tempdir, trusted_temp_path, write_private_file, LOG_ROLE,
+};
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+fn backend(seed: u8) -> Arc<Keypair> {
+    keypair(seed)
 }
 
 #[test]
@@ -30,25 +35,27 @@ fn policy_file_loader_is_strict_and_binds_all_configured_roots() {
     let auditor_b = backend(8);
     let document = serde_json::json!({
         "schema": KEY_LOG_POLICY_DOCUMENT_SCHEMA,
+        "role": "receipt",
+        "cold_root_public_key": cold_root().to_text(),
         "log_id": "log.service.test",
         "authority_id": "authority.service.test",
-        "bootstrap_public_key": bootstrap.public_key().test_unwrap().to_hex(),
-        "operator_public_key": operator.public_key().test_unwrap().to_hex(),
+        "bootstrap_public_key": bootstrap.public_key().to_text(),
+        "operator_public_key": operator.public_key().to_text(),
         "witness_roster_id": "roster.service.v1",
         "witness_public_keys": {
-            "witness.a": witness_a.public_key().test_unwrap().to_hex(),
-            "witness.b": witness_b.public_key().test_unwrap().to_hex(),
-            "witness.c": witness_c.public_key().test_unwrap().to_hex()
+            "witness.a": witness_a.public_key().to_text(),
+            "witness.b": witness_b.public_key().to_text(),
+            "witness.c": witness_c.public_key().to_text()
         },
         "recovery_policy_id": "recovery.service.v1",
         "recovery_public_keys": {},
         "recovery_threshold": 0,
         "artifact_time_public_keys": {
-            "timestamp.service.v1": artifact_time.public_key().test_unwrap().to_hex()
+            "timestamp.service.v1": artifact_time.public_key().to_text()
         },
         "auditor_public_keys": {
-            "audit.a": auditor_a.public_key().test_unwrap().to_hex(),
-            "audit.b": auditor_b.public_key().test_unwrap().to_hex()
+            "audit.a": auditor_a.public_key().to_text(),
+            "audit.b": auditor_b.public_key().to_text()
         },
         "max_checkpoint_future_skew_millis": 100
     });
@@ -59,6 +66,8 @@ fn policy_file_loader_is_strict_and_binds_all_configured_roots() {
     assert_eq!(policy.authority_id().as_str(), "authority.service.test");
     assert_eq!(policy.witness_threshold().test_unwrap(), 2);
     assert_eq!(policy.auditor_public_keys().len(), 2);
+    assert_eq!(policy.role(), LOG_ROLE);
+    assert_eq!(policy.cold_root(), &cold_root());
 
     #[cfg(unix)]
     {
@@ -94,6 +103,18 @@ fn policy_file_loader_is_strict_and_binds_all_configured_roots() {
     .test_unwrap();
     assert!(load_key_log_policy(&path).is_err());
 
+    let mut exempt_role = document.clone();
+    exempt_role["role"] = serde_json::Value::String("exempt_jws".to_string());
+    write_private_file(&path, serde_json::to_vec(&exempt_role).test_unwrap()).test_unwrap();
+    assert!(load_key_log_policy(&path).is_err());
+
+    let mut unlabelled_key = document.clone();
+    let operator_text = operator.public_key().to_text();
+    unlabelled_key["operator_public_key"] =
+        serde_json::Value::String(operator_text.trim_start_matches("pk1.").to_string());
+    write_private_file(&path, serde_json::to_vec(&unlabelled_key).test_unwrap()).test_unwrap();
+    assert!(load_key_log_policy(&path).is_err());
+
     let mut unknown_field = document;
     unknown_field["unexpected"] = serde_json::Value::Bool(true);
     write_private_file(&path, serde_json::to_vec(&unknown_field).test_unwrap()).test_unwrap();
@@ -123,27 +144,73 @@ fn witness_seed_loader_rejects_links_and_permissive_modes() {
     let seed_path = trusted_temp_path(&directory, "witness.seed");
     write_private_file(&seed_path, [9_u8; 32]).test_unwrap();
     std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
-    let loaded = load_witness_seed_backend(&seed_path).test_unwrap();
-    assert_eq!(
-        loaded.public_key().test_unwrap(),
-        backend(9).public_key().test_unwrap()
-    );
+    let loaded = load_witness_seed_signer(&seed_path).test_unwrap();
+    assert_eq!(loaded.public_key().test_unwrap(), backend(9).public_key());
 
     std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(0o640)).test_unwrap();
-    assert!(load_witness_seed_backend(&seed_path).is_err());
+    assert!(load_witness_seed_signer(&seed_path).is_err());
     std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
 
     let symlink_path = trusted_temp_path(&directory, "witness-link.seed");
     symlink(&seed_path, &symlink_path).test_unwrap();
-    assert_refused_with(load_witness_seed_backend(&symlink_path), "regular file");
+    assert_refused_with(load_witness_seed_signer(&symlink_path), "regular file");
 
     let hardlink_path = trusted_temp_path(&directory, "witness-hardlink.seed");
     std::fs::hard_link(&seed_path, &hardlink_path).test_unwrap();
-    assert_refused_with(load_witness_seed_backend(&seed_path), "one hard link");
+    assert_refused_with(load_witness_seed_signer(&seed_path), "one hard link");
+}
+
+/// Writes an owner-only 32-byte seed of `seed` bytes and returns its path.
+#[cfg(unix)]
+fn seed_file(directory: &tempfile::TempDir, seed: u8) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let seed_path = trusted_temp_path(directory, "service.seed");
+    write_private_file(&seed_path, [seed; 32]).test_unwrap();
+    std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(0o600)).test_unwrap();
+    seed_path
 }
 
 #[cfg(unix)]
-fn assert_refused_with(result: chio_keyring::Result<Ed25519Backend>, expected: &str) {
+#[test]
+fn witness_seed_signer_refuses_the_audit_readiness_schema() {
+    let directory = private_tempdir().test_unwrap();
+    let witness = load_witness_seed_signer(seed_file(&directory, 9)).test_unwrap();
+    assert_eq!(witness.role(), AuthorityRole::KeyLogWitness);
+    assert_eq!(witness.public_key().test_unwrap(), backend(9).public_key());
+    let body = serde_json::json!({ "probe": "witness" });
+    assert!(sign_wrapped(&witness, KEY_LOG_WITNESS_READINESS_SCHEMA, &body).is_ok());
+    assert!(matches!(
+        sign_wrapped(&witness, KEY_LOG_AUDIT_READINESS_SCHEMA, &body),
+        Err(chio_core_types::Error::RoleRefusedSchema { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn auditor_seed_signer_refuses_the_witness_readiness_schema() {
+    use std::os::unix::fs::symlink;
+
+    let directory = private_tempdir().test_unwrap();
+    let seed_path = seed_file(&directory, 9);
+    let auditor = load_auditor_seed_signer(&seed_path).test_unwrap();
+    assert_eq!(auditor.role(), AuthorityRole::KeyLogAuditor);
+    assert_eq!(auditor.public_key().test_unwrap(), backend(9).public_key());
+    let body = serde_json::json!({ "probe": "auditor" });
+    assert!(sign_wrapped(&auditor, KEY_LOG_AUDIT_READINESS_SCHEMA, &body).is_ok());
+    assert!(matches!(
+        sign_wrapped(&auditor, KEY_LOG_WITNESS_READINESS_SCHEMA, &body),
+        Err(chio_core_types::Error::RoleRefusedSchema { .. })
+    ));
+
+    // The auditor loader applies the same file checks as the witness one.
+    let symlink_path = trusted_temp_path(&directory, "auditor-link.seed");
+    symlink(&seed_path, &symlink_path).test_unwrap();
+    assert_refused_with(load_auditor_seed_signer(&symlink_path), "regular file");
+}
+
+#[cfg(unix)]
+fn assert_refused_with(result: chio_keyring::Result<RoleSigner>, expected: &str) {
     match result {
         Err(KeyringError::StateInvariant(message)) => {
             assert!(
@@ -171,7 +238,7 @@ fn witness_seed_loader_refuses_group_or_other_access_before_reading_content() {
     ] {
         write_private_file(&seed_path, &contents).test_unwrap();
         std::fs::set_permissions(&seed_path, std::fs::Permissions::from_mode(mode)).test_unwrap();
-        assert_refused_with(load_witness_seed_backend(&seed_path), "mode 0600");
+        assert_refused_with(load_witness_seed_signer(&seed_path), "mode 0600");
     }
 }
 
@@ -187,7 +254,7 @@ fn witness_seed_loader_refuses_a_fifo_or_directory_without_blocking() {
     assert!(status.success());
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(load_witness_seed_backend(&fifo_path));
+        let _ = sender.send(load_witness_seed_signer(&fifo_path));
     });
     let result = receiver
         .recv_timeout(std::time::Duration::from_secs(10))
@@ -196,5 +263,5 @@ fn witness_seed_loader_refuses_a_fifo_or_directory_without_blocking() {
 
     let directory_path = trusted_temp_path(&directory, "witness-directory.seed");
     std::fs::create_dir(&directory_path).test_unwrap();
-    assert_refused_with(load_witness_seed_backend(&directory_path), "regular file");
+    assert_refused_with(load_witness_seed_signer(&directory_path), "regular file");
 }

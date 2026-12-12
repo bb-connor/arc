@@ -2,22 +2,29 @@ use chio_test_support::prelude::*;
 
 use std::collections::BTreeMap;
 
-use chio_core_types::{Ed25519Backend, Keypair, MerkleTree, SigningBackend};
+use chio_core_types::{AuthorityRole, MerkleTree, RoleSigner, Signer};
 use chio_keyring::{
-    derive_key_id, AuthorityId, BootstrapAuthorization, EventId, EventReason,
-    KeyActivationCommitBody, KeyLogAuthorizations, KeyLogCheckpointBody, KeyLogEventBody,
-    KeyLogOperation, KeyLogPolicy, KeyLogPolicyConfig, LogId, NewKeyProofOfPossession,
-    OldKeyAuthorization, RecoveryPolicyId, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
-    SignedKeyLogEvent, WitnessId, WitnessRosterId, WitnessSignature, WitnessedActivationSet,
-    KEY_ACTIVATION_COMMIT_SCHEMA, KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_EVENT_SCHEMA,
+    AuthorityId, BootstrapAuthorization, EventId, EventReason, KeyActivationCommitBody,
+    KeyLogAuthorizations, KeyLogCheckpointBody, KeyLogEventBody, KeyLogOperation, KeyLogPolicy,
+    KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
+    SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessId,
+    WitnessRosterId, WitnessSignature, WitnessedActivationSet, KEY_ACTIVATION_COMMIT_SCHEMA,
+    KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_EVENT_SCHEMA,
 };
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+#[path = "support/keys.rs"]
+mod support;
+
+fn operator(seed: u8) -> RoleSigner {
+    support::role_signer(AuthorityRole::KeyLogOperator, seed)
+}
+
+fn witness(seed: u8) -> RoleSigner {
+    support::role_signer(AuthorityRole::KeyLogWitness, seed)
 }
 
 struct HistoryFixture {
-    operator: Ed25519Backend,
+    operator: RoleSigner,
     events: Vec<SignedKeyLogEvent>,
     checkpoints: Vec<SignedKeyLogCheckpoint>,
     policy: KeyLogPolicy,
@@ -25,18 +32,20 @@ struct HistoryFixture {
 
 impl HistoryFixture {
     fn new() -> Self {
-        let bootstrap = backend(1);
-        let operator = backend(10);
-        let old = backend(2);
-        let new = backend(3);
-        let witnesses = [backend(20), backend(21), backend(22)];
+        let bootstrap = support::keypair(1);
+        let operator = operator(10);
+        let old = support::keypair(2);
+        let new = support::keypair(3);
+        let witnesses = [witness(20), witness(21), witness(22)];
         let log_id = LogId::new("log.enterprise.test").test_unwrap();
         let authority_id = AuthorityId::new("authority.enterprise.test").test_unwrap();
         let roster_id = WitnessRosterId::new("roster.enterprise.v1").test_unwrap();
         let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+            role: support::LOG_ROLE,
+            cold_root: support::cold_root(),
             log_id: log_id.clone(),
             authority_id: authority_id.clone(),
-            bootstrap_key: bootstrap.public_key().test_unwrap(),
+            bootstrap_key: bootstrap.public_key(),
             operator_key: operator.public_key().test_unwrap(),
             witness_roster_id: roster_id.clone(),
             witness_keys: BTreeMap::from([
@@ -66,13 +75,8 @@ impl HistoryFixture {
             event_id: EventId::new("event.genesis").test_unwrap(),
             previous_event_hash: None,
             authority_id: authority_id.clone(),
-            key_id: derive_key_id(
-                old.public_key().test_unwrap().algorithm(),
-                &old.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: old.public_key().test_unwrap().algorithm(),
-            public_key: old.public_key().test_unwrap(),
+            key_id: old.public_key().id(),
+            public_key: old.public_key(),
             operation: KeyLogOperation::Genesis,
             effective_at: 1_000,
             verify_until: None,
@@ -81,7 +85,7 @@ impl HistoryFixture {
         };
         let genesis = SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
-                BootstrapAuthorization::sign(&genesis_body, &bootstrap).test_unwrap(),
+                BootstrapAuthorization::sign(&genesis_body, bootstrap.as_ref()).test_unwrap(),
             ),
             body: genesis_body,
         };
@@ -90,15 +94,10 @@ impl HistoryFixture {
             log_id: log_id.clone(),
             sequence: 1,
             event_id: EventId::new("event.rotation.1").test_unwrap(),
-            previous_event_hash: Some(genesis.envelope_hash().test_unwrap()),
+            previous_event_hash: Some(genesis.event_hash().test_unwrap()),
             authority_id,
-            key_id: derive_key_id(
-                new.public_key().test_unwrap().algorithm(),
-                &new.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: new.public_key().test_unwrap().algorithm(),
-            public_key: new.public_key().test_unwrap(),
+            key_id: new.public_key().id(),
+            public_key: new.public_key(),
             operation: KeyLogOperation::Rotate {
                 previous_key_id: genesis.body.key_id,
                 witness_roster_id: roster_id,
@@ -111,15 +110,15 @@ impl HistoryFixture {
         };
         let rotation = SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::rotation(
-                OldKeyAuthorization::sign(&rotation_body, &old).test_unwrap(),
-                NewKeyProofOfPossession::sign(&rotation_body, &new).test_unwrap(),
+                OldKeyAuthorization::sign(&rotation_body, old.as_ref()).test_unwrap(),
+                NewKeyProofOfPossession::sign(&rotation_body, new.as_ref()).test_unwrap(),
             ),
             body: rotation_body,
         };
         let events = vec![genesis, rotation];
         let leaves = events
             .iter()
-            .map(|event| event.canonical_envelope_bytes().test_unwrap())
+            .map(|event| event.merkle_leaf_input().test_unwrap())
             .collect::<Vec<_>>();
         let first = SignedKeyLogCheckpoint::sign(
             KeyLogCheckpointBody {
@@ -176,16 +175,19 @@ impl HistoryFixture {
                 log_id: self.policy.log_id().clone(),
                 event_id: self.events[1].body.event_id.clone(),
                 checkpoint_hash: self.checkpoints[1].checkpoint_hash().test_unwrap(),
-                checkpoint_body_hash: self.checkpoints[1].checkpoint_body_hash().test_unwrap(),
                 checkpoint_sequence: self.checkpoints[1].body.checkpoint_sequence,
                 tree_size: self.checkpoints[1].body.tree_size,
                 root_hash: self.checkpoints[1].body.root_hash,
                 event_leaf_hash: self.events[1].merkle_leaf_hash().test_unwrap(),
-                witness_set_hash: self.checkpoints[1].witness_set_hash().test_unwrap(),
-                witness_signatures: self.checkpoints[1].witness_signatures.clone(),
+                witness_ids: self.checkpoints[1]
+                    .witness_signatures
+                    .iter()
+                    .map(|slot| slot.witness_id.clone())
+                    .collect(),
                 committed_at: 3_100,
                 signing_epoch: 1,
             },
+            self.checkpoints[1].witness_signatures.clone(),
             &self.operator,
         )
         .test_unwrap()
@@ -251,13 +253,20 @@ fn history_rejects_omission_fork_chain_break_and_insufficient_witnesses() {
     let commit = SignedKeyActivationCommit::sign(
         KeyActivationCommitBody {
             checkpoint_hash: insufficient[1].checkpoint_hash().test_unwrap(),
-            witness_set_hash: insufficient[1].witness_set_hash().test_unwrap(),
-            witness_signatures: insufficient[1].witness_signatures.clone(),
+            witness_ids: insufficient[1]
+                .witness_signatures
+                .iter()
+                .map(|slot| slot.witness_id.clone())
+                .collect(),
             ..fixture.commit().body
         },
+        insufficient[1].witness_signatures.clone(),
         &fixture.operator,
     )
     .test_unwrap();
+    commit
+        .verify_operator(&fixture.operator.public_key().test_unwrap())
+        .test_unwrap();
     assert!(WitnessedActivationSet::verify_complete(
         &fixture.events,
         &insufficient,
@@ -270,8 +279,10 @@ fn history_rejects_omission_fork_chain_break_and_insufficient_witnesses() {
 #[test]
 fn activation_commit_signature_epoch_and_time_are_verified() {
     let fixture = HistoryFixture::new();
-    let mut wrong_signer = fixture.commit();
-    wrong_signer = SignedKeyActivationCommit::sign(wrong_signer.body, &backend(99)).test_unwrap();
+    let original = fixture.commit();
+    let wrong_signer =
+        SignedKeyActivationCommit::sign(original.body, original.witness_signatures, &operator(99))
+            .test_unwrap();
     assert!(WitnessedActivationSet::verify_complete(
         &fixture.events,
         &fixture.checkpoints,
@@ -285,6 +296,7 @@ fn activation_commit_signature_epoch_and_time_are_verified() {
             committed_at: 2_999,
             ..fixture.commit().body
         },
+        fixture.checkpoints[1].witness_signatures.clone(),
         &fixture.operator,
     )
     .test_unwrap();
@@ -301,6 +313,7 @@ fn activation_commit_signature_epoch_and_time_are_verified() {
             signing_epoch: 2,
             ..fixture.commit().body
         },
+        fixture.checkpoints[1].witness_signatures.clone(),
         &fixture.operator,
     )
     .test_unwrap();
@@ -311,4 +324,37 @@ fn activation_commit_signature_epoch_and_time_are_verified() {
         &fixture.policy,
     )
     .is_err());
+}
+
+#[test]
+fn activation_operator_rejects_substituted_or_truncated_witness_envelope() {
+    let fixture = HistoryFixture::new();
+    let pin = fixture.operator.public_key().test_unwrap();
+    let mut commit = fixture.commit();
+    commit.verify_operator(&pin).test_unwrap();
+
+    // C is an authorized witness for this same checkpoint. [A, C] remains
+    // sorted and quorate, but the operator signed exactly [A, B].
+    let third = witness(22);
+    let checkpoint = &fixture.checkpoints[1];
+    let replacement = WitnessSignature::sign(
+        checkpoint,
+        WitnessId::new("witness.c").test_unwrap(),
+        &third,
+    )
+    .test_unwrap();
+    replacement
+        .verify(checkpoint, &third.public_key().test_unwrap())
+        .test_unwrap();
+    commit.witness_signatures[1] = replacement;
+    assert!(matches!(
+        commit.verify_operator(&pin),
+        Err(chio_keyring::KeyringError::InvalidWitnessActivation)
+    ));
+
+    commit.witness_signatures.truncate(1);
+    assert!(matches!(
+        commit.verify_operator(&pin),
+        Err(chio_keyring::KeyringError::InvalidWitnessActivation)
+    ));
 }

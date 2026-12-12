@@ -3,10 +3,12 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chio_core_types::{canonical_json_bytes, Hash, PublicKey, Signature, SigningBackend};
+use chio_core_types::{
+    canonical_json_bytes, AuthorityRole, Hash, PublicKey, RoleSigner, Signature,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::signing::{sign_wrapped_value, verify_wrapped_value};
+use crate::signing::{sign_role_value, verify_role_value};
 use crate::{
     CheckpointGossip, KeyLogPin, KeyLogPolicy, KeyLogSyncResponse, KeyLogWitnessClient,
     KeyringError, Result, SignedKeyLogCheckpoint, WitnessId, WitnessSignature,
@@ -252,9 +254,15 @@ pub struct WitnessServiceReadinessProof {
 }
 
 impl WitnessServiceReadinessProof {
-    pub fn sign(body: WitnessServiceReadinessBody, backend: &dyn SigningBackend) -> Result<Self> {
+    /// `signer` must be bound to [`AuthorityRole::KeyLogWitness`].
+    pub fn sign(body: WitnessServiceReadinessBody, signer: &RoleSigner) -> Result<Self> {
         validate_nonce(&body.nonce)?;
-        let outcome = sign_wrapped_value(backend, KEY_LOG_WITNESS_READINESS_SCHEMA, &body)?;
+        let outcome = sign_role_value(
+            signer,
+            AuthorityRole::KeyLogWitness,
+            KEY_LOG_WITNESS_READINESS_SCHEMA,
+            &body,
+        )?;
         Ok(Self {
             body,
             signature: outcome.signature,
@@ -276,7 +284,8 @@ impl WitnessServiceReadinessProof {
             || self.body.process_id == 0
             || self.body.storage_identity == Hash::zero()
             || self.body.started_at == 0
-            || verify_wrapped_value(
+            || verify_role_value(
+                AuthorityRole::KeyLogWitness,
                 expected_public_key,
                 KEY_LOG_WITNESS_READINESS_SCHEMA,
                 &self.body,
@@ -475,9 +484,15 @@ pub struct AuditServiceReadinessProof {
 }
 
 impl AuditServiceReadinessProof {
-    pub fn sign(body: AuditServiceReadinessBody, backend: &dyn SigningBackend) -> Result<Self> {
+    /// `signer` must be bound to [`AuthorityRole::KeyLogAuditor`].
+    pub fn sign(body: AuditServiceReadinessBody, signer: &RoleSigner) -> Result<Self> {
         body.validate(&body.monitor_id, body.configuration_binding, &body.nonce)?;
-        let outcome = sign_wrapped_value(backend, KEY_LOG_AUDIT_READINESS_SCHEMA, &body)?;
+        let outcome = sign_role_value(
+            signer,
+            AuthorityRole::KeyLogAuditor,
+            KEY_LOG_AUDIT_READINESS_SCHEMA,
+            &body,
+        )?;
         Ok(Self {
             body,
             signature: outcome.signature,
@@ -496,7 +511,8 @@ impl AuditServiceReadinessProof {
             expected_configuration_binding,
             expected_nonce,
         )?;
-        if verify_wrapped_value(
+        if verify_role_value(
+            AuthorityRole::KeyLogAuditor,
             expected_public_key,
             KEY_LOG_AUDIT_READINESS_SCHEMA,
             &self.body,

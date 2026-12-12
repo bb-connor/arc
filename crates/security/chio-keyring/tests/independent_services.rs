@@ -15,27 +15,27 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chio_core_types::crypto::{ExemptFormat, SigningMessage};
-use chio_core_types::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::{
+    sign_wrapped, sign_wrapped_for_identity, AuthorityRole, Keypair, RoleSigner, Signer,
+};
 use chio_keyring::{
-    derive_key_id, read_canonical_frame, read_single_canonical_frame,
-    validate_independent_operation_readiness, write_canonical_frame, AuditServiceConfig,
-    AuthorityId, BootstrapAuthorization, EventId, EventReason, KeyLogAuthorizations,
-    KeyLogEventBody, KeyLogOperation, KeyLogPolicyDocument, KeyringSigningRouter, LogId,
-    NewKeyProofOfPossession, OldKeyAuthorization, UnixKeyLogAuditClient, UnixKeyLogWitnessClient,
-    WitnessRosterId, WitnessServiceConfig, WitnessedRotationRuntime, KEY_LOG_EVENT_SCHEMA,
-    KEY_LOG_POLICY_DOCUMENT_SCHEMA, KEY_LOG_WITNESS_SERVICE_CONFIG_SCHEMA,
-    MAX_KEY_LOG_IPC_FRAME_BYTES,
+    read_canonical_frame, read_single_canonical_frame, validate_independent_operation_readiness,
+    write_canonical_frame, AuditServiceConfig, AuthorityId, BootstrapAuthorization, EventId,
+    EventReason, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation, KeyLogPolicyDocument,
+    KeyringSigningRouter, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
+    UnixKeyLogAuditClient, UnixKeyLogWitnessClient, WitnessRosterId, WitnessServiceConfig,
+    WitnessedRotationRuntime, KEY_LOG_EVENT_SCHEMA, KEY_LOG_POLICY_DOCUMENT_SCHEMA,
+    KEY_LOG_WITNESS_SERVICE_CONFIG_SCHEMA, MAX_KEY_LOG_IPC_FRAME_BYTES,
 };
 
 mod support;
 
-use support::{private_tempdir, trusted_temp_path, write_private_file};
+use support::{
+    cold_root, keypair, private_tempdir, role_signer, trusted_temp_path, write_private_file,
+    LOG_ROLE_SCHEMA,
+};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
-
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
-}
 
 struct Children(Vec<Child>);
 
@@ -91,44 +91,53 @@ impl Drop for Children {
 struct Fixture {
     directory: tempfile::TempDir,
     policy_path: PathBuf,
-    operator: Ed25519Backend,
-    active: Ed25519Backend,
-    artifact_time: Ed25519Backend,
-    witness_backends: [Ed25519Backend; 3],
-    audit_backends: [Ed25519Backend; 2],
+    operator: Arc<RoleSigner>,
+    active: Arc<Keypair>,
+    artifact_time: Arc<RoleSigner>,
+    witness_backends: [RoleSigner; 3],
+    audit_backends: [RoleSigner; 2],
     witness_ids: [&'static str; 3],
 }
 
 impl Fixture {
     fn new() -> Self {
         let directory = private_tempdir().test_unwrap();
-        let bootstrap = backend(1);
-        let operator = backend(2);
-        let active = backend(3);
-        let witness_backends = [backend(10), backend(11), backend(12)];
-        let audit_backends = [backend(30), backend(31)];
-        let artifact_time = backend(20);
+        let bootstrap = keypair(1);
+        let operator = Arc::new(role_signer(AuthorityRole::KeyLogOperator, 2));
+        let active = keypair(3);
+        let witness_backends = [
+            role_signer(AuthorityRole::KeyLogWitness, 10),
+            role_signer(AuthorityRole::KeyLogWitness, 11),
+            role_signer(AuthorityRole::KeyLogWitness, 12),
+        ];
+        let audit_backends = [
+            role_signer(AuthorityRole::KeyLogAuditor, 30),
+            role_signer(AuthorityRole::KeyLogAuditor, 31),
+        ];
+        let artifact_time = Arc::new(role_signer(AuthorityRole::KeyLogTimeAnchor, 20));
         let witness_ids = ["witness.a", "witness.b", "witness.c"];
         let policy_path = trusted_temp_path(&directory, "policy.json");
         let policy = KeyLogPolicyDocument {
             schema: KEY_LOG_POLICY_DOCUMENT_SCHEMA.to_string(),
+            role: support::LOG_ROLE,
+            cold_root_public_key: cold_root().to_text(),
             log_id: "log.independent.processes".to_string(),
             authority_id: "authority.independent.processes".to_string(),
-            bootstrap_public_key: bootstrap.public_key().test_unwrap().to_hex(),
-            operator_public_key: operator.public_key().test_unwrap().to_hex(),
+            bootstrap_public_key: bootstrap.public_key().to_text(),
+            operator_public_key: operator.public_key().test_unwrap().to_text(),
             witness_roster_id: "roster.independent.v1".to_string(),
             witness_public_keys: BTreeMap::from([
                 (
                     witness_ids[0].to_string(),
-                    witness_backends[0].public_key().test_unwrap().to_hex(),
+                    witness_backends[0].public_key().test_unwrap().to_text(),
                 ),
                 (
                     witness_ids[1].to_string(),
-                    witness_backends[1].public_key().test_unwrap().to_hex(),
+                    witness_backends[1].public_key().test_unwrap().to_text(),
                 ),
                 (
                     witness_ids[2].to_string(),
-                    witness_backends[2].public_key().test_unwrap().to_hex(),
+                    witness_backends[2].public_key().test_unwrap().to_text(),
                 ),
             ]),
             recovery_policy_id: "recovery.independent.v1".to_string(),
@@ -136,16 +145,16 @@ impl Fixture {
             recovery_threshold: 0,
             artifact_time_public_keys: BTreeMap::from([(
                 "clock.independent.v1".to_string(),
-                artifact_time.public_key().test_unwrap().to_hex(),
+                artifact_time.public_key().test_unwrap().to_text(),
             )]),
             auditor_public_keys: BTreeMap::from([
                 (
                     "audit.a".to_string(),
-                    audit_backends[0].public_key().test_unwrap().to_hex(),
+                    audit_backends[0].public_key().test_unwrap().to_text(),
                 ),
                 (
                     "audit.b".to_string(),
-                    audit_backends[1].public_key().test_unwrap().to_hex(),
+                    audit_backends[1].public_key().test_unwrap().to_text(),
                 ),
             ]),
             max_checkpoint_future_skew_millis: 60_000,
@@ -394,13 +403,8 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
         event_id: EventId::new("event.independent.genesis").test_unwrap(),
         previous_event_hash: None,
         authority_id: AuthorityId::new("authority.independent.processes").test_unwrap(),
-        key_id: derive_key_id(
-            fixture.active.public_key().test_unwrap().algorithm(),
-            &fixture.active.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: fixture.active.public_key().test_unwrap().algorithm(),
-        public_key: fixture.active.public_key().test_unwrap(),
+        key_id: fixture.active.public_key().id(),
+        public_key: fixture.active.public_key(),
         operation: KeyLogOperation::Genesis,
         effective_at: issued_at,
         verify_until: None,
@@ -409,7 +413,7 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     };
     let event = chio_keyring::SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::bootstrap(
-            BootstrapAuthorization::sign(&body, &backend(1)).test_unwrap(),
+            BootstrapAuthorization::sign(&body, &*keypair(1)).test_unwrap(),
         ),
         body,
     };
@@ -681,16 +685,15 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     )
     .test_unwrap();
     let router = Arc::new(
-        KeyringSigningRouter::open(Arc::clone(&store), Box::new(fixture.active.clone()))
-            .test_unwrap(),
+        KeyringSigningRouter::open(Arc::clone(&store), fixture.active.clone()).test_unwrap(),
     );
     let runtime = WitnessedRotationRuntime::new(
         Arc::clone(&store),
         Arc::clone(&router),
-        Arc::new(fixture.operator.clone()),
+        Arc::clone(&fixture.operator),
     )
     .test_unwrap();
-    let rotated = backend(4);
+    let rotated = keypair(4);
     let rotation_issued_at = loop {
         let current = now_millis();
         if current > issued_at {
@@ -703,15 +706,10 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
         log_id: event.body.log_id.clone(),
         sequence: 1,
         event_id: EventId::new("event.independent.rotation").test_unwrap(),
-        previous_event_hash: Some(event.envelope_hash().test_unwrap()),
+        previous_event_hash: Some(event.event_hash().test_unwrap()),
         authority_id: event.body.authority_id.clone(),
-        key_id: derive_key_id(
-            rotated.public_key().test_unwrap().algorithm(),
-            &rotated.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: rotated.public_key().test_unwrap().algorithm(),
-        public_key: rotated.public_key().test_unwrap(),
+        key_id: rotated.public_key().id(),
+        public_key: rotated.public_key(),
         operation: KeyLogOperation::Rotate {
             previous_key_id: event.body.key_id,
             witness_roster_id: WitnessRosterId::new("roster.independent.v1").test_unwrap(),
@@ -724,13 +722,13 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     };
     let rotation = chio_keyring::SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::rotation(
-            OldKeyAuthorization::sign(&rotation_body, &fixture.active).test_unwrap(),
-            NewKeyProofOfPossession::sign(&rotation_body, &rotated).test_unwrap(),
+            OldKeyAuthorization::sign(&rotation_body, &*fixture.active).test_unwrap(),
+            NewKeyProofOfPossession::sign(&rotation_body, &*rotated).test_unwrap(),
         ),
         body: rotation_body,
     };
     let mut pending = runtime
-        .begin_rotation(&rotation, Box::new(rotated.clone()))
+        .begin_rotation(&rotation, rotated.clone())
         .test_unwrap();
 
     children.0[1].kill().test_unwrap();
@@ -742,7 +740,7 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
         .is_err());
     assert_eq!(
         router.active_public_key().test_unwrap(),
-        fixture.active.public_key().test_unwrap()
+        fixture.active.public_key()
     );
 
     drop(runtime);
@@ -759,9 +757,9 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     let router = Arc::new(
         KeyringSigningRouter::open_enterprise(
             Arc::clone(&store),
-            Box::new(fixture.active.clone()),
+            fixture.active.clone(),
             chio_keyring::AnchorId::new("clock.independent.v1").test_unwrap(),
-            Arc::new(fixture.artifact_time.clone()),
+            Arc::clone(&fixture.artifact_time),
         )
         .test_unwrap(),
     );
@@ -776,13 +774,13 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     let runtime = WitnessedRotationRuntime::new_enterprise(
         Arc::clone(&store),
         Arc::clone(&router),
-        Arc::new(fixture.operator.clone()),
+        Arc::clone(&fixture.operator),
         receipt_sink.clone(),
         activation_guard.clone(),
     )
     .test_unwrap();
     let mut pending = runtime
-        .resume_pending_rotation(Box::new(rotated.clone()))
+        .resume_pending_rotation(rotated.clone())
         .test_unwrap();
 
     children.0[1] = fixture.spawn_witness(1, false);
@@ -795,7 +793,7 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     assert_eq!(activation_guard.calls.load(Ordering::SeqCst), 1);
     assert_eq!(
         router.active_public_key().test_unwrap(),
-        fixture.active.public_key().test_unwrap()
+        fixture.active.public_key()
     );
     activation_guard.allowed.store(true, Ordering::SeqCst);
     assert!(runtime
@@ -834,7 +832,7 @@ fn two_autonomous_auditors_rebuild_and_retain_the_same_witnessed_view() {
     assert_eq!(outcome.audit_pin.signing_epoch, 1);
     assert_eq!(
         router.active_public_key().test_unwrap(),
-        rotated.public_key().test_unwrap()
+        rotated.public_key()
     );
 }
 
@@ -1040,13 +1038,8 @@ impl Fixture {
             event_id: EventId::new("event.independent.genesis").test_unwrap(),
             previous_event_hash: None,
             authority_id: AuthorityId::new("authority.independent.processes").test_unwrap(),
-            key_id: derive_key_id(
-                self.active.public_key().test_unwrap().algorithm(),
-                &self.active.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: self.active.public_key().test_unwrap().algorithm(),
-            public_key: self.active.public_key().test_unwrap(),
+            key_id: self.active.public_key().id(),
+            public_key: self.active.public_key(),
             operation: KeyLogOperation::Genesis,
             effective_at: issued_at,
             verify_until: None,
@@ -1055,7 +1048,7 @@ impl Fixture {
         };
         let event = chio_keyring::SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
-                BootstrapAuthorization::sign(&body, &backend(1)).test_unwrap(),
+                BootstrapAuthorization::sign(&body, &*keypair(1)).test_unwrap(),
             ),
             body,
         };
@@ -1289,13 +1282,13 @@ fn authority_current_selector_refuses_after_router_poison() {
     let router = Arc::new(
         KeyringSigningRouter::open_enterprise(
             Arc::clone(&store),
-            Box::new(fixture.active.clone()),
+            fixture.active.clone(),
             chio_keyring::AnchorId::new("clock.independent.v1").test_unwrap(),
-            Arc::new(fixture.artifact_time.clone()),
+            Arc::clone(&fixture.artifact_time),
         )
         .test_unwrap(),
     );
-    let authority = chio_keyring::KeyringAuthoritySigningBackend::new_enterprise(
+    let authority = chio_keyring::KeyringAuthoritySigner::new_enterprise(
         Arc::clone(&router),
         Arc::clone(&services),
     )
@@ -1306,7 +1299,7 @@ fn authority_current_selector_refuses_after_router_poison() {
     let runtime = WitnessedRotationRuntime::new_enterprise(
         Arc::clone(&store),
         Arc::clone(&router),
-        Arc::new(fixture.operator.clone()),
+        Arc::clone(&fixture.operator),
         Arc::new(RecoverableEnterpriseReceiptSink {
             fail_active: AtomicBool::new(false),
             active_attempts: AtomicUsize::new(0),
@@ -1316,22 +1309,17 @@ fn authority_current_selector_refuses_after_router_poison() {
     .test_unwrap();
 
     let genesis = store.load_events().test_unwrap().remove(0);
-    let rotated = backend(4);
+    let rotated = keypair(4);
     let rotation_issued_at = genesis.body.issued_at.checked_add(1).test_unwrap();
     let rotation_body = KeyLogEventBody {
         schema: KEY_LOG_EVENT_SCHEMA.to_string(),
         log_id: genesis.body.log_id.clone(),
         sequence: 1,
         event_id: EventId::new("event.independent.poison-rotation").test_unwrap(),
-        previous_event_hash: Some(genesis.envelope_hash().test_unwrap()),
+        previous_event_hash: Some(genesis.event_hash().test_unwrap()),
         authority_id: genesis.body.authority_id.clone(),
-        key_id: derive_key_id(
-            rotated.public_key().test_unwrap().algorithm(),
-            &rotated.public_key().test_unwrap(),
-        )
-        .test_unwrap(),
-        algorithm: rotated.public_key().test_unwrap().algorithm(),
-        public_key: rotated.public_key().test_unwrap(),
+        key_id: rotated.public_key().id(),
+        public_key: rotated.public_key(),
         operation: KeyLogOperation::Rotate {
             previous_key_id: genesis.body.key_id,
             witness_roster_id: WitnessRosterId::new("roster.independent.v1").test_unwrap(),
@@ -1344,20 +1332,20 @@ fn authority_current_selector_refuses_after_router_poison() {
     };
     let rotation = chio_keyring::SignedKeyLogEvent {
         authorizations: KeyLogAuthorizations::rotation(
-            OldKeyAuthorization::sign(&rotation_body, &fixture.active).test_unwrap(),
-            NewKeyProofOfPossession::sign(&rotation_body, &rotated).test_unwrap(),
+            OldKeyAuthorization::sign(&rotation_body, &*fixture.active).test_unwrap(),
+            NewKeyProofOfPossession::sign(&rotation_body, &*rotated).test_unwrap(),
         ),
         body: rotation_body,
     };
     let mut pending = runtime
-        .begin_rotation(&rotation, Box::new(rotated.clone()))
+        .begin_rotation(&rotation, rotated.clone())
         .test_unwrap();
     runtime
         .collect_witnesses_and_activate(&mut pending, &services)
         .test_unwrap();
     assert_eq!(
         router.active_public_key().test_unwrap(),
-        rotated.public_key().test_unwrap()
+        rotated.public_key()
     );
 
     // Re-activation reaches the guard while the selector write lock is held.
@@ -1382,25 +1370,26 @@ fn authority_current_selector_refuses_after_router_poison() {
     let refused = |result: chio_core_types::Result<()>| {
         matches!(
             result,
-            Err(chio_core_types::Error::InvalidSignature(message))
+            Err(chio_core_types::Error::SigningFailed(message))
                 if message == chio_keyring::KeyringError::Synchronization.to_string()
         )
     };
-    let message =
-        SigningMessage::exempt(ExemptFormat::JwsSigningInput, b"poisoned selector artifact");
-    assert!(refused(authority.sign_bytes(message).map(drop)));
+    let message = SigningMessage::exempt(
+        ExemptFormat::JwsSigningInput,
+        b"eyJhbGciOiJNTC1EU0EtODcifQ.cG9pc29uZWQ",
+    )
+    .test_unwrap();
+    assert!(refused(authority.sign(message).map(drop)));
     assert!(refused(
-        authority.sign_bytes_with_identity(message).map(drop)
+        sign_wrapped(&authority, LOG_ROLE_SCHEMA, &"poisoned").map(drop)
     ));
     assert!(refused(
-        authority
-            .sign_bytes_for_identity(&rotated.public_key().test_unwrap(), message)
-            .map(drop)
-    ));
-    let canonical = chio_core_types::CanonicalBytes::from_serializable(&"poisoned").test_unwrap();
-    assert!(refused(
-        authority
-            .sign_wrapped("chio.receipt.v1", &canonical)
-            .map(drop)
+        sign_wrapped_for_identity(
+            &authority,
+            &rotated.public_key(),
+            LOG_ROLE_SCHEMA,
+            &"poisoned",
+        )
+        .map(drop)
     ));
 }

@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::Path;
+use std::sync::Arc;
 
-use chio_core_types::{Ed25519Backend, Keypair, PublicKey};
+use chio_core_types::{AuthorityRole, Keypair, PublicKey, RoleSigner, SealPublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -21,8 +22,13 @@ pub const KEY_LOG_AUDIT_RESPONSE_SCHEMA: &str = "chio.key-log.audit-response.v1"
 #[serde(deny_unknown_fields)]
 pub struct KeyLogPolicyDocument {
     pub schema: String,
+    /// The authority role the log's keys sign for, in its snake_case name.
+    pub role: AuthorityRole,
+    /// The pinned SLH-DSA cold root, in `rpk1.` text.
+    pub cold_root_public_key: String,
     pub log_id: String,
     pub authority_id: String,
+    /// `pk1.` text, as is every ML-DSA-87 public key below.
     pub bootstrap_public_key: String,
     pub operator_public_key: String,
     pub witness_roster_id: String,
@@ -50,13 +56,15 @@ impl KeyLogPolicyDocument {
         let auditors = self
             .auditor_public_keys
             .into_iter()
-            .map(|(identifier, key)| Ok((identifier, PublicKey::from_hex(&key)?)))
+            .map(|(identifier, key)| Ok((identifier, PublicKey::from_text(&key)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
         KeyLogPolicy::new(KeyLogPolicyConfig {
+            role: self.role,
+            cold_root: SealPublicKey::from_text(&self.cold_root_public_key)?,
             log_id: LogId::new(self.log_id)?,
             authority_id: AuthorityId::new(self.authority_id)?,
-            bootstrap_key: PublicKey::from_hex(&self.bootstrap_public_key)?,
-            operator_key: PublicKey::from_hex(&self.operator_public_key)?,
+            bootstrap_key: PublicKey::from_text(&self.bootstrap_public_key)?,
+            operator_key: PublicKey::from_text(&self.operator_public_key)?,
             witness_roster_id: WitnessRosterId::new(self.witness_roster_id)?,
             witness_keys: witnesses,
             recovery_policy_id: RecoveryPolicyId::new(self.recovery_policy_id)?,
@@ -79,7 +87,7 @@ where
 {
     values
         .into_iter()
-        .map(|(name, key)| Ok((identifier(name)?, PublicKey::from_hex(&key)?)))
+        .map(|(name, key)| Ok((identifier(name)?, PublicKey::from_text(&key)?)))
         .collect()
 }
 
@@ -95,12 +103,33 @@ pub fn load_key_log_policy(path: impl AsRef<Path>) -> Result<KeyLogPolicy> {
 
 const WITNESS_SEED_BYTES: usize = 32;
 
-/// Load the witness signing seed. An ordinary seed file must be an owner-only
-/// regular file, checked on its descriptor before any content is read. The
-/// buffer the seed is read into is wiped when dropped, on success and on every
-/// error path, and the seed is borrowed from it without a copy.
-pub fn load_witness_seed_backend(path: impl AsRef<Path>) -> Result<Ed25519Backend> {
-    let path = path.as_ref();
+/// Load a witness's ML-DSA-87 signing seed, bound to
+/// [`AuthorityRole::KeyLogWitness`]. The seed file must be an owner-only
+/// regular file, and the read buffer is wiped on every path.
+pub fn load_witness_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
+    Ok(RoleSigner::new(
+        AuthorityRole::KeyLogWitness,
+        load_seed_keypair(path.as_ref())?,
+    ))
+}
+
+/// Load an audit monitor's ML-DSA-87 signing seed, bound to
+/// [`AuthorityRole::KeyLogAuditor`]. The seed file must be an owner-only
+/// regular file, and the read buffer is wiped on every path.
+pub fn load_auditor_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
+    Ok(RoleSigner::new(
+        AuthorityRole::KeyLogAuditor,
+        load_seed_keypair(path.as_ref())?,
+    ))
+}
+
+/// A service's seed, as a keypair no caller holds unbound. An ordinary seed
+/// file must be an owner-only regular file, checked on its descriptor
+/// before any content is read. The buffer the seed is read into is wiped
+/// when dropped, on success and on every error path, and the seed is
+/// borrowed from it without a copy; the keypair keeps its own zeroizing
+/// copy.
+fn load_seed_keypair(path: &Path) -> Result<Arc<Keypair>> {
     let ordinary = crate::read_custody_file(
         path,
         WITNESS_SEED_BYTES,
@@ -117,8 +146,8 @@ pub fn load_witness_seed_backend(path: impl AsRef<Path>) -> Result<Ed25519Backen
     #[cfg(not(target_os = "linux"))]
     let bytes = ordinary?;
     let seed = <&[u8; WITNESS_SEED_BYTES]>::try_from(bytes.as_slice())
-        .map_err(|_| KeyringError::StateInvariant("witness seed must contain exactly 32 bytes"))?;
-    Ok(Ed25519Backend::new(Keypair::from_seed(seed)))
+        .map_err(|_| KeyringError::StateInvariant("service seed must contain exactly 32 bytes"))?;
+    Ok(Arc::new(Keypair::from_seed(seed)))
 }
 
 #[cfg(target_os = "linux")]
@@ -148,7 +177,7 @@ fn read_systemd_seed(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     }
     if file.metadata()?.len() != 32 {
         return Err(KeyringError::StateInvariant(
-            "witness seed must contain exactly 32 bytes",
+            "service seed must contain exactly 32 bytes",
         ));
     }
     crate::read_bounded_zeroizing(&mut file, WITNESS_SEED_BYTES)
