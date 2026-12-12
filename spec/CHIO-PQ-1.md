@@ -405,8 +405,8 @@ Rules beside the enum:
 
 - ReleaseBuilder signs only `chio.release-manifest.v1`.
 - GovernanceAuthority signs `chio.governance-receipt.v1`, the deployment
-  promotion approval, the registry governance charter and case, and the
-  market penalty. It is separate from Capability, so a lease-key holder
+  promotion approval, the registry governance charter and case, the registry
+  namespace and trust activation, and the market penalty. It is separate from Capability, so a lease-key holder
   cannot approve its own destructive step.
 - OperatorConfig signs operator-signed configuration, exactly these ids:
   `chio.runtime.verifier-trust-bundle.v1`,
@@ -1038,7 +1038,10 @@ Where a subsection names no other pin, these general rules are the pin rule.
 - **Schema ids:** `chio.governance-receipt.v1`;
   `chio.web3.deployment-promotion-approval.v1`;
   `chio.registry.governance-charter.v1`; `chio.registry.governance-case.v1`;
-  `chio.registry.market-penalty.v1`. The deployment promotion approval is a
+  `chio.registry.market-penalty.v1`; `chio.registry.namespace.v1`;
+  `chio.registry.trust-activation.v1`. The namespace and trust activation
+  carry registry authority and move from Capability by lead ruling (freeze
+  tranche 2). The deployment promotion approval is a
   new id (CR-8); its row and registration land at the freeze.
 - **Key holder:** An authority that approves a consequential action or imposes
   a sanction. It is not a Capability key, so a lease-key holder cannot approve
@@ -1389,7 +1392,6 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 
 | Item | Question | Owner |
 |---|---|---|
-| Registry authority ids | `chio.registry.namespace.v1` and `chio.registry.trust-activation.v1` carry registry authority and are signed by the trust service's public authority key on main. Assign their role: GovernanceAuthority is recommended; TrustServiceAttestation is the other option. | chio-lead |
 | SCIM deprovision receipt | On main the trust service signs it as `chio.receipt.v1` with its authority key. It gets its own id under Capability if a verifier checks it; otherwise it is deleted. Until then it is the only id in `IDS_WITHOUT_ROLE`. | Body freeze |
 | Open holders | Name the key holder for the Dispatch nonce and authorization ids, ActiveResponse, KeyLogWitness custody, Manifest, GuardModule, CaptureFrame, StopRoot, EpochAnchor and SlotAnchor, and the enrolment of Recovery, Subject and QuorumMember keys. | Body freeze |
 | Subject ids not read | Read the signers of the `chio.risk.*` ids, of `chio.credit.capital-authority-step-proof.v1`, `chio.credit.facility-bind.v1`, `chio.credit.iou-envelope.v1` and `chio.credit.receivable-iou-envelope.v1`, and of the `chio.commerce.*` and `chio.risk.*` ids that the trust-market authority key set verifies. Each stays Subject or is deleted. | Body freeze |
@@ -1929,7 +1931,7 @@ Number 11 is not assigned.
 | 3 | `erc20-token` | ERC-20 token contracts | Token issuers |
 | 4 | `oracle-price-feed` | Price-feed signatures in `chio-link` | Oracle networks |
 | 5 | `tee-quote-chain` | TEE quote chains | AMD, Intel, AWS, Azure, Google |
-| 6 | `webauthn-es256` | WebAuthn authenticators (ES256) | Authenticator vendors |
+| 6 | `webauthn-es256` | WebAuthn authenticators and passkeys (ES256): a login factor only, a user-authentication layer outside the signing suite. A passkey is never a Chio role key and never signs a Chio artifact; a capability minted after a passkey login is signed by the Capability role under ML-DSA-87. Gate: `no_role_key_is_a_webauthn_credential`. Pending OWNER-QUESTIONS item 21 | Authenticator vendors |
 | 7 | `mobile-app-attest` | App Attest, Play Integrity | Apple, Google |
 | 8 | `github-oidc` | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
 | 9 | `registry-provenance` | Registry signatures and provenance | Registries, Sigstore |

@@ -313,6 +313,7 @@ cut, until Phase C is in (MASTER-PLAN, Phase C).
 |---|---|---|
 | Classical cryptography appears in code only on allowlist lines that carry a boundary-register tag whose classes include the line's class. | Classical-crypto gate, `scripts/check-classical-crypto.py`, with `spec/security/chio-classical-boundary-register.v1.json` as its vocabulary. | gate |
 | Chio holds classical private keys only at register rows 1 and 12. | Classical-crypto gate. See note 2. | gate |
+| A passkey (WebAuthn, ES256, register row 6) is a login factor only. It is never a Chio role key and never signs a Chio artifact; a capability minted after a passkey login is signed by the Capability role under ML-DSA-87. | `no_role_key_is_a_webauthn_credential`. Pending OWNER-QUESTIONS item 21. | gate (register row 6) |
 | `ed25519-dalek`, `frost-*`, `ring`, `p256`, `p384`, `x25519-dalek`, `bls12_381`, `hpke`, `ml-kem` and `openssl` are absent from the dependency graph outside register rows. | Dependency bans gate, `cargo deny` with `ci-gates/pq-bans.toml`, moved into `deny.toml` by card w9a. | gate |
 | No SDK depends on a classical-only crypto package, and each general crypto library carries a register tag or `suite`. | SDK dependency check, `scripts/check-sdk-crypto-deps.py`. | gate |
 | The database driver is built with `tls-rustls-aws-lc-rs` and no other TLS feature. | TLS-constructor gate, `sqlx-provider` finding. | gate |
