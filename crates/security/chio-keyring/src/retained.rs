@@ -168,6 +168,10 @@ fn read_records<T>(
 }
 
 impl StoredHistory {
+    pub(crate) fn checkpoints(&self) -> &[SignedKeyLogCheckpoint] {
+        &self.checkpoints
+    }
+
     // Check the old cut before adding a page. The combined replay below
     // verifies all signatures, tree roots and contiguous signing epochs.
     fn check_pin(&self) -> Result<()> {

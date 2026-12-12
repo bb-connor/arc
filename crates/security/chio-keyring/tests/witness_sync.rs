@@ -2128,3 +2128,274 @@ fn an_auditor_refuses_to_pin_a_witness_outside_its_policy() {
         Err(KeyringError::InvalidSignature)
     ));
 }
+
+#[test]
+fn stale_or_rewritten_witness_decisions_block_atomic_advance() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountedWitness {
+        key: Arc<Keypair>,
+        calls: AtomicUsize,
+    }
+
+    impl Signer for CountedWitness {
+        fn public_key(&self) -> chio_core_types::Result<chio_core_types::PublicKey> {
+            Ok(self.key.public_key())
+        }
+
+        fn sign(
+            &self,
+            message: chio_core_types::crypto::SigningMessage<'_>,
+        ) -> chio_core_types::Result<chio_core_types::SigningOutcome> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Signer::sign(&*self.key, message)
+        }
+    }
+
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let counter = Arc::new(CountedWitness {
+        key: keypair(witness_seed(2)),
+        calls: AtomicUsize::new(0),
+    });
+    let witness = SqliteKeyLogWitness::provision(
+        &sync.witness_path,
+        sync.fixture.policy.clone(),
+        WitnessId::new("witness.c").test_unwrap(),
+        RoleSigner::new(AuthorityRole::KeyLogWitness, counter.clone()),
+        Arc::new(FixedClock(5_000)),
+    )
+    .test_unwrap();
+    let head = &sync.page.checkpoints[0];
+    let first = witness.sign_candidate(head, &sync.page).test_unwrap();
+    let original = chio_core_types::canonical_json_bytes(&first).test_unwrap();
+    let pin = witness.pin().test_unwrap().test_unwrap();
+    let rotation = sync.fixture.rotation(&sync.page.event_envelopes[0]);
+    let next = sync
+        .store
+        .append_event(&rotation, &sync.fixture.operator)
+        .test_unwrap();
+    let page = sync
+        .store
+        .synchronization_response(Some(&pin))
+        .test_unwrap();
+    assert_eq!(page.base_checkpoint_hash, Some(pin.checkpoint_hash));
+    assert_eq!(page.checkpoints.as_slice(), std::slice::from_ref(&next));
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 1);
+
+    let db = rusqlite::Connection::open(&sync.witness_path).test_unwrap();
+    let assert_genesis_only = || {
+        assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+        assert!(witness.conflicts().test_unwrap().is_empty());
+        for table in ["witness_events", "witness_checkpoints", "witness_decisions"] {
+            let count: i64 = db
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .test_unwrap();
+            assert_eq!(count, 1, "{table}");
+        }
+    };
+    let replace_hash = |from: &str, to: &str| {
+        let count = db
+            .execute(
+                "UPDATE witness_decisions SET checkpoint_hash = ?1
+             WHERE checkpoint_sequence = 0 AND checkpoint_hash = ?2 AND canonical_signature = ?3",
+                rusqlite::params![to, from, original],
+            )
+            .test_unwrap();
+        assert_eq!(count, 1);
+    };
+    let stale = chio_core_types::sha256(b"other witness decision").to_string();
+    replace_hash(&pin.checkpoint_hash.to_string(), &stale);
+    assert!(matches!(
+        witness.sign_candidate(&next, &page),
+        Err(KeyringError::StateInvariant(_))
+    ));
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 1);
+    assert_genesis_only();
+    replace_hash(&stale, &pin.checkpoint_hash.to_string());
+
+    // The next decision is itself valid. Only the earlier signature changes,
+    // after the signer has run and before the transaction can commit.
+    db.execute_batch(
+        "CREATE TRIGGER rewrite_prior AFTER INSERT ON witness_decisions
+         WHEN NEW.checkpoint_sequence = 1 BEGIN
+           UPDATE witness_decisions SET canonical_signature = NEW.canonical_signature
+           WHERE checkpoint_sequence = 0;
+         END;",
+    )
+    .test_unwrap();
+    assert!(matches!(
+        witness.sign_candidate(&next, &page),
+        Err(KeyringError::StateInvariant(_) | KeyringError::InvalidSignature)
+    ));
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 2);
+    assert_genesis_only();
+    db.execute_batch("DROP TRIGGER rewrite_prior;")
+        .test_unwrap();
+    let restored: Vec<u8> = db
+        .query_row(
+            "SELECT canonical_signature FROM witness_decisions WHERE checkpoint_sequence = 0",
+            [],
+            |row| row.get(0),
+        )
+        .test_unwrap();
+    assert_eq!(restored, original);
+    drop(db);
+
+    let second = witness.sign_candidate(&next, &page).test_unwrap();
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 3);
+    second
+        .verify(&next, &counter.key.public_key())
+        .test_unwrap();
+    drop(witness);
+    let reopened = sync.fixture.witness(&sync.witness_path, 2);
+    assert_eq!(
+        reopened.pin().test_unwrap().test_unwrap().checkpoint_hash,
+        next.checkpoint_hash().test_unwrap()
+    );
+    for (sequence, expected) in [(0, first), (1, second)] {
+        assert_eq!(
+            reopened
+                .gossip_for_sequence(sequence)
+                .test_unwrap()
+                .test_unwrap()
+                .witness_signature,
+            expected
+        );
+    }
+}
+
+#[test]
+fn relabeled_local_decision_cannot_be_replayed_or_exported() {
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let (witness, _verifier) = sync.fresh();
+    let head = &sync.page.checkpoints[0];
+    let signature = witness.sign_candidate(head, &sync.page).test_unwrap();
+    let pin = witness.pin().test_unwrap().test_unwrap();
+    let mut changed = signature.clone();
+    changed.witness_id = WitnessId::new("witness.a").test_unwrap();
+    assert_ne!(&changed.witness_id, witness.witness_id());
+    // The statement covers the head. The local slot must be checked separately.
+    changed
+        .verify(head, &sync.fixture.witnesses[2].public_key().test_unwrap())
+        .test_unwrap();
+    let replace = |from: &WitnessSignature, to: &WitnessSignature| {
+        let db = rusqlite::Connection::open(&sync.witness_path).test_unwrap();
+        let count = db
+            .execute(
+                "UPDATE witness_decisions SET canonical_signature = ?1
+             WHERE checkpoint_sequence = 0 AND canonical_signature = ?2",
+                rusqlite::params![
+                    chio_core_types::canonical_json_bytes(to).test_unwrap(),
+                    chio_core_types::canonical_json_bytes(from).test_unwrap()
+                ],
+            )
+            .test_unwrap();
+        assert_eq!(count, 1);
+    };
+    replace(&signature, &changed);
+    assert!(matches!(
+        witness.sign_candidate(head, &sync.page),
+        Err(KeyringError::StateInvariant(_))
+    ));
+    assert!(matches!(
+        witness.service_gossip_observations(),
+        Err(KeyringError::StateInvariant(_))
+    ));
+    assert!(matches!(
+        witness.gossip_for_sequence(0),
+        Err(KeyringError::StateInvariant(_))
+    ));
+    assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+    assert!(witness.conflicts().test_unwrap().is_empty());
+    drop(witness);
+    assert!(matches!(
+        SqliteKeyLogWitness::open(
+            &sync.witness_path,
+            sync.fixture.policy.clone(),
+            WitnessId::new("witness.c").test_unwrap(),
+            Fixture::witness_signer(2),
+            Arc::new(FixedClock(5_000)),
+        ),
+        Err(KeyringError::StateInvariant(_))
+    ));
+    replace(&changed, &signature);
+    let reopened = sync.fixture.witness(&sync.witness_path, 2);
+    assert_eq!(
+        reopened.sign_candidate(head, &sync.page).test_unwrap(),
+        signature
+    );
+    let exported = reopened.gossip_for_sequence(0).test_unwrap().test_unwrap();
+    assert_eq!(exported.witness_signature, signature);
+    assert_eq!(
+        reopened.service_gossip_observations().test_unwrap(),
+        vec![exported]
+    );
+}
+
+#[test]
+fn auditor_confirms_durable_identity_and_high_water_writes() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "audit.sqlite");
+    let fixture = Fixture::new();
+    let auditor = audit_store(&fixture, &path);
+    let id = WitnessId::new("witness.c").test_unwrap();
+    let identity = chio_core_types::sha256(b"witness.c.store");
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    let read_record = || {
+        use rusqlite::OptionalExtension;
+        db.query_row(
+            "SELECT storage_identity, highest_checkpoint_sequence
+             FROM verifier_witness_identities WHERE witness_id = ?1",
+            [id.as_str()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .test_unwrap()
+    };
+    suppress_checkpoint_insert(&path, "verifier_witness_identities", || {
+        auditor.pin_witness_observation(&id, identity, Some(&observed_pin(2)))
+    });
+    assert_eq!(read_record(), None);
+    auditor
+        .pin_witness_observation(&id, identity, Some(&observed_pin(2)))
+        .test_unwrap();
+    assert_eq!(read_record(), Some((identity.to_hex(), 2)));
+    db.execute_batch(
+        "CREATE TRIGGER skip_high_water BEFORE UPDATE ON verifier_witness_identities
+         BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .test_unwrap();
+    assert!(matches!(
+        auditor.pin_witness_observation(&id, identity, Some(&observed_pin(5))),
+        Err(KeyringError::StateInvariant(_))
+    ));
+    assert_eq!(read_record(), Some((identity.to_hex(), 2)));
+    db.execute_batch("DROP TRIGGER skip_high_water;")
+        .test_unwrap();
+    auditor
+        .pin_witness_observation(&id, identity, Some(&observed_pin(5)))
+        .test_unwrap();
+    assert_eq!(read_record(), Some((identity.to_hex(), 5)));
+    drop((auditor, db));
+
+    let reopened = audit_store(&fixture, &path);
+    assert!(matches!(
+        reopened.pin_witness_observation(&id, identity, Some(&observed_pin(4))),
+        Err(KeyringError::WitnessIdentityChanged)
+    ));
+    assert!(matches!(
+        reopened.pin_witness_observation(
+            &id,
+            chio_core_types::sha256(b"other store"),
+            Some(&observed_pin(5))
+        ),
+        Err(KeyringError::WitnessIdentityChanged)
+    ));
+    reopened
+        .pin_witness_observation(&id, identity, Some(&observed_pin(5)))
+        .test_unwrap();
+}

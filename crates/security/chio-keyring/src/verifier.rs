@@ -355,10 +355,20 @@ impl SqlitePinnedKeyLogVerifier {
             }
             Some((_, recorded)) => recorded.max(observed),
         };
-        transaction.execute(
+        crate::retained::require_write(transaction.execute(
             "INSERT INTO verifier_witness_identities (witness_id, storage_identity, highest_checkpoint_sequence) VALUES (?1, ?2, ?3) ON CONFLICT (witness_id) DO UPDATE SET highest_checkpoint_sequence = excluded.highest_checkpoint_sequence",
             params![witness_id.as_str(), identity, highest],
-        )?;
+        )?)?;
+        let saved = transaction.query_row(
+            "SELECT storage_identity, highest_checkpoint_sequence FROM verifier_witness_identities WHERE witness_id = ?1",
+            params![witness_id.as_str()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)),
+        ).optional()?;
+        if saved != Some((identity, highest)) {
+            return Err(KeyringError::StateInvariant(
+                "witness identity or high-water mark was not retained",
+            ));
+        }
         transaction.commit()?;
         Ok(())
     }

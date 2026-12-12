@@ -479,6 +479,8 @@ mod issuance_preflight {
             Expected::Signed => {
                 let token = result?;
                 assert_eq!(token.keys.as_ref(), keys);
+                assert_eq!(token.attenuation_proof.is_some(), is_attenuated);
+                assert_eq!(token.requires_chain_binding(), is_attenuated);
                 assert!(token.verify_signature(&pin)?);
             }
             Expected::Chain(want) => assert!(
@@ -662,6 +664,111 @@ mod issuance_preflight {
             tool_name: "read".into(),
             max_invocations,
         }
+    }
+
+    #[test]
+    fn plain_equal_scope_requires_delegate_on_every_grant_before_signing() -> Result<()> {
+        use Expected::{Signed, Violation};
+        let holder = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[holder.public_key()]);
+        let mut body = direct(&leaf);
+        body.scope = invoke_scope(8);
+        check(&body, None, [Signed; 2])?;
+
+        let mut covered = capped_scope(8);
+        let mut archive = covered.grants[0].clone();
+        archive.tool_name = "archive".into();
+        covered.grants.push(archive);
+        let mut unrelated = covered.clone();
+        unrelated.grants[0].operations = vec![Operation::Invoke];
+        assert!(unrelated.authorizes_delegation());
+        let mut reversed = unrelated.clone();
+        reversed.grants.reverse();
+
+        // Each signed link commits to the complete, unchanged child scope.
+        // Omitting the identity proof must not change the authorization result.
+        let missing = Violation("parent capability scope does not authorize delegation");
+        for (scope, expected) in [
+            (invoke_scope(8), missing),
+            (ChioScope::default(), missing),
+            (
+                unrelated,
+                Violation(
+                    "tool grant 0 is not covered by a parent grant that authorizes delegation",
+                ),
+            ),
+            (
+                reversed,
+                Violation(
+                    "tool grant 1 is not covered by a parent grant that authorizes delegation",
+                ),
+            ),
+            (covered, Signed),
+        ] {
+            body.scope = scope;
+            body.delegation_chain = vec![scoped_hop(
+                &holder,
+                &leaf,
+                "parent",
+                10,
+                &body.scope,
+                vec![],
+            )?];
+            check(&body, Some(&keys), [expected; 2])?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plain_chain_checks_all_hashes_and_steps_before_delegation_authority() -> Result<()> {
+        use Expected::{Chain, Violation};
+        let first = Arc::new(Keypair::from_seed(&[74; 32]));
+        let middle = Arc::new(Keypair::from_seed(&[75; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let mut body = direct(&leaf);
+        body.scope = invoke_scope(8);
+        let keys = delegator_keys(&[first.public_key(), middle.public_key()]);
+        body.delegation_chain = vec![
+            scoped_hop(
+                &first,
+                &middle.public_key(),
+                "first",
+                10,
+                &body.scope,
+                vec![],
+            )?,
+            scoped_hop(&middle, &leaf, "second", 15, &invoke_scope(4), vec![])?,
+        ];
+        check_one(
+            &body,
+            Some(&keys),
+            None,
+            Chain("plain delegation link 1 does not match token scope hash"),
+        )?;
+        body.delegation_chain[1] = scoped_hop(&middle, &leaf, "second", 15, &body.scope, vec![])?;
+        check_one(
+            &body,
+            Some(&keys),
+            None,
+            Violation("parent capability scope does not authorize delegation"),
+        )?;
+
+        let keys = delegator_keys(&[first.public_key()]);
+        body.delegation_chain = vec![scoped_hop(
+            &first,
+            &leaf,
+            "parent",
+            10,
+            &body.scope,
+            vec![cap_step(8)],
+        )?];
+        check_one(
+            &body,
+            Some(&keys),
+            None,
+            Chain("plain delegation link 0 declares attenuation steps"),
+        )
     }
 
     #[test]

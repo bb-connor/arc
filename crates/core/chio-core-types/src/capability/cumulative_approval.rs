@@ -778,6 +778,10 @@ fn validate_authenticated_transition(
                 "cumulative approval child must expire after issuance",
             ));
         }
+    }
+    // A signed first hop can declare reductions even without a cumulative
+    // constraint. Only a single hop binds both endpoints to this transition.
+    if token.delegation_chain.len() == 1 {
         validate_first_hop_declarations(root, &token.scope, token.expires_at, &first.attenuations)?;
         if !token_steps.is_empty() {
             validate_first_hop_declarations(root, &token.scope, token.expires_at, token_steps)?;

@@ -167,14 +167,6 @@ fn descendant(
     body.issued_at = link.timestamp;
     body.delegation_chain = vec![link];
     body.aggregate_invocation_budget = aggregate_invocation_budget;
-    if scope_hash(&body.scope)? == scope_hash(parent)? {
-        // The nondelegable-root negative is a genuine unchanged-scope token.
-        return CapabilityToken::sign_with_keys(
-            body,
-            delegator_keys(core::slice::from_ref(delegator)),
-            &capability_signer(issuer),
-        );
-    }
     sign_narrowed(body, parent, delegator, issuer)
 }
 
@@ -405,12 +397,12 @@ fn aggregate_invocation_family_root_and_descendant_share_owner() -> TestResult {
 
 fn signed_delegation_pair(
     issuer: &Arc<Keypair>,
+    subject: &Arc<Keypair>,
     family: bool,
 ) -> crate::error::Result<(CapabilityToken, CapabilityToken)> {
-    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate().public_key();
     let root = if family {
-        signed_family_root("cap-bound-root", issuer, &subject, 9)?
+        signed_family_root("cap-bound-root", issuer, subject, 9)?
     } else {
         CapabilityToken::sign(
             token_body(
@@ -428,7 +420,7 @@ fn signed_delegation_pair(
         .and_then(|budget| budget.root_binding.as_ref())
         .map(AggregateBudgetRootBinding::delegation_marker)
         .transpose()?;
-    let link = signed_link(&root, &subject, &delegatee, marker)?;
+    let link = signed_link(&root, subject, &delegatee, marker)?;
     let child = descendant(
         "cap-bound-child",
         &root.scope,
@@ -443,8 +435,9 @@ fn signed_delegation_pair(
 
 fn reject_foreign_proof_parent(family: bool) -> TestResult {
     let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let pins = [issuer.public_key()];
-    let (root, child) = signed_delegation_pair(&issuer, family)?;
+    let (root, child) = signed_delegation_pair(&issuer, &subject, family)?;
     let expected = verify_aggregate_invocation_budget(&root, &pins, None)?;
     assert_eq!(expected.is_some(), family);
     assert_eq!(
@@ -503,8 +496,9 @@ fn aggregate_invocation_rejects_foreign_proof_parent_with_family_budget() -> Tes
 #[test]
 fn aggregate_invocation_checks_declared_expiry_on_direct_and_inherited_family() -> TestResult {
     let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let pins = [issuer.public_key()];
-    let (root, child) = signed_delegation_pair(&issuer, true)?;
+    let (root, child) = signed_delegation_pair(&issuer, &subject, true)?;
     let mut parent = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
             body: root.body(),
@@ -549,6 +543,87 @@ fn aggregate_invocation_checks_declared_expiry_on_direct_and_inherited_family() 
         ));
     }
     Ok(())
+}
+
+fn check_first_hop_declarations(family: bool) -> TestResult {
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let pins = [issuer.public_key()];
+    let (root, child) = signed_delegation_pair(&issuer, &subject, family)?;
+    let expected = verify_aggregate_invocation_budget(&root, &pins, None)?;
+    assert_eq!(expected.is_some(), family);
+    assert_eq!(
+        verify_aggregate_invocation_budget(&child, &pins, Some(&root))?,
+        expected
+    );
+
+    let signed_link_with = |step| {
+        let mut link = child.delegation_chain[0].body();
+        link.attenuations = vec![step];
+        DelegationLink::sign(link, &subject_signer(&subject))
+    };
+    let expiry = |new_expires_at| Attenuation::ShortenExpiry { new_expires_at };
+    // A genuine issuance can honor distinct, simultaneous reductions.
+    let mut body = child.body();
+    body.expires_at = 900;
+    body.delegation_chain[0] = signed_link_with(Attenuation::RemoveOperation {
+        server_id: "server".to_string(),
+        tool_name: "tool".to_string(),
+        operation: Operation::Delegate,
+    })?;
+    let reflected = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body,
+            caveats: vec![],
+            scope_attenuations: vec![expiry(900)],
+            attenuation_proof: child
+                .attenuation_proof
+                .clone()
+                .ok_or_else(|| std::io::Error::other("missing child proof"))?,
+            budget_share_bps: None,
+        },
+        delegator_keys(&[subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
+    assert_eq!(
+        verify_aggregate_invocation_budget(&reflected, &pins, Some(&root))?,
+        expected
+    );
+
+    // 250 narrows the root but conflicts with the leaf. 1001 is reflected
+    // by the leaf but would extend the authenticated parent's lifetime.
+    for (bound, expected_reason) in [
+        (250, "declared ShortenExpiry step (250) is not reflected in the child; child expires_at 1000 is later than the declared bound"),
+        (1_001, "attenuation step extends expiry to 1001, beyond parent expires_at 1000"),
+    ] {
+        for on_link in [false, true] {
+            let mut changed = child.clone();
+            if on_link {
+                changed.delegation_chain[0] = signed_link_with(expiry(bound))?;
+            } else {
+                changed.scope_attenuations = Some(vec![expiry(bound)]);
+            }
+            resign_outer(&mut changed, &issuer)?;
+            assert!(changed.delegation_chain[0].verify_signature(&subject.public_key())?);
+            assert!(changed.verify_signature(&pins[0])?);
+            assert_eq!(changed.attenuation_proof, child.attenuation_proof);
+            assert!(matches!(
+                verify_aggregate_invocation_budget(&changed, &pins, Some(&root)),
+                Err(Error::AttenuationViolation { reason }) if reason == expected_reason
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn aggregate_invocation_checks_link_and_leaf_declarations_without_budget() -> TestResult {
+    check_first_hop_declarations(false)
+}
+
+#[test]
+fn aggregate_invocation_checks_link_and_leaf_declarations_with_family_budget() -> TestResult {
+    check_first_hop_declarations(true)
 }
 
 #[test]
@@ -658,15 +733,26 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
         &delegatee.public_key(),
         None,
     )?;
-    let unauthorized = descendant(
-        "cap-ordinary-unauthorized",
-        &nondelegable_root.scope,
-        &issuer,
-        &root_subject.public_key(),
-        &delegatee.public_key(),
-        unauthorized_link,
-        None,
-    )?;
+    // Issuance refuses even a proofless, unchanged Invoke-only hop. Use
+    // the real signed link and an independently signed envelope for admission.
+    let mut unauthorized = nondelegable_root.clone();
+    unauthorized.id = "cap-ordinary-unauthorized".to_string();
+    unauthorized.subject = unauthorized_link.delegatee;
+    unauthorized.issued_at = unauthorized_link.timestamp;
+    unauthorized.delegation_chain = vec![unauthorized_link];
+    unauthorized.keys = Some(delegator_keys(&[root_subject.public_key()]));
+    assert!(matches!(
+        CapabilityToken::sign_with_keys(
+            unauthorized.body(),
+            delegator_keys(&[root_subject.public_key()]),
+            &capability_signer(&issuer),
+        ),
+        Err(Error::AttenuationViolation { reason }) if reason == "parent capability scope does not authorize delegation"
+    ));
+    resign_outer(&mut unauthorized, &issuer)?;
+    assert!(unauthorized.verify_signature(&issuer.public_key())?);
+    assert!(unauthorized.delegation_chain[0].verify_signature(&root_subject.public_key())?);
+    assert!(unauthorized.attenuation_proof.is_none());
     assert!(matches!(
         verify_aggregate_invocation_budget(&unauthorized, &[issuer.public_key()], Some(&nondelegable_root)),
         Err(Error::AttenuationViolation { reason }) if reason == "parent capability scope does not authorize delegation"

@@ -884,7 +884,7 @@ mod snapshot_tests {
         let subject = Keypair::from_seed(&[43; 32]).public_key();
         let pin = issuer.public_key();
         let parent = delegator.public_key();
-        let scope = ChioScope::default();
+        let scope = direct_scope(vec![Operation::Read, Operation::Delegate]);
         let link = DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: "parent".into(),

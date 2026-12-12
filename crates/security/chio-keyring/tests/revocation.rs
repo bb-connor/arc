@@ -771,9 +771,7 @@ fn duplicate_witness_slots_cannot_poison_retained_conflict_evidence() {
     ));
     assert!(matches!(
         verifier.apply_sync(&malformed),
-        Err(KeyringError::StateInvariant(
-            "conflict evidence cannot round trip"
-        ))
+        Err(KeyringError::DuplicateIdentifier)
     ));
     fork.assert_healthy(&verifier);
     drop(verifier);

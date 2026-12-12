@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 
 use super::attenuation::{
     scope_hash, validate_delegable_attenuation, validate_delegation_chain,
-    validate_parent_declarations, ScopeHash,
+    validate_first_hop_declarations, validate_parent_declarations, ScopeHash,
 };
 use super::cumulative_approval::validate_delegable_scope;
 use super::scope::ChioScope;
@@ -510,7 +510,7 @@ fn verify_descendant(
             "multi-hop aggregate family delegation requires per-hop signed child-scope witnesses",
         ));
     }
-    match verified_root {
+    let projection = match verified_root {
         None => {
             if token.aggregate_invocation_budget.is_some() || chain_marker(token).is_some() {
                 return Err(violation(
@@ -525,11 +525,13 @@ fn verify_descendant(
             // Without an aggregate budget, either scope may carry cumulative
             // bindings. Authenticate both copies before comparing their bodies.
             validate_delegable_scope(&root.scope, &token.scope, issuer)?;
-            Ok(None)
+            None
         }
-        Some(root_budget) if root_budget.scope == AggregateInvocationScope::Capability => Err(
-            violation("capability-scoped aggregate budget cannot be delegated"),
-        ),
+        Some(root_budget) if root_budget.scope == AggregateInvocationScope::Capability => {
+            return Err(violation(
+                "capability-scoped aggregate budget cannot be delegated",
+            ));
+        }
         Some(root_budget) => {
             let root_budget_wire = root.aggregate_invocation_budget.as_ref().ok_or_else(|| {
                 violation("verified aggregate root projection has no signed budget")
@@ -579,9 +581,18 @@ fn verify_descendant(
                     ));
                 }
             }
-            Ok(Some(root_budget))
+            Some(root_budget)
+        }
+    };
+    // Only a single signed hop establishes that this root is the leaf's
+    // immediate parent. The delegator and issuer can declare different bounds.
+    if let [link] = token.delegation_chain.as_slice() {
+        validate_first_hop_declarations(root, &token.scope, token.expires_at, &link.attenuations)?;
+        if let Some(steps) = token.scope_attenuations.as_deref() {
+            validate_first_hop_declarations(root, &token.scope, token.expires_at, steps)?;
         }
     }
+    Ok(projection)
 }
 
 fn validate_binding_matches_root(
