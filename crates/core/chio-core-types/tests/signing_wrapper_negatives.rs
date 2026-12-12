@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{
-    sign_wrapped_bytes, sign_wrapped_for_identity, verify_wrapped, verify_wrapped_bytes,
-    verify_wrapper, ExemptFormat, Keypair, PublicKey, Signature, Signer, SigningMessage,
-    SigningOutcome, SigningWrapper,
+    assemble_wrapper, sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity, verify_wrapped,
+    verify_wrapped_bytes, verify_wrapper, ExemptFormat, Keypair, PublicKey, Signature, Signer,
+    SigningMessage, SigningOutcome, SigningWrapper, SIGNING_WRAPPER_LEN,
 };
 use chio_core_types::{CanonicalBytes, Error, Result};
 use chio_test_support::stack::on_big_stack;
@@ -175,14 +175,45 @@ fn wrapped_signing_for_another_identity_refuses() {
 }
 
 #[test]
-fn schema_id_substitution_rejects() {
+fn signature_wrapped_for_one_schema_fails_under_every_other_schema_id() -> Result<()> {
+    use chio_core_types::{KNOWN_SIGNED_ARTIFACT_SCHEMAS, UNSIGNED_BODY_SCHEMAS};
+
+    const SOURCE: &str = "chio.capability.v1";
     let kp = Keypair::from_seed(&[3; 32]);
-    let sig = kp.sign_wrapped("chio.capability.v1", &body()).unwrap();
-    verify_wrapped_bytes(&kp.public_key(), "chio.capability.v1", &body(), &sig).unwrap();
-    assert!(matches!(
-        verify_wrapped_bytes(&kp.public_key(), "chio.receipt.v1", &body(), &sig),
-        Err(Error::SignatureRejected)
-    ));
+    let key = kp.public_key();
+    let value = serde_json::json!({"a": 1});
+    let (outcome, canonical) = sign_wrapped(&kp, SOURCE, &value)?;
+    let signature = &outcome.signature;
+    verify_wrapped(&key, SOURCE, &value, signature)?;
+    verify_wrapped_bytes(&key, SOURCE, &canonical, signature)?;
+
+    let mut checked = 0;
+    for &target in KNOWN_SIGNED_ARTIFACT_SCHEMAS {
+        if target == SOURCE || UNSIGNED_BODY_SCHEMAS.contains(&target) {
+            continue;
+        }
+        for (api, result) in [
+            (
+                "verify_wrapped",
+                verify_wrapped(&key, target, &value, signature),
+            ),
+            (
+                "verify_wrapped_bytes",
+                verify_wrapped_bytes(&key, target, &canonical, signature),
+            ),
+        ] {
+            assert!(
+                matches!(result, Err(Error::SignatureRejected)),
+                "{api} under {target} returned {result:?}"
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(
+        checked + 1 + UNSIGNED_BODY_SCHEMAS.len(),
+        KNOWN_SIGNED_ARTIFACT_SCHEMAS.len()
+    );
+    Ok(())
 }
 
 #[test]
@@ -194,6 +225,36 @@ fn wrong_key_rejects() {
         verify_wrapped_bytes(&other, "chio.receipt.v1", &body(), &sig),
         Err(Error::SignatureRejected)
     ));
+}
+
+proptest::proptest! {
+    #[test]
+    fn no_byte_string_is_both_a_wrapper_and_an_exempt_message(
+        arbitrary in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=2 * SIGNING_WRAPPER_LEN),
+        schema_digest in proptest::prelude::any::<[u8; 64]>(),
+        body_digest in proptest::prelude::any::<[u8; 64]>(),
+    ) {
+        // Random bytes alone are unlikely to hit the 24-byte wrapper prefix.
+        let wrapper = assemble_wrapper(schema_digest, body_digest);
+        proptest::prop_assert!(SigningWrapper::from_bytes(&wrapper).is_ok());
+
+        // Exercise the accepting side of each exempt parser at wrapper length too.
+        let mut jws = [b'A'; SIGNING_WRAPPER_LEN];
+        jws[..4].copy_from_slice(b"e30.");
+        let mut pae = b"DSSEv1 4 type 134 ".to_vec();
+        pae.extend_from_slice(&wrapper[..134]);
+        proptest::prop_assert_eq!(pae.len(), SIGNING_WRAPPER_LEN);
+        proptest::prop_assert!(SigningMessage::exempt(ExemptFormat::JwsSigningInput, &jws).is_ok());
+        proptest::prop_assert!(SigningMessage::exempt(ExemptFormat::DssePae, &pae).is_ok());
+
+        for bytes in [arbitrary.as_slice(), &wrapper, &jws, pae.as_slice()] {
+            let wrapped = SigningWrapper::from_bytes(bytes).is_ok();
+            for format in [ExemptFormat::JwsSigningInput, ExemptFormat::DssePae] {
+                let exempt = SigningMessage::exempt(format, bytes).is_ok();
+                proptest::prop_assert!(!(wrapped && exempt), "overlap with {:?}: {:?}", format, bytes);
+            }
+        }
+    }
 }
 
 #[test]
@@ -300,6 +361,46 @@ mod algorithm_member {
                 serde_json::from_value::<ChioReceipt>(with_member(&receipt, algorithm)).is_err()
             );
         }
+    }
+
+    #[test]
+    fn evidence_body_with_an_algorithm_member_is_refused() -> Result<()> {
+        use chio_core_types::receipt::evidence::{
+            EvidenceExportManifest, EvidenceExportQuery, EVIDENCE_EXPORT_MANIFEST_SCHEMA,
+        };
+
+        // The current manifest records an attached artifact by file path, digest and length.
+        let artifact = b"third-party statement";
+        let manifest = serde_json::json!({
+            "schema": EVIDENCE_EXPORT_MANIFEST_SCHEMA,
+            "exportedAt": 1_792_234_800,
+            "query": EvidenceExportQuery::admin_all(),
+            "counts": {
+                "toolReceipts": 0, "childReceipts": 0, "checkpoints": 0,
+                "capabilityLineage": 0, "inclusionProofs": 0, "uncheckpointedReceipts": 0
+            },
+            "proofCoverage": {"checkpointedReceipts": 0, "uncheckpointedReceipts": 0},
+            "childReceiptScope": "full_query_window",
+            "files": [{
+                "path": "partner/statement.txt",
+                "sha256": chio_core_types::sha256_hex(artifact),
+                "bytes": artifact.len()
+            }]
+        });
+        let clean: EvidenceExportManifest = serde_json::from_value(manifest.clone())?;
+        assert_eq!(clean.files.len(), 1);
+        for algorithm in ["ed25519", "ml-dsa-87"] {
+            let mut nested = manifest.clone();
+            nested["files"][0]["algorithm"] = serde_json::json!(algorithm);
+            for changed in [with_member(&manifest, algorithm), nested] {
+                let result = serde_json::from_value::<EvidenceExportManifest>(changed);
+                assert!(
+                    matches!(&result, Err(error) if error.to_string().contains("unknown field `algorithm`")),
+                    "unexpected evidence decode result: {result:?}"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -62,6 +62,49 @@ pub(super) fn verify(
 /// The operating system's random source as a fallible `rand_core` 0.10 RNG.
 struct OsEntropy;
 
+#[cfg(test)]
+pub(super) mod entropy_test {
+    use core::cell::Cell;
+
+    #[derive(Clone, Copy)]
+    struct Probe {
+        fail: bool,
+        draws: usize,
+    }
+
+    std::thread_local! {
+        static PROBE: Cell<Option<Probe>> = const { Cell::new(None) };
+    }
+
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub(in crate::crypto) fn active() -> bool {
+        PROBE.get().is_some()
+    }
+
+    pub(super) fn refuse_draw() -> bool {
+        let Some(mut probe) = PROBE.get() else {
+            return false;
+        };
+        probe.draws += 1;
+        PROBE.set(Some(probe));
+        probe.fail
+    }
+
+    pub(in crate::crypto) fn with_one_draw<T>(fail: bool, sign: impl FnOnce() -> T) -> T {
+        struct Restore(Option<Probe>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                PROBE.set(self.0);
+            }
+        }
+
+        let _restore = Restore(PROBE.replace(Some(Probe { fail, draws: 0 })));
+        let result = sign();
+        assert_eq!(PROBE.get().map(|probe| probe.draws), Some(1));
+        result
+    }
+}
+
 /// A failed draw from the operating system's random source.
 #[derive(Debug)]
 struct EntropyError;
@@ -90,6 +133,10 @@ impl TryRng for OsEntropy {
     }
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> core::result::Result<(), Self::Error> {
+        #[cfg(test)]
+        if entropy_test::refuse_draw() {
+            return Err(EntropyError);
+        }
         rand_core::OsRng
             .try_fill_bytes(dst)
             .map_err(|_| EntropyError)
