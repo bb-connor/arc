@@ -141,10 +141,12 @@ Rules:
    the wrapper. No path signs a canonical body directly. Generic signing
    helpers in SDKs and bindings take the schema id as an argument and refuse
    an unregistered id. Catalog membership alone grants no authority.
-   Both helpers must refuse pending removals, unsigned bodies and exempt
-   payload types as wrapper targets. Require the call site's expected
+   Use separate eligibility checks for signing and verification. Both
+   must refuse unclassified ids, wrong roles, pending removals, unsigned
+   bodies and exempt payload types as wrapper targets. Require the call site's expected
    role and pins for role-bound ids. Enforce the dedicated custody rules
-   for own-custody statements. No helper signs raw caller text.
+   for own-custody statements through typed entry points only. Reject
+   them on generic routes. No helper signs raw caller text.
 
 ### 3.1 Schema registry
 
@@ -1133,6 +1135,25 @@ descriptor before activation. Reject substitution after a successful load.
   certificate compares its key with an on-chain hash or a configured pin. The
   anchor discovery artifact may become a Subject id (section 9.35).
 
+**Whole-receipt presentation (N6).** For each eligible receipt, derive
+the subject KeyId from the verified `capability.subject`. Include it in
+both the signed receipt body and the receipt id input. Never infer it
+from the actor, capability id or presentation. An older or subjectless
+receipt gains no presentation authority.
+
+Verify every whole receipt under its own trusted Receipt authority.
+Recompute the ids and compare the complete ordered list against the
+verified workflow and grant. Require one common subject, independently
+pinned under Subject, to sign `chio.sd.presentation.v1` over that list,
+subject, exact audience and verifier-issued nonce. Reject mixed subjects,
+duplicates, subsets, additions and reordering. Require all vendor checks.
+
+Bind the challenge to a short verifier-controlled validity interval.
+Immediately before success atomically consume the still-valid nonce in
+durable replay storage. Refuse missing state, expiry, replay and storage
+failure. Concurrent submissions can succeed at most once. Hold acceptance
+until the receipt producer and buyer verifier pass these checks together.
+
 A purchase record requires a Subject key independently enrolled for
 the configured purchase authority. The reservation requires a distinct
 FindingPool key. Check both keys and their status separately. Verify
@@ -1235,7 +1256,8 @@ entries. The number of example directories is not a registry count.
 - **Pin rule:** The verifier checks the manifest against the project key
   directory and enforces the sequence number. `verify-release.sh` is pending
   (section 10.3).
-- **Open:** The manifest body and the `verify-release.sh` interface, from WS6.
+- **Ordering:** Freeze the manifest schema and role checks before W8.
+  The production verifier and release operations remain in Phase C.
 
 ### 9.25 GovernanceAuthority
 
@@ -1857,8 +1879,36 @@ key reached from the release workflow) and an SLH-DSA seal from the delegated
 release-seal key. Rollback protection is the manifest's sequence number,
 which the verifier enforces. Registry-native provenance is not load-bearing.
 The manifest's schema id is `chio.release-manifest.v1`, signed under the
-ReleaseBuilder role. `TODO(pq-code)`: the manifest body and the
-`verify-release.sh` interface, from WS6.
+ReleaseBuilder role. Before W8, register the canonical schema and metadata,
+capture synthetic examples and check the role controls. Require a valid
+ReleaseBuilder control and refusal under Manifest or another role.
+Phase C owns production verification, signing, the ceremony and publication.
+A synthetic capture establishes none of those outcomes.
+
+The draft closed body contains `artifacts`, `builder_key_id`,
+`key_directory_version`, `release_line`, `release_tag`, `seal_key_id`,
+`sequence`, `source_repository`, `source_sha` and `version`. Sign and
+verify the shipped RFC 8785 bytes. Reject noncanonical input. Require a
+nonempty array strictly ordered by unique artifact name. Each entry binds
+`kind`, `name`, `sha256`, `sha512` and `size`. Sequence numbers are positive
+safe integers and increase strictly within each release line.
+
+Only `release_line` permits a colon. Accept the literals `binaries` and
+`cpp`, or `npm:<slug>` and `pypi:<slug>` with exactly one ASCII colon.
+The slug is `fleet` or a full match of `[a-z0-9]+(-[a-z0-9]+)*`.
+Reject whitespace, Unicode lookalikes and additional delimiters without
+normalization. Require the exact tag for the line, package and version.
+The tag prefixes are `v`, `cpp/v`, `ts/` and `py/` respectively.
+SDK fleet tags take `v<version>` after the prefix and package tags take
+`<slug>-v<version>`. The version field omits the leading `v`.
+
+Run [shared release identity cases](vectors/pq/release-line.json) through
+both the manifest verifier and the installer verifier. Each synthetic row
+is `[release_line, release_tag, version, expected_identity_match]`.
+A positive row checks only identity. Both signatures, the pinned directory,
+sequence and artifact checks remain mandatory.
+`TODO(pq-code)`: confirm both consumers against the reviewed schema and
+the production `verify-release.sh` interface.
 
 ---
 

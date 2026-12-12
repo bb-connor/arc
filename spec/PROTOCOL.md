@@ -3891,6 +3891,10 @@ are:
   that list and the independent ExemptDsse pins. Reject ProofBundleIssuer
   key reuse and any other payload type. All of
   those fields are required, and unknown schema identifiers are rejected.
+- The SHA-256 commitments to the trust roots and passport cover their
+  exact file bytes. They establish integrity only. Verify role authority
+  against independent pins. Keep the ExemptDsse and ProofBundleIssuer
+  signing inputs separate.
 - Verifier report (`chio.proof-room.verifier-report.v1`,
   `verifier-report.schema.json`): the Proof-Room-level verdict over one
   bundle. It records the verdict, bundle and fixture ids, a reference to
@@ -4920,6 +4924,18 @@ and receipt-lineage statements keep `verified`, `observed`, `asserted`,
 packets may bind budget references, but they do not claim settlement. A buyer
 packet is accepted only when the packet hashes match verified lineage and the
 lineage remains verified rather than asserted.
+
+For the draft buyer presentation, require complete signed records in
+`toolReceipts`. Each eligible receipt binds the subject KeyId from the
+verified capability in both the signature and the receipt id. Verify
+the exact workflow and grant, recompute every id, then compare the full
+ordered list with the required set and the signed `receiptPresentation`.
+Reject duplicates, omissions, extra records, reordering, mixed subjects
+and subjectless receipts. Independently verify the Subject proof over
+the list, common subject, audience and verifier nonce. Require a short
+verifier-controlled validity window and atomic, durable consumption of
+the still-valid challenge before success. Never derive the subject from
+a caller label or a capability identifier. See CHIO-PQ-1 section 9.19.
 
 Treaty execution authority uses `chio.treaty-epoch.v1`, signed through
 `SignedExportEnvelope<TreatyEpochRecordV1>`. The scope's

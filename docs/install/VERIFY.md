@@ -1,14 +1,14 @@
 # Verifying Chio Release Artifacts
 
-Every Chio release ships a release manifest. The manifest lists every release
+This draft describes the planned release verifier. Synthetic manifest
+examples do not establish a signed release. The manifest lists every release
 artifact with its digests. It carries two signatures of two different schemes,
 and both must verify:
 
 - the release builder's **ML-DSA-87** signature, and
 - an **SLH-DSA-SHA2-256s** seal from the delegated release-seal key.
 
-Forging a release therefore needs a break of both schemes. You verify a
-release with `verify-release.sh`, which needs only OpenSSL 3.5 or later and
+The planned `verify-release.sh` requires OpenSSL 3.5 or later and
 `sha256sum`. No Chio binary is needed. [PUBLISHING.md](PUBLISHING.md)
 describes how the manifest is produced, and
 [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.3 is the normative rule.
@@ -53,7 +53,7 @@ SLH-DSA-SHA2-256s and SHA-256 alone.
 
 ## What gets downloaded
 
-Each release attaches these files beside the artifacts:
+The proposed binary release includes these files beside the artifacts:
 
 | File | Content |
 | --- | --- |
@@ -67,6 +67,16 @@ directory, from the WS6 release runbook.
 
 The shipped manifest bytes are the signed body. Nobody re-canonicalizes them
 before hashing, and you must not either.
+
+## Match the release line before checking sequence
+
+Check the exact tag and version against your independently chosen release.
+For example, `npm:agent-2` with version `1.2.3` requires
+`ts/agent-2-v1.2.3`. A Python tag for the same package must fail.
+Only the package lines `npm:<slug>` and `pypi:<slug>` allow one ASCII
+colon. Reject extra separators, lookalikes and whitespace. Keep separate
+sequence histories for each line, including `binaries` and `cpp`.
+See the [shared identity cases](../../spec/vectors/pq/release-line.json).
 
 ## What `verify-release.sh` checks
 

@@ -1,0 +1,20 @@
+[
+  ["binaries", "v1.2.3", "1.2.3", true],
+  ["cpp", "cpp/v1.2.3", "1.2.3", true],
+  ["npm:fleet", "ts/v1.2.3", "1.2.3", true],
+  ["pypi:fleet", "py/v1.2.3", "1.2.3", true],
+  ["npm:agent-2", "ts/agent-2-v1.2.3", "1.2.3", true],
+  ["pypi:agent-2", "py/agent-2-v1.2.3", "1.2.3", true],
+  ["npm::agent", "ts/agent-v1.2.3", "1.2.3", false],
+  ["pypi\uff1aagent", "py/agent-v1.2.3", "1.2.3", false],
+  ["npm: agent", "ts/agent-v1.2.3", "1.2.3", false],
+  ["npm:agent\n", "ts/agent-v1.2.3", "1.2.3", false],
+  ["npm:", "ts/v1.2.3", "1.2.3", false],
+  ["pypi:Agent", "py/Agent-v1.2.3", "1.2.3", false],
+  ["npm:agent--2", "ts/agent--2-v1.2.3", "1.2.3", false],
+  ["cpp:fleet", "cpp/v1.2.3", "1.2.3", false],
+  ["binaries:fleet", "v1.2.3", "1.2.3", false],
+  ["npm:agent", "py/agent-v1.2.3", "1.2.3", false],
+  ["pypi:agent", "py/other-v1.2.3", "1.2.3", false],
+  ["binaries", "v1.2.4", "1.2.3", false]
+]

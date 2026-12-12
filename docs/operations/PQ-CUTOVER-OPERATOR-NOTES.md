@@ -370,9 +370,44 @@ threshold policy. Reject duplicate, foreign or unpinned signers. Keep the
 existing buyer path until positive and negative buyer tests qualify the
 replacement.
 
+For a buyer presentation, verify the workflow, grant and complete ordered
+receipt set. Independently check every receipt and the common Subject
+signature, audience and short-lived verifier challenge. Exercise two
+concurrent submissions and replay after restart. At most one may succeed.
+Missing durable nonce storage must block acceptance.
+
+### Proof Room, broker and SDK checks
+
+Keep exact SHA-256 file commitments for the passport and trust roots.
+Check authority against separate pins. Supply ExemptDsse and ProofBundleIssuer
+keys through separate role-bound private file inputs. Never pass raw secret
+values in environment variables. In the joint kernel, adapter and broker
+test (W3a, W4 and W5), require exact transport argument integrity. For a
+durable operation, verify its evidence and derive identity from its canonical
+unsigned body. Exercise changed arguments and a freshly signed retry of
+the same body. A new signature alone cannot create another operation.
+
+Run the same authorization cases in Go, Python and TypeScript for signing
+and verification. Accept an eligible schema under its assigned authority.
+Refuse wrong-role, unclassified, unsigned, exempt and pending-removal ids,
+including `chio.federation.transport.peer-auth.v1`. Reject generic access
+to own-custody statements and require positive typed custody controls.
+When the W4i removal integrates, remove the obsolete peer-auth exception
+and confirm that no stale registry or SDK entry remains. Never add a DSSE
+wrapper example.
+
+Use isolated test keys and domains for the composed baseline. Label the
+ML-DSA-87 comparison as non-JWS and remeasure it. Incident and evaluation
+hashes carry no signing authority.
+
 ## 6. Releases
 
-Verify a release with `verify-release.sh` and OpenSSL 3.5 or later. It checks
+Before W8, review only the manifest schema, registry metadata, synthetic
+captures and role checks. Run the [shared identity cases](../../spec/vectors/pq/release-line.json)
+through both verifiers when available. Keep production verification,
+signing, the ceremony and publication in Phase C.
+
+The planned `verify-release.sh` uses OpenSSL 3.5 or later. It checks
 the builder's ML-DSA-87 signature, the SLH-DSA release seal and the manifest
 sequence number. Registry signatures and provenance are not load-bearing. See
 [install/VERIFY.md](../install/VERIFY.md).

@@ -155,10 +155,12 @@ select the previous signing wrapper.
 correctly, but its required `crypto_floor` has no counterpart in
 `SessionComplianceCertificateBody` or the captured example under
 `spec/schemas/signed-artifact-examples/chio.session-compliance-certificate.v1/`.
-Regenerate the schema from the five retained fields, remove the obsolete
-property and requirement together, and refresh the manifest and its
-self-hash. Require the captured body to validate and reject a body that
-restores the removed field. Keep the object closed to unknown fields.
+The separate correction at `dc9e73ab4f` removes only the obsolete
+property and requirement and refreshes the schema pin and manifest
+self-hash. The captured five-field body validates against the corrected
+schema. Restoring the removed field, adding an unknown property or
+omitting any required field fails validation. Recheck these controls
+after integration with the generator candidate.
 
 **Buyer path.** The existing vendor check at `447a39bd8d` has controls
 in `crates/trust/chio-attest-buyer-core/src/tests.rs` named
