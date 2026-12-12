@@ -267,7 +267,7 @@ fn reload_with_a_tampered_stored_requirement_is_refused() {
         fixture.proposal.body.eligible_set_digest
     );
     assert_refused(
-        verify_approvals(&[token.clone()], &fixture.proposal, &tampered),
+        verify_approvals(std::slice::from_ref(&token), &fixture.proposal, &tampered),
         ThresholdApprovalRefusal::RequirementMismatch,
     );
 
