@@ -10,6 +10,8 @@ A new crate, `chio-lms`, implements LM-OTS `LMOTS_SHA256_N32_W4` (RFC 8554 secti
 
 `pq/c1`, started from `project/pq-contracts` (which forks from `project/pq-cutover` after wave 1).
 
+**First task, before any code.** Fetch RFC 8554 from `https://www.rfc-editor.org/rfc/rfc8554.txt` and check Appendix F, Test Case 2, byte for byte against section 3.5 of this card and against `vectors/rfc8554_test_case_2_sig0.json` as it is transcribed. Check section 4 and Appendix A against 3.1 at the same time. This card's author read Appendix F through a summary. If the RFC differs from 3.1 or 3.5 in any way, stop and report; do not adjust the code to make a test pass.
+
 Needs from wave 1: nothing by type. The crate does not depend on `chio-core-types`, so it compiles whatever state the rest of the workspace is in. It needs the frontier file and script from card w0 (`ci-gates/pq-cutover-frontier.toml`, `scripts/check-pq-cutover-frontier.py`).
 
 ## 3. Files and crates
@@ -149,7 +151,7 @@ impl<'a> OneTimeSigner<'a> {
 - Rollback check. The marker file holds `instance_id` (32 random bytes written at creation) and the last `commit_counter`, written with a temporary file, `fsync`, rename, and `fsync` of the directory. `commit` increments the counter in the same SQLite transaction that writes the signature, and rewrites the marker after the transaction is durable. On `open`: a missing marker beside an existing database, a different `instance_id`, or a database counter lower than the marker's counter is `StoreError::RolledBack`. This is what "a restored backup cannot re-arm a used key" means in practice: a database file restored from an earlier copy is refused.
 - `commit` uses one `BEGIN IMMEDIATE` transaction with `UPDATE ... WHERE identifier = ? AND signature IS NULL`; zero rows changed means it reads the row and returns `AlreadyCommittedSame` or `StoreError::AlreadySignedDifferentMessage`.
 
-Residual, stated in the README: restoring the database and the marker together (a whole-volume snapshot) is not detected. The operator rule is that after any restore every key in state `Issued` is abandoned; the escrow or bond then pays out at its deadline. `SqliteStateStore::abandon_unsigned(&self) -> Result<u64, StoreError>` moves every `Issued` key to `KeyState::Abandoned`, durably and with a counter increment; `sign` refuses an abandoned key with `LmsError::KeyAbandoned`, and no call moves a key out of that state.
+Residual (steward ruling 2026-12-12: this is the intent of master plan 5.5). The crate `README.md` and the operator documentation carry this sentence in these words: "A whole-volume snapshot restore is not detected, and after any restore every issued and unsigned key is abandoned." The escrow or bond then pays out at its deadline. `SqliteStateStore::abandon_unsigned(&self) -> Result<u64, StoreError>` moves every `Issued` key to `KeyState::Abandoned`, durably and with a counter increment; `sign` refuses an abandoned key with `LmsError::KeyAbandoned`, and no call moves a key out of that state.
 
 ### 3.5 Known answers from outside this crate
 
@@ -190,7 +192,8 @@ A verifier tested only against its own signer is not accepted. Two independent s
 - Must merge first: w0 (frontier file and script). Nothing else.
 - c2 reads `vectors/lmots_sha256_n32_w4.json`. c4 depends on the API in 3.3.
 - `Cargo.toml` (root), `Cargo.lock`, `supply-chain/config.toml`, `ci-gates/pq-cutover-frontier.toml`: shared with every card that adds a crate. This card adds lines only. The lockfile-pin rule of `cards/README.md` does not apply on `project/pq-contracts`; wave 9 re-pins once.
-- A5's classical-crypto gate: this crate uses SHA-256 and HKDF-SHA-512 only. `lms-signature` brings `rand` 0.8 and a pre-release `signature` crate as dev-dependencies; tell the A5 owner.
+- A5's gates: this crate uses SHA-256 and HKDF-SHA-512 only. `lms-signature` 0.0.1 is accepted as a dev-dependency for the differential tests only (steward ruling 2026-12-12). It brings `rand` 0.8 and a pre-release `signature` crate. That `signature` crate is outside the scope of the signer-trait gate only because it is a dev-dependency of a known-answer style test. If an a5 gate flags it, stop and report; do not add an allowlist entry.
+- `cargo vet`: the new packages get exemptions in `supply-chain/config.toml` by the process of card a8e. The author lists the packages and versions in the PR; chio-lead posts the justification comment. The author does not write the justification, and writes no audit entry in `supply-chain/audits.toml`: agents do not write cargo-vet audit entries (lead rule, 2026-12-12).
 
 ## 6. Must not change
 
@@ -233,11 +236,12 @@ Add.
 - `same_message_returns_the_same_signature`
 - `second_message_is_refused_and_no_signature_is_returned`
 - `signature_is_durable_before_it_is_returned` (a store wrapper that fails `commit` proves `sign` returns an error and no bytes)
+- `crash_after_commit_leaves_the_key_used` (**added after release, 2026-12-12, chio-lead**; `SqliteStateStore` only). A store wrapper `CrashAfterCommit` forwards `commit` to the inner store and, once the inner `commit` has returned `Committed`, panics before returning. The test runs `sign` inside `std::panic::catch_unwind` and asserts that no signature reached the caller. It then drops the store, reopens it from the same files with `open`, and asserts: `state` for the key is `Signed` with the digest of the first message; `sign` for a second, different message returns `KeyAlreadyUsed` and no bytes; `sign` for the first message returns the stored signature, and that signature verifies. This is the proof that the record of use is durable before the signature is released. `signature_is_durable_before_it_is_returned` above covers the other side: a `commit` that fails releases nothing.
 - `reopened_store_still_refuses_a_second_message`
 - `store_refuses_another_master`
 - `fresh_store_refuses_keys_issued_elsewhere`
-- `database_restored_from_an_earlier_copy_is_refused` (copy the database file, commit, put the copy back, `open` returns `RolledBack`)
-- `missing_marker_beside_an_existing_database_is_refused`
+- `database_restored_from_an_earlier_copy_is_refused` (copy the database file, commit, put the copy back so the marker is newer than the database, `open` returns `RolledBack`)
+- `missing_marker_beside_an_existing_database_is_refused` (delete the marker, `open` returns an error, and afterwards the marker path still does not exist: it is never recreated silently)
 - `abandoned_keys_cannot_sign`
 - `concurrent_signers_release_one_message` (8 threads, two messages; exactly one digest is ever committed)
 
@@ -268,7 +272,12 @@ python3 scripts/check-pq-cutover-frontier.py validate
 python3 scripts/check-pq-cutover-frontier.py run                 # last line: failed=0, and a PASS line for each chio-lms command
 python3 scripts/check-pq-cutover-frontier.py markers             # no line for chio-lms
 cargo vet
+cargo tree -p chio-lms -e normal,build -i lms-signature
+cargo tree --workspace -e normal,build -i lms-signature
+cargo metadata --format-version 1 --no-deps | python3 -c "import json,sys; d=json.load(sys.stdin); print(sorted((p['name'],x['kind']) for p in d['packages'] for x in p['dependencies'] if x['name']=='lms-signature'))"
 ```
+
+The two `cargo tree` lines must each fail with "did not match any packages" or print no dependent: `lms-signature` is in no normal or build graph. The `cargo metadata` line must print exactly `[('chio-lms', 'dev')]`.
 
 Must print nothing:
 
@@ -285,10 +294,10 @@ git grep -nE 'OsRng|thread_rng|getrandom' HEAD -- crates/economy/chio-lms/src
 ## 9. Unverified
 
 - Nothing was compiled.
-- RFC 8554 Appendix F was read through a summary, not verbatim. To confirm when transcribing: Test Case 2's top level is typecode 6 (`LMS_SHA256_M32_H10`) with LM-OTS typecode 3; `sig[0]` has `q = 3`; the signed message is the 56-byte second-level public key (`u32str(5) || u32str(4) || I || K`); the top-level `SEED` is printed. If any of this is wrong, stop and report: the RFC then gives no W4 vector and the second implementation is the only outside source.
+- RFC 8554 Appendix F was read through a summary, not verbatim. The first task in section 2 is the check. To confirm there: Test Case 2's top level is typecode 6 (`LMS_SHA256_M32_H10`) with LM-OTS typecode 3; `sig[0]` has `q = 3`; the signed message is the 56-byte second-level public key (`u32str(5) || u32str(4) || I || K`); the top-level `SEED` is printed. If any of this is wrong, stop and report: the RFC then gives no W4 vector and the second implementation is the only outside source.
 - The Appendix A formula for `x[i]` and the `D_LEAF = 0x8282`, `D_INTR = 0x8383` constants were taken from the same summary and from memory of the RFC.
 - `lms-signature` 0.0.1: the exact type names and that `new_from_seed` follows Appendix A were read from its documentation. Whether its `ots` signing API accepts `q = 3`, whether its randomizer can be supplied, and whether it builds on the workspace toolchain (1.95) were not checked. Pre-releases 0.1.0-rc.0 to rc.2 exist; this card pins the last full release.
 - The randomizer derivation in 3.1 (`0xfffd`, `0xff`) follows the convention of the RFC author's reference implementation as remembered; it is this crate's choice, not an RFC requirement, and the differential tests do not depend on it.
 - `rustix` and `rusqlite` workspace entries and features were not re-read for this card; `chio-custody-hw` uses both.
-- The marker-file rollback check is this card's design for the sentence in master plan 5.5. The steward should confirm it is what the sentence intends.
+- The exact text `cargo tree -i` prints for a package that is in no selected graph was not checked; the `cargo metadata` line is the binding evidence.
 - Whether `crates/economy` is the right family for the crate. It sits beside `chio-settle` and `chio-web3`, its only users.

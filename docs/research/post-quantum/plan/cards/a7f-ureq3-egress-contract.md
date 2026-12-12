@@ -16,6 +16,8 @@ Sixth card of the TLS track. The split is in `a7a-chio-tls.md`. The ureq work is
 
 ## 3. Files and crates
 
+**First task, before any call site is converted (ruled 2026-12-11).** A0 ran ureq 3 only with the Chio provider. Write one test and run it on the build lane first: `crates/protocol/chio-egress-contract/tests/external_profile_ureq.rs`, test `ureq_completes_an_external_profile_handshake`. It starts a local blocking rustls server built with `chio_tls::public_server` and a P-384 chain made with `rcgen` in the test, builds a `ureq::Agent` directly from `chio_tls::external_provider_parts(&ExternalTrust::web_pki_with(vec![root])?)` (`TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(parts.provider).root_certs(RootCerts::new_with_certs(..))`), and asserts a `200` and that the server negotiated one of `Profile::External.key_exchange_groups()`. A second case adds a client certificate against `ClientAuth::Required`. This needs only the workspace `ureq` 3 line and `chio-tls`, so do it right after the manifest edit. Run `cargo test -p chio-egress-contract --features ureq-egress --test external_profile_ureq`. If it fails or panics (see the `ALL_VERSIONS` note in section 9), stop and report to the plan steward with the output; convert nothing.
+
 ### Workspace root
 
 | Path | Change |
@@ -124,7 +126,7 @@ let agent = ureq::Agent::with_parts(
 
 ## 4. Plan corrections that apply
 
-- Operator roots (ruled 2026-12-11): wherever this card builds `BlockingContractTls::external(..)` with an empty extra-root list, pass `&chio_egress_contract::operator_extra_root_pems()?` instead (defined by a7e; `CHIO_TLS_EXTRA_ROOTS`), and append `chio_egress_contract::unknown_root_hint(..)` to the operator-facing message when a request fails. Tests that need an empty list pass one explicitly.
+- Operator roots (ruled 2026-12-11): `BlockingContractTls::external(..)` always adds `chio_tls::operator_extra_roots()?` (defined by a7e in `chio-tls`; `CHIO_TLS_EXTRA_ROOTS`) to the Mozilla roots and to the `root_ca_pems` it is given, so every ureq External client gets the operator's roots without a change at its call site; a load error is `InvalidTlsMaterial`. `BlockingContractTls::chio(..)` never adds them. Where a request fails, append `chio_tls::unknown_root_hint(..)` to the operator-facing message when it is `Some`. a7f owns the line inside `external`; a7e's functions must be on the joint branch first.
 - Section 5.4: "`ring` and `ureq` 2 leave the tree." `Profile::External` groups are the two hybrids.
 - Section 12, `ws4-transport-identity.md` row: no `classical_exceptions`; pins are SHA-256 (and are not available on this path at all).
 - Section 2a D3: the provider is passed explicitly at every agent; the process default from a7e is the second line.

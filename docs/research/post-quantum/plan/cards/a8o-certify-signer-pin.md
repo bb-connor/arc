@@ -21,19 +21,19 @@ Why: on `main` the only signature check verifies the check under the key embedde
 **The set.** A new type in `CP/certify/verify.rs`:
 
 ```rust
-pub struct TrustedCertifierKeys(Vec<chio_core::PublicKey>);   // deduplicated, order kept
-impl TrustedCertifierKeys {
+pub struct TrustedCertificationKeys(Vec<chio_core::PublicKey>);   // deduplicated, order kept
+impl TrustedCertificationKeys {
     pub fn new(keys: Vec<PublicKey>) -> Self;
     pub fn is_empty(&self) -> bool;
     pub fn contains(&self, key: &PublicKey) -> bool;
 }
 ```
 
-**Configuration key.** One repeatable flag, `--trusted-certifier-key <public key>`, in the same key text form every other public-key flag takes on `main` (hex). It is read in three places:
+**Configuration key.** One repeatable flag, `--trusted-certification-key <public key>`, in the same key text form every other public-key flag takes on `main` (hex). It is read in three places:
 
 | Where | Carries the set to |
 |---|---|
-| `chio trust serve` | `TrustServiceConfig::trusted_certifier_keys: TrustedCertifierKeys` (new field next to `certification_registry_file`, `CP/trust_control/service_types/config.rs:102` and the default at `:366` [V]) |
+| `chio trust serve` | `TrustServiceConfig::trusted_certification_keys: TrustedCertificationKeys` (new field next to `certification_registry_file`, `CP/trust_control/service_types/config.rs:102` and the default at `:366` [V]) |
 | `chio certify verify` | `cmd_certify_verify` |
 | `chio certify registry publish`, `publish-network` and `consume`, local mode only | `cmd_certify_registry_publish_local`, `cmd_certify_registry_publish_network`, `cmd_certify_registry_consume` |
 
@@ -42,43 +42,43 @@ There is no environment variable, no file form and no default. With `--control-u
 **The two checks.** `CP/certify/verify.rs` ends with two functions in place of today's one:
 
 - `verify_certification_check_integrity(artifact)`: today's body (`:12-27` [V]) unchanged. Private to the certify module. It proves only that the bytes were not altered after signing. Used by `CertificationRegistry::load` through `verify_certification_registry_entry` (`:37-41` [V]).
-- `verify_signed_certification_check(artifact, trusted: &TrustedCertifierKeys)`: (1) `trusted.is_empty()` refuses with `certification_trusted_certifiers_unconfigured`; (2) `!trusted.contains(&artifact.signer_public_key)` refuses with `certification_signer_untrusted`; (3) integrity. The pin runs before the signature check so an untrusted key costs no verification work. This is the only function that may be called to accept a check.
+- `verify_signed_certification_check(artifact, trusted: &TrustedCertificationKeys)`: (1) `trusted.is_empty()` refuses with `certification_trusted_signers_unconfigured`; (2) `!trusted.contains(&artifact.signer_public_key)` refuses with `certification_signer_untrusted`; (3) integrity. The pin runs before the signature check so an untrusted key costs no verification work. This is the only function that may be called to accept a check.
 
 **Error identifiers.** Two stable strings, each the first token of the `CliError::attest_error` message so logs and HTTP bodies can be matched on it:
 
-- `certification_trusted_certifiers_unconfigured: no --trusted-certifier-key is configured; every certification check is refused`
+- `certification_trusted_signers_unconfigured: no --trusted-certification-key is configured; every certification check is refused`
 - `certification_signer_untrusted: certification check signer <key> is not a trusted certifier`
 
 If `CliError` has a structured code field for attest errors [U], put the identifier there as well.
 
 **Existing registry entries: no migration.** `CertificationRegistry::load` keeps doing integrity checks only, so an operator can still list, get and revoke what is already in a registry file, including entries from a signer that is not (or is no longer) pinned. Nothing is rewritten and no marker is stored. Trust is decided again, from the configured set, every time an entry is used to make a claim: at publish, and at listing time. An entry whose signer is not in the set is never listed. There is no stored "verified" flag, so a publisher has nothing to set.
 
-**Listing time.** `build_signed_generic_listing_from_certification_entry` (`CP/trust_control/config_and_public/generic_listing.rs:145-191` [V]) takes `trusted: &TrustedCertifierKeys` and calls `verify_signed_certification_check(&entry.artifact, trusted)` first; it returns the error unchanged. Its one caller, the loop in `build_public_generic_listing_report` (`:353-369` [V]), skips an entry on exactly those two error identifiers, logs one `warn!` with the artifact id and the identifier, and continues; any other error still fails the report. Skipping, not failing, is deliberate: the same report also carries the issuer, verifier and liability-provider listings (`:372-385` [V]), and one unpinned certification entry must not take those down. With an empty set every certification entry is skipped.
+**Listing time.** `build_signed_generic_listing_from_certification_entry` (`CP/trust_control/config_and_public/generic_listing.rs:145-191` [V]) takes `trusted: &TrustedCertificationKeys` and calls `verify_signed_certification_check(&entry.artifact, trusted)` first; it returns the error unchanged. Its one caller, the loop in `build_public_generic_listing_report` (`:353-369` [V]), skips an entry on exactly those two error identifiers, logs one `warn!` with the artifact id and the identifier, and continues; any other error still fails the report. Skipping, not failing, is deliberate: the same report also carries the issuer, verifier and liability-provider listings (`:372-385` [V]), and one unpinned certification entry must not take those down. With an empty set every certification entry is skipped.
 
-**Consume (steward ruling, 2026-12-11).** An "admitted" decision is a claim made on the strength of the check, exactly like a listing. `consume_public_certification_across_network` (`CP/certify/network.rs:325-465` [V]) fetches each operator's current resolution and today decides on state, verdict, dispute and profiles only (`:372-440` [V]); it never verifies `current.artifact` at all, not even its integrity [V: the function is not among the callers of the signature check]. After this card it takes `trusted: &TrustedCertifierKeys` and, as the first check after `current` is known (`:385-391` [V]), calls `verify_signed_certification_check(&current.artifact, trusted)`. On failure it sets `accepted = false` and pushes the error text, which starts with `certification_signer_untrusted` or `certification_trusted_certifiers_unconfigured`, onto `decision.reasons`. The artifact id is never pushed to `admitted_artifact_ids`. The function still returns `Ok` with a per-operator decision, as it does for every other refusal reason. It must never admit on integrity alone.
+**Consume (steward ruling, 2026-12-11).** An "admitted" decision is a claim made on the strength of the check, exactly like a listing. `consume_public_certification_across_network` (`CP/certify/network.rs:325-465` [V]) fetches each operator's current resolution and today decides on state, verdict, dispute and profiles only (`:372-440` [V]); it never verifies `current.artifact` at all, not even its integrity [V: the function is not among the callers of the signature check]. After this card it takes `trusted: &TrustedCertificationKeys` and, as the first check after `current` is known (`:385-391` [V]), calls `verify_signed_certification_check(&current.artifact, trusted)`. On failure it sets `accepted = false` and pushes the error text, which starts with `certification_signer_untrusted` or `certification_trusted_signers_unconfigured`, onto `decision.reasons`. The artifact id is never pushed to `admitted_artifact_ids`. The function still returns `Ok` with a per-operator decision, as it does for every other refusal reason. It must never admit on integrity alone.
 
 ### `chio-control-plane`
 
 | File | Change |
 |---|---|
-| `CP/certify/verify.rs` | `TrustedCertifierKeys`; the two functions above; `verify_certification_registry_entry` calls the integrity function. |
-| `CP/certify/mod.rs` | Re-export `TrustedCertifierKeys` next to the existing public certify items [U: the exact re-export list was not read]. |
-| `CP/certify/registry.rs` | `publish(&mut self, artifact, trusted: &TrustedCertifierKeys)` (`:103-108` [V]) calls the pinned check. `load` (`:51-73` [V]) is unchanged apart from the helper's new name. |
+| `CP/certify/verify.rs` | `TrustedCertificationKeys`; the two functions above; `verify_certification_registry_entry` calls the integrity function. |
+| `CP/certify/mod.rs` | Re-export `TrustedCertificationKeys` next to the existing public certify items [U: the exact re-export list was not read]. |
+| `CP/certify/registry.rs` | `publish(&mut self, artifact, trusted: &TrustedCertificationKeys)` (`:103-108` [V]) calls the pinned check. `load` (`:51-73` [V]) is unchanged apart from the helper's new name. |
 | `CP/certify/helpers.rs` | `load_signed_certification_check(path, trusted)` (`:50-56` [V]). |
 | `CP/certify/network.rs` | `publish_certification_across_network(network, artifact, operator_ids, trusted)` (`:467-472` [V]); `cmd_certify_registry_publish_network` (`:591-610` [V]) takes and passes the set. `consume_public_certification_across_network(network, request, trusted)` as described under "Consume". |
 | `CP/certify/commands.rs` | `cmd_certify_verify` (`:29-30` [V]) and `cmd_certify_registry_publish_local` (`:121-128` [V]) take and pass the set. `cmd_certify_registry_consume` (`:358-382` [V]) takes the set and passes it in the local branch (`:379-381`); the `--control-url` branch is unchanged. `cmd_certify_check` (`:59-95` [V]) signs and does not verify: unchanged. |
-| `CP/trust_control/service_types/config.rs` | New field `trusted_certifier_keys` (`:102`, `:366` [V]); default is the empty set. |
-| `CP/trust_control/certification_handlers.rs` | `handle_publish_certification` (`:48-70` [V]) passes `&state.config.trusted_certifier_keys` into `registry.publish`. `handle_publish_certification_network` (`:345-362` [V]) passes it into the network publish. `handle_consume_certification_marketplace` (`:422-438` [V]) passes it into the consume call. All three keep the `certifications:write` caller check first. Map the two identifiers to HTTP 403 [U: which status the existing error path yields for `attest_error`; if it is already 4xx, keep it and say so in the PR]. |
+| `CP/trust_control/service_types/config.rs` | New field `trusted_certification_keys` (`:102`, `:366` [V]); default is the empty set. |
+| `CP/trust_control/certification_handlers.rs` | `handle_publish_certification` (`:48-70` [V]) passes `&state.config.trusted_certification_keys` into `registry.publish`. `handle_publish_certification_network` (`:345-362` [V]) passes it into the network publish. `handle_consume_certification_marketplace` (`:422-438` [V]) passes it into the consume call. All three keep the `certifications:write` caller check first. Map the two identifiers to HTTP 403 [U: which status the existing error path yields for `attest_error`; if it is already 4xx, keep it and say so in the PR]. |
 | `CP/trust_control/config_and_public/generic_listing.rs` | As described under "Listing time". |
 
 ### `chio-cli`
 
 | File | Change |
 |---|---|
-| `CLI/cli/types/receipt.rs` | Add `#[arg(long = "trusted-certifier-key")] trusted_certifier_keys: Vec<String>` to `CertifyCommands::Verify` (`:344-348` [V]), `CertifyRegistryCommands::Publish` (`:360-367` [V]), `PublishNetwork` (`:370` onward [V]) and `Consume` (`:455-471` [V]). |
-| `CLI/cli/dispatch/certify_cert.rs` | Parse the strings into `TrustedCertifierKeys` (a malformed key is an argument error) and pass them at `:33`, `:35-44`, `:45-55` and the `Consume` arm [V the first three; U the line of the `Consume` arm]. |
+| `CLI/cli/types/receipt.rs` | Add `#[arg(long = "trusted-certification-key")] trusted_certification_keys: Vec<String>` to `CertifyCommands::Verify` (`:344-348` [V]), `CertifyRegistryCommands::Publish` (`:360-367` [V]), `PublishNetwork` (`:370` onward [V]) and `Consume` (`:455-471` [V]). |
+| `CLI/cli/dispatch/certify_cert.rs` | Parse the strings into `TrustedCertificationKeys` (a malformed key is an argument error) and pass them at `:33`, `:35-44`, `:45-55` and the `Consume` arm [V the first three; U the line of the `Consume` arm]. |
 | `CLI/admin.rs` | `cmd_certify_registry_publish` (`:415-442` [V]) passes the set to the local branch (`:439-440`). The `--control-url` branch is unchanged. |
-| `CLI/cli/types/trust.rs`, `CLI/cli/dispatch/trust.rs`, `CLI/cli/runtime.rs` | The `trust serve` arguments are declared in `cli/types/trust.rs`; `certification_registry_file` is at `:101` [V the declaration; U that line 101 is inside the `Serve` variant, the author confirms]. Add the flag beside it, thread it through `dispatch/trust.rs` (`:57, 84` [V]) into `cmd_trust_serve` (`runtime.rs:1474` [V]), and set the new config field where `certification_registry_file` is set (`runtime.rs:1490, 1576` [V]). The same argument name appears in eleven other `trust` subcommands in `cli/types/trust.rs` (`:831` to `:1551` [V]) that read a registry for reports; they do not publish, load a check file or consume, and do not get the flag. The four literal `certification_registry_file: None` config builders at `trust.rs:379, 414, 450, 489` [V] get the empty set. `CLI/cli/dispatch/finding/operator.rs:1215` [V] likewise. |
+| `CLI/cli/types/trust.rs`, `CLI/cli/dispatch/trust.rs`, `CLI/cli/runtime.rs` | The `trust serve` arguments are declared in `cli/types/trust.rs`; `certification_registry_file` is at `:101` [V the declaration; the a8q author confirms this is the `trust serve` argument block, with `federation_policies_file` at `:73` and `verifier_policies_file` at `:81`]. Add the flag beside it, thread it through `dispatch/trust.rs` (`:57, 84` [V]) into `cmd_trust_serve` (`runtime.rs:1474` [V]), and set the new config field where `certification_registry_file` is set (`runtime.rs:1490, 1576` [V]). The same argument name appears in eleven other `trust` subcommands in `cli/types/trust.rs` (`:831` to `:1551` [V]) that read a registry for reports; they do not publish, load a check file or consume, and do not get the flag. The four literal `certification_registry_file: None` config builders at `trust.rs:379, 414, 450, 489` [V] get the empty set. `CLI/cli/dispatch/finding/operator.rs:1215` [V] likewise. |
 
 ### Docs
 
@@ -104,6 +104,7 @@ Must merge first: none.
 |---|---|---|
 | `a8j-cluster-peer-signed-envelope.md` | none (`a8j` edits other files under `CP/trust_control`) | no order |
 | `a7h-ureq3-direct-users.md` | none found by grep of the cards folder for the files above | no order |
+| `a8q-federation-passport-signer-pins.md` | `CP/trust_control/service_types/config.rs` (both add fields at `:93-102` and defaults at `:359-366`), every `TrustServiceConfig { .. }` literal, `CLI/cli/types/trust.rs`, `CLI/cli/dispatch/trust.rs`, `CLI/cli/runtime.rs`, `docs/reference/IDENTITY_FEDERATION_GUIDE.md` | Either order; the second to merge rebases over adjacent added lines. The two cards use one pattern, agreed between their authors: flag `--trusted-<artifact family>-key` (repeatable, hex), type `Trusted<Family>Keys`, identifiers `<family>_trusted_signers_unconfigured` and `<family>_signer_untrusted`, empty set refuses, pin before signature. |
 | Wave work on `Subject` and key text | `CP/certify/verify.rs`, the flag's key text form | At the cutover the flag takes `pk1.` text and the check goes through the role resolver. The pin stays. |
 
 ## 6. Must not change
@@ -139,7 +140,7 @@ The build lane runs these on the branch (not on the Mac).
    Expected: the definition, the call inside `verify_signed_certification_check`, and the call inside `verify_certification_registry_entry`; test lines aside, nothing else.
 2. `git grep -nE 'verify_signed_certification_check\(' -- crates/platform/chio-control-plane/src | grep -v 'trusted'`
    Expected: no output (every call passes a set).
-3. `git grep -nE 'certification_trusted_certifiers_unconfigured|certification_signer_untrusted' -- crates/platform/chio-control-plane/src/certify/verify.rs`
+3. `git grep -nE 'certification_trusted_signers_unconfigured|certification_signer_untrusted' -- crates/platform/chio-control-plane/src/certify/verify.rs`
    Expected: both identifiers, defined once each.
 4. `cargo test -p chio-control-plane --lib -- certify trust_control::config_and_public trust_control::service_runtime::router_tests`
    Expected: all pass, including the 21 tests named in section 7.
@@ -154,7 +155,7 @@ The build lane runs these on the branch (not on the Mac).
 
 ## 9. Unverified
 
-- **Verdict-like fields on the read routes: follow-up, not this card.** Resolve, search and transparency stay as they are (ruled: they return stored data and make no trust statement of their own). They do return fields that read as a verdict derived from the check, for entries whose signer is not pinned: `verdict` (pass or fail, copied from the check body) and `status` (active, superseded, revoked) on a registry entry (`CP/certify/types.rs:191, 194` [V]) and on a public search result (`:411-412` [V]), and `state` on a resolution (`:228` [V]). Dropping those fields for an unpinned entry would change three response shapes, so they are not dropped here. The three routes (`CP/trust_control/certification_handlers.rs:16-127` [V they load the registry]) go to a follow-up that either omits unpinned entries from public search and resolution or marks them; `CP/trust_control/underwriting_and_support/policy_support.rs:188` and `CP/trust_control/health.rs:338` [V they load the registry; U what they do with it] are read in that follow-up too.
+- **Verdict-like fields on the read routes: follow-up, not this card.** Resolve, search and transparency stay as they are (ruled: they return stored data and make no trust statement of their own). They do return fields that read as a verdict derived from the check, for entries whose signer is not pinned: `verdict` (pass or fail, copied from the check body) and `status` (active, superseded, revoked) on a registry entry (`CP/certify/types.rs:191, 194` [V]) and on a public search result (`:411-412` [V]), and `state` on a resolution (`:228` [V]). Dropping those fields for an unpinned entry would change three response shapes, so they are not dropped here. The three routes (`CP/trust_control/certification_handlers.rs:16-127` [V they load the registry]) go to card `a8o-2-certification-read-routes.md`, which adds a response-only `signerPinned` flag to every returned entry and drops no stored data; `CP/trust_control/underwriting_and_support/policy_support.rs:188` and `CP/trust_control/health.rs:338` [V they load the registry; U what they do with it] are read in that follow-up too.
 - The file that declares the `chio trust serve` arguments, and every place a `TrustServiceConfig` literal is built in tests. The compiler finds the latter; each gets the empty set unless the test publishes a certification.
 - Whether any `chio-cli` integration test drives `certify verify` or `certify registry publish` through a subprocess; if so it gains the flag.
 - The HTTP status the handlers return for a `CliError::attest_error` from `registry.publish` today.

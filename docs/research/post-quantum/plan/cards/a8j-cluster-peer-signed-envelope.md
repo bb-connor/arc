@@ -214,3 +214,9 @@ The build lane runs these on the branch (not on the Mac).
 - The exact test names and module paths accepted by the `cargo test` filter in step 5; the build lane adjusts the filter, not the tests.
 - `UntrustedJsonText::decode_signed` into a typed struct with `deny_unknown_fields` rejects unknown members: `decode_signed::<T>` is generic at `json_ingress.rs:215-216` [V], the serde attribute behaviour is assumed.
 - That the internal listener has no body or header limit below 98,304 bytes: `service_runtime/init.rs:353, 360` use plain `axum::serve` [V], and no `DefaultBodyLimit` is set on the peer routes [V], but axum's default 2 MiB extractor limit applies only to extractors, which the middleware does not use.
+
+## Found by the worker (2026-12-12), accepted by the plan steward
+
+- `scripts/check-trust-boundaries.py` also reads `docs/security/trust-boundary-inventory.json`, which this card did not name. The card's new `PeerEnvelope::decode` site and its rename of `request_internal_get_json` to `request_internal_peer_json` require four lines there: one constructor, one decoding contract, one census entry added, one census key renamed. No digest in that file changes.
+- In `docs/security/http-ingress-contracts.json` only the `build_internal_router` digest moves.
+- The nine routes converted to POST need no ingress entries: the checker keys request entries on body extractors in handlers, not on the route method.

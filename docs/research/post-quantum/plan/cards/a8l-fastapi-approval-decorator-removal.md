@@ -147,11 +147,15 @@ Must print nothing:
 
 ```
 git grep -n -i 'chio_approval' HEAD -- sdks/python/chio-fastapi docs/sdk examples spec crates/products/chio-cli/templates
-git grep -n -i -E "x-chio-approval([^-]|$)" HEAD -- sdks crates examples spec docs/sdk
+git grep -n -i -E "x-chio-approval([^-]|$)" HEAD -- sdks ':!sdks/python/chio-fastapi/tests/test_decorators.py'
+git grep -n -i -E "x-chio-approval([^-]|$)" HEAD -- docs
+git grep -n -i -E "x-chio-approval([^-]|$)" HEAD -- examples
+git grep -n -i -E "x-chio-approval([^-]|$)" HEAD -- crates
+git grep -n -i -E "x-chio-approval([^-]|$)" HEAD -- spec
 git grep -n "$(printf '\342\200\224')" HEAD -- sdks/python/chio-fastapi/src sdks/python/chio-fastapi/tests/test_decorators.py
 ```
 
-The second command's only permitted line is the new test's header in `sdks/python/chio-fastapi/tests/test_decorators.py`; run it with `':!sdks/python/chio-fastapi/tests/test_decorators.py'` appended and it must print nothing.
+The first of the five header searches excludes the new test file, whose `test_approval_header_grants_nothing` sends the old header on purpose.
 
 Must print one line:
 

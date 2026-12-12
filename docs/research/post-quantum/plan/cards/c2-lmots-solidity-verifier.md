@@ -275,4 +275,4 @@ On GitHub: a pull request from `pq/c2` into `project/pq-contracts` shows the che
 - Whether `scripts/check-security-ci-contract.py` has rules beyond the three named in card w0 that a new workflow must meet, and whether a gate requires every workflow to appear in `.github/workflows/README.md`.
 - The RFC vector depends on card c1's reading of RFC 8554 Appendix F (see c1 section 9).
 - Whether artifact files for new `lib/` and `mocks/` contracts are expected in the bindings copy. The `diff -qr` on main implies yes.
-- The 400,000 and 600,000 thresholds are this card's choice from assumption 27; the steward may set others once the number is measured.
+- The 400,000 and 600,000 thresholds are **placeholders** from assumption 27 (steward ruling 2026-12-12). Real budgets are set from the build lane's measured numbers, and the card is not done until the measured numbers are written into section 8.

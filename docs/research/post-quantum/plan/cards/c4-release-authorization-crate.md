@@ -2,6 +2,10 @@
 
 Paths marked [V] were checked on arc `origin/main` at `2949907fc5`. Nothing was built.
 
+**Role ruled (chio-lead, CR-4, 2026-12-12).** Both offer ids are signed under `AuthorityRole::Subject`, the role of `chio.key-binding-certificate.v1`, which the same operator key signs. The enum stays at 30. A separate `SettlementOperator` role is on the post-cutover list and is not part of this card. `chio.web3-settlement-dispatch.v1` and `chio.web3-settlement-execution-receipt.v1` stay refused with no row; the proof-bundle id is decided at the body freeze.
+
+Pull payments (c3, 2026-12-12): `release` and `settleBond` move no tokens; payees collect with `claim`. The digests, the signed message and the calldata this crate builds are unchanged by that. This crate builds no `claim` calldata: a claim needs no authorisation.
+
 This card was split out of c3 (see c3 section 5). It is the code that will be called from `chio-settle`; the rewiring of `chio-settle` itself is a later card.
 
 ## 1. Goal
@@ -77,8 +81,11 @@ pub fn issue_escrow_offer(
 ) -> Result<SignedEscrowReleaseKeyOffer, ReleaseError>;
 
 pub struct VerifiedEscrowOffer { /* parsed fields, offer digest; no public constructor */ }
-pub fn verify_escrow_offer(resolver: &dyn RoleKeyResolver, offer: &SignedEscrowReleaseKeyOffer)
-    -> Result<VerifiedEscrowOffer, ReleaseError>;
+pub fn verify_escrow_offer(
+    resolver: &dyn RoleKeyResolver,
+    expected_operator: &KeyId,                     // the pin: the caller's operator, or operatorKeyId read from the escrow terms on chain
+    offer: &SignedEscrowReleaseKeyOffer,
+) -> Result<VerifiedEscrowOffer, ReleaseError>;
 impl VerifiedEscrowOffer {
     pub fn terms(&self) -> IChioEscrow::EscrowTerms;       // from chio-web3-bindings
     pub fn offer_digest(&self) -> [u8; 32];
@@ -112,7 +119,8 @@ pub fn verify_escrow_release_authorization(offer: &VerifiedEscrowOffer, authoriz
 
 - **Issue.** Build `ReleaseKeyContext { purpose: Escrow, chain_id: u256 big-endian of the chain id, contract, subject: capability_id, party: depositor, nonce: derivation_nonce }` (for a bond: `Bond`, vault, `bond_id`, principal). `one_time.issue(&context)` returns the LM-OTS public key and records the key in the store before the offer exists. Fill the body; `operator_key_id` is the id of the signing key. Sign with `sign_wrapped(operator, SCHEMA, &body)`. Refuse `deadline <= issued_at`, a zero address, a zero `capability_id`, `max_amount == 0`.
 - **Offer digest.** `SHA-256(SigningWrapper::new(SCHEMA, canonical_body).as_bytes())`: the hash of the 152 bytes the operator signed. It is `releaseKeyOfferDigest` in the terms. The body does not contain it, so there is no circular commitment.
-- **Verify.** In this order: `body.schema` equals the constant; `ensure_schema_role(SCHEMA, AuthorityRole::Subject)`; every text field parses under `src/encoding.rs`; `offer.signer == body.operator_key_id`; `resolver.resolve(AuthorityRole::Subject, &offer.signer)` returns a key, else `ReleaseError::UnknownOperatorKey`; `verify_wrapped(&key, SCHEMA, &body, &offer.signature)`. Nothing from the offer is used before the signature check passes.
+- **Verify.** In this order: `body.schema` equals the constant; `ensure_schema_role(SCHEMA, AuthorityRole::Subject)`; every text field parses under `src/encoding.rs`; `offer.signer == *expected_operator`, else `ReleaseError::OperatorKeyMismatch` (the exact `KeyId` pin: membership of the `Subject` set is not enough); `offer.signer == body.operator_key_id`; `resolver.resolve(AuthorityRole::Subject, &offer.signer)` returns a key, else `ReleaseError::UnknownOperatorKey`; `verify_wrapped(&key, SCHEMA, &body, &offer.signature)`. Nothing from the offer is used before the signature check passes.
+- **The pin.** `expected_operator` has no default and no `Option`. A depositor passes the `KeyId` of the operator it chose, from its own configuration. A beneficiary passes the `operatorKeyId` it read from the escrow terms on chain and then calls `ensure_matches_chain`. The bond verifier takes the same parameter. A resolver that holds many `Subject` keys therefore cannot make an offer from the wrong one acceptable.
 - **Ids and digests** are computed exactly as c3 sections 3.2 and 3.3 define them, with `alloy_sol_types` ABI parameter encoding and `alloy_primitives::keccak256`. The type strings are copied character for character from c3; a test pins their Keccak hashes against the compiled contract ABI's behaviour through the vector file.
 - **Authorise.** Recompute the context from the verified offer, check that `one_time.public_key(&context)` equals the offer's `release_key` (it fails with `KeyNotIssuedHere` in a store that did not issue the key, and never issues), refuse `amount == 0` or `amount > max_amount`, compute the digest, and call `one_time.sign(&context, digest.as_slice())`. The message signed is the 32 digest bytes. A second call with the same receipt hash and amount returns the same bytes; a call with any other receipt hash or amount fails with `chio_lms::LmsError::KeyAlreadyUsed` and returns nothing.
 - No function in this crate reads a clock, a network or randomness. The caller supplies `issued_at` and `derivation_nonce`.
@@ -122,10 +130,10 @@ pub fn verify_escrow_release_authorization(offer: &VerifiedEscrowOffer, authoriz
 | Path | Change |
 |---|---|
 | `src/signed_artifact/schema_specs/pq_cutover.rs` | Add `("chio.web3-escrow-release-key-offer.v1", None)` and `("chio.web3-bond-release-key-offer.v1", None)`; adjust `SCHEMA_COUNT` and `tests/signed_artifact_catalog_order.rs` as that card did for its seven ids. |
-| `src/signed_artifact/roles.rs` | Add both ids to `SCHEMA_ROLES` with `AuthorityRole::Subject`. |
-| `tests/role_signer.rs` | Update the per-role row count that `role_table_matches_the_card` pins for `Subject` (+2), and add `subject_signs_release_key_offers_and_receipt_role_refuses_them`. |
+| `src/signed_artifact/roles.rs` | Add both ids to `SCHEMA_ROLES` with `AuthorityRole::Subject`, **in the same change that registers them** in `pq_cutover.rs`: a role row may only name a registered id (`role_rows_name_registered_schema_ids_only`, w1b section 11). If `pq/w1b` already carries the two rows and the registration, this card changes nothing in the two files and only checks the tests below pass. |
+| `tests/role_signer.rs` | Two test lines. `subject_signs_the_web3_release_key_offers` is the name w1b section 11 fixes: this card makes it pass, or adds it if `pq/w1b` merged without the rows; it also asserts that a `Receipt` signer refuses both ids. `role_table_matches_the_card` pins the `Subject` row count including these two. |
 
-`Subject` is the role for "every artifact a party signs with its own identity key" (w1b section 3.4). The operator's identity key is the `chio_public_key` of its `SignedWeb3IdentityBinding` [V `crates/economy/chio-web3/src/identity.rs:21`], which is the key `operatorKeyId` names. No new role is added; the enum stays at 28.
+`Subject` is the role for "every artifact a party signs with its own identity key" (w1b section 3.4). The operator's identity key is the `chio_public_key` of its `SignedWeb3IdentityBinding` [V `crates/economy/chio-web3/src/identity.rs:21`], which is the key `operatorKeyId` names. No new role is added; the enum stays at 30.
 
 ### 3.5 Vector files and the cross-language check
 
@@ -179,6 +187,8 @@ Add.
 - `offer_from_a_key_outside_the_resolver_is_refused`
 - `offer_signed_under_a_non_subject_role_is_refused` (the resolver holds the key under `Receipt` only)
 - `signer_that_differs_from_operator_key_id_is_refused`
+- `offer_from_a_different_valid_subject_key_is_refused` (required by chio-lead: the resolver holds K1 and K2, both under `Subject`; an offer whose body names K2 and that K2 signed correctly is presented with `expected_operator = K1`; the result is `OperatorKeyMismatch`. The same offer with `expected_operator = K2` verifies. This proves the pin is the exact `KeyId`, not the role.)
+- `bond_offer_from_a_different_valid_subject_key_is_refused` in `tests/bond_offer.rs`, the same shape
 - `each_changed_body_field_breaks_the_signature` (one sub-case per field)
 - `unknown_body_member_is_refused` and `wrong_schema_string_is_refused`
 - `issue_refuses_bad_requests` (zero address, zero capability id, zero amount, deadline not after `issued_at`)
@@ -197,7 +207,7 @@ Add.
 - `tampered_authorization_fails_verification` (signature bit, amount, receipt hash)
 
 `tests/bond.rs`
-- the bond twins of every test above, plus `malformed_distributions_are_refused_before_signing` (17 beneficiaries, zero beneficiary, length mismatch, shares not summing, slash above collateral, slash zero with entries) and `distribution_order_changes_the_digest`
+- the bond twins of every test above, plus `malformed_distributions_are_refused_before_signing` (17 beneficiaries, zero beneficiary, zero share, length mismatch, shares not summing, slash above collateral, slash zero with entries), `duplicate_beneficiary_is_accepted` (c3 sums the shares of a beneficiary listed twice) and `distribution_order_changes_the_digest`
 
 `tests/encoding.rs`
 - `upper_case_checksummed_and_unprefixed_addresses_are_refused`
@@ -247,8 +257,7 @@ git grep -niE 'algorithm|classical' HEAD -- crates/economy/chio-web3-release/src
 ## 9. Unverified
 
 - Nothing was compiled.
-- Needs a ruling before the branch starts: registering two schema ids and giving them to `Subject`. The enum is frozen at 28 roles and no role is added, but w1b says a role finding is a change request to chio-lead, and the freeze owns role assignment for ids without a row. If the answer is another role, only `AuthorityRole::Subject` in 3.3 and 3.4 changes.
-- The two schema id spellings are this card's proposal.
+- Whether `pq/w1b` merges with or without the two `Subject` rows; section 3.4 covers both cases.
 - The wave 1 names are taken from the w1a and w1b cards, not from code: `SigningWrapper::new`, `sign_wrapped`, `verify_wrapped`, `RoleSigner`, `RoleKeyResolver::resolve(role, &id)`, `ensure_schema_role`, and that `KeyId` serialises as 64 lower-case hex characters. The module path of the canonical JSON function in `chio-core-types` was not checked (`chio_core::canonical::canonical_json_bytes` exists on main [V], re-exported through `chio-core`).
 - Whether `RoleSigner` exposes the inner key's `KeyId` before signing (needed to fill `operator_key_id`). If not, sign a first time is not acceptable; take the id from a `PublicKey` argument added to `issue_escrow_offer` and check it against the `SigningOutcome`.
 - alloy 1.5.7: that `SolValue::abi_encode_params` on a tuple reproduces Solidity's `abi.encode(a, b, ...)`, including for `(address[], uint256[])`, and that `sol!` generated from the interface JSON gives `IChioEscrow::EscrowTerms` with a `bytes16` member as `FixedBytes<16>`. The vector test against the contract decides both.

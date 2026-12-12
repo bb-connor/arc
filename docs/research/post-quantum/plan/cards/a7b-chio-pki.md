@@ -46,6 +46,7 @@ test-fixtures = []
 [dependencies]
 rcgen = { workspace = true, features = ["x509-parser"] }
 rustls = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 zeroize = { workspace = true }
@@ -78,6 +79,8 @@ pub enum PkiError {
     RootUnreadable(#[source] rcgen::Error),
     #[error("leaf validity of {requested_secs} seconds is outside 60 to 604800")]
     LeafValidity { requested_secs: u64 },
+    #[error("pinned self-signed leaf validity of {requested_secs} seconds is outside 60 to 7776000")]
+    PinnedLeafValidity { requested_secs: u64 },
     #[error("root validity of {requested_secs} seconds is outside 86400 to 63072000")]
     RootValidity { requested_secs: u64 },
     #[error("a leaf needs at least one DNS name or IP address")]
@@ -98,7 +101,11 @@ pub enum PkiError {
 **`src/root.rs`**
 
 ```rust
+/// The cap on every leaf a root signs. There is no revocation list, so a short life is the revocation.
 pub const LEAF_VALIDITY_MAX_SECS: u64 = 7 * 24 * 60 * 60;
+/// The cap on a pinned self-signed leaf only (90 days). Its revocation is a change of the pin.
+pub const PINNED_LEAF_VALIDITY_MAX_SECS: u64 = 90 * 24 * 60 * 60;
+pub const PINNED_LEAF_VALIDITY_DEFAULT_SECS: u64 = 30 * 24 * 60 * 60;
 pub const ROOT_VALIDITY_DEFAULT_SECS: u64 = 365 * 24 * 60 * 60;
 pub const ROOT_VALIDITY_MAX_SECS: u64 = 2 * 365 * 24 * 60 * 60;
 /// Certificates are valid from this many seconds before `now`, for clock skew.
@@ -129,7 +136,7 @@ pub struct LeafRequest {
     pub dns_names: Vec<String>,
     pub ip_addresses: Vec<std::net::IpAddr>,
     pub usage: LeafUsage,
-    /// 60 to LEAF_VALIDITY_MAX_SECS.
+    /// 60 to LEAF_VALIDITY_MAX_SECS for `RootCa::issue_leaf`; 60 to PINNED_LEAF_VALIDITY_MAX_SECS for `self_signed_leaf`.
     pub validity_secs: u64,
 }
 
@@ -141,12 +148,19 @@ pub struct IssuedLeaf {
     pub not_after: u64,
 }
 // Debug prints not_after only.
+
+impl IssuedLeaf {
+    /// SHA-256 of `certificate_der`: the value a pinning client is given. Computed here with
+    /// `sha2`, so a caller needs no second crate for it. Equal to `chio_tls::leaf_sha256`.
+    pub fn certificate_sha256(&self) -> [u8; 32];
+}
 ```
 
 ```rust
 /// One self-signed ML-DSA-87 end-entity certificate with a fresh key, for a loopback link whose
-/// client pins this exact certificate (the secret broker's local adapters). Same validity bounds
-/// as a leaf.
+/// client pins this exact certificate (the secret broker's local adapters). Validity is 60 seconds
+/// to PINNED_LEAF_VALIDITY_MAX_SECS (90 days), else `PkiError::PinnedLeafValidity`. A stolen key of
+/// such a certificate works until the pin is changed.
 pub fn self_signed_leaf(request: &LeafRequest, now: u64) -> Result<IssuedLeaf, PkiError>;
 ```
 
@@ -155,6 +169,7 @@ Rules for the implementation:
 - Root: `rcgen::KeyPair::generate_for(&rcgen::PKCS_ML_DSA_87)` [D][A0]; `CertificateParams::new(Vec::<String>::new())`; distinguished name is one `DnType::CommonName`; `is_ca = IsCa::Ca(BasicConstraints::Constrained(0))`, so a root can never sign another CA; `key_usages = [KeyCertSign, CrlSign]`; `not_before = now - BACKDATE_SECS`, `not_after = now + validity_secs`; `params.self_signed(&key)` [D]. Keep the issuer as `rcgen::Issuer::new(params, key)` [D].
 - `from_pem`: `rcgen::KeyPair::from_pem(private_key_pem)`; refuse unless `key.is_compatible(&rcgen::PKCS_ML_DSA_87)` [U]; `rcgen::Issuer::from_ca_cert_pem(certificate_pem, key)` (needs rcgen's `x509-parser` feature [D]).
 - Leaf: fresh `KeyPair::generate_for(&PKCS_ML_DSA_87)` per call; `is_ca = IsCa::ExplicitNoCa`; `key_usages = [DigitalSignature]`; `extended_key_usages` is `ServerAuth`, `ClientAuth` or both, from `usage`; subject alternative names are `SanType::DnsName` and `SanType::IpAddress`; common name is the first DNS name, or the first IP address in text; `params.signed_by(&leaf_key, &self.issuer)` [D].
+- **Two validity bounds (lead ruling 2026-12-11).** A leaf signed by a root lives at most 7 days. Chio PKI has no revocation list, so for a root-signed leaf a short life is the only revocation: a stolen leaf key stops working within 7 days without anyone acting. A pinned self-signed leaf is revoked directly, by changing the pin in the configuration that holds it, so the 7-day cap buys nothing there and would force a weekly edit by hand. It may live up to 90 days, with 30 as the command's default. The longer bound is reachable only through `self_signed_leaf`; `RootCa::issue_leaf` has no parameter that lifts its cap. The weakness, in plain words for the docs: a stolen adapter key works until the pin is changed.
 - `self_signed_leaf` (below) builds the same leaf parameters and calls `params.self_signed(&leaf_key)`. The certificate is an end entity, not a CA, and is meant to be trusted by SHA-256 pin as its own anchor.
 - Times: `time::OffsetDateTime::from_unix_timestamp(i64)`, any range error is `PkiError::Time`. No call to a system clock inside the crate; the caller passes `now`.
 - Serial numbers: leave `serial_number` as `None` [U].
@@ -217,7 +232,7 @@ The fixtures read `std::time::SystemTime::now()`; that is the one clock read in 
 | Path | Change |
 |---|---|
 | `Cargo.toml` | Add `chio-pki = { workspace = true }` under `[dependencies]`. |
-| `src/cli/types.rs` | In `enum Commands` (line 664 [V]), after the `Cert` variant (line 797 [V]) add `/// Issue certificates for Chio-to-Chio TLS.` `Pki { #[command(subcommand)] command: PkiCommands }`. Add `#[derive(Subcommand)] pub(crate) enum PkiCommands` after `CertCommands` (line 1167 [V]) with the three variants below. |
+| `src/cli/types.rs` | In `enum Commands` (line 664 [V]), after the `Cert` variant (line 797 [V]) add `/// Issue certificates for Chio-to-Chio TLS.` `Pki { #[command(subcommand)] command: PkiCommands }`. Add `#[derive(Subcommand)] pub(crate) enum PkiCommands` after `CertCommands` (line 1167 [V]) with the four variants below. |
 | `src/cli/dispatch/pki.rs` (new) | `pub(crate) fn dispatch_pki(command: PkiCommands, json_output: bool) -> Result<(), CliError>`. |
 | `src/cli/dispatch/mod.rs` | Add `mod pki;` to the module list (lines 3 to 24 [V]), `use pki::dispatch_pki;`, and the arm `Commands::Pki { command } => dispatch_pki(command, json_output),` next to the `Commands::Cert` arm (line 327 [V]). |
 | `src/main_tests_parsing.rs` | Add the parsing test in section 7. |
@@ -244,6 +259,17 @@ pub(crate) enum PkiCommands {
         #[arg(long)] out_cert: PathBuf,
         #[arg(long)] out_key: PathBuf,
     },
+    /// Create a self-signed ML-DSA-87 certificate that a client trusts by SHA-256 pin, and print the pin.
+    PinnedLeaf {
+        #[arg(long = "dns")] dns_names: Vec<String>,
+        #[arg(long = "ip")] ip_addresses: Vec<std::net::IpAddr>,
+        /// 1 to 90.
+        #[arg(long, default_value_t = 30)] validity_days: u64,
+        /// Certificate file, DER.
+        #[arg(long)] out_cert: PathBuf,
+        /// Private key file, PKCS#8 DER, created with mode 0600.
+        #[arg(long)] out_key: PathBuf,
+    },
     /// Write a P-384 key and a certificate request for a browser-facing listener.
     PublicCsr {
         #[arg(long = "dns", required = true)] dns_names: Vec<String>,
@@ -256,7 +282,9 @@ pub(crate) enum PkiCommands {
 pub(crate) enum PkiLeafUsage { Server, Client, Both }
 ```
 
-Dispatch rules: read the root key with `chio_control_plane::read_private_signing_custody(path, 64 * 1024)` (public at `crates/platform/chio-control-plane/src/lib.rs:503` [V]; the same reader the TLS key uses at `src/server_transport.rs:14` [V]); read the root certificate with `std::fs::read_to_string`; take `now` from `std::time::SystemTime::now()` in the dispatcher; write keys with `chio_pki::write_private_new` and certificates with `chio_pki::write_public_new`; the leaf certificate file is the leaf PEM followed by the root PEM, so it can be passed to `--tls-cert` as a chain; map `PkiError` to `CliError::Other(error.to_string())` (`crates/platform/chio-control-plane/src/error.rs` [V]). Output: one line per file written, or with `json_output` one JSON object `{"certificate": path, "privateKey": path, "notAfter": unix_seconds, "certificateSha256": hex}`. Never print key material.
+`chio pki pinned-leaf` (lead ruling 2026-12-11: nothing in the tree creates the broker's adapter certificate today, so operators must not hand-roll it). The command lives here because the `chio pki` surface does; `a7d-secret-broker.md` documents its use. Rules: `validity_days` outside 1 to 90 is an error before anything is generated; at least one `--dns` or `--ip`; usage is `Server`. It calls `chio_pki::self_signed_leaf`, then writes the key first with `chio_pki::write_private_new(out_key, private_key_der)` (mode 0600, `PkiError::Exists` if the file exists), then the certificate with `chio_pki::write_public_new(out_cert, certificate_der)`. If the certificate write fails after the key was written, remove the key file just created and return the error, so a failed run leaves no orphan key. It checks both paths for existence before generating, so the usual refusal writes nothing. That check is a convenience only and is a race on its own: what guarantees no overwrite is that both writers open the file with `create_new(true)`, so a file that appears between the check and the write is refused with `PkiError::Exists` and is never truncated. When the key was written and the certificate write then returns `PkiError::Exists`, the same cleanup applies: the key file this run created is removed. On success it prints `hex::encode(leaf.certificate_sha256())` (`IssuedLeaf::certificate_sha256`, computed in `chio-pki`; `chio-cli` gets no `chio-tls` dependency from this card) and a newline to standard output and nothing else there; with `--json`, the JSON object the other `chio pki` commands print (below), whose `certificateSha256` is the pin. The key is never printed, logged or returned in an error. Both files are DER because that is what the broker reads (`certificate_der` by value, the key through `private_bytes`, `crates/security/chio-secret-broker/src/host_https.rs:105` [V]).
+
+Dispatch rules: read the root key with `chio_control_plane::read_private_signing_custody(path, 64 * 1024)` (public at `crates/platform/chio-control-plane/src/lib.rs:503` [V]; the same reader the TLS key uses at `src/server_transport.rs:14` [V]); read the root certificate with `std::fs::read_to_string`; take `now` from `std::time::SystemTime::now()` in the dispatcher; write keys with `chio_pki::write_private_new` and certificates with `chio_pki::write_public_new`; the leaf certificate file is the leaf PEM followed by the root PEM, so it can be passed to `--tls-cert` as a chain; map `PkiError` to `CliError::Other(error.to_string())` (`crates/platform/chio-control-plane/src/error.rs` [V]). Output: one line per file written, or with `json_output` one JSON object `{"certificate": path, "privateKey": path, "notAfter": unix_seconds, "certificateSha256": hex}`, where the hex is `IssuedLeaf::certificate_sha256()`. Never print key material.
 
 ## 4. Plan corrections that apply
 
@@ -273,7 +301,7 @@ Dispatch rules: read the root key with `chio_control_plane::read_private_signing
 | File | Other card | Owner |
 |---|---|---|
 | `Cargo.toml` (root) | every TLS-track card | Each card owns its own lines. |
-| `crates/products/chio-cli/Cargo.toml` | a7e, a7h, A1 | a7b owns the one `chio-pki` line. |
+| `crates/products/chio-cli/Cargo.toml` | a7e, a7h, A1 | a7b owns the one `chio-pki` line and adds no other. It adds no `chio-tls` line: the pin is `IssuedLeaf::certificate_sha256()`. a7e and a7h add `chio-tls` for their own use. |
 | `crates/products/chio-cli/src/cli/types.rs` | a7c adds fields to `ServerTransportArgs` (line 1221 [V]); a7h adds a client TLS argument | Different items in the file. a7b owns `Commands::Pki`, `PkiCommands`, `PkiLeafUsage`. |
 | `crates/products/chio-cli/src/cli/dispatch/mod.rs` | none in the TLS track | a7b. |
 | `crates/products/chio-cli/src/main_tests_parsing.rs` | a7c adds a transport parsing test | Different tests. |
@@ -287,6 +315,8 @@ Dispatch rules: read the root key with `chio_control_plane::read_private_signing
 
 ## 7. Tests
 
+**First test to write and run: `self_signed_leaf_is_accepted_only_under_its_own_pin`.** Write `self_signed_leaf` and this test before the rest of the crate and run `cargo test -p chio-pki self_signed_leaf_is_accepted_only_under_its_own_pin` on the build lane. It is the first time rustls is asked to accept a self-signed ML-DSA-87 end-entity certificate (not a CA) as its own trust anchor (section 9). If it fails, stop and report to the plan steward with the rustls error; do not make the certificate a CA, loosen the verifier or change `chio-tls` to get it through. `a7d-secret-broker.md` depends on the result.
+
 No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the crate is under `crates/security/` [V]).
 
 `crates/security/chio-pki/src/tests.rs`:
@@ -296,6 +326,8 @@ No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the 
 | `root_is_ml_dsa_87_ca_with_path_length_zero` | Parsed with `x509-parser`: subject public key algorithm OID is `2.16.840.1.101.3.4.3.19`; signature algorithm OID is the same; `is_ca()`; path length constraint is 0. |
 | `leaf_is_ml_dsa_87_end_entity_signed_by_the_root` | Leaf key OID and signature OID as above; not a CA; issuer equals the root subject. |
 | `leaf_validity_is_capped_at_seven_days` | `validity_secs = 604_801` returns `PkiError::LeafValidity { requested_secs: 604_801 }`; `604_800` succeeds and `not_after == now + 604_800`. |
+| `root_signed_leaf_above_seven_days_is_refused_even_at_the_pinned_bound` | `RootCa::issue_leaf` with `validity_secs = 30 * 86_400` returns `PkiError::LeafValidity { .. }`: the 90-day bound never applies to a root-signed leaf. |
+| `pinned_leaf_validity_is_capped_at_ninety_days` | `self_signed_leaf` with `7_776_001` seconds returns `PkiError::PinnedLeafValidity { requested_secs: 7_776_001 }`; `7_776_000` succeeds with `not_after == now + 7_776_000`; `59` is refused. |
 | `leaf_is_backdated_by_300_seconds` | `not_before == now - 300`. |
 | `leaf_needs_a_name` | Empty names return `PkiError::NoSubjectName`. |
 | `root_validity_is_bounded` | 86_399 and 63_072_001 seconds each return `PkiError::RootValidity { .. }`. |
@@ -303,7 +335,8 @@ No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the 
 | `from_pem_refuses_a_p384_root_key` | A P-384 key PEM with a matching self-signed certificate returns `PkiError::RootKeyNotMlDsa87`. |
 | `private_key_pem_is_seed_only_pkcs8` | The decoded DER is 54 bytes and ends with `0x80, 0x20` followed by 32 bytes. |
 | `issued_chain_completes_a_chio_profile_handshake` | `chio_tls::chio_server` with the leaf and `chio_tls::chio_client` trusting the root complete an in-memory handshake; `chio_tls::ensure_negotiated(.., Profile::Chio)` passes on both sides. Copy the `handshake` helper described in a7a section 7 into this test module. |
-| `self_signed_leaf_is_accepted_only_under_its_own_pin` | `chio_client` with `ChioTrust::from_roots(vec![cert]).with_leaf_pin(leaf_sha256(&cert))` completes a handshake with `chio_server` holding that certificate; a second self-signed certificate for the same name is refused with `rustls::Error::InvalidCertificate(_)`. |
+| `self_signed_leaf_is_accepted_only_under_its_own_pin` | `chio_client` with `ChioTrust::from_roots(vec![cert])?.with_leaf_pin(leaf.certificate_sha256())` completes a handshake with `chio_server` holding that certificate; a second self-signed certificate for the same name is refused with `rustls::Error::InvalidCertificate(_)`. |
+| `certificate_sha256_equals_the_chio_tls_pin` | For a root-signed leaf and a self-signed leaf: `leaf.certificate_sha256() == chio_tls::leaf_sha256(&leaf.certificate_der)`, and it equals SHA-256 of the DER bytes computed in the test with `sha2`. |
 | `leaf_usage_sets_extended_key_usage` | `Server` has only server auth; `Client` only client auth; `ServerAndClient` both. |
 | `client_leaf_is_refused_as_a_server_certificate` | A `Client` leaf used by `chio_server`: the handshake fails with `rustls::Error::InvalidCertificate(_)` on the client or `AlertReceived(_)` on the server. |
 | `public_listener_request_is_p384` | The key PEM loads as `rcgen::PKCS_ECDSA_P384_SHA384`; the request PEM begins with `-----BEGIN CERTIFICATE REQUEST-----`. |
@@ -321,6 +354,12 @@ No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the 
 
 | Test | Asserts |
 |---|---|
+| `pki_pinned_leaf_writes_files_and_prints_only_the_pin` | `chio pki pinned-leaf --ip 127.0.0.1 --out-cert a.der --out-key a.key` exits 0. Standard output is exactly 64 lowercase hex characters and a newline, equal to the SHA-256 of the bytes of `a.der` computed in the test. `a.key` is mode `0600` on unix and is 54 bytes. Neither standard output nor standard error contains the hex or base64 of the key file's bytes. The certificate parses, is self-signed, and its validity is 30 days. |
+| `pki_pinned_leaf_refuses_to_overwrite_a_key` | A second run with the same `--out-key` exits non-zero, prints no pin, and leaves both files' bytes unchanged. The same when only `--out-cert` exists, and in that case no file exists at the `--out-key` path afterwards (no key is left behind). |
+| `pki_pinned_leaf_bounds_validity` | `--validity-days 91` and `--validity-days 0` exit non-zero and write no file; `--validity-days 90` succeeds. |
+| `pki_pinned_leaf_needs_a_name` | With neither `--dns` nor `--ip`: non-zero exit, no file. |
+| `pki_pinned_leaf_json_output` | With the global `--json` flag: standard output is the same JSON object the other `chio pki` commands print, `{"certificate": path, "privateKey": path, "notAfter": unix_seconds, "certificateSha256": hex}`, and no key material. |
+| `pki_issue_leaf_refuses_more_than_seven_days` | `chio pki issue-leaf .. --validity-days 8` exits non-zero and writes no file. |
 | `pki_init_root_then_issue_leaf_writes_a_chain_and_owner_only_keys` | Both commands exit 0; the leaf certificate file holds two PEM certificates; both key files are mode `0600` on unix; a second `init-root` to the same paths exits non-zero and leaves the files unchanged. |
 
 ## 8. Acceptance evidence
@@ -328,8 +367,8 @@ No test is deleted. No `unwrap` or `expect`; no bare `assert!(x.is_err())` (the 
 Run from the arc repo root on the build host, on `pq/a7b`.
 
 1. `cargo check -p chio-pki --all-targets --all-features` must end with `Finished`.
-2. `cargo test -p chio-pki --all-features` must end with `test result: ok`, `0 failed`, 17 tests run.
-3. `cargo test -p chio-cli --lib pki_issue_leaf_parses` and `cargo test -p chio-cli --test pki` must each end with `test result: ok`, `0 failed`.
+2. `cargo test -p chio-pki --all-features` must end with `test result: ok` and `0 failed`, and every test named in the first table of section 7 must appear in the output as `... ok`. No count is pinned here.
+3. `cargo test -p chio-cli --lib pki_issue_leaf_parses` and `cargo test -p chio-cli --test pki` must each end with `test result: ok`, `0 failed`, with every CLI test named in section 7 in the output as `... ok`.
 4. `cargo clippy -p chio-pki --all-targets --all-features -- -D warnings` must end with `Finished`.
 5. No `ring` in the crate's graph: `cargo tree -p chio-pki -e normal -i ring` must print nothing or fail with "did not match any packages".
 6. One algorithm, two tiers:
@@ -344,7 +383,7 @@ Run from the arc repo root on the build host, on `pq/a7b`.
    Must print lines only in `public_listener.rs`, `fixtures.rs` and `tests.rs`.
 8. `python3 scripts/check-negative-assertions.py` and `python3 scripts/check-architecture-docs.py` (with the arguments CI passes) must exit 0.
 9. No em dash: `git grep -n $'\xe2\x80\x94' HEAD -- crates/security/chio-pki crates/products/chio-cli/src/cli/dispatch/pki.rs` must print nothing.
-10. `git diff --name-only main...HEAD` must list only `Cargo.toml`, `Cargo.lock`, paths under `crates/security/chio-pki/`, and the five `chio-cli` paths in section 3 plus `crates/products/chio-cli/tests/pki.rs`.
+10. `git diff --name-only main...HEAD` must list only `Cargo.toml`, `Cargo.lock`, paths under `crates/security/chio-pki/`, and the five `chio-cli` paths in section 3 plus `crates/products/chio-cli/tests/pki.rs`. And `git diff main...HEAD -- crates/products/chio-cli/Cargo.toml` must add exactly one line, the `chio-pki` line: no `chio-tls` line (the pin comes from `IssuedLeaf::certificate_sha256`).
 
 ## 9. Unverified
 
@@ -352,10 +391,11 @@ Run from the arc repo root on the build host, on `pq/a7b`.
 - **[U]** `KeyPair::is_compatible(&PKCS_ML_DSA_87)` is the way to test a loaded key's algorithm. If it is not available, compare `key.algorithm()` with `&PKCS_ML_DSA_87`.
 - **[U]** `CertificateParams::serialize_request(&key)` and `CertificateSigningRequest::pem()` are the request API in 0.14.12.
 - **[U]** With `serial_number = None`, rcgen derives a serial number from the leaf key. Each leaf has a fresh key, so serials differ; this was not read in the source.
+- **Checked against the pushed a7a (local branch `pq/a7a` at `491833054b`, 2026-12-11).** The names this card uses exist there with the signatures assumed: `chio_server(identity, clients, alpn)`, `chio_client(&trust, identity, alpn)`, `ensure_negotiated(&CommonState, Profile)`, `ChioTrust::from_roots(..)?.with_leaf_pin(..)`, `leaf_sha256`, `Identity::new(chain, key)`, `ClientAuth`, and the workspace lines `rcgen = 0.14.12` (features `aws_lc_rs`, `aws_lc_rs_unstable`, `pem`), `rustls = 0.23.49`, `chio-tls = "=0.1.0"`. Read again if a7a changes before it merges.
+- **Two `x509-parser` versions until a7g.** The workspace line is `x509-parser = "0.16"` on `pq/a7a` [V]; a7g moves it to 0.18. So the dev-dependency `x509-parser = { workspace = true }` in this card is 0.16, while rcgen's `x509-parser` feature brings 0.18. The tests here use it only to parse a certificate and read validity, key usage and names, with no signature verification; write them against the 0.16 API. Do not change the workspace line in this card.
 - **[U]** rcgen's `x509-parser` feature pulls `x509-parser` 0.18 (already in the lock [V]) and, with `aws_lc_rs`, its `verify-aws` feature and not `ring`. Step 5 checks it.
 - **[U]** `crates/products/chio-cli/tests/certify.rs` runs the built `chio` binary; its exact helper for locating the binary was not read. Follow whatever that file does.
 - **[U]** A two-year ceiling and a one-year default for root validity are this card's choice; the master plan gives only the leaf lifetime. Reported to the plan steward.
-- **[U]** rustls accepts a self-signed end-entity certificate as its own trust anchor. The broker does this today with classical certificates (`crates/security/chio-secret-broker/src/generic_https/rustls_transport.rs:49-68` [V]); it was not run with ML-DSA-87.
-- **[U]** `self_signed_leaf` has no `chio pki` command. Operators of broker adapters make the certificate with their own tool (for example OpenSSL 3.5) or a later command; reported to the plan steward with the 7-day cap on a pinned loopback certificate.
+- **[U]** rustls accepts a self-signed end-entity certificate (not a CA) as its own trust anchor with ML-DSA-87. The broker does this today with classical certificates (`crates/security/chio-secret-broker/src/generic_https/rustls_transport.rs:49-68` [V]); it was not run with ML-DSA-87. This stays unverified until `self_signed_leaf_is_accepted_only_under_its_own_pin` passes on the build lane, which is why section 7 makes it the first test run, with stop and report on failure.
 - **[U]** Leaf keys are generated by the issuer and delivered as files. A request-based flow (the node keeps its key and sends a request) is not in this card. Reported to the plan steward.
 - **[U]** Whether `scripts/check-dependency-budget.py` or the cargo-vet configuration needs an entry for `time` as a direct dependency. `time` is already in the lock [V].

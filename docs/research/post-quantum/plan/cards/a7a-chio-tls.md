@@ -15,6 +15,7 @@ This is the first card of the TLS track. The track is split as follows; every la
 | `a7e-reqwest-clients.md` | every production reqwest client | same merge |
 | `a7f-ureq3-egress-contract.md` | ureq 3 in the egress contract's blocking agent; the A2A adapter | same merge |
 | `a7h-ureq3-direct-users.md` | trust-control client, `chio finding`, remote signer on ureq 3; ureq 2 removed | same merge, on top of a7f |
+| `a8i-1b-mtls-listener-wiring.md` | client CA option and verified peer certificate on `chio-http-serve` listeners | same merge, on top of a7c. Row added 2026-12-11 after this card was released; it changes no work in this card. |
 | `a7g-sqlx-jwt-ring-removal.md` | sqlx feature, `rcgen` 0.13, `jsonwebtoken`, `x509-parser`, AWS SDK docs | after the joint merge |
 
 Why one merge for five cards: once a listener is on the `Chio` profile, a client that still builds a stock rustls, reqwest or ureq configuration cannot connect to it, and the reverse. a7a and a7b add crates nobody uses yet, so they merge first and alone. a7g changes no Chio link, so it merges last and alone.

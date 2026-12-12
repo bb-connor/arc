@@ -80,7 +80,7 @@ After this card: `verified` cannot be set from outside `chio-http-core`; the sou
 |---|---|
 | `src/peer.rs` (new), `src/lib.rs` | See below; `pub mod peer; pub use peer::PeerCertificate;`. |
 | `src/tests.rs` | Two tests, section 7. |
-| `Cargo.toml` | Add `test-util = []` under `[features]` if a7a did not. |
+| `Cargo.toml` | Add `[features]` with `test-util = []`. The pushed a7a has no features table (`pq/a7a` at `491833054b` [V]). |
 | `ARCHITECTURE.md` | One paragraph: the peer certificate value exists only for a completed handshake in which the server's verifier accepted a client certificate. |
 
 ```rust
@@ -199,7 +199,7 @@ pub enum CallerAuthError {
 
 | File | Test | Asserts |
 |---|---|---|
-| `crates/security/chio-tls/src/tests.rs` | `peer_certificate_is_the_sha256_of_the_verified_client_leaf` | After an in-memory handshake with `ClientAuth::Required`, using the client chain helper a7a's own tests use, `PeerCertificate::from_connection(server)` equals `leaf_sha256(client leaf)`. |
+| `crates/security/chio-tls/src/tests.rs` | `peer_certificate_is_the_sha256_of_the_verified_client_leaf` | After an in-memory handshake with `ClientAuth::Required`, using a7a's test helpers `ml_dsa_root_and_leaf` and `handshake` in `src/tests/support.rs` (`pq/a7a` at `491833054b` [V]), `PeerCertificate::from_connection(server)` equals `leaf_sha256(client leaf)`. |
 | same | `peer_certificate_is_none_without_a_client_certificate_and_while_handshaking` | `ClientAuth::Optional`, anonymous client: `None`; a fresh `ServerConnection`: `None`. |
 | `crates/platform/chio-http-core/src/identity.rs` | `deserialized_identity_is_never_verified` | JSON with `"verified": true` and a `"verified_source"` object deserializes to `verified() == false`, `verified_source() == None`. |
 | same | `unverified_identity_bytes_and_hash_are_unchanged` | Canonical JSON of `unverified("bearer:abc", Bearer{..})` equals a literal string written in the test (the `origin/main` form). |
@@ -243,11 +243,21 @@ Run from the arc repo root on the build host.
 5. A header never reaches the fingerprint: `git grep -nE 'x-chio-mtls|x-forwarded-client-cert|x-ssl-client' HEAD -- crates/platform/chio-http-core/src crates/protocol/chio-tower/src` must print only test lines.
 6. The test constructors stay in tests: `git grep -nE 'chio-(http-core|tls) *=.*test-util' HEAD -- crates` must print only lines under `[dev-dependencies]` tables (reviewer checks each hit), and `git grep -n 'for_tests(' HEAD -- crates/security/chio-tls/src/peer.rs` must show the `cfg(any(test, feature = "test-util"))` attribute on the line above.
 7. `python3 scripts/check-negative-assertions.py`, `python3 scripts/check-architecture-docs.py`, `python3 -I scripts/check-tls-constructors.py --mode report` (with the arguments CI passes) must exit 0.
+8. No production build contains the test constructors. They are the only way around the type, so this is checked on the dependency graph and not only by reading manifests:
+   ```
+   cargo tree --workspace -e normal,build -e features | grep -E 'chio-(tls|http-core) feature "test-util"'
+   cargo tree -p chio-cli -e normal,build -e features | grep -E 'chio-(tls|http-core) feature "test-util"'
+   cargo tree -p chio-api-protect -e normal,build -e features | grep -E 'chio-(tls|http-core) feature "test-util"'
+   ```
+   Each must print nothing (`grep` exits 1). The first line covers every binary in the workspace, because it leaves out dev edges for all members; the other two name the shipped crates so the PR shows them. This holds because the workspace uses `resolver = "2"` (root `Cargo.toml:2` [V]): a feature named only by a dev-dependency is not unified into normal builds. Add `git grep -n '^resolver' HEAD -- Cargo.toml`, which must print `Cargo.toml:2:resolver = "2"`. If that line ever says anything else, stop: the helpers must then move to a separate dev-only crate.
+
+**PR text must state:** the revoked-capability receipt built at `crates/products/chio-api-protect/src/proxy/router.rs:396` [V] hashes the unverified form of the caller, even when the caller is verified; this card leaves it so.
 
 ## 9. Unverified
 
+- **[U]** The text `cargo tree -e features` prints for a feature line (`chio-tls feature "test-util"`) is from cargo's documented format, not from a run. Before relying on step 8, run the same command once with `-e features` only (dev edges included) and confirm the `grep` matches the dev-dependency line; if the format differs, fix the pattern, not the step.
 - **[U]** rustls `CommonState::peer_certificates()` is `Some` on the server only after the client verifier accepted the chain [D].
-- **[U]** The client chain helper in a7a's `chio-tls/src/tests.rs` and whether a7a already declares a `test-util` feature; a7a's card was the source, not its merged code.
+- **[U]** a7a was read on the local branch `pq/a7a` at `491833054b`, not on `main`. `ChioTrust`, `ClientAuth::{None, Optional, Required}`, `Identity::new` and `leaf_sha256` exist there as this card assumes. Whether `handshake` in `src/tests/support.rs` can take a server built with `ClientAuth::Required` and a client identity without change was not checked line by line.
 - **[U]** `chio-http-core` may depend on `chio-tls` under `scripts/check-workspace-layering.sh`. If refused, move `PeerCertificate` behind a re-export the script allows; do not give it a public constructor from raw bytes.
 - **[U]** The exact name of the evaluator type in `chio-tower/src/evaluator.rs` and of the public wrapper around `evaluate_with_execution_nonce` in `chio-api-protect`; both were read by line, not by name.
 - **[U]** SDK-side `CallerIdentity` types (`sdks/typescript`, `sdks/go/chio-go-http`, `sdks/jvm`, `sdks/cpp`) send a `verified` member [V, literal counts]. The sidecar now ignores it. The SDK cards (a8a-3x) should stop sending it; nothing here breaks if they do not.

@@ -18,13 +18,15 @@ All reqwest clients in the tree reach third-party services, operator back ends, 
 
 ## 3. Files and crates
 
+**First task, before any call site is converted (ruled 2026-12-11).** A0 ran only the Chio provider through this hook; the External profile was never run. Write one test and run it on the build lane first: `crates/protocol/chio-egress-contract/tests/external_profile_reqwest.rs`, test `reqwest_completes_an_external_profile_handshake`. It starts a local `tokio-rustls` server built with `chio_tls::public_server` and a certificate from a P-384 chain made with `rcgen` in the test (the `chio-pki` external fixture if a7b is on the branch), builds a `reqwest::Client` with `tls_backend_preconfigured(chio_tls::external_client(&ExternalTrust::web_pki_with(vec![root])?, None, &[b"http/1.1"])?)`, and asserts a `200` and that the server side negotiated one of `Profile::External.key_exchange_groups()`. A second case builds the blocking client the same way. Run `cargo test -p chio-egress-contract --all-features --test external_profile_reqwest`. If it fails, or if the builder does not accept the config, stop and report to the plan steward with the output; convert nothing.
+
 ### The call to use
 
 At each site below, the builder chain gains one call before `.build()`:
 
 ```rust
 .tls_backend_preconfigured(
-    chio_tls::external_client(&chio_tls::ExternalTrust::web_pki(), None, &[b"http/1.1"])
+    chio_tls::external_client(&chio_tls::ExternalTrust::from_environment()?, None, &[b"http/1.1"])
         .map_err(/* the site's own error */)?,
 )
 ```
@@ -33,6 +35,18 @@ At each site below, the builder chain gains one call before `.build()`:
 - reqwest sets no ALPN on a preconfigured config [A0]. Every site passes `http/1.1` only. HTTP/2 is not negotiated by these clients after this card.
 - The `rustls` crate reqwest links must be the one `chio-tls` links, or reqwest does not recognise the config [A0 note 10]. The lock holds one `rustls` 0.23 [V]; step 4 of section 8 checks it.
 - Keep every `CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST:` marker comment exactly where it is. Do not add a marker or an allowlist row.
+
+### crates/security/chio-tls (operator roots; ruled 2026-12-11)
+
+Every External client in the tree trusts the Mozilla roots plus the operator's extra roots. Two crates this card edits (`chio-provider-adapter-core`, `examples/reference-swarm`) do not depend on `chio-egress-contract` [V], so the one reader of the setting lives in `chio-tls`, the crate every site already calls. `chio-tls` is on `main` (a7a); this card adds to it and changes nothing a7a defined.
+
+| Path | Change |
+|---|---|
+| `src/trust.rs` | `pub const EXTRA_ROOTS_ENV: &str = "CHIO_TLS_EXTRA_ROOTS";` `pub fn operator_extra_roots() -> Result<Vec<CertificateDer<'static>>, TlsError>`: variable unset gives an empty list; set, it reads the PEM bundle at that path (at most 2 MiB, 1 to 64 certificates, parsed with `rustls::pki_types::pem::PemObject` [D]); an unreadable, empty or malformed file is `TlsError::ExtraRoots`, never ignored. A private `fn extra_roots_from_path(path: &Path)` holds the work so tests do not touch the process environment. `impl ExternalTrust { pub fn from_environment() -> Result<Self, TlsError> }` is `web_pki_with(operator_extra_roots()?)`. |
+| `src/trust.rs` | `pub fn operator_extra_root_fingerprints() -> Result<Vec<[u8; 32]>, TlsError>`: `leaf_sha256` of each extra root, in file order. `pub fn extra_roots_notice(fingerprints: &[[u8; 32]]) -> Option<String>`: `None` for an empty list, otherwise `"CHIO_TLS_EXTRA_ROOTS: <n> extra trust anchors loaded: <hex>, <hex>"` with each SHA-256 in lowercase hex. An added trust anchor is never silent (ruled 2026-12-11): `chio-tls` has no logging dependency [V `pq/a7a`], so each binary prints the notice (section 7, `init_process_tls`). |
+| `src/error.rs` | `TlsError::ExtraRoots { reason: &'static str }` with the message `"CHIO_TLS_EXTRA_ROOTS could not be loaded: {reason}"`. `pub fn unknown_root_hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str>`: walks `source()` and, when it finds `rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)` (also inside a `std::io::Error`), returns exactly `"the server certificate is not signed by a trusted root; Chio trusts the Mozilla root set, not the operating system store; add the issuing CA with CHIO_TLS_EXTRA_ROOTS=<path to a PEM bundle>"`. |
+| `src/lib.rs`, `README.md` | Re-export the four names; document the variable. |
+| `src/tests.rs` | Section 7. |
 
 ### crates/protocol/chio-egress-contract
 
@@ -43,8 +57,8 @@ At each site below, the builder chain gains one call before `.build()`:
 | `src/operator_readiness.rs` | `client_builder` (lines 91 to 96 [V]): same edit, same failure path (`OperatorReadinessError::Client` already wraps `reqwest::Error`, line 26 [V]). |
 | `src/tests.rs` (or the file that holds the reqwest helper tests) | Add the tests in section 7. |
 | `ARCHITECTURE.md` | One paragraph: the contract client is the `External` TLS profile; there is no caller-supplied TLS option. |
-| `src/lib.rs` | Operator roots and the unknown-root message (ruled 2026-12-11). Not behind a feature: `pub const EXTRA_ROOTS_ENV: &str = "CHIO_TLS_EXTRA_ROOTS";` `pub fn operator_extra_root_pems() -> Result<Vec<String>, std::io::Error>` (unset: empty list; set: read the PEM bundle at that path, at most 2 MiB; unreadable or empty is an error, never ignored) and `pub fn unknown_root_hint(error: &(dyn std::error::Error + 'static)) -> Option<&'static str>`. The hint walks `source()` and, when it finds `rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)` (also inside a `std::io::Error`), returns exactly: `"the server certificate is not signed by a trusted root; Chio trusts the Mozilla root set, not the operating system store; add the issuing CA with CHIO_TLS_EXTRA_ROOTS=<path to a PEM bundle>"`. `external_tls()` in `reqwest_helper.rs` builds `ExternalTrust::web_pki_with(..)` from `operator_extra_root_pems()`; a read error takes the `TlsUnavailable` path. An added trust anchor is never silent (ruled 2026-12-11): `pub fn log_operator_extra_roots() -> Result<usize, std::io::Error>` reads the same bundle, and for a non-empty one logs at `info` one line with the count and then one line per certificate with the lowercase hex SHA-256 of its DER (`tracing::info!(count, "CHIO_TLS_EXTRA_ROOTS: extra trust anchors loaded")`, `tracing::info!(sha256 = %hex, "extra trust anchor")`); it logs nothing when the variable is unset. Each binary's `init_process_tls()` (section 7) calls it once after `install_process_default`, and a read error there ends the process with status 2, the same as a provider error. Every place in this crate that turns a `reqwest::Error` into a message for an operator (find them with `git grep -n 'reqwest::Error' HEAD -- crates/protocol/chio-egress-contract/src`) appends the hint when it is `Some`. |
-| `crates/products/chio-cli/src/main.rs` | Where the top-level error is printed, print the hint on its own line when `chio_egress_contract::unknown_root_hint(&error)` is `Some`. |
+| `src/reqwest_helper.rs`, `src/operator_readiness.rs` | `external_tls()` builds its trust with `chio_tls::ExternalTrust::from_environment()`; an `ExtraRoots` error takes the `TlsUnavailable` path. Every place in this crate that turns a `reqwest::Error` into a message for an operator (find them with `git grep -n 'reqwest::Error' HEAD -- crates/protocol/chio-egress-contract/src`) appends `chio_tls::unknown_root_hint(..)` when it is `Some`. |
+| `crates/products/chio-cli/src/main.rs` | Where the top-level error is printed, print the hint on its own line when `chio_tls::unknown_root_hint(&error)` is `Some`. |
 
 ### crates/protocol/chio-provider-adapter-core
 
@@ -154,17 +168,18 @@ No test is deleted.
 |---|---|
 | `process_default_tls_provider_is_external_after_install` | `chio_tls::install_process_default()` is `Ok` twice in a row. (Other tests in the same binary that build stock clients are unaffected: reqwest reads the default at build time and both providers work over plain HTTP.) |
 
-Operator roots and the hint, in `crates/protocol/chio-egress-contract/src/tests.rs`:
+Operator roots and the hint. The first, third and fifth rows are in `crates/protocol/chio-egress-contract/src/tests.rs` (they need an HTTP client and `chio-pki` fixtures); the others are in `crates/security/chio-tls/src/tests.rs`:
 
 | Test | Asserts |
 |---|---|
 | `unknown_root_hint_names_the_way_to_add_a_root` | A contract client request to a local HTTPS server whose certificate comes from `chio_pki::fixtures::external_fixture` (a root the client does not trust) fails; `unknown_root_hint(&error)` is `Some(text)` and `text` contains `CHIO_TLS_EXTRA_ROOTS` and `Mozilla root set`. |
 | `unknown_root_hint_is_none_for_other_failures` | A connection-refused error and a hostname-mismatch error both give `None`. |
-| `extra_roots_file_makes_the_server_trusted` | With the fixture root written to a file and `operator_extra_root_pems` given that path (test the function that takes a path, not the process environment), the same request succeeds. |
-| `extra_roots_are_logged_with_count_and_fingerprint` | With a two-certificate bundle (test the function that takes a path) and a `tracing` capture layer: one event with `count = 2` and two events whose `sha256` values equal the SHA-256 of each certificate's DER computed in the test. With no bundle: no event. |
+| `extra_roots_file_makes_the_server_trusted` | With the fixture root written to a file and `extra_roots_from_path` given that path, through a test-only seam in the helper (test the function that takes a path, not the process environment), the same request succeeds. |
+| `extra_roots_notice_names_count_and_fingerprints` | For a two-certificate bundle read with `extra_roots_from_path`: the notice contains `2 extra trust anchors` and the lowercase hex SHA-256 of each certificate's DER computed in the test. For an empty list: `None`. |
+| `malformed_extra_roots_are_an_error` | A missing path, an empty file, a file with no certificate and a 65-certificate bundle each return `TlsError::ExtraRoots { .. }`. |
 | `unreadable_extra_roots_file_is_an_error` | A missing path returns `Err`, and the client builder fails at `.build()`. |
 
-One test per binary (ruled 2026-12-11). In each binary this card edits, the `install_process_default` block moves into a private `fn init_process_tls()` that `main` calls first, and the file gains:
+One test per binary (ruled 2026-12-11). In each binary this card edits, the `install_process_default` block moves into a private `fn init_process_tls()` that `main` calls first. After the install it calls `chio_tls::operator_extra_root_fingerprints()`: on `Err` it prints the error and exits with status 2, the same as a provider error; on a non-empty list it writes `chio_tls::extra_roots_notice(..)` to standard error on one line, with the same macro the install error uses. So every process start shows the count and fingerprint of each extra root. The file gains:
 
 | Test (in each bin file, under `#[cfg(test)]`) | Asserts |
 |---|---|
@@ -179,7 +194,7 @@ Test code and the A5 gate: the stock `reqwest::Client` constructors that stay ar
 Run from the arc repo root on the build host, on `pq/a7-joint`.
 
 1. `cargo check -p chio-egress-contract --all-features --all-targets` and `cargo check -p chio-provider-adapter-core -p chio-cli -p chio-conformance -p chio-finding-market-canary -p chio-proof-room -p reference-swarm --all-targets` must end with `Finished`. (Use the package name in `examples/reference-swarm/Cargo.toml` if it differs.)
-2. `cargo test -p chio-egress-contract --all-features`, `cargo test -p chio-provider-adapter-core`, `cargo test -p chio-conformance --lib restart_probe`, `cargo test -p chio-cli --lib process_default_tls_provider`, and `cargo test -p <package> --bins main_installs_the_external_tls_default` for each of the six packages with a binary, must each end with `test result: ok`, `0 failed`.
+2. `cargo test -p chio-egress-contract --all-features` (this includes `external_profile_reqwest`, which ran first), `cargo test -p chio-provider-adapter-core`, `cargo test -p chio-conformance --lib restart_probe`, `cargo test -p chio-cli --lib process_default_tls_provider`, and `cargo test -p <package> --bins main_installs_the_external_tls_default` for each of the six packages with a binary, must each end with `test result: ok`, `0 failed`.
 3. Every production constructor is preconfigured. For each of these eleven files the two counts must be equal:
    ```
    for f in crates/protocol/chio-egress-contract/src/reqwest_helper.rs \
@@ -217,5 +232,7 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 - **[U]** The AWS SDK clients in the tree do not read the process default provider (a7g).
 - **[U]** No reqwest client reaches a `chio` profile listener. The sites were classified from their comments and the contract helper's callers (`chio-anchor`, `chio-link`, `chio-settle`, `chio-external-guards`, `chio-guard-registry`, `chio-siem`, `chio-api-protect` upstream, `chio-mcp-remote` identity provider and introspection fetches, `chio-pheromone-relay` peer client, `chio-proof-room`, `chio-finding-market-canary`) [V by search, not by reading each caller]. The pheromone relay client talks to relays of other operators; it is `External` here, and its listener must run the `public` profile. Whether cross-operator Chio links should be the `Chio` profile is a question for the plan steward: it needs each operator's ML-DSA-87 root delivered through the federation directory, which does not exist before the cutover.
 - **[U]** Question for a ruling: keep the reqwest feature `rustls` (this card), or switch all 20 manifests to `rustls-no-provider` and rewrite about 150 test call sites so a missing process default panics. The card keeps `rustls` and relies on the explicit config at every production site, the process default in every binary, and A5's gate.
-- **[U]** The Mozilla root set from `chio-tls` replaces the operating-system trust store these clients read today through `rustls-platform-verifier`. An operator with a private root on an upstream now has no way to add it at these sites. Reported with a7a.
+- **Release notes line (ruled 2026-12-11).** The PR adds one entry to the release notes file the repo uses (`CHANGELOG.md` at the root if present; otherwise put the text in the PR description for the release owner): "Outbound HTTP clients no longer read the operating system trust store; name private roots in `CHIO_TLS_EXTRA_ROOTS`. Outbound HTTP clients now speak HTTP/1.1 only."
+- **HTTP/1.1 only (ruled 2026-12-11: accepted for Phase A).** Third-party endpoints these clients call, so the cost can be judged later. The list is by crate purpose, from the crate names and the site comments; each caller was not read. Model provider APIs (`chio-provider-adapter-core`): the endpoints most likely to prefer HTTP/2, for many concurrent streamed responses. Chain and oracle RPC endpoints (`chio-anchor`, `chio-link`, `chio-settle`). Third-party guard services (`chio-external-guards`). OCI registries (`chio-guard-registry`, `chio doctor oci`). SIEM collectors (`chio-siem`). The protected upstream API (`chio-api-protect`). Identity providers: OIDC discovery, JWKS and token introspection (`chio-mcp-remote`). Other operators' relays (`chio-pheromone-relay`). The conformance and example drivers. With HTTP/1.1 each concurrent request takes its own connection from reqwest's pool; nothing breaks, but a busy provider adapter opens more connections.
+- **Behaviour change to announce (ruled 2026-12-11).** The Mozilla root set from `chio-tls` replaces the operating-system trust store these clients read today through `rustls-platform-verifier`. A private root that an operator installed in the OS store is no longer trusted until it is also named in `CHIO_TLS_EXTRA_ROOTS`; the unknown-root hint says so, and the release notes must.
 - **[U]** `HttpTransport` is the name of the type built at `http.rs:300`; the `impl` header was not read.

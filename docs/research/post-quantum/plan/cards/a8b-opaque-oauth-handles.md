@@ -342,3 +342,11 @@ Run from the arc repo root on the build host.
 - **Seed derivation (ruled: needs a named owner).** `session_identity.rs:680-696` is fixed by `a8f-federation-derivation-secret.md` (branch `pq/a8f`, pre-cutover, wave A8, owner WS4). It is not in this card: the file it reads is the one named by `--identity-federation-seed-file`, not the auth server seed, and the fix with its tests is over 50 lines.
 - **[U]** Other callers of the old flag outside the folders searched (`crates/protocol/chio-mcp-remote/src`, `crates/products/chio-cli/src` and `tests`, `docs/reference`, `docs/security`). Before the PR, run `git grep -n -e auth-server-seed-file -e auth_server_seed HEAD -- crates docs examples scripts sdks deploy` and change every line it prints; acceptance repeats it.
 - **[U]** Persisted session records carry the auth contract fingerprint; changing its `mode` string from `"jwt_bearer"` to `"local_handle"` makes sessions persisted before this change fail to resume. No compatibility path is added (house rule).
+
+## Found by the worker (2026-12-12), accepted by the plan steward
+
+- `crates/tooling/chio-conformance/src/runner.rs` passed `--auth-server-seed-file` and was outside the card's searched folders. It now passes `--auth-local-server --auth-allow-unbound-local-tokens` (loopback listener). The flag must appear nowhere else outside tests.
+- `session_identity.rs:356` reads the renamed field; one line changes there, outside a8f's derivation.
+- The store reads the clock and checks the deadline under its lock, because `AuthorityDeadline::remaining` refuses an older reading; a reading taken before the lock gives spurious 503 answers under concurrency.
+- `LocalTokenStore::resolve` (lookup plus `from_store`) is the one production reader.
+- The repeated-`cnf` payload test case is deleted (no serialized token exists); three strict-parser cases replace it.

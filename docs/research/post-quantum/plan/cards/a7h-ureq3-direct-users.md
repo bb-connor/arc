@@ -8,7 +8,7 @@ Seventh card of the TLS track; the second ureq card. The split is in `a7a-chio-t
 
 ## 1. Goal
 
-The trust-control client in `chio-control-plane`, the `chio finding` commands in `chio-cli`, and `chio-signing-remote` run on ureq 3.6 with a TLS setting from `chio-tls`. The trust-control client and the finding commands, which both talk to the operator's own control service, use the `Chio` profile when the operator gives the deployment's root certificate, and the `External` profile otherwise. The remote signer client is `External`. After this card no manifest names ureq 2 and `ureq` 2.12.1 is gone from the lock.
+The trust-control client in `chio-control-plane`, the `chio finding` commands in `chio-cli`, and `chio-signing-remote` run on ureq 3.6 with a TLS setting from `chio-tls`. The trust-control client and the finding commands, which both talk to the operator's own control service, use the `Chio` profile under the deployment's root certificate, which the operator gives once at startup. Until it is given they refuse every HTTPS connection; they never fall back to public roots (ruled 2026-12-11). Plain HTTP to a loopback service is unaffected. The remote signer client is `External`. After this card no manifest names ureq 2 and `ureq` 2.12.1 is gone from the lock.
 
 ## 2. Branch
 
@@ -69,7 +69,8 @@ fn answer(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Answ
 ```rust
 /// Give the process the root certificates of this deployment's control service. With roots set,
 /// every trust-control client uses the Chio TLS profile and trusts only these roots. Without,
-/// clients use the External profile. Call once at start; a second call with different roots is an error.
+/// a client trusts no root at all: every HTTPS handshake fails. Call exactly once at start; any
+/// second call is an error.
 pub fn configure_control_tls(root_ca_pems: Vec<String>) -> Result<(), CliError>;
 
 /// A ureq 3 agent for the control service: redirects off, proxy off, statuses returned as responses.
@@ -79,7 +80,9 @@ pub fn control_agent(timeout: std::time::Duration) -> Result<ureq::Agent, CliErr
 ```
 
 - State: `static CONTROL_TLS: std::sync::OnceLock<chio_egress_contract::BlockingContractTls>`. `configure_control_tls` builds `BlockingContractTls::chio(&root_ca_pems, None)` (an empty list is an error from that constructor), sets the cell, and on an already-set cell returns `CliError::Other("control TLS roots are already configured".to_string())`.
-- `control_agent`: the cell's value, or `BlockingContractTls::external(&[], None)` when unset; `chio_egress_contract::ureq_tls_config(&tls)`; the config chain from the first row of the mapping.
+- `control_agent`: when the cell is set, `chio_egress_contract::ureq_tls_config(&tls)`. When it is unset, fail closed: a `ureq::tls::TlsConfig` built from `chio_tls::Profile::Chio.provider()?` and an empty root list (`RootCerts::new_with_certs(&[])` [D]). No root is trusted, so no HTTPS peer verifies; the Mozilla roots and `CHIO_TLS_EXTRA_ROOTS` are never used for control connections in either state. The agent is still returned, because the same factory serves plain-HTTP loopback services and about 170 call sites and tests build a client before any request. Then the config chain from the first row of the mapping.
+- An unset cell is read at each `control_agent` call, not cached: a client built before `configure_control_tls` stays closed for HTTPS for its whole life, and a client built after it uses the roots. State this in the doc comment.
+- **Library users (not the `chio` binary).** Any process that links `chio-control-plane` and builds a control client over HTTPS must call `chio_control_plane::trust_control::configure_control_tls(vec![root_pem])` once, before the first `build_client`, `build_cluster_peer_client` or `control_agent` call, normally as the first statements of `main` after `chio_tls::install_process_default()`. Put that sentence in the crate `README.md` and in the doc comment of `build_client`. In the tree the callers are the `chio` binary (below) and tests.
 - The marker comment sits within four lines above the first line that names `ureq::Agent::` in this file.
 
 Cluster peers use the same factory (`build_cluster_peer_client`, line 23 [V]), so a trust-control node reaches its peers under the same setting.
@@ -112,11 +115,11 @@ Cluster peers use the same factory (`build_cluster_peer_client`, line 23 [V]), s
 | `scripts/http-egress-marker-allowlist.tsv` | In the `ureq` rows: replace `crates/platform/chio-control-plane/src/trust_control/service_runtime/client/factory.rs` with `crates/platform/chio-control-plane/src/trust_control/service_runtime/client/tls.rs` (keep the third column's text); delete the four rows for `crates/products/chio-cli/src/cli/dispatch/finding.rs`, `.../finding/challenge.rs`, `.../finding/operator.rs`, `.../finding/verified_fix.rs`; keep the `crates/trust/chio-signing-remote/src/lib.rs` row [V]. The scan reports a marker in an unlisted file and a listed file with no marker [V], so the rows and the marker comments change together. |
 | `supply-chain/config.toml` | Delete the `[[exemptions.ureq]]` block with `version = "2.12.1"` (line 2993 [V]) and any exemption block for a crate that leaves the lock with ureq 2 (the build lane lists them from the lock diff). |
 | `Cargo.lock` | Regenerated by the build lane. |
-| `docs/security/http-transport.md` | Add a short section "Control connections": `--control-tls-root`, what each case negotiates, and that a `chio` profile control service is unreachable without it. (a7c rewrites the listener sections of the same file.) |
+| `docs/security/http-transport.md` | Add a short section "Control connections": `--control-tls-root`, what each case negotiates, and that no HTTPS control service is reachable without it, and that a control service started with `--tls-profile public` is not reachable by the control client at all. (a7c rewrites the listener sections of the same file.) |
 
 ## 4. Plan corrections that apply
 
-- Operator roots (ruled 2026-12-11): wherever this card builds `BlockingContractTls::external(..)` with an empty extra-root list, pass `&chio_egress_contract::operator_extra_root_pems()?` instead (defined by a7e; `CHIO_TLS_EXTRA_ROOTS`), and append `chio_egress_contract::unknown_root_hint(..)` to the operator-facing message when a request fails. Tests that need an empty list pass one explicitly.
+- Operator roots (ruled 2026-12-11): `BlockingContractTls::external(..)` always adds `chio_tls::operator_extra_roots()?` (defined by a7e in `chio-tls`; `CHIO_TLS_EXTRA_ROOTS`) to the Mozilla roots and to the `root_ca_pems` it is given, so every ureq External client gets the operator's roots without a change at its call site; a load error is `InvalidTlsMaterial`. `BlockingContractTls::chio(..)` never adds them. Where a request fails, append `chio_tls::unknown_root_hint(..)` to the operator-facing message when it is `Some`. a7f owns the line inside `external`; a7e's functions must be on the joint branch first.
 - Section 5.4: "`ring` and `ureq` 2 leave the tree."
 - Section 2, decision 1: links between Chio processes are pure `MLKEM1024` with ML-DSA-87 certificates. The control client and its service are both the operator's.
 - Section 12, `ws4-transport-identity.md` row: no `classical_exceptions`; two-tier PKI (the root given here is the `chio pki init-root` root).
@@ -150,11 +153,11 @@ No test is deleted.
 
 | File | Test | Asserts |
 |---|---|---|
-| `crates/platform/chio-control-plane/src/trust_control/service_runtime/tests/client.rs` | `control_agent_without_roots_is_external_and_reaches_plain_http` | An existing plain-HTTP test server answers through `control_agent`. |
+| `crates/platform/chio-control-plane/src/trust_control/service_runtime/tests/client.rs` | `control_agent_without_roots_reaches_plain_http` | An existing plain-HTTP test server answers through `control_agent` with no roots configured. |
 | same | `control_agent_returns_error_statuses_as_responses` | A 409 with a body reaches the `Status` arm with that body. |
 | `crates/platform/chio-control-plane/tests/control_tls.rs` (new integration test, its own process because the setting is process-wide) | `control_client_with_roots_reaches_a_chio_profile_service_only` | Start the trust service the way `init/tests.rs::trust_transport_serves_authenticated_requests_over_tls` does, with a `chio_pki` fixture and the default listener profile; after `configure_control_tls(vec![root_pem])`, `build_client(..)` completes an authenticated GET. |
 | `crates/platform/chio-control-plane/tests/control_tls_second_value.rs` (new, its own process) | `second_different_control_root_is_refused` | `configure_control_tls(vec![root_a])` is `Ok`. `configure_control_tls(vec![root_b])` with a different fixture root returns `CliError::Other(text)` where `text` contains `already configured`. Afterwards a request to a service under root A still succeeds and a request to a service under root B fails with `Unreachable(_)`: the first value stays in force. A second call with the same `root_a` is refused the same way (one configuration per process, no comparison). |
-| `crates/platform/chio-control-plane/tests/control_tls_external.rs` (new, its own process) | `control_client_without_roots_cannot_reach_a_chio_profile_service` | Same service, no `configure_control_tls`: the request fails with `CliError::ControlPlane(ControlPlaneError::Unreachable(_))`. |
+| `crates/platform/chio-control-plane/tests/control_tls_external.rs` (new, its own process) | `control_client_built_before_roots_fails_closed` | No `configure_control_tls`. A client from `build_client` fails with `CliError::ControlPlane(ControlPlaneError::Unreachable(_))` against (a) the Chio-profile trust service and (b) a local `public_server` listener whose certificate comes from `chio_pki::fixtures::external_fixture`, with that fixture root named in `CHIO_TLS_EXTRA_ROOTS` for the test process: public and operator roots are never used. Then `configure_control_tls(vec![root_pem])` is called: the client built earlier still fails, and a client built now reaches (a). |
 | `crates/trust/chio-signing-remote/src/lib.rs` | `error_status_is_a_request_failure` | `read_json` on a 500 response returns the "remote signer request failed" error and never the body text. |
 | same | `agent_is_built_with_the_external_profile` | `build_agent(Duration::from_secs(1))` is `Ok`. |
 | `crates/products/chio-cli/src/main_tests_parsing.rs` | `control_tls_root_is_a_global_argument` | `chio --control-tls-root r.pem trust status` (or any existing subcommand used in this file) parses with `control_tls_root == Some("r.pem")`. |
@@ -199,7 +202,9 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 - **[U]** Where `build_client` is re-exported from, and so where the two new functions are re-exported. Named here by the factory file only.
 - **[U]** The single ureq sites in `frost.rs`, `public_registry.rs` and `portable_issuer_fetch.rs` were found by a pattern search and not read.
 - **[U]** `crates/trust/chio-signing-remote` may depend on `chio-egress-contract` without breaking `scripts/check-workspace-layering.sh`; the script's rules read so far restrict other crates [V]. If it is refused, copy the ten lines of `ureq_tls_config` into the signer over `chio_tls::external_provider_parts` and depend on `chio-tls` directly.
-- **[U]** Whether the remote signer (an operator's Vault or signing service) should be reachable with an operator root. It has no root option today [V]; it stays without one, on the Mozilla roots. Reported to the plan steward with the same question for reqwest clients in a7e.
-- **[U]** A process-wide TLS root for control connections is this card's choice, made to avoid changing about 170 call sites of `build_client`. The alternative is a parameter on the three factory functions. Reported to the plan steward.
+- **Remote signer roots (ruled 2026-12-11 with a7e).** The remote signer (an operator's Vault or signing service) trusts the Mozilla roots plus `CHIO_TLS_EXTRA_ROOTS`, through the operator-roots note at the top of section 4. It has no option of its own.
+- **Process-wide control root (ruled 2026-12-11: accepted as a `OnceLock`).** Conditions, each with a test in section 7: set exactly once at startup; a second set is an error (`second_different_control_root_is_refused`); a client built before it is set fails closed (`control_client_built_before_roots_fails_closed`).
+- **Control and finding endpoints speak the Chio profile only (lead ruling 2026-12-11).** A trust service or finding venue served with `--tls-profile public`, or behind a proxy with a public certificate, is not reachable by `chio` control commands or `chio finding` over HTTPS; `docs/security/http-transport.md` says so (section 3). Whether a hosted public finding venue is planned is on the owner's list; if it is, it becomes a post-cutover card with its own External client.
+- **[U]** `RootCerts::new_with_certs(&[])` with an empty slice yields an empty root store and a handshake error, not a panic or a fall back to ureq's built-in roots [D]. `control_client_built_before_roots_fails_closed` (b) is the proof.
 - **[U]** Kernel hosts and sidecars that reach the control service through `chio-api-protect` or `chio-mcp-remote` take the setting only if their binary is `chio` (it is: both run as `chio` subcommands [V, `crates/products/chio-cli/src/cli/runtime.rs`]). A separate binary embedding the client must call `configure_control_tls` itself.
 - **[U]** Assumption 8 in `ASSUMPTIONS.md` as in a7f.

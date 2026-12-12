@@ -1,0 +1,66 @@
+# Owner questions (chio-pq-1)
+
+For Connor. Collected 2026-12-12 by chio-docs for chio-lead. Each item gives the decision, the options, the default the work runs on until you answer, who raised it, and where it lives in the plan. Items 1 to 9 are product or design choices. Items 10 to 15 are housekeeping and access.
+
+## Product and design
+
+**1. Hide call parameters and content in receipts?**
+Decision: should the kernel commit call parameters and content as salted commitments in the receipt body, opened by `chio.receipt-disclosure.v1`? The code exists on main and has no caller. Options: commit them (real hiding, a body change at the freeze), or keep them in the clear. Default: in the clear; this applies at the wave-1 body freeze. Raised by chio-docs; ruled to you by chio-lead. Plan: ASSUMPTIONS "Open design gap: selective disclosure"; MASTER-PLAN 5.2.
+
+**2. Real range proofs or hidden predicates?**
+Decision: is a real hidden-predicate feature wanted? The one on main (`amount_lte_100`) is a fixture with no proof behind it and is removed. Options: build one later with a proven construction, or drop the idea. Default: none is promised in any doc. Raised by chio-research. Plan: ASSUMPTIONS, same section.
+
+**3. The bilateral-receipt-admission paper.**
+Decision: revise, withdraw or archive `docs/papers/bilateral-receipt-admission/`. Its BBS hiding, hidden-predicate and Ed25519 plus BBS split claims no longer hold. Default: unchanged text with a notice at the top listing the claims that fail. Raised by chio-docs. Plan: ASSUMPTIONS owner list item 6.
+
+**4. Product statements withdrawn from the docs.** Review only; revert if you disagree. They are on the draft branches, so a revert is easy.
+- Market docs: the projected-disclosure evidence mode (a buyer checks selected receipt fields against a Merkle root).
+- Market docs: the hidden-predicate "future profile".
+- `AGENT_REPUTATION.md`: zero-knowledge reputation proofs and their roadmap items.
+- `AGENT_PASSPORT_GUIDE.md`: the zero-knowledge "not shipped yet" item.
+- `CHIO_PHEROMONE.md` section 11: zero-knowledge proofs over deposits.
+- Desktop-integration `CAPABILITIES.md` and `NORTH-STAR-FLOWS.md`: BBS selective disclosure listed as shipped.
+- `CHIO_SELECTIVE_DISCLOSURE.md`: field hiding, predicates, range proofs and unlinkability.
+- Leakage ledger described as a measurement (it is a declared budget of hand-assigned scores).
+Raised by chio-docs under lead ruling. Plan: docs-follow-the-code.md section 5.
+
+**5. Bonds settle once; payees claim by pull.**
+Decision: accept two contract behaviour changes. A bond settles once, with one LM-OTS-signed settlement carrying the whole slash distribution (on main a bond can be impaired several times). Settling moves no tokens; each payee collects by a pull call, so one address that cannot receive cannot block settlement. Options: accept, or keep partial release (needs a Merkle verifier and stateful keys in Solidity). Default: accepted by chio-lead. Raised in review of card c3. Plan: MASTER-PLAN section 2 row 2; ASSUMPTIONS "Rulings of 2026-12-12 on contracts".
+
+**6. A hosted public finding venue?**
+Decision: is one planned? Control and finding endpoints speak the Chio TLS profile only, so a venue behind a public-certificate proxy is unreachable. Options: yes (a post-cutover card gives `chio finding` an External-profile client), or no. Default: no. Raised by chio-lead. Plan: ASSUMPTIONS owner question 8.
+
+**7. Kubernetes admission: require proof of possession?**
+Decision: should admission check that a pod holds the subject key? Today anyone who can read a pod can copy its `chio.world/capability-token` annotation onto another workload; RBAC on pod read is the only control. Options: add a possession check (a card), or keep the stated limit. Default: limit stated in the k8s docs, no check. Raised by chio-research. Plan: ASSUMPTIONS owner question 3.
+
+**8. Runtime configuration artifacts on a process host.**
+Decision: how does a host load the four runtime configuration artifacts (verifier trust bundle, pheromone policy, peer weights, query report) and their pinned keys, and are they bound into the signed swarm profile? No production code loads them today; card a8r only makes the hook refuse artifacts without keys. Options: a loader with pinned `OperatorConfig` keys, bound into the profile or not. Default: nothing loads them. Raised by chio-lead. Plan: ASSUMPTIONS owner question 7 (a8r part 2).
+
+**9. A `SettlementOperator` role.**
+Decision: split settlement signing out of the existing roles after the cutover? Options: add the role in a post-cutover change request, or keep the current mapping. Default: no split before the cutover. Raised by chio-lead under CR-4. Plan: MASTER-PLAN 3.1; ASSUMPTIONS CR-4.
+
+A tenth design item from the same list: **a redeeming approval decorator for the Python SDK.** The presence-only `chio_approval` decorator (a8l) and the LangGraph `chio_approval_node` (a8t) are deleted because they did not enforce approval. Default: no replacement; the sidecar `/approvals` flow is documented. Plan: ASSUMPTIONS owner question 4.
+
+## Housekeeping and access
+
+**10. cargo-vet justifications to be posted under delegated authority.**
+Decision: review and confirm, or replace, three `cargo-vet-exemption-justification:` comments. None is posted yet. chio-lead will post each one when the PR's cargo-vet CI job reports its delta, attributed to the lead agent under delegated authority and pending your review:
+- #2065 (a7a): 2 in-place version bumps.
+- #2061 (a8e): 59 new keys, including classical crates (p256, p384, p521, rsa 0.10.0, ecdsa, sha1, md5) reached only through WebAuthn verification, one pre-release, and syn 3.
+- #2067 (a6): 11 exemptions that replace 8 agent-written audits, removed under the rule that agents do not write audits.
+Plan: ASSUMPTIONS "Items for the owner to review after the fact".
+
+**11. Pre-existing advisories on main (78 distinct advisories).**
+Decision: what to do about the advisories already on arc main: 78 distinct advisories in 81 error diagnostics (71 vulnerability, 7 unmaintained, 2 unsound, 1 yanked crate). Source: `cargo deny --format json check advisories` with the repo's `deny.toml`, cargo-deny 0.19.4, on main `2949907fc5`, run by chio-workers on workstation2 on 2026-12-11 (log `~/data/chio-pq/lane-evidence/deny-advisories-main-2949907fc5.log.json`, a temp path). An earlier run during the a8e review agrees. Options: (a) keep the current rule, no new advisory compared with main, and leave them alone; (b) a triage card that upgrades or removes the affected crates before the cutover; (c) an explicit ignore list with a reason for each advisory. Default: (a) until the cutover, then re-count, because the cutover deletes many of the affected classical crates. Raised by chio-workers. Plan: MASTER-PLAN section 8 gate (`cargo deny check ... advisories`).
+
+**12. CI jobs failing on arc main itself.**
+Decision: fix them now or leave them? At least eight jobs fail on main before any PQ change: the Windows authority guard (`chio-store-sqlite` test compile errors); runtime policy, spine and orchestration; Cognition market PostgreSQL isolation; live-treaty-buyer-closure; SDKs and examples (missing `mcp` module); and probably the apalache response-lifecycle and nonce-fips inventory jobs. PQ PRs merge over them as pre-existing failures. Options: (a) a "main CI health" card set, separate from PQ, that fixes them; (b) leave them until the cutover rewrites those areas. Default: (b), and every merge comment names each pre-existing failure. Raised by chio-lead.
+
+**13. Branch protection on arc main.**
+Decision: turn it on? main has no protection and no rulesets, so no CI check is required to merge. Options: protect main with the named required checks, or keep merging by convention. Default: a PR merges only with the named checks green and the steward's review, by convention. Raised by chio-workers. Plan: ASSUMPTIONS 2026-12-11 entry.
+
+**14. KMS account and key holders.**
+Decision: which KMS account holds the release-builder key, and who holds the cold project root and the release-seal key, with how many copies. No default. These block release signing, Phase C and `0.2.0-alpha.1`. External audit of `ml-dsa`, `slh-dsa` and the on-chain verifier comes before any long-lived key is generated. Plan: MASTER-PLAN section 2 rows 5 to 7.
+
+**15. Stray files in the workspace (not chio).**
+Decision: archive or delete `~/backbay/lor-merge-backup-20261126` (a directory, about 69 MB, dated 2026-11-26) and `~/backbay/cc401.txt` (1.4 KB, 2026-12-01). The workspace rules forbid backup copies in `~/backbay`; retiring means archiving to `~/backbay/archive/` with a `path-index.tsv` line. Default: left in place. Raised by chio-lead.

@@ -55,6 +55,19 @@ How to use it:
 - Selective disclosure: ruled pending one code read. BBS is deleted and no Merkle root is added. A presentation is full signed receipts plus a holder-signed `chio.sd.presentation.v1`. The rewrite of `spec/CHIO_SELECTIVE_DISCLOSURE.md` is held until research confirms.
 - Roles for signed configuration files, model cards, agent passport keys, and the second signer of `chio.workflow-receipt.v1`. On the body-freeze list.
 
+## 3a. Held Sigstore and Rekor items (lead ruling 2026-12-11: they stay until their code card lands)
+
+| Item | Closes with | Card |
+|---|---|---|
+| arc `crates/economy/chio-anchor/README.md`: the Rekor witness lane | Delete the lane text when `witness/rekor.rs` is deleted | Cutover wave 4, the chio-anchor wave card (not written yet; a8s section 5, `cards/cutover-wave-items.md`). a1b is cancelled |
+| arc `crates/core/chio-adversarial-suite/cases/README.md`: the sigstore cases | Rewrite when the cases are removed or relabelled | The cutover wave card that holds chio-attest-verify, in the change that deletes its Sigstore module (`cards/cutover-wave-items.md`). Cases 001, 003, 004 and 005 become pinned-key and digest mismatches, 002 (Rekor entry) is deleted, a model-card case is added, and the class `sigstore_bundle_payload_mismatch` is renamed (proposed `signed_artifact_payload_mismatch`). Not a4b |
+| arc `spec/errors/registry.yaml`: `doctor-cosign-stale` | Delete with the guard Sigstore doctor probe | Cutover wave 6, the chio-cli wave card, with `chio attest supply-chain verify` and the `chio guard` Sigstore flags. The guard verifier (chio-guard-registry) goes in wave 4 |
+| chio-world `security/release-integrity`, `reference/cli/attest`, `reference/cli/complete`: deleted Sigstore subcommands and flags | Regenerate the CLI pages after wave 6 | Cutover wave 6, the chio-cli wave card |
+| arc `docs/security/threat-coverage.md` lines 47-50 and 61: the five sigstore case ids and the class name | Update with the adversarial-suite change; check first whether the file is generated | Same card as the adversarial cases |
+| arc `crates/trust/chio-attest-verify/ARCHITECTURE.md`: Sigstore module | Delete the Sigstore text with the module | Same card as the adversarial cases |
+| TUF root refresh job (`tuf-rebake.yml` and its script), and any doc that describes it | Delete the doc text with the job | Same wave as the chio-attest-verify Sigstore deletion |
+| chio-world `economy/anchoring`: the Rekor lane | Edit with the chio-anchor change | Cutover wave 4, the chio-anchor wave card |
+
 ## 4. Markers by wave
 
 ### C: Release signing and mirror (Phase C) (46)

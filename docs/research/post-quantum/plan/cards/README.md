@@ -44,12 +44,12 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a4-regen-signed.md` | A4 | PR #2058 review-clean |
 | `a4b-unowned-fixture-sets.md` | A4 follow-on | Held until A4 merges |
 | `a5-gates-report-only.md` | A5 | PR #2063 review-clean at be941b53c7, pending the contract self-test |
-| `a6-suite-crates-crosscheck.md` | A6 | Draft PR #2067; nine card corrections recorded in the card |
+| `a6-suite-crates-crosscheck.md` | A6 | PR #2067 at 2d3a2065ae: lane evidence accepted; waits for lock and re-pin in queue order and the cargo-vet comment |
 | `a7a-chio-tls.md` | A7 TLS crate | PR #2065; code read, waiting for the lane build and lock commit |
 | `a7b-chio-pki.md` | A7 PKI crate | Final; held until a7a merges |
 | `a7c`, `a7d`, `a7e`, `a7f`, `a7h` | A7 joint merge on `pq/a7-joint` | Final per author; not yet reviewed by the steward |
 | `a7g-sqlx-jwt-ring-removal.md` | A7 last step; adds register row 20 | Final per author; depends on a5 |
-| `a8a-capability-by-reference.md`, `a8a-2`, `a8a-3` | A8 capability by reference | Held; depend on a8i (and a8h) |
+| `a8a-capability-by-reference.md`, `a8a-2`, `a8a-3` | A8 capability by reference | Final from the author; steward read pending; starts after a8i-2 |
 | `a8a-4-capability-lambda-extension.md` | A8 Lambda extension | PR #2059 review-clean |
 | `a8c-entropy-misuse.md` | A8 entropy | PR #2057 review-clean |
 | `a8d-solana-deletion.md` | A8 Solana settlement lane | PR #2056 review-clean at 2774c3a547 (re-pinned) |
@@ -60,7 +60,7 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a8f-federation-derivation-secret.md` | A8 federation derivation secret | Final; released |
 | `a8i-1a-verified-caller-type.md`, `a8i-1b-mtls-listener-wiring.md`, `a8i-2-subject-proof.md` | A8 verified caller identity. Chain: a7a, a8i-1a, a8h, a8i-2, a8a; a8i-1b rides in the TLS joint merge | Final from the author; steward read pending; a8i-1a starts after a7a merges |
 | `w1a-core-suite-types.md` | Wave 1 | Released; `pq/w1a` in progress |
-| `w1b-keyset-roles-seal.md` | Wave 1 (30 roles, closed) | Being updated to 30; released when its author confirms |
+| `w1b-keyset-roles-seal.md` | Wave 1 (30 roles, closed) | Released 2026-12-12 |
 | `w0-cutover-frontier.md` | Wave 0: frontier file and workflow | PR #2066; held for the two-branch filter lines (71 marked lines) |
 | `a8a-3a` to `a8a-3d` | A8 capability by reference, SDKs by language | Held; joint merge with a8a-2 after a8i |
 | `a1a-delete-floors-features.md` | A1 | PR #2064; fail-closed tests read; waiting for the lane |
@@ -69,20 +69,28 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a8e-2-openssl-plumbing-removal.md` | A8 OpenSSL build plumbing | Final; held until a8e merges |
 | `a8j-cluster-peer-signed-envelope.md` | A8 cluster peer credential moves into a signed body | Final; released; merges before a7h |
 | `a8k-mcp-proxy-thumbprint-option.md` | A8 MCP edge proxy-header thumbprints as an explicit option | Final; released |
-| `a8l-delete-fastapi-approval-decorator.md` | A8 security fix: delete the presence-only approval decorator | Being written; merges ahead of order when green |
+| `a8l-fastapi-approval-decorator-removal.md` | A8 security fix: delete the presence-only approval decorator | PR #2073 review-clean at 8ca3fa6d94; merges when CI is green |
 | `c1`, `c2`, `c3` | Contracts branch: LM-OTS crate, Solidity verifier, escrow and bond | Commissioned |
 | `w9a-gate-promotion.md` | Wave 9: bans and gates in enforce mode; the lock freeze starts here | Final |
 | `w9-cutover-teardown.md` | Wave 9: remove the frontier and the marked workflow lines; re-pin | Final |
 | `a8m-proof-signers-fixed-schema-id.md` | A8 the two CLI proof signers take a fixed schema id | Final; released |
 | a8n | One shared store for the capability handle registry and the proof handle store | Not written; a condition of the `0.2.0-alpha.1` tag |
 | a8o | A8 security fix: certify check signer pin, and the listing builder refuses an unpinned check | Commissioned; fast-tracked |
-| `a8p-drop-workflow-kernel-signature-check.md` | A8 security fix: buyer verifier stops emitting `workflow.kernel_signature` (lead ruling) | Being written |
-| a8q | A8 security fix: signer pins for the two federation policies and the passport verifier policy registry; runtime refuses configured artifacts without `trusted_verifier_keys` | Commissioned; fast-tracked |
+| `a8p-drop-workflow-kernel-signature-check.md` | A8 security fix: buyer verifier stops emitting `workflow.kernel_signature` (lead ruling) | HELD: proof-room fixtures pin the report; widen or defer pending the lead |
+| `a8q-federation-passport-signer-pins.md` | A8 security fix: signer pins for the two federation policies and the passport verifier policy registry | Released 2026-12-12 (fast-track); trust-file member `federation_policy_keys`, absent or empty refuses |
 | `a8o-certify-signer-pin.md` | A8 security fix: certify checks only from pinned certifier keys; listing builder and consume route use the pinned check | Released 2026-12-12 (fast-track) |
-| `c1-chio-lms-crate.md` | Contracts: LM-OTS crate | Written; steward read pending |
-| `c2-lmots-solidity-verifier.md` | Contracts: Solidity verifier, `pq-contracts.yml`, gas script | Written; held for lead rulings |
-| `c3-escrow-bond-release.md` | Contracts: escrow and bond settle once on LM-OTS | Written; held for lead rulings |
-| `c4-release-authorization-crate.md` | Contracts: `chio-web3-release` crate | Written; held for CR-4 |
+| `c1-chio-lms-crate.md` | Contracts: LM-OTS crate | Released 2026-12-12 |
+| `c2-lmots-solidity-verifier.md` | Contracts: Solidity verifier, `pq-contracts.yml`, gas script | Released 2026-12-12; starts after c1 merges |
+| `c3-escrow-bond-release.md` | Contracts: escrow and bond settle once on LM-OTS; payees claim separately | Released 2026-12-12 (pull-payment revision); starts after c2 merges |
+| `c4-release-authorization-crate.md` | Contracts: `chio-web3-release` crate; pins the exact operator key id | Final from author; steward read pending; after c3 |
+| `c7-registries-directory-anchor.md` | Contracts: operator directory and permissionless anchor registry; no `ecrecover`, ERC-1271 or EIP-712 left | Written; steward read pending; after c3 |
+| `c6-devnet-qualification-parity.md` | Contracts: devnet qualification rewrite, package hashes, gas budgets, contract half of the parity check | Written; steward read pending; after c7 |
 | c6, c7 | Contracts: devnet qualification and parity script; registries (`ecrecover` removal) | Commissioned |
-| a8s | Operator-authored files off Sigstore, onto `OperatorConfig` (Bedrock IAM principals and any others) | Commissioned; read first |
+| `a8s-operator-files-off-sigstore.md` | Bedrock IAM principals file becomes a Chio-signed envelope with a pinned signer set; tenant policy surface deleted | Released 2026-12-12 (Phase A by lead ruling; normal priority) |
 | CR-2 | Workflow receipt kernel signature deletion: body freeze and cutover, no Phase A card | Paragraph with the kernel author |
+
+| `a8r-runtime-config-requires-verifier-keys.md` | A8: an artifact cannot sit on the runtime admission hook without verifier keys (type-enforced) | Released 2026-12-12; queued |
+| `cutover-wave-items.md` | Holding file: ruled cutover work whose wave card is not written (CR-2, federation id deletion, model cards and IAM principals onto `OperatorConfig`, Sigstore deletion items, c5) | Open; emptied as wave cards are written |
+| `a8o-2-certification-read-routes.md` | A8: certification read routes carry `signerPinned`; underwriting evidence ignores unpinned entries | Released 2026-12-12; stacked on a8o |
+| `a8p-1-refuse-zero-vendor-signers.md` | A8 security fix: buyer verifier refuses a workflow receipt with no required vendor co-signature | Released 2026-12-12 |
+| `a8t-langgraph-approval-node-removal.md` | A8: delete the LangGraph approval node (latent bypass) | Released 2026-12-12 |

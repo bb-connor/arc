@@ -39,7 +39,7 @@ pub(crate) struct RustlsPinnedHttpsTransport {
 }
 ```
 
-- `new()` (lines 31 to 47 [V]): `chio_tls::external_client(&chio_tls::ExternalTrust::web_pki(), None, &[b"http/1.1"])`, `profile: Profile::External`. Map the error to `BrokerError::Invariant("TLS protocol configuration failed".to_string())` as today.
+- `new()` (lines 31 to 47 [V]): `chio_tls::external_client(&chio_tls::ExternalTrust::from_environment()?, None, &[b"http/1.1"])` (Mozilla roots plus the operator's `CHIO_TLS_EXTRA_ROOTS`; `from_environment` is added to `chio-tls` by a7e and must be on the joint branch first), `profile: Profile::External`. Map the error to `BrokerError::Invariant("TLS protocol configuration failed".to_string())` as today.
 - `for_local_adapter(certificate: &[u8])` (lines 49 to 68 [V]): `let der = CertificateDer::from(certificate.to_vec()); let pin = chio_tls::leaf_sha256(&der); let trust = chio_tls::ChioTrust::from_roots(vec![der])?.with_leaf_pin(pin);` then `chio_tls::chio_client(&trust, None, &[b"http/1.1"])`, `profile: Profile::Chio`, `leaf_certificate_sha256: Some(pin)`. `TlsError::InvalidRoot` and `EmptyTrust` map to `BrokerError::InvalidRequest("invalid local adapter certificate".into())`; any other error to `BrokerError::Invariant(..)`.
 - `#[cfg(test)] with_tls_config` (lines 70 to 76 [V]) becomes `with_tls_config(tls_config: Arc<ClientConfig>, profile: chio_tls::Profile)`.
 - `dispatch` (from line 80 [V]): after `complete_io` succeeds and before the existing peer-certificate test at lines 114 to 125 [V], add `chio_tls::ensure_negotiated(&connection, self.profile)` and map its error to `BrokerError::Upstream("TLS peer verification did not complete".to_string())`. Keep the existing post-handshake pin comparison at lines 126 to 136 [V] unchanged; it is now a second check behind the pin inside the verifier.
@@ -59,6 +59,22 @@ let tls = chio_tls::chio_server(identity, chio_tls::ClientAuth::None, &[b"http/1
 ```
 
 The key file stays raw PKCS#8 DER. With ML-DSA-87 that is the 54-byte seed-only form [A0]; the 16,384-byte read bound stays. After each accepted handshake in the serving loop (the place that builds `ServerConnection` and `StreamOwned`, imports at lines 16 to 19 [V]) call `chio_tls::ensure_negotiated(&connection, chio_tls::Profile::Chio)` once the handshake has completed and drop the connection on error. The bearer check, the loopback-only bind rule and the adapter timeout rule (lines 89 to 104 [V]) do not change.
+
+### Adapter certificate: how an operator makes one, and how long it lives (lead ruling 2026-12-11)
+
+Before this card nothing in the tree creates the adapter certificate: the embedding process supplies certificate bytes and a key file, the certificate lives as long as whoever made it chose, and nothing renews it [V: no production constructor of `HostHttpsConfig`, `DockerHttpsServer` or `RepositoryHttpsServer` configuration in `crates/security`, `crates/products/chio-cli/src` or `crates/products/chio-wall`]. After the joint merge the certificate must be ML-DSA-87, so operators need a generator:
+
+```
+chio pki pinned-leaf --ip 127.0.0.1 --validity-days 30 --out-cert adapter.der --out-key adapter.key
+```
+
+The command is defined and tested in `a7b-chio-pki.md` (the `chio pki` surface lands there). It writes the key with mode 0600 and never prints it, writes the certificate, refuses to overwrite either file, and prints the SHA-256 pin. Validity is 30 days by default and at most 90.
+
+| Path | Change |
+|---|---|
+| `README.md` | New section "Adapter certificate": the command above; where each output goes (`adapter.der` bytes into `certificate_der`, `adapter.key` as `private_key_file`); rotation is a new run plus a configuration change before `not_after`; and the weakness in these words: "A stolen adapter key works until the pin is changed. The certificate is trusted by its SHA-256 pin, not by a root, so there is no expiry-based revocation shorter than its validity. To revoke, generate a new certificate and replace `certificate_der` in the broker configuration; the old one is refused at once." |
+| `ARCHITECTURE.md` | One sentence with the two bounds: root-signed leaves 7 days, this pinned leaf up to 90. |
+| tests | `local_adapter_accepts_a_thirty_day_pinned_certificate`: a certificate from `chio_pki::self_signed_leaf` with `PINNED_LEAF_VALIDITY_DEFAULT_SECS` completes the adapter handshake under its pin. `local_adapter_refuses_an_expired_pinned_certificate`: one generated with `now` set 91 days in the past is refused by the client with `BrokerError::Upstream(_)` even though its pin matches (the verifier checks dates before the pin). |
 
 ## 4. Plan corrections that apply
 
@@ -139,6 +155,6 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 - **[U]** The serving loop of `HostHttpsServer` (below line 125) was not read. The card names the place by what it does. Likewise the body of `process_boundary_tests/mod.rs` beyond its imports.
 - **[U]** The broker's MCP binary is built for musl [V, `scripts/check-dependency-budget.py:78`]. The broker used rustls's `ring` provider; whether that was to avoid building `aws-lc-sys` on musl was not established. `aws-lc-rs` is already in the broker's wider graph through other crates (the budget script lists it as denied only for the confinement helper [V]), but step 9 is the real check.
 - **[U]** rustls accepts a self-signed ML-DSA-87 end-entity certificate as its own trust anchor. The same shape works today with classical certificates in this crate [V].
-- **[U]** Whether any adapter in production is reached with a certificate longer than 7 days. `chio_pki::self_signed_leaf` caps validity at 7 days, and the adapter configuration holds the certificate by value, so rotation means rewriting the adapter configuration weekly. Reported to the plan steward.
+- **Adapter certificate lifetime (lead ruling 2026-12-11).** `chio_pki::self_signed_leaf` allows up to 90 days for this pinned certificate (default 30); the 7-day cap stays on every root-signed leaf. Section 3 "Adapter certificate" has the rule and the command.
 - **[U]** `BrokerError` variant names used in the new tests (`Upstream`, `Invariant`, `InvalidRequest`, `AuthorizationDenied`) are the ones in the code read [V]; the exact error a handshake refused by the pin surfaces as was not run.
-- **[U]** How operators create adapter certificates today. No generator was found in the folders searched (`crates/security`, `crates/products/chio-cli/src`, `deploy`, `docs/security`).
+- **Open, reported to the plan steward 2026-12-11: example harnesses that this card's merge breaks.** Found while answering a question on `a7c-servers.md`; not yet covered by section 3. (1) `examples/postgres-job-swarm/resources.py:97-113` [V] makes the adapter certificate with `openssl req -x509 -newkey rsa:2048` and hands it to the broker's adapter listener; `host_listener_refuses_a_non_ml_dsa_87_key` in this card means that listener now refuses to bind. (2) `examples/postgres-job-swarm/qualify_resource.py:37-49` [V] dials that listener with Python's `ssl` (`HTTPSConnection`), which must then complete a Chio-profile handshake (ML-KEM-1024, ML-DSA-87): assumption 11, unverified. (3) `examples/mini-swe-recovery/broker_campaign.py:62-102, 275-281` [V] makes RSA certificates with `openssl` and runs a Python TLS server (`minimum_version = TLSv1_2`) as a stand-in provider that the broker connects to; under this card that connection is the External profile, so the Python server's OpenSSL must offer `X25519MLKEM768` or `SecP384r1MLKEM1024` and its certificate must be reachable through `CHIO_TLS_EXTRA_ROOTS`. Both examples run in CI (`.github/workflows/postgres-job-swarm.yml:89-90`, `.github/workflows/process-workers.yml:351-355` [V]). Until the plan steward rules, the worker must not make these pass by loosening the broker: the choices are to convert the harnesses in this card (adapter certificates from `chio pki pinned-leaf`, Python ends replaced or run on OpenSSL 3.5 or later) or a card of their own that merges with the joint set.
