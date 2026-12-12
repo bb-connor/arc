@@ -981,9 +981,11 @@ closed body under `chio.seal.key-delegation.v1`.
   `chio.checkpoint_statement.v1` and second element
   `chio.key-log.checkpoint.v1`.
 * Both actions carry `log_id`, `effective_position` (a positive
-  key-log tree size) and `issued_at` (nonnegative integer Unix
-  seconds in this profile). Time cannot replace position. There
-  is no expiration member.
+  key-log tree size) and `issued_at`. For both delegation and
+  revocation, `issued_at` MUST be a JSON integer from 0 through
+  9007199254740991 inclusive, in whole Unix seconds UTC. This signed
+  issuance metadata MUST NOT select a log position or determine
+  seal validity. There is no expiration member.
 * Require `delegation_body_digest` only for `revoke` and forbid
   it for `delegate`. It is `0x` followed by 64 lowercase hexadecimal
   digits of SHA-256 of the original grant wrapper, excluding the
@@ -994,12 +996,16 @@ Without a verified delegation deny archival status and recovery
 dependent on that seal. Offline archival bundles require
 `archive-verified`.
 
-Require the trusted log, checkpoint coordinate, grant and applicable
-revocation to identify the same log. For a key-log head use its own
-tree size. For a receipt head use {{checkpoints}}. Accept a seal
-only at or after the grant position and strictly before any revocation
-position. Equal tree sizes and a shared seal key give no authority
-across logs.
+Require byte-identical `log_id` values in the trusted policy, the
+witnessed key-log head, the grant and any applicable revocation.
+For a receipt head also require the signed `receipt_key_log.log_id`
+to match the pinned Receipt log ({{checkpoints}}). Deny unknown
+or conflicting state. Let p be the authenticated tree size of
+that exact witnessed key-log head. If using zero-based key-log
+sequence i, require checked i + 1 to equal p. For each head require
+`grant.effective_position <= p` and, when revoked,
+`p < revoke.effective_position`. Deny at the revocation boundary.
+A later grant cannot rehabilitate an earlier seal.
 
 # Stop and Recovery {#stop}
 
@@ -1394,13 +1400,39 @@ effective capability and stored policy independently. The deadline
 MUST be the earlier of capability expiry and creation plus timeout.
 Require creation at or before now and now strictly before deadline.
 
-Compute `authorizing_capability_digest` as the 64 lowercase
-hexadecimal digits of SHA-256 of the JCS encoding of the full
-verified capability token, including its signature and any key
-table, with no prefix. Reject a mismatch. Re-signing the token
-changes this approval binding when the signature changes. Require
-a new proposal and votes in that case. Never try a second digest
-projection on failure.
+### Authorizing capability identity {#approval-capability-identity}
+
+For the threshold proposal field `authorizing_capability_digest`
+only, the verifier MUST independently verify the token and all
+required embedded signatures. It MUST then construct the following
+typed unsigned identity projection.
+
+1. Start with the complete flattened `chio.capability.v1` signing
+   body in {{capability-structure}}. Keep the schema, identifier,
+   issuer and subject KeyIds, scope and every constraint, issuance
+   and expiry times, delegation order, budgets, caveats and
+   attenuation, applying the same omission rules. An abbreviated
+   grant view is insufficient. Exclude the outer token signature
+   and unsigned transport `keys`.
+2. At each schema-defined embedded signed protocol object, replace
+   the object in place with its typed unsigned body. For instance,
+   keep a delegation link without its signature and replace a
+   signed root binding with its body. Apply this rule recursively,
+   preserving every non-signature commitment and array order.
+   Never remove arbitrary application members by name, even when
+   a member is named `signature` or `keys`. This projection does
+   not change what a signer signs.
+3. Canonicalize the result under {{RFC8785}} as in {{canonical}}.
+   Hash those bytes alone with SHA-256. Encode the digest as exactly
+   64 lowercase hexadecimal digits without a prefix. Reject any
+   mismatch. A verifier MUST NOT fall back to hashing a signed token.
+
+Re-signing unchanged bodies MUST preserve the digest. A change in
+authority or constraints MUST change it and invalidate the previous
+proposal. Matching digests do not waive signature, status, expiry
+or policy checks.
+
+### Proposal and vote identities {#approval-vote-identities}
 
 Set the proposal digest to D(`chio.threshold-approval-proposal.v1`,
 proposal body) and each token digest to
@@ -1660,7 +1692,9 @@ operations and prior evidence intact.
 | Replay a consumed graph edge | No second child or charge. |
 | Repeat one quorum member | No additional vote. |
 | Release part of a hold | Lower exposure, preserve count. |
-| Re-sign a token with a new signature | Reject prior proposal. |
+| Re-sign unchanged bodies | Preserve the approval digest. |
+| Change issuer or constraints | Reject the prior proposal. |
+| Substitute a signed-token digest | Reject without fallback. |
 | Swap payer and authority signatures | Refuse reservation. |
 | Repeat an economic effect slot | No second dispatch. |
 | Change the hosted JSON-RPC id only | Preserve operation identity. |

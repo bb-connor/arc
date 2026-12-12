@@ -68,7 +68,7 @@ Table of Contents
    1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   3
    2.  Conventions and Terminology . . . . . . . . . . . . . . . . .   4
    3.  Protocol Overview . . . . . . . . . . . . . . . . . . . . . .   4
-   4.  Encoding and Cryptography . . . . . . . . . . . . . . . . . .   4
+   4.  Encoding and Cryptography . . . . . . . . . . . . . . . . . .   5
      4.1.  Inputs and trust  . . . . . . . . . . . . . . . . . . . .   5
      4.2.  Canonical body  . . . . . . . . . . . . . . . . . . . . .   7
      4.3.  Keys and signatures . . . . . . . . . . . . . . . . . . .   7
@@ -99,7 +99,7 @@ Table of Contents
      10.3.  Checkpoint seals . . . . . . . . . . . . . . . . . . . .  25
    11. Stop and Recovery . . . . . . . . . . . . . . . . . . . . . .  26
    12. Coordination  . . . . . . . . . . . . . . . . . . . . . . . .  26
-     12.1.  Task graphs and cross-kernel continuation  . . . . . . .  26
+     12.1.  Task graphs and cross-kernel continuation  . . . . . . .  27
      12.2.  Quorum certificates  . . . . . . . . . . . . . . . . . .  27
    13. Budgets and Metering  . . . . . . . . . . . . . . . . . . . .  29
      13.1.  Admission and holds  . . . . . . . . . . . . . . . . . .  29
@@ -116,16 +116,18 @@ Internet-Draft                Chio Protocol                December 2026
 
      14.1.  Intent and price . . . . . . . . . . . . . . . . . . . .  33
      14.2.  Approval and replay  . . . . . . . . . . . . . . . . . .  34
+       14.2.1.  Authorizing capability identity  . . . . . . . . . .  35
+       14.2.2.  Proposal and vote identities . . . . . . . . . . . .  36
    15. Economic Exchange . . . . . . . . . . . . . . . . . . . . . .  36
      15.1.  Channels and bilateral consent . . . . . . . . . . . . .  36
      15.2.  Consistent economic state  . . . . . . . . . . . . . . .  37
-     15.3.  Fiscal and credential authority  . . . . . . . . . . . .  37
+     15.3.  Fiscal and credential authority  . . . . . . . . . . . .  38
    16. Versioning and Negotiation  . . . . . . . . . . . . . . . . .  38
-   17. Transport Bindings  . . . . . . . . . . . . . . . . . . . . .  38
+   17. Transport Bindings  . . . . . . . . . . . . . . . . . . . . .  39
      17.1.  Native Transport . . . . . . . . . . . . . . . . . . . .  39
-     17.2.  Hosted MCP . . . . . . . . . . . . . . . . . . . . . . .  39
+     17.2.  Hosted MCP . . . . . . . . . . . . . . . . . . . . . . .  40
    18. Error Model . . . . . . . . . . . . . . . . . . . . . . . . .  40
-   19. Conformance . . . . . . . . . . . . . . . . . . . . . . . . .  40
+   19. Conformance . . . . . . . . . . . . . . . . . . . . . . . . .  41
      19.1.  Extension observations . . . . . . . . . . . . . . . . .  41
    20. Security Considerations . . . . . . . . . . . . . . . . . . .  42
    21. Privacy Considerations  . . . . . . . . . . . . . . . . . . .  43
@@ -155,12 +157,10 @@ Internet-Draft                Chio Protocol                December 2026
    statement.  A durable operation record connects the answers across
    failures.
 
-   This document defines two conformance boundaries.  The signature
-   profile can be implemented without a tool runner.  The kernel profile
-   adds authorization, dispatch, and evidence requirements.  An
-   application using the kernel profile also needs a shared definition
-   of its signed bodies and request transport.  This document does not
-   allocate a network endpoint or standardize a tool catalog.
+
+
+
+
 
 
 
@@ -169,6 +169,13 @@ Whelan                    Expires 15 June 2027                  [Page 3]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+   This document defines two conformance boundaries.  The signature
+   profile can be implemented without a tool runner.  The kernel profile
+   adds authorization, dispatch, and evidence requirements.  An
+   application using the kernel profile also needs a shared definition
+   of its signed bodies and request transport.  This document does not
+   allocate a network endpoint or standardize a tool catalog.
 
 2.  Conventions and Terminology
 
@@ -208,13 +215,6 @@ Internet-Draft                Chio Protocol                December 2026
        |                |                 | record outcome   |
        |                |<--- receipt ----|                  |
 
-   An issuer need not be online for each call.  The kernel needs a
-   current view of which grants and keys are acceptable.  A tool can
-   observe the kernel as its caller even when the agent is the subject
-   of the grant.  A deployment MUST restrict bypass paths or explicitly
-   exclude their effects from its mediation claims.
-
-4.  Encoding and Cryptography
 
 
 
@@ -225,6 +225,14 @@ Whelan                    Expires 15 June 2027                  [Page 4]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+   An issuer need not be online for each call.  The kernel needs a
+   current view of which grants and keys are acceptable.  A tool can
+   observe the kernel as its caller even when the agent is the subject
+   of the grant.  A deployment MUST restrict bypass paths or explicitly
+   exclude their effects from its mediation claims.
+
+4.  Encoding and Cryptography
 
 4.1.  Inputs and trust
 
@@ -246,14 +254,6 @@ Internet-Draft                Chio Protocol                December 2026
    projections and roles before use.  Names and identifiers are case
    sensitive.  An artifact version and the version of its signature
    wrapper are independent.
-
-
-
-
-
-
-
-
 
 
 
@@ -1379,9 +1379,11 @@ Internet-Draft                Chio Protocol                December 2026
       log.checkpoint.v1.
 
    *  Both actions carry log_id, effective_position (a positive key-log
-      tree size) and issued_at (nonnegative integer Unix seconds in this
-      profile).  Time cannot replace position.  There is no expiration
-      member.
+      tree size) and issued_at.  For both delegation and revocation,
+      issued_at MUST be a JSON integer from 0 through 9007199254740991
+      inclusive, in whole Unix seconds UTC.  This signed issuance
+      metadata MUST NOT select a log position or determine seal
+      validity.  There is no expiration member.
 
    *  Require delegation_body_digest only for revoke and forbid it for
       delegate.  It is 0x followed by 64 lowercase hexadecimal digits of
@@ -1395,19 +1397,21 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-
-
 Whelan                    Expires 15 June 2027                 [Page 25]
 
 Internet-Draft                Chio Protocol                December 2026
 
 
-   Require the trusted log, checkpoint coordinate, grant and applicable
-   revocation to identify the same log.  For a key-log head use its own
-   tree size.  For a receipt head use Section 9.  Accept a seal only at
-   or after the grant position and strictly before any revocation
-   position.  Equal tree sizes and a shared seal key give no authority
-   across logs.
+   Require byte-identical log_id values in the trusted policy, the
+   witnessed key-log head, the grant and any applicable revocation.  For
+   a receipt head also require the signed receipt_key_log.log_id to
+   match the pinned Receipt log (Section 9).  Deny unknown or
+   conflicting state.  Let p be the authenticated tree size of that
+   exact witnessed key-log head.  If using zero-based key-log sequence
+   i, require checked i + 1 to equal p.  For each head require
+   grant.effective_position <= p and, when revoked, p <
+   revoke.effective_position.  Deny at the revocation boundary.  A later
+   grant cannot rehabilitate an earlier seal.
 
 11.  Stop and Recovery
 
@@ -1444,12 +1448,8 @@ Internet-Draft                Chio Protocol                December 2026
 
 12.  Coordination
 
-12.1.  Task graphs and cross-kernel continuation
 
-   A kernel can authorize a child task without giving its peers the
-   parent's credentials.  In the task graph extension, the receiving
-   kernel MUST apply its own admission checks to the child.  It MUST
-   also verify the following evidence before reserving resources.
+
 
 
 
@@ -1457,6 +1457,13 @@ Whelan                    Expires 15 June 2027                 [Page 26]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+12.1.  Task graphs and cross-kernel continuation
+
+   A kernel can authorize a child task without giving its peers the
+   parent's credentials.  In the task graph extension, the receiving
+   kernel MUST apply its own admission checks to the child.  It MUST
+   also verify the following evidence before reserving resources.
 
    1.  Verify the signed task graph (chio.swarm.task-graph.v1) and the
        child's referenced chio.swarm.continuation-token.v1 under
@@ -1490,13 +1497,6 @@ Internet-Draft                Chio Protocol                December 2026
    A federation certificate authorizes one action in one slot.  Its
    domain is chio.quorum. followed by the action below and .v1.  The
    domain determines the threshold t and roster size n.
-
-
-
-
-
-
-
 
 
 
@@ -1914,12 +1914,55 @@ Internet-Draft                Chio Protocol                December 2026
    and creation plus timeout.  Require creation at or before now and now
    strictly before deadline.
 
-   Compute authorizing_capability_digest as the 64 lowercase hexadecimal
-   digits of SHA-256 of the JCS encoding of the full verified capability
-   token, including its signature and any key table, with no prefix.
-   Reject a mismatch.  Re-signing the token changes this approval
-   binding when the signature changes.  Require a new proposal and votes
-   in that case.  Never try a second digest projection on failure.
+14.2.1.  Authorizing capability identity
+
+   For the threshold proposal field authorizing_capability_digest only,
+   the verifier MUST independently verify the token and all required
+   embedded signatures.  It MUST then construct the following typed
+   unsigned identity projection.
+
+   1.  Start with the complete flattened chio.capability.v1 signing body
+       in Section 5.1.  Keep the schema, identifier, issuer and subject
+       KeyIds, scope and every constraint, issuance and expiry times,
+       delegation order, budgets, caveats and attenuation, applying the
+       same omission rules.  An abbreviated grant view is insufficient.
+       Exclude the outer token signature and unsigned transport keys.
+
+   2.  At each schema-defined embedded signed protocol object, replace
+       the object in place with its typed unsigned body.  For instance,
+       keep a delegation link without its signature and replace a signed
+       root binding with its body.  Apply this rule recursively,
+       preserving every non-signature commitment and array order.  Never
+       remove arbitrary application members by name, even when a member
+       is named signature or keys.  This projection does not change what
+       a signer signs.
+
+   3.  Canonicalize the result under [RFC8785] as in Section 4.2.  Hash
+       those bytes alone with SHA-256.  Encode the digest as exactly 64
+       lowercase hexadecimal digits without a prefix.  Reject any
+       mismatch.  A verifier MUST NOT fall back to hashing a signed
+       token.
+
+   Re-signing unchanged bodies MUST preserve the digest.  A change in
+   authority or constraints MUST change it and invalidate the previous
+   proposal.  Matching digests do not waive signature, status, expiry or
+   policy checks.
+
+
+
+
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 35]
+
+Internet-Draft                Chio Protocol                December 2026
+
+
+14.2.2.  Proposal and vote identities
 
    Set the proposal digest to D(chio.threshold-approval-proposal.v1,
    proposal body) and each token digest to D(chio.governed-approval-
@@ -1947,21 +1990,6 @@ Internet-Draft                Chio Protocol                December 2026
    Local corroboration supports only observed status.  A continuation
    token by itself supplies neither corroboration nor replay protection.
 
-
-
-
-
-
-
-
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 35]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
 15.  Economic Exchange
 
    Exchange participants MUST distinguish consent, reservation,
@@ -1977,6 +2005,18 @@ Internet-Draft                Chio Protocol                December 2026
    A channel verifier MUST resolve each signature in its designated
    role.  The following suffixes are appended to chio.channel.. Each
    complete identifier defines a distinct signing domain.
+
+
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 36]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
        +================================+=========================+
        | Suffix                         | Role                    |
@@ -2007,17 +2047,6 @@ Internet-Draft                Chio Protocol                December 2026
    authority as its corresponding receipt.  Neither a funding
    acknowledgement nor a reservation permits release by itself.
 
-
-
-
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 36]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
 15.2.  Consistent economic state
 
    Independently configure the anchor identifier, namespace, signer
@@ -2037,6 +2066,13 @@ Internet-Draft                Chio Protocol                December 2026
        excluding checkpoint digest and signature.  Verify the batch
        signature separately.  The next checkpoint identity is
        D(chio.economy.state-batch.checkpoint.v2, preimage).
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 37]
+
+Internet-Draft                Chio Protocol                December 2026
+
 
    3.  Advance by atomic compare-and-swap from the verified predecessor.
        Verify the returned view against the requested checkpoint and
@@ -2060,19 +2096,6 @@ Internet-Draft                Chio Protocol                December 2026
    authority.  An authoritative fee lookup requires signed operator
    evidence under the pinned OperatorConfig authority and the exact
    verified schedule.
-
-
-
-
-
-
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 37]
-
-Internet-Draft                Chio Protocol                December 2026
-
 
    Financial credential subjects use canonical did:chio: text naming a
    KeyId.  Require every verified scorecard and exposure member to match
@@ -2099,6 +2122,14 @@ Internet-Draft                Chio Protocol                December 2026
    required role.  On a mismatch, a peer MUST refuse the call and MUST
    NOT retry under a weaker signature policy.
 
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 38]
+
+Internet-Draft                Chio Protocol                December 2026
+
+
    The native binding uses chio-wire-v1, configured out of band.  It has
    no version frame.  A peer unable to use the configured version MUST
    close the stream.  The hosted binding uses the Model Context Protocol
@@ -2115,20 +2146,6 @@ Internet-Draft                Chio Protocol                December 2026
    evidence, the receiver MUST obtain it through an authenticated
    channel bound to the same operation or refuse the call.  Transport
    correlation alone cannot supply that binding.
-
-
-
-
-
-
-
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 38]
-
-Internet-Draft                Chio Protocol                December 2026
-
 
 17.1.  Native Transport
 
@@ -2157,6 +2174,18 @@ Internet-Draft                Chio Protocol                December 2026
    hash the canonical result.value alone as the receipt content.  For
    denial without output use the no-output rule in Section 8.3.
 
+
+
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 39]
+
+Internet-Draft                Chio Protocol                December 2026
+
+
 17.2.  Hosted MCP
 
    A hosted edge mediates calls over MCP Streamable HTTP [MCP].  The
@@ -2178,14 +2207,6 @@ Internet-Draft                Chio Protocol                December 2026
    The edge selects a grant for its session subject.  When the edge acts
    as the agent, it MUST authenticate to the kernel as that subject and
    enforce the client's authority separately.  A session identifier or
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 39]
-
-Internet-Draft                Chio Protocol                December 2026
-
-
    bearer credential cannot establish possession of the subject key.  If
    the grant requires a proof the edge cannot provide, the call MUST
    fail before dispatch.
@@ -2211,6 +2232,16 @@ Internet-Draft                Chio Protocol                December 2026
    recovery.  It MUST NOT assign a new identifier merely to bypass an
    uncertain outcome.
 
+
+
+
+
+
+Whelan                    Expires 15 June 2027                 [Page 40]
+
+Internet-Draft                Chio Protocol                December 2026
+
+
 19.  Conformance
 
    A signature implementation MUST identify its supported schemas and
@@ -2225,22 +2256,6 @@ Internet-Draft                Chio Protocol                December 2026
    extension MUST refuse any request whose safe execution depends on it.
    It MUST NOT silently discard a restriction.  Both profiles apply the
    relevant encoding, security and privacy requirements.
-
-
-
-
-
-
-
-
-
-
-
-
-Whelan                    Expires 15 June 2027                 [Page 40]
-
-Internet-Draft                Chio Protocol                December 2026
-
 
    +=======================+===========================================+
    | Test                  | Required observation                      |
@@ -2278,21 +2293,6 @@ Internet-Draft                Chio Protocol                December 2026
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 Whelan                    Expires 15 June 2027                 [Page 41]
 
 Internet-Draft                Chio Protocol                December 2026
@@ -2319,8 +2319,12 @@ Internet-Draft                Chio Protocol                December 2026
     | Release part of a hold             | Lower exposure, preserve   |
     |                                    | count.                     |
     +------------------------------------+----------------------------+
-    | Re-sign a token with a new         | Reject prior proposal.     |
-    | signature                          |                            |
+    | Re-sign unchanged bodies           | Preserve the approval      |
+    |                                    | digest.                    |
+    +------------------------------------+----------------------------+
+    | Change issuer or constraints       | Reject the prior proposal. |
+    +------------------------------------+----------------------------+
+    | Substitute a signed-token digest   | Reject without fallback.   |
     +------------------------------------+----------------------------+
     | Swap payer and authority           | Refuse reservation.        |
     | signatures                         |                            |
@@ -2342,10 +2346,6 @@ Internet-Draft                Chio Protocol                December 2026
    approximately 128 classical bits.  A signature parameter set does not
    establish a security level for the system.
 
-   Implementations MUST bound message sizes, nesting, delegation depth
-   and outstanding reservations before allocating unbounded state.  They
-   MUST fail closed on exhaustion.  A deployment MUST authenticate and
-   protect its transport against disclosure and modification.  This
 
 
 
@@ -2354,6 +2354,10 @@ Whelan                    Expires 15 June 2027                 [Page 42]
 Internet-Draft                Chio Protocol                December 2026
 
 
+   Implementations MUST bound message sizes, nesting, delegation depth
+   and outstanding reservations before allocating unbounded state.  They
+   MUST fail closed on exhaustion.  A deployment MUST authenticate and
+   protect its transport against disclosure and modification.  This
    profile makes no claim about the key exchange used by that transport.
    An attacker able to restore an old database could undo revocation and
    replay state.  Deployments MUST protect that state against rollback
@@ -2398,10 +2402,6 @@ Internet-Draft                Chio Protocol                December 2026
               DOI 10.6028/NIST.FIPS.180-4, August 2015,
               <https://doi.org/10.6028/NIST.FIPS.180-4>.
 
-   [FIPS204]  National Institute of Standards and Technology, "Module-
-              Lattice-Based Digital Signature Standard", FIPS PUB 204,
-              DOI 10.6028/NIST.FIPS.204, August 2024,
-              <https://doi.org/10.6028/NIST.FIPS.204>.
 
 
 
@@ -2409,6 +2409,11 @@ Whelan                    Expires 15 June 2027                 [Page 43]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+   [FIPS204]  National Institute of Standards and Technology, "Module-
+              Lattice-Based Digital Signature Standard", FIPS PUB 204,
+              DOI 10.6028/NIST.FIPS.204, August 2024,
+              <https://doi.org/10.6028/NIST.FIPS.204>.
 
    [FIPS205]  National Institute of Standards and Technology, "Stateless
               Hash-Based Digital Signature Standard", FIPS PUB 205,
@@ -2454,17 +2459,17 @@ Internet-Draft                Chio Protocol                December 2026
               RFC 7942, DOI 10.17487/RFC7942, July 2016,
               <https://www.rfc-editor.org/rfc/rfc7942>.
 
-   [RFC8792]  Watsen, K., Auerswald, E., Farrel, A., and Q. Wu,
-              "Handling Long Lines in Content of Internet-Drafts and
-              RFCs", RFC 8792, DOI 10.17487/RFC8792, June 2020,
-              <https://www.rfc-editor.org/rfc/rfc8792>.
-
 
 
 Whelan                    Expires 15 June 2027                 [Page 44]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+   [RFC8792]  Watsen, K., Auerswald, E., Farrel, A., and Q. Wu,
+              "Handling Long Lines in Content of Internet-Drafts and
+              RFCs", RFC 8792, DOI 10.17487/RFC8792, June 2020,
+              <https://www.rfc-editor.org/rfc/rfc8792>.
 
 Appendix A.  Worked Example
 
@@ -2505,13 +2510,8 @@ A.1.  Constructing the Message
    Concatenating the decoded fields yields this 152-octet message, shown
    in hexadecimal.
 
-   =============== NOTE: '\' line wrapping per RFC 8792 ================
 
-   6368696f2e7369676e696e672d777261707065722e763200a6a3bfb572e1ea8cd12c\
-   91bc0d99a4aa6f17d7a37c025e3d734dcdf5eabc8895dcc1b125d25d9787e2fead23\
-   7ca283eff9e4bdf5bb5e4aeaf7bc8089f2f819a0efb7a8298f905ae743dbe2152e16\
-   2415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a3\
-   7ea9fec3da351983536f72785d7ab707
+
 
 
 
@@ -2521,6 +2521,14 @@ Whelan                    Expires 15 June 2027                 [Page 45]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+   =============== NOTE: '\' line wrapping per RFC 8792 ================
+
+   6368696f2e7369676e696e672d777261707065722e763200a6a3bfb572e1ea8cd12c\
+   91bc0d99a4aa6f17d7a37c025e3d734dcdf5eabc8895dcc1b125d25d9787e2fead23\
+   7ca283eff9e4bdf5bb5e4aeaf7bc8089f2f819a0efb7a8298f905ae743dbe2152e16\
+   2415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a3\
+   7ea9fec3da351983536f72785d7ab707
 
 A.2.  Verifying the Signature
 
@@ -2562,14 +2570,6 @@ A.2.  Verifying the Signature
    ubtlKopLEqytFtWfvCE2KLADV8oAupAQDzNkMY3uFcrHsyeo4u4rdS-BM0gnlSCXbxTZ\
    eW7VSVve1S3Hh3A205WUQe3VYsLPxkAoqeSeOBEH8_9fkfqgFZDMZcp2yebOq00Mn9bB\
    jlVzo8ItX2Y8dxgczkaM_KlEHyl0ul2gWtyvBPDnncvyDbaqPXdnmfUVfB25F5KfW1Ex\
-   RFKfEh9XNaCBc81qU84TSCB2_rF30YU6l49ObkYf-ps8oEEC0U-tmQc8ItsUkpGkbRMf\
-   2ixhHc8hH9xfIniD9RUhWCwcltldsjg7p0neMnrqLXG7biiBB_ZlmkIG9ip7W6dJ8l05\
-   b-o0vTE554sjKXcwb8v9jtak1IHlga-eB9LKTV7zQYdpEM6o6f0Cr60lR6l5S8roDweL\
-   HJ8eNNz47Pxa3g8rKZDqAlV64gMBf0sdXe5K8E-4Cf2jBgyEY3DvP17d0Kix3xdaUskM\
-   Ne-_jSjqGocD4U6VR19gpnA-KbCZ3UCpIjd3UI0QDpY3GAJtnIMIq2KE_jRUj21cj17w\
-   11K0N3VnsY7DRMGREZ-cWCqKXNDB61mR9T6BcNNiaEJtimPVJ38INku6Y1Vp72j1iEc3\
-   TEn2CcTtgWlIRKBya9re3qWzO3OTf-yAEr-6PIWXaosQXTgs1_UPTFhKmqcyEt9CdQhn\
-   Q2fy30gHYPUl5F4uUzzzOrjvWturdTw4nnVdPDlHFGC5LtN9ZuJVnXLGmFNgfx4dDy5k\
 
 
 
@@ -2578,6 +2578,14 @@ Whelan                    Expires 15 June 2027                 [Page 46]
 Internet-Draft                Chio Protocol                December 2026
 
 
+   RFKfEh9XNaCBc81qU84TSCB2_rF30YU6l49ObkYf-ps8oEEC0U-tmQc8ItsUkpGkbRMf\
+   2ixhHc8hH9xfIniD9RUhWCwcltldsjg7p0neMnrqLXG7biiBB_ZlmkIG9ip7W6dJ8l05\
+   b-o0vTE554sjKXcwb8v9jtak1IHlga-eB9LKTV7zQYdpEM6o6f0Cr60lR6l5S8roDweL\
+   HJ8eNNz47Pxa3g8rKZDqAlV64gMBf0sdXe5K8E-4Cf2jBgyEY3DvP17d0Kix3xdaUskM\
+   Ne-_jSjqGocD4U6VR19gpnA-KbCZ3UCpIjd3UI0QDpY3GAJtnIMIq2KE_jRUj21cj17w\
+   11K0N3VnsY7DRMGREZ-cWCqKXNDB61mR9T6BcNNiaEJtimPVJ38INku6Y1Vp72j1iEc3\
+   TEn2CcTtgWlIRKBya9re3qWzO3OTf-yAEr-6PIWXaosQXTgs1_UPTFhKmqcyEt9CdQhn\
+   Q2fy30gHYPUl5F4uUzzzOrjvWturdTw4nnVdPDlHFGC5LtN9ZuJVnXLGmFNgfx4dDy5k\
    GrH9mnps17cLC_eIbaxvEkrBu6C6WXdTgVjUKZl_XYtwekZK7fE3MwlVxvIBoDUGvYkN\
    sZUEQcmj0mwLHlOtEgOfAH0bkdBsG3_JAzJRNlFQJ69QLxkg45AfKNX90tnWI_i8TsFb\
    IKWbe8uWPJ1dbCtw-Z146SafkY57nO3rLqMagiYUb_gEnbZdI0VHJWypQyPF3FibWkI_\
@@ -2618,14 +2626,6 @@ Internet-Draft                Chio Protocol                December 2026
    5bG2zxCGm5y0NQRlhRgQ5r9u1VuvMShtcdMXhtOlFHpSL97Sme5olE8JqObDJB4yXGgM\
    JoXeIRhMkSIX8s9MBO_L1UGW-Ccmev7U_Ta30rR6o7pi_L7YxmG-SYiG3Hq0XR9s-WyA\
    Pnk7fzqzi2XHTk9yMugACXg4T6AOtpEWeMDn2PYwxqIP9Khrke51NOvU0UAYYLK36-AF\
-   SsmNXy-fL10_HEgYTJ2VfnUFbaevc7dlxunAPTsM8KZHO35LoSL0uA_nr69TPNfIw-Sj\
-   edycDFRyUAUpcEpINa9PFION3-0weVnFlDViVe2EXmoEVDLFuNmcYaB3S1R5VN5yEdHj\
-   4DtXGviPKDh7F2Ej1F2nUxMMXODe5UTdQ8Eyw7iUl-yGw6iqhiJ25O7BwxF69dIXqv5l\
-   OxpE5z7INTnkMV4TlhzwPH03RrrFIdQvOJwxRDOk7gTituIvewjolELxq6mf2rF66UZH\
-   DND3JIVhRd2dm-6EyJoY3b43YTGpvMRXkYfaYqLPQHbR-kjsYNqJ12b7RHflb1_tm8B8\
-   2a2huUJ-8JA9a-XCq8Dh0N8ceOFFSVjIvHXl2AXBXp9Ps4uXMSASVOiqK_-NoyKyLPwL\
-   1jW-bBna6r2JJXrFx4l8zRfQdb2CfcdTz1JnLTLWEGMcQX2p3DvLMaEC32LMVHLbAEaZ\
-   PGpEds7k5WZ96pH3GCDfT5NDHlBm0blbMDWdA9MjGbAxO8nsliY8Y8K6t-QnmKuaTexe\
 
 
 
@@ -2634,6 +2634,14 @@ Whelan                    Expires 15 June 2027                 [Page 47]
 Internet-Draft                Chio Protocol                December 2026
 
 
+   SsmNXy-fL10_HEgYTJ2VfnUFbaevc7dlxunAPTsM8KZHO35LoSL0uA_nr69TPNfIw-Sj\
+   edycDFRyUAUpcEpINa9PFION3-0weVnFlDViVe2EXmoEVDLFuNmcYaB3S1R5VN5yEdHj\
+   4DtXGviPKDh7F2Ej1F2nUxMMXODe5UTdQ8Eyw7iUl-yGw6iqhiJ25O7BwxF69dIXqv5l\
+   OxpE5z7INTnkMV4TlhzwPH03RrrFIdQvOJwxRDOk7gTituIvewjolELxq6mf2rF66UZH\
+   DND3JIVhRd2dm-6EyJoY3b43YTGpvMRXkYfaYqLPQHbR-kjsYNqJ12b7RHflb1_tm8B8\
+   2a2huUJ-8JA9a-XCq8Dh0N8ceOFFSVjIvHXl2AXBXp9Ps4uXMSASVOiqK_-NoyKyLPwL\
+   1jW-bBna6r2JJXrFx4l8zRfQdb2CfcdTz1JnLTLWEGMcQX2p3DvLMaEC32LMVHLbAEaZ\
+   PGpEds7k5WZ96pH3GCDfT5NDHlBm0blbMDWdA9MjGbAxO8nsliY8Y8K6t-QnmKuaTexe\
    owWVfjCLuvuAHG_rUTjR7C9iJA_iYkZ36wOYFn4wClR4P8F_Y_soygvrdA84wnhoC1jb\
    FSc-QObXb0zUdKC7kKQQn57ErZTAr51i094NUMhAPT-nO0EC4rP0XRE51vpGGb39uzKw\
    9D9XTvuPpqyuYUd1D6bMrIWm8GIUuuoRCE0fI2c4fZxfGTU7tHrh4Ch_GhInKFHVWJHV\
@@ -2674,14 +2682,6 @@ Internet-Draft                Chio Protocol                December 2026
    ZnUikSj-GInCRsRkr02QRGGKg2dKQmJSjqJDgi8sq7bSluOgVB0oEgTLlFYSIp46nzUl\
    Ec99JH_z9B9VagZR0h_sfujs11ndaGMgvc0bT0elUbMNJIbjr1cMm2sbS_qgV0vO9Pbj\
    nNdd2NgCPtqnmHCZwpZpYNJ1UMTcKoU_6PRs0H-ivzU8Ha_hssqlst2S5-ATrdP_PJCB\
-   BsQd30txTfdTv-7ObPMWUcX-nyTAjyTz2bJxMyMeiAv5XfX4hc9nZsHhJtEbgtCBIlRo\
-   2A0k02oR3VwRR95eoX1i_6Zvlts7IwqUUKNrOMXIPlyD-iSncMO7yATE1k4T_dwrGEiJ\
-   n-HQCt7zexliKIb3SQB5DFMf3g2gyKv8BUya3mq-PsUPIJ5a0vlgmXUOgaTkMWgeA6y9\
-   7h3zvrSyCJZ4_VpjQsrygMRZPpi1Yl2H7G8TJx61c8eriHnBtWNZRv7vdA1xO_l5UIW8\
-   ZPZc4bmWHJkLWIXhxZ8fST7ic2c04nM1bVCuuVJBMOmWWwFERfyUdEYejsfEW-EGLiqp\
-   LV3b2K0hMzOZfVc_jYQyGOQedaF4dlkApQExrT6KOo_nV5lqFmMGV-SacxKutfhVQPt4\
-   TvWTLvbD9A5c1TOUELk09tLiqctDO3F8XjMMjaY3jAGHLcvs_2axh3Etd5O9IonIerls\
-   wJxQ-SVAKeqE4NDTTKaRQFjUPoF-qIzIpnqRCklheDcU4f9CySdBoqlpVxil-qA-Bl5T\
 
 
 
@@ -2690,6 +2690,14 @@ Whelan                    Expires 15 June 2027                 [Page 48]
 Internet-Draft                Chio Protocol                December 2026
 
 
+   BsQd30txTfdTv-7ObPMWUcX-nyTAjyTz2bJxMyMeiAv5XfX4hc9nZsHhJtEbgtCBIlRo\
+   2A0k02oR3VwRR95eoX1i_6Zvlts7IwqUUKNrOMXIPlyD-iSncMO7yATE1k4T_dwrGEiJ\
+   n-HQCt7zexliKIb3SQB5DFMf3g2gyKv8BUya3mq-PsUPIJ5a0vlgmXUOgaTkMWgeA6y9\
+   7h3zvrSyCJZ4_VpjQsrygMRZPpi1Yl2H7G8TJx61c8eriHnBtWNZRv7vdA1xO_l5UIW8\
+   ZPZc4bmWHJkLWIXhxZ8fST7ic2c04nM1bVCuuVJBMOmWWwFERfyUdEYejsfEW-EGLiqp\
+   LV3b2K0hMzOZfVc_jYQyGOQedaF4dlkApQExrT6KOo_nV5lqFmMGV-SacxKutfhVQPt4\
+   TvWTLvbD9A5c1TOUELk09tLiqctDO3F8XjMMjaY3jAGHLcvs_2axh3Etd5O9IonIerls\
+   wJxQ-SVAKeqE4NDTTKaRQFjUPoF-qIzIpnqRCklheDcU4f9CySdBoqlpVxil-qA-Bl5T\
    BZom3XaC-nWnoftr3WweMeDaBMJOivo4Wos3DcPWw6CcrH6VRRmqJeTaj2iI8nE6thJy\
    NFBWzjUf54gimOsZXdJGGRJS8lV-amJ7ZuvE06fKUxd1NuT6dKjCZ7YEzNdDNXJ-LJZY\
    10iV31SPEy4eKXLWQmtxIX0SpU8Kyi0iBlpD989n4a-AuDMhL49HaU-gY9xvIWuh1rj9\
@@ -2728,14 +2736,6 @@ Appendix B.  Test Vectors
    that order.  The last four lines are hexadecimal.  The two SHA-256
    checksums aid comparison and are outside the signed input.
 
-   capability
-   chio.capability.v1
-   44b306022999947c271399e4d679590aeabe94212a52e6c3c6f4861097259eef
-   6534c7e1037bd4c35b5906f161741ab04f87bdc2dd6860ead0c219721e25071d
-   8b0a1f85b42fc2f1153351a683e54eb6f402665a6a6ae8005b7f01b111b53454
-   ac6fa50522101c68d6abfe278cd6382c7a5582a63accc34a6e418a8ce5e544a1
-
-
 
 
 
@@ -2745,6 +2745,13 @@ Whelan                    Expires 15 June 2027                 [Page 49]
 
 Internet-Draft                Chio Protocol                December 2026
 
+
+   capability
+   chio.capability.v1
+   44b306022999947c271399e4d679590aeabe94212a52e6c3c6f4861097259eef
+   6534c7e1037bd4c35b5906f161741ab04f87bdc2dd6860ead0c219721e25071d
+   8b0a1f85b42fc2f1153351a683e54eb6f402665a6a6ae8005b7f01b111b53454
+   ac6fa50522101c68d6abfe278cd6382c7a5582a63accc34a6e418a8ce5e544a1
 
    receipt
    chio.receipt.v1
@@ -2784,13 +2791,6 @@ Author's Address
    Connor Whelan
    Backbay Industries
    Email: connor@backbay.io
-
-
-
-
-
-
-
 
 
 

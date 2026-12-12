@@ -27,6 +27,7 @@ make -C spec/ietf check
 make -C spec/ietf submission-check
 python3 -B spec/ietf/vectors/verify.py
 node spec/ietf/vectors/check-appendix.mjs
+node spec/ietf/vectors/check-approval.mjs
 ```
 
 Both make checks are local. They compare fresh expanded XML and text, prepped XML excluding prepTime, extracted PDF text and rasterized pages. They check font pins, writer diagnostics, column widths and idnits. Only submission-check treats a stale document date as fatal. The cryptographic checks are separate from document rendering.

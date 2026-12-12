@@ -71,3 +71,15 @@ with Node.js 26.7.0. This reads the prepped XML, unfolds the example,
 checks its wrapper bytes, verifies the signature and rejects the same
 signature over a changed schema and a changed body independently.
 This path uses Node's OpenSSL backend and no private key.
+
+## Threshold approval projection
+
+Run `node spec/ietf/vectors/check-approval.mjs` with Node.js 26.7.0.
+It creates ephemeral ML-DSA-87 keys and independently verifies outer,
+link and root signatures. It compares the reconstructed projection
+with an explicitly constructed unsigned object. Re-signing preserves
+identity, while changing the issuer, a limit or application data named
+`signature` changes it. A valid outer signature cannot rescue an
+invalid embedded signature. The signed-token hash differs from the
+required projection. These partial synthetic objects isolate identity
+and do not exercise grant validation or a kernel.
