@@ -293,11 +293,16 @@ pub(crate) fn cmd_trust_credit_backtest_export(
             )
         })?;
         let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_credit_backtest_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
+            &trusted_certification_keys,
             None,
             &query,
             &trusted_kernel_keys,
@@ -356,6 +361,10 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
                     .to_string(),
             )
         })?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_signed_credit_provider_risk_package(
             &receipt_store,
@@ -363,6 +372,7 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
             backend.authority_seed_path,
             backend.authority_db_path,
             backend.certification_registry_file,
+            &trusted_certification_keys,
             None,
             &query,
         )?

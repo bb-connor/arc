@@ -792,6 +792,10 @@ pub(crate) fn cmd_trust_capital_allocation_issue(
             )
         })?;
         let capital_authority = require_local_capital_authority(capital_authority_keys)?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -803,6 +807,7 @@ pub(crate) fn cmd_trust_capital_allocation_issue(
             backend.authority_seed_path,
             backend.authority_db_path,
             backend.certification_registry_file,
+            &trusted_certification_keys,
             &request,
             &capital_authority,
         )?
@@ -852,11 +857,16 @@ pub(crate) fn cmd_trust_credit_facility_evaluate(
             )
         })?;
         let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_credit_facility_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
+            &trusted_certification_keys,
             None,
             &query,
             &trusted_kernel_keys,
@@ -913,6 +923,10 @@ pub(crate) fn cmd_trust_credit_facility_issue(
                     .to_string(),
             )
         })?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -924,6 +938,7 @@ pub(crate) fn cmd_trust_credit_facility_issue(
             authority_seed_path: backend.authority_seed_path,
             authority_db_path: backend.authority_db_path,
             certification_registry_file: backend.certification_registry_file,
+            trusted_certification_keys: &trusted_certification_keys,
             issuance_policy: None,
             query: &request.query,
             supersedes_artifact_id: request.supersedes_facility_id.as_deref(),
@@ -1037,11 +1052,16 @@ pub(crate) fn cmd_trust_credit_bond_evaluate(
             )
         })?;
         let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_credit_bond_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
+            &trusted_certification_keys,
             None,
             &query,
             &trusted_kernel_keys,
@@ -1098,6 +1118,10 @@ pub(crate) fn cmd_trust_credit_bond_issue(
                     .to_string(),
             )
         })?;
+        let trusted_certification_keys =
+            chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+                backend.trusted_certification_keys,
+            )?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -1109,6 +1133,7 @@ pub(crate) fn cmd_trust_credit_bond_issue(
             authority_seed_path: backend.authority_seed_path,
             authority_db_path: backend.authority_db_path,
             certification_registry_file: backend.certification_registry_file,
+            trusted_certification_keys: &trusted_certification_keys,
             issuance_policy: None,
             query: &request.query,
             supersedes_artifact_id: request.supersedes_bond_id.as_deref(),

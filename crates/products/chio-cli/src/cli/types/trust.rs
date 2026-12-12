@@ -833,6 +833,13 @@ pub(crate) enum TrustCapitalAllocationCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
         /// Trusted capital execution authority public key (hex). Repeat for
         /// each key. Local issuance without --control-url refuses when unset.
         #[arg(long = "capital-authority-key")]
@@ -871,6 +878,13 @@ pub(crate) enum TrustCreditFacilityCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Issue and persist a signed facility artifact from deterministic facility policy.
@@ -905,6 +919,13 @@ pub(crate) enum TrustCreditFacilityCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// List persisted credit facility artifacts.
@@ -967,6 +988,13 @@ pub(crate) enum TrustCreditBondCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Issue and persist a signed bond artifact from deterministic bond policy.
@@ -1001,6 +1029,13 @@ pub(crate) enum TrustCreditBondCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Simulate bonded execution under an operator control policy without mutating state.
@@ -1182,6 +1217,13 @@ pub(crate) enum TrustCreditBacktestCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 }
 
@@ -1219,6 +1261,13 @@ pub(crate) enum TrustProviderRiskPackageCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 }
 
@@ -1463,6 +1512,13 @@ pub(crate) enum TrustUnderwritingInputCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 }
 
@@ -1494,6 +1550,13 @@ pub(crate) enum TrustUnderwritingDecisionCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Simulate an alternative underwriting policy against canonical evidence without persisting a decision.
@@ -1525,6 +1588,13 @@ pub(crate) enum TrustUnderwritingDecisionCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Issue and persist a signed underwriting decision artifact.
@@ -1553,6 +1623,13 @@ pub(crate) enum TrustUnderwritingDecisionCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url a certification whose signer is not one of these
+        /// keys gives no positive underwriting evidence, and with none no
+        /// certification does. With --control-url the service's own keys
+        /// decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
         /// Optional prior decision ID this new artifact supersedes.
         #[arg(long)]
         supersedes_decision_id: Option<String>,

@@ -107,6 +107,9 @@ pub(crate) struct BudgetQueryBackend<'a> {
     pub(crate) query: QueryBackend<'a>,
     pub(crate) budget_db_path: Option<&'a Path>,
     pub(crate) certification_registry_file: Option<&'a Path>,
+    /// Raw `--trusted-certification-key` values. Parsed and used only
+    /// without --control-url; with it the service's own keys decide.
+    pub(crate) trusted_certification_keys: &'a [String],
     /// Optional authority seed file used to derive the trusted kernel key
     /// for local reputation scoring. Plumbing this through means receipts
     /// signed by the local kernel are not silently filtered out as unsigned.
@@ -120,6 +123,9 @@ pub(crate) struct SignedQueryBackend<'a> {
     pub(crate) authority_seed_path: Option<&'a Path>,
     pub(crate) authority_db_path: Option<&'a Path>,
     pub(crate) certification_registry_file: Option<&'a Path>,
+    /// Raw `--trusted-certification-key` values. Parsed and used only
+    /// without --control-url; with it the service's own keys decide.
+    pub(crate) trusted_certification_keys: &'a [String],
 }
 
 pub(crate) fn load_json_or_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, CliError> {

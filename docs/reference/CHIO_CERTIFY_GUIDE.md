@@ -236,6 +236,11 @@ The flag is read by:
 - `chio certify registry consume` without `--control-url`
 - `chio certify registry list`, `get` and `resolve` without `--control-url`,
   which use it only to report `signerPinned`
+- the local `chio trust` report commands that read certification evidence
+  for underwriting, without `--control-url`: `underwriting-input export`,
+  `underwriting-decision evaluate`, `simulate` and `issue`, `facility evaluate`
+  and `issue`, `bond evaluate` and `issue`, `credit-backtest export`,
+  `provider-risk-package export` and `capital-allocation issue`
 - `chio trust serve`, which applies its keys to the publish, network publish
   and consume routes and to the public generic listings
 
