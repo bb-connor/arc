@@ -63,7 +63,9 @@ try {
   configuration. Signing does not prove activation, reserve a replay nonce
   or authorize execution.
 - `@chio-protocol/sdk/invariants` exposes canonical JSON, hashing, signing,
-  receipt, capability, and manifest helpers.
+  receipt, capability, and manifest helpers. Pending card a8ae: the capability checker also checks that the final
+  delegatee equals the subject, and its result lists `restrictions_not_evaluated`.
+  A result is not an authorization while that list is non-empty.
 
 `ReceiptQueryClient` calls the trust service at its `--web-listen` URL. That
 listener uses the public TLS profile with its own certificate and carries the

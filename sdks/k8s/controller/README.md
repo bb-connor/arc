@@ -54,7 +54,9 @@ If the Chio sidecar is unreachable at mint time (HTTP transport error or
 5xx), the reconciler **records a warning event and requeues** with
 exponential backoff. It does **not** persist an empty / placeholder
 capability, so Pods created by the Job remain ungoverned and will be
-rejected by the Chio admission webhook. Receipt submission uses a bounded
+rejected by the Chio admission webhook. (Pending card a8ae: the webhook
+refuses a capability carrying a restriction it cannot enforce, and any
+unknown member.) Receipt submission uses a bounded
 exponential backoff (`DefaultRetryPolicy`: base 2s, cap 2m, max 8 attempts);
 once attempts are exhausted the reconciler surfaces `ChioReceiptDropped`
 and allows the finalizer to be removed so that the Job is not wedged

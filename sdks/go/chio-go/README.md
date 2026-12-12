@@ -4,7 +4,9 @@ Pure-Go SDK for the Chio trust and receipt-control plane.
 
 Current scope:
 
-- pure-Go invariant helpers backed by the shared bindings vectors
+- pure-Go invariant helpers backed by the shared bindings vectors. Pending card a8ae: the capability checker also checks that the final
+  delegatee equals the subject, and its result lists `restrictions_not_evaluated`.
+  A result is not an authorization while that list is non-empty.
 - remote HTTP transport helpers for JSON-RPC over streamable HTTP
 - beta `Client` and `Session` APIs for initialize/session, tools/resources/prompts, notifications, tasks, and nested callbacks
 - auth discovery helpers and hosted OAuth flow helpers

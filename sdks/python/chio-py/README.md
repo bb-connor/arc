@@ -39,7 +39,9 @@ finally:
 - `ReceiptQueryClient` wraps `GET /v1/receipts/query` with typed parameters and
   pagination helpers.
 - `chio.invariants` provides canonical JSON, hashing, signing, capability,
-  receipt, and manifest verification helpers.
+  receipt, and manifest verification helpers. Pending card a8ae: the capability checker also checks that the final
+  delegatee equals the subject, and its result lists `restrictions_not_evaluated`.
+  A result is not an authorization while that list is non-empty.
 - `chio.mcp` verifies the `_meta.chioEvidence` a Chio MCP edge attaches to
   every `tools/call` result (`pip install "chio-sdk[mcp]"` for the session
   wrapper). `verify_mcp_result` checks the receipt against an operator-pinned

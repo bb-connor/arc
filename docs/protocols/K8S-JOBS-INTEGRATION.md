@@ -11,7 +11,10 @@
 Chio already ships K8s primitives:
 
 - `ChioPolicy` CRD -- declares capability scopes and selectors
-- Validating webhook -- rejects pods that violate policy
+- Validating webhook -- rejects pods that violate policy. Pending card
+  a8ae: the webhook refuses a capability carrying any restriction it cannot
+  enforce (caveats, attenuations, budgets, delegation chain, grant
+  constraints, `dpop_required`, `max_*`) and any unknown member.
 - Mutating webhook -- injects Chio sidecar into annotated pods
 
 These work at pod admission time. But Kubernetes Jobs and CronJobs have a
