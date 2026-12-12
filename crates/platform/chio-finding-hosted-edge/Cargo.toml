@@ -35,12 +35,13 @@ x509-parser = { workspace = true }
 zeroize = { workspace = true }
 rustls = { workspace = true }
 webpki = { workspace = true }
+chio-tls = { workspace = true }
 
 [dev-dependencies]
 chio-core = { workspace = true }
 chio-spec-validate = { workspace = true }
 chio-test-support = { workspace = true }
-rcgen = "0.13"
+rcgen = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }

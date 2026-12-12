@@ -427,7 +427,7 @@ pub(crate) fn run() {
             print_config,
         } => receipt_retention.into_config().and_then(|policy| {
             cmd_start(
-                transport.into(),
+                transport.into_config(ProfileWhenAbsent::Refuse)?,
                 &listen,
                 receipt_store.as_deref().or(receipt_db.as_deref()),
                 policy,

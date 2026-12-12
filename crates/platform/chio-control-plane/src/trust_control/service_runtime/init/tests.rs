@@ -30,11 +30,11 @@ async fn trust_transport_denies_public_plaintext_before_store_creation(
 async fn trust_transport_serves_authenticated_requests_over_tls(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
-    let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+    let fixture = chio_pki::fixtures::chio_fixture(&["localhost"])?;
     let cert = directory.path().join("cert.pem");
     let key = directory.path().join("key.pem");
-    std::fs::write(&cert, identity.cert.pem())?;
-    std::fs::write(&key, identity.key_pair.serialize_pem())?;
+    std::fs::write(&cert, format!("{}{}", fixture.leaf_pem, fixture.root_pem))?;
+    std::fs::write(&key, &fixture.leaf_key_pem)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -51,14 +51,17 @@ async fn trust_transport_serves_authenticated_requests_over_tls(
         tls_cert: Some(cert),
         tls_key: Some(key),
         allow_plaintext: false,
+        tls_profile: Default::default(),
     };
     let server = tokio::spawn(super::serve_async(
         config, None, None, None, None, None, None,
     ));
     let client = reqwest::Client::builder()
         .no_proxy()
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            identity.cert.pem().as_bytes(),
+        .tls_backend_preconfigured(chio_tls::chio_client(
+            &chio_tls::ChioTrust::from_roots(vec![fixture.root_der.clone()])?,
+            None,
+            &[b"http/1.1"],
         )?)
         .build()?;
     let response = tokio::time::timeout(Duration::from_secs(5), async {

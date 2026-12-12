@@ -17,6 +17,8 @@ data:
       listen [::]:8443 ssl;
       server_name @PUBLIC_HOST@;
       ssl_protocols TLSv1.3;
+      # Hybrid post-quantum groups only. The proxy image must be built against OpenSSL 3.5 or later.
+      ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024;
       ssl_certificate /run/chio/tls/tls.crt;
       ssl_certificate_key /run/chio/tls/tls.key;
       client_max_body_size 4m;

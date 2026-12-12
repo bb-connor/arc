@@ -28,6 +28,8 @@ app.add_middleware(
 )
 ```
 
+An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
 ```python
 from litestar import Litestar
 from chio_asgi import ChioASGIMiddleware
