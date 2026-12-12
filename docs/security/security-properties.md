@@ -132,6 +132,34 @@ Reconcile the generated projection with the reviewed registry before
 checking example completeness. An invented signature example would
 misrepresent the trust boundary.
 
+**Generator candidate.** At `f666cc93d0` the generated Go, Python and
+TypeScript catalogs each contain the same 411 wrapper ids. Relative to
+the channel checkpoint, these are 288 single-role ids, two own-custody
+statements and 121 pending removals. The unsigned bodies and DSSE payload
+are absent. The three economic anchor ids change classification in the
+separate anchor candidate without changing the set of wrapper ids.
+
+Check `check_projection` in
+`scripts/tests/gen-signed-artifact-schemas.test.py` for rejection of
+duplicate, invalid, unsigned and exempt entries. In
+`crates/core/chio-core-types/tests/signed_artifact_registration.rs`,
+`pending_body_freeze_ids_are_exactly_the_ids_without_registry_metadata`
+checks that the ten missing rows match the explicit exceptions. Passing
+that check would still leave ten bodies to register. Before release,
+verify that SDK callers cannot use catalog membership to authorize a
+pending removal such as `chio.federation.transport.peer-auth.v1` or to
+select the previous signing wrapper.
+
+**Session certificate.** At the same revision, the manifest pins
+`spec/schemas/chio-wire/v1/kernel/session-compliance-certificate.schema.json`
+correctly, but its required `crypto_floor` has no counterpart in
+`SessionComplianceCertificateBody` or the captured example under
+`spec/schemas/signed-artifact-examples/chio.session-compliance-certificate.v1/`.
+Regenerate the schema from the five retained fields, remove the obsolete
+property and requirement together, and refresh the manifest and its
+self-hash. Require the captured body to validate and reject a body that
+restores the removed field. Keep the object closed to unknown fields.
+
 **Buyer path.** The existing vendor check at `447a39bd8d` has controls
 in `crates/trust/chio-attest-buyer-core/src/tests.rs` named
 `package_with_no_required_vendor_signer_is_refused` and

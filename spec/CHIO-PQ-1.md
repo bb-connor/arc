@@ -140,7 +140,11 @@ Rules:
 6. Implementations expose one signing helper and one verification helper for
    the wrapper. No path signs a canonical body directly. Generic signing
    helpers in SDKs and bindings take the schema id as an argument and refuse
-   an unregistered id. No helper signs raw caller text.
+   an unregistered id. Catalog membership alone grants no authority.
+   Both helpers must refuse pending removals, unsigned bodies and exempt
+   payload types as wrapper targets. Require the call site's expected
+   role and pins for role-bound ids. Enforce the dedicated custody rules
+   for own-custody statements. No helper signs raw caller text.
 
 ### 3.1 Schema registry
 

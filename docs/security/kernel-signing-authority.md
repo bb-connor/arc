@@ -151,7 +151,7 @@ section 9.12 and the [recovery protocol](../architecture/recoverable-agent-runti
    A changed signer or body must not preserve the binding. A digest match
    alone never grants authority.
 
-**Implementation gap.** At `4a714068aa0859de676565a196dd99f38ed5a63c`,
+**Earlier implementation.** At `4a714068aa0859de676565a196dd99f38ed5a63c`,
 `crates/security/chio-flow/src/recovery_authority.rs` and
 `xtask/src/recovery_authority_vectors.rs` both canonicalize signed
 attestations. That makes the digest depend on signature bytes. The flow
@@ -162,6 +162,24 @@ include `recovery_multiple_owners_require_conjunctive_scoped_coverage`,
 `matching_digest_or_signature_alone_cannot_substitute_for_verified_coverage`.
 Those source checks cover proof handling in that revision. They do not
 establish v2 identity.
+
+**Candidate source review.** At `72f0325c43` both the flow verifier
+and `xtask/src/recovery_authority_vectors/coverage.rs` call
+`authority_coverage_digest`. The helper in
+`crates/core/chio-core-types/src/recovery/authority.rs` requires a checked
+reference for each exact proof. Re-signing a body requires verifying the
+new envelope before computing the same digest. Reusing a reference to
+the previous envelope must fail.
+
+- In `crates/core/chio-core-types/tests/recovery_authority_contracts.rs`,
+  `coverage_rejects_missing_extra_or_ambiguous_refs` checks the mapping.
+- In `crates/security/chio-flow/tests/recovery_authority.rs`,
+  `coverage_matches_xtask_vector` compares the generated digest with an
+  independent calculation and the verifier result. Also check
+  `coverage_digest_survives_resigning`, `coverage_rejects_wrong_domain`
+  and `coverage_does_not_count_unverified_proofs`.
+
+These are test definitions. Wire compatibility and execution remain open.
 
 `TODO(pq-code)` After the reviewed freeze, cross-check the generator
 against the verifier with independently re-signed inputs, reordered
