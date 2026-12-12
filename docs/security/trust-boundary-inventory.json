@@ -1329,6 +1329,7 @@
     "crates/platform/chio-control-plane/src/signed_input.rs::decode::from_wire",
     "crates/platform/chio-control-plane/src/transaction_passport_risk.rs::graph_bound_signed_risk_report::from_wire",
     "crates/platform/chio-control-plane/src/transaction_passport_risk.rs::graph_bound_signed_risk_report::from_wire",
+    "crates/platform/chio-control-plane/src/trust_control/caller_credentials.rs::decode::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs::current_admission_view::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs::live_admission_epoch::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs::verify_current_admission_authorities::from_wire",
@@ -17381,6 +17382,7 @@
     "crates/platform/chio-control-plane/src/signed_input.rs::decode::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/transaction_passport_risk.rs::graph_bound_signed_risk_report::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/transaction_passport_risk.rs::graph_bound_signed_risk_report::from_wire#2::decode_signed",
+    "crates/platform/chio-control-plane/src/trust_control/caller_credentials.rs::decode::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs::current_admission_view::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs::live_admission_epoch::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs::verify_current_admission_authorities::from_wire#1::decode_signed",
@@ -18959,6 +18961,7 @@
       "handle_structured_budget_reverse::request-json::StructuredBudgetFencedReverseRequest"
     ],
     "crates/platform/chio-control-plane/src/trust_control/caller_credentials.rs": [
+      "decode::original-json-reader::UntrustedJsonText",
       "from_toml_str::format-toml::from_str"
     ],
     "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs": [
@@ -19228,7 +19231,7 @@
     ],
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/client/transport.rs": [
       "read_capped_json::shared-reader::crates/platform/chio-control-plane/src/json_input.rs::read",
-      "request_internal_get_json::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/client/transport.rs::read_capped_json",
+      "request_internal_peer_json::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/client/transport.rs::read_capped_json",
       "request_json_capped::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/client/transport.rs::read_capped_json",
       "request_json_without_service_auth::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/client/transport.rs::read_capped_json"
     ],

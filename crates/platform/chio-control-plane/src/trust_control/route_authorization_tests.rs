@@ -2,21 +2,24 @@ use std::collections::BTreeMap;
 
 use axum::body::Body;
 use axum::extract::Query;
+use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, Request as HttpRequest};
 use axum::routing::{MethodFilter, MethodRouter};
 use axum::{Extension, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use chio_core::crypto::Keypair;
 use chio_security_types::clock::FixedClock;
 use chio_test_support::prelude::*;
 use tower::ServiceExt;
 
 use super::super::caller_credentials::tests::{
-    config, credential, fresh_nonce, peer, signed_peer_headers, signed_peer_headers_for,
-    test_nonce_cache, test_peer_replay_store, withhold_peer_scope, DEPLOYMENT, REPLICA_SCOPES,
-    SELF_NODE,
+    config, credential, fresh_nonce, peer, sealed_peer_request, sealed_peer_request_for,
+    test_nonce_cache, test_peer_replay_store, withhold_peer_scope, SealedPeer, DEPLOYMENT,
+    REPLICA_SCOPES, SELF_NODE,
 };
 use super::super::caller_credentials::{
-    sign_cluster_peer_request, AuthenticatedPeer, PeerAddressing, TrustAccess, TrustAccessConfig,
+    seal_cluster_peer_request, AuthenticatedPeer, PeerAddressing, TrustAccess, TrustAccessConfig,
     CLUSTER_PEER_SIGNATURE_MAX_AGE_SECS, CLUSTER_PEER_SIGNATURE_SCHEME,
 };
 use super::*;
@@ -424,32 +427,84 @@ async fn send(
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn peer_headers(keypair: &Keypair, node: &str, rule: &RouteRule, query: &str) -> HeaderMap {
-    signed_request_headers(keypair, node, rule.method.as_str(), rule, query, b"")
+/// A sealed peer request as sent: the node id and content-type headers and
+/// the envelope body.
+#[derive(Clone, Debug)]
+struct PeerCall {
+    headers: HeaderMap,
+    body: Vec<u8>,
 }
 
-fn signed_request_headers(
+impl PeerCall {
+    fn from_sealed(sealed: &SealedPeer) -> Self {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CLUSTER_NODE_ID_HEADER,
+            HeaderValue::from_str(&sealed.node_id).test_unwrap(),
+        );
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        Self {
+            headers,
+            body: sealed.bytes.clone(),
+        }
+    }
+}
+
+/// A `POST` peer request for `rule` with an empty inner body.
+fn peer_call(keypair: &Keypair, node: &str, rule: &RouteRule, query: &str) -> PeerCall {
+    sealed_call(keypair, node, rule.method.as_str(), rule, query, b"")
+}
+
+fn sealed_call(
     keypair: &Keypair,
     node: &str,
     method: &str,
     rule: &RouteRule,
     query: &str,
-    body: &[u8],
-) -> HeaderMap {
+    inner: &[u8],
+) -> PeerCall {
+    PeerCall::from_sealed(&sealed_for_rule(keypair, node, method, rule, query, inner))
+}
+
+fn sealed_for_rule(
+    keypair: &Keypair,
+    node: &str,
+    method: &str,
+    rule: &RouteRule,
+    query: &str,
+    inner: &[u8],
+) -> SealedPeer {
     let path = concrete(rule.path);
     let target = PeerRequestTarget {
         method,
         path: &path,
         query,
-        body,
+        body: inner,
     };
-    signed_peer_headers(
+    sealed_peer_request(
         keypair,
         node,
         &target,
         i64::try_from(NOW).test_unwrap(),
         Some(4),
     )
+}
+
+async fn call_peer(
+    router: &Router,
+    rule: &RouteRule,
+    query: &str,
+    call: PeerCall,
+) -> (StatusCode, String) {
+    send(
+        router,
+        rule.method.as_str(),
+        rule,
+        query,
+        call.headers,
+        call.body,
+    )
+    .await
 }
 
 fn rows(credentials: &[RouteCredential]) -> impl Iterator<Item = &'static RouteRule> + '_ {
@@ -470,6 +525,7 @@ const CREDENTIAL_ROUTES: [RouteCredential; 2] =
 
 const UNKNOWN_CREDENTIAL: &str = "missing or invalid trust-control credential";
 const UNAUTHENTICATED_PEER: &str = "missing or invalid cluster peer authentication";
+const HEADER_CREDENTIAL_REFUSED: &str = "cluster peer authentication headers are not accepted";
 
 /// A `HEAD` request's status and `WWW-Authenticate` challenge.
 async fn head(
@@ -672,7 +728,7 @@ async fn tenant_credential_cross_tenant_read_refused() {
 async fn peer_credential_refused_on_public_routes() {
     let fixture = fixture();
     for rule in rows(&CREDENTIAL_ROUTES).filter(|rule| rule.listener == Listener::Public) {
-        let signed = peer_headers(&fixture.node_b, NODE_B, rule, "");
+        let signed = peer_call(&fixture.node_b, NODE_B, rule, "").headers;
         let (status, body) = call(&fixture.public, rule, "", signed.clone()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", rule.path);
         assert!(body.contains("cluster peer authentication is refused on a caller route"));
@@ -700,12 +756,12 @@ async fn caller_credential_refused_on_peer_routes() {
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", rule.path);
             assert!(body.contains("caller credentials are refused on a cluster peer route"));
         }
-        let mut both = peer_headers(&fixture.node_b, NODE_B, rule, "");
-        both.insert(
+        let mut both = peer_call(&fixture.node_b, NODE_B, rule, "");
+        both.headers.insert(
             AUTHORIZATION,
             HeaderValue::from_static("Bearer kernel-secret"),
         );
-        let (status, body) = call(&fixture.internal, rule, "", both).await;
+        let (status, body) = call_peer(&fixture.internal, rule, "", both).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", rule.path);
         assert!(
             body.contains("caller credentials are refused on a cluster peer route"),
@@ -720,20 +776,20 @@ async fn pinned_peers_reach_peer_routes_within_their_scopes() {
     let fixture = fixture();
     for rule in rows(&[RouteCredential::Peer]) {
         let query = "afterSeq=9";
-        let signed = peer_headers(&fixture.node_b, NODE_B, rule, query);
-        let (status, body) = call(&fixture.internal, rule, query, signed).await;
+        let signed = peer_call(&fixture.node_b, NODE_B, rule, query);
+        let (status, body) = call_peer(&fixture.internal, rule, query, signed).await;
         assert_eq!(status, StatusCode::OK, "{} {body}", rule.path);
         assert_eq!(body, format!("peer:{NODE_B}"));
-        let signed = peer_headers(&fixture.node_c, NODE_C, rule, query);
-        let (status, body) = call(&fixture.internal, rule, query, signed).await;
+        let signed = peer_call(&fixture.node_c, NODE_C, rule, query);
+        let (status, body) = call_peer(&fixture.internal, rule, query, signed).await;
         if rule.scope == Some(Scope::ClusterOpeningsReplicate) {
             assert_eq!(status, StatusCode::FORBIDDEN, "{}", rule.path);
             assert!(body.contains("cluster peer lacks scope cluster-openings:replicate"));
         } else {
             assert_eq!(status, StatusCode::OK, "{} {body}", rule.path);
         }
-        let replayed = peer_headers(&fixture.node_b, NODE_B, rule, "afterSeq=0");
-        let (status, body) = call(&fixture.internal, rule, query, replayed).await;
+        let replayed = peer_call(&fixture.node_b, NODE_B, rule, "afterSeq=0");
+        let (status, body) = call_peer(&fixture.internal, rule, query, replayed).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", rule.path);
         assert!(
             body.contains("does not verify under a pinned key"),
@@ -801,7 +857,7 @@ async fn internal_routes_absent_from_public_listener() {
     let fixture = fixture();
     for rule in ROUTE_TABLE {
         let headers = match rule.credential {
-            RouteCredential::Peer => peer_headers(&fixture.node_b, NODE_B, rule, ""),
+            RouteCredential::Peer => peer_call(&fixture.node_b, NODE_B, rule, "").headers,
             _ => bearer("kernel-secret"),
         };
         let wrong = match rule.listener {
@@ -834,16 +890,20 @@ async fn service_token_secret_no_longer_authenticates_cluster_routes() {
         let mut headers = HeaderMap::new();
         headers.insert(CLUSTER_NODE_ID_HEADER, HeaderValue::from_static(NODE_B));
         headers.insert(
-            CLUSTER_AUTH_ISSUED_AT_HEADER,
+            "x-chio-cluster-auth-issued-at",
             HeaderValue::from_str(&issued_at.to_string()).test_unwrap(),
         );
         headers.insert(
-            CLUSTER_AUTH_SIGNATURE_HEADER,
+            "x-chio-cluster-auth-signature",
             HeaderValue::from_str(&hmac).test_unwrap(),
         );
         let (status, body) = call(&fixture.internal, rule, "", headers).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", rule.path);
-        assert!(body.contains(UNAUTHENTICATED_PEER), "{} {body}", rule.path);
+        assert!(
+            body.contains(HEADER_CREDENTIAL_REFUSED),
+            "{} {body}",
+            rule.path
+        );
     }
     for rule in rows(&CREDENTIAL_ROUTES) {
         let (status, body) = call(
@@ -897,23 +957,20 @@ async fn peer_partition_body_is_bound_by_the_signature() {
     let fixture = fixture();
     let rule = peer_row("/v1/internal/cluster/partition");
     assert_eq!(rule.method, RouteMethod::Post);
-    let signed_body = br#"{"blocked":["https://node-c.example:9101"]}"#.to_vec();
-    let headers = signed_request_headers(&fixture.node_b, NODE_B, "POST", rule, "", &signed_body);
-    let (status, body) = send(
-        &fixture.internal,
-        "POST",
-        rule,
-        "",
-        headers.clone(),
-        br#"{"blocked":[]}"#.to_vec(),
-    )
-    .await;
+    let signed_body = br#"{"blocked":["https://node-c.example:9101"]}"#;
+    let sealed = sealed_for_rule(&fixture.node_b, NODE_B, "POST", rule, "", signed_body);
+    let swapped = sealed.edited(|envelope| {
+        envelope.body = URL_SAFE_NO_PAD.encode(br#"{"blocked":[]}"#);
+    });
+    let (status, body) =
+        call_peer(&fixture.internal, rule, "", PeerCall::from_sealed(&swapped)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
-        body.contains("cluster peer request body does not match its signed digest"),
+        body.contains("cluster peer signature does not verify under a pinned key"),
         "{body}"
     );
-    let (status, body) = send(&fixture.internal, "POST", rule, "", headers, signed_body).await;
+    let (status, body) =
+        call_peer(&fixture.internal, rule, "", PeerCall::from_sealed(&sealed)).await;
     assert_eq!((status, body), (StatusCode::OK, format!("peer:{NODE_B}")));
 }
 
@@ -921,10 +978,10 @@ async fn peer_partition_body_is_bound_by_the_signature() {
 async fn peer_request_replay_refused() {
     let fixture = fixture();
     let rule = peer_row("/v1/internal/cluster/status");
-    let headers = peer_headers(&fixture.node_b, NODE_B, rule, "");
-    let (status, _) = call(&fixture.internal, rule, "", headers.clone()).await;
+    let sealed = peer_call(&fixture.node_b, NODE_B, rule, "");
+    let (status, _) = call_peer(&fixture.internal, rule, "", sealed.clone()).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = call(&fixture.internal, rule, "", headers).await;
+    let (status, body) = call_peer(&fixture.internal, rule, "", sealed).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
         body.contains("cluster peer nonce was already used"),
@@ -933,17 +990,22 @@ async fn peer_request_replay_refused() {
 }
 
 #[tokio::test]
-async fn peer_route_body_over_bound_refused() {
+async fn peer_route_inner_body_over_64k_is_413() {
     let fixture = fixture();
     let rule = peer_row("/v1/internal/cluster/partition");
     let oversized = vec![b'x'; PEER_ROUTE_MAX_BODY_BYTES + 1];
-    let headers = signed_request_headers(&fixture.node_b, NODE_B, "POST", rule, "", &oversized);
-    let (status, body) = send(&fixture.internal, "POST", rule, "", headers, oversized).await;
+    let sealed = sealed_call(&fixture.node_b, NODE_B, "POST", rule, "", &oversized);
+    assert!(sealed.body.len() <= PEER_ENVELOPE_MAX_BYTES);
+    let (status, body) = call_peer(&fixture.internal, rule, "", sealed).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert!(
         body.contains("cluster peer request body exceeds its bound"),
         "{body}"
     );
+    let at_bound = vec![b'x'; PEER_ROUTE_MAX_BODY_BYTES];
+    let sealed = sealed_call(&fixture.node_b, NODE_B, "POST", rule, "", &at_bound);
+    let (status, body) = call_peer(&fixture.internal, rule, "", sealed).await;
+    assert_eq!((status, body), (StatusCode::OK, format!("peer:{NODE_B}")));
 }
 
 #[tokio::test]
@@ -954,11 +1016,8 @@ async fn head_follows_get_rows() {
         .filter(|rule| rule.method == RouteMethod::Get)
     {
         let router = router_for(&fixture, rule);
+        assert_ne!(rule.credential, RouteCredential::Peer, "{}", rule.path);
         let (allowed, refused) = match rule.credential {
-            RouteCredential::Peer => (
-                signed_request_headers(&fixture.node_b, NODE_B, "HEAD", rule, "", b""),
-                HeaderMap::new(),
-            ),
             RouteCredential::Deployment => (bearer("kernel-secret"), HeaderMap::new()),
             RouteCredential::Caller => (bearer("operator-secret"), HeaderMap::new()),
             _ => (HeaderMap::new(), bearer("operator-secret")),
@@ -967,15 +1026,11 @@ async fn head_follows_get_rows() {
         assert_eq!(status, StatusCode::OK, "HEAD {}", rule.path);
         if matches!(
             rule.credential,
-            RouteCredential::Peer | RouteCredential::Deployment | RouteCredential::Caller
+            RouteCredential::Deployment | RouteCredential::Caller
         ) {
             let (status, challenge) = head(router, rule, refused).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "HEAD {}", rule.path);
-            let expected = match rule.credential {
-                RouteCredential::Peer => CLUSTER_PEER_SIGNATURE_SCHEME,
-                _ => "Bearer",
-            };
-            assert_eq!(challenge.as_deref(), Some(expected), "HEAD {}", rule.path);
+            assert_eq!(challenge.as_deref(), Some("Bearer"), "HEAD {}", rule.path);
         }
     }
 }
@@ -992,7 +1047,7 @@ async fn peer_authorization_for_another_receiver_refused() {
         query: "",
         body: &body,
     };
-    let headers = signed_peer_headers_for(
+    let sealed = sealed_peer_request_for(
         &fixture.node_b,
         NODE_B,
         NODE_C,
@@ -1000,7 +1055,8 @@ async fn peer_authorization_for_another_receiver_refused() {
         i64::try_from(NOW).test_unwrap(),
         Some(4),
     );
-    let (status, response) = send(&fixture.internal, "POST", rule, "", headers, body).await;
+    let (status, response) =
+        call_peer(&fixture.internal, rule, "", PeerCall::from_sealed(&sealed)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
         response.contains("cluster peer signature does not verify under a pinned key"),
@@ -1021,7 +1077,7 @@ async fn peer_authorization_for_another_deployment_refused() {
         body: &body,
     };
     let issued_at = i64::try_from(NOW).test_unwrap();
-    let other_deployment = sign_cluster_peer_request(
+    let other_deployment = seal_cluster_peer_request(
         &fixture.node_b,
         &PeerAddressing {
             deployment: "dep-b",
@@ -1034,14 +1090,15 @@ async fn peer_authorization_for_another_deployment_refused() {
         Some(4),
     )
     .test_unwrap();
-    let mut headers = signed_peer_headers(&fixture.node_b, NODE_B, &target, issued_at, Some(4));
-    for (name, value) in [
-        (CLUSTER_AUTH_SIGNATURE_HEADER, other_deployment.signature),
-        (CLUSTER_AUTH_NONCE_HEADER, other_deployment.nonce),
-    ] {
-        headers.insert(name, HeaderValue::from_str(&value).test_unwrap());
-    }
-    let (status, response) = send(&fixture.internal, "POST", rule, "", headers, body).await;
+    let (other_deployment, _) = PeerEnvelope::decode(&other_deployment).test_unwrap();
+    let sealed = sealed_peer_request(&fixture.node_b, NODE_B, &target, issued_at, Some(4)).edited(
+        |envelope| {
+            envelope.signature = other_deployment.signature;
+            envelope.nonce = other_deployment.nonce;
+        },
+    );
+    let (status, response) =
+        call_peer(&fixture.internal, rule, "", PeerCall::from_sealed(&sealed)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
         response.contains("cluster peer signature does not verify under a pinned key"),
@@ -1082,7 +1139,7 @@ async fn finding_buyer_routes_hold_caller_credentials_to_caller_rules() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{} {body}", rule.path);
         let (status, _) = call(&fixture.public, rule, "", bearer("tenant-a-secret")).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{}", rule.path);
-        let signed = peer_headers(&fixture.node_b, NODE_B, rule, "");
+        let signed = peer_call(&fixture.node_b, NODE_B, rule, "").headers;
         let (status, _) = call(&fixture.public, rule, "", signed).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", rule.path);
     }
@@ -1114,17 +1171,17 @@ async fn peer_nonce_quota_and_full_cache_refuse_with_503() {
     let internal =
         mounted_with_nonce_capacity(Listener::Internal, &fixture_config(&node_b, &node_c), 2);
     let rule = peer_row("/v1/internal/cluster/status");
-    let (status, _) = call(&internal, rule, "", peer_headers(&node_b, NODE_B, rule, "")).await;
+    let (status, _) = call_peer(&internal, rule, "", peer_call(&node_b, NODE_B, rule, "")).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = call(&internal, rule, "", peer_headers(&node_b, NODE_B, rule, "")).await;
+    let (status, body) = call_peer(&internal, rule, "", peer_call(&node_b, NODE_B, rule, "")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(
         body.contains("cluster peer has no nonce capacity left in the replay cache"),
         "{body}"
     );
-    let (status, body) = call(&internal, rule, "", peer_headers(&node_c, NODE_C, rule, "")).await;
+    let (status, body) = call_peer(&internal, rule, "", peer_call(&node_c, NODE_C, rule, "")).await;
     assert_eq!((status, body), (StatusCode::OK, format!("peer:{NODE_C}")));
-    let (status, body) = call(&internal, rule, "", peer_headers(&node_c, NODE_C, rule, "")).await;
+    let (status, body) = call_peer(&internal, rule, "", peer_call(&node_c, NODE_C, rule, "")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(
         body.contains("cluster peer replay cache cannot admit another request"),
@@ -1136,15 +1193,11 @@ async fn peer_nonce_quota_and_full_cache_refuse_with_503() {
 async fn peer_headers_are_checked_before_the_body_is_read() {
     let fixture = fixture();
     let rule = peer_row("/v1/internal/cluster/partition");
-    let oversized = vec![b'x'; PEER_ROUTE_MAX_BODY_BYTES + 1];
-    let impostor = Keypair::generate();
-    let unpinned = signed_request_headers(
-        &impostor,
-        "https://node-x.example:9101",
-        "POST",
-        rule,
-        "",
-        &oversized,
+    let oversized = vec![b'x'; PEER_ENVELOPE_MAX_BYTES + 1];
+    let mut unpinned = HeaderMap::new();
+    unpinned.insert(
+        CLUSTER_NODE_ID_HEADER,
+        HeaderValue::from_static("https://node-x.example:9101"),
     );
     let (status, body) = send(
         &fixture.internal,
@@ -1192,7 +1245,7 @@ async fn peer_request_signed_at_the_authorizer_start_refuses_as_stale() {
         Some(Arc::new(nonces)),
     ));
     let rule = peer_row("/v1/internal/cluster/status");
-    let (status, body) = call(&internal, rule, "", peer_headers(&node_b, NODE_B, rule, "")).await;
+    let (status, body) = call_peer(&internal, rule, "", peer_call(&node_b, NODE_B, rule, "")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
         body.contains("cluster peer signature is outside the freshness window"),
@@ -1219,7 +1272,7 @@ async fn peer_route_refuses_with_503_when_the_receiver_clock_is_unavailable() {
         Some(Arc::new(nonces)),
     ));
     let rule = peer_row("/v1/internal/cluster/status");
-    let (status, body) = call(&internal, rule, "", peer_headers(&node_b, NODE_B, rule, "")).await;
+    let (status, body) = call_peer(&internal, rule, "", peer_call(&node_b, NODE_B, rule, "")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(
         body.contains("receiver clock is unavailable for cluster peer authentication"),
@@ -1241,7 +1294,7 @@ async fn peer_route_without_a_replay_store_refuses_with_503() {
         None,
     ));
     let rule = peer_row("/v1/internal/cluster/status");
-    let (status, body) = call(&internal, rule, "", peer_headers(&node_b, NODE_B, rule, "")).await;
+    let (status, body) = call_peer(&internal, rule, "", peer_call(&node_b, NODE_B, rule, "")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(
         body.contains("cluster peer replay high-water store is unavailable"),
@@ -1305,4 +1358,240 @@ fn root_exchange_sign_loads_but_no_route_accepts_it() {
         None,
     )))
     .test_unwrap();
+}
+
+/// The changed peer paths: every peer row but the partition route, which
+/// was already a `POST`.
+const PEER_PATHS_NOW_POST: [&str; 9] = [
+    "/v1/internal/authority/snapshot",
+    "/v1/internal/authority/status",
+    "/v1/internal/budgets/delta",
+    "/v1/internal/cluster/snapshot",
+    "/v1/internal/cluster/status",
+    "/v1/internal/lineage/delta",
+    "/v1/internal/receipts/children/delta",
+    "/v1/internal/receipts/tools/delta",
+    "/v1/internal/revocations/delta",
+];
+
+/// `call` with its envelope bytes padded with trailing JSON whitespace to
+/// exactly `len` bytes.
+fn padded_to(call: &PeerCall, len: usize) -> PeerCall {
+    let mut padded = call.clone();
+    assert!(padded.body.len() <= len);
+    padded.body.resize(len, b' ');
+    padded
+}
+
+#[tokio::test]
+async fn peer_route_envelope_at_cap_is_read_and_one_byte_over_is_413() {
+    let fixture = fixture();
+    let rule = peer_row("/v1/internal/cluster/status");
+    let mut node_b = HeaderMap::new();
+    node_b.insert(CLUSTER_NODE_ID_HEADER, HeaderValue::from_static(NODE_B));
+    let (status, body) = send(
+        &fixture.internal,
+        "POST",
+        rule,
+        "",
+        node_b.clone(),
+        vec![b'x'; PEER_ENVELOPE_MAX_BYTES],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains(UNAUTHENTICATED_PEER), "{body}");
+    let (status, body) = send(
+        &fixture.internal,
+        "POST",
+        rule,
+        "",
+        node_b,
+        vec![b'x'; PEER_ENVELOPE_MAX_BYTES + 1],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(
+        body.contains("cluster peer request envelope exceeds its bound"),
+        "{body}"
+    );
+    let at_cap = padded_to(
+        &peer_call(&fixture.node_b, NODE_B, rule, ""),
+        PEER_ENVELOPE_MAX_BYTES,
+    );
+    let (status, body) = call_peer(&fixture.internal, rule, "", at_cap).await;
+    assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    let sealed = peer_call(&fixture.node_b, NODE_B, rule, "");
+    let over_cap = padded_to(&sealed, PEER_ENVELOPE_MAX_BYTES + 1);
+    let (status, body) = call_peer(&fixture.internal, rule, "", over_cap).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    let (status, body) = call_peer(&fixture.internal, rule, "", sealed).await;
+    assert_eq!((status, body), (StatusCode::OK, format!("peer:{NODE_B}")));
+}
+
+#[tokio::test]
+async fn peer_route_refuses_each_deleted_auth_header() {
+    let fixture = fixture();
+    let rule = peer_row("/v1/internal/cluster/status");
+    for name in REFUSED_PEER_HEADERS {
+        let sealed = peer_call(&fixture.node_b, NODE_B, rule, "");
+        let mut with_header = sealed.clone();
+        with_header
+            .headers
+            .insert(name, HeaderValue::from_static("0"));
+        let (status, body) = call_peer(&fixture.internal, rule, "", with_header.clone()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
+        assert!(body.contains(HEADER_CREDENTIAL_REFUSED), "{name} {body}");
+        let unread = padded_to(&with_header, PEER_ENVELOPE_MAX_BYTES + 1);
+        let (status, body) = call_peer(&fixture.internal, rule, "", unread).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
+        assert!(body.contains(HEADER_CREDENTIAL_REFUSED), "{name} {body}");
+        let (status, body) = call_peer(&fixture.internal, rule, "", sealed).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::OK, format!("peer:{NODE_B}")),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn caller_route_refuses_each_deleted_auth_header() {
+    let fixture = fixture();
+    for rule in rows(&CREDENTIAL_ROUTES) {
+        let secret = match rule.credential {
+            RouteCredential::Deployment => "kernel-secret",
+            _ => "operator-secret",
+        };
+        for name in REFUSED_PEER_HEADERS {
+            let mut headers = bearer(secret);
+            headers.insert(name, HeaderValue::from_static("0"));
+            let (status, body) = call(router_for(&fixture, rule), rule, "", headers).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{name} {}", rule.path);
+            assert!(
+                body.contains("cluster peer authentication is refused on a caller route"),
+                "{name} {} {body}",
+                rule.path
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn peer_route_get_is_405() {
+    let fixture = fixture();
+    for path in PEER_PATHS_NOW_POST {
+        let rule = peer_row(path);
+        let signed = peer_call(&fixture.node_b, NODE_B, rule, "");
+        let (status, _) = send(
+            &fixture.internal,
+            "GET",
+            rule,
+            "",
+            signed.headers,
+            Vec::new(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+    }
+}
+
+#[test]
+fn every_peer_row_is_post() {
+    let peer_rows: Vec<&RouteRule> = rows(&[RouteCredential::Peer]).collect();
+    assert_eq!(peer_rows.len(), PEER_PATHS_NOW_POST.len() + 1);
+    for rule in peer_rows {
+        assert_eq!(rule.method, RouteMethod::Post, "{}", rule.path);
+    }
+    for path in PEER_PATHS_NOW_POST {
+        assert_eq!(peer_row(path).method, RouteMethod::Post, "{path}");
+    }
+}
+
+async fn inner_request_echo(headers: HeaderMap, body: axum::body::Bytes) -> Response {
+    let length = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("none")
+        .to_string();
+    (
+        StatusCode::OK,
+        format!("{length}|{}", String::from_utf8_lossy(&body)),
+    )
+        .into_response()
+}
+
+#[tokio::test]
+async fn peer_route_handler_receives_exact_inner_bytes() {
+    let node_b = Keypair::generate();
+    let node_c = Keypair::generate();
+    let authorizer = authorizer_from(Listener::Internal, fixture_access(&node_b, &node_c));
+    let router = Router::new()
+        .route(
+            INTERNAL_CLUSTER_PARTITION_PATH,
+            axum::routing::post(inner_request_echo),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::new(authorizer),
+            authorize_route,
+        ));
+    let rule = peer_row(INTERNAL_CLUSTER_PARTITION_PATH);
+    let inner = br#"{"blocked":["https://node-c.example:9101"]}"#;
+    let sealed = sealed_call(&node_b, NODE_B, "POST", rule, "", inner);
+    assert_ne!(sealed.body, inner.to_vec());
+    let (status, body) = call_peer(&router, rule, "", sealed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        format!("{}|{}", inner.len(), String::from_utf8_lossy(inner))
+    );
+    let empty = sealed_call(&node_b, NODE_B, "POST", rule, "", b"");
+    let (status, body) = call_peer(&router, rule, "", empty).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "0|"));
+}
+
+#[tokio::test]
+async fn peer_route_missing_node_id_header_refuses() {
+    let fixture = fixture();
+    let rule = peer_row("/v1/internal/cluster/status");
+    let sealed = peer_call(&fixture.node_b, NODE_B, rule, "");
+    let mut headerless = sealed.clone();
+    headerless.headers.remove(CLUSTER_NODE_ID_HEADER);
+    let (status, body) = call_peer(&fixture.internal, rule, "", headerless.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains(UNAUTHENTICATED_PEER), "{body}");
+    let unread = padded_to(&headerless, PEER_ENVELOPE_MAX_BYTES + 1);
+    let (status, body) = call_peer(&fixture.internal, rule, "", unread).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains(UNAUTHENTICATED_PEER), "{body}");
+    let mut request = HttpRequest::builder()
+        .method("POST")
+        .uri(concrete(rule.path))
+        .body(Body::from(headerless.body))
+        .test_unwrap();
+    *request.headers_mut() = headerless.headers;
+    let response = fixture
+        .internal
+        .clone()
+        .oneshot(request)
+        .await
+        .test_unwrap();
+    assert_eq!(
+        response
+            .headers()
+            .get(axum::http::header::WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok()),
+        Some(CLUSTER_PEER_SIGNATURE_SCHEME)
+    );
+    let mut mismatched = sealed.clone();
+    mismatched
+        .headers
+        .insert(CLUSTER_NODE_ID_HEADER, HeaderValue::from_static(NODE_C));
+    let (status, body) = call_peer(&fixture.internal, rule, "", mismatched).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(
+        body.contains("cluster peer node id header does not match the signed envelope"),
+        "{body}"
+    );
+    let (status, body) = call_peer(&fixture.internal, rule, "", sealed).await;
+    assert_eq!((status, body), (StatusCode::OK, format!("peer:{NODE_B}")));
 }

@@ -490,7 +490,7 @@
       "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_internal_router",
       "method": "POST",
       "route": "INTERNAL_CLUSTER_PARTITION_PATH",
-      "authentication": "On the internal listener, authorize_route enforces the peer row before json_ingress::validate reads the body: it buffers at most 64 KiB, verifies an Ed25519 signature under the pinned key of the claimed node id over chio.cluster.peer-signature.v1 (deployment, recipient node id, sender node id, method, path, query, body SHA-256, single-use nonce, issue time and term) and requires `cluster:replicate`. The handler requires the peer grant with `cluster:replicate` (require_peer_grant) before changing cluster peer state.",
+      "authentication": "On the internal listener, authorize_route enforces the peer row before json_ingress::validate reads the body. It refuses any x-chio-cluster-auth-* header and requires an x-chio-cluster-node-id header naming a pinned peer before reading the body, reads at most 98,304 bytes of signed peer envelope (one byte over refuses with 413), decodes the envelope strictly, requires its nodeId to equal the node id header byte for byte, refuses a decoded inner body over 65,536 bytes with 413, verifies an Ed25519 signature under the pinned key of that node id over chio.cluster.peer-signature.v1 (deployment, recipient node id, sender node id, method, path, query, SHA-256 of the inner body, single-use nonce, issue time and term) and requires `cluster:replicate`. Only the inner body reaches json_ingress::validate and the handler. The handler requires the peer grant with `cluster:replicate` (require_peer_grant) before changing cluster peer state.",
       "semantics": "An authenticated administrative cluster-partition request changes peer reachability controls used by authority replication."
     },
     {
@@ -1689,7 +1689,7 @@
       "route_table": true
     },
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_internal_router": {
-      "sha256": "2e9690e8cffa6929dcb6012bfa67de1eb802edc782c970e25de95fd0ed298bb9",
+      "sha256": "104d120f83d399cb2b2b532fc42c4212960c36a36b78c158818628e8d13b0947",
       "route_table": true
     },
     "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router": {

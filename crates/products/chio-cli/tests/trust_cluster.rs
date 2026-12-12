@@ -44,9 +44,6 @@ mod revocation_proof;
 const TRUST_CLUSTER_QUALIFICATION_RUNS: usize = 5;
 const MULTI_REGION_PARTITION_SAMPLES: usize = 20;
 const CLUSTER_NODE_ID_HEADER: &str = "x-chio-cluster-node-id";
-const CLUSTER_AUTH_ISSUED_AT_HEADER: &str = "x-chio-cluster-auth-issued-at";
-const CLUSTER_AUTH_SIGNATURE_HEADER: &str = "x-chio-cluster-auth-signature";
-const CLUSTER_AUTH_TERM_HEADER: &str = "x-chio-cluster-auth-term";
 
 #[path = "support/trust_access.rs"]
 mod trust_access;
@@ -54,7 +51,7 @@ mod trust_access;
 #[path = "trust_cluster/peer_identity.rs"]
 mod peer_identity;
 use peer_identity::{
-    internal_peer_node_id, internal_url, register_internal_peer, signed_internal_headers,
+    internal_peer_node_id, internal_url, register_internal_peer, signed_internal_request,
     trust_cluster_test_lock, write_node_access_config,
 };
 
@@ -251,12 +248,19 @@ fn try_get_json(client: &Client, url: &str, token: &str) -> Option<Value> {
 fn try_internal_cluster_status(client: &Client, base_url: &str, _token: &str) -> Option<Value> {
     let endpoint = "/v1/internal/cluster/status";
     let sender = internal_peer_node_id(base_url)?;
-    let mut request = client.get(format!("{}{endpoint}", internal_url(base_url)));
-    for (name, value) in signed_internal_headers(base_url, &sender, "GET", endpoint, "", b"", None)
-    {
+    let mut request = client.post(format!("{}{endpoint}", internal_url(base_url)));
+    let (headers, envelope) = signed_internal_request(base_url, &sender, endpoint, "", b"", None);
+    for (name, value) in headers {
         request = request.header(name, value);
     }
-    request.send().ok()?.error_for_status().ok()?.json().ok()
+    request
+        .body(envelope)
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .ok()
 }
 
 fn set_cluster_partition(
@@ -270,16 +274,14 @@ fn set_cluster_partition(
         internal_peer_node_id(base_url).expect("registered internal peer node id for partition");
     let body = serde_json::to_vec(&json!({ "blockedPeerUrls": blocked_peer_urls }))
         .expect("encode cluster partition body");
-    let mut request = client
-        .post(format!("{}{endpoint}", internal_url(base_url)))
-        .header(reqwest::header::CONTENT_TYPE, "application/json");
-    for (name, value) in
-        signed_internal_headers(base_url, &sender, "POST", endpoint, "", &body, Some(0))
-    {
+    let mut request = client.post(format!("{}{endpoint}", internal_url(base_url)));
+    let (headers, envelope) =
+        signed_internal_request(base_url, &sender, endpoint, "", &body, Some(0));
+    for (name, value) in headers {
         request = request.header(name, value);
     }
     request
-        .body(body)
+        .body(envelope)
         .send()
         .expect("send cluster partition POST")
         .error_for_status()
@@ -1745,30 +1747,44 @@ fn trust_control_cluster_internal_status_requires_signed_node_identity() {
     wait_for_leader_convergence(&client, service_token, &url_a, &url_b, &expected_leader_url);
 
     let public = client
-        .get(format!("{url_a}/v1/internal/cluster/status"))
+        .post(format!("{url_a}/v1/internal/cluster/status"))
         .send()
         .expect("send internal cluster status request to the public listener");
     assert_eq!(public.status().as_u16(), 404);
 
     let internal_a = internal_url(&url_a);
     let unsigned = client
-        .get(format!("{internal_a}/v1/internal/cluster/status"))
+        .post(format!("{internal_a}/v1/internal/cluster/status"))
         .send()
         .expect("send unsigned internal cluster status request");
     assert_eq!(unsigned.status().as_u16(), 401);
+
+    let get = client
+        .get(format!("{internal_a}/v1/internal/cluster/status"))
+        .header(CLUSTER_NODE_ID_HEADER, url_b.clone())
+        .send()
+        .expect("send internal cluster status GET");
+    assert_eq!(get.status().as_u16(), 405);
 
     let issued_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system time before unix epoch")
         .as_secs() as i64;
-    let invalid_signature = client
-        .get(format!("{internal_a}/v1/internal/cluster/status"))
+    let header_credential = client
+        .post(format!("{internal_a}/v1/internal/cluster/status"))
         .header(CLUSTER_NODE_ID_HEADER, url_b.clone())
-        .header(CLUSTER_AUTH_ISSUED_AT_HEADER, issued_at.to_string())
-        .header(CLUSTER_AUTH_SIGNATURE_HEADER, "deadbeef")
+        .header("x-chio-cluster-auth-issued-at", issued_at.to_string())
+        .header("x-chio-cluster-auth-signature", "deadbeef")
         .send()
-        .expect("send invalid internal cluster status request");
-    assert_eq!(invalid_signature.status().as_u16(), 401);
+        .expect("send header-credential internal cluster status request");
+    assert_eq!(header_credential.status().as_u16(), 401);
+    let refusal = header_credential
+        .text()
+        .expect("read header-credential refusal");
+    assert!(
+        refusal.contains("cluster peer authentication headers are not accepted"),
+        "{refusal}"
+    );
 
     let status = try_internal_cluster_status(&client, &url_a, service_token)
         .expect("allowlisted signed peer request should succeed");

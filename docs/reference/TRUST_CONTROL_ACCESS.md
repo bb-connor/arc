@@ -137,13 +137,33 @@ TLS settings apply to both listeners.
 
 ## Cluster peer authentication
 
-Clustered nodes authenticate to each other with Ed25519 signatures. Each request carries a signature by the sender's node key over:
+Clustered nodes authenticate to each other with Ed25519 signatures. Every
+cluster peer request is a `POST` whose body is one signed JSON envelope with
+exactly these six members:
+
+- `nodeId`: the sender node id
+- `issuedAt`: Unix seconds
+- `nonce`: 32 random bytes as 64 lowercase hex characters
+- `term`: the sender's term, or `null`
+- `signature`: the hex signature
+- `body`: the inner request bytes, base64url without padding (`""` for a
+  request without a body)
+
+The only peer header is `x-chio-cluster-node-id`. It must equal the envelope
+`nodeId` byte for byte. A request that carries any `x-chio-cluster-auth-*`
+header is refused before its body is read. The receiver reads at most 98,304
+bytes of envelope and refuses a longer body with 413 before parsing it. It
+refuses a decoded inner body over 65,536 bytes with 413. An envelope with an
+unknown, duplicate or missing member refuses. Only the inner bytes reach the
+route handler.
+
+The signature is made by the sender's node key over:
 
 - the scheme `chio.cluster.peer-signature.v1`
 - the deployment
 - the recipient node id and the sender node id
 - the HTTP method, path, and query
-- the SHA-256 of the raw request body
+- the SHA-256 of the decoded inner body
 - a single-use 32-byte nonce
 - `issued_at`, accepted from 60 seconds behind to 5 seconds ahead of the receiver clock. A peer clock may lead the receiver clock by at most 5 seconds; a peer leading by more is refused as stale.
 - the sender's term

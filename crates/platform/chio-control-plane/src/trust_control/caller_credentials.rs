@@ -12,19 +12,20 @@ use std::sync::{Arc, Mutex};
 use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use chio_core::canonical::UntrustedJsonText;
 use chio_core::crypto::{Keypair, PublicKey, SigningAlgorithm};
 use chio_core::{verify_wrapped_bytes, CanonicalBytes, CanonicalJsonWitness, Signature};
 use chio_store_sqlite::{ClusterPeerReplayStoreError, SqliteClusterPeerReplayStore};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use super::report_validation::{normalize_cluster_config_url, normalize_cluster_url};
-use super::{
-    plain_http_error, CLUSTER_AUTH_ISSUED_AT_HEADER, CLUSTER_AUTH_SIGNATURE_HEADER,
-    CLUSTER_AUTH_TERM_HEADER, CLUSTER_NODE_ID_HEADER,
-};
+use super::route_authorization::PEER_ENVELOPE_MAX_BYTES;
+use super::{plain_http_error, CLUSTER_NODE_ID_HEADER};
 
 /// Signature scheme of a cluster peer request. The signed payload binds the
 /// scheme, node id, method, path, raw query, SHA-256 of the request body,
@@ -47,13 +48,16 @@ pub const CLUSTER_PEER_SIGNATURE_MAX_AGE_SECS: i64 = 60;
 /// this lead.
 pub const CLUSTER_PEER_SIGNATURE_MAX_LEAD_SECS: i64 = 5;
 
-/// Header carrying the lowercase hex SHA-256 of the request body (of the
-/// empty body when there is none).
-pub const CLUSTER_AUTH_BODY_SHA256_HEADER: &str = "x-chio-cluster-auth-body-sha256";
-
-/// Header carrying the request's single-use nonce: 32 random bytes as 64
-/// lowercase hex characters.
-pub const CLUSTER_AUTH_NONCE_HEADER: &str = "x-chio-cluster-auth-nonce";
+/// Header names that carry no peer authentication. Peer authentication
+/// travels only in the signed request envelope, so a request presenting any
+/// of these names is refused, on a peer route and on a caller route alike.
+pub(crate) const REFUSED_PEER_HEADERS: [&str; 5] = [
+    "x-chio-cluster-auth-issued-at",
+    "x-chio-cluster-auth-signature",
+    "x-chio-cluster-auth-term",
+    "x-chio-cluster-auth-nonce",
+    "x-chio-cluster-auth-body-sha256",
+];
 
 /// Upper bound on remembered peer nonces. A full cache refuses new peer
 /// requests rather than forgetting a nonce inside its freshness window. Each
@@ -539,16 +543,18 @@ impl TrustAccess {
         self.node_keypair.as_ref()
     }
 
-    /// Sign a request this node sends to `recipient`, returning the header
-    /// values. Refuses on a node without a cluster identity.
-    pub fn sign_peer_request(
+    /// Seal a request this node sends to `recipient`, returning this node's
+    /// id for the `x-chio-cluster-node-id` header and the signed envelope
+    /// bytes to send as the request body. Refuses on a node without a
+    /// cluster identity.
+    pub fn seal_peer_request(
         &self,
         recipient: &str,
         request: &PeerRequestTarget<'_>,
         nonce: &[u8; 32],
         issued_at: i64,
         term: Option<u64>,
-    ) -> Result<(String, PeerRequestSignature), TrustAccessError> {
+    ) -> Result<(String, Vec<u8>), TrustAccessError> {
         let (Some(identity), Some(keypair)) = (self.peers().identity(), self.node_keypair()) else {
             return Err(TrustAccessError::ClusterIdentityRequired);
         };
@@ -557,9 +563,9 @@ impl TrustAccess {
             sender: &identity.node_id,
             recipient,
         };
-        let signature =
-            sign_cluster_peer_request(keypair, &addressing, request, nonce, issued_at, term)?;
-        Ok((identity.node_id.clone(), signature))
+        let envelope =
+            seal_cluster_peer_request(keypair, &addressing, request, nonce, issued_at, term)?;
+        Ok((identity.node_id.clone(), envelope))
     }
 }
 
@@ -1017,52 +1023,72 @@ impl ClusterPeerPins {
         self.peers.values()
     }
 
-    /// Refuse a peer request whose authentication headers are malformed or
-    /// whose claimed node id is not pinned, before its body is read. An
-    /// unpinned node id refuses exactly as a bad signature does.
-    pub fn precheck(&self, headers: &HeaderMap) -> Result<(), PeerAuthError> {
-        let parsed = PeerHeaders::parse(headers)?;
-        if self.identity.is_none() || !self.peers.contains_key(&parsed.node_id) {
+    /// The checks a peer request passes before its body is read: no header
+    /// that carries peer authentication (`HeaderCredentialRefused`), then a
+    /// single-valued UTF-8 `x-chio-cluster-node-id` header
+    /// (`Unauthenticated`) naming a pinned peer of a node that has a cluster
+    /// identity. An unpinned node id refuses exactly as a bad signature does.
+    /// Returns the header value.
+    pub fn precheck(&self, headers: &HeaderMap) -> Result<String, PeerAuthError> {
+        if REFUSED_PEER_HEADERS
+            .iter()
+            .any(|name| headers.contains_key(*name))
+        {
+            return Err(PeerAuthError::HeaderCredentialRefused);
+        }
+        let header_node_id =
+            single_header(headers, CLUSTER_NODE_ID_HEADER).ok_or(PeerAuthError::Unauthenticated)?;
+        let node_id =
+            normalize_cluster_url(header_node_id).map_err(|_| PeerAuthError::Unauthenticated)?;
+        if self.identity.is_none() || !self.peers.contains_key(&node_id) {
             return Err(PeerAuthError::BadSignature);
         }
-        Ok(())
+        Ok(header_node_id.to_string())
     }
 
-    /// Verify a peer request against the pinned key of its claimed node id
-    /// and require `required_scope`. `now_secs` is the receiver's clock.
+    /// Verify a decoded peer envelope against the pinned key of its node id
+    /// and require `required_scope`. `header_node_id` is the
+    /// `x-chio-cluster-node-id` header value [`ClusterPeerPins::precheck`]
+    /// returned, `request.body` is the inner request bytes
+    /// [`PeerEnvelope::decode`] returned, and `now_secs` is the receiver's
+    /// clock.
     ///
     /// Checks run in this order, each refusing with its own error:
-    /// 1. every authentication header is present, single-valued and well
-    ///    formed (`Unauthenticated`);
-    /// 2. the claimed node id is pinned and the signature verifies under its
-    ///    key over this deployment and this node as the recipient; an unpinned
-    ///    node id, another recipient or another deployment refuses exactly as
-    ///    a bad signature does (`BadSignature`);
-    /// 3. the signed body digest equals the SHA-256 of the received body
-    ///    (`BodyMismatch`);
-    /// 4. the issue time is inside the nonce cache's acceptance window and
+    /// 1. the envelope node id is byte-equal to the header node id
+    ///    (`NodeIdMismatch`);
+    /// 2. the node id is pinned and the signature verifies under its key over
+    ///    this deployment, this node as the recipient, the routed method,
+    ///    path and query, and the SHA-256 of the inner bytes; an unpinned node
+    ///    id, another recipient, another deployment or changed inner bytes
+    ///    refuse exactly as a bad signature does (`BadSignature`);
+    /// 3. the issue time is inside the nonce cache's acceptance window and
     ///    above the peer's restart floor (`Stale`);
-    /// 5. the peer holds `required_scope` (`MissingScope`);
-    /// 6. the nonce has not been used by this node inside the window
+    /// 4. the peer holds `required_scope` (`MissingScope`);
+    /// 5. the nonce has not been used by this node inside the window
     ///    (`ReplayedNonce`), the peer's durable high-water mark covers the
     ///    issue time (`PeerReplayStoreUnavailable` when it cannot be
     ///    advanced), and the nonce is then remembered until the window closes.
     pub fn verify(
         &self,
-        headers: &HeaderMap,
+        header_node_id: &str,
+        envelope: &PeerEnvelope,
         request: &PeerRequestTarget<'_>,
         now_secs: i64,
         required_scope: Scope,
         nonces: &PeerNonceCache,
     ) -> Result<AuthenticatedPeer, PeerAuthError> {
-        let PeerHeaders {
-            node_id,
-            issued_at,
-            signature,
-            nonce,
-            body_sha256: claimed_body_sha256,
-            term,
-        } = PeerHeaders::parse(headers)?;
+        if envelope.node_id.as_bytes() != header_node_id.as_bytes() {
+            return Err(PeerAuthError::NodeIdMismatch);
+        }
+        let node_id =
+            normalize_cluster_url(header_node_id).map_err(|_| PeerAuthError::Unauthenticated)?;
+        if !is_lowercase_hex_32(&envelope.nonce) {
+            return Err(PeerAuthError::Unauthenticated);
+        }
+        let signature =
+            Signature::from_hex(&envelope.signature).map_err(|_| PeerAuthError::Unauthenticated)?;
+        let issued_at = envelope.issued_at;
+        let term = envelope.term;
         let recipient = self
             .identity
             .as_ref()
@@ -1072,12 +1098,13 @@ impl ClusterPeerPins {
             .peers
             .get(&node_id)
             .ok_or(PeerAuthError::BadSignature)?;
+        let body_sha256 = hex::encode(Sha256::digest(request.body));
         let signed = SignedPeerFields {
             deployment: &self.deployment,
             recipient,
             node_id: &node_id,
-            body_sha256: claimed_body_sha256,
-            nonce,
+            body_sha256: &body_sha256,
+            nonce: &envelope.nonce,
             issued_at,
             term,
         };
@@ -1090,19 +1117,11 @@ impl ClusterPeerPins {
             &signature,
         )
         .map_err(|_| PeerAuthError::BadSignature)?;
-        let received_body_sha256 = hex::encode(Sha256::digest(request.body));
-        if !bool::from(
-            received_body_sha256
-                .as_bytes()
-                .ct_eq(claimed_body_sha256.as_bytes()),
-        ) {
-            return Err(PeerAuthError::BodyMismatch);
-        }
         nonces.check_fresh(&node_id, issued_at, now_secs)?;
         if !peer.scopes.contains(&required_scope) {
             return Err(PeerAuthError::MissingScope(required_scope));
         }
-        nonces.record(&node_id, nonce, issued_at, now_secs)?;
+        nonces.record(&node_id, &envelope.nonce, issued_at, now_secs)?;
         Ok(AuthenticatedPeer {
             node_id,
             issued_at,
@@ -1112,50 +1131,57 @@ impl ClusterPeerPins {
     }
 }
 
-/// The authentication headers of one peer request, each present,
-/// single-valued and well formed.
-struct PeerHeaders<'a> {
-    node_id: String,
-    issued_at: i64,
-    signature: Signature,
-    nonce: &'a str,
-    body_sha256: &'a str,
-    term: Option<u64>,
+/// The body of every cluster peer request: the peer authentication fields,
+/// the signature and the exact inner request bytes. Only the sender node id
+/// also travels as a header, and it must equal `node_id` byte for byte.
+///
+/// The signature covers the payload of `peer_signature_payload`: this
+/// envelope's node id, nonce, issue time and term, the deployment, the
+/// recipient, the routed method, path and query, and the SHA-256 of the
+/// decoded inner bytes. No digest travels; each side computes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PeerEnvelope {
+    /// The sending node id.
+    pub node_id: String,
+    /// Unix seconds the request was signed at.
+    pub issued_at: i64,
+    /// 32 single-use random bytes as 64 lowercase hex characters.
+    pub nonce: String,
+    /// The cluster term the request is bound to. The member is required;
+    /// `null` binds no term.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub term: Option<u64>,
+    /// Hex of the wrapped signature.
+    pub signature: String,
+    /// The inner request bytes, base64url without padding; empty for a
+    /// request without a body.
+    pub body: String,
 }
 
-impl<'a> PeerHeaders<'a> {
-    fn parse(headers: &'a HeaderMap) -> Result<Self, PeerAuthError> {
-        let node_id = single_header(headers, CLUSTER_NODE_ID_HEADER)
-            .and_then(|value| normalize_cluster_url(value).ok())
-            .ok_or(PeerAuthError::Unauthenticated)?;
-        let issued_at = single_header(headers, CLUSTER_AUTH_ISSUED_AT_HEADER)
-            .and_then(|value| value.parse::<i64>().ok())
-            .ok_or(PeerAuthError::Unauthenticated)?;
-        let signature = single_header(headers, CLUSTER_AUTH_SIGNATURE_HEADER)
-            .and_then(|value| Signature::from_hex(value).ok())
-            .ok_or(PeerAuthError::Unauthenticated)?;
-        let nonce = single_header(headers, CLUSTER_AUTH_NONCE_HEADER)
-            .filter(|value| is_lowercase_hex_32(value))
-            .ok_or(PeerAuthError::Unauthenticated)?;
-        let body_sha256 = single_header(headers, CLUSTER_AUTH_BODY_SHA256_HEADER)
-            .filter(|value| is_lowercase_hex_32(value))
-            .ok_or(PeerAuthError::Unauthenticated)?;
-        let term = match headers.get(CLUSTER_AUTH_TERM_HEADER) {
-            None => None,
-            Some(_) => Some(
-                single_header(headers, CLUSTER_AUTH_TERM_HEADER)
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .ok_or(PeerAuthError::Unauthenticated)?,
-            ),
-        };
-        Ok(Self {
-            node_id,
-            issued_at,
-            signature,
-            nonce,
-            body_sha256,
-            term,
-        })
+impl PeerEnvelope {
+    /// Decode an envelope from the exact received body, returning it with
+    /// the decoded inner request bytes. A body over
+    /// `PEER_ENVELOPE_MAX_BYTES`, a duplicate, unknown or missing member, a
+    /// nonce that is not 64 lowercase hex characters, a signature that does
+    /// not parse, or a `body` that is not canonical unpadded base64url
+    /// refuses as `Unauthenticated`.
+    pub fn decode(bytes: &[u8]) -> Result<(Self, Vec<u8>), PeerAuthError> {
+        let envelope: Self = UntrustedJsonText::from_wire(bytes, PEER_ENVELOPE_MAX_BYTES)
+            .and_then(|text| text.decode_signed())
+            .map_err(|_| PeerAuthError::Unauthenticated)?;
+        if !is_lowercase_hex_32(&envelope.nonce)
+            || Signature::from_hex(&envelope.signature).is_err()
+        {
+            return Err(PeerAuthError::Unauthenticated);
+        }
+        let inner = URL_SAFE_NO_PAD
+            .decode(envelope.body.as_bytes())
+            .map_err(|_| PeerAuthError::Unauthenticated)?;
+        if URL_SAFE_NO_PAD.encode(&inner) != envelope.body {
+            return Err(PeerAuthError::Unauthenticated);
+        }
+        Ok((envelope, inner))
     }
 }
 
@@ -1360,8 +1386,9 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     Some(value)
 }
 
-/// The request a peer signature covers. `body` is the exact request body
-/// (empty for a request without one).
+/// The request a peer signature covers. `method`, `path` and `query` are the
+/// routed request line; `body` is the exact inner request bytes the envelope
+/// carries (empty for a request without one).
 #[derive(Clone, Copy, Debug)]
 pub struct PeerRequestTarget<'a> {
     pub method: &'a str,
@@ -1400,14 +1427,6 @@ fn peer_signature_payload(
     .map_err(|error| TrustAccessError::SignaturePayload(error.to_string()))
 }
 
-/// The authentication header values of one signed peer request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PeerRequestSignature {
-    pub signature: String,
-    pub body_sha256: String,
-    pub nonce: String,
-}
-
 /// The deployment, sending node and receiving node one peer request is
 /// signed for. The receiver checks the deployment and recipient against its
 /// own configuration, so a signature never authorizes another receiver.
@@ -1418,16 +1437,17 @@ pub struct PeerAddressing<'a> {
     pub recipient: &'a str,
 }
 
-/// Sign a peer request with this node's key. `nonce` is 32 fresh random
-/// bytes; a nonce is never reused.
-pub fn sign_cluster_peer_request(
+/// Seal a peer request with this node's key, returning the serialised
+/// [`PeerEnvelope`] to send as the request body. `request.body` is the inner
+/// request bytes; `nonce` is 32 fresh random bytes and is never reused.
+pub fn seal_cluster_peer_request(
     keypair: &Keypair,
     addressing: &PeerAddressing<'_>,
     request: &PeerRequestTarget<'_>,
     nonce: &[u8; 32],
     issued_at: i64,
     term: Option<u64>,
-) -> Result<PeerRequestSignature, TrustAccessError> {
+) -> Result<Vec<u8>, TrustAccessError> {
     let sender = normalize_cluster_url(addressing.sender)
         .map_err(|_| TrustAccessError::InvalidPeerNodeId(addressing.sender.to_string()))?;
     let recipient = normalize_cluster_url(addressing.recipient)
@@ -1447,11 +1467,16 @@ pub fn sign_cluster_peer_request(
     let signature = keypair
         .sign_wrapped(CLUSTER_PEER_SIGNATURE_SCHEME, &payload)
         .map_err(|error| TrustAccessError::SignaturePayload(error.to_string()))?;
-    Ok(PeerRequestSignature {
-        signature: signature.to_hex(),
-        body_sha256,
+    let envelope = PeerEnvelope {
+        node_id: sender,
+        issued_at,
         nonce,
-    })
+        term,
+        signature: signature.to_hex(),
+        body: URL_SAFE_NO_PAD.encode(request.body),
+    };
+    serde_json::to_vec(&envelope)
+        .map_err(|error| TrustAccessError::SignaturePayload(error.to_string()))
 }
 
 /// A verified cluster peer request.
@@ -1469,8 +1494,10 @@ pub enum PeerAuthError {
     Unauthenticated,
     #[error("cluster peer signature does not verify under a pinned key")]
     BadSignature,
-    #[error("cluster peer request body does not match its signed digest")]
-    BodyMismatch,
+    #[error("cluster peer authentication headers are not accepted")]
+    HeaderCredentialRefused,
+    #[error("cluster peer node id header does not match the signed envelope")]
+    NodeIdMismatch,
     #[error("cluster peer nonce was already used")]
     ReplayedNonce,
     #[error("cluster peer replay cache cannot admit another request")]
@@ -1500,7 +1527,8 @@ impl PeerAuthError {
             | PeerAuthError::ClockUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             PeerAuthError::Unauthenticated
             | PeerAuthError::BadSignature
-            | PeerAuthError::BodyMismatch
+            | PeerAuthError::HeaderCredentialRefused
+            | PeerAuthError::NodeIdMismatch
             | PeerAuthError::ReplayedNonce
             | PeerAuthError::Stale
             | PeerAuthError::CallerCredentialOnPeerRoute => StatusCode::UNAUTHORIZED,

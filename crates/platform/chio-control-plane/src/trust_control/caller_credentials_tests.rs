@@ -1,4 +1,5 @@
 use super::*;
+use base64::Engine as _;
 use chio_test_support::prelude::*;
 
 pub(crate) const DEPLOYMENT: &str = "dep-a";
@@ -467,7 +468,7 @@ fn nonce_cache_on(store: &Arc<SqliteClusterPeerReplayStore>) -> PeerNonceCache {
 
 fn status_target() -> PeerRequestTarget<'static> {
     PeerRequestTarget {
-        method: "GET",
+        method: "POST",
         path: "/v1/internal/cluster/status",
         query: "",
         body: b"",
@@ -480,16 +481,17 @@ fn peer_signature_binds_node_path_query_body_and_time() {
     let mut access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     withhold_peer_scope(&mut access.peers, NODE_B, Scope::ClusterOpeningsReplicate);
     let target = PeerRequestTarget {
-        method: "GET",
+        method: "POST",
         path: "/v1/internal/revocations/delta",
         query: "afterSeq=7",
         body: b"",
     };
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, Some(3));
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, Some(3));
     let peer = access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -515,7 +517,7 @@ fn peer_signature_binds_node_path_query_body_and_time() {
         ),
         (
             PeerRequestTarget {
-                method: "POST",
+                method: "GET",
                 ..target
             },
             PeerAuthError::BadSignature,
@@ -525,14 +527,15 @@ fn peer_signature_binds_node_path_query_body_and_time() {
                 body: b"{}",
                 ..target
             },
-            PeerAuthError::BodyMismatch,
+            PeerAuthError::BadSignature,
         ),
     ] {
         assert_eq!(
             access
                 .peers
                 .verify(
-                    &headers,
+                    &headers.node_id,
+                    &headers.envelope,
                     &changed,
                     ISSUED_AT,
                     Scope::ClusterReplicate,
@@ -546,7 +549,8 @@ fn peer_signature_binds_node_path_query_body_and_time() {
         access
             .peers
             .verify(
-                &headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 ISSUED_AT + 61,
                 Scope::ClusterReplicate,
@@ -559,7 +563,8 @@ fn peer_signature_binds_node_path_query_body_and_time() {
         access
             .peers
             .verify(
-                &headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 ISSUED_AT,
                 Scope::ClusterOpeningsReplicate,
@@ -571,7 +576,7 @@ fn peer_signature_binds_node_path_query_body_and_time() {
 }
 
 #[test]
-fn peer_body_digest_mismatch_refuses() {
+fn peer_envelope_tampered_inner_bytes_refuse_as_bad_signature() {
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let signed = PeerRequestTarget {
@@ -580,31 +585,38 @@ fn peer_body_digest_mismatch_refuses() {
         query: "",
         body: br#"{"blocked":["https://node-c.example:9101"]}"#,
     };
-    let headers = signed_peer_headers(&keypair, NODE_B, &signed, ISSUED_AT, Some(2));
-    let swapped = PeerRequestTarget {
-        body: br#"{"blocked":[]}"#,
-        ..signed
-    };
+    let sealed = sealed_peer_request(&keypair, NODE_B, &signed, ISSUED_AT, Some(2));
+    let mut flipped = sealed.inner.clone();
+    flipped[2] ^= 0x01;
+    let tampered = sealed.edited(|envelope| envelope.body = URL_SAFE_NO_PAD.encode(&flipped));
+    let (decoded, inner) = PeerEnvelope::decode(&tampered.bytes).test_unwrap();
+    assert_eq!(inner, flipped);
+    assert_eq!(decoded.signature, sealed.envelope.signature);
     let error = access
         .peers
         .verify(
-            &headers,
-            &swapped,
+            &tampered.node_id,
+            &decoded,
+            &PeerRequestTarget {
+                body: &inner,
+                ..signed
+            },
             ISSUED_AT,
             Scope::ClusterReplicate,
             &nonce_cache(),
         )
         .test_unwrap_err();
-    assert_eq!(error, PeerAuthError::BodyMismatch);
-    assert_eq!(
-        error.to_string(),
-        "cluster peer request body does not match its signed digest"
-    );
+    assert_eq!(error, PeerAuthError::BadSignature);
+    assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
     access
         .peers
         .verify(
-            &headers,
-            &signed,
+            &sealed.node_id,
+            &sealed.envelope,
+            &PeerRequestTarget {
+                body: &sealed.inner,
+                ..signed
+            },
             ISSUED_AT,
             Scope::ClusterReplicate,
             &nonce_cache(),
@@ -617,17 +629,18 @@ fn peer_nonce_replay_refuses() {
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = PeerRequestTarget {
-        method: "GET",
+        method: "POST",
         path: "/v1/internal/cluster/status",
         query: "",
         body: b"",
     };
     let nonces = nonce_cache();
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -637,7 +650,8 @@ fn peer_nonce_replay_refuses() {
     let error = access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT + 59,
             Scope::ClusterReplicate,
@@ -647,11 +661,12 @@ fn peer_nonce_replay_refuses() {
     assert_eq!(error, PeerAuthError::ReplayedNonce);
     assert_eq!(error.to_string(), "cluster peer nonce was already used");
     assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
-    let fresh = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let fresh = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     access
         .peers
         .verify(
-            &fresh,
+            &fresh.node_id,
+            &fresh.envelope,
             &target,
             ISSUED_AT + 1,
             Scope::ClusterReplicate,
@@ -665,7 +680,7 @@ fn peer_nonce_cache_refuses_when_full() {
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = PeerRequestTarget {
-        method: "GET",
+        method: "POST",
         path: "/v1/internal/cluster/status",
         query: "",
         body: b"",
@@ -676,11 +691,12 @@ fn peer_nonce_cache_refuses_when_full() {
             .record(NODE_B, &format!("{index:064x}"), ISSUED_AT, ISSUED_AT)
             .test_unwrap();
     }
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     let full = access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -694,11 +710,12 @@ fn peer_nonce_cache_refuses_when_full() {
     );
     assert_eq!(full.status(), StatusCode::SERVICE_UNAVAILABLE);
     let after_window = ISSUED_AT + CLUSTER_PEER_SIGNATURE_MAX_AGE_SECS + 1;
-    let later = signed_peer_headers(&keypair, NODE_B, &target, after_window, None);
+    let later = sealed_peer_request(&keypair, NODE_B, &target, after_window, None);
     access
         .peers
         .verify(
-            &later,
+            &later.node_id,
+            &later.envelope,
             &target,
             after_window,
             Scope::ClusterReplicate,
@@ -708,41 +725,34 @@ fn peer_nonce_cache_refuses_when_full() {
 }
 
 #[test]
-fn peer_headers_must_carry_nonce_and_body_digest() {
+fn peer_envelope_nonce_must_be_lowercase_hex() {
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
-    let target = PeerRequestTarget {
-        method: "GET",
-        path: "/v1/internal/cluster/status",
-        query: "",
-        body: b"",
-    };
-    for header in [CLUSTER_AUTH_NONCE_HEADER, CLUSTER_AUTH_BODY_SHA256_HEADER] {
-        let mut missing = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
-        missing.remove(header);
-        let mut uppercase = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
-        let value = uppercase
-            .get(header)
-            .and_then(|value| value.to_str().ok())
-            .test_unwrap()
-            .to_ascii_uppercase();
-        uppercase.insert(header, HeaderValue::from_str(&value).test_unwrap());
-        for headers in [missing, uppercase] {
-            assert_eq!(
-                access
-                    .peers
-                    .verify(
-                        &headers,
-                        &target,
-                        ISSUED_AT,
-                        Scope::ClusterReplicate,
-                        &nonce_cache(),
-                    )
-                    .test_unwrap_err(),
-                PeerAuthError::Unauthenticated,
-                "{header}"
-            );
-        }
+    let target = status_target();
+    let sealed = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let uppercase = sealed.edited(|envelope| envelope.nonce = envelope.nonce.to_ascii_uppercase());
+    let short = sealed.edited(|envelope| {
+        envelope.nonce.pop();
+    });
+    for edited in [uppercase, short] {
+        assert_eq!(
+            PeerEnvelope::decode(&edited.bytes).test_unwrap_err(),
+            PeerAuthError::Unauthenticated
+        );
+        assert_eq!(
+            access
+                .peers
+                .verify(
+                    &edited.node_id,
+                    &edited.envelope,
+                    &target,
+                    ISSUED_AT,
+                    Scope::ClusterReplicate,
+                    &nonce_cache(),
+                )
+                .test_unwrap_err(),
+            PeerAuthError::Unauthenticated
+        );
     }
 }
 
@@ -752,16 +762,17 @@ fn peer_signature_from_unpinned_key_refused() {
     let impostor = Keypair::generate();
     let access = peer_access(NODE_B, &pinned, REPLICA_SCOPES);
     let target = PeerRequestTarget {
-        method: "GET",
+        method: "POST",
         path: "/v1/internal/cluster/status",
         query: "",
         body: b"",
     };
-    let forged = signed_peer_headers(&impostor, NODE_B, &target, ISSUED_AT, None);
+    let forged = sealed_peer_request(&impostor, NODE_B, &target, ISSUED_AT, None);
     let wrong_key = access
         .peers
         .verify(
-            &forged,
+            &forged.node_id,
+            &forged.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -769,7 +780,7 @@ fn peer_signature_from_unpinned_key_refused() {
         )
         .test_unwrap_err();
     assert_eq!(wrong_key, PeerAuthError::BadSignature);
-    let unknown_node = signed_peer_headers(
+    let unknown_node = sealed_peer_request(
         &impostor,
         "https://node-x.example:9101",
         &target,
@@ -779,7 +790,8 @@ fn peer_signature_from_unpinned_key_refused() {
     let unpinned = access
         .peers
         .verify(
-            &unknown_node,
+            &unknown_node.node_id,
+            &unknown_node.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -809,30 +821,65 @@ pub(crate) fn fresh_nonce() -> [u8; 32] {
     nonce
 }
 
-pub(crate) fn signed_peer_headers(
+/// One sealed peer request as a receiver sees it: the
+/// `x-chio-cluster-node-id` header value, the envelope bytes, the decoded
+/// envelope and its decoded inner bytes.
+#[derive(Clone, Debug)]
+pub(crate) struct SealedPeer {
+    pub(crate) node_id: String,
+    pub(crate) envelope: PeerEnvelope,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) inner: Vec<u8>,
+}
+
+impl SealedPeer {
+    /// The same request with `edit` applied to its envelope, re-serialised.
+    /// `inner` keeps the sealed inner bytes.
+    pub(crate) fn edited(&self, edit: impl FnOnce(&mut PeerEnvelope)) -> Self {
+        let mut envelope = self.envelope.clone();
+        edit(&mut envelope);
+        let bytes = serde_json::to_vec(&envelope).test_unwrap();
+        Self {
+            node_id: self.node_id.clone(),
+            envelope,
+            bytes,
+            inner: self.inner.clone(),
+        }
+    }
+
+    /// The same request sent with `node_id` in the node id header.
+    pub(crate) fn with_header_node_id(&self, node_id: &str) -> Self {
+        Self {
+            node_id: node_id.to_string(),
+            ..self.clone()
+        }
+    }
+}
+
+pub(crate) fn sealed_peer_request(
     keypair: &Keypair,
     node_id: &str,
     target: &PeerRequestTarget<'_>,
     issued_at: i64,
     term: Option<u64>,
-) -> HeaderMap {
-    signed_peer_headers_for(keypair, node_id, SELF_NODE, target, issued_at, term)
+) -> SealedPeer {
+    sealed_peer_request_for(keypair, node_id, SELF_NODE, target, issued_at, term)
 }
 
-pub(crate) fn signed_peer_headers_for(
+pub(crate) fn sealed_peer_request_for(
     keypair: &Keypair,
     node_id: &str,
     recipient: &str,
     target: &PeerRequestTarget<'_>,
     issued_at: i64,
     term: Option<u64>,
-) -> HeaderMap {
+) -> SealedPeer {
     let addressing = PeerAddressing {
         deployment: DEPLOYMENT,
         sender: node_id,
         recipient,
     };
-    let signed = sign_cluster_peer_request(
+    let bytes = seal_cluster_peer_request(
         keypair,
         &addressing,
         target,
@@ -841,23 +888,13 @@ pub(crate) fn signed_peer_headers_for(
         term,
     )
     .test_unwrap();
-    let mut headers = HeaderMap::new();
-    for (name, value) in [
-        (CLUSTER_NODE_ID_HEADER, node_id.to_string()),
-        (CLUSTER_AUTH_ISSUED_AT_HEADER, issued_at.to_string()),
-        (CLUSTER_AUTH_SIGNATURE_HEADER, signed.signature),
-        (CLUSTER_AUTH_NONCE_HEADER, signed.nonce),
-        (CLUSTER_AUTH_BODY_SHA256_HEADER, signed.body_sha256),
-    ] {
-        headers.insert(name, HeaderValue::from_str(&value).test_unwrap());
+    let (envelope, inner) = PeerEnvelope::decode(&bytes).test_unwrap();
+    SealedPeer {
+        node_id: node_id.to_string(),
+        envelope,
+        bytes,
+        inner,
     }
-    if let Some(term) = term {
-        headers.insert(
-            CLUSTER_AUTH_TERM_HEADER,
-            HeaderValue::from_str(&term.to_string()).test_unwrap(),
-        );
-    }
-    headers
 }
 
 #[test]
@@ -870,7 +907,7 @@ fn peer_request_for_another_receiver_refuses() {
         query: "",
         body: br#"{"blocked":[]}"#,
     };
-    let for_node_c = signed_peer_headers_for(
+    let for_node_c = sealed_peer_request_for(
         &keypair,
         NODE_B,
         "https://node-c.example:9101",
@@ -881,7 +918,8 @@ fn peer_request_for_another_receiver_refuses() {
     let refused = access
         .peers
         .verify(
-            &for_node_c,
+            &for_node_c.node_id,
+            &for_node_c.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -895,11 +933,12 @@ fn peer_request_for_another_receiver_refuses() {
     );
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
     let for_this_node =
-        signed_peer_headers_for(&keypair, NODE_B, SELF_NODE, &target, ISSUED_AT, Some(2));
+        sealed_peer_request_for(&keypair, NODE_B, SELF_NODE, &target, ISSUED_AT, Some(2));
     access
         .peers
         .verify(
-            &for_this_node,
+            &for_this_node.node_id,
+            &for_this_node.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -918,7 +957,7 @@ fn peer_request_for_another_deployment_refuses() {
         query: "",
         body: br#"{"blocked":[]}"#,
     };
-    let other_deployment = sign_cluster_peer_request(
+    let other_deployment = seal_cluster_peer_request(
         &keypair,
         &PeerAddressing {
             deployment: "dep-b",
@@ -931,27 +970,28 @@ fn peer_request_for_another_deployment_refuses() {
         Some(2),
     )
     .test_unwrap();
-    let mut headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, Some(2));
+    let (other_deployment, _) = PeerEnvelope::decode(&other_deployment).test_unwrap();
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, Some(2));
     access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
             &nonce_cache(),
         )
         .test_unwrap();
-    for (name, value) in [
-        (CLUSTER_AUTH_SIGNATURE_HEADER, other_deployment.signature),
-        (CLUSTER_AUTH_NONCE_HEADER, other_deployment.nonce),
-    ] {
-        headers.insert(name, HeaderValue::from_str(&value).test_unwrap());
-    }
+    let headers = headers.edited(|envelope| {
+        envelope.signature = other_deployment.signature;
+        envelope.nonce = other_deployment.nonce;
+    });
     let refused = access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -977,16 +1017,24 @@ fn peer_retry_with_new_nonce_accepted() {
         body: br#"{"blocked":[]}"#,
     };
     let nonces = nonce_cache();
-    let first = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, Some(2));
+    let first = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, Some(2));
     access
         .peers
-        .verify(&first, &target, ISSUED_AT, Scope::ClusterReplicate, &nonces)
+        .verify(
+            &first.node_id,
+            &first.envelope,
+            &target,
+            ISSUED_AT,
+            Scope::ClusterReplicate,
+            &nonces,
+        )
         .test_unwrap();
     assert_eq!(
         access
             .peers
             .verify(
-                &first,
+                &first.node_id,
+                &first.envelope,
                 &target,
                 ISSUED_AT + 1,
                 Scope::ClusterReplicate,
@@ -995,11 +1043,12 @@ fn peer_retry_with_new_nonce_accepted() {
             .test_unwrap_err(),
         PeerAuthError::ReplayedNonce
     );
-    let retry = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT + 1, Some(2));
+    let retry = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT + 1, Some(2));
     access
         .peers
         .verify(
-            &retry,
+            &retry.node_id,
+            &retry.envelope,
             &target,
             ISSUED_AT + 1,
             Scope::ClusterReplicate,
@@ -1216,11 +1265,12 @@ fn peer_replay_after_restart_on_a_reset_store_keeps_the_start_plus_lead_floor() 
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = status_target();
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1232,7 +1282,8 @@ fn peer_replay_after_restart_on_a_reset_store_keeps_the_start_plus_lead_floor() 
     let error = access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT + 5,
             Scope::ClusterReplicate,
@@ -1250,7 +1301,8 @@ fn peer_replay_after_restart_on_a_reset_store_keeps_the_start_plus_lead_floor() 
         access
             .peers
             .verify(
-                &headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 ISSUED_AT + 5,
                 Scope::ClusterReplicate,
@@ -1260,12 +1312,13 @@ fn peer_replay_after_restart_on_a_reset_store_keeps_the_start_plus_lead_floor() 
         PeerAuthError::Stale
     );
     let first_fresh = ISSUED_AT + 3 + CLUSTER_PEER_SIGNATURE_MAX_LEAD_SECS + 1;
-    let in_lead = signed_peer_headers(&keypair, NODE_B, &target, first_fresh - 1, None);
+    let in_lead = sealed_peer_request(&keypair, NODE_B, &target, first_fresh - 1, None);
     assert_eq!(
         access
             .peers
             .verify(
-                &in_lead,
+                &in_lead.node_id,
+                &in_lead.envelope,
                 &target,
                 first_fresh,
                 Scope::ClusterReplicate,
@@ -1274,11 +1327,12 @@ fn peer_replay_after_restart_on_a_reset_store_keeps_the_start_plus_lead_floor() 
             .test_unwrap_err(),
         PeerAuthError::Stale
     );
-    let fresh = signed_peer_headers(&keypair, NODE_B, &target, first_fresh, None);
+    let fresh = sealed_peer_request(&keypair, NODE_B, &target, first_fresh, None);
     access
         .peers
         .verify(
-            &fresh,
+            &fresh.node_id,
+            &fresh.envelope,
             &target,
             first_fresh,
             Scope::ClusterReplicate,
@@ -1292,13 +1346,14 @@ fn peer_replay_in_the_restart_second_refuses() {
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = status_target();
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     let store = test_peer_replay_store();
     let before_restart = nonce_cache_on(&store);
     access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1310,7 +1365,8 @@ fn peer_replay_in_the_restart_second_refuses() {
         access
             .peers
             .verify(
-                &headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 ISSUED_AT,
                 Scope::ClusterReplicate,
@@ -1328,7 +1384,7 @@ fn peer_future_dated_replay_after_restart_refuses() {
     let target = status_target();
     let store = test_peer_replay_store();
     let before_restart = nonce_cache_on(&store);
-    let led = signed_peer_headers(
+    let led = sealed_peer_request(
         &keypair,
         NODE_B,
         &target,
@@ -1338,7 +1394,8 @@ fn peer_future_dated_replay_after_restart_refuses() {
     access
         .peers
         .verify(
-            &led,
+            &led.node_id,
+            &led.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1350,7 +1407,8 @@ fn peer_future_dated_replay_after_restart_refuses() {
         access
             .peers
             .verify(
-                &led,
+                &led.node_id,
+                &led.envelope,
                 &target,
                 ISSUED_AT + 1,
                 Scope::ClusterReplicate,
@@ -1359,7 +1417,7 @@ fn peer_future_dated_replay_after_restart_refuses() {
             .test_unwrap_err(),
         PeerAuthError::Stale
     );
-    let far_ahead = signed_peer_headers(
+    let far_ahead = sealed_peer_request(
         &keypair,
         NODE_B,
         &target,
@@ -1370,7 +1428,8 @@ fn peer_future_dated_replay_after_restart_refuses() {
         access
             .peers
             .verify(
-                &far_ahead,
+                &far_ahead.node_id,
+                &far_ahead.envelope,
                 &target,
                 ISSUED_AT,
                 Scope::ClusterReplicate,
@@ -1388,13 +1447,14 @@ fn peer_replay_after_restart_with_clock_moved_back_refuses() {
     let target = status_target();
     let store = test_peer_replay_store();
     let before_restart = nonce_cache_on(&store);
-    let older = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT - 10, None);
-    let latest = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let older = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT - 10, None);
+    let latest = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     for (headers, now) in [(&older, ISSUED_AT - 10), (&latest, ISSUED_AT)] {
         access
             .peers
             .verify(
-                headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 now,
                 Scope::ClusterReplicate,
@@ -1408,7 +1468,8 @@ fn peer_replay_after_restart_with_clock_moved_back_refuses() {
             access
                 .peers
                 .verify(
-                    headers,
+                    &headers.node_id,
+                    &headers.envelope,
                     &target,
                     ISSUED_AT - 3,
                     Scope::ClusterReplicate,
@@ -1432,12 +1493,13 @@ fn two_peer_access(node_b: &Keypair, node_c: &Keypair) -> TrustAccessConfig {
 
 fn verify_at(
     access: &TrustAccessConfig,
-    headers: &HeaderMap,
+    headers: &SealedPeer,
     now: i64,
     nonces: &PeerNonceCache,
 ) -> Result<AuthenticatedPeer, PeerAuthError> {
     access.peers.verify(
-        headers,
+        &headers.node_id,
+        &headers.envelope,
         &status_target(),
         now,
         Scope::ClusterReplicate,
@@ -1457,20 +1519,20 @@ fn peer_without_a_stored_mark_after_restart_gets_the_start_plus_lead_floor() {
         Some(ISSUED_AT - CLUSTER_PEER_SIGNATURE_MAX_AGE_SECS),
         2,
     );
-    let from_b = signed_peer_headers(&node_b, NODE_B, &target, ISSUED_AT, None);
+    let from_b = sealed_peer_request(&node_b, NODE_B, &target, ISSUED_AT, None);
     verify_at(&access, &from_b, ISSUED_AT, &before_restart).test_unwrap();
     let start = ISSUED_AT - 20;
     let restarted = test_nonce_cache(&store, Some(start), 2);
     let at_floor = start + CLUSTER_PEER_SIGNATURE_MAX_LEAD_SECS;
     let now = start + 10;
-    let c_at_floor = signed_peer_headers(&node_c, NODE_C, &target, at_floor, None);
+    let c_at_floor = sealed_peer_request(&node_c, NODE_C, &target, at_floor, None);
     assert_eq!(
         verify_at(&access, &c_at_floor, now, &restarted).test_unwrap_err(),
         PeerAuthError::Stale
     );
-    let c_above_floor = signed_peer_headers(&node_c, NODE_C, &target, at_floor + 1, None);
+    let c_above_floor = sealed_peer_request(&node_c, NODE_C, &target, at_floor + 1, None);
     verify_at(&access, &c_above_floor, now, &restarted).test_unwrap();
-    let b_above_start_floor = signed_peer_headers(&node_b, NODE_B, &target, at_floor + 1, None);
+    let b_above_start_floor = sealed_peer_request(&node_b, NODE_B, &target, at_floor + 1, None);
     assert_eq!(
         verify_at(&access, &b_above_start_floor, now, &restarted).test_unwrap_err(),
         PeerAuthError::Stale
@@ -1496,19 +1558,19 @@ fn peer_high_water_marks_are_independent_per_peer() {
         Some(ISSUED_AT - CLUSTER_PEER_SIGNATURE_MAX_AGE_SECS),
         2,
     );
-    let b_late = signed_peer_headers(&node_b, NODE_B, &target, ISSUED_AT + 3, None);
+    let b_late = sealed_peer_request(&node_b, NODE_B, &target, ISSUED_AT + 3, None);
     verify_at(&access, &b_late, ISSUED_AT, &before_restart).test_unwrap();
-    let c_early = signed_peer_headers(&node_c, NODE_C, &target, ISSUED_AT, None);
+    let c_early = sealed_peer_request(&node_c, NODE_C, &target, ISSUED_AT, None);
     verify_at(&access, &c_early, ISSUED_AT, &before_restart).test_unwrap();
     let restarted = test_nonce_cache(&store, Some(ISSUED_AT - 30), 2);
-    let c_next = signed_peer_headers(&node_c, NODE_C, &target, ISSUED_AT + 1, None);
+    let c_next = sealed_peer_request(&node_c, NODE_C, &target, ISSUED_AT + 1, None);
     verify_at(&access, &c_next, ISSUED_AT, &restarted).test_unwrap();
-    let b_same_second = signed_peer_headers(&node_b, NODE_B, &target, ISSUED_AT + 3, None);
+    let b_same_second = sealed_peer_request(&node_b, NODE_B, &target, ISSUED_AT + 3, None);
     assert_eq!(
         verify_at(&access, &b_same_second, ISSUED_AT, &restarted).test_unwrap_err(),
         PeerAuthError::Stale
     );
-    let b_next = signed_peer_headers(&node_b, NODE_B, &target, ISSUED_AT + 4, None);
+    let b_next = sealed_peer_request(&node_b, NODE_B, &target, ISSUED_AT + 4, None);
     verify_at(&access, &b_next, ISSUED_AT, &restarted).test_unwrap();
 }
 
@@ -1520,10 +1582,10 @@ fn peer_requests_in_one_second_share_one_durable_mark() {
     let store = test_peer_replay_store();
     let nonces = nonce_cache_on(&store);
     for _ in 0..3 {
-        let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+        let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
         verify_at(&access, &headers, ISSUED_AT, &nonces).test_unwrap();
     }
-    let earlier = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT - 1, None);
+    let earlier = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT - 1, None);
     verify_at(&access, &earlier, ISSUED_AT, &nonces).test_unwrap();
     assert_eq!(
         store.high_waters().test_unwrap(),
@@ -1543,7 +1605,7 @@ fn peer_replay_store_fault_refuses_with_503() {
         .test_unwrap()
         .execute_batch("DROP TABLE cluster_peer_replay_high_water;")
         .test_unwrap();
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     let error = verify_at(&access, &headers, ISSUED_AT, &nonces).test_unwrap_err();
     assert_eq!(error, PeerAuthError::PeerReplayStoreUnavailable);
     assert_eq!(
@@ -1567,7 +1629,7 @@ fn concurrent_duplicate_peer_requests_accept_exactly_once() {
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = status_target();
     let nonces = nonce_cache();
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     let outcomes: Vec<Result<AuthenticatedPeer, PeerAuthError>> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..8)
             .map(|_| scope.spawn(|| verify_at(&access, &headers, ISSUED_AT, &nonces)))
@@ -1589,16 +1651,24 @@ fn peer_replay_after_clock_step_back_refuses() {
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = status_target();
     let nonces = nonce_cache();
-    let first = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
-    access
-        .peers
-        .verify(&first, &target, ISSUED_AT, Scope::ClusterReplicate, &nonces)
-        .test_unwrap();
-    let later = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT + 200, None);
+    let first = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     access
         .peers
         .verify(
-            &later,
+            &first.node_id,
+            &first.envelope,
+            &target,
+            ISSUED_AT,
+            Scope::ClusterReplicate,
+            &nonces,
+        )
+        .test_unwrap();
+    let later = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT + 200, None);
+    access
+        .peers
+        .verify(
+            &later.node_id,
+            &later.envelope,
             &target,
             ISSUED_AT + 200,
             Scope::ClusterReplicate,
@@ -1608,7 +1678,8 @@ fn peer_replay_after_clock_step_back_refuses() {
     let error = access
         .peers
         .verify(
-            &first,
+            &first.node_id,
+            &first.envelope,
             &target,
             ISSUED_AT + 5,
             Scope::ClusterReplicate,
@@ -1617,12 +1688,13 @@ fn peer_replay_after_clock_step_back_refuses() {
         .test_unwrap_err();
     assert_eq!(error, PeerAuthError::Stale);
     assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
-    let behind = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT + 5, None);
+    let behind = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT + 5, None);
     assert_eq!(
         access
             .peers
             .verify(
-                &behind,
+                &behind.node_id,
+                &behind.envelope,
                 &target,
                 ISSUED_AT + 5,
                 Scope::ClusterReplicate,
@@ -1631,11 +1703,12 @@ fn peer_replay_after_clock_step_back_refuses() {
             .test_unwrap_err(),
         PeerAuthError::Stale
     );
-    let current = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT + 200, None);
+    let current = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT + 200, None);
     access
         .peers
         .verify(
-            &current,
+            &current.node_id,
+            &current.envelope,
             &target,
             ISSUED_AT + 5,
             Scope::ClusterReplicate,
@@ -1650,11 +1723,12 @@ fn peer_replay_at_the_window_boundary_refuses() {
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = status_target();
     let nonces = nonce_cache();
-    let headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1666,7 +1740,8 @@ fn peer_replay_at_the_window_boundary_refuses() {
         access
             .peers
             .verify(
-                &headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 at_boundary,
                 Scope::ClusterReplicate,
@@ -1679,7 +1754,8 @@ fn peer_replay_at_the_window_boundary_refuses() {
         access
             .peers
             .verify(
-                &headers,
+                &headers.node_id,
+                &headers.envelope,
                 &target,
                 at_boundary + 1,
                 Scope::ClusterReplicate,
@@ -1712,11 +1788,12 @@ fn peer_nonce_quota_keeps_other_peers_admitted() {
             .record(NODE_B, &format!("{index:064x}"), ISSUED_AT, ISSUED_AT)
             .test_unwrap();
     }
-    let from_b = signed_peer_headers(&node_b, NODE_B, &target, ISSUED_AT, None);
+    let from_b = sealed_peer_request(&node_b, NODE_B, &target, ISSUED_AT, None);
     let error = access
         .peers
         .verify(
-            &from_b,
+            &from_b.node_id,
+            &from_b.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1729,11 +1806,12 @@ fn peer_nonce_quota_keeps_other_peers_admitted() {
         "cluster peer has no nonce capacity left in the replay cache"
     );
     assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let from_c = signed_peer_headers(&node_c, NODE_C, &target, ISSUED_AT, None);
+    let from_c = sealed_peer_request(&node_c, NODE_C, &target, ISSUED_AT, None);
     access
         .peers
         .verify(
-            &from_c,
+            &from_c.node_id,
+            &from_c.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1766,7 +1844,7 @@ fn peer_signature_golden_vector() {
         query: "",
         body: br#"{"blocked":[]}"#,
     };
-    let signed = sign_cluster_peer_request(
+    let sealed = seal_cluster_peer_request(
         &keypair,
         &PeerAddressing {
             deployment: DEPLOYMENT,
@@ -1779,14 +1857,17 @@ fn peer_signature_golden_vector() {
         Some(2),
     )
     .test_unwrap();
+    let (envelope, inner) = PeerEnvelope::decode(&sealed).test_unwrap();
+    assert_eq!(inner, target.body);
+    let body_sha256 = hex::encode(Sha256::digest(target.body));
     let payload = peer_signature_payload(
         &target,
         &SignedPeerFields {
             deployment: DEPLOYMENT,
             recipient: SELF_NODE,
             node_id: NODE_B,
-            body_sha256: &signed.body_sha256,
-            nonce: &signed.nonce,
+            body_sha256: &body_sha256,
+            nonce: &envelope.nonce,
             issued_at: ISSUED_AT,
             term: Some(2),
         },
@@ -1796,26 +1877,13 @@ fn peer_signature_golden_vector() {
         String::from_utf8(payload.as_bytes().to_vec()).test_unwrap(),
         GOLDEN_PEER_PAYLOAD
     );
-    assert_eq!(signed.signature, GOLDEN_PEER_SIGNATURE);
+    assert_eq!(envelope.signature, GOLDEN_PEER_SIGNATURE);
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
-    let mut headers = HeaderMap::new();
-    for (name, value) in [
-        (CLUSTER_NODE_ID_HEADER, NODE_B.to_string()),
-        (CLUSTER_AUTH_ISSUED_AT_HEADER, ISSUED_AT.to_string()),
-        (
-            CLUSTER_AUTH_SIGNATURE_HEADER,
-            GOLDEN_PEER_SIGNATURE.to_string(),
-        ),
-        (CLUSTER_AUTH_NONCE_HEADER, signed.nonce.clone()),
-        (CLUSTER_AUTH_BODY_SHA256_HEADER, signed.body_sha256.clone()),
-        (CLUSTER_AUTH_TERM_HEADER, "2".to_string()),
-    ] {
-        headers.insert(name, HeaderValue::from_str(&value).test_unwrap());
-    }
     access
         .peers
         .verify(
-            &headers,
+            NODE_B,
+            &envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1916,19 +1984,12 @@ fn peer_signature_over_the_bare_payload_refused() {
     let keypair = Keypair::generate();
     let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
     let target = status_target();
-    let mut headers = signed_peer_headers(&keypair, NODE_B, &target, ISSUED_AT, None);
-    let header = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .test_unwrap()
-            .to_string()
-    };
+    let headers = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
     let node_id = normalize_cluster_url(NODE_B).test_unwrap();
     let recipient = normalize_cluster_url(SELF_NODE).test_unwrap();
-    let nonce = header(CLUSTER_AUTH_NONCE_HEADER);
-    let body_sha256 = header(CLUSTER_AUTH_BODY_SHA256_HEADER);
-    let signature = header(CLUSTER_AUTH_SIGNATURE_HEADER);
+    let nonce = headers.envelope.nonce.clone();
+    let body_sha256 = hex::encode(Sha256::digest(target.body));
+    let signature = headers.envelope.signature.clone();
     let payload = peer_signature_payload(
         &target,
         &SignedPeerFields {
@@ -1950,14 +2011,12 @@ fn peer_signature_over_the_bare_payload_refused() {
         chio_core::crypto::ExemptFormat::JwsSigningInput,
         payload.as_bytes(),
     );
-    headers.insert(
-        CLUSTER_AUTH_SIGNATURE_HEADER,
-        HeaderValue::from_str(&bare.to_hex()).test_unwrap(),
-    );
+    let headers = headers.edited(|envelope| envelope.signature = bare.to_hex());
     let refused = access
         .peers
         .verify(
-            &headers,
+            &headers.node_id,
+            &headers.envelope,
             &target,
             ISSUED_AT,
             Scope::ClusterReplicate,
@@ -1965,4 +2024,290 @@ fn peer_signature_over_the_bare_payload_refused() {
         )
         .test_unwrap_err();
     assert_eq!(refused, PeerAuthError::BadSignature);
+}
+
+fn partition_target() -> PeerRequestTarget<'static> {
+    PeerRequestTarget {
+        method: "POST",
+        path: "/v1/internal/cluster/partition",
+        query: "",
+        body: br#"{"blocked":[]}"#,
+    }
+}
+
+fn verify_sealed(
+    access: &TrustAccessConfig,
+    sealed: &SealedPeer,
+    target: &PeerRequestTarget<'_>,
+    now: i64,
+    nonces: &PeerNonceCache,
+) -> Result<AuthenticatedPeer, PeerAuthError> {
+    access.peers.verify(
+        &sealed.node_id,
+        &sealed.envelope,
+        target,
+        now,
+        Scope::ClusterReplicate,
+        nonces,
+    )
+}
+
+#[test]
+fn peer_envelope_round_trips_and_verifies() {
+    let keypair = Keypair::generate();
+    let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
+    let target = partition_target();
+    let sealed = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, Some(2));
+    assert_eq!(sealed.inner, target.body);
+    assert_eq!(sealed.envelope.node_id, NODE_B);
+    assert_eq!(sealed.envelope.issued_at, ISSUED_AT);
+    assert_eq!(sealed.envelope.term, Some(2));
+    assert_eq!(
+        serde_json::to_vec(&sealed.envelope).test_unwrap(),
+        sealed.bytes
+    );
+    let peer = verify_sealed(&access, &sealed, &target, ISSUED_AT, &nonce_cache()).test_unwrap();
+    assert_eq!(peer.node_id, NODE_B);
+    assert_eq!(peer.term, Some(2));
+    let empty = sealed_peer_request(&keypair, NODE_B, &status_target(), ISSUED_AT, None);
+    assert_eq!(empty.envelope.body, "");
+    assert!(empty.inner.is_empty());
+    assert_eq!(empty.envelope.term, None);
+    let text = String::from_utf8(empty.bytes.clone()).test_unwrap();
+    assert!(text.contains(r#""term":null"#), "{text}");
+    assert!(text.contains(r#""body":"""#), "{text}");
+    verify_sealed(&access, &empty, &status_target(), ISSUED_AT, &nonce_cache()).test_unwrap();
+}
+
+#[test]
+fn peer_envelope_node_id_mismatch_refuses() {
+    let node_b = Keypair::generate();
+    let node_c = Keypair::generate();
+    let access = two_peer_access(&node_b, &node_c);
+    let target = status_target();
+    let from_c = sealed_peer_request(&node_c, NODE_C, &target, ISSUED_AT, None);
+    let from_b = sealed_peer_request(&node_b, NODE_B, &target, ISSUED_AT, None);
+    for mismatched in [
+        from_c.with_header_node_id(NODE_B),
+        from_b.with_header_node_id(NODE_C),
+    ] {
+        let error = verify_sealed(&access, &mismatched, &target, ISSUED_AT, &nonce_cache())
+            .test_unwrap_err();
+        assert_eq!(error, PeerAuthError::NodeIdMismatch);
+        assert_eq!(
+            error.to_string(),
+            "cluster peer node id header does not match the signed envelope"
+        );
+        assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
+    }
+    verify_sealed(&access, &from_b, &target, ISSUED_AT, &nonce_cache()).test_unwrap();
+    verify_sealed(&access, &from_c, &target, ISSUED_AT, &nonce_cache()).test_unwrap();
+}
+
+#[test]
+fn peer_envelope_unknown_node_refuses() {
+    let pinned = Keypair::generate();
+    let impostor = Keypair::generate();
+    let access = peer_access(NODE_B, &pinned, REPLICA_SCOPES);
+    let target = status_target();
+    let unknown = "https://node-x.example:9101";
+    let sealed = sealed_peer_request(&impostor, unknown, &target, ISSUED_AT, None);
+    assert_eq!(
+        verify_sealed(&access, &sealed, &target, ISSUED_AT, &nonce_cache()).test_unwrap_err(),
+        PeerAuthError::BadSignature
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(CLUSTER_NODE_ID_HEADER, HeaderValue::from_static(unknown));
+    assert_eq!(
+        access.peers.precheck(&headers).test_unwrap_err(),
+        PeerAuthError::BadSignature
+    );
+}
+
+#[test]
+fn peer_envelope_replayed_nonce_refuses() {
+    let keypair = Keypair::generate();
+    let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
+    let target = status_target();
+    let nonces = nonce_cache();
+    let sealed = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
+    verify_sealed(&access, &sealed, &target, ISSUED_AT, &nonces).test_unwrap();
+    let (replayed, _) = PeerEnvelope::decode(&sealed.bytes).test_unwrap();
+    assert_eq!(
+        access
+            .peers
+            .verify(
+                &sealed.node_id,
+                &replayed,
+                &target,
+                ISSUED_AT,
+                Scope::ClusterReplicate,
+                &nonces,
+            )
+            .test_unwrap_err(),
+        PeerAuthError::ReplayedNonce
+    );
+}
+
+#[test]
+fn peer_envelope_stale_issued_at_refuses() {
+    let keypair = Keypair::generate();
+    let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
+    let target = status_target();
+    let behind = sealed_peer_request(
+        &keypair,
+        NODE_B,
+        &target,
+        ISSUED_AT - CLUSTER_PEER_SIGNATURE_MAX_AGE_SECS - 1,
+        None,
+    );
+    assert_eq!(
+        verify_sealed(&access, &behind, &target, ISSUED_AT, &nonce_cache()).test_unwrap_err(),
+        PeerAuthError::Stale
+    );
+}
+
+#[test]
+fn peer_envelope_future_issued_at_refuses() {
+    let keypair = Keypair::generate();
+    let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
+    let target = status_target();
+    let too_far = sealed_peer_request(
+        &keypair,
+        NODE_B,
+        &target,
+        ISSUED_AT + CLUSTER_PEER_SIGNATURE_MAX_LEAD_SECS + 1,
+        None,
+    );
+    assert_eq!(
+        verify_sealed(&access, &too_far, &target, ISSUED_AT, &nonce_cache()).test_unwrap_err(),
+        PeerAuthError::Stale
+    );
+    let at_lead = sealed_peer_request(
+        &keypair,
+        NODE_B,
+        &target,
+        ISSUED_AT + CLUSTER_PEER_SIGNATURE_MAX_LEAD_SECS,
+        None,
+    );
+    verify_sealed(&access, &at_lead, &target, ISSUED_AT, &nonce_cache()).test_unwrap();
+}
+
+#[test]
+fn peer_envelope_wrong_term_refuses() {
+    let keypair = Keypair::generate();
+    let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
+    let target = status_target();
+    let sealed = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, Some(7));
+    for term in [Some(8), None] {
+        let edited = sealed.edited(|envelope| envelope.term = term);
+        assert_eq!(
+            verify_sealed(&access, &edited, &target, ISSUED_AT, &nonce_cache()).test_unwrap_err(),
+            PeerAuthError::BadSignature,
+            "{term:?}"
+        );
+    }
+    verify_sealed(&access, &sealed, &target, ISSUED_AT, &nonce_cache()).test_unwrap();
+}
+
+#[test]
+fn peer_envelope_wrong_method_path_or_query_refuses() {
+    let keypair = Keypair::generate();
+    let access = peer_access(NODE_B, &keypair, REPLICA_SCOPES);
+    let target = PeerRequestTarget {
+        method: "POST",
+        path: "/v1/internal/revocations/delta",
+        query: "afterSeq=7",
+        body: b"",
+    };
+    let sealed = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
+    for other in [
+        PeerRequestTarget {
+            path: "/v1/internal/lineage/delta",
+            ..target
+        },
+        PeerRequestTarget {
+            query: "afterSeq=8",
+            ..target
+        },
+        PeerRequestTarget {
+            method: "GET",
+            ..target
+        },
+    ] {
+        assert_eq!(
+            verify_sealed(&access, &sealed, &other, ISSUED_AT, &nonce_cache()).test_unwrap_err(),
+            PeerAuthError::BadSignature,
+            "{other:?}"
+        );
+    }
+    verify_sealed(&access, &sealed, &target, ISSUED_AT, &nonce_cache()).test_unwrap();
+}
+
+#[test]
+fn peer_envelope_rejects_unknown_duplicate_and_missing_members() {
+    let keypair = Keypair::generate();
+    let sealed = sealed_peer_request(&keypair, NODE_B, &partition_target(), ISSUED_AT, None);
+    let value: serde_json::Value = serde_json::from_slice(&sealed.bytes).test_unwrap();
+    let edit = |change: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| {
+        let mut object = value.as_object().test_unwrap().clone();
+        change(&mut object);
+        serde_json::to_vec(&serde_json::Value::Object(object)).test_unwrap()
+    };
+    let extra = edit(&|object| {
+        object.insert("extra".to_string(), serde_json::json!(1));
+    });
+    let missing_term = edit(&|object| {
+        object.remove("term");
+    });
+    let mut duplicate_nonce = format!(r#"{{"nonce":"{}","#, sealed.envelope.nonce).into_bytes();
+    duplicate_nonce.extend_from_slice(&sealed.bytes[1..]);
+    let mut rejected = vec![extra, missing_term, duplicate_nonce];
+    for member in ["nodeId", "issuedAt", "nonce", "signature", "body"] {
+        rejected.push(edit(&|object| {
+            object.remove(member);
+        }));
+    }
+    for bytes in rejected {
+        assert_eq!(
+            PeerEnvelope::decode(&bytes).test_unwrap_err(),
+            PeerAuthError::Unauthenticated,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    let (decoded, inner) = PeerEnvelope::decode(&sealed.bytes).test_unwrap();
+    assert_eq!(decoded, sealed.envelope);
+    assert_eq!(inner, partition_target().body);
+    let oversized = vec![b' '; PEER_ENVELOPE_MAX_BYTES + 1];
+    assert_eq!(
+        PeerEnvelope::decode(&oversized).test_unwrap_err(),
+        PeerAuthError::Unauthenticated
+    );
+}
+
+#[test]
+fn peer_envelope_rejects_padded_or_standard_base64_body() {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE};
+
+    let keypair = Keypair::generate();
+    let target = PeerRequestTarget {
+        body: &[0xfb, 0xff],
+        ..partition_target()
+    };
+    let sealed = sealed_peer_request(&keypair, NODE_B, &target, ISSUED_AT, None);
+    assert_eq!(sealed.envelope.body, "-_8");
+    for body in [
+        URL_SAFE.encode(target.body),
+        STANDARD.encode(target.body),
+        STANDARD_NO_PAD.encode(target.body),
+        "-_9".to_string(),
+    ] {
+        let edited = sealed.edited(|envelope| envelope.body = body.clone());
+        assert_eq!(
+            PeerEnvelope::decode(&edited.bytes).test_unwrap_err(),
+            PeerAuthError::Unauthenticated,
+            "{body}"
+        );
+    }
 }

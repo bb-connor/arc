@@ -1,7 +1,6 @@
 use super::*;
 use chio_control_plane::trust_control::caller_credentials::{
-    sign_cluster_peer_request, PeerAddressing, PeerRequestTarget, CLUSTER_AUTH_BODY_SHA256_HEADER,
-    CLUSTER_AUTH_NONCE_HEADER,
+    seal_cluster_peer_request, PeerAddressing, PeerRequestTarget,
 };
 
 fn internal_peer_registry() -> &'static Mutex<HashMap<String, String>> {
@@ -66,21 +65,22 @@ pub(super) fn write_node_key_file(node_url: &str) -> PathBuf {
     trust_access::write_private(&digest[..64], "seed")
 }
 
-/// Headers for a request from `sender` to the node advertised at `base_url`,
-/// signed with the sender's node key over the exact path, query and body.
-pub(super) fn signed_internal_headers(
+/// A `POST` from `sender` to the node advertised at `base_url`: the node id
+/// and content-type headers, and the peer envelope to send as the body,
+/// sealed with the sender's node key over the exact path, query and inner
+/// body.
+pub(super) fn signed_internal_request(
     base_url: &str,
     sender: &str,
-    method: &str,
     path: &str,
     query: &str,
-    body: &[u8],
+    inner_body: &[u8],
     term: Option<u64>,
-) -> Vec<(&'static str, String)> {
+) -> (Vec<(&'static str, String)>, Vec<u8>) {
     let issued_at = i64::try_from(chio_test_support::clock::unix_seconds()).expect("issued_at");
     let mut nonce = [0_u8; 32];
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
-    let signed = sign_cluster_peer_request(
+    let envelope = seal_cluster_peer_request(
         &node_keypair(sender),
         &PeerAddressing {
             deployment: trust_access::TEST_DEPLOYMENT,
@@ -88,27 +88,21 @@ pub(super) fn signed_internal_headers(
             recipient: base_url,
         },
         &PeerRequestTarget {
-            method,
+            method: "POST",
             path,
             query,
-            body,
+            body: inner_body,
         },
         &nonce,
         issued_at,
         term,
     )
-    .expect("sign test peer request");
-    let mut headers = vec![
+    .expect("seal test peer request");
+    let headers = vec![
         (CLUSTER_NODE_ID_HEADER, sender.to_string()),
-        (CLUSTER_AUTH_ISSUED_AT_HEADER, issued_at.to_string()),
-        (CLUSTER_AUTH_SIGNATURE_HEADER, signed.signature),
-        (CLUSTER_AUTH_NONCE_HEADER, signed.nonce),
-        (CLUSTER_AUTH_BODY_SHA256_HEADER, signed.body_sha256),
+        ("content-type", "application/json".to_string()),
     ];
-    if let Some(term) = term {
-        headers.push((CLUSTER_AUTH_TERM_HEADER, term.to_string()));
-    }
-    headers
+    (headers, envelope)
 }
 
 /// The access configuration for one test node: the full client credential
