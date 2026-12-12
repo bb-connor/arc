@@ -35,12 +35,16 @@ fn built_in_catalog_matches_pinned_rows_in_order() {
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS + 1,
+        CATALOG_ROWS + 3,
         "catalog row count changed"
     );
-    // Preserve the original catalog digest and pin the exact CR-7 append.
-    let Some(original) = serialized.strip_suffix("chio.authority-recovery.v1\t\t\n") else {
-        panic!("expected the pending CR-7 row last");
+    // Preserve the original catalog digest and pin the exact CR-7 and B3 appends.
+    let Some(original) = serialized.strip_suffix(concat!(
+        "chio.authority-recovery.v1\t\t\n",
+        "chio.channel.reservation-payer.v1\t\t\n",
+        "chio.channel.reservation-authority.v1\t\t\n",
+    )) else {
+        panic!("expected the pending CR-7 and B3 rows last");
     };
     assert_eq!(
         hex::encode(Sha256::digest(original.as_bytes())),

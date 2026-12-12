@@ -352,13 +352,14 @@ pub const EXEMPT_PAYLOAD_TYPES: &[&str] = &["chio.proof-room.bundle.v1"];
 /// [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] because live flows read the tag, but no
 /// signing wrapper may sign or verify under it: every signing
 /// and verifying entry point refuses it through [`registered_wrapper_schema`].
-/// Its `spec/schemas/registry.json` row has kind `unsigned-body`, and it has
+/// Its `spec/schemas/registry.json` row must have kind `unsigned-body`, and it has
 /// no schema-to-role row.
 pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
     "chio.agent-web.external-projection-manifest.v1",
     "chio.agent-web.interop-verifier-report.v1",
     "chio.anchor-inclusion-proof.v1",
     "chio.anchor-proof-bundle.v1",
+    "chio.channel.reservation.v1",
     "chio.commerce.event-log.v1",
     "chio.commerce.mandate-allowance-ledger.v1",
     "chio.commerce.order-context.v1",

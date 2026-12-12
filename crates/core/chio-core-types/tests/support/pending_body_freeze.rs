@@ -41,6 +41,8 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "any-role key-custody schema; the keyring wave moves leaf signatures to it",
     ),
     ("chio.authority-recovery.v1", "CR-7: AuthorityRecovery only, offline kernel recovery root"),
+    ("chio.channel.reservation-payer.v1", "B3 payer signature under Subject, pending w3e body"),
+    ("chio.channel.reservation-authority.v1", "B3 independent ChannelReservation signature, pending w3e body"),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].

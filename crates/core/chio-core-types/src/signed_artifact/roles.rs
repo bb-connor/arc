@@ -157,6 +157,14 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.stop-operator-config.v1", StopRoot),
     // ClusterPeer: Requests between cluster nodes.
     ("chio.cluster.peer-signature.v1", ClusterPeer),
+    // Channel authorities have independent pins. The payer signs as Subject.
+    ("chio.channel.funding-evidence.v1", ChannelFunding),
+    ("chio.channel.funding-acknowledgement.v1", ChannelFunding),
+    ("chio.channel.reservation-authority.v1", ChannelReservation),
+    (
+        "chio.channel.release-authorization.v1",
+        ChannelReleasePublisher,
+    ),
     // Subject: Artifacts a party signs with its own identity key. The economy rows
     // (from `chio.clearing.*` on) are assumed, not read from their signers; the
     // body freeze re-derives them.
@@ -187,15 +195,12 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.clearing.round-finalization.v1", Subject),
     ("chio.clearing.zero-dispatch-proof.v1", Subject),
     ("chio.clearing.round-abort.v1", Subject),
-    ("chio.channel.funding-evidence.v1", Subject),
     ("chio.channel.open-intent.v1", Subject),
-    ("chio.channel.funding-acknowledgement.v1", Subject),
     ("chio.channel.open.v1", Subject),
-    ("chio.channel.reservation.v1", Subject),
+    ("chio.channel.reservation-payer.v1", Subject),
     ("chio.channel.state.v1", Subject),
     ("chio.channel.close.v1", Subject),
     ("chio.channel.dispute.v1", Subject),
-    ("chio.channel.release-authorization.v1", Subject),
     ("chio.fincred.credit-scorecard.v1", Subject),
     ("chio.fincred.exposure-history.v1", Subject),
     ("chio.fincred.settlement-reliability.v1", Subject),

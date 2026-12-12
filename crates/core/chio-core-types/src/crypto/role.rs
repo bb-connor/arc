@@ -68,6 +68,12 @@ pub enum AuthorityRole {
     StopRoot,
     /// Requests between cluster nodes.
     ClusterPeer,
+    /// Channel funding evidence and acknowledgement.
+    ChannelFunding,
+    /// Independent approval of a payer's channel reservation.
+    ChannelReservation,
+    /// Publication of a channel release authorization.
+    ChannelReleasePublisher,
     /// A party's own identity key.
     Subject,
     /// One member of a quorum.
@@ -110,7 +116,7 @@ pub enum AuthorityRole {
 
 impl AuthorityRole {
     /// Every role, in declaration order.
-    pub const ALL: [AuthorityRole; 36] = [
+    pub const ALL: [AuthorityRole; 39] = [
         Self::Receipt,
         Self::Dispatch,
         Self::Capability,
@@ -132,6 +138,9 @@ impl AuthorityRole {
         Self::Swarm,
         Self::StopRoot,
         Self::ClusterPeer,
+        Self::ChannelFunding,
+        Self::ChannelReservation,
+        Self::ChannelReleasePublisher,
         Self::Subject,
         Self::QuorumMember,
         Self::EpochAnchor,
@@ -174,6 +183,9 @@ impl AuthorityRole {
             Self::Swarm => "swarm",
             Self::StopRoot => "stop_root",
             Self::ClusterPeer => "cluster_peer",
+            Self::ChannelFunding => "channel_funding",
+            Self::ChannelReservation => "channel_reservation",
+            Self::ChannelReleasePublisher => "channel_release_publisher",
             Self::Subject => "subject",
             Self::QuorumMember => "quorum_member",
             Self::EpochAnchor => "epoch_anchor",

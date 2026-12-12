@@ -226,6 +226,11 @@ fn refuses(role: AuthorityRole, schema_id: &str) -> bool {
             assert_eq!(refused, role);
             true
         }
+        // Unsigned tags fail wrapper construction before RoleSigner runs.
+        Err(Error::UnregisteredSchemaId(id)) if UNSIGNED_BODY_SCHEMAS.contains(&schema_id) => {
+            assert_eq!(id, schema_id);
+            true
+        }
         Ok(_) => false,
         Err(error) => panic!("{role} under {schema_id}: unexpected error {error}"),
     };
@@ -804,9 +809,9 @@ fn recovery_and_capability_refuse_every_cross_role_signature() {
 #[test]
 fn duplicate_role_keys_refuse_construction_and_reload() {
     let key = Counting::new(42).key.public_key();
-    for owner in RECOVERY_AND_CAPABILITY {
+    for owner in AuthorityRole::ALL {
         let mut pins = DisjointRoleKeys::from_pins([(owner, key.clone())]).test_unwrap();
-        for other in RECOVERY_AND_CAPABILITY {
+        for other in AuthorityRole::ALL {
             let duplicate = [(owner, key.clone()), (other, key.clone())];
             assert!(matches!(
                 DisjointRoleKeys::from_pins(duplicate.clone()),
@@ -819,6 +824,161 @@ fn duplicate_role_keys_refuse_construction_and_reload() {
             assert_eq!(pins.resolve(owner, &key.id()).as_ref(), Some(&key));
         }
     }
+}
+
+const PAYER: &str = "chio.channel.reservation-payer.v1";
+const APPROVAL: &str = "chio.channel.reservation-authority.v1";
+
+#[test]
+fn channel_rows_and_authority_pins_are_isolated() {
+    use AuthorityRole::*;
+    let expected = BTreeMap::from([
+        ("chio.channel.open-intent.v1", Subject),
+        ("chio.channel.open.v1", Subject),
+        (PAYER, Subject),
+        ("chio.channel.state.v1", Subject),
+        ("chio.channel.close.v1", Subject),
+        ("chio.channel.dispute.v1", Subject),
+        ("chio.channel.funding-evidence.v1", ChannelFunding),
+        ("chio.channel.funding-acknowledgement.v1", ChannelFunding),
+        (APPROVAL, ChannelReservation),
+        (
+            "chio.channel.release-authorization.v1",
+            ChannelReleasePublisher,
+        ),
+        ("chio.channel.terminal-outcome-commitment.v1", Receipt),
+    ]);
+    let actual: BTreeMap<_, _> = schema_role_rows()
+        .iter()
+        .copied()
+        .filter(|(id, _)| id.starts_with("chio.channel."))
+        .collect();
+    assert_eq!(actual, expected);
+    assert!(UNSIGNED_BODY_SCHEMAS.contains(&"chio.channel.reservation.v1"));
+    for role in [ChannelFunding, ChannelReservation, ChannelReleasePublisher] {
+        assert_role_is_isolated(role);
+    }
+
+    let keys: Vec<_> = AuthorityRole::ALL
+        .into_iter()
+        .map(|role| (role, Counting::new(role as u8).key.public_key()))
+        .collect();
+    let pins = DisjointRoleKeys::from_pins(keys.iter().cloned()).test_unwrap();
+    let body = serde_json::json!({"k": 1});
+    for (schema, owner) in expected {
+        let signer = Counting::new(owner as u8);
+        let (signed, _) = sign_wrapped(signer.as_ref(), schema, &body).test_unwrap();
+        for (role, key) in &keys {
+            if *role == owner {
+                pins.verify_single_role(owner, key, schema, &body, &signed.signature)
+                    .test_unwrap();
+                continue;
+            }
+            assert!(pins.resolve(*role, &signed.public_key.id()).is_none());
+            assert!(matches!(
+                pins.verify_single_role(owner, key, schema, &body, &signed.signature),
+                Err(Error::SignerKeyMismatch)
+            ));
+            assert!(matches!(
+                pins.verify_single_role(*role, key, schema, &body, &signed.signature),
+                Err(Error::RoleRefusedSchema { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn rejected_reservation_reload_installs_neither_replacement() {
+    use AuthorityRole::{ChannelReservation, Subject};
+    let payer = Counting::new(1).key.public_key();
+    let authority = Counting::new(2).key.public_key();
+    let replacement = Counting::new(3).key.public_key();
+    let mut pins = DisjointRoleKeys::from_pins([
+        (Subject, payer.clone()),
+        (ChannelReservation, authority.clone()),
+    ])
+    .test_unwrap();
+    assert!(pins
+        .reload([
+            (Subject, replacement.clone()),
+            (ChannelReservation, replacement.clone()),
+        ])
+        .is_err());
+    assert_eq!(pins.resolve(Subject, &payer.id()), Some(payer));
+    assert_eq!(
+        pins.resolve(ChannelReservation, &authority.id()),
+        Some(authority)
+    );
+    for role in [Subject, ChannelReservation] {
+        assert!(pins.resolve(role, &replacement.id()).is_none());
+    }
+}
+
+#[test]
+fn reservation_domains_require_independent_pins_on_the_same_bytes() {
+    use AuthorityRole::{ChannelReservation, Subject};
+    let payer = Counting::new(1);
+    let authority = Counting::new(2);
+    let other = Counting::new(3);
+    let payer_key = payer.key.public_key();
+    let authority_key = authority.key.public_key();
+    let other_key = other.key.public_key();
+    let pins = DisjointRoleKeys::from_pins([
+        (Subject, payer_key.clone()),
+        (Subject, other_key.clone()),
+        (ChannelReservation, authority_key.clone()),
+    ])
+    .test_unwrap();
+
+    // Opaque test values only. w3e owns the actual reservation and slot bindings.
+    let body = serde_json::json!([1, 2]);
+    let changed = serde_json::json!([3, 2]);
+    let (paid, first) =
+        sign_wrapped(&RoleSigner::new(Subject, payer.clone()), PAYER, &body).test_unwrap();
+    let (approved, second) = sign_wrapped(
+        &RoleSigner::new(ChannelReservation, authority.clone()),
+        APPROVAL,
+        &body,
+    )
+    .test_unwrap();
+    assert_eq!(first.as_bytes(), second.as_bytes());
+
+    // Evaluate each slot against its independent expected pin. A different
+    // enrolled Subject may sign for itself but cannot replace this payer.
+    let both = |p: Option<&SigningOutcome>, a: Option<&SigningOutcome>| {
+        let payer_valid = p.is_some_and(|outcome| {
+            pins.verify_single_role(Subject, &payer_key, PAYER, &body, &outcome.signature)
+                .is_ok()
+        });
+        let authority_valid = a.is_some_and(|outcome| {
+            pins.verify_single_role(
+                ChannelReservation,
+                &authority_key,
+                APPROVAL,
+                &body,
+                &outcome.signature,
+            )
+            .is_ok()
+        });
+        payer_valid && authority_valid
+    };
+    assert!(both(Some(&paid), Some(&approved)));
+    assert!(!both(None, Some(&approved)));
+    assert!(!both(Some(&paid), None));
+    assert!(!both(Some(&paid), Some(&paid)));
+    assert!(!both(Some(&approved), Some(&approved)));
+    let (substitute, _) = sign_wrapped(other.as_ref(), PAYER, &body).test_unwrap();
+    pins.verify_single_role(Subject, &other_key, PAYER, &body, &substitute.signature)
+        .test_unwrap();
+    assert!(!both(Some(&substitute), Some(&approved)));
+    assert!(!both(Some(&approved), Some(&paid)));
+    let (wrong_payer, _) = sign_wrapped(payer.as_ref(), APPROVAL, &body).test_unwrap();
+    let (wrong_authority, _) = sign_wrapped(authority.as_ref(), PAYER, &body).test_unwrap();
+    assert!(!both(Some(&wrong_payer), Some(&wrong_authority)));
+    let (other_paid, _) = sign_wrapped(payer.as_ref(), PAYER, &changed).test_unwrap();
+    let (other_approval, _) = sign_wrapped(authority.as_ref(), APPROVAL, &changed).test_unwrap();
+    assert!(!both(Some(&other_paid), Some(&approved)));
+    assert!(!both(Some(&paid), Some(&other_approval)));
 }
 
 #[test]
@@ -1145,7 +1305,10 @@ fn role_table_matches_the_card() {
         (Swarm, 10),
         (StopRoot, 1),
         (ClusterPeer, 1),
-        (Subject, 131),
+        (ChannelFunding, 2),
+        (ChannelReservation, 1),
+        (ChannelReleasePublisher, 1),
+        (Subject, 128),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -1172,7 +1335,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 287);
+    assert_eq!(schema_role_rows().len(), 288);
 }
 
 #[test]
@@ -1435,9 +1598,9 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (287, 2, 0, 121, 39)
+        (288, 2, 0, 121, 40)
     );
-    assert_eq!(registry.len(), 449);
+    assert_eq!(registry.len(), 451);
 }
 
 #[test]
@@ -1458,7 +1621,7 @@ fn decision_and_money_ids_stay_on_capability() {
 /// signer holds it.
 #[test]
 fn signing_an_unsigned_body_id_is_refused() {
-    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 39);
+    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 40);
     let keypair = Keypair::from_seed(&[7u8; 32]);
     let body = serde_json::json!({"k": 1});
     let (outcome, _) = sign_wrapped(&keypair, "chio.receipt.v1", &body).test_unwrap();
@@ -1784,6 +1947,9 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         "swarm",
         "stop_root",
         "cluster_peer",
+        "channel_funding",
+        "channel_reservation",
+        "channel_release_publisher",
         "subject",
         "quorum_member",
         "epoch_anchor",
@@ -1800,10 +1966,10 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         "exempt_jws",
         "exempt_dsse",
     ];
-    assert_eq!(names.len(), 36);
+    assert_eq!(names.len(), 39);
     assert_eq!(AuthorityRole::ALL.len(), names.len());
     let distinct: BTreeSet<AuthorityRole> = AuthorityRole::ALL.into_iter().collect();
-    assert_eq!(distinct.len(), 36);
+    assert_eq!(distinct.len(), 39);
     for (role, name) in AuthorityRole::ALL.into_iter().zip(names) {
         let json = format!("\"{name}\"");
         assert_eq!(serde_json::to_string(&role).test_unwrap(), json);
@@ -1814,7 +1980,7 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         assert_eq!(role.as_str(), name);
         assert_eq!(role.to_string(), name);
     }
-    assert_eq!(names.into_iter().collect::<BTreeSet<_>>().len(), 36);
+    assert_eq!(names.into_iter().collect::<BTreeSet<_>>().len(), 39);
     for unknown in [
         "\"recovery\"",
         "\"Receipt\"",
