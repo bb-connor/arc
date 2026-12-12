@@ -153,10 +153,12 @@ fn consumer_signed_manifest() -> chio_manifest::SignedManifest {
 }
 
 pub(super) fn consumer_corpus_text() -> String {
-    let base = Ordered::from_value(
-        &serde_json::to_value(consumer_signed_manifest())
-            .unwrap_or_else(|error| panic!("serialize consumer manifest: {error}")),
-    );
+    let mut signed = serde_json::to_value(consumer_signed_manifest())
+        .unwrap_or_else(|error| panic!("serialize consumer manifest: {error}"));
+    // Normalize the signed base across serde_json feature sets before the
+    // negative cases deliberately append unknown fields in insertion order.
+    signed.sort_all_objects();
+    let base = Ordered::from_value(&signed);
     let case = |name: &'static str, valid: bool, mutate: &dyn Fn(&mut Ordered)| {
         let mut instance = base.clone();
         mutate(&mut instance);
