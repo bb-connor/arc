@@ -211,6 +211,145 @@ fn hex_and_legacy_prefixed_forms_are_refused() -> TestResult {
     Ok(())
 }
 
+/// The refusal reasons the text decoders give. Any other error, or a panic,
+/// is a bug in the decoder.
+const KEY_TEXT_REASONS: [&str; 3] = [
+    "public key text has the wrong length",
+    "public key text must start with pk1.",
+    "public key text is not canonical base64url",
+];
+const SIGNATURE_TEXT_REASONS: [&str; 3] = [
+    "signature text has the wrong length",
+    "signature text must start with sig1.",
+    "signature text is not canonical base64url",
+];
+
+/// What the key and signature text decoders, and their serde paths, make of
+/// `text`: `Ok(())` when every path refused it with a text-decoding error,
+/// `Err` with a description otherwise. A panic propagates and fails the test.
+fn text_refusal(text: &str) -> Result<(), String> {
+    let json = serde_json::to_string(text).map_err(|error| error.to_string())?;
+    match PublicKey::from_text(text) {
+        Err(chio_core_types::Error::InvalidPublicKey(reason))
+            if KEY_TEXT_REASONS.contains(&reason.as_str()) =>
+        {
+            let error = serde_json::from_str::<PublicKey>(&json)
+                .err()
+                .ok_or("serde decoded a key from_text refused")?;
+            if !error
+                .to_string()
+                .starts_with(&format!("invalid public key: {reason}"))
+            {
+                return Err(format!("serde key error is not a text refusal: {error}"));
+            }
+        }
+        Err(other) => return Err(format!("key: not a text-decoding refusal: {other:?}")),
+        Ok(_) => return Err("key: text decoded".to_string()),
+    }
+    match Signature::from_text(text) {
+        Err(chio_core_types::Error::InvalidSignature(reason))
+            if SIGNATURE_TEXT_REASONS.contains(&reason.as_str()) =>
+        {
+            let error = serde_json::from_str::<Signature>(&json)
+                .err()
+                .ok_or("serde decoded a signature from_text refused")?;
+            if !error
+                .to_string()
+                .starts_with(&format!("invalid signature: {reason}"))
+            {
+                return Err(format!(
+                    "serde signature error is not a text refusal: {error}"
+                ));
+            }
+        }
+        Err(other) => return Err(format!("signature: not a text-decoding refusal: {other:?}")),
+        Ok(_) => return Err("signature: text decoded".to_string()),
+    }
+    Ok(())
+}
+
+/// `label` followed by `body`, then cut back to a character boundary or
+/// padded with `A` until it is exactly `len` bytes long.
+fn sized_text(label: &str, body: &str, len: usize) -> String {
+    let mut text = format!("{label}{body}");
+    while text.len() > len {
+        text.pop();
+    }
+    while text.len() < len {
+        text.push('A');
+    }
+    text
+}
+
+#[test]
+fn malformed_text_is_refused_without_panicking() -> TestResult {
+    let mut cases = Vec::new();
+    for (label, len) in [("pk1.", PUBLIC_KEY_TEXT_LEN), ("sig1.", SIGNATURE_TEXT_LEN)] {
+        let body = len - label.len();
+        // Multi-byte characters at the exact byte length: the character
+        // count is one, two or three short of the byte count.
+        cases.push(format!("{label}{}\u{e9}", "A".repeat(body - 2)));
+        cases.push(format!("{label}{}\u{fffd}", "A".repeat(body - 3)));
+        cases.push(format!("{label}{}\u{1f4a5}", "A".repeat(body - 4)));
+        cases.push(format!("{label}\u{e9}{}", "A".repeat(body - 2)));
+        cases.push(format!("{label}{}", "\u{1f4a5}".repeat(body / 4)) + &"A".repeat(body % 4));
+        // NUL and the replacement character inside an otherwise valid body.
+        cases.push(format!(
+            "{label}{}\u{0}{}",
+            "A".repeat(10),
+            "A".repeat(body - 11)
+        ));
+        cases.push(format!(
+            "{label}{}\u{fffd}{}",
+            "A".repeat(10),
+            "A".repeat(body - 13)
+        ));
+        // Non-ASCII in the label, and a multi-byte character straddling the
+        // label boundary, both at the exact length.
+        let non_ascii_label = label.replacen('1', "\u{b9}", 1);
+        cases.push(sized_text(&non_ascii_label, "", len));
+        cases.push(sized_text(&label[..label.len() - 1], "\u{e9}", len));
+        cases.push(sized_text("\u{1f4a5}", "", len));
+    }
+    for text in &cases {
+        text_refusal(text).map_err(|reason| format!("{text:.40}: {reason}"))?;
+    }
+    Ok(())
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn arbitrary_text_is_refused_without_panicking(
+        text in proptest::prelude::any::<String>(),
+    ) {
+        if let Err(reason) = text_refusal(&text) {
+            proptest::prop_assert!(false, "{:.40}: {}", text, reason);
+        }
+    }
+
+    #[test]
+    fn arbitrary_text_at_the_exact_lengths_never_panics(
+        label in proptest::sample::select(vec!["", "pk1.", "sig1.", "pk1", "sig1"]),
+        body in proptest::prelude::any::<String>(),
+    ) {
+        for len in [PUBLIC_KEY_TEXT_LEN, SIGNATURE_TEXT_LEN] {
+            let text = sized_text(label, &body, len);
+            // Text that is entirely canonical base64url behind the right
+            // label is a real encoding; it must decode and re-encode to
+            // itself. Everything else must be refused as text.
+            if let Ok(key) = PublicKey::from_text(&text) {
+                proptest::prop_assert_eq!(key.to_text(), text.clone());
+            } else if let Ok(signature) = Signature::from_text(&text) {
+                proptest::prop_assert_eq!(signature.to_text(), text.clone());
+            } else if let Err(reason) = text_refusal(&text) {
+                proptest::prop_assert!(false, "{:.40}: {}", text, reason);
+            }
+        }
+    }
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
 
