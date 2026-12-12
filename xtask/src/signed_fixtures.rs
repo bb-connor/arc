@@ -1079,11 +1079,11 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
         pattern: "crates/products/chio-cli/tests/fixtures/process-worker-outcomes/**",
         kind: ClosedKind::ManualRecapture {
             procedure: "scripts/recapture-process-worker-outcomes.sh on the x86_64 native-cage \
-                        qualification host",
+                        qualification host with QualificationWorker.Dockerfile",
             wrapper_id: "chio.receipt.v1",
         },
         reason: "retained native process-worker evidence; private keys never leave the run, \
-                 read by chio-cli process_host::call_evidence::outcomes_native",
+                 read by chio-cli --bin chio process_host::call_evidence::outcomes::native::tests",
     },
     ClosedEntry {
         pattern: "examples/internet-of-agents-web3-network/app/tests/fixtures/good-bundle/**",
