@@ -5456,9 +5456,21 @@ for the sender's node id. Cluster peers connect over Chio-to-Chio TLS
 (`MLKEM1024`, ML-DSA-87 certificates). The signature covers the deployment, the recipient and sender
 node ids, the method, path and query, the SHA-256 of the body, a single-use
 32-byte nonce, the integer `issuedAt` (Unix seconds) and the sender's term.
-`TODO(pq-code)`: card a8j-cluster-peer-signed-envelope rewrites this
-subsection. The signature moves from the `x-chio-cluster-auth-*` headers into
-a signed JSON request envelope, and the peer GET routes become POST.
+The candidate sends peer requests by POST in a signed JSON envelope.
+Only the sender node id is repeated in a header. Require it to match
+the envelope byte for byte. Derive the body digest from the decoded inner
+request bytes, including the empty body, and bind verification to the
+actual routed method, path and query. The nonce is 64 lowercase hex
+characters. Reject duplicate, missing or unknown members and noncanonical
+unpadded base64url. The reviewed freeze controls the signature encoding.
+
+Candidate test source at `d83017c917`, in
+`crates/platform/chio-control-plane/src/trust_control/caller_credentials_tests.rs`:
+`peer_envelope_round_trips_and_verifies`,
+`peer_envelope_tampered_inner_bytes_refuse_as_bad_signature`,
+`peer_envelope_node_id_mismatch_refuses` and
+`peer_envelope_wrong_method_path_or_query_refuses`. These tests cover
+the envelope contract. They do not establish deployment of the suite.
 
 The receiver MUST refuse a peer request whose `issuedAt` is more than 60
 seconds behind or more than 5 seconds ahead of the highest receiver time it has
@@ -5498,12 +5510,16 @@ presentation response with the subject key. Passport bodies carry key ids,
 never full public keys. The verifier policy and the presentation response are
 signed under the Subject role ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8).
 `chio.portable-agent-passport.v1` has no role, and a verifier refuses it.
-`TODO(pq-code)`: card a8q. A verifier policy will be checked against keys
-pinned with `--trusted-passport-verifier-policy-key`. The flag is repeatable
-and has no default. An empty set refuses. This is specified and not shipped.
-`TODO(pq-code)`: card a8q. Until a8q lands, the verifier policy registry
-checks a policy only against its own embedded key. a8q makes it require
-configured trusted signer keys.
+The cutover target requires independently trusted policy signers.
+`--trusted-passport-verifier-policy-key` is repeatable and has no default.
+Reject an empty trust set and an untrusted signer even when the policy
+is already in the registry. A valid caller credential does not confer
+policy-signing authority. See the candidate tests at `ea0152ba9d` under
+`crates/platform/chio-control-plane/src/trust_control/service_runtime/router_tests/`:
+`federation_reputation_trust.rs` checks
+`evaluate_refuses_policy_from_untrusted_signer_already_in_registry` and
+`adjacent_registry_races.rs` checks
+`verifier_policy_upsert_route_refuses_untrusted_signer_with_valid_caller_credential`.
 
 The current shipped semantics are:
 
@@ -5581,7 +5597,10 @@ The profile is intentionally narrow:
 - the projected portable credentials are JWS objects under RFC 9964 JOSE:
   `kty` `AKP`, `alg` `ML-DSA-87`, and `kid` equal to the issuer key's KeyId in
   hex. `GET /.well-known/jwks.json` publishes `AKP` keys only, and `cnf.jwk`
-  holds the subject's `AKP` key. These JWS signing inputs are an exempt
+  holds the separate ExemptJws key bound by the holder under
+  `chio.holder-key-binding.v1` (Subject). Issuance and verification both
+  check the holder identity and the bound key. Sharing one key across
+  those roles is forbidden. These JWS signing inputs are an exempt
   format ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 4), signed by a key enrolled
   for that format only. `TODO(pq-code)`: confirm the credential proof `type`
   constant and the JWKS member layout
@@ -5977,14 +5996,19 @@ The shipped cross-org artifact schemas now use Chio-primary identifiers:
 
 Federation policy and open-admission policy are signed under the
 FederationIdentity role ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8).
-`TODO(pq-code)`: card a8q. Until a8q lands, each of these policies is checked
-only against its own embedded key, so it does not prove who signed it. a8q
-makes their verifiers require configured trusted signer keys. This is specified
-and not shipped. Open admission pins keys with
-`--trusted-federation-admission-policy-key`. Export pins keys with
-`--trusted-federation-policy-key`. Offline import reads the verifier trust file
-member `federation_policy_keys`. Each flag is repeatable and has no default. An
-absent or empty set refuses.
+The cutover target requires configured signer keys whenever a policy is
+present. Open admission uses `--trusted-federation-admission-policy-key`.
+Export uses `--trusted-federation-policy-key`. Offline import reads the
+verifier trust file member `federation_policy_keys`. The flags are
+repeatable with no default. A supplied policy with no trusted signer
+must fail. An export without a policy needs no policy signer set.
+
+Candidate tests at `ea0152ba9d` in
+`crates/platform/chio-control-plane/src/evidence_export/tests.rs` cover
+`export_accepts_policy_from_trusted_signer`,
+`export_refuses_policy_from_untrusted_signer`,
+`export_refuses_policy_when_no_signer_is_trusted` and
+`export_without_policy_needs_no_trusted_set`.
 
 The supported contract includes:
 
@@ -6110,15 +6134,16 @@ The certification contract covers:
 - public listing consumption that remains explicitly policy-controlled and
   does not widen runtime trust from visibility alone
 
-`TODO(pq-code)`: card a8o. Until a8o lands, a certification check is verified
-only against its own embedded key. A valid check, or a listing marked
-certified, does not prove who certified it. a8o makes verification require a
-configured set of trusted certification keys (`--trusted-certification-key`)
-and fail closed when that set is empty. The consume route will also refuse to
-admit a check whose key is not in that set. The flag is repeatable and has no
-default. An empty set refuses with `certification_trusted_signers_unconfigured`.
-An unpinned key refuses with `certification_signer_untrusted`. This is
-specified and not shipped.
+The cutover target requires an independently configured certification
+signer. `--trusted-certification-key` is repeatable with no default.
+An empty set refuses with `certification_trusted_signers_unconfigured`.
+A key outside the set refuses with `certification_signer_untrusted`.
+The consume route must not admit a check from an untrusted key.
+
+The candidate test `certify_verify_and_local_publish_refuse_an_unpinned_certifier`
+in `crates/products/chio-cli/tests/certify.rs` at `65020973fc` checks
+both refusal codes for verification and local publication. It does not
+establish the behavior of a deployed consume route.
 
 This is a governed public certification marketplace surface backed by signed
 operator evidence. Search and transparency are signed visibility feeds rather

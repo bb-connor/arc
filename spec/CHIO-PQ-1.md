@@ -52,7 +52,7 @@ make any other security-level claim than the one above.
 
 The SLH-DSA seal delivers three things and nothing else:
 
-1. Releases cannot be forged.
+1. A forged builder signature alone cannot authorize a release.
 2. Receipts under a sealed checkpoint head stay provable after a break of
    ML-DSA.
 3. A cold root survives from which a replacement suite can be enrolled
@@ -571,7 +571,7 @@ Rules:
 - One schema id has exactly one role. One id with two roles is forbidden. The
   candidate test `every_registered_signed_id_has_exactly_one_home` checks
   registry coverage and counts the deleted list of section 9.34 as a home with no signer. The
-  only exceptions are the two any-role ids of section 8,
+  only exceptions are the two own-custody ids available to native wrapper roles (section 8),
   `chio.key-log.key-authorization.v1` and
   `chio.keyring.artifact-signature.v1`. They have no row here.
 - A schema id with no row has no role. Every role signer refuses it.
@@ -869,12 +869,14 @@ schemas and enrolment details.
   recovery transition. A Capability key cannot authorize it. Refuse a
   `Recover` body under `chio.authority-lifecycle.v1`.
 
-**Required refusal matrix.** For each of the four authorities, accept a
-valid fixture under the expected authority and reject it under each of
-the other three. Exercise all 12 ordered mismatches and reject cross-role
-key reuse and unresolved signers. These tests are required before freeze
-approval. Neither a matching key id nor a lifecycle transition grants a
-different role.
+**Required refusal matrix.** Check each mapped id with its own role as
+a positive control. Include Capability alongside the four recovery roles.
+For each of the five roles, require refusal of both signing and verification
+under each of the other four (20 ordered mismatches). Present valid
+signatures under the wrong role. Reject a key shared across recovery sets,
+an unresolved signer, a missing root, the former `recovery` role name and
+unknown roles. The freeze must check 36 distinct names and wire values.
+Every native wrapper role must have at least one id.
 
 ### 9.13 Manifest
 
@@ -1038,6 +1040,13 @@ different role.
   signed by the buyer; `chio.marketplace.listing-pricing-hint.v1`, signed by
   the venue listing key, which carries the price and the good's identity;
   `chio.finding.operator-purchase-job.v1`.
+- **Holder binding (CR-1, review target).** Under
+  `chio.holder-key-binding.v1`, the verified Subject key binds the
+  holder to a separate ExemptJws key. Issuers and verifiers must match
+  both the holder identity and the bound key against the credential and
+  its `cnf.jwk`. Reject a substituted holder or key, a shared key, a JWS
+  signed with the Subject key or a native binding signed with the JWS key.
+  The exact representation awaits the reviewed freeze.
 - **Key holder:** The party itself, with its own identity key: an agent or
   passport holder, a vendor, a caller, a seller, or an operator for the two
   release-key offers. `chio.broker-request-proof.v1` is signed by the caller's
@@ -1625,9 +1634,9 @@ Exactly three classes carry a seal. No other artifact is sealed.
 | Release manifests | Release-seal key, plus the builder's ML-DSA signature | Each release |
 | Cold-root statements (operator enrolment, seal-key delegation, suite succession) | Cold root | Each statement; the cold-root signature is itself SLH-DSA |
 
-A verifier of a sealed class in mode B requires both the ML-DSA-87 signature
-and a valid seal. Forging a sealed subject therefore needs a break of both
-schemes. Cold-root statements have only the SLH-DSA signature.
+In mode B a sealed checkpoint or release manifest requires both its
+ML-DSA-87 signature and a valid seal. A cold-root statement has only the
+SLH-DSA signature, verified under the independently pinned root.
 
 ### 10.2 Sealer rule (normative)
 
@@ -1695,7 +1704,7 @@ body name the key the event acts on.
 
 | Event | Operation members | Authorised by | Sealed | Effect |
 |---|---|---|---|---|
-| `Genesis` | `role` | Bootstrap key authorization | No | The first key becomes `Active`. |
+| `Genesis` | `role` | Bootstrap key authorization | No | The initial key requires bootstrap verification and the applicable witness and activation checks before use. |
 | `Rotate` | `previous_key_id`, `witness_roster_id`, `witness_roster_binding` | Old-key and new-key key authorizations | No | The new key becomes `Pending`; a witnessed activation commit makes it `Active`. |
 | `AbortRotation` | `previous_key_id`, optional `recovery_policy_id` and `recovery_policy_binding` | Both the active and the pending key, or the recovery quorum | No | The pending rotation ends. |
 | `Retire` | none | Active-key key authorization | No, provisional | The named key becomes `Retired`. |
@@ -1728,8 +1737,7 @@ and `Revoked`. A key record carries `key_id`, `public_key`, `status`,
 event (`Retire`, `Revoke` or `Suspend`, or the `Recover` that replaces the
 key).
 
-Bodies fixed by the plan steward to unblock card w2a (the body freeze adopts
-them as written):
+The draft uses the following body definitions pending freeze review:
 
 - Key authorization (`chio.key-log.key-authorization.v1`):
   `{ schema, log_id, event_body_hash, authorizer_key_id, slot }`. `slot` is
@@ -1918,17 +1926,20 @@ stores it.
 **Bootstrap verification order.**
 
 1. Check the expected role and the unsigned `Genesis` body at sequence 0.
-   Reject a supplied `log_id`. Derive the log id and the event body hash
+   Reject `log_id` or `previous_event_hash` even if null.
+   Recompute the initial leaf key id. Derive the log id and the event body hash
    independently using the two domains in the key-log digest table.
 2. Verify the out-of-log enrolment under the independently pinned cold
    root. Require the derived log id and the configured bootstrap public
-   key to match the enrolment. Refuse missing or revoked trust. A key
+   key to match the enrolment. Refuse missing, conflicting or revoked trust. A key
    presented by the log cannot establish its own authority.
 3. Verify the `bootstrap` slot under that enrolled key. Its key
    authorization binds the derived log id and `event_body_hash`. Verify
    the first checkpoint at tree size 1 under the distinct checkpoint
-   operator. Reject swapped keys, duplicate identities or a mismatch in
-   role, log id or event hash before accepting Genesis. Every successor
+   operator. Reject swaps or reuse among leaf, bootstrap and checkpoint
+   keys. Reject a mismatch in
+   role, log id or event hash before accepting Genesis. Require witness and
+   activation checks before use. Every successor
    binds the same log id and the preceding event body hash.
 
 Conformance cases must vary one input at a time, including an embedded
