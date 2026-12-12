@@ -76,8 +76,8 @@ for (const languageId of languageIds) {
 }
 EOF
 
+# Bindings parity also runs the isolated Python SDK suite.
 ./scripts/check-bindings-parity.sh
-./scripts/check-chio-py.sh
 ./scripts/check-chio-go.sh
 CHIO_CPP_REQUIRE_CBINDGEN="${CHIO_CPP_REQUIRE_CBINDGEN:-0}" ./scripts/check-chio-cpp.sh
 ./scripts/check-chio-drogon.sh
