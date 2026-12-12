@@ -120,7 +120,7 @@ Examined: `lib.rs` (which `include!`s the trust-boundary set: portable
 JWT VC verify, SD-JWT VC verify, portable reputation credential verify,
 the OID4VCI issuance flow, the OID4VP presentation flow + verifier,
 presentation construction / verify, presentation challenge binding,
-cross-issuer trust packs, the issuer / trust-anchor registry, OID4VCI /
+the issuer / trust-anchor registry, OID4VCI /
 OID4VP discovery, artifact normalization, passport verifier glue, and
 credential-side policy intersection) plus the real-`mod` `trust_tier.rs`.
 

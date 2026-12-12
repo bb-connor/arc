@@ -9,8 +9,8 @@ else, is the target shape. Measured by `scripts/check-wire-schemas.py` on
 numbers and is what the gate enforces. This list is for the owners of the
 declaring crates and is not itself gated.
 
-198 values are declared in more than one file, 197 of them across
-crate boundaries; 55 of the 198 reuse one constant name, the rest carry
+179 values are declared in more than one file, 178 of them across
+crate boundaries; 54 of the 179 reuse one constant name, the rest carry
 different names for the same bytes.
 
 ## `chio.receipt.v1` (6 declarations, 5 crates)
@@ -21,30 +21,6 @@ different names for the same bytes.
 - `crates/products/chio-cli/src/cli/dispatch/proof/collect.rs:14` `CHIO_RECEIPT_SCHEMA`
 - `crates/products/chio-cli/src/cli/dispatch/proof/risk.rs:17` `CHIO_RECEIPT_SCHEMA`
 - `crates/products/chio-proof-room/src/lib.rs:839` `CHIO_RECEIPT_SCHEMA`
-
-## `chio.commerce.provider-selection-report.v1` (5 declarations, 5 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:212` `CHIO_COMMERCE_PROVIDER_SELECTION_REPORT_V1_SCHEMA`
-- `crates/platform/chio-enterprise-export/src/artifacts.rs:23` `COMMERCE_PROVIDER_SELECTION_REPORT_SCHEMA`
-- `crates/platform/chio-trust-market-context/src/evidence.rs:10` `COMMERCE_PROVIDER_SELECTION_REPORT_SCHEMA`
-- `crates/products/chio-cli/src/cli/dispatch/proof/risk.rs:15` `COMMERCE_PROVIDER_SELECTION_REPORT_SCHEMA`
-- `crates/products/chio-proof-room/src/lib.rs:837` `COMMERCE_PROVIDER_SELECTION_REPORT_SCHEMA`
-
-## `chio.risk.adjudication-jurisdiction-receipt.v1` (5 declarations, 5 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:255` `CHIO_RISK_ADJUDICATION_JURISDICTION_RECEIPT_V1_SCHEMA`
-- `crates/platform/chio-enterprise-export/src/artifacts.rs:30` `RISK_ADJUDICATION_JURISDICTION_RECEIPT_SCHEMA`
-- `crates/platform/chio-trust-market-context/src/evidence.rs:12` `RISK_ADJUDICATION_JURISDICTION_RECEIPT_SCHEMA`
-- `crates/products/chio-cli/src/cli/dispatch/proof/risk.rs:12` `RISK_ADJUDICATION_JURISDICTION_RECEIPT_SCHEMA`
-- `crates/products/chio-proof-room/src/lib.rs:834` `RISK_ADJUDICATION_JURISDICTION_RECEIPT_SCHEMA`
-
-## `chio.risk.guarantee-decision.v1` (5 declarations, 5 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:254` `CHIO_RISK_GUARANTEE_DECISION_V1_SCHEMA`
-- `crates/platform/chio-enterprise-export/src/artifacts.rs:32` `RISK_GUARANTEE_DECISION_SCHEMA`
-- `crates/platform/chio-trust-market-context/src/evidence.rs:15` `RISK_GUARANTEE_DECISION_SCHEMA`
-- `crates/products/chio-cli/src/cli/dispatch/proof/risk.rs:14` `RISK_GUARANTEE_DECISION_SCHEMA`
-- `crates/products/chio-proof-room/src/lib.rs:836` `RISK_GUARANTEE_DECISION_SCHEMA`
 
 ## `chio.web3-settlement-execution-receipt.v1` (5 declarations, 5 crates)
 
@@ -103,13 +79,6 @@ different names for the same bytes.
 - `crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs:6` `PROOF_FIXTURE_ROOT_CATALOG_SCHEMA`
 - `crates/products/chio-cli/src/cli/dispatch/proof/fixture.rs:32` `PROOF_FIXTURE_CATALOG_SCHEMA`
 - `crates/products/chio-proof-room/src/lib.rs:112` `PROOF_FIXTURE_CATALOG_SCHEMA`
-
-## `chio.risk.comptroller-report.v1` (4 declarations, 4 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:251` `CHIO_RISK_COMPTROLLER_REPORT_V1_SCHEMA`
-- `crates/platform/chio-commerce-order/src/lib.rs:47` `RISK_COMPTROLLER_REPORT_SCHEMA_ID`
-- `crates/platform/chio-control-plane/src/transaction_passport_risk.rs:11` `RISK_COMPTROLLER_REPORT_SCHEMA`
-- `crates/products/chio-cli/src/cli/dispatch/proof/risk.rs:6` `RISK_COMPTROLLER_REPORT_SCHEMA`
 
 ## `chio.runtime.terminal-receipt.v1` (4 declarations, 4 crates)
 
@@ -314,16 +283,6 @@ different names for the same bytes.
 - `crates/kernel/chio-runtime-core/src/schema.rs:83` `CHIO_ATTEST_BUYER_ATTESTATION_VERIFICATION_REPORT_SCHEMA`
 - `crates/trust/chio-attest-buyer/src/schemas.rs:7` `CHIO_ATTEST_BUYER_ATTESTATION_VERIFICATION_REPORT_SCHEMA`
 
-## `chio.attest.selective-disclosure-proof.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:229` `CHIO_ATTEST_SELECTIVE_DISCLOSURE_PROOF_V1_SCHEMA`
-- `crates/trust/chio-selective-disclosure/src/lib.rs:64` `SELECTIVE_DISCLOSURE_PROOF_SCHEMA_V1`
-
-## `chio.bbs-projection.manifest.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:231` `CHIO_BBS_PROJECTION_MANIFEST_V1_SCHEMA`
-- `crates/trust/chio-selective-disclosure/src/projection_manifest.rs:4` `BBS_PROJECTION_MANIFEST_SCHEMA_V1`
-
 ## `chio.bbs-projection.receipt.v1` (2 declarations, 2 crates)
 
 - `crates/core/chio-core-types/src/receipt/signing.rs:21` `CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1`
@@ -459,11 +418,6 @@ different names for the same bytes.
 - `crates/core/chio-core-types/src/signed_artifact.rs:198` `CHIO_COMMERCE_EVENT_LOG_V1_SCHEMA`
 - `crates/platform/chio-commerce-order/src/ids.rs:2` `COMMERCE_EVENT_LOG_SCHEMA_ID`
 
-## `chio.commerce.federation-trust-bundle.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:207` `CHIO_COMMERCE_FEDERATION_TRUST_BUNDLE_V1_SCHEMA`
-- `crates/platform/chio-commerce-order/src/ids.rs:10` `COMMERCE_FEDERATION_TRUST_BUNDLE_SCHEMA_ID`
-
 ## `chio.commerce.mandate-allowance-ledger.v1` (2 declarations, 2 crates)
 
 - `crates/core/chio-core-types/src/signed_artifact.rs:200` `CHIO_COMMERCE_MANDATE_ALLOWANCE_LEDGER_V1_SCHEMA`
@@ -479,30 +433,10 @@ different names for the same bytes.
 - `crates/core/chio-core-types/src/signed_artifact.rs:209` `CHIO_COMMERCE_ORDER_PASSPORT_V1_SCHEMA`
 - `crates/platform/chio-commerce-order/src/ids.rs:12` `COMMERCE_ORDER_PASSPORT_SCHEMA_ID`
 
-## `chio.commerce.payment-lifecycle.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:199` `CHIO_COMMERCE_PAYMENT_LIFECYCLE_V1_SCHEMA`
-- `crates/platform/chio-commerce-order/src/ids.rs:3` `COMMERCE_PAYMENT_LIFECYCLE_SCHEMA_ID`
-
 ## `chio.commerce.protocol-payload.v1` (2 declarations, 2 crates)
 
 - `crates/core/chio-core-types/src/signed_artifact.rs:202` `CHIO_COMMERCE_PROTOCOL_PAYLOAD_V1_SCHEMA`
 - `crates/platform/chio-commerce-order/src/ids.rs:6` `COMMERCE_PROTOCOL_PAYLOAD_SCHEMA_ID`
-
-## `chio.commerce.provider-passport.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:204` `CHIO_COMMERCE_PROVIDER_PASSPORT_V1_SCHEMA`
-- `crates/platform/chio-commerce-order/src/ids.rs:8` `COMMERCE_PROVIDER_PASSPORT_SCHEMA_ID`
-
-## `chio.commerce.reputation-snapshot.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:205` `CHIO_COMMERCE_REPUTATION_SNAPSHOT_V1_SCHEMA`
-- `crates/platform/chio-commerce-order/src/ids.rs:9` `COMMERCE_REPUTATION_SNAPSHOT_SCHEMA_ID`
-
-## `chio.commerce.settlement-packet.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:203` `CHIO_COMMERCE_SETTLEMENT_PACKET_V1_SCHEMA`
-- `crates/platform/chio-commerce-order/src/ids.rs:7` `COMMERCE_SETTLEMENT_PACKET_SCHEMA_ID`
 
 ## `chio.crypto.verification-context.v1` (2 declarations, 2 crates)
 
@@ -578,16 +512,6 @@ different names for the same bytes.
 
 - `crates/kernel/chio-runtime-core/src/schema.rs:52` `CHIO_FEDERATION_TREATY_SCOPE_SCHEMA`
 - `crates/trust/chio-federation/src/treaty.rs:9` `CHIO_FEDERATION_TREATY_SCOPE_SCHEMA`
-
-## `chio.financial-agent-passport-presentation-challenge.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:89` `CHIO_FINANCIAL_AGENT_PASSPORT_PRESENTATION_CHALLENGE_V1_SCHEMA`
-- `crates/trust/chio-credentials/src/financial.rs:4` `FINANCIAL_PASSPORT_PRESENTATION_CHALLENGE_SCHEMA_V1`
-
-## `chio.financial-agent-passport.source-manifest.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:87` `CHIO_FINANCIAL_AGENT_PASSPORT_SOURCE_MANIFEST_V1_SCHEMA`
-- `crates/trust/chio-credentials/src/financial.rs:2` `FINANCIAL_AGENT_PASSPORT_SOURCE_MANIFEST_SCHEMA_V1`
 
 ## `chio.fincred.credit-scorecard.v1` (2 declarations, 2 crates)
 
@@ -744,11 +668,6 @@ different names for the same bytes.
 - `crates/core/chio-core-types/src/oracle.rs:7` `CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA`
 - `crates/economy/chio-web3/src/anchors.rs:24` `CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA`
 
-## `chio.parametric.policy.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:183` `CHIO_PARAMETRIC_POLICY_V1_SCHEMA`
-- `crates/economy/chio-market/src/parametric.rs:23` `PARAMETRIC_POLICY_SCHEMA`
-
 ## `chio.policy.activation-receipt.v1` (2 declarations, 2 crates)
 
 - `crates/core/chio-core-types/src/signed_artifact.rs:241` `CHIO_POLICY_ACTIVATION_RECEIPT_V1_SCHEMA`
@@ -789,11 +708,6 @@ different names for the same bytes.
 - `crates/core/chio-core-types/src/signed_artifact.rs:196` `CHIO_RESPONSE_DIGEST_V1_SCHEMA`
 - `crates/products/chio-proof-room/src/lib.rs:55` `TRANSACTION_RESPONSE_DIGEST_SCHEMA`
 
-## `chio.risk.collateral-position-report.v1` (2 declarations, 2 crates)
-
-- `crates/core/chio-core-types/src/signed_artifact.rs:252` `CHIO_RISK_COLLATERAL_POSITION_REPORT_V1_SCHEMA`
-- `crates/platform/chio-trust-market-context/src/evidence.rs:14` `RISK_COLLATERAL_POSITION_REPORT_SCHEMA`
-
 ## `chio.runtime-attestation.enterprise-verifier.json.v1` (2 declarations, 2 crates)
 
 - `crates/core/chio-core-types/src/runtime_attestation.rs:16` `ENTERPRISE_VERIFIER_ATTESTATION_SCHEMA`
@@ -818,11 +732,6 @@ different names for the same bytes.
 
 - `crates/kernel/chio-runtime-core/src/schema.rs:1` `CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA`
 - `crates/kernel/chio-runtime/src/lib.rs:91` `CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA`
-
-## `chio.runtime.admission-report.v1` (2 declarations, 2 crates)
-
-- `crates/kernel/chio-runtime-core/src/schema.rs:4` `CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA`
-- `crates/kernel/chio-runtime/src/lib.rs:94` `CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA`
 
 ## `chio.runtime.admission-store.v1` (2 declarations, 2 crates)
 

@@ -190,7 +190,6 @@ This profile does not claim:
 - permissionless operator or contract discovery
 - arbitrary cross-chain settlement routing beyond one bounded CCIP
   coordination message family
-- autonomous pricing or reserve optimization
 - ambient custody or regulated-actor status inferred from chain activity
 - automatic fund release from Functions, automation, or paymaster execution
 - public chain governance or universal dispute resolution

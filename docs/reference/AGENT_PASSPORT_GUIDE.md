@@ -312,18 +312,15 @@ issuers.
 Chio now also defines one bounded cross-issuer portfolio layer over those same
 passport artifacts:
 
-- a portfolio can hold native, imported, or explicitly migrated passport
-  entries
+- a portfolio can hold native or imported passport entries
 - each entry keeps its own issuer provenance and optional lifecycle state
 - visibility of an entry does not imply local admission
-- local activation comes only from one explicit signed trust pack
-- subject rebinding requires one explicit signed migration artifact
 
 That keeps cross-issuer portability honest:
 
 - no synthetic cross-issuer trust score is invented
 - no implicit subject continuity is inferred from similar display claims
-- duplicate or mismatched migration provenance fails closed
+- a subject mismatch fails closed
 - portfolio acceptance still reduces to explicit per-entry outcomes
 
 ## Evaluate

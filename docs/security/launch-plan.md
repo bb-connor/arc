@@ -451,8 +451,8 @@ renamed from `allowed_token_algorithms` to `allowed_signing_algorithms` because 
 governs the proposal and every vote. This is a Rust source migration, not a change
 to signed wire bodies.
 
-One kernel-floor mapping now serves threshold verification, active-response
-submission proofs and authority attestations. Every proposal and vote must have
+One kernel-floor mapping now serves threshold verification and active-response
+submission proofs. Every proposal and vote must have
 permitted, mutually consistent algorithm metadata, signing key and signature.
 Absent metadata still means legacy Ed25519. A hybrid capability or hybrid votes
 cannot elevate a classical proposal into the PQ-required profile. Empty

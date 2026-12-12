@@ -1129,12 +1129,6 @@ Spending analytics and anomaly detection.
   quote request, one facility, one underwriting decision, and one capital-book
   snapshot, and automatic binding fails closed on stale authority, stale
   provider state, or out-of-envelope coverage or premium requests.
-- Bounded autonomous pricing is now explicit instead of implied. Chio issues one
-  signed pricing-input, authority-envelope, pricing-decision, capital-pool,
-  execution, rollback, comparison, drift, and qualification family that keeps
-  automated reprice, renew, decline, and bind behavior subordinate to explicit
-  evidence provenance, reserve strategy, human-interrupt contacts, and
-  fail-safe rollback posture.
 - Recovery and claims-network semantics remain intentionally bounded. Chio now
   records claim, payout, settlement, and dispute state, but it still does not
   claim insurer-network messaging or open-ended cross-organization recovery
@@ -1147,22 +1141,12 @@ Spending analytics and anomaly detection.
   authority, scope mismatch, unsupported bond requirements, non-slashable
   bonds, and currency or amount mismatch instead of treating market discipline
   as ambient operator discretion.
-- Federated trust is now explicit instead of implied. Chio issues one signed
-  federation-activation exchange, one quorum report, one federated open-
-  admission policy, one shared reputation-clearing artifact, and one
-  qualification matrix so cross-operator visibility can be shared without
-  turning mirrors, indexers, or imported trust into ambient runtime
-  admission.
 - Public identity and wallet interoperability are now explicit instead of
   implied. Chio issues one public identity profile, one verifier-bound wallet-
   directory entry, one replay-safe wallet-routing manifest, and one
   qualification matrix over `did:chio` (the only DID method Chio accepts)
   without turning public routing or directory
   visibility into ambient trust or admission.
-- Shared reputation remains locally weighted. Independent issuers, per-issuer
-  caps, oracle-weight ceilings, and corroborated blocking negative events keep
-  the federation lane from collapsing into a universal trust score or
-  permissionless trust network.
 - Adversarial multi-operator market proof is now explicit instead of assumed.
   Chio can preserve public visibility of conflicting or invalid registry
   replicas while refusing to treat them as runtime trust, can keep imported
@@ -1178,8 +1162,7 @@ Spending analytics and anomaly detection.
   reserve-control, payout, and settlement artifacts, plus one official web3
   dispatch and settlement lane with anchored reconciliation, plus one bounded
   `chio-settle` runtime over explicit escrow, refund, and bond-lifecycle flows,
-  plus one bounded autonomous pricing and capital-pool lane over that
-  substrate, but it still does not claim permissionless external dispatch or
+  but it still does not claim permissionless external dispatch or
   open-ended insurer automation outside the documented bounded envelope.
 - Anomaly detection: spending velocity exceeding historical baselines, unusual tool-server cost reports, delegation depth anomalies, or growing `pending`/`failed` settlement backlogs.
 - Webhook integration: notify when budget utilization exceeds configurable thresholds (50%, 80%, 95%).

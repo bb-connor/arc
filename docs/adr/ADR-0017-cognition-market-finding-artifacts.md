@@ -178,10 +178,6 @@ projected disclosure may authenticate its projection and disclosed fields,
 but cannot claim the concealed originals' receipt-authenticity,
 checkpoint-membership, or either cost-backing facet. The verifier returns an
 explicit per-facet report and never silently upgrades a claim.
-Projected authentication uses the externally pinned BBS issuer
-fingerprint/key, epoch, trusted registry, validity, rotation, and revocation
-policy from the reusable verifier profile. An issuer key embedded in the
-projection cannot authorize itself.
 
 `deterministic_replay` is relative to a governance-authorized,
 content-addressed verifier profile transitively committed by the replay

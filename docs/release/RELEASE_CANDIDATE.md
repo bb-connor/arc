@@ -104,10 +104,7 @@ oracle authority reconciliation, generated contract-binding parity surface,
 hosted qualification, reviewed-manifest promotion, exercised ops-control, and
 generated end-to-end settlement proof surface added in phases `169` through
 `176`, plus
-the bounded autonomous pricing, capital-pool optimization, execution,
-rollback, and qualification surface added in phases `133` through `136`, plus
-the bounded federation-activation exchange, quorum, open-admission, shared-
-reputation clearing, and qualification surface added in phases `137` through
+the bounded federated open-admission surface added in phases `137` through
 `140`, plus the bounded public identity-profile, wallet-directory,
 wallet-routing, and identity-interop qualification surface added in phases
 `141` through `144`.
@@ -186,9 +183,8 @@ kernel/browser/mobile qualification lanes.
   one attestation-confirmation profile that never widens runtime authority
   from attestation alone; Chio DPoP sender binding is refused
 - Chio now also ships one bounded cross-issuer portfolio contract over those
-  passport artifacts, with explicit native/imported/migrated entry kinds, one
-  signed trust-pack activation surface, one signed migration artifact for
-  subject rebinding, and fail-closed visibility-versus-admission semantics
+  passport artifacts, with explicit native and imported entry kinds and
+  fail-closed visibility-versus-admission semantics
 - the insurer-facing behavioral feed exports signed decision, settlement,
   governed-action, and scoped reputation evidence from canonical Chio state
 - Chio now also ships one signed portable reputation-summary artifact and one
@@ -288,20 +284,6 @@ kernel/browser/mobile qualification lanes.
   artifacts, one deployment-promotion policy with gas and latency budgets,
   one focused web3 readiness audit, and one reviewer-facing web3 partner-proof
   package that keep remaining external publication dependencies explicit
-- Chio now also ships one signed autonomous pricing-input, authority-envelope,
-  and pricing-decision family over underwriting, scorecard, loss, capital,
-  and optional web3-settlement evidence, with fail-closed validation for
-  mixed-currency posture, missing provenance, stale envelope windows, and
-  out-of-envelope coverage or premium recommendations
-- Chio now also ships one signed capital-pool optimization artifact and one
-  signed capital-pool simulation report so reserve strategy, facility shifts,
-  and bind-capacity posture stay explicit, scenario-comparable, and
-  operator-reviewable instead of becoming model side effects
-- Chio now also ships one signed autonomous execution-decision, rollback-plan,
-  comparison-report, drift-report, and qualification-matrix family so
-  automatic reprice, renew, decline, and bind behavior remains interruptible,
-  explainable, fail-safe, and subordinate to explicit authority envelopes plus
-  the official web3 settlement lane
 - Chio now ships one non-mutating bonded-execution simulation lane so
   operators can compare baseline reserve-backed execution versus an explicit
   control policy with kill-switch and clamp-down semantics over the same bond
@@ -387,24 +369,9 @@ kernel/browser/mobile qualification lanes.
   escalation counterparties, and fail-closed evaluation for dispute, freeze,
   sanction, and appeal actions without claiming permissionless global
   arbitration
-- Chio now also ships one signed federation-activation exchange artifact over
-  trust-activation, listing, optional governing-charter references, explicit
-  scope, delegation attenuation, and fail-closed local import controls so
-  cross-operator visibility stays reviewable and never becomes ambient runtime
-  trust
-- Chio now also ships one signed federation-quorum report over origin, mirror,
-  and indexer observations with explicit freshness, conflict, and anti-eclipse
-  evidence, and fails closed on missing origin coverage, insufficient distinct
-  operators, stale replica state, or conflicting publisher truth
-- Chio now also ships one signed federated open-admission policy and one signed
-  federated reputation-clearing artifact so bond-backed participation,
-  governance-visible review, local weighting, independent-issuer diversity,
-  and corroborated blocking negative events remain machine-readable instead of
-  operator folklore
-- Chio now also locally qualifies that federated lane under hostile publisher,
-  conflicting activation, insufficient quorum, eclipse-attempt, reputation-
-  sybil, and governance-interop scenarios without claiming permissionless
-  federation or universal trust scoring
+- Chio now also ships one signed federated open-admission policy so
+  bond-backed participation and governance-visible review remain
+  machine-readable instead of operator folklore
 - Chio now also ships one machine-readable public identity profile, one public
   wallet-directory entry, one public wallet-routing manifest, and one
   identity-interop qualification matrix over `did:chio:<KeyId>` as the only
@@ -467,8 +434,7 @@ The current Chio candidate does not claim:
   policy activation, or widens trust outside Chio's named extension points
 - permissionless or arbitrary external capital dispatch, implicit regulated-
   actor status, or unsupported autonomous insurer-rate setting beyond Chio's
-  documented official web3 rail plus bounded autonomous-pricing, capital-pool,
-  execution, and rollback surface
+  documented official web3 rail
 - external recovery clearing or insurer-network messaging beyond Chio's
   documented liability-market orchestration boundary, including its bounded
   payout-instruction, payout-receipt, settlement-instruction, and
@@ -476,8 +442,7 @@ The current Chio candidate does not claim:
 - portable reputation as a universal trust oracle, automatic cross-issuer
   score, or ambient trust-admission mechanism
 - permissionless or auto-trusting federation beyond Chio's documented
-  federation-activation exchange, quorum, open-admission, reputation-clearing,
-  and qualification surfaces
+  federated open-admission surface
 - permissionless mirror/indexer publication as automatic trust, sanction, or
   market-penalty authority
 - permissionless or ambient open-market penalties, slashing, or trust

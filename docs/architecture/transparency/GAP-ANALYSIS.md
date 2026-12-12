@@ -46,7 +46,6 @@ coverage produces this inventory:
 | `chio.swarm.join-receipt.v1` | standalone signed receipt | none |
 | `chio.swarm.route-plan-receipt.v1` | standalone signed receipt | none |
 | `chio.swarm.terminal-graph-receipt.v1` | standalone signed receipt | none |
-| `chio.risk.adjudication-jurisdiction-receipt.v1` | standalone signed receipt | none |
 
 Child request receipts (`ChildRequestReceipt`,
 `crates/core/chio-core-types/src/receipt/lineage.rs`) are the second committed
