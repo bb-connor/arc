@@ -1432,12 +1432,14 @@ mod fixed_schema_tests {
 
         let mut unsigned = serde_json::json!({ "schema": "chio.receipt.v1" });
         let unsigned_before = unsigned.clone();
-        assert!(sign_collected_json_artifact(
-            &mut unsigned,
-            PROOF_ROOM_TRUST_ROOTS_SCHEMA,
-            &keypair
-        )
-        .is_err());
+        let Err(error) =
+            sign_collected_json_artifact(&mut unsigned, PROOF_ROOM_TRUST_ROOTS_SCHEMA, &keypair)
+        else {
+            return Err("an unsigned document under another schema must be refused".into());
+        };
+        assert!(error.to_string().contains(&format!(
+            "collected proof artifact carries schema chio.receipt.v1, expected {PROOF_ROOM_TRUST_ROOTS_SCHEMA}"
+        )));
         assert_eq!(unsigned, unsigned_before);
         assert!(unsigned.get("signature").is_none());
         Ok(())
