@@ -98,7 +98,7 @@ fn long_log() -> Log {
         ),
         body: genesis,
     });
-    let mut pending = None;
+    let mut pending: Option<Keypair> = None;
     for sequence in 1..LOG_EVENTS {
         let previous = Some(events[sequence - 1].event_hash().test_unwrap());
         let (body, new_key) = if sequence % 2 == 1 {
