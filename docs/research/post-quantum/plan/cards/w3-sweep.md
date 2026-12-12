@@ -74,6 +74,10 @@ w3x owns `chio-binding-helpers/src/{error,signing}.rs` and the vector generator.
 - Add `abi2_resolution_errors_preserve_privacy`. For otherwise valid input with a well-formed invalid signature and an absent or wrong-role id require the same 41 and redacted diagnostic, one scoped lookup and zero verifier calls. Never expose a missing credential, key material, id, actual role or membership in any other set. A resolved bad signature returns 32. A real signer/key mismatch remains 33. Assert malformed length and wrong label together fail the length gate for both text forms before lookup. Use the 40-role map after B3 and B2. Test that EconomicAnchor cannot substitute for Receipt. Keep role counts separate from ABI codes.
 - Verify canonical key and signature text, an approved positive vector from w3x, wrong schema, malformed input, wrong signer and custody mismatch, null pointer and buffer release. Verify receipt and manifest JSON under independent trust. Compare the actual library symbols with the reviewed list, including negative checks for the two removed exports. Use the ABI script below after the C++ update.
 
+### Independent ABI 2 checkpoint
+
+At `479050e02d` on `1189e74770`, Rust, the checked-in header and C++ agree on 42 ABI values including 0 and 255. All 40 helper mappings agree, 31 is absent and the ten exported source names match `tests/abi/chio-bindings-ffi.symbols`. Source-only checks passed for `tests/abi2.c` under C11 and `src/{invariants,dpop,features}.cpp` and `tests/sdk_tests.cpp` under C++17. Require cbindgen reproduction, compiled export comparison, linking, both positive and negative vector runs and the 40-role matrix on the integrated revision. The prepared branch has 36 roles. DPoP issuance remains held for the typed signing path.
+
 ## 7. Evidence required from the build lane
 
 Run only the relevant subcard packages while implementing. On the integrated head, run the following on workstation2. Record the exact tested commit, target, toolchain, failures and command exits. Repeat a failed case unchanged for the negative control where a regression is claimed.
