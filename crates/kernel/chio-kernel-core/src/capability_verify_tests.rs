@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use chio_core_types::capability::{
     aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope},
     attenuation::{
-        compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
-        DelegationLinkBody, DelegationParent,
+        compute_attenuation_witness, delegate, scope_hash, Attenuation, AttenuationProof,
+        DelegationLink, DelegationLinkBody, DelegationParent,
     },
     features,
     scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
@@ -507,6 +507,14 @@ fn cumulative_family(
     root_issuer: &Keypair,
     root_subject: &Keypair,
 ) -> Result<(CapabilityToken, CapabilityToken, ScopeHash), CapabilityError> {
+    cumulative_family_with_attenuation(root_issuer, root_subject, ScopeAttenuation::empty())
+}
+
+fn cumulative_family_with_attenuation(
+    root_issuer: &Keypair,
+    root_subject: &Keypair,
+    attenuation: ScopeAttenuation,
+) -> Result<(CapabilityToken, CapabilityToken, ScopeHash), CapabilityError> {
     let delegatee = Keypair::generate();
     let root = cumulative_root(root_issuer, root_subject)?;
     let binding = root
@@ -533,7 +541,7 @@ fn cumulative_family(
         &child_scope,
         &subject_signer(root_subject),
         &delegatee.public_key(),
-        ScopeAttenuation::empty(),
+        attenuation,
         120,
         [8_u8; 16],
     )
@@ -634,6 +642,112 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
         &mut budgets,
     )?;
     assert_eq!(verified.id(), child.id);
+    Ok(())
+}
+
+fn cumulative_expiry_reduction() -> ScopeAttenuation {
+    ScopeAttenuation {
+        steps: vec![Attenuation::ShortenExpiry {
+            new_expires_at: 190,
+        }],
+        child_expires_at: Some(190),
+        budget_share_bps: None,
+    }
+}
+
+#[test]
+fn full_verifier_accepts_cumulative_first_hop_with_reflected_expiry() -> Result<(), CapabilityError>
+{
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let (root, child, authorized) =
+        cumulative_family_with_attenuation(&issuer, &subject, cumulative_expiry_reduction())?;
+    let hop = child.delegation_chain.first().expect("first hop");
+    assert_eq!(root.expires_at, 200);
+    assert_eq!(hop.attenuations, cumulative_expiry_reduction().steps);
+    assert!(hop
+        .verify_signature(&subject.public_key())
+        .expect("signed reduction"));
+    assert!(child.attenuation_proof.is_none());
+    assert!(child.scope_attenuations.is_none());
+    assert!(child.budget_share_bps.is_none());
+
+    let resolver = CountingTrustRootResolver::new(issuer.public_key().id(), authorized);
+    let mut budgets = InMemoryBudgetRegistry::new();
+    budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
+    let verified = verify_capability_full_with_root(
+        &child,
+        &capability_keys([issuer.public_key()]),
+        &crate::FixedClock::new(150),
+        CapabilityFeatureContext {
+            peer: &cumulative_peer(),
+            direct_root: Some(&root),
+        },
+        &resolver,
+        &mut budgets,
+    )?;
+    assert_eq!(verified.id(), child.id);
+    assert_eq!(verified.expires_at(), 190);
+    // Verification preserves the requirement for a runtime that enforces
+    // cumulative approval. Portable evaluation separately refuses it.
+    assert!(verified.uses_cumulative_approval());
+    let split = budgets.split(&root.id).expect("registered root");
+    assert_eq!(split.child_count(), 1);
+    assert_eq!(
+        split.child_share_bps(&child.id),
+        Some(crate::MAX_BUDGET_SHARE_BPS)
+    );
+    Ok(())
+}
+
+#[test]
+fn cumulative_expiry_violations_fail_before_budget_admission() -> Result<(), CapabilityError> {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let (root, child, authorized) =
+        cumulative_family_with_attenuation(&issuer, &subject, cumulative_expiry_reduction())?;
+    let resolver = CountingTrustRootResolver::new(issuer.public_key().id(), authorized);
+    let keys = capability_keys([issuer.public_key()]);
+    let reject = |mut candidate: CapabilityToken, reason: &str| {
+        resign_invalid_chain(&mut candidate, &issuer);
+        let err = verify_capability_full_with_root(
+            &candidate,
+            &keys,
+            &crate::FixedClock::new(150),
+            CapabilityFeatureContext {
+                peer: &cumulative_peer(),
+                direct_root: Some(&root),
+            },
+            &resolver,
+            &mut UntouchedBudget,
+        )
+        .expect_err("unreflected or widening expiry declaration");
+        assert_eq!(
+            err,
+            CapabilityError::AttenuationViolation(reason.to_string())
+        );
+    };
+
+    // Still valid at 150 and inside the root's lifetime, but one second
+    // beyond the signed delegation limit.
+    let mut overlong = child.clone();
+    overlong.expires_at = 191;
+    reject(overlong, "declared ShortenExpiry step (190) is not reflected in the child; child expires_at 191 is later than the declared bound");
+
+    // Keep the child's expiry fixed and sign inconsistent declarations
+    // independently under the subject key.
+    for (declared, reason) in [
+        (189, "declared ShortenExpiry step (189) is not reflected in the child; child expires_at 190 is later than the declared bound"),
+        (201, "attenuation step extends expiry to 201, beyond parent expires_at 200"),
+    ] {
+        let mut candidate = child.clone();
+        let hop = candidate.delegation_chain.first_mut().expect("first hop");
+        let mut body = hop.body();
+        body.attenuations = vec![Attenuation::ShortenExpiry { new_expires_at: declared }];
+        *hop = DelegationLink::sign(body, &subject_signer(&subject)).expect("sign declaration");
+        assert!(hop.verify_signature(&subject.public_key()).expect("signed declaration"));
+        reject(candidate, reason);
+    }
     Ok(())
 }
 

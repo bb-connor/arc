@@ -109,7 +109,19 @@ pub(super) fn verify_signed_lineage(
                 "delegated validity or budget share widens its signed parent",
             ));
         }
-        if !child.requires_chain_binding() && !link.attenuations.is_empty() {
+        // The negotiated cumulative verifier already authenticated both
+        // bindings under the same issuer and checked every grant on this
+        // single hop. A signed reduction here can be proofless. Still check
+        // both expiry declarations against the actual child below.
+        let cumulative_transition = ancestors.len() == 1
+            && cumulative
+            && features.direct_root.is_some()
+            && parent.scope.has_cumulative_approval()
+            && child.scope.has_cumulative_approval();
+        if !cumulative_transition
+            && !child.requires_chain_binding()
+            && !link.attenuations.is_empty()
+        {
             return Err(invalid("plain delegation link declares attenuation steps"));
         }
         child
@@ -122,14 +134,6 @@ pub(super) fn verify_signed_lineage(
         {
             return Err(invalid("a security-bound parent cannot be delegated"));
         }
-        // The negotiated cumulative verifier has authenticated both copies
-        // of the single-hop binding and checked every grant under one issuer.
-        // Its signed body may have two different hedged signature encodings.
-        let cumulative_transition = ancestors.len() == 1
-            && cumulative
-            && features.direct_root.is_some()
-            && parent.scope.has_cumulative_approval()
-            && child.scope.has_cumulative_approval();
         if !cumulative_transition {
             verify_ordinary_transition(parent, child, &parent_scope_hash)?;
         }
