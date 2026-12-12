@@ -236,11 +236,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "web3 test module with public-settlement review regressions; capped until split",
         max_lines=2_697,
     ),
-    "crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs": allow(
-        "2026-11-30",
-        "runtime security artifact verifier with trusted join and overflow hardening; capped until split",
-        max_lines=2_322,
-    ),
     "crates/products/chio-cli/tests/proof_cli_contract/fixture.rs": allow(
         "2026-11-30",
         "launch proof CLI fixture contract suite; capped to current size until split",
