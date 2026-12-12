@@ -28,7 +28,7 @@ verified manifest; it does not freeze later changes to files served from disk.
 | `server` | Axum routes, asset allow-lists, uploads, and graceful shutdown. |
 | `main.rs` | Argument parsing and verification/serving exit codes. |
 
-`build.rs` includes the shared `proof_fixture_build.rs` generator. The focused
+`build.rs` calls the shared generator in `proof_fixture_build.rs`. The focused
 binary embeds the single-call-authority fixture subtree. A configured fixture
 root can supply additional catalog entries from disk.
 

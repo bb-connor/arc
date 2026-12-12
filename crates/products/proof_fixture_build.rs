@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 type BuildResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-fn main() -> BuildResult<()> {
+pub(super) fn generate() -> BuildResult<()> {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let fixture_root = manifest_dir.join("../../../fixtures/proof-room");
     let shared_source = manifest_dir.join("../proof_fixture_build.rs");
