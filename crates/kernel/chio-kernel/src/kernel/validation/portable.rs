@@ -52,7 +52,19 @@ impl ChioKernel {
                 verified: None,
             };
         }
-        let trusted = self.trusted_issuer_keys();
+        let keys = match self.capability_key_resolver() {
+            Ok(keys) => keys,
+            Err(error) => {
+                return chio_kernel_core::EvaluationVerdict {
+                    verdict: chio_kernel_core::Verdict::Deny,
+                    reason: Some(format!(
+                        "capability issuer keys are invalid; denying fail-closed: {error}"
+                    )),
+                    matched_grant_index: None,
+                    verified: None,
+                };
+            }
+        };
         let peer_profile = match self.capability_negotiation_for_remote(None, now) {
             Ok(profile) => profile,
             // Fail closed: a negotiation error denies rather than falling back
@@ -110,7 +122,7 @@ impl ChioKernel {
             chio_kernel_core::EvaluateInput {
                 request,
                 capability,
-                trusted_issuers: &trusted,
+                keys: &keys,
                 clock,
                 guards,
                 session_filesystem_roots,

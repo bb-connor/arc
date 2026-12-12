@@ -104,7 +104,8 @@ pub fn seed_committed_admission(
     let anchor = build_active_response_operation_anchor(
         crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchorInput {
             response_plan: plan,
-            executor_authority: &fixture.executor_authority,
+            executor_authority_id: fixture.executor_authority.authority_id(),
+            executor_authority_generation: fixture.executor_authority.generation(),
             authorized_at_unix_ms: fixture.authorized_at_unix_ms,
             authorization_capability_hash: &authorization_capability_hash,
             governed_intent_hash: &fixture.governed_intent_hash,

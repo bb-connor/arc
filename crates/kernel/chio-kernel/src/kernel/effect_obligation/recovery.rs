@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use chio_core::crypto::{sha256_hex, SigningBackend};
+use chio_core::crypto::{sha256_hex, Signer};
 use chio_core::receipt::signing::ReceiptSigningHandle;
 use chio_core::PublicKey;
 use chio_security_types::clock::Clock;
@@ -217,7 +217,7 @@ impl Drop for WorkerExit {
 
 pub(super) struct EvidenceRecoveryResources {
     pub clock: Arc<dyn Clock>,
-    pub signer: Arc<dyn SigningBackend>,
+    pub signer: Arc<dyn Signer>,
     pub child_keypair: Arc<chio_core::Keypair>,
     pub signing_identity: crate::tool_outcome::FrozenReceiptSigningIdentityV1,
     pub store: Option<Arc<dyn ReceiptStore>>,
@@ -476,9 +476,9 @@ impl EvidenceRecoveryResources {
                 }
                 let mut body = fault.body.clone();
                 body.timestamp = self.clock.read()?.unix_millis().as_secs();
-                chio_kernel_core::sign_receipt_with_handle(
+                crate::kernel::signing_authority::sign_receipt_with_handle(
                     body,
-                    self.signer.as_ref(),
+                    Arc::clone(&self.signer),
                     ReceiptSigningHandle::from_content_preimage(fault.canonical_content.clone()),
                 )
                 .map_err(|error| KernelError::ReceiptSigningFailed(format!("{error:?}")))?

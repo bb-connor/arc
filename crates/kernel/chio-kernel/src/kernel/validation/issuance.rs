@@ -36,9 +36,9 @@ impl ChioKernel {
 
         info!(
             capability_id = %capability.id,
-            subject = %subject.to_hex(),
+            subject = %subject.id().to_hex(),
             ttl = ttl_seconds,
-            issuer = %capability.issuer.to_hex(),
+            issuer = %capability.issuer.id().to_hex(),
             "issuing capability"
         );
 
@@ -64,7 +64,8 @@ impl ChioKernel {
                 )
             })?;
         let context = security_context.as_v1();
-        if context.context_generation() == 0 || context.principal_id().as_str() != subject.to_hex()
+        if context.context_generation() == 0
+            || context.principal_id().as_str() != subject.id().to_hex()
         {
             return Err(KernelError::CapabilityIssuanceDenied(
                 "capability issuance context does not bind the requested subject".to_string(),
@@ -131,9 +132,9 @@ impl ChioKernel {
 
         info!(
             capability_id = %capability.id,
-            subject = %subject.to_hex(),
+            subject = %subject.id().to_hex(),
             ttl = ttl_seconds,
-            issuer = %capability.issuer.to_hex(),
+            issuer = %capability.issuer.id().to_hex(),
             tenant = %context.tenant_id().as_str(),
             lineage = %context.lineage_root_id().as_str(),
             "issuing security-bound capability"

@@ -39,7 +39,7 @@ fn governed_monetary_allow_receipt_contains_approval_metadata() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -69,7 +69,7 @@ fn governed_monetary_allow_receipt_contains_approval_metadata() {
     assert_eq!(governed["approval"]["approved"], true);
     assert_eq!(
         governed["approval"]["approver_key"],
-        kernel.config.keypair.public_key().to_hex()
+        kernel.config.keypair.public_key().id().to_hex()
     );
 
     let financial = metadata
@@ -125,7 +125,7 @@ fn governed_monetary_allow_receipt_preserves_metered_billing_quote_context() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -211,7 +211,7 @@ fn governed_request_rejects_empty_metered_billing_provider() {
             capability: cap.clone(),
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -279,7 +279,7 @@ fn governed_monetary_allow_receipt_preserves_call_chain_context() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -366,7 +366,7 @@ fn governed_call_chain_receipt_observes_local_parent_receipt_linkage() {
             capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "child" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -438,14 +438,14 @@ fn governed_call_chain_receipt_observes_capability_lineage_subjects() {
     );
 
     let request_id = "req-governed-capability-lineage";
-    let root_subject = root_kp.public_key().to_hex();
+    let root_subject = root_kp.public_key().id().to_hex();
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
             request_id: request_id.to_string(),
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "delegated" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -539,7 +539,7 @@ fn governed_call_chain_receipt_verifies_signed_upstream_delegator_proof() {
         None,
     );
 
-    let root_subject = root_kp.public_key().to_hex();
+    let root_subject = root_kp.public_key().id().to_hex();
     let call_chain = GovernedCallChainContext {
         chain_id: "chain-upstream-proof".to_string(),
         parent_request_id: "req-upstream-proof-parent".to_string(),
@@ -571,7 +571,7 @@ fn governed_call_chain_receipt_verifies_signed_upstream_delegator_proof() {
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "delegated" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -609,11 +609,11 @@ fn governed_call_chain_receipt_verifies_signed_upstream_delegator_proof() {
     );
     assert_eq!(
         governed["call_chain"]["upstreamProof"]["signer"],
-        serde_json::Value::String(root_kp.public_key().to_hex())
+        serde_json::Value::String(root_kp.public_key().to_text())
     );
     assert_eq!(
         governed["call_chain"]["upstreamProof"]["subject"],
-        serde_json::Value::String(child_kp.public_key().to_hex())
+        serde_json::Value::String(child_kp.public_key().to_text())
     );
 
     let _ = std::fs::remove_file(path);
@@ -636,7 +636,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
             capability: asserted_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: asserted_agent_kp.public_key().to_hex(),
+            agent_id: asserted_agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "asserted" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -700,7 +700,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
             capability: observed_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: observed_agent_kp.public_key().to_hex(),
+            agent_id: observed_agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "observed" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -787,7 +787,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
         None,
     );
 
-    let root_subject = root_kp.public_key().to_hex();
+    let root_subject = root_kp.public_key().id().to_hex();
     let call_chain = GovernedCallChainContext {
         chain_id: "chain-verified-order".to_string(),
         parent_request_id: "req-upstream-verified-order".to_string(),
@@ -819,7 +819,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "verified" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -850,7 +850,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
     );
     assert_eq!(
         verified_governed["call_chain"]["upstreamProof"]["signer"],
-        serde_json::Value::String(root_kp.public_key().to_hex())
+        serde_json::Value::String(root_kp.public_key().to_text())
     );
 
     let _ = std::fs::remove_file(path);
@@ -899,7 +899,7 @@ fn governed_request_rejects_upstream_call_chain_proof_subject_mismatch() {
         None,
     );
 
-    let root_subject = root_kp.public_key().to_hex();
+    let root_subject = root_kp.public_key().id().to_hex();
     let call_chain = GovernedCallChainContext {
         chain_id: "chain-upstream-proof-subject-mismatch".to_string(),
         parent_request_id: "req-upstream-proof-subject-parent".to_string(),
@@ -932,7 +932,7 @@ fn governed_request_rejects_upstream_call_chain_proof_subject_mismatch() {
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "delegated" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1001,7 +1001,7 @@ fn governed_request_refuses_an_upstream_proof_self_signed_by_an_untrusted_key() 
         None,
     );
 
-    let root_subject = root_kp.public_key().to_hex();
+    let root_subject = root_kp.public_key().id().to_hex();
     let call_chain = GovernedCallChainContext {
         chain_id: "chain-upstream-proof-untrusted-signer".to_string(),
         parent_request_id: "req-upstream-proof-subject-parent".to_string(),
@@ -1037,7 +1037,7 @@ fn governed_request_refuses_an_upstream_proof_self_signed_by_an_untrusted_key() 
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "delegated" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1109,7 +1109,7 @@ fn governed_request_rejects_call_chain_delegator_subject_that_conflicts_with_cap
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "delegated" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1127,7 +1127,7 @@ fn governed_request_rejects_call_chain_delegator_subject_that_conflicts_with_cap
                         chain_id: "chain-capability-lineage-deny".to_string(),
                         parent_request_id: "req-upstream-capability-deny".to_string(),
                         parent_receipt_id: None,
-                        origin_subject: root_kp.public_key().to_hex(),
+                        origin_subject: root_kp.public_key().id().to_hex(),
                         delegator_subject: "subject-wrong".to_string(),
                     },
                 ),
@@ -1167,14 +1167,17 @@ fn governed_call_chain_receipt_observes_session_parent_request_lineage() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let parent_context = make_operation_context(
         &session_id,
         "req-parent-session-lineage",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
@@ -1203,7 +1206,7 @@ fn governed_call_chain_receipt_observes_session_parent_request_lineage() {
                 capability,
                 tool_name: "delegate".to_string(),
                 server_id: "srv-echo".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "stage": "child" }),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1299,7 +1302,7 @@ fn governed_request_rejects_self_referential_call_chain_parent_request() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1363,7 +1366,7 @@ fn governed_request_rejects_empty_call_chain_chain_id() {
             capability: cap,
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-1001" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1439,7 +1442,7 @@ fn governed_call_chain_evidence_store_error_consumes_no_budget() {
             capability: cap.clone(),
             tool_name: "compute".to_string(),
             server_id: "cost-srv".to_string(),
-            agent_id: agent_kp.public_key().to_hex(),
+            agent_id: agent_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "invoice_id": "inv-store-error" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -1477,14 +1480,17 @@ fn nested_governed_call_chain_evidence_store_error_consumes_no_budget() {
     let capability = make_capability(&kernel, &agent_kp, make_scope(vec![grant]), 300);
     let cap_id = capability.id.clone();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let parent_context = make_operation_context(
         &session_id,
         "req-parent-nested-store-error",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
@@ -1514,7 +1520,7 @@ fn nested_governed_call_chain_evidence_store_error_consumes_no_budget() {
                 capability,
                 tool_name: "delegate".to_string(),
                 server_id: "srv-echo".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "stage": "child" }),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1601,7 +1607,7 @@ fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
     let parent_context = make_operation_context(
         &SessionId::new("sess-nested-missing-roots"),
         "req-parent-missing-roots",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
 
     let mut client = MockNestedFlowClient {
@@ -1628,7 +1634,7 @@ fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
                 capability,
                 tool_name: "delegate".to_string(),
                 server_id: "srv-echo".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "stage": "child" }),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1714,7 +1720,7 @@ fn missing_approval_replay_store_denies_before_dispatch_and_reverses_monetary_ad
         capability: capability.clone(),
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({ "work": "governed" }),
         dpop_proof: None,
         execution_nonce: None,

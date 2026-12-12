@@ -130,7 +130,7 @@ pub struct ReceiptQuery {
     pub cursor: Option<u64>,
     /// Maximum number of receipts to return per page (capped at MAX_QUERY_LIMIT).
     pub limit: usize,
-    /// Filter by agent subject public key (hex-encoded Ed25519). Resolved through
+    /// Filter by agent subject KeyId (lowercase hex). Resolved through
     /// capability_lineage JOIN -- does not replay issuance logs.
     pub agent_subject: Option<String>,
     /// Optional tenant narrowing filter. This is never authority by itself:

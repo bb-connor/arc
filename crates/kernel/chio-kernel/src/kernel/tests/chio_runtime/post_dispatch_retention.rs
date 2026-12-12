@@ -891,12 +891,12 @@ fn dispatch_not_registered_retains_full_budget_state_nested_flow(
         )]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-dispatch-not-registered-full-budget-nested",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -1023,12 +1023,12 @@ fn non_durable_url_elicitation_retains_full_budget_state_nested_flow(
         )]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-url-elicitation-full-budget-nested",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(

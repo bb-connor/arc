@@ -62,7 +62,7 @@ fn fully_populated_request() -> Result<ToolCallRequest, Box<dyn std::error::Erro
     }))?;
     Ok(ToolCallRequest {
         request_id: "request-identity".into(),
-        agent_id: issuer.public_key().to_hex(),
+        agent_id: issuer.public_key().id().to_hex(),
         tool_name: "tool-identity".into(),
         server_id: "server-identity".into(),
         arguments: json!({"record": "identity"}),
@@ -81,9 +81,9 @@ fn fully_populated_request() -> Result<ToolCallRequest, Box<dyn std::error::Erro
             &issuer,
         )?),
         execution_nonce: Some(mint_execution_nonce(
-            &chio_core::crypto::Ed25519Backend::new(issuer.clone()),
+            &issuer.clone(),
             NonceBinding {
-                subject_id: issuer.public_key().to_hex(),
+                subject_id: issuer.public_key().id().to_hex(),
                 request_id: "request-identity".into(),
                 capability_id: "capability-identity".into(),
                 tool_server: "server-identity".into(),

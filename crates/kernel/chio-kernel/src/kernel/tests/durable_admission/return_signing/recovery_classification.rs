@@ -6,8 +6,8 @@ use crate::admission_operation::{
     AdmissionRecoveryError, AdmissionRecoveryFailureKind, AdmissionRecoveryPhase,
 };
 use crate::tool_outcome::FrozenReceiptSigningIdentityV1;
-use chio_core::crypto::{Ed25519Backend, SigningBackend};
-use chio_core::{PublicKey, Signature};
+use chio_core::crypto::{Keypair, Signer, SigningOutcome};
+use chio_core::PublicKey;
 
 const SIGNER_UNAVAILABLE: &str = "original receipt signing authority is unavailable";
 
@@ -137,11 +137,11 @@ enum BackendFault {
 
 /// Fails identity selection for a signer other than the retained one.
 struct FaultyBackend {
-    inner: Ed25519Backend,
+    inner: Keypair,
     fault: BackendFault,
 }
 
-impl SigningBackend for FaultyBackend {
+impl Signer for FaultyBackend {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         match self.fault {
             BackendFault::UnreadableKey => Err(chio_core::Error::InvalidPublicKey(
@@ -151,18 +151,18 @@ impl SigningBackend for FaultyBackend {
         }
     }
 
-    fn sign_bytes(
+    fn sign(
         &self,
         message: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<Signature, chio_core::Error> {
-        self.inner.sign_bytes(message)
+    ) -> Result<SigningOutcome, chio_core::Error> {
+        self.inner.sign(message)
     }
 }
 
 fn backend_fault_stays_global(fault: BackendFault, expected: &str) -> TestResult {
     let (mut kernel, store, _lapsed) = finalizing("signer-backend-fault")?;
     kernel.signing_authority.backend = Arc::new(FaultyBackend {
-        inner: Ed25519Backend::new(Keypair::generate()),
+        inner: Keypair::generate(),
         fault,
     });
     let result = kernel.reconcile_recoverable_admissions();

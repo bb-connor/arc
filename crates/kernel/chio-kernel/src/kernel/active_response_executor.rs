@@ -9,6 +9,7 @@ use super::active_response_committed_recovery::{
 };
 use chio_security_types::{DispatchRejection, FreshLiveAdmission};
 
+use chio_core::crypto::KeyId;
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::{canonical_json_bytes, sha256_hex, PublicKey};
 use chio_security_types::ports::{
@@ -45,19 +46,33 @@ impl ActiveResponseExecutorAuthorityIdentity {
         subject: PublicKey,
         generation: u64,
     ) -> Result<Self, ActiveResponseExecutorIdentityError> {
+        let authority_id = Self::derive_id(subject.id(), generation)?;
+        Ok(Self {
+            subject,
+            generation,
+            authority_id,
+        })
+    }
+
+    // Prepared plans retain only the key ID. Both paths hash the same
+    // canonical identity without treating the ID as a verification key.
+    pub(super) fn derive_id(
+        subject: KeyId,
+        generation: u64,
+    ) -> Result<String, ActiveResponseExecutorIdentityError> {
         if generation == 0 {
             return Err(ActiveResponseExecutorIdentityError::ZeroGeneration);
         }
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
-        struct IdentityBody<'a> {
-            executor_subject: &'a PublicKey,
+        struct IdentityBody {
+            executor_subject: KeyId,
             generation: u64,
             schema: &'static str,
         }
 
         let canonical = canonical_json_bytes(&IdentityBody {
-            executor_subject: &subject,
+            executor_subject: subject,
             generation,
             schema: ACTIVE_RESPONSE_EXECUTOR_AUTHORITY_SCHEMA,
         })
@@ -68,11 +83,7 @@ impl ActiveResponseExecutorAuthorityIdentity {
             Vec::with_capacity(ACTIVE_RESPONSE_EXECUTOR_AUTHORITY_DOMAIN.len() + canonical.len());
         preimage.extend_from_slice(ACTIVE_RESPONSE_EXECUTOR_AUTHORITY_DOMAIN);
         preimage.extend_from_slice(&canonical);
-        Ok(Self {
-            subject,
-            generation,
-            authority_id: sha256_hex(&preimage),
-        })
+        Ok(sha256_hex(&preimage))
     }
 
     #[must_use]
@@ -148,24 +159,59 @@ pub fn derive_active_response_dispatch_id(
         authorized_at_unix_ms,
         approval,
     } = input;
+    derive_plan_dispatch_id(
+        response_plan,
+        dispatch_identity::DispatchIdentity {
+            tenant_id: &response_plan.tenant_id,
+            action_id: &response_plan.action_id,
+            plan_hash: &response_plan.plan_hash,
+            executor_authority_id: executor_authority.authority_id(),
+            executor_authority_generation: executor_authority.generation(),
+            authorization_capability_hash,
+            governed_intent_hash,
+            policy_decision_hash,
+            admission_artifact_fingerprint,
+            authorized_at_unix_ms,
+            approval,
+        },
+    )
+}
+
+pub(super) fn derive_prepared_dispatch_id(
+    response_plan: &ResponsePlan,
+    binding: &PreparedActiveResponseDispatchBinding,
+    approval: &ActiveResponseExecutionApproval,
+) -> Result<RecordId, ActiveResponseDispatchIdError> {
+    let hex = |digest: &Digest32| chio_core::Hash::from_bytes(*digest.as_bytes()).to_hex();
+    derive_plan_dispatch_id(
+        response_plan,
+        dispatch_identity::DispatchIdentity {
+            tenant_id: &response_plan.tenant_id,
+            action_id: &response_plan.action_id,
+            plan_hash: &response_plan.plan_hash,
+            executor_authority_id: binding.executor_authority_id.as_str(),
+            executor_authority_generation: binding.executor_authority_generation,
+            authorization_capability_hash: &hex(&binding.authorization_capability_hash),
+            governed_intent_hash: &hex(&binding.governed_intent_hash),
+            policy_decision_hash: &hex(&binding.policy_decision_hash),
+            admission_artifact_fingerprint: &binding.admission_artifact_fingerprint,
+            authorized_at_unix_ms: binding.authorized_at_unix_ms,
+            approval,
+        },
+    )
+}
+
+fn derive_plan_dispatch_id(
+    response_plan: &ResponsePlan,
+    identity: dispatch_identity::DispatchIdentity<'_>,
+) -> Result<RecordId, ActiveResponseDispatchIdError> {
+    let authorized_at_unix_ms = identity.authorized_at_unix_ms;
     if authorized_at_unix_ms < response_plan.created_at_unix_ms
         || authorized_at_unix_ms >= response_plan.expires_at_unix_ms
     {
         return Err(ActiveResponseDispatchIdError::AuthorizationTimeOutsidePlan);
     }
-    dispatch_identity::derive_dispatch_id(dispatch_identity::DispatchIdentity {
-        tenant_id: &response_plan.tenant_id,
-        action_id: &response_plan.action_id,
-        plan_hash: &response_plan.plan_hash,
-        executor_authority_id: executor_authority.authority_id(),
-        executor_authority_generation: executor_authority.generation(),
-        authorization_capability_hash,
-        governed_intent_hash,
-        policy_decision_hash,
-        admission_artifact_fingerprint,
-        authorized_at_unix_ms,
-        approval,
-    })
+    dispatch_identity::derive_dispatch_id(identity)
 }
 
 /// Derive the original governed identity from durable anchor and compact evidence.
@@ -856,6 +902,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prepared_authority_hash_binds_canonical_key_id(
+    ) -> Result<(), ActiveResponseExecutorIdentityError> {
+        let id = KeyId::from_bytes([0xab; 32]);
+        let derive = ActiveResponseExecutorAuthorityIdentity::derive_id;
+        let expected = "63541f6b92b7d0cd22b42dac16eaf7425407461341fe95d4e3c754ea9fc09ecc";
+        assert_eq!(derive(id, 7)?, expected);
+        assert_ne!(derive(id, 8)?, expected);
+        assert_ne!(derive(KeyId::from_bytes([0xac; 32]), 7)?, expected);
+        assert_eq!(
+            derive(id, 0),
+            Err(ActiveResponseExecutorIdentityError::ZeroGeneration)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn authority_identity_has_fixed_generation_separated_vectors() {
         let subject =
             PublicKey::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
@@ -878,10 +940,7 @@ mod tests {
     fn authority_identity_rejects_zero_generation() {
         assert!(matches!(
             ActiveResponseExecutorAuthorityIdentity::new(
-                PublicKey::from_hex(
-                    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
-                )
-                .expect("RFC 8032 public key"),
+                chio_core::crypto::Keypair::from_seed(&[73; 32]).public_key(),
                 0,
             ),
             Err(ActiveResponseExecutorIdentityError::ZeroGeneration)

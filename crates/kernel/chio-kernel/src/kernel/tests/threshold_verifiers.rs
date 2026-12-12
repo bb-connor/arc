@@ -5,7 +5,7 @@ use crate::threshold_approval::{
     verify_threshold_approval_set, ThresholdApprovalVerificationError,
     ThresholdApprovalVerificationInput,
 };
-use chio_core::{Ed25519Backend, SigningBackend};
+use chio_core::crypto::Signer;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -37,11 +37,11 @@ pub(super) struct Fixture {
     requirement: ThresholdApprovalRequirement,
     intent_hash: String,
     now: u64,
-    approver: Box<dyn SigningBackend>,
+    approver: Box<dyn Signer>,
 }
 
-fn backend(seed: u8) -> Box<dyn SigningBackend> {
-    Box::new(Ed25519Backend::new(Keypair::from_seed(&[seed; 32])))
+fn backend(seed: u8) -> Box<dyn Signer> {
+    Box::new(Keypair::from_seed(&[seed; 32]))
 }
 
 impl Fixture {
@@ -76,7 +76,7 @@ impl Fixture {
         kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
             requirement.clone(),
         )));
-        let capability = CapabilityToken::sign_with_backend(
+        let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "threshold-verifier-capability".into(),
                 issuer: issuer.public_key()?,
@@ -118,7 +118,7 @@ impl Fixture {
             "threshold-verifiers-test",
         )?;
         let intent_hash = intent.binding_hash()?;
-        let proposal = ThresholdApprovalProposal::sign_with_backend(
+        let proposal = ThresholdApprovalProposal::sign(
             ThresholdApprovalProposalBody {
                 schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
                 proposal_id: "threshold-verifier-proposal".into(),
@@ -135,7 +135,7 @@ impl Fixture {
             },
             authority.as_ref(),
         )?;
-        let token = GovernedApprovalToken::sign_with_backend(
+        let token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "threshold-verifier-vote".into(),
                 approver: approver.public_key()?,
@@ -171,7 +171,7 @@ impl Fixture {
         for token in &mut self.request.approval_tokens {
             let mut body = token.body();
             body.threshold_proposal_hash = Some(proposal.artifact_digest()?);
-            *token = GovernedApprovalToken::sign_with_backend(body, self.approver.as_ref())?;
+            *token = GovernedApprovalToken::sign(body, self.approver.as_ref())?;
         }
         Ok(())
     }

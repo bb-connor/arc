@@ -42,7 +42,7 @@ fn assert_replay_refused(
 fn sqlite_session_preserves_proof_and_refuses_replay() -> Result<(), Box<dyn Error>> {
     let route = DpopRoute::new()?;
     route.prepares.store(1, Ordering::SeqCst);
-    let subject = route.agent.public_key().to_hex();
+    let subject = route.agent.public_key().id().to_hex();
     let session = route
         .kernel
         .open_session(subject.clone(), vec![route.capability.clone()])?;
@@ -78,7 +78,7 @@ fn sqlite_nested_equal_proofs_coalesce_and_replays_never_dispatch() -> Result<()
     for asynchronous in [false, true] {
         let route = DpopRoute::new()?;
         route.prepares.store(1, Ordering::SeqCst);
-        let subject = route.agent.public_key().to_hex();
+        let subject = route.agent.public_key().id().to_hex();
         let session = route
             .kernel
             .open_session(subject.clone(), vec![route.capability.clone()])?;

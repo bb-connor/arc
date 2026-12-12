@@ -54,7 +54,7 @@ fn prepared(
     )?;
     let request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": request_id, "capability": capability,
-        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().to_hex(),
+        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().id().to_hex(),
         "arguments": {"sweep": index},
     }))?;
     let profile = AdmissionAuthorityProfileV1::new(AdmissionAuthoritySelectionV1 {

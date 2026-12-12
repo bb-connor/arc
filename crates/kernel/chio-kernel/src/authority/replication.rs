@@ -6,9 +6,7 @@ use super::lifecycle::{
 };
 use super::{AuthoritySnapshot, AuthorityStoreError};
 use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{
-    sha256_hex, verify_wrapped, Keypair, PublicKey, Signature, SigningAlgorithm,
-};
+use chio_core::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
 use chio_security_types::clock::{validate_future_skew, UnixMillis};
 use serde::{Deserialize, Serialize};
 
@@ -206,13 +204,14 @@ impl SignedAuthorityTransition {
         } else {
             previous.public_key_hex.as_str()
         };
-        if signer.public_key().to_hex() != expected {
+        if signer.public_key().to_text() != expected {
             return Err(refused(
                 "lifecycle signer does not own the required authority",
             ));
         }
-        require_distinct_recovery_root(anchor, &next_key.to_hex())?;
-        let next = apply_lifecycle_change(previous, &change, &next_key.to_hex(), at)?;
+        let next_key_text = next_key.to_text();
+        require_distinct_recovery_root(anchor, &next_key_text)?;
+        let next = apply_lifecycle_change(previous, &change, &next_key_text, at)?;
         let body = AuthorityTransitionBody {
             schema: TRANSITION_SCHEMA.into(),
             stream_id: anchor.stream_id.clone(),
@@ -301,7 +300,7 @@ impl SignedAuthoritySnapshot {
         signer: &Keypair,
     ) -> Result<Self, AuthorityStoreError> {
         let (snapshot, commitment) = verify_authority_chain(anchor, &chain)?;
-        if signer.public_key().to_hex() != snapshot.public_key_hex || now < snapshot.rotated_at {
+        if signer.public_key().to_text() != snapshot.public_key_hex || now < snapshot.rotated_at {
             return Err(refused(
                 "snapshot signing requires current head custody and time",
             ));
@@ -470,13 +469,11 @@ pub fn validate_state(state: &AuthoritySnapshot) -> Result<(), AuthorityStoreErr
 }
 
 fn canonical_key(encoded: &str) -> Result<PublicKey, AuthorityStoreError> {
-    let key = PublicKey::from_hex(encoded)?;
-    if key.algorithm() != SigningAlgorithm::Ed25519
-        || key.is_weak_ed25519()
-        || key.to_hex() != encoded
-    {
-        return Err(refused("authority key must be canonical strong Ed25519"));
+    let key = PublicKey::from_text(encoded)?;
+    if key.to_text() != encoded {
+        return Err(refused("authority key must be in canonical text form"));
     }
+
     Ok(key)
 }
 

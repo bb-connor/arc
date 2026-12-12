@@ -1,7 +1,6 @@
 //! Proposal issuance through the real cumulative-budget admission path.
 
 use super::*;
-use chio_core::SigningAlgorithm;
 
 #[path = "threshold_issuance/retained_request.rs"]
 mod retained_request;
@@ -110,7 +109,6 @@ impl Fixture {
 fn classical_boot_preserves_canonical_proposal() -> TestResult {
     let mut fixture = Fixture::new()?;
     let key = fixture.kernel.receipt_signing_public_key()?;
-    assert_eq!(key.algorithm(), SigningAlgorithm::Ed25519);
     let proposal = fixture.pending()?;
     assert_eq!(proposal.body.policy_authority, key);
     let legacy =

@@ -114,7 +114,6 @@ pub mod payment;
 #[cfg(not(loom))]
 pub mod post_invocation;
 #[cfg(not(loom))]
-#[allow(deprecated)]
 pub mod provider_verdict;
 #[cfg(not(loom))]
 pub mod receipt_analytics;
@@ -223,8 +222,8 @@ pub(crate) use tracing::{debug, info, warn};
 pub(crate) use receipt_support::*;
 #[cfg(not(loom))]
 pub use receipt_support::{
-    receipt_body_fields_coupled, scope_receipt_ids_for_current_thread,
-    sign_receipt_body_with_backend, ReceiptCouplingExpectation, ReceiptIdScope,
+    receipt_body_fields_coupled, scope_receipt_ids_for_current_thread, sign_receipt_body,
+    ReceiptCouplingExpectation, ReceiptIdScope,
 };
 #[cfg(not(loom))]
 pub(crate) use request_matching::{

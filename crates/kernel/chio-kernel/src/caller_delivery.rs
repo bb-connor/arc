@@ -44,9 +44,6 @@ pub struct CallerExecutorIdentityV1 {
 impl CallerExecutorIdentityV1 {
     pub(crate) fn validate(&self) -> Result<(), CallerDeliveryError> {
         require_time(self.key_epoch)?;
-        if self.public_key.is_weak_ed25519() {
-            return Err(CallerDeliveryError::Shape);
-        }
         Ok(())
     }
 }
@@ -332,8 +329,6 @@ fn validate_authorization(
     require_time(body.executor.key_epoch)?;
     if body.schema != CALLER_DISPATCH_AUTHORIZATION_SCHEMA
         || body.not_before_unix_ms >= body.expires_at_unix_ms
-        || body.kernel_public_key.is_weak_ed25519()
-        || body.executor.public_key.is_weak_ed25519()
     {
         return Err(CallerDeliveryError::Shape);
     }
@@ -372,7 +367,6 @@ fn validate_report(body: &CallerDeliveryReportBodyV1) -> Result<(), CallerDelive
     require_time(body.executor.key_epoch)?;
     if body.schema != CALLER_DELIVERY_REPORT_SCHEMA
         || body.completed_at_unix_ms < body.execution_started_at_unix_ms
-        || body.executor.public_key.is_weak_ed25519()
         || body.realized_cost.as_ref().is_some_and(|cost| {
             cost.units > MAX_SAFE_INTEGER || cost.currency.is_empty() || cost.currency.len() > 64
         })

@@ -145,12 +145,12 @@ fn non_durable_url_elicitation_retains_sibling_budget_nested_flow(
     assert!(first, "the first admission must acquire child_a's lease");
 
     let session_id =
-        kernel.open_session(child_a_kp.public_key().to_hex(), vec![child_a.clone()])?;
+        kernel.open_session(child_a_kp.public_key().id().to_hex(), vec![child_a.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-url-idempotent-readmit-nested",
-        &child_a_kp.public_key().to_hex(),
+        &child_a_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(

@@ -53,7 +53,7 @@ pub fn returned_value(
     let request: ToolCallRequest = serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": issuer.public_key().to_hex(),
+        "agent_id": issuer.public_key().id().to_hex(),
         "arguments": {},
         "server_id": "tool-outcome-test-server",
         "tool_name": "tool-outcome-test-tool",

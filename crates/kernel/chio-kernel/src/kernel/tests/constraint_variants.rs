@@ -257,7 +257,7 @@ fn kg4_non_tool_admission_rejects_external_unsupported_scope() {
         .push(Constraint::TableAllowlist(vec!["orders".to_string()]));
     let cap = externally_signed_domain_capability(&issuer, &issuer.public_key(), vec![grant]);
     let error = kernel
-        .validate_non_tool_capability(&cap, &cap.subject.to_hex())
+        .validate_non_tool_capability(&cap, &cap.subject.id().to_hex())
         .unwrap_err();
     assert!(error
         .to_string()

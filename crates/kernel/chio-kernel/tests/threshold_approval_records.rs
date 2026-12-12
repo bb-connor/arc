@@ -34,14 +34,12 @@ fn creation_context_validates_deserialized_route_and_requirement() -> TestResult
 fn registration_preserves_algorithm_aware_submitter_keys() -> TestResult {
     let fixture = Fixture::new()?;
     let mut parameters = fixture.parameters;
-    let submitter = chio_core::crypto::PublicKey::from_hybrid_parts(
-        Keypair::generate().public_key(),
-        &[7; chio_core::crypto::ML_DSA_65_PUBLIC_KEY_LEN],
-        chio_core::crypto::HYBRID_ED25519_MLDSA65,
-    )?;
-    assert!(submitter.to_hex().len() > 512);
+    // Exercise a long public key while registration stores its compact fingerprint.
+    let submitter = Keypair::generate().public_key();
+    assert!(submitter.to_text().len() > 512);
     parameters.submitter = Some(submitter.clone());
     let context = ThresholdApprovalProposalCreationContext::new(parameters)?;
+    assert_eq!(context.submitter(), Some(&submitter));
     let registration = ThresholdApprovalProposalRegistration::new(
         fixture.registration.proposal().clone(),
         &context,
@@ -50,7 +48,7 @@ fn registration_preserves_algorithm_aware_submitter_keys() -> TestResult {
     )?;
     assert_eq!(
         registration.submitter_fingerprint(),
-        Some(submitter.to_hex().as_str())
+        Some(submitter.id().to_hex().as_str())
     );
     for malformed in ["\u{0000}".to_string(), "x".repeat(262_145)] {
         assert!(ThresholdApprovalProposalRegistration::from_persisted_parts(
@@ -284,7 +282,7 @@ fn persisted_vote_metadata_cannot_substitute_a_digest_or_signer() -> TestResult 
         ),
         (
             vote.token_digest().to_string(),
-            fixture.approvers[1].public_key().to_hex(),
+            fixture.approvers[1].public_key().id().to_hex(),
         ),
     ] {
         assert!(matches!(

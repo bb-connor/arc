@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::admission_operation::AdmissionMutationSequencer;
-use chio_core::crypto::{Ed25519Backend, SigningBackend, SigningOutcome};
-use chio_core::{PublicKey, Signature};
+use chio_core::crypto::{Keypair, Signer, SigningOutcome};
+use chio_core::PublicKey;
 use std::sync::{mpsc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -15,8 +15,8 @@ enum Mode {
 }
 
 struct SigningProbe {
-    inner: Ed25519Backend,
-    replacement: Ed25519Backend,
+    inner: Keypair,
+    replacement: Keypair,
     sequencer: AdmissionMutationSequencer,
     mode: Mode,
     calls: AtomicUsize,
@@ -24,20 +24,13 @@ struct SigningProbe {
     advanced_clock: Mutex<Option<chio_test_support::clock::ClockScope>>,
 }
 
-impl SigningBackend for SigningProbe {
+impl Signer for SigningProbe {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
-        self.inner.public_key()
-    }
-    fn sign_bytes(
-        &self,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<Signature, chio_core::Error> {
-        self.inner.sign_bytes(message)
+        Signer::public_key(&self.inner)
     }
 
-    fn sign_bytes_for_identity(
+    fn sign(
         &self,
-        key: &PublicKey,
         message: chio_core::crypto::SigningMessage<'_>,
     ) -> Result<SigningOutcome, chio_core::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -55,12 +48,17 @@ impl SigningBackend for SigningProbe {
             .map_err(|_| chio_core::Error::InvalidSignature("probe worker panicked".into()))?;
         assert!(acquired, "signer callback inherited a poisoned sequencer");
         self.entered.fetch_add(1, Ordering::SeqCst);
+        let sign_pinned = || {
+            let outcome = self.inner.sign(message)?;
+            chio_core::crypto::ensure_pinned_signer(&outcome.public_key, &self.inner.public_key())?;
+            Ok(outcome)
+        };
         match self.mode {
-            Mode::Reenter => self.inner.sign_bytes_for_identity(key, message),
+            Mode::Reenter => sign_pinned(),
             Mode::Panic => panic!("signer fault after unlocked callback"),
             // Deliberately violate the backend contract with a valid signature
             // from another key. The core must independently reject the result.
-            Mode::Replace => self.replacement.sign_bytes_with_identity(message),
+            Mode::Replace => self.replacement.sign(message),
             Mode::Expire => {
                 let advanced =
                     chio_test_support::clock::scope_unix_secs(current_unix_timestamp() + 61);
@@ -69,7 +67,7 @@ impl SigningBackend for SigningProbe {
                     .lock()
                     .map_err(|_| chio_core::Error::InvalidSignature("clock lock".into()))? =
                     Some(advanced);
-                self.inner.sign_bytes_for_identity(key, message)
+                sign_pinned()
             }
         }
     }
@@ -80,8 +78,8 @@ fn signing_callback(mode: Mode) -> TestResult {
     let sequencer =
         AdmissionMutationSequencer::for_fence(&*store.fence.lock().map_err(|_| "fence lock")?)?;
     let probe = Arc::new(SigningProbe {
-        inner: Ed25519Backend::new(kernel.config.keypair.clone()),
-        replacement: Ed25519Backend::new(Keypair::generate()),
+        inner: kernel.config.keypair.clone(),
+        replacement: Keypair::generate(),
         sequencer: sequencer.clone(),
         mode,
         calls: AtomicUsize::new(0),

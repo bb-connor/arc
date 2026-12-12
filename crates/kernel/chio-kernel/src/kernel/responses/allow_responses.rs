@@ -214,7 +214,7 @@ impl ChioKernel {
                             cap.delegation_chain.len(),
                             "delegation depth",
                         )?,
-                        root_budget_holder: cap.issuer.to_hex(),
+                        root_budget_holder: cap.issuer.id().to_hex(),
                     };
                     if let Err(error) = self.with_budget_store(|store| {
                         Ok(store.mark_hold_reserved(
@@ -242,7 +242,7 @@ impl ChioKernel {
                             cap.delegation_chain.len(),
                             "delegation depth",
                         )?,
-                        root_budget_holder: cap.issuer.to_hex(),
+                        root_budget_holder: cap.issuer.id().to_hex(),
                     };
                     if let Err(error) = self.with_budget_store(|store| {
                         Ok(store.reserve_invocation_hold(

@@ -14,7 +14,7 @@
 //! - `action_hash`:   SHA-256 hash of the serialized tool arguments
 //! - `nonce`:         caller-chosen random string (replay prevention)
 //! - `issued_at`:     Unix seconds when the proof was created
-//! - `agent_key`:     hex-encoded Ed25519 public key of the signer
+//! - `agent_key`:     signer public key in canonical text form
 //!
 //! Verification checks:
 //! 0. Resource bounds -- replay identity parts fit the shipped byte limit
@@ -36,7 +36,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{verify_wrapped, Keypair, PublicKey, Signature, SigningBackend};
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped, PublicKey, Signature, Signer};
 use chio_kernel_core::{dpop_freshness_valid, nonce_admits};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
@@ -99,7 +99,7 @@ pub struct DpopProofBody {
     pub nonce: String,
     /// Unix seconds when this proof was created.
     pub issued_at: u64,
-    /// Hex-encoded Ed25519 public key of the signer (must equal capability.subject).
+    /// Signer public key (must equal capability.subject).
     pub agent_key: PublicKey,
 }
 
@@ -120,33 +120,15 @@ pub struct DpopProof {
 }
 
 impl DpopProof {
-    /// Sign a proof body with the agent's Ed25519 keypair.
+    /// Sign a proof body with the agent's signer.
     ///
-    /// The `keypair` must be the one corresponding to `body.agent_key`.
-    /// The signature covers the signing wrapper of the canonical body under
+    /// The signer's public key must equal `body.agent_key`. The signature
+    /// covers the signing wrapper of the canonical body under
     /// `chio.dpop_proof.v1`.
-    pub fn sign(body: DpopProofBody, keypair: &Keypair) -> Result<DpopProof, KernelError> {
+    pub fn sign(body: DpopProofBody, signer: &dyn Signer) -> Result<DpopProof, KernelError> {
         let canonical = CanonicalBytes::from_serializable(&body)
             .map_err(|e| DpopError::Encoding(Box::new(e)))?;
-        let signature = keypair
-            .sign_wrapped(DPOP_SCHEMA, &canonical)
-            .map_err(|e| DpopError::Signing(Box::new(e)))?;
-        Ok(DpopProof { body, signature })
-    }
-
-    /// Sign a proof body with an arbitrary [`SigningBackend`].
-    ///
-    /// The backend's public key must equal `body.agent_key`. Use this entry
-    /// point when the agent's signing identity is served by a backend rather
-    /// than a direct keypair.
-    pub fn sign_with_backend(
-        body: DpopProofBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<DpopProof, KernelError> {
-        let canonical = CanonicalBytes::from_serializable(&body)
-            .map_err(|e| DpopError::Encoding(Box::new(e)))?;
-        let signature = backend
-            .sign_wrapped(DPOP_SCHEMA, &canonical)
+        let signature = sign_wrapped_bytes(signer, DPOP_SCHEMA, &canonical)
             .map_err(|e| DpopError::Signing(Box::new(e)))?
             .signature;
         Ok(DpopProof { body, signature })
@@ -573,7 +555,6 @@ pub(crate) fn test_authority() -> authority::DpopReplayAuthority {
 )]
 mod backend_tests {
     use super::*;
-    use chio_core::crypto::Ed25519Backend;
 
     #[test]
     fn zero_capacity_is_rejected() {
@@ -597,7 +578,7 @@ mod backend_tests {
     #[test]
     fn ed25519_backend_produces_equivalent_dpop_proof() {
         let kp = Keypair::generate();
-        let backend = Ed25519Backend::new(kp.clone());
+        let backend = kp.clone();
         let body = DpopProofBody {
             replay_authority: test_authority(),
             schema: DPOP_SCHEMA.to_string(),

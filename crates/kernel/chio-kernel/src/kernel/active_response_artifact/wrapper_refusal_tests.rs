@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::{Ed25519Backend, Keypair};
+use chio_core::crypto::Keypair;
 
 #[test]
 fn authority_attestation_refuses_unwrapped_and_foreign_id_signatures() {
@@ -20,11 +20,7 @@ fn authority_attestation_refuses_unwrapped_and_foreign_id_signatures() {
         },
     )
     .unwrap();
-    let attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
-        body,
-        &Ed25519Backend::new(authority.clone()),
-    )
-    .unwrap();
+    let attestation = ActiveResponseArtifactAuthorityAttestation::sign(body, &authority).unwrap();
     assert!(attestation.verify_integrity_embedded_key().unwrap());
     for (label, signature) in
         crate::wrapper_refusals::refused_signatures(&authority, &attestation.body)

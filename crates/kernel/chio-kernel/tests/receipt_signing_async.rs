@@ -228,11 +228,11 @@ async fn mpsc_signing_path_signs_n_receipts_with_valid_signatures() {
 
     // Distinct bodies must produce distinct signatures (sanity check
     // that the channel is not collapsing requests). `Signature` does
-    // not implement `Ord`, so we dedup on the hex representation
+    // not implement `Ord`, so we dedup on the canonical text representation
     // through a `HashSet`.
     let signature_set: std::collections::HashSet<String> = signed
         .iter()
-        .map(|(_, _, r)| r.signature.to_hex())
+        .map(|(_, _, r)| r.signature.to_text())
         .collect();
     assert_eq!(
         signature_set.len(),

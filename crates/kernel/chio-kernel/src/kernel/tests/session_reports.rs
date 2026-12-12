@@ -17,13 +17,13 @@ pub(super) fn report_operation(
         make_scope(vec![make_grant("srv-a", "read_file")]),
         300,
     );
-    let session = kernel.open_session(agent.public_key().to_hex(), vec![cap.clone()])?;
+    let session = kernel.open_session(agent.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session)?;
     Ok((
         make_operation_context(
             &session,
             "session-report-request",
-            &agent.public_key().to_hex(),
+            &agent.public_key().id().to_hex(),
         ),
         ToolCallOperation {
             dpop_proof: None,
@@ -224,14 +224,14 @@ fn append_failure_cannot_return_or_locally_mirror_a_report() -> TestResult {
 
 struct UnavailableSigner(PublicKey);
 
-impl chio_core::SigningBackend for UnavailableSigner {
+impl chio_core::crypto::Signer for UnavailableSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         Ok(self.0.clone())
     }
-    fn sign_bytes(
+    fn sign(
         &self,
         _: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<chio_core::Signature, chio_core::Error> {
+    ) -> Result<chio_core::crypto::SigningOutcome, chio_core::Error> {
         Err(chio_core::Error::InvalidSignature(
             "test signer unavailable".into(),
         ))
@@ -257,7 +257,7 @@ fn receipt_signing_public_key_fails_closed_on_unreadable_identity() -> TestResul
     let (context, operation) = report_operation(&kernel)?;
     kernel.signing_authority.backend =
         Arc::new(crate::authority::tests::UnreadableSelectorBackend(
-            chio_core::crypto::Ed25519Backend::new(chio_core::Keypair::from_seed(&[63; 32])),
+            chio_core::Keypair::from_seed(&[63; 32]),
         ));
     assert!(matches!(
         kernel.receipt_signing_public_key(),

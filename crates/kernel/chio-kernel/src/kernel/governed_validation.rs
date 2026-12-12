@@ -546,7 +546,7 @@ impl ChioKernel {
                 "approval replay store not configured; denying as fail-closed".to_string(),
             )
         })?;
-        let subject_id = approval_token.subject.to_hex();
+        let subject_id = approval_token.subject.id().to_hex();
         let reservation_id = uuid::Uuid::now_v7().as_hyphenated().to_string();
         if !store.reserve_for_dispatch(
             &subject_id,
@@ -789,7 +789,7 @@ impl ChioKernel {
         if let Some(capability_delegator_subject) = cap
             .delegation_chain
             .last()
-            .map(|link| link.delegator.to_hex())
+            .map(|link| link.delegator.id().to_hex())
         {
             if call_chain.delegator_subject != capability_delegator_subject {
                 return Err(KernelError::GovernedTransactionDenied(
@@ -800,7 +800,7 @@ impl ChioKernel {
         if let Some(capability_origin_subject) = cap
             .delegation_chain
             .first()
-            .map(|link| link.delegator.to_hex())
+            .map(|link| link.delegator.id().to_hex())
         {
             if call_chain.origin_subject != capability_origin_subject {
                 return Err(KernelError::GovernedTransactionDenied(
@@ -869,7 +869,7 @@ impl ChioKernel {
                         .to_string(),
                 ));
             }
-            if continuation_token.current_subject != cap.subject.to_hex() {
+            if continuation_token.current_subject != cap.subject.to_text() {
                 return Err(KernelError::GovernedTransactionDenied(
                     "governed call_chain continuation token current_subject does not match the capability subject"
                         .to_string(),
@@ -1213,7 +1213,8 @@ impl ChioKernel {
             }
         }
 
-        let subject_key = cap.subject.to_hex();
+        let subject_key = cap.subject.id().to_hex();
+
         let mut bound_to_subject_or_capability = false;
         if let Some(bound_subject) = report.filters.agent_subject.as_deref() {
             if bound_subject != subject_key {
@@ -1719,11 +1720,11 @@ impl ChioKernel {
         let capability_delegator_subject = cap
             .delegation_chain
             .last()
-            .map(|link| link.delegator.to_hex());
+            .map(|link| link.delegator.id().to_hex());
         let capability_origin_subject = cap
             .delegation_chain
             .first()
-            .map(|link| link.delegator.to_hex());
+            .map(|link| link.delegator.id().to_hex());
 
         if local_parent_request_id.is_none()
             && local_parent_receipt_id.is_none()

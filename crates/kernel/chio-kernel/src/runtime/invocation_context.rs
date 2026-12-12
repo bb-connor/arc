@@ -31,7 +31,7 @@ impl ToolInvocationContext {
             server_id: request.server_id.clone(),
             tool_name: request.tool_name.clone(),
             capability_id: request.capability.id.clone(),
-            subject_key: request.capability.subject.to_hex(),
+            subject_key: request.capability.subject.id().to_hex(),
             capability_hash: sha256_hex(&capability),
             dispatch: None,
         })

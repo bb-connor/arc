@@ -7,7 +7,8 @@ use crate::security_admission_operation::{
     AdmissionDispatchState, AdmissionOperation, AdmissionOperationKind, AdmissionOperationState,
     ReplayReservationState,
 };
-use chio_core::{canonical_json_bytes, sha256, Hash, PublicKey};
+use chio_core::crypto::KeyId;
+use chio_core::{canonical_json_bytes, sha256, Hash};
 use chio_security_types::ports::{
     Digest32, PreparedActiveResponseDispatchBinding, RecordId, ResponseDispatchApproval,
     PREPARED_ACTIVE_RESPONSE_DISPATCH_BINDING_SCHEMA_VERSION,
@@ -185,7 +186,7 @@ impl ChioKernel {
         self.require_governed_active_response_plans_enabled()?;
         let response_plan = request.response_plan();
         validate_executable_response_plan_value(response_plan)?;
-        let (expected_executor, _) = validate_prepared_binding(response_plan, binding)?;
+        let (subject, _) = validate_prepared_binding(response_plan, binding)?;
         if let ResponseDispatchApproval::Governed {
             admission_operation_id,
             admission_operation_version,
@@ -244,9 +245,18 @@ impl ChioKernel {
                     admission_operation_version: dispatch_operation_version,
                     approval_set_hash: verified.approval_set.approval_set_hash().to_string(),
                 };
+                let key = &request.authorization().operator_capability().subject;
+                if subject != key.id() {
+                    return Err(never_committed_denied("prepared executor subject mismatch"));
+                }
+                let executor = ActiveResponseExecutorAuthorityIdentity::new(
+                    key.clone(),
+                    binding.executor_authority_generation,
+                )
+                .map_err(|error| never_committed_denied(error.to_string()))?;
                 let execution = build_active_response_execution_request(
                     request,
-                    expected_executor.clone(),
+                    executor,
                     &verified.policy_decision_hash,
                     verified.authorized_at_unix_ms,
                     approval,
@@ -391,7 +401,7 @@ impl ChioKernel {
         response_plan
             .require_live_execution()
             .map_err(KernelError::ResponseDispatchRejected)?;
-        let (expected_executor, execution_approval) =
+        let (expected_subject, execution_approval) =
             validate_prepared_binding(response_plan, binding)?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             committed_resume_internal("active-response executor authority is not installed")
@@ -403,7 +413,7 @@ impl ChioKernel {
             .authority
             .ensure_ready()
             .map_err(map_executor_lookup_error)?;
-        if installed.identity != expected_executor
+        if !matches_prepared_executor(&installed.identity, expected_subject, binding)
             || installed.authority.identity() != installed.identity
         {
             return Err(committed_resume_denied(
@@ -563,7 +573,7 @@ impl ChioKernel {
             execution_parts_from_prepared_binding(
                 response_plan,
                 binding,
-                expected_executor,
+                installed.identity.clone(),
                 execution_approval,
             ),
             ActiveResponseDispatchPermit {
@@ -586,7 +596,7 @@ impl ChioKernel {
         current_request: Option<&super::ActiveResponseAdmissionRequest>,
     ) -> Result<(), KernelError> {
         validate_executable_response_plan_value(response_plan)?;
-        let (expected_executor, _) = validate_prepared_binding(response_plan, binding)?;
+        let (expected_subject, _) = validate_prepared_binding(response_plan, binding)?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             never_committed_internal("active-response executor authority is not installed")
         })?;
@@ -610,7 +620,7 @@ impl ChioKernel {
             .authority
             .ensure_ready()
             .map_err(map_executor_lookup_error)?;
-        if installed.identity != expected_executor
+        if !matches_prepared_executor(&installed.identity, expected_subject, binding)
             || installed.authority.identity() != installed.identity
         {
             return Err(never_committed_denied(
@@ -883,10 +893,16 @@ impl ChioKernel {
         &self,
         response_plan: &ResponsePlan,
         reservation: &GovernedActiveResponseReservation,
+        executor: ActiveResponseExecutorAuthorityIdentity,
     ) -> Result<ActiveResponseExecutionRequest, KernelError> {
         let binding = PreparedActiveResponseAdmission::Governed(reservation.clone())
             .durable_dispatch_binding(response_plan)?;
-        let (executor, approval) = validate_prepared_binding(response_plan, &binding)?;
+        let (subject, approval) = validate_prepared_binding(response_plan, &binding)?;
+        if !matches_prepared_executor(&executor, subject, &binding) {
+            return Err(committed_resume_denied(
+                "prepared executor identity mismatch",
+            ));
+        }
         let execution =
             execution_parts_from_prepared_binding(response_plan, &binding, executor, approval);
         let recovered = self.validate_committed_governed_operation(&execution)?;
@@ -954,7 +970,8 @@ impl ChioKernel {
         let expected_anchor =
             build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
                 response_plan: &execution.response_plan,
-                executor_authority: &execution.executor_authority,
+                executor_authority_id: execution.executor_authority.authority_id(),
+                executor_authority_generation: execution.executor_authority.generation(),
                 authorized_at_unix_ms: execution.authorized_at_unix_ms,
                 authorization_capability_hash: execution.authorization_capability_hash.as_str(),
                 governed_intent_hash: execution.governed_intent_hash.as_str(),
@@ -1003,29 +1020,33 @@ impl ChioKernel {
     }
 }
 
+fn matches_prepared_executor(
+    executor: &ActiveResponseExecutorAuthorityIdentity,
+    subject: KeyId,
+    binding: &PreparedActiveResponseDispatchBinding,
+) -> bool {
+    executor.subject().id() == subject
+        && executor.generation() == binding.executor_authority_generation
+        && executor.authority_id() == binding.executor_authority_id.as_str()
+}
+
 fn validate_prepared_binding(
     response_plan: &ResponsePlan,
     binding: &PreparedActiveResponseDispatchBinding,
-) -> Result<
-    (
-        ActiveResponseExecutorAuthorityIdentity,
-        ActiveResponseExecutionApproval,
-    ),
-    KernelError,
-> {
+) -> Result<(KeyId, ActiveResponseExecutionApproval), KernelError> {
     binding
         .validate_for_plan(response_plan)
         .map_err(|error| never_committed_denied(error.to_string()))?;
-    let subject = PublicKey::from_hex(response_plan.operator_capability.executor_subject.as_str())
+    let subject = KeyId::from_hex(response_plan.operator_capability.executor_subject.as_str())
         .map_err(|error| {
             never_committed_denied(format!("prepared executor subject is invalid: {error}"))
         })?;
-    let executor = ActiveResponseExecutorAuthorityIdentity::new(
+    let authority_id = ActiveResponseExecutorAuthorityIdentity::derive_id(
         subject,
         binding.executor_authority_generation,
     )
     .map_err(|error| never_committed_denied(error.to_string()))?;
-    if executor.authority_id() != binding.executor_authority_id.as_str() {
+    if authority_id != binding.executor_authority_id.as_str() {
         return Err(never_committed_denied(
             "prepared executor identity does not match the durable binding",
         ));
@@ -1042,24 +1063,18 @@ fn validate_prepared_binding(
             approval_set_hash: digest_hex(approval_set_hash),
         },
     };
-    let expected_dispatch_id =
-        derive_active_response_dispatch_id(crate::ActiveResponseDispatchIdInput {
-            response_plan,
-            executor_authority: &executor,
-            authorization_capability_hash: &digest_hex(&binding.authorization_capability_hash),
-            governed_intent_hash: &digest_hex(&binding.governed_intent_hash),
-            policy_decision_hash: &digest_hex(&binding.policy_decision_hash),
-            authorized_at_unix_ms: binding.authorized_at_unix_ms,
-            approval: &approval,
-            admission_artifact_fingerprint: &binding.admission_artifact_fingerprint,
-        })
-        .map_err(|error| active_response_denied(error.to_string()))?;
+    let expected_dispatch_id = super::active_response_executor::derive_prepared_dispatch_id(
+        response_plan,
+        binding,
+        &approval,
+    )
+    .map_err(|error| active_response_denied(error.to_string()))?;
     if expected_dispatch_id != binding.dispatch_id {
         return Err(never_committed_denied(
             "prepared dispatch identifier is not canonical for its durable binding",
         ));
     }
-    Ok((executor, approval))
+    Ok((subject, approval))
 }
 
 fn execution_parts_from_prepared_binding(
@@ -1140,11 +1155,12 @@ fn validate_durable_governed_operation_binding(
             "durable governed operation does not match the prepared dispatch",
         ));
     }
-    let (executor_authority, _) = validate_prepared_binding(response_plan, binding)?;
+    validate_prepared_binding(response_plan, binding)?;
     let expected_anchor =
         build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
             response_plan,
-            executor_authority: &executor_authority,
+            executor_authority_id: binding.executor_authority_id.as_str(),
+            executor_authority_generation: binding.executor_authority_generation,
             authorized_at_unix_ms: binding.authorized_at_unix_ms,
             authorization_capability_hash: &authorization_capability_hash,
             governed_intent_hash: &governed_intent_hash,
@@ -1252,8 +1268,8 @@ fn validate_committed_dispatch(
         || body.executor_authority_generation != executor.generation()
         || body.authorized_at_unix_ms < expected_plan.created_at_unix_ms
         || body.authorized_at_unix_ms >= expected_plan.expires_at_unix_ms
-        || expected_plan.operator_capability.executor_subject.as_str()
-            != executor.subject().to_hex()
+        || KeyId::from_hex(expected_plan.operator_capability.executor_subject.as_str()).ok()
+            != Some(executor.subject().id())
     {
         return Err(committed_recovery_denied(
             "committed dispatch authorization does not match the exact recovery binding",

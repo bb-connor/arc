@@ -22,7 +22,7 @@ fn complete_raw_security_envelope_roundtrips_canonical_bytes(
     )?;
     let request: ToolCallRequest = serde_json::from_value(json!({
         "request_id": operation.binding().request_id(), "capability": capability,
-        "agent_id": signer.public_key().to_hex(), "arguments": {},
+        "agent_id": signer.public_key().id().to_hex(), "arguments": {},
         "server_id": "server-1", "tool_name": "tool-1"
     }))?;
     let context = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(

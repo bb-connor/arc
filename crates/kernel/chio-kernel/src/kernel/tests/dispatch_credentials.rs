@@ -884,7 +884,7 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
         capability: capability.clone(),
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         arguments: serde_json::json!({"operation": "settle"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1316,7 +1316,8 @@ fn nested_late_approval_replay_rolls_back_credentials_and_dispatch_claim(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (kernel, agent, capability, request, store) =
         request_with_replayed_approval("nested-credential-rollback")?;
-    let session_id = kernel.open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+    let session_id =
+        kernel.open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(&session_id, &request.request_id, &request.agent_id);
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
@@ -1379,7 +1380,7 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
         PostDispatchApprovalCommitFailure::StoreError,
     );
     let session_id = fixture.kernel.open_session(
-        fixture.agent.public_key().to_hex(),
+        fixture.agent.public_key().id().to_hex(),
         vec![fixture.capability.clone()],
     )?;
     fixture.kernel.activate_session(&session_id)?;
@@ -1476,7 +1477,8 @@ async fn nested_revocation_during_dispatch_prevents_allow_finalization(
         300,
     );
     let request = make_request("nested-revocation-window", &capability, tool, server);
-    let session_id = kernel.open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+    let session_id =
+        kernel.open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(&session_id, &request.request_id, &request.agent_id);
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;

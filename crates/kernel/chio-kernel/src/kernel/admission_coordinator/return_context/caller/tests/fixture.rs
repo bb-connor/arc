@@ -92,7 +92,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
     let mut request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": "caller-context-request", "capability": capability,
         "tool_name": "mutate", "server_id": "caller-context-server",
-        "agent_id": subject.to_hex(), "arguments": {"protected_input": "private-request-input"}
+        "agent_id": subject.id().to_hex(), "arguments": {"protected_input": "private-request-input"}
     }))?;
     let matching = resolve_required_matching_grants(
         &request.capability,
@@ -152,7 +152,7 @@ pub(super) fn fixture() -> TestResult<Fixture> {
     let nonce = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &operation,
         &original,
-        &chio_core::crypto::Ed25519Backend::new(key.clone()),
+        &key.clone(),
         &ExecutionNonceConfig::default(),
         now,
     )?;

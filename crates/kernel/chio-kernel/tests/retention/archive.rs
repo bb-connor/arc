@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::Signature;
+use chio_core::crypto::{PublicKey, Signature};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use rusqlite::{Connection, OpenFlags};
@@ -50,11 +50,16 @@ pub(super) fn checkpoint(connection: &Connection, sequence: u64) -> KernelCheckp
         .unwrap();
     KernelCheckpoint {
         body: serde_json::from_str(&body).unwrap(),
-        signature: Signature::from_hex(&signature).unwrap(),
+        signature: Signature::from_text(&signature).unwrap(),
     }
 }
 
-pub(super) fn receipt_bytes(connection: &Connection, start: u64, end: u64) -> Vec<(u64, Vec<u8>)> {
+pub(super) fn receipt_bytes(
+    connection: &Connection,
+    start: u64,
+    end: u64,
+    pinned: &PublicKey,
+) -> Vec<(u64, Vec<u8>)> {
     let mut statement = connection
         .prepare(
             "SELECT entry_seq, raw_json FROM claim_receipt_log_entries \
@@ -70,7 +75,7 @@ pub(super) fn receipt_bytes(connection: &Connection, start: u64, end: u64) -> Ve
         .map(|row| {
             let (sequence, raw) = row.unwrap();
             let receipt: ChioReceipt = serde_json::from_str(&raw).unwrap();
-            assert!(receipt.verify_integrity_embedded_key().unwrap());
+            assert!(receipt.verify_signature(pinned).unwrap());
             (
                 u64::try_from(sequence).unwrap(),
                 canonical_json_bytes(&receipt).unwrap(),

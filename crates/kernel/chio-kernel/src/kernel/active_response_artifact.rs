@@ -1,9 +1,7 @@
 use chio_core::capability::governance::{GovernedApprovalToken, GovernedTransactionIntent};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::verify_wrapped_bytes;
-use chio_core::{
-    canonical_json_bytes, sha256, CanonicalBytes, Hash, PublicKey, Signature, SigningBackend,
-};
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, Signer};
+use chio_core::{canonical_json_bytes, sha256, CanonicalBytes, Hash, PublicKey, Signature};
 use chio_security_types::ports::{ActionId, AdmissionArtifactRef, Digest32, TenantId};
 use chio_security_types::ResponsePlanAuthorizationBody;
 use serde::{Deserialize, Serialize};
@@ -135,24 +133,22 @@ pub struct ActiveResponseArtifactAuthorityAttestation {
 }
 
 impl ActiveResponseArtifactAuthorityAttestation {
-    pub fn sign_with_backend(
+    pub fn sign(
         body: ActiveResponseArtifactAuthorityAttestationBody,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self, ActiveResponseArtifactAuthorityAttestationError> {
         body.validate()?;
         let expected_authority = body.authority.clone();
         let signing_body = active_response_artifact_authority_signing_body(&body)?;
-        let outcome = backend
-            .sign_wrapped_for_identity(
-                &expected_authority,
-                ACTIVE_RESPONSE_ARTIFACT_AUTHORITY_ATTESTATION_SCHEMA,
-                &signing_body,
-            )
-            .map_err(|error| {
-                ActiveResponseArtifactAuthorityAttestationError::Signing(error.to_string())
-            })?;
+        let outcome = sign_wrapped_bytes(
+            signer,
+            ACTIVE_RESPONSE_ARTIFACT_AUTHORITY_ATTESTATION_SCHEMA,
+            &signing_body,
+        )
+        .map_err(|error| {
+            ActiveResponseArtifactAuthorityAttestationError::Signing(error.to_string())
+        })?;
         if outcome.public_key != expected_authority
-            || outcome.algorithm != expected_authority.algorithm()
             || verify_wrapped_bytes(
                 &expected_authority,
                 ACTIVE_RESPONSE_ARTIFACT_AUTHORITY_ATTESTATION_SCHEMA,
@@ -162,7 +158,7 @@ impl ActiveResponseArtifactAuthorityAttestation {
             .is_err()
         {
             return Err(ActiveResponseArtifactAuthorityAttestationError::Signing(
-                "backend returned an invalid authority identity or signature".to_string(),
+                "signer returned an invalid authority identity or signature".to_string(),
             ));
         }
         Ok(Self {
@@ -421,36 +417,17 @@ fn domain_digest(domain: &[u8], canonical: &[u8]) -> Digest32 {
 }
 
 fn validate_submission_authority_key(authority: &PublicKey) -> Result<(), KernelError> {
-    let encoded = authority.to_hex();
-    let reparsed = PublicKey::from_hex(&encoded).map_err(|error| {
+    let reparsed = PublicKey::from_text(&authority.to_text()).map_err(|error| {
         KernelError::Internal(format!(
             "active-response submission authority key is malformed: {error}"
         ))
     })?;
-    if &reparsed != authority || public_key_material_is_zero(&encoded) {
+    if &reparsed != authority || authority.as_bytes().iter().all(|byte| *byte == 0) {
         return Err(KernelError::Internal(
             "active-response submission authority key is malformed or a zero sentinel".to_string(),
         ));
     }
     Ok(())
-}
-
-fn public_key_material_is_zero(encoded: &str) -> bool {
-    if let Some(hybrid) = encoded.strip_prefix("hybrid:") {
-        let Some((without_alg_set, _)) = hybrid.rsplit_once(':') else {
-            return true;
-        };
-        let Some((classical, pq)) = without_alg_set.rsplit_once(':') else {
-            return true;
-        };
-        return pq.bytes().all(|byte| byte == b'0') || public_key_material_is_zero(classical);
-    }
-    let material = encoded
-        .strip_prefix("p256:")
-        .or_else(|| encoded.strip_prefix("p384:"))
-        .unwrap_or(encoded);
-    let coordinates = material.strip_prefix("04").unwrap_or(material);
-    coordinates.bytes().all(|byte| byte == b'0')
 }
 
 fn denied(message: &str) -> KernelError {

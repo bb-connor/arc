@@ -57,7 +57,7 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
                 units: 10,
                 currency: "USD".into(),
             },
-            payer_key_hex: view.capability.subject.to_hex(),
+            payer_key_hex: view.capability.subject.to_text(),
             reservation_id: "review-publication-reservation".into(),
             purchase_intent_id: "review-publication-purchase".into(),
             authoritative_payment_operation_id: "review-publication-payment".into(),

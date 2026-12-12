@@ -93,7 +93,7 @@ fn make_request(request_id: &str, capability: &CapabilityToken) -> ToolCallReque
         capability: capability.clone(),
         tool_name: "echo".to_string(),
         server_id: "srv".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments: serde_json::json!({ "payload": "hello" }),
         dpop_proof: None,
         execution_nonce: None,

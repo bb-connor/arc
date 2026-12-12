@@ -155,7 +155,7 @@ impl ChioKernel {
                     || binding.tenant_id != workload.tenant_id
                     || binding.workload_id != workload.workload_id
                     || binding.server_id != workload.server_id
-                    || binding.workload_signer_public_key != workload.signer_public_key.to_hex()
+                    || binding.workload_signer_public_key != workload.signer_public_key.to_text()
                 {
                     return Err(KernelError::GuardDenied(
                         "capability security binding does not match the live invocation and pinned workload identity"

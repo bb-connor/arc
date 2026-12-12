@@ -21,6 +21,24 @@ impl ChioKernel {
         trusted
     }
 
+    /// Only issuer pins confer Capability. The kernel's own key also
+    /// serves the local Receipt and Checkpoint roles.
+    pub(crate) fn capability_key_resolver(
+        &self,
+    ) -> Result<crate::kernel::key_resolver::KernelKeyResolver, chio_core::Error> {
+        use chio_core::crypto::AuthorityRole;
+        let local = self.public_key();
+        crate::kernel::key_resolver::KernelKeyResolver::pinned(
+            self.trusted_issuer_keys()
+                .into_iter()
+                .map(|key| (AuthorityRole::Capability, key))
+                .chain([
+                    (AuthorityRole::Checkpoint, local.clone()),
+                    (AuthorityRole::Receipt, local),
+                ]),
+        )
+    }
+
     pub(super) fn check_capability_issuer_lifecycle(
         &self,
         capability: &CapabilityToken,

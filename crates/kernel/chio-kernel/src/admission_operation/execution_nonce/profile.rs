@@ -6,7 +6,7 @@ use crate::execution_nonce::{
     validate_execution_nonce_binding_and_expiry, ExecutionNonce, ExecutionNonceConfig,
 };
 use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{verify_wrapped_bytes, SigningBackend};
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, Signer};
 
 /// Nonce profile reserved for the operation-owned admission authority.
 pub const OPERATION_EXECUTION_NONCE_SCHEMA: &str = "chio.operation_execution_nonce.v1";
@@ -41,7 +41,7 @@ impl AdmissionExecutionNonceReservationV1 {
     pub fn mint_for_operation(
         operation: &AdmissionOperationV1,
         original: &RetainedToolAdmissionRequestV1,
-        issuer: &dyn SigningBackend,
+        issuer: &dyn Signer,
         config: &ExecutionNonceConfig,
         now_unix_ms: u64,
     ) -> Result<Self, AdmissionOperationStoreError> {
@@ -75,9 +75,9 @@ impl AdmissionExecutionNonceReservationV1 {
             reserving_request_id: None,
         };
         let body = signing_body(operation.binding().operation_id(), &nonce)?;
-        let outcome = issuer
-            .sign_wrapped(OPERATION_EXECUTION_NONCE_SCHEMA, &body)
-            .map_err(invalid)?;
+        let outcome =
+            sign_wrapped_bytes(issuer, OPERATION_EXECUTION_NONCE_SCHEMA, &body).map_err(invalid)?;
+
         let signed = SignedExecutionNonce {
             nonce,
             signature: outcome.signature,
@@ -159,7 +159,7 @@ mod tests {
         let operation =
             crate::admission_operation::AdmissionOperationId::from_persisted("a".repeat(64))?;
         let binding = NonceBinding {
-            subject_id: key.public_key().to_hex(),
+            subject_id: key.public_key().id().to_hex(),
             request_id: "original-request".into(),
             capability_id: "original-capability".into(),
             tool_server: "original-server".into(),

@@ -116,7 +116,7 @@ fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
     let mut receipts = Vec::new();
     for tenant in ["tenant-a", "tenant-b"] {
         let session = kernel
-            .open_session(agent.public_key().to_hex(), vec![capability.clone()])
+            .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
             .unwrap();
         kernel
             .set_session_auth_context(
@@ -125,8 +125,11 @@ fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
             )
             .unwrap();
         kernel.activate_session(&session).unwrap();
-        let context =
-            make_operation_context(&session, &request.request_id, &agent.public_key().to_hex());
+        let context = make_operation_context(
+            &session,
+            &request.request_id,
+            &agent.public_key().id().to_hex(),
+        );
         let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
             dpop_proof: None,
             capability: capability.clone(),
@@ -620,7 +623,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     let kernel = make_kernel(make_config());
     let agent = make_keypair();
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), Vec::new())
+        .open_session(agent.public_key().id().to_hex(), Vec::new())
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -646,7 +649,7 @@ fn a_panicking_child_client_retains_its_original_attempt() {
     let parent = make_operation_context(
         &session_id,
         "panicking-child-parent",
-        &agent.public_key().to_hex(),
+        &agent.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent, OperationKind::ToolCall, true)

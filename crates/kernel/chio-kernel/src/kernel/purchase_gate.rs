@@ -53,7 +53,7 @@ fn validate_verified_purchase_binding(
             "purchase context omits the advertised reveal media type",
         ));
     }
-    if verified.payer_key_hex != request.capability.subject.to_hex() {
+    if verified.payer_key_hex != request.capability.subject.to_text() {
         return Err(FindingDenial::binding_mismatch(
             "purchase reservation binds a different payer",
         ));
@@ -144,7 +144,6 @@ impl ChioKernel {
         &mut self,
         authority: chio_core::crypto::Keypair,
     ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
-        validate_finding_pool_receipt_authority(&authority.public_key())?;
         if self.finding_pool_receipt_authority.is_some() {
             return Err(
                 crate::finding_pool::FindingPoolLedgerError::ReceiptAuthorityAlreadyConfigured,
@@ -281,7 +280,7 @@ impl ChioKernel {
         if verified.finding_id != view.marker.finding_id
             || verified.listing_id != view.marker.listing_id
             || verified.payload_sha256 != view.expected_output_digest
-            || verified.payer_key_hex != view.capability.subject.to_hex()
+            || verified.payer_key_hex != view.capability.subject.to_text()
         {
             return Err(FindingDenial::binding_mismatch(
                 "purchase context does not bind the pool debit request",
@@ -689,17 +688,6 @@ impl ChioKernel {
     }
 }
 
-pub(crate) fn validate_finding_pool_receipt_authority(
-    authority: &chio_core::crypto::PublicKey,
-) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
-    if authority.algorithm() != chio_core::crypto::SigningAlgorithm::Ed25519
-        || authority.is_weak_ed25519()
-    {
-        return Err(crate::finding_pool::FindingPoolLedgerError::InvalidReceiptAuthority);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -854,7 +842,7 @@ mod tests {
             capability: capability.clone(),
             tool_name: "finding.reveal".to_owned(),
             server_id: "finding-server".to_owned(),
-            agent_id: capability.subject.to_hex(),
+            agent_id: capability.subject.id().to_hex(),
             arguments: serde_json::json!({"finding_id": "finding-1"}),
             dpop_proof: None,
             execution_nonce: None,
@@ -889,7 +877,8 @@ mod tests {
             payload_media_type: "application/json".to_owned(),
             expected_status_feed_id: "status-feed/market".to_owned(),
             accepted_price: price,
-            payer_key_hex: buyer.public_key().to_hex(),
+            payer_key_hex: buyer.public_key().to_text(),
+
             reservation_id: "reservation-1".to_owned(),
             purchase_intent_id: "purchase-intent-1".to_owned(),
             authoritative_payment_operation_id: "payment-operation-1".to_owned(),

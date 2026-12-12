@@ -245,7 +245,7 @@ fn validate_frozen_recovery_binding(
             "durable recovery snapshot commits a different payload digest",
         ));
     }
-    if expected.original_subject_key_hex != request.capability.subject.to_hex() {
+    if expected.original_subject_key_hex != request.capability.subject.to_text() {
         return Err(FindingDenial::binding_mismatch(
             "durable recovery snapshot binds a different original subject",
         ));
@@ -321,7 +321,7 @@ impl ChioKernel {
                 "finding recovery commits a different payload digest",
             ));
         }
-        if verified.original_subject_key_hex != request.capability.subject.to_hex() {
+        if verified.original_subject_key_hex != request.capability.subject.to_text() {
             return Err(FindingDenial::binding_mismatch(
                 "finding recovery binds a different original subject",
             ));
@@ -679,7 +679,7 @@ mod tests {
                 original_capability_id: view.marker.original_capability_id.clone(),
                 original_delivery_receipt_id: view.marker.original_delivery_receipt_id.clone(),
                 purchase_key: view.marker.purchase_key.clone(),
-                original_subject_key_hex: view.recovery_capability.subject.to_hex(),
+                original_subject_key_hex: view.recovery_capability.subject.to_text(),
             })
         }
 
@@ -852,7 +852,7 @@ mod tests {
             capability: capability.clone(),
             tool_name: "read_finding".to_owned(),
             server_id: "srv".to_owned(),
-            agent_id: capability.subject.to_hex(),
+            agent_id: capability.subject.id().to_hex(),
             arguments: serde_json::json!({
                 "finding_id": marker().finding_id,
                 FINDING_RECOVERY_CONTEXT_ARGUMENT: "recovery-carrier"
@@ -1138,7 +1138,7 @@ mod tests {
             original_capability_id: marker().original_capability_id,
             original_delivery_receipt_id: marker().original_delivery_receipt_id,
             purchase_key: marker().purchase_key,
-            original_subject_key_hex: request.capability.subject.to_hex(),
+            original_subject_key_hex: request.capability.subject.to_text(),
         };
         let error =
             crate::kernel::evaluation::evaluation_helpers::require_durable_finding_recovery(Some(

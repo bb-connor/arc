@@ -43,7 +43,7 @@ fn plan_evaluation_all_steps_allowed() {
         plan_id: "plan-happy".to_string(),
         planner_capability_id: cap.id.clone(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         steps: vec![
             planned_call(
                 "step-1",
@@ -110,7 +110,7 @@ fn plan_evaluation_middle_step_out_of_scope() {
         plan_id: "plan-middle-deny".to_string(),
         planner_capability_id: cap.id.clone(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         steps: vec![
             planned_call(
                 "step-1",
@@ -173,7 +173,7 @@ fn plan_evaluation_first_step_denied_does_not_short_circuit() {
         plan_id: "plan-first-deny".to_string(),
         planner_capability_id: cap.id.clone(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         steps: vec![
             planned_call(
                 "step-1",
@@ -311,7 +311,7 @@ fn plan_evaluation_model_metadata_scoped_per_step() {
         plan_id: "plan-model-mix".to_string(),
         planner_capability_id: cap.id.clone(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         steps,
     };
 
@@ -350,7 +350,7 @@ fn plan_evaluation_capability_id_mismatch_denies_every_step() {
         plan_id: "plan-mismatch".to_string(),
         planner_capability_id: "not-the-real-id".to_string(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         steps: vec![planned_call(
             "step-1",
             "srv-a",
@@ -391,7 +391,7 @@ fn plan_evaluation_denies_all_steps_when_kernel_stopped() {
         plan_id: "plan-during-stop".to_string(),
         planner_capability_id: cap.id.clone(),
         planner_capability: cap.clone(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         steps: vec![
             planned_call(
                 "step-1",

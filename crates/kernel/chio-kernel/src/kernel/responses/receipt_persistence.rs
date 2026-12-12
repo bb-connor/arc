@@ -72,7 +72,7 @@ impl ChioKernel {
                 trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
                 tenant_id: mutation.tenant_id.clone(),
             },
-            &chio_core::crypto::Ed25519Backend::new(authority.clone()),
+            Arc::new(authority.clone()),
             None,
         )
     }
@@ -84,7 +84,7 @@ impl ChioKernel {
     ) -> Result<ChioReceipt, KernelError> {
         self.build_and_sign_receipt_with_authority(
             params,
-            self.signing_authority.backend.as_ref(),
+            Arc::clone(&self.signing_authority.backend),
             None,
         )
     }
@@ -98,7 +98,7 @@ impl ChioKernel {
     ) -> Result<ChioReceipt, KernelError> {
         self.build_and_sign_receipt_with_authority(
             params,
-            self.signing_authority.backend.as_ref(),
+            Arc::clone(&self.signing_authority.backend),
             Some(key),
         )
     }
@@ -106,10 +106,10 @@ impl ChioKernel {
     fn build_and_sign_receipt_with_authority(
         &self,
         mut params: ReceiptParams<'_>,
-        authority: &dyn chio_core::crypto::SigningBackend,
+        authority: Arc<dyn chio_core::crypto::Signer>,
         expected_key: Option<&chio_core::PublicKey>,
     ) -> Result<ChioReceipt, KernelError> {
-        let authority_key = crate::kernel::signing_authority::signing_identity(authority)?;
+        let authority_key = crate::kernel::signing_authority::signing_identity(authority.as_ref())?;
         let canonical_content = std::mem::take(&mut params.canonical_content);
         let body =
             self.prepare_receipt_body(params, expected_key.cloned().unwrap_or(authority_key))?;
@@ -117,23 +117,8 @@ impl ChioKernel {
         // The signing handle binds the canonical content to body.content_hash.
         // Body assembly and persistence are outside the portable signing boundary.
         let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
-        chio_kernel_core::sign_receipt_with_handle(body, authority, handle).map_err(|error| {
-            use chio_kernel_core::ReceiptSigningError;
-            let message = match error {
-                ReceiptSigningError::KernelKeyMismatch => {
-                    "kernel signing key does not match receipt body kernel_key".to_string()
-                }
-                ReceiptSigningError::ContentHashMismatch {
-                    recomputed,
-                    claimed,
-                } => format!(
-                    "receipt content_hash mismatch: body claimed {claimed} but signer \
-                     recomputed {recomputed} over the canonical content (WYSIWYS refused)"
-                ),
-                ReceiptSigningError::SigningFailed(reason) => reason,
-            };
-            KernelError::ReceiptSigningFailed(message)
-        })
+        crate::kernel::signing_authority::sign_receipt_with_handle(body, authority, handle)
+            .map_err(crate::kernel::signing_authority::receipt_signing_failed)
     }
 
     /// Prepare the exact unsigned body, including authenticated receipt scope.

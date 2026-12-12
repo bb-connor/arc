@@ -23,10 +23,12 @@ fn frozen_bound_delegation_cannot_subscribe_a_live_session() -> TestResult {
     let token = fixture.delegated("child-frozen-subscription", Some(FROZEN))?;
     let session = fixture.open_for(&token)?;
     let authority = fixture.install()?;
-    let result =
-        fixture
-            .kernel
-            .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI);
+    let result = fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    );
     assert!(
         matches!(&result, Err(KernelError::CapabilityIssuanceDenied(reason))
             if reason == "active issuance freeze rejected delegated capability admission: Conflict: store.conflict"),
@@ -53,9 +55,12 @@ fn sibling_lineage_can_subscribe_the_registered_resource() -> TestResult {
     let token = fixture.delegated("child-sibling-subscription", Some(SIBLING))?;
     let session = fixture.open_for(&token)?;
     fixture.install()?;
-    fixture
-        .kernel
-        .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI)?;
+    fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    )?;
     assert!(fixture
         .kernel
         .session_has_resource_subscription(&session, URI)?);
@@ -67,10 +72,12 @@ fn bound_delegation_without_a_freeze_authority_cannot_subscribe() -> TestResult 
     let fixture = Fixture::new()?;
     let token = fixture.delegated("child-no-authority-subscription", Some(SIBLING))?;
     let session = fixture.open_for(&token)?;
-    let result =
-        fixture
-            .kernel
-            .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI);
+    let result = fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    );
     assert!(
         matches!(&result, Err(KernelError::CapabilityIssuanceDenied(reason))
             if reason == "delegated capability issuance admission authority is unavailable"),
@@ -88,10 +95,12 @@ fn configured_freeze_authority_refuses_delegation_without_signed_binding() -> Te
     let token = fixture.delegated("child-unbound-configured", None)?;
     let session = fixture.open_for(&token)?;
     fixture.install()?;
-    let result =
-        fixture
-            .kernel
-            .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI);
+    let result = fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    );
     assert!(
         matches!(&result, Err(KernelError::CapabilityIssuanceDenied(reason))
             if reason == "signed tenant and lineage binding is required for delegation admission"),
@@ -117,7 +126,7 @@ fn delegation_refuses_missing_signed_ancestor_evidence() -> TestResult {
         let result = fixture.kernel.subscribe_session_resource(
             &session,
             &token,
-            &token.subject.to_hex(),
+            &token.subject.id().to_hex(),
             URI,
         );
         let expected = format!(
@@ -140,9 +149,12 @@ fn standalone_unbound_delegation_can_subscribe_without_an_authority() -> TestRes
     let fixture = Fixture::new()?;
     let token = fixture.delegated("child-unbound-standalone", None)?;
     let session = fixture.open_for(&token)?;
-    fixture
-        .kernel
-        .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI)?;
+    fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    )?;
     assert!(fixture
         .kernel
         .session_has_resource_subscription(&session, URI)?);
@@ -163,7 +175,7 @@ fn already_issued_roots_are_unchanged_by_a_delegation_freeze() -> TestResult {
         fixture.kernel.subscribe_session_resource(
             &session,
             &token,
-            &token.subject.to_hex(),
+            &token.subject.id().to_hex(),
             URI,
         )?;
         assert!(fixture
@@ -287,7 +299,7 @@ fn public_tool_invocation_preserves_the_bound_delegation_ban_after_exact_binding
     ));
     let request = ToolCallRequest {
         request_id: "public-bound-delegation-tool".into(),
-        agent_id: token.subject.to_hex(),
+        agent_id: token.subject.id().to_hex(),
         capability: token,
         tool_name: "echo".into(),
         server_id: SERVER.into(),
@@ -329,10 +341,12 @@ fn child_rebound_to_a_sibling_lineage_of_a_frozen_parent_is_denied() -> TestResu
     let token = fixture.delegated_from(&parent, "child-rebound-sibling", Some(SIBLING))?;
     let session = fixture.open_for(&token)?;
     fixture.install()?;
-    let result =
-        fixture
-            .kernel
-            .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI);
+    let result = fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    );
     let expected = format!(
         "delegated capability tenant and lineage binding differs from ancestor {}",
         parent.id
@@ -353,10 +367,12 @@ fn unbound_child_of_a_bound_parent_is_denied_without_an_authority() -> TestResul
     let parent = fixture.recorded_bound_root(SIBLING)?;
     let token = fixture.delegated_from(&parent, "child-unbound-under-bound", None)?;
     let session = fixture.open_for(&token)?;
-    let result =
-        fixture
-            .kernel
-            .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI);
+    let result = fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    );
     let expected = format!(
         "delegated capability omits the tenant and lineage binding of ancestor {}",
         parent.id
@@ -378,9 +394,12 @@ fn child_bound_to_its_parent_lineage_subscribes_under_an_authority() -> TestResu
     let token = fixture.delegated_from(&parent, "child-same-lineage", Some(SIBLING))?;
     let session = fixture.open_for(&token)?;
     fixture.install()?;
-    fixture
-        .kernel
-        .subscribe_session_resource(&session, &token, &token.subject.to_hex(), URI)?;
+    fixture.kernel.subscribe_session_resource(
+        &session,
+        &token,
+        &token.subject.id().to_hex(),
+        URI,
+    )?;
     assert!(fixture
         .kernel
         .session_has_resource_subscription(&session, URI)?);
@@ -408,10 +427,12 @@ fn matching_intermediate_cannot_hide_a_frozen_root_binding() -> TestResult {
     )?;
     let session = fixture.open_for(&leaf)?;
     let authority = fixture.install()?;
-    let result =
-        fixture
-            .kernel
-            .subscribe_session_resource(&session, &leaf, &leaf.subject.to_hex(), URI);
+    let result = fixture.kernel.subscribe_session_resource(
+        &session,
+        &leaf,
+        &leaf.subject.id().to_hex(),
+        URI,
+    );
     let expected = format!(
         "delegated capability tenant and lineage binding differs from ancestor {}",
         root.id
@@ -446,7 +467,7 @@ fn matching_root_and_intermediate_bindings_allow_delegation() -> TestResult {
     let authority = fixture.install()?;
     fixture
         .kernel
-        .subscribe_session_resource(&session, &leaf, &leaf.subject.to_hex(), URI)?;
+        .subscribe_session_resource(&session, &leaf, &leaf.subject.id().to_hex(), URI)?;
     assert_eq!(authority.queries()?.len(), 1);
     assert!(fixture
         .kernel

@@ -27,7 +27,7 @@
 //! Every installed replay store enforces signed expiry and owned rollback.
 
 use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{verify_wrapped_bytes, PublicKey, SigningBackend};
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, PublicKey, Signer};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -113,7 +113,7 @@ pub use store::InMemoryExecutionNonceStore;
 /// time. The returned nonce is signed by `backend`; downstream verifiers
 /// check the signature with that backend's public key.
 pub fn mint_execution_nonce(
-    backend: &dyn SigningBackend,
+    backend: &dyn Signer,
     binding: NonceBinding,
     config: &ExecutionNonceConfig,
     now: i64,
@@ -122,7 +122,7 @@ pub fn mint_execution_nonce(
 }
 
 pub fn mint_execution_nonce_with_reservation(
-    backend: &dyn SigningBackend,
+    backend: &dyn Signer,
     binding: NonceBinding,
     reserved_hold_id: Option<String>,
     reserving_request_id: Option<String>,
@@ -150,7 +150,7 @@ pub fn mint_execution_nonce_with_reservation(
         reserving_request_id,
     };
     let signature = CanonicalBytes::from_serializable(&nonce)
-        .and_then(|canonical| backend.sign_wrapped(EXECUTION_NONCE_SCHEMA, &canonical))
+        .and_then(|canonical| sign_wrapped_bytes(backend, EXECUTION_NONCE_SCHEMA, &canonical))
         .map_err(|e| {
             KernelError::ReceiptSigningFailed(format!("failed to sign execution nonce: {e}"))
         })?
@@ -473,7 +473,7 @@ pub(crate) fn reserve_execution_nonce(
 )]
 mod tests {
     use super::*;
-    use chio_core::crypto::{Ed25519Backend, Keypair};
+    use chio_core::crypto::Keypair;
 
     fn sample_binding() -> NonceBinding {
         NonceBinding {
@@ -493,7 +493,7 @@ mod tests {
         let kp = Keypair::from_seed(&[34; 32]);
         let binding = sample_binding();
         let mut signed = mint_execution_nonce(
-            &Ed25519Backend::new(kp.clone()),
+            &kp.clone(),
             binding.clone(),
             &ExecutionNonceConfig::default(),
             100,
@@ -563,7 +563,7 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
         let mut signed = mint_execution_nonce(
-            &Ed25519Backend::new(kp.clone()),
+            &kp.clone(),
             binding.clone(),
             &ExecutionNonceConfig::default(),
             now,
@@ -593,9 +593,7 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
 
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
         assert_eq!(signed.nonce.schema, EXECUTION_NONCE_SCHEMA);
         assert_eq!(signed.nonce.expires_at, now + cfg.nonce_ttl_secs as i64);
 
@@ -611,7 +609,7 @@ mod tests {
                 ..ExecutionNonceConfig::default()
             };
             assert!(
-                matches!(mint_execution_nonce(&Ed25519Backend::new(key.clone()), sample_binding(), &config, now),
+                matches!(mint_execution_nonce(&key.clone(), sample_binding(), &config, now),
                 Err(KernelError::InvalidConstraint(reason)) if reason.starts_with("execution nonce"))
             );
         }
@@ -619,13 +617,8 @@ mod tests {
             nonce_ttl_secs: 1,
             ..ExecutionNonceConfig::default()
         };
-        let signed = mint_execution_nonce(
-            &Ed25519Backend::new(key.clone()),
-            sample_binding(),
-            &config,
-            i64::MAX - 1,
-        )
-        .expect("exact endpoint");
+        let signed = mint_execution_nonce(&key.clone(), sample_binding(), &config, i64::MAX - 1)
+            .expect("exact endpoint");
         assert_eq!(signed.nonce.expires_at, i64::MAX);
     }
 
@@ -640,9 +633,7 @@ mod tests {
         let binding = sample_binding();
 
         let now = 1_000_000;
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
         let err = verify_execution_nonce(
             &signed,
             &kp.public_key(),
@@ -664,9 +655,7 @@ mod tests {
         let cfg = ExecutionNonceConfig::default();
         let binding = sample_binding();
         let now = 1_000_000;
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
         let validated =
             validate_execution_nonce(&signed, &kp.public_key(), &binding, now + 1).unwrap();
 
@@ -688,9 +677,7 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
 
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
         verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 1, &store).unwrap();
         let err = verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 2, &store)
             .unwrap_err();
@@ -703,9 +690,7 @@ mod tests {
         let cfg = ExecutionNonceConfig::default();
         let binding = sample_binding();
         let now = 1_000_000;
-        let signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
         let mut encoded = serde_json::to_value(signed).unwrap();
         encoded["nonce"]["bound_to"]
             .as_object_mut()
@@ -736,13 +721,7 @@ mod tests {
         let minted_binding = sample_binding();
         let now = 1_000_000;
 
-        let signed = mint_execution_nonce(
-            &Ed25519Backend::new(kp.clone()),
-            minted_binding.clone(),
-            &cfg,
-            now,
-        )
-        .unwrap();
+        let signed = mint_execution_nonce(&kp.clone(), minted_binding.clone(), &cfg, now).unwrap();
         let mut wrong = minted_binding;
         wrong.tool_name = "write_file".to_string();
 
@@ -765,9 +744,7 @@ mod tests {
         let binding = sample_binding();
         let now = 1_000_000;
 
-        let mut signed =
-            mint_execution_nonce(&Ed25519Backend::new(kp.clone()), binding.clone(), &cfg, now)
-                .unwrap();
+        let mut signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
         // Mutate a signed field without re-signing: signature must no longer verify.
         signed.nonce.bound_to.tool_name = "write_file".to_string();
         // Revert the binding mismatch check by also mutating the presented binding.

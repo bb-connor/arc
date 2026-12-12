@@ -152,8 +152,7 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let key = Keypair::generate();
         let subject = Keypair::generate().public_key();
-        let backend: Arc<dyn SigningBackend> =
-            Arc::new(chio_core::crypto::Ed25519Backend::new(key.clone()));
+        let backend: Arc<dyn Signer> = Arc::new(key.clone());
         let authority = GovernedCapabilityAuthority::new(backend, Arc::new(SystemClock));
         let scope = scope();
         let root = authority.issue_aggregate_family_root(&subject, scope.clone(), 300, 2)?;
@@ -174,7 +173,7 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let key = Keypair::generate();
         let subject = Keypair::generate().public_key();
-        let backend = Arc::new(chio_core::crypto::Ed25519Backend::new(key.clone()));
+        let backend = Arc::new(key.clone());
         let authority = GovernedCapabilityAuthority::new(backend, Arc::new(SystemClock));
         let mut requested_scope = scope();
         assert!(authority

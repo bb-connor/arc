@@ -10,7 +10,7 @@ use crate::security_admission_operation::{
 use super::active_response_coordinator::{
     active_response_denied, active_response_internal, digest_hex,
 };
-use super::{ActiveResponseExecutorAuthorityIdentity, KernelError};
+use super::KernelError;
 
 const ACTIVE_RESPONSE_OPERATION_SEED_DOMAIN: &[u8] = b"chio.active-response-operation-seed.v1\0";
 
@@ -85,7 +85,8 @@ pub(super) fn active_response_dispatch_operation_version(
 
 pub(super) struct ActiveResponseOperationAnchorInput<'a> {
     pub(super) response_plan: &'a ResponsePlan,
-    pub(super) executor_authority: &'a ActiveResponseExecutorAuthorityIdentity,
+    pub(super) executor_authority_id: &'a str,
+    pub(super) executor_authority_generation: u64,
     pub(super) authorized_at_unix_ms: u64,
     pub(super) authorization_capability_hash: &'a str,
     pub(super) governed_intent_hash: &'a str,
@@ -99,7 +100,8 @@ pub(super) fn build_active_response_operation_anchor(
 ) -> Result<ActiveResponseOperationAnchor, KernelError> {
     let ActiveResponseOperationAnchorInput {
         response_plan,
-        executor_authority,
+        executor_authority_id,
+        executor_authority_generation,
         authorized_at_unix_ms,
         authorization_capability_hash,
         governed_intent_hash,
@@ -121,8 +123,8 @@ pub(super) fn build_active_response_operation_anchor(
     }
     Ok(ActiveResponseOperationAnchor {
         plan_hash: digest_hex(&response_plan.plan_hash),
-        executor_authority_id: executor_authority.authority_id().to_string(),
-        executor_authority_generation: executor_authority.generation(),
+        executor_authority_id: executor_authority_id.to_string(),
+        executor_authority_generation,
         authorized_at_unix_ms,
         authorization_capability_hash: authorization_capability_hash.to_string(),
         governed_intent_hash: governed_intent_hash.to_string(),

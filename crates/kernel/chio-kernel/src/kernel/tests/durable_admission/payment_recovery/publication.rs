@@ -44,7 +44,7 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
     let buyer = Keypair::generate();
     request.capability =
         kernel.issue_capability(&buyer.public_key(), make_scope(vec![grant]), 300)?;
-    request.agent_id = buyer.public_key().to_hex();
+    request.agent_id = buyer.public_key().id().to_hex();
     request.request_id = "review-publication-current-status".into();
     request.arguments = serde_json::json!({"finding_id": "a".repeat(64)});
     let authority = kernel

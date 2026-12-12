@@ -10,9 +10,7 @@
 use std::collections::BTreeSet;
 
 use chio_core_types::canonical::CanonicalBytes;
-use chio_core_types::crypto::{
-    verify_wrapped_bytes, Keypair, PublicKey, Signature, SigningAlgorithm,
-};
+use chio_core_types::crypto::{verify_wrapped_bytes, Keypair, PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 
 use super::StopScope;
@@ -30,8 +28,8 @@ pub const MIN_SAME_PRINCIPAL_COOLDOWN_MS: u64 = 300_000;
 
 const PRINCIPAL_DOMAIN: &[u8] = b"chio.stop-principal.v1\0";
 
-/// A roster principal: SHA-256 over a domain tag and the subject key's hex
-/// encoding, as 64 lowercase hex characters.
+/// A roster principal: SHA-256 over a domain tag and the subject key's
+/// `KeyId` hex, as 64 lowercase hex characters.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PrincipalId(String);
@@ -40,7 +38,7 @@ impl PrincipalId {
     #[must_use]
     pub fn from_subject_key(key: &PublicKey) -> Self {
         let mut material = PRINCIPAL_DOMAIN.to_vec();
-        material.extend_from_slice(key.to_hex().as_bytes());
+        material.extend_from_slice(key.id().to_hex().as_bytes());
         Self(chio_core_types::sha256_hex(&material))
     }
 
@@ -259,8 +257,6 @@ pub enum StopConfigError {
     PrincipalsUnordered,
     #[error("stop roster principal does not derive from its subject key")]
     PrincipalMismatch,
-    #[error("stop configuration key is not a strong Ed25519 key")]
-    WeakKey,
     #[error("the kernel receipt signer is on the stop roster")]
     ReceiptSignerOnRoster,
     #[error("stop_quorum_max must be between 1 and {STOP_QUORUM_MAX_LIMIT}")]
@@ -355,9 +351,6 @@ impl StopOperatorConfigV1 {
         if !(1..=STOP_QUORUM_MAX_LIMIT).contains(&body.stop_quorum_max) {
             return Err(StopConfigError::QuorumMaxOutOfRange);
         }
-        if let Some(key) = &body.time_attestation_key {
-            require_strong(key)?;
-        }
         match (body.resume_policy, body.same_principal_cooldown_ms) {
             (ResumePolicyV1::SamePrincipalAfter, Some(cooldown))
                 if cooldown >= MIN_SAME_PRINCIPAL_COOLDOWN_MS => {}
@@ -412,7 +405,6 @@ fn verify_roster(
         return Err(StopConfigError::PrincipalsUnordered);
     }
     for entry in &roster.principals {
-        require_strong(&entry.subject_key)?;
         if PrincipalId::from_subject_key(&entry.subject_key) != entry.principal {
             return Err(StopConfigError::PrincipalMismatch);
         }
@@ -506,13 +498,6 @@ fn approval_body(
         config_digest,
     })
     .map_err(|error| StopConfigError::Canonical(error.to_string()))
-}
-
-fn require_strong(key: &PublicKey) -> Result<(), StopConfigError> {
-    if key.algorithm() != SigningAlgorithm::Ed25519 || key.is_weak_ed25519() {
-        return Err(StopConfigError::WeakKey);
-    }
-    Ok(())
 }
 
 fn canonical_digest<T: Serialize>(value: &T) -> Result<String, StopConfigError> {

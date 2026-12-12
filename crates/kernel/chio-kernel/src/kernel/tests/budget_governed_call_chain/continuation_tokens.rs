@@ -16,7 +16,10 @@ fn live_parent_continuation_token_verifies_session_anchor() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     let parent_anchor = kernel
@@ -27,7 +30,7 @@ fn live_parent_continuation_token_verifies_session_anchor() {
     let parent_context = make_operation_context(
         &session_id,
         "req-parent-live-continuation",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
@@ -75,7 +78,7 @@ fn live_parent_continuation_token_verifies_session_anchor() {
                 capability,
                 tool_name: "delegate".to_string(),
                 server_id: "srv-echo".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "stage": "child" }),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -136,7 +139,7 @@ fn continuation_token_session_anchor_ignores_top_level_lineage_references() {
     );
 
     let parent_session_id = parent_kernel
-        .open_session(child_kp.public_key().to_hex(), Vec::new())
+        .open_session(child_kp.public_key().id().to_hex(), Vec::new())
         .unwrap();
     parent_kernel.activate_session(&parent_session_id).unwrap();
     parent_kernel
@@ -238,7 +241,7 @@ fn continuation_token_session_anchor_ignores_top_level_lineage_references() {
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "child" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -277,7 +280,7 @@ fn continuation_token_self_signed_by_an_untrusted_key_is_refused() {
     );
 
     let parent_session_id = parent_kernel
-        .open_session(child_kp.public_key().to_hex(), Vec::new())
+        .open_session(child_kp.public_key().id().to_hex(), Vec::new())
         .unwrap();
     parent_kernel.activate_session(&parent_session_id).unwrap();
     parent_kernel
@@ -380,7 +383,7 @@ fn continuation_token_self_signed_by_an_untrusted_key_is_refused() {
             capability: delegated_capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().to_hex(),
+            agent_id: child_kp.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "child" }),
             dpop_proof: None,
             execution_nonce: None,

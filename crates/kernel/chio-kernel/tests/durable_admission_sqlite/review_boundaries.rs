@@ -137,7 +137,7 @@ fn caller_start_and_report_select_original_operation_across_tenants() -> TestRes
     request.request_id = "reused-caller-request".into();
     let session = fixture
         .kernel
-        .open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+        .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
     fixture.kernel.set_session_auth_context(
         &session,
         SessionAuthContext::streamable_http_oauth_bearer_with_claims(OAuthBearerSessionAuthInput {
@@ -172,7 +172,7 @@ fn caller_start_and_report_select_original_operation_across_tenants() -> TestRes
     let context = OperationContext::new(
         session,
         RequestId::new(&request.request_id),
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         capability,

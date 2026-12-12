@@ -75,7 +75,7 @@ side effects.
 - `verify_capability_full_pre_admit` and `validate_delegation_admission` enforce
   the verifier and delegation checks used by tool mediation. Grant selection,
   subject binding, revocation and credential checks precede connector dispatch.
-- `sign_receipt_body_with_backend` delegates to the portable signer, which
+- `sign_receipt_body` takes a receipt-role signer. The portable signer
   recomputes the content hash from the supplied preimage before signing.
 - Receipt readiness gates deny before dispatch when required storage is absent
   or serving-closed. A signed denial may remain local when storage is closed;

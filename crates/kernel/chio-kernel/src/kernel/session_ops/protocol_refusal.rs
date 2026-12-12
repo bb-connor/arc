@@ -214,7 +214,7 @@ impl ChioKernel {
             Ok(snapshot)
         })?;
         self.ensure_receipt_persistence_ready()?;
-        let authority = self.signing_authority.backend.as_ref();
+        let authority = Arc::clone(&self.signing_authority.backend);
         let authority_key = self.receipt_signing_public_key()?;
         let encode_error =
             |error: chio_core::error::Error| KernelError::ReceiptSigningFailed(error.to_string());
@@ -259,7 +259,7 @@ impl ChioKernel {
             kernel_key: authority_key,
             bbs_projection_version: None,
         };
-        let receipt = chio_kernel_core::sign_receipt_with_handle(
+        let receipt = crate::kernel::signing_authority::sign_receipt_with_handle(
             body,
             authority,
             ReceiptSigningHandle::from_content_preimage(content),

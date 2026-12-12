@@ -71,7 +71,7 @@ impl ThresholdApprovalCollectorProposal {
                 .iter()
                 .map(|approver| (approver.identifier.clone(), approver.public_key.clone()))
                 .collect(),
-            self.submitter.as_ref().map(PublicKey::to_hex),
+            self.submitter.as_ref().map(|key| key.id().to_hex()),
             self.require_submitter_separation,
         )
         .map_err(context_error)?;
@@ -155,7 +155,7 @@ impl ThresholdApprovalCollectorProposal {
             }
             if !ids.insert(&token.id)
                 || !digests.insert(token.artifact_digest().map_err(conflict)?)
-                || !signers.insert(token.approver.to_hex())
+                || !signers.insert(token.approver.id().to_hex())
             {
                 return Err(conflict(
                     "threshold approval token id, digest, and signer must be unique",

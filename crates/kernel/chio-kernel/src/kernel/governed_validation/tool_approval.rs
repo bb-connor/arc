@@ -25,12 +25,10 @@ impl ChioKernel {
             return Err(denied("approval tenant identity is invalid"));
         }
         let unique: std::collections::BTreeSet<_> =
-            approvers.iter().map(|key| key.to_hex()).collect();
+            approvers.iter().map(chio_core::PublicKey::id).collect();
+
         if unique.len() != approvers.len() {
             return Err(denied("approval roster contains duplicate principals"));
-        }
-        if approvers.iter().any(chio_core::PublicKey::is_weak_ed25519) {
-            return Err(denied("approval roster contains a weak signing key"));
         }
         self.governed_approval_tenant = Some(tenant_id);
         self.governed_approvers = approvers;

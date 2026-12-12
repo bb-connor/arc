@@ -399,12 +399,12 @@ fn session_tool_call_preserves_chio_swarm_runtime_context() -> Result<(), Box<dy
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-swarm-session-no-hook",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
@@ -585,12 +585,12 @@ fn chio_runtime_admission_hook_receives_nested_flow_route_metadata_before_dispat
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-runtime-nested-route-metadata",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,

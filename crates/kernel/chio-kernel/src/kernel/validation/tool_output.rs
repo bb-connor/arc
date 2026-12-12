@@ -59,7 +59,7 @@ impl ChioKernel {
                 cap.delegation_chain.len(),
                 "delegation depth",
             )?,
-            root_budget_holder: cap.issuer.to_hex(),
+            root_budget_holder: cap.issuer.id().to_hex(),
             payment_reference: None,
             settlement_status: SettlementStatus::Pending,
             cost_breakdown: None,
@@ -245,7 +245,7 @@ impl ChioKernel {
                         cap.delegation_chain.len(),
                         "delegation depth",
                     )?,
-                    root_budget_holder: cap.issuer.to_hex(),
+                    root_budget_holder: cap.issuer.id().to_hex(),
                     payment_reference,
                     settlement_status,
                     cost_breakdown: None,
@@ -498,7 +498,7 @@ impl ChioKernel {
             cap.delegation_chain.len(),
             "delegation depth",
         )?;
-        let root_budget_holder = cap.issuer.to_hex();
+        let root_budget_holder = cap.issuer.id().to_hex();
         let (payment_reference, settlement_status) = settlement.into_receipt_parts();
         let payment_breakdown = payment_authorization.as_ref().map(|authorization| {
             serde_json::json!({
@@ -561,7 +561,7 @@ impl ChioKernel {
                 let now = i64::try_from(self.trusted_now_millis()?.as_secs())
                     .map_err(|_| chio_security_types::clock::ClockError::Overflow)?;
                 let binding = crate::execution_nonce::NonceBinding {
-                    subject_id: cap.subject.to_hex(),
+                    subject_id: cap.subject.id().to_hex(),
                     request_id: request.request_id.clone(),
                     capability_id: cap.id.clone(),
                     tool_server: request.server_id.clone(),

@@ -121,7 +121,7 @@ async fn invocation_context_binds_capability_and_route_on_value_cost_and_stream_
                 assert_eq!(context.server_id(), "caller-context");
                 assert_eq!(context.tool_name(), "work");
                 assert_eq!(context.capability_id(), cap.id);
-                assert_eq!(context.subject_key(), agent.public_key().to_hex());
+                assert_eq!(context.subject_key(), agent.public_key().id().to_hex());
                 assert_eq!(context.capability_hash(), expected_hash);
                 assert!(!nested);
             }
@@ -182,9 +182,13 @@ fn invocation_context_reaches_nested_flow_dispatch_without_a_wire_capability(
         make_scope(vec![make_grant("caller-context", "work")]),
         300,
     );
-    let session = kernel.open_session(agent.public_key().to_hex(), vec![cap.clone()])?;
+    let session = kernel.open_session(agent.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session)?;
-    let context = make_operation_context(&session, "nested-context", &agent.public_key().to_hex());
+    let context = make_operation_context(
+        &session,
+        "nested-context",
+        &agent.public_key().id().to_hex(),
+    );
     let operation = ToolCallOperation {
         dpop_proof: None,
         capability: cap.clone(),
@@ -212,7 +216,7 @@ fn invocation_context_reaches_nested_flow_dispatch_without_a_wire_capability(
         assert!(*nested);
         assert_eq!(binding.request_id(), "nested-context");
         assert_eq!(binding.capability_id(), cap.id);
-        assert_eq!(binding.subject_key(), agent.public_key().to_hex());
+        assert_eq!(binding.subject_key(), agent.public_key().id().to_hex());
     }
     Ok(())
 }

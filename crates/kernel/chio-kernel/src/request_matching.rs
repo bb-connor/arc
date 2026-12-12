@@ -191,7 +191,7 @@ pub(super) fn check_subject_binding(
     cap: &CapabilityToken,
     agent_id: &str,
 ) -> Result<(), KernelError> {
-    let expected = cap.subject.to_hex();
+    let expected = cap.subject.id().to_hex();
     if expected == agent_id {
         Ok(())
     } else {

@@ -1,26 +1,64 @@
 //! Shared boot-selected authority for proposals and ordinary receipts.
 
 use super::*;
-use chio_core::crypto::SigningBackend;
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
+use chio_core::receipt::signing::ReceiptSigningHandle;
+use chio_kernel_core::{ReceiptSigner, ReceiptSigningError};
 
 /// Immutable receipt signing backend.
 pub(super) struct KernelSigningAuthority {
-    pub(super) backend: Arc<dyn SigningBackend>,
+    pub(super) backend: Arc<dyn Signer>,
 }
 
 impl KernelSigningAuthority {
     pub(super) fn classical(keypair: &Keypair) -> Self {
         Self {
-            backend: Arc::new(chio_core::crypto::Ed25519Backend::new(keypair.clone())),
+            backend: Arc::new(keypair.clone()),
         }
     }
 }
 
+/// Sign a receipt body with `signer` bound to [`AuthorityRole::Receipt`].
+///
+/// The key is the one the caller signs receipts with today; the role binding
+/// makes the core signer refuse every schema outside the receipt role.
+pub(crate) fn sign_receipt_with_handle(
+    body: chio_core::receipt::body::ChioReceiptBody,
+    signer: Arc<dyn Signer>,
+    handle: ReceiptSigningHandle,
+) -> Result<chio_core::receipt::body::ChioReceipt, ReceiptSigningError> {
+    let role_signer = RoleSigner::new(AuthorityRole::Receipt, signer);
+    let receipt_signer = ReceiptSigner::new(&role_signer)?;
+    chio_kernel_core::sign_receipt_with_handle(body, &receipt_signer, handle)
+}
+
+/// Kernel error text for a refused receipt signature.
+pub(crate) fn receipt_signing_failed(error: ReceiptSigningError) -> KernelError {
+    let message = match error {
+        ReceiptSigningError::RoleMismatch { role } => {
+            format!("receipt signer is bound to role {role}, not receipt")
+        }
+        ReceiptSigningError::SignerKeyMismatch => {
+            "kernel signing key does not match receipt body kernel_key".to_string()
+        }
+        // WYSIWYS mismatch: the body claimed a `content_hash` the signer
+        // could not reproduce from the canonical content, so the signature
+        // is refused fail-closed.
+        ReceiptSigningError::ContentHashMismatch {
+            recomputed,
+            claimed,
+        } => format!(
+            "receipt content_hash mismatch: body claimed {claimed} but signer \
+             recomputed {recomputed} over the canonical content (WYSIWYS refused)"
+        ),
+        ReceiptSigningError::SigningFailed(reason) => reason,
+    };
+    KernelError::ReceiptSigningFailed(message)
+}
+
 /// The identity `backend` signs receipts with now. An unreadable identity
 /// refuses signing.
-pub(crate) fn signing_identity(
-    backend: &dyn SigningBackend,
-) -> Result<chio_core::PublicKey, KernelError> {
+pub(crate) fn signing_identity(backend: &dyn Signer) -> Result<chio_core::PublicKey, KernelError> {
     backend
         .public_key()
         .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))
@@ -67,7 +105,7 @@ impl ChioKernel {
 
     /// The receipt signing backend, refused when its current identity is
     /// unreadable.
-    pub(super) fn receipt_signing_backend(&self) -> Result<&dyn SigningBackend, KernelError> {
+    pub(super) fn receipt_signing_backend(&self) -> Result<&dyn Signer, KernelError> {
         let backend = self.signing_authority.backend.as_ref();
         signing_identity(backend)?;
         Ok(backend)

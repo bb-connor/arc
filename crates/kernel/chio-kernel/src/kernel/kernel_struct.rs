@@ -244,7 +244,7 @@ mod hot_path_deadline_config_tests {
 
 /// Configuration for the Chio Runtime Kernel.
 pub struct KernelConfig {
-    /// Ed25519 keypair for signing receipts and issuing capabilities.
+    /// Kernel keypair for signing receipts and issuing capabilities.
     pub keypair: Keypair,
 
     /// Public keys of trusted Capability Authorities.
@@ -664,10 +664,10 @@ pub struct ChioKernel {
     pub(super) federation_peers:
         ArcSwap<HashMap<String, chio_federation::trust_establishment::FederationPeer>>,
     /// `ArcSwap` so trust-root rotations can land without holding a
-    /// kernel mutex. Hex-keyed because `chio_core::PublicKey` does not
-    /// implement `Hash`.
+    /// kernel mutex. Keyed by the issuer's `KeyId`.
     pub(super) capability_trust_roots:
-        ArcSwap<HashMap<String, chio_core::capability::attenuation::ScopeHash>>,
+        ArcSwap<HashMap<chio_core::crypto::KeyId, chio_core::capability::attenuation::ScopeHash>>,
+
     /// Serializes read-modify-write updates to `capability_trust_roots`.
     /// Snapshot reads remain lock-free through ArcSwap.
     pub(super) capability_trust_roots_write_lock: Mutex<()>,

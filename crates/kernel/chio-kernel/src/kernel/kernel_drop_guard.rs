@@ -330,7 +330,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
             .collect();
         if let Err(error) = self.kernel.trusted_now_millis().and_then(|now| {
             self.kernel.ensure_receipt_persistence_ready()?;
-            let authority = self.kernel.signing_authority.backend.as_ref();
+            let authority = std::sync::Arc::clone(&self.kernel.signing_authority.backend);
             let authority_key = self.kernel.receipt_signing_public_key()?;
             let namespace = match self.durable_operation {
                 Some(operation) => operation.binding().request_namespace_digest().clone(),
@@ -430,7 +430,7 @@ impl<'a> PostAdmissionDropGuard<'a> {
                 kernel_key: authority_key,
                 bbs_projection_version: None,
             };
-            let receipt = chio_kernel_core::sign_receipt_with_handle(
+            let receipt = crate::kernel::signing_authority::sign_receipt_with_handle(
                 body,
                 authority,
                 ReceiptSigningHandle::from_content_preimage(content),

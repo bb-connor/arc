@@ -631,7 +631,8 @@ fn automatic_response_plan(identity: &ActiveResponseExecutorAuthorityIdentity) -
             capability_id: RecordId::new("capability-two-kernel-fence").expect("capability id"),
             capability_digest: Digest32::new([0x43; 32]),
             expires_at_unix_ms,
-            executor_subject: RecordId::new(identity.subject().to_hex()).expect("executor subject"),
+            executor_subject: RecordId::new(identity.subject().id().to_hex())
+                .expect("executor subject"),
         },
         approval_requirement: ResponseApprovalRequirement::Automatic,
         submitter: RecordId::new("submitter-two-kernel-fence").expect("submitter"),

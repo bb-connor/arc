@@ -102,7 +102,7 @@ async fn concurrent_receipts(anonymous_nested: bool) -> TestResult {
         make_scope(vec![make_grant("scope-server", "echo")]),
         300,
     );
-    let session = kernel.open_session(subject.public_key().to_hex(), vec![cap.clone()])?;
+    let session = kernel.open_session(subject.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.set_session_auth_context(&session, oauth_auth_with_enterprise_tenant("tenant-B"))?;
     kernel.activate_session(&session)?;
     // Equal correlation IDs are legal across unrelated evaluation namespaces.
@@ -126,7 +126,7 @@ async fn concurrent_receipts(anonymous_nested: bool) -> TestResult {
         tenant.agent_id.clone(),
     );
     let anonymous_session =
-        kernel.open_session(subject.public_key().to_hex(), vec![cap.clone()])?;
+        kernel.open_session(subject.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&anonymous_session)?;
     let anonymous_context = OperationContext::new(
         anonymous_session,
@@ -316,7 +316,7 @@ async fn cancelled_session_evaluation_releases_only_its_receipt_context() -> Tes
         make_scope(vec![make_grant("scope-server", "echo")]),
         300,
     );
-    let session = kernel.open_session(subject.public_key().to_hex(), vec![cap.clone()])?;
+    let session = kernel.open_session(subject.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.set_session_auth_context(&session, oauth_auth_with_enterprise_tenant("cancelled"))?;
     kernel.activate_session(&session)?;
     let request = make_request_with_arguments(
@@ -427,7 +427,7 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
             300,
         );
         let session =
-            kernel.open_session(subject.public_key().to_hex(), vec![capability.clone()])?;
+            kernel.open_session(subject.public_key().id().to_hex(), vec![capability.clone()])?;
         if let Some(tenant) = tenant {
             kernel.set_session_auth_context(&session, oauth_auth_with_enterprise_tenant(tenant))?;
         }
@@ -435,7 +435,7 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
         contexts.push(make_operation_context(
             &session,
             "shared-resource-request",
-            &subject.public_key().to_hex(),
+            &subject.public_key().id().to_hex(),
         ));
         let (started, observed) = mpsc::channel();
         let (release, resumed) = mpsc::channel();
@@ -488,7 +488,10 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
         assert_eq!(receipt.tenant_id.as_deref(), tenant);
         let authority = AdmissionIdentifier::try_new(
             "coordinator_authority_id",
-            format!("kernel:{}", kernel.config.keypair.public_key().to_hex()),
+            format!(
+                "kernel:{}",
+                kernel.config.keypair.public_key().id().to_hex()
+            ),
         )?;
         let namespace = match tenant {
             Some(tenant) => crate::admission_operation::AuthenticatedRequestNamespace::from_authentication_context(authority, tenant)?,

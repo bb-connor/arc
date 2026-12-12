@@ -32,7 +32,7 @@ use chrono::{DateTime, Utc};
 ///
 /// The verifier is configured with the audience the kernel pins itself
 /// to, and the issuer's public key (the public half of the
-/// [`chio_core_types::crypto::SigningBackend`] the issuer used to sign
+/// [`chio_core_types::crypto::Signer`] the issuer used to sign
 /// the capability). The verifier is `Send + Sync` and stateless;
 /// production deployments hold one in an `Arc<>` and re-use it across
 /// every kernel call.
@@ -115,7 +115,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use chio_core_types::crypto::{Ed25519Backend, Keypair, SigningBackend};
+    use chio_core_types::crypto::{Keypair, Signer};
     use chio_custody_hw::capability::ScopeSet;
     use chio_custody_hw::issuer::{IssuerService, MintRequest};
     use chio_custody_hw::verifier::VerifiedAssertion;
@@ -131,12 +131,12 @@ mod tests {
     }
 
     fn signed_cap_for_audience(audience: &str) -> (PasskeyCapability, PublicKey) {
-        let backend = Ed25519Backend::new(Keypair::from_seed(&[41u8; 32]));
-        let public = match backend.public_key() {
+        let backend = Keypair::from_seed(&[41u8; 32]);
+        let public = match Signer::public_key(&backend) {
             Ok(key) => key,
             Err(e) => panic!("backend public key must read: {e}"),
         };
-        let backend_arc: Arc<dyn SigningBackend> = Arc::new(backend);
+        let backend_arc: Arc<dyn Signer> = Arc::new(backend);
         let svc = IssuerService::with_signer(audience, backend_arc);
         let req = MintRequest {
             audience: audience.into(),
@@ -195,8 +195,8 @@ mod tests {
         // Same audience, different issuer key. The kernel pins the
         // public key, so a foreign issuer never produces a verifying
         // capability.
-        let other_backend = Ed25519Backend::new(Keypair::from_seed(&[99u8; 32]));
-        let other_public = match other_backend.public_key() {
+        let other_backend = Keypair::from_seed(&[99u8; 32]);
+        let other_public = match Signer::public_key(&other_backend) {
             Ok(key) => key,
             Err(e) => panic!("backend public key must read: {e}"),
         };

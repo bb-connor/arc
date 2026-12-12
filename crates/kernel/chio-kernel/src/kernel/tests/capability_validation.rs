@@ -630,7 +630,7 @@ fn issuance_security_context(subject: &PublicKey) -> SecurityInvocationContext {
             .unwrap_or_else(|error| panic!("tenant: {error}")),
         chio_security_types::ports::SessionId::new("session-issuance")
             .unwrap_or_else(|error| panic!("session: {error}")),
-        chio_security_types::PrincipalId::new(subject.to_hex())
+        chio_security_types::PrincipalId::new(subject.id().to_hex())
             .unwrap_or_else(|error| panic!("principal: {error}")),
         chio_security_types::ports::IsolationEpochId::new("epoch-issuance")
             .unwrap_or_else(|error| panic!("epoch: {error}")),
@@ -873,7 +873,7 @@ fn subject_mismatch_denied() {
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-1", &cap, "read_file", "srv-a");
-    request.agent_id = make_keypair().public_key().to_hex();
+    request.agent_id = make_keypair().public_key().id().to_hex();
 
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
@@ -1024,7 +1024,7 @@ fn untrusted_issuer_denied() {
         capability: cap,
         tool_name: "read_file".to_string(),
         server_id: "srv-a".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1072,7 +1072,7 @@ fn supplemental_authorization_is_rejected_before_dispatch_when_unconfigured() {
         capability,
         tool_name: "read_file".to_string(),
         server_id: "srv-a".to_string(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1708,7 +1708,7 @@ fn dpop_required_grant_allows_when_valid_proof_provided() {
         capability: cap,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,
@@ -1743,7 +1743,7 @@ fn dpop_required_grant_denies_when_no_proof_provided() {
         capability: cap,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({"action": "read"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -1793,7 +1793,7 @@ fn dpop_required_grant_denies_when_proof_has_wrong_tool_name() {
         capability: cap,
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments,
         dpop_proof: Some(proof),
         execution_nonce: None,

@@ -41,7 +41,7 @@ impl ChioKernel {
         request_id: &str,
     ) -> Result<AuthenticatedRequestNamespace, KernelError> {
         let authority = self.durable_admission_runtime.as_ref().map_or_else(
-            || format!("kernel:{}", self.config.keypair.public_key().to_hex()),
+            || format!("kernel:{}", self.config.keypair.public_key().id().to_hex()),
             |runtime| runtime.fence.store_uuid.clone(),
         );
         let authority = AdmissionIdentifier::try_new("coordinator_authority_id", authority)?;

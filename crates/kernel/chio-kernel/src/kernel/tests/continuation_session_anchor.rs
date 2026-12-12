@@ -23,7 +23,7 @@ fn session_anchor_of(kernel: &ChioKernel, session_id: &SessionId) -> SessionAnch
 
 fn open_anchored_session(kernel: &ChioKernel, agent: &Keypair) -> SessionId {
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), Vec::new())
+        .open_session(agent.public_key().id().to_hex(), Vec::new())
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     session_id
@@ -126,7 +126,7 @@ fn continue_from_persisted_parent(continuation: Continuation<'_>) -> ToolCallRes
             capability: continuation.capability,
             tool_name: "delegate".to_string(),
             server_id: "srv-echo".to_string(),
-            agent_id: continuation.agent.public_key().to_hex(),
+            agent_id: continuation.agent.public_key().id().to_hex(),
             arguments: serde_json::json!({ "stage": "child" }),
             dpop_proof: None,
             execution_nonce: None,
@@ -211,7 +211,7 @@ fn persisted_parent_signed_by_a_replacement_receipt_backend_continues() {
     assert_ne!(receipt_key, kernel.config.keypair.public_key());
     let session_id = open_anchored_session(&kernel, &agent);
     let anchor = session_anchor_of(&kernel, &session_id);
-    let parent = ChioReceipt::sign_with_backend(
+    let parent = ChioReceipt::sign(
         parent_body(
             receipt_key,
             Decision::Allow,
@@ -481,7 +481,7 @@ fn evaluate_in_session(
     session_id: &SessionId,
     request_id: &str,
 ) -> ToolCallResponse {
-    let context = make_operation_context(session_id, request_id, &agent.public_key().to_hex());
+    let context = make_operation_context(session_id, request_id, &agent.public_key().id().to_hex());
     kernel
         .begin_session_request(&context, OperationKind::ToolCall, true)
         .unwrap();
@@ -491,7 +491,7 @@ fn evaluate_in_session(
         "delegate",
         "srv-echo",
     );
-    request.agent_id = agent.public_key().to_hex();
+    request.agent_id = agent.public_key().id().to_hex();
     kernel
         .evaluate_tool_call_with_nested_flow_client(
             &context,
@@ -607,17 +607,22 @@ fn persisted_parent_signed_without_the_wrapper_is_refused() {
     let session_id = open_anchored_session(&kernel, &agent);
     let anchor = session_anchor_of(&kernel, &session_id);
     let metadata = Some(serde_json::json!({ "session_anchor": anchor_block(&anchor) }));
-    let mut parent = signed_parent(&kernel.config.keypair, Decision::Allow, metadata.clone());
-    let bare_body = chio_core::canonical::canonical_json_bytes(&parent_body(
-        kernel.config.keypair.public_key(),
-        Decision::Allow,
-        metadata,
-    ))
-    .unwrap();
-    parent.signature = kernel
-        .config
-        .keypair
-        .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, &bare_body);
+    let key = &kernel.config.keypair;
+    let pinned = key.public_key();
+    let mut parent = signed_parent(key, Decision::Allow, metadata);
+    assert!(matches!(parent.verify_signature(&pinned), Ok(true)));
+
+    // Use the signed parent's final id and nonce, not the pre-signing input.
+    let signing_body = chio_core::receipt::signing::ChioReceiptSigningBody::from(&parent.body());
+    let canonical = chio_core::canonical::CanonicalBytes::from_serializable(&signing_body)
+        .unwrap_or_else(|_| panic!("canonical receipt signing body"));
+    parent.signature = crate::wrapper_refusals::bare_signature_control(
+        key,
+        chio_core::receipt::body::CHIO_RECEIPT_SCHEMA,
+        &canonical,
+        &parent.signature,
+    );
+    assert!(matches!(parent.verify_signature(&pinned), Ok(false)));
     let response = continue_from_persisted_parent(Continuation {
         kernel: &kernel,
         token_signer: &kernel.config.keypair,

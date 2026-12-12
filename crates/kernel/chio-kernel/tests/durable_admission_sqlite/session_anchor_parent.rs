@@ -52,7 +52,7 @@ fn continuation_intent(
             parent_receipt_id: call_chain.parent_receipt_id.clone(),
             parent_receipt_hash: Some(parent_receipt_hash.to_owned()),
             parent_session_anchor: Some(anchor),
-            current_subject: subject.public_key().to_hex(),
+            current_subject: subject.public_key().to_text(),
             delegator_subject: call_chain.delegator_subject.clone(),
             origin_subject: call_chain.origin_subject.clone(),
             parent_capability_id: None,
@@ -102,7 +102,7 @@ fn sqlite_persisted_parent_continues_from_its_signed_session_anchor() -> Result<
         let kernel = sqlite_kernel(&keypair, &receipts)?;
         let capability = kernel.issue_capability(&agent.public_key(), scope(), 300)?;
         let session_id =
-            kernel.open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+            kernel.open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
         kernel.activate_session(&session_id)?;
         let anchor = kernel
             .session(&session_id)
@@ -112,7 +112,7 @@ fn sqlite_persisted_parent_continues_from_its_signed_session_anchor() -> Result<
         let context = OperationContext::new(
             session_id,
             RequestId::new("sqlite-anchor-parent"),
-            agent.public_key().to_hex(),
+            agent.public_key().id().to_hex(),
         );
         let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
             dpop_proof: None,

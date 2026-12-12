@@ -36,13 +36,7 @@ fn stale_nonce_is_rejected_after_ttl() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
 
     let err = verify_execution_nonce(
         &signed,
@@ -124,13 +118,7 @@ fn tampered_signature_is_rejected() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let mut signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let mut signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
     // Mutate a signed field after signing. Caller also mutates the
     // expected binding so the code path reaches signature verify.
     signed.nonce.bound_to.tool_name = "write_file".to_string();
@@ -249,9 +237,13 @@ fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
     let request_id = "req-nonce-nested-operation";
     let request = make_request(request_id, &cap, "read_file", "srv-a");
     let nonce = mint_nonce_for_request(&kernel, &cap, &request, &cfg);
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
-    let context = make_operation_context(&session_id, request_id, &agent_kp.public_key().to_hex());
+    let context = make_operation_context(
+        &session_id,
+        request_id,
+        &agent_kp.public_key().id().to_hex(),
+    );
     let operation = ToolCallOperation {
         dpop_proof: None,
         capability: cap,
@@ -414,7 +406,7 @@ fn strict_nonce_mode_payment_denial_does_not_consume_nonce() {
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -503,7 +495,7 @@ fn strict_nonce_mode_request_id_mismatch_precedes_monetary_side_effects(
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -677,13 +669,7 @@ fn kernel_ttl_enforces_30s_default() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let signed = mint_execution_nonce(&kp.clone(), binding.clone(), &cfg, now).unwrap();
     // exactly on the boundary -> rejected (strict < check).
     let err =
         verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 30, &store).unwrap_err();

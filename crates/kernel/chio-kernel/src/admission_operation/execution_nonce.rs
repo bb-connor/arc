@@ -22,7 +22,7 @@ pub fn execution_nonce_coordinator_id(
     issuer: &PublicKey,
 ) -> Result<AdmissionIdentifier, super::AdmissionOperationError> {
     let mut preimage = COORDINATOR_SIGNING_IDENTITY_DOMAIN.to_vec();
-    preimage.extend_from_slice(issuer.to_hex().as_bytes());
+    preimage.extend_from_slice(issuer.id().to_hex().as_bytes());
     AdmissionIdentifier::try_new(
         "admission_claimant_id",
         format!("kernel:{}", chio_core::crypto::sha256_hex(&preimage)),
@@ -209,7 +209,7 @@ fn expected_binding(
 ) -> NonceBinding {
     let request = original.request_for_revalidation();
     NonceBinding {
-        subject_id: request.capability.subject.to_hex(),
+        subject_id: request.capability.subject.id().to_hex(),
         request_id: request.request_id.clone(),
         capability_id: request.capability.id.clone(),
         tool_server: request.server_id.clone(),

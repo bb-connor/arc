@@ -383,11 +383,12 @@ fn session_operation_tool_call_tracks_and_clears_inflight() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
-    let context = make_operation_context(&session_id, "req-1", &agent_kp.public_key().to_hex());
+    let context =
+        make_operation_context(&session_id, "req-1", &agent_kp.public_key().id().to_hex());
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
         capability: cap,
@@ -424,14 +425,14 @@ fn session_operation_forwards_supplemental_authorization_to_kernel_validation() 
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "req-session-supplemental",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
@@ -477,14 +478,14 @@ fn session_operation_tool_call_malformed_nonce_clears_inflight() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "req-malformed-nonce",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
@@ -520,9 +521,13 @@ fn session_operation_capability_list_uses_session_snapshot() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap])
         .unwrap();
-    let context = make_operation_context(&session_id, "control-1", &agent_kp.public_key().to_hex());
+    let context = make_operation_context(
+        &session_id,
+        "control-1",
+        &agent_kp.public_key().id().to_hex(),
+    );
 
     let response = kernel
         .evaluate_session_operation(&context, &SessionOperation::ListCapabilities)
@@ -538,7 +543,7 @@ fn session_operation_list_roots_uses_session_snapshot() {
     let kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -571,7 +576,8 @@ fn session_operation_list_roots_uses_session_snapshot() {
         )
         .unwrap();
 
-    let context = make_operation_context(&session_id, "roots-1", &agent_kp.public_key().to_hex());
+    let context =
+        make_operation_context(&session_id, "roots-1", &agent_kp.public_key().id().to_hex());
     let response = kernel
         .evaluate_session_operation(&context, &SessionOperation::ListRoots)
         .unwrap();
@@ -586,7 +592,7 @@ fn kernel_exposes_normalized_session_roots_for_later_enforcement() {
     let kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -640,12 +646,15 @@ fn begin_child_request_requires_parent_lineage() {
     let kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
-    let parent_context =
-        make_operation_context(&session_id, "parent-1", &agent_kp.public_key().to_hex());
+    let parent_context = make_operation_context(
+        &session_id,
+        "parent-1",
+        &agent_kp.public_key().id().to_hex(),
+    );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
         .unwrap();
@@ -673,14 +682,14 @@ fn begin_session_request_clears_inflight_when_lineage_persistence_fails() {
         .unwrap();
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "lineage-fail-root",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let error = kernel
         .begin_session_request(&context, OperationKind::ToolCall, true)
@@ -720,12 +729,15 @@ fn begin_child_request_clears_child_inflight_when_lineage_persistence_fails() {
         .unwrap();
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
-    let parent_context =
-        make_operation_context(&session_id, "parent-ok", &agent_kp.public_key().to_hex());
+    let parent_context = make_operation_context(
+        &session_id,
+        "parent-ok",
+        &agent_kp.public_key().id().to_hex(),
+    );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
         .unwrap();
@@ -800,7 +812,10 @@ fn tool_call_nested_flow_bridge_roundtrips_sampling() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -848,7 +863,7 @@ fn tool_call_nested_flow_bridge_roundtrips_sampling() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -907,7 +922,10 @@ fn tool_call_nested_flow_bridge_roundtrips_elicitation() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -952,7 +970,7 @@ fn tool_call_nested_flow_bridge_roundtrips_elicitation() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-elicit-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -996,7 +1014,10 @@ fn tool_call_nested_flow_bridge_updates_session_roots() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -1045,7 +1066,7 @@ fn tool_call_nested_flow_bridge_updates_session_roots() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-2",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -1087,7 +1108,10 @@ fn tool_call_nested_flow_bridge_propagates_parent_cancellation() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -1132,7 +1156,7 @@ fn tool_call_nested_flow_bridge_propagates_parent_cancellation() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-parent-cancel",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -1193,7 +1217,10 @@ fn tool_call_nested_flow_bridge_propagates_child_cancellation() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -1238,7 +1265,7 @@ fn tool_call_nested_flow_bridge_propagates_child_cancellation() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-child-cancel",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -1319,11 +1346,13 @@ fn tool_call_nested_flow_rejects_malformed_execution_nonce_without_inflight_leak
         make_scope(vec![make_grant("nested", "sample_via_client")]),
         300,
     );
-    let session_id =
-        match kernel.open_session(agent_kp.public_key().to_hex(), vec![capability.clone()]) {
-            Ok(session_id) => session_id,
-            Err(error) => panic!("session should open: {error}"),
-        };
+    let session_id = match kernel.open_session(
+        agent_kp.public_key().id().to_hex(),
+        vec![capability.clone()],
+    ) {
+        Ok(session_id) => session_id,
+        Err(error) => panic!("session should open: {error}"),
+    };
     if let Err(error) = kernel.activate_session(&session_id) {
         panic!("session should activate: {error}");
     }
@@ -1349,7 +1378,7 @@ fn tool_call_nested_flow_rejects_malformed_execution_nonce_without_inflight_leak
     let context = make_operation_context(
         &session_id,
         "nested-tool-malformed-nonce",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -1431,7 +1460,7 @@ fn tool_call_nested_flow_bridge_filters_resource_notifications_to_session_subscr
     );
     let session_id = kernel
         .open_session(
-            agent_kp.public_key().to_hex(),
+            agent_kp.public_key().id().to_hex(),
             vec![tool_capability.clone(), resource_capability.clone()],
         )
         .unwrap();
@@ -1440,7 +1469,7 @@ fn tool_call_nested_flow_bridge_filters_resource_notifications_to_session_subscr
         .subscribe_session_resource(
             &session_id,
             &resource_capability,
-            &agent_kp.public_key().to_hex(),
+            &agent_kp.public_key().id().to_hex(),
             "repo://docs/roadmap",
         )
         .unwrap();
@@ -1466,7 +1495,7 @@ fn tool_call_nested_flow_bridge_filters_resource_notifications_to_session_subscr
     let context = make_operation_context(
         &session_id,
         "nested-tool-resource-notify",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -1512,11 +1541,14 @@ fn session_operation_list_resources_filters_to_session_scope() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
-    let context =
-        make_operation_context(&session_id, "resources-1", &agent_kp.public_key().to_hex());
+    let context = make_operation_context(
+        &session_id,
+        "resources-1",
+        &agent_kp.public_key().id().to_hex(),
+    );
 
     let response = kernel
         .evaluate_session_operation(&context, &SessionOperation::ListResources)
@@ -1543,14 +1575,14 @@ fn session_operation_read_resource_enforces_scope() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let allowed_context = make_operation_context(
         &session_id,
         "resource-read-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let allowed = kernel
         .evaluate_session_operation(
@@ -1567,7 +1599,7 @@ fn session_operation_read_resource_enforces_scope() {
     let denied_context = make_operation_context(
         &session_id,
         "resource-read-2",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let denied = kernel.evaluate_session_operation(
         &denied_context,
@@ -1598,7 +1630,7 @@ fn session_operation_read_resource_enforces_session_roots_for_filesystem_resourc
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -1620,7 +1652,7 @@ fn session_operation_read_resource_enforces_session_roots_for_filesystem_resourc
     let allowed_context = make_operation_context(
         &session_id,
         "resource-read-file-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let allowed = kernel
         .evaluate_session_operation(
@@ -1637,7 +1669,7 @@ fn session_operation_read_resource_enforces_session_roots_for_filesystem_resourc
     let denied_context = make_operation_context(
         &session_id,
         "resource-read-file-2",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let denied = kernel.evaluate_session_operation(
         &denied_context,
@@ -1662,7 +1694,10 @@ fn session_operation_read_resource_enforces_session_roots_for_filesystem_resourc
         crate::admission_operation::AuthenticatedRequestNamespace::from_authentication_context(
             crate::admission_operation::AdmissionIdentifier::try_new(
                 "coordinator_authority_id",
-                format!("kernel:{}", kernel.config.keypair.public_key().to_hex()),
+                format!(
+                    "kernel:{}",
+                    kernel.config.keypair.public_key().id().to_hex()
+                ),
             )
             .unwrap(),
             "resource-tenant",
@@ -1702,14 +1737,14 @@ fn session_operation_read_resource_fails_closed_when_filesystem_roots_are_missin
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "resource-read-file-3",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let denied = kernel.evaluate_session_operation(
         &context,
@@ -1750,14 +1785,17 @@ fn subscribe_session_resource_requires_subscribe_operation() {
     let read_only_cap = make_capability(&kernel, &agent_kp, read_only_scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![read_only_cap.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![read_only_cap.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let denied = kernel.subscribe_session_resource(
         &session_id,
         &read_only_cap,
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
         "repo://docs/roadmap",
     );
     assert!(matches!(
@@ -1777,7 +1815,7 @@ fn subscribe_session_resource_requires_subscribe_operation() {
         .subscribe_session_resource(
             &session_id,
             &subscribe_cap,
-            &agent_kp.public_key().to_hex(),
+            &agent_kp.public_key().id().to_hex(),
             "repo://docs/roadmap",
         )
         .unwrap();
@@ -1803,14 +1841,14 @@ fn unsubscribe_session_resource_is_idempotent() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
         .subscribe_session_resource(
             &session_id,
             &cap,
-            &agent_kp.public_key().to_hex(),
+            &agent_kp.public_key().id().to_hex(),
             "repo://docs/roadmap",
         )
         .unwrap();
@@ -1843,12 +1881,15 @@ fn session_operation_get_prompt_enforces_scope() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
-    let list_context =
-        make_operation_context(&session_id, "prompts-1", &agent_kp.public_key().to_hex());
+    let list_context = make_operation_context(
+        &session_id,
+        "prompts-1",
+        &agent_kp.public_key().id().to_hex(),
+    );
     let list_response = kernel
         .evaluate_session_operation(&list_context, &SessionOperation::ListPrompts)
         .unwrap();
@@ -1856,8 +1897,11 @@ fn session_operation_get_prompt_enforces_scope() {
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0].name, "summarize_docs");
 
-    let get_context =
-        make_operation_context(&session_id, "prompts-2", &agent_kp.public_key().to_hex());
+    let get_context = make_operation_context(
+        &session_id,
+        "prompts-2",
+        &agent_kp.public_key().id().to_hex(),
+    );
     let get_response = kernel
         .evaluate_session_operation(
             &get_context,
@@ -1871,8 +1915,11 @@ fn session_operation_get_prompt_enforces_scope() {
     let prompt = session_prompt_get(get_response).expect("expected prompt get response");
     assert_eq!(prompt.messages[0].content["text"], "Summarize roadmap");
 
-    let denied_context =
-        make_operation_context(&session_id, "prompts-3", &agent_kp.public_key().to_hex());
+    let denied_context = make_operation_context(
+        &session_id,
+        "prompts-3",
+        &agent_kp.public_key().id().to_hex(),
+    );
     let denied = kernel.evaluate_session_operation(
         &denied_context,
         &SessionOperation::GetPrompt(GetPromptOperation {
@@ -1905,12 +1952,15 @@ fn session_operation_completion_returns_candidates_and_enforces_scope() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
-    let prompt_context =
-        make_operation_context(&session_id, "complete-1", &agent_kp.public_key().to_hex());
+    let prompt_context = make_operation_context(
+        &session_id,
+        "complete-1",
+        &agent_kp.public_key().id().to_hex(),
+    );
     let prompt_completion = kernel
         .evaluate_session_operation(
             &prompt_context,
@@ -1931,8 +1981,11 @@ fn session_operation_completion_returns_candidates_and_enforces_scope() {
     assert_eq!(completion.total, Some(2));
     assert_eq!(completion.values, vec!["roadmap", "release-plan"]);
 
-    let resource_context =
-        make_operation_context(&session_id, "complete-2", &agent_kp.public_key().to_hex());
+    let resource_context = make_operation_context(
+        &session_id,
+        "complete-2",
+        &agent_kp.public_key().id().to_hex(),
+    );
     let resource_completion = kernel
         .evaluate_session_operation(
             &resource_context,
@@ -1953,8 +2006,11 @@ fn session_operation_completion_returns_candidates_and_enforces_scope() {
     assert_eq!(completion.total, Some(2));
     assert_eq!(completion.values, vec!["architecture", "api"]);
 
-    let denied_context =
-        make_operation_context(&session_id, "complete-3", &agent_kp.public_key().to_hex());
+    let denied_context = make_operation_context(
+        &session_id,
+        "complete-3",
+        &agent_kp.public_key().id().to_hex(),
+    );
     let denied = kernel.evaluate_session_operation(
         &denied_context,
         &SessionOperation::Complete(CompleteOperation {

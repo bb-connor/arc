@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::{Ed25519Backend, Keypair};
+use chio_core::crypto::Keypair;
 use chio_security_types::ports::{ActionId, TenantId};
 
 #[test]
@@ -15,11 +15,7 @@ fn submission_proof_refuses_unwrapped_and_foreign_id_signatures() {
         1_792_234_845_000,
     )
     .unwrap();
-    let proof = ActiveResponseSubmissionProof::sign_with_backend(
-        body,
-        &Ed25519Backend::new(submitter.clone()),
-    )
-    .unwrap();
+    let proof = ActiveResponseSubmissionProof::sign(body, &submitter).unwrap();
     assert!(proof.verify_integrity_embedded_key().unwrap());
     for (label, signature) in crate::wrapper_refusals::refused_signatures(&submitter, &proof.body) {
         let refused = ActiveResponseSubmissionProof {
@@ -32,4 +28,24 @@ fn submission_proof_refuses_unwrapped_and_foreign_id_signatures() {
             "{label}"
         );
     }
+}
+
+#[test]
+fn executor_subject_of_another_key_is_refused() -> Result<(), KernelError> {
+    let executor = Keypair::from_seed(&[52; 32]).public_key();
+    let other = Keypair::from_seed(&[53; 32]).public_key();
+    let encoded = executor.id().to_hex();
+    validate_executor_subject(&encoded, &executor, &executor)?;
+    for (subject, governed) in [
+        (other.id().to_hex(), &executor),
+        (encoded.clone(), &other),
+        (encoded.to_ascii_uppercase(), &executor),
+        (executor.to_text(), &executor),
+    ] {
+        assert!(matches!(
+            validate_executor_subject(&subject, governed, &executor),
+            Err(KernelError::GovernedTransactionDenied(_))
+        ));
+    }
+    Ok(())
 }

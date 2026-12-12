@@ -23,7 +23,7 @@ mod retention {
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver};
     use chio_core::merkle::MerkleTree;
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -35,8 +35,17 @@ mod retention {
     use chio_kernel::build_checkpoint_with_previous;
     use chio_kernel::{ReceiptStore, RetentionConfig};
     use chio_kernel_core::evidence_verify::build_inclusion_proof;
-    use chio_kernel_core::evidence_verify::verify_checkpoint_signature;
+    use chio_kernel_core::evidence_verify::{verify_checkpoint_signature, CheckpointError};
     use chio_store_sqlite::SqliteReceiptStore;
+
+    // The test supplies the trust anchor independently of the archived statement.
+    struct CheckpointPin(PublicKey);
+
+    impl RoleKeyResolver for CheckpointPin {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            (role == AuthorityRole::Checkpoint && *id == self.0.id()).then(|| self.0.clone())
+        }
+    }
 
     fn unique_db_path(prefix: &str) -> std::path::PathBuf {
         let nonce = SystemTime::now()
@@ -174,22 +183,24 @@ mod retention {
         let bytes: Vec<Vec<u8>> = canonical.iter().map(|(_, b)| b.clone()).collect();
         let checkpoint = match previous {
             None => build_checkpoint(checkpoint_seq, start_seq, end_seq, &bytes, keypair).unwrap(),
-            Some(previous) => build_checkpoint_with_previous(
-                checkpoint_seq,
-                start_seq,
-                end_seq,
-                &bytes,
-                keypair,
-                Some(
-                    &chio_kernel_core::evidence_verify::verify_integrity_embedded_key(previous)
-                        .unwrap(),
-                ),
-                &[
-                    chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&previous.body)
-                        .unwrap(),
-                ],
-            )
-            .unwrap(),
+            Some(previous) => {
+                let keys = CheckpointPin(keypair.public_key());
+                let verified = verify_checkpoint_signature(previous, &keys).unwrap();
+                let leaf = chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(
+                    &verified.checkpoint().body,
+                )
+                .unwrap();
+                build_checkpoint_with_previous(
+                    checkpoint_seq,
+                    start_seq,
+                    end_seq,
+                    &bytes,
+                    keypair,
+                    Some(&verified),
+                    &[leaf],
+                )
+                .unwrap()
+            }
         };
         store.store_checkpoint(&checkpoint).unwrap();
         checkpoint
@@ -491,18 +502,21 @@ mod retention {
         let loaded_cp = archive::checkpoint(&archive_store, 1);
         assert_eq!(loaded_cp.body.merkle_root, cp.body.merkle_root);
 
-        // Verify the checkpoint signature.
+        let keys = CheckpointPin(kp.public_key());
+        let foreign = CheckpointPin(Keypair::from_seed(&[91; 32]).public_key());
+        assert!(matches!(
+            verify_checkpoint_signature(&loaded_cp, &foreign),
+            Err(CheckpointError::UntrustedSigner)
+        ));
+        assert_eq!(keys.resolve(AuthorityRole::Receipt, &keys.0.id()), None);
         assert!(
-            verify_checkpoint_signature(
-                &loaded_cp,
-                std::slice::from_ref(&loaded_cp.body.kernel_key)
-            )
-            .is_ok(),
+            verify_checkpoint_signature(&loaded_cp, &keys).is_ok(),
             "checkpoint signature should verify in archive"
         );
 
         // Load canonical bytes from archive and verify inclusion proof.
-        let archive_canonical = archive::receipt_bytes(&archive_store, seqs[0], seqs[9]);
+        let archive_canonical =
+            archive::receipt_bytes(&archive_store, seqs[0], seqs[9], &kp.public_key());
         assert_eq!(
             archive_canonical.len(),
             10,
@@ -695,13 +709,13 @@ mod retention {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(archived_subject, subject.public_key().to_hex());
+        assert_eq!(archived_subject, subject.public_key().id().to_hex());
 
         let live_lineage = store
             .get_lineage("cap-retention-lineage")
             .unwrap()
             .expect("live lineage snapshot should remain");
-        assert_eq!(live_lineage.issuer_key, issuer.public_key().to_hex());
+        assert_eq!(live_lineage.issuer_key, issuer.public_key().id().to_hex());
 
         let _ = fs::remove_file(&live_path);
         let _ = fs::remove_file(&archive_path);

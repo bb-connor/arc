@@ -155,7 +155,7 @@ pub(super) fn make_request_with_arguments(
         capability: cap.clone(),
         tool_name: tool.to_string(),
         server_id: server.to_string(),
-        agent_id: cap.subject.to_hex(),
+        agent_id: cap.subject.id().to_hex(),
         arguments,
         dpop_proof: None,
         execution_nonce: None,

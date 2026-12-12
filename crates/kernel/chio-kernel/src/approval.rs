@@ -206,7 +206,7 @@ impl ApprovalToken {
                 ));
             }
             Some(_) => {}
-            None if self.governed_token.subject.to_hex() != request.subject_id => {
+            None if self.governed_token.subject.id().to_hex() != request.subject_id => {
                 return Err(KernelError::ApprovalRejected(
                     "approval request is missing a subject binding".into(),
                 ));
@@ -885,7 +885,7 @@ impl ApprovalStore for InMemoryApprovalStore {
                 approval_id: id.to_string(),
                 outcome: decision.outcome.clone(),
                 resolved_at: decision.received_at,
-                approver_hex: decision.approver.to_hex(),
+                approver_hex: decision.approver.id().to_hex(),
                 token_id: decision.token.id.clone(),
                 request: pending.clone(),
                 token: decision.token.clone(),
@@ -1209,7 +1209,8 @@ mod tests {
             approval_id: "a-decode".into(),
             outcome: ApprovalOutcome::Approved,
             resolved_at: 50,
-            approver_hex: approver.public_key().to_hex(),
+            approver_hex: approver.public_key().id().to_hex(),
+
             token_id: "tok-a-decode".into(),
             request: make_request("a-decode", "h-decode"),
             token: make_token(

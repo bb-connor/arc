@@ -387,7 +387,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: signer.public_key().to_hex(),
+            public_key: signer.public_key().to_text(),
         };
         let signed = sign_manifest(&manifest, &signer).unwrap();
         let mut registry = VerifiedManifestRegistry::default();

@@ -4,7 +4,7 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::{Keypair, PublicKey, SigningBackend};
+use chio_core::crypto::{Keypair, PublicKey, Signer};
 use std::sync::Arc;
 use uuid::{NoContext, Timestamp, Uuid};
 
@@ -456,7 +456,7 @@ pub fn capability_security_binding(
         context_generation,
         workload_id: workload.workload_id.clone(),
         server_id: workload.server_id.clone(),
-        workload_signer_public_key: workload.signer_public_key.to_hex(),
+        workload_signer_public_key: workload.signer_public_key.to_text(),
     })
 }
 
@@ -516,7 +516,7 @@ fn sign_capability_with_keypair(
 
 fn sign_capability_with_backend(
     body: CapabilityTokenBody,
-    backend: &dyn SigningBackend,
+    backend: &dyn Signer,
 ) -> chio_core::error::Result<CapabilityToken> {
     if body.scope.has_cumulative_approval()
         && body.scope.grants.iter().any(|grant| {
@@ -525,9 +525,9 @@ fn sign_capability_with_backend(
                 .contains(&chio_core::capability::scope::Operation::Delegate)
         })
     {
-        CapabilityToken::sign_cumulative_approval_family_root_with_backend(body, backend)
+        CapabilityToken::sign_cumulative_approval_family_root(body, backend)
     } else {
-        CapabilityToken::sign_with_backend(body, backend)
+        CapabilityToken::sign(body, backend)
     }
 }
 
@@ -588,12 +588,12 @@ impl CapabilityAuthority for LocalCapabilityAuthority {
 /// Production keyring composition supplies a generation-fenced backend here so
 /// capability tokens cannot bypass witnessed selector activation.
 pub struct GovernedCapabilityAuthority {
-    backend: Arc<dyn SigningBackend>,
+    backend: Arc<dyn Signer>,
     clock: Arc<dyn Clock>,
 }
 
 impl GovernedCapabilityAuthority {
-    pub fn new(backend: Arc<dyn SigningBackend>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(backend: Arc<dyn Signer>, clock: Arc<dyn Clock>) -> Self {
         Self { backend, clock }
     }
 
@@ -658,12 +658,8 @@ impl CapabilityAuthority for GovernedCapabilityAuthority {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign_aggregate_family_root_with_backend(
-            body,
-            max_invocations,
-            self.backend.as_ref(),
-        )
-        .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
+        CapabilityToken::sign_aggregate_family_root(body, max_invocations, self.backend.as_ref())
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
 
     fn issue_capability(
@@ -750,7 +746,7 @@ pub(crate) mod tests {
             TenantId::new("tenant-1")?,
             LineageId::new("lineage-1")?,
             SessionId::new("session-1")?,
-            PrincipalId::new(subject.public_key().to_hex())?,
+            PrincipalId::new(subject.public_key().id().to_hex())?,
             IsolationEpochId::new("epoch-1")?,
             7,
         );
@@ -1176,8 +1172,7 @@ pub(crate) mod tests {
     fn governed_authority_signs_through_the_supplied_backend() {
         let keypair = Keypair::generate();
         let public_key = keypair.public_key();
-        let backend: Arc<dyn SigningBackend> =
-            Arc::new(chio_core::crypto::Ed25519Backend::new(keypair));
+        let backend: Arc<dyn Signer> = Arc::new(keypair);
         let authority =
             GovernedCapabilityAuthority::new(backend, Arc::new(FixedClock(Ok(1_700_000_000_000))));
         let capability = match authority.issue_capability(
@@ -1198,29 +1193,27 @@ pub(crate) mod tests {
     }
 
     /// A rotating backend whose current selector cannot be read.
-    pub(crate) struct UnreadableSelectorBackend(pub(crate) chio_core::crypto::Ed25519Backend);
+    pub(crate) struct UnreadableSelectorBackend(pub(crate) chio_core::crypto::Keypair);
 
-    impl SigningBackend for UnreadableSelectorBackend {
+    impl Signer for UnreadableSelectorBackend {
         fn public_key(&self) -> chio_core::error::Result<PublicKey> {
             Err(chio_core::Error::InvalidPublicKey(
                 "selector unavailable".to_string(),
             ))
         }
 
-        fn sign_bytes(
+        fn sign(
             &self,
             message: SigningMessage<'_>,
-        ) -> chio_core::error::Result<chio_core::Signature> {
-            self.0.sign_bytes(message)
+        ) -> chio_core::error::Result<chio_core::crypto::SigningOutcome> {
+            self.0.sign(message)
         }
     }
 
     #[test]
     fn governed_authority_without_a_current_key_trusts_nothing_and_refuses_issuance() {
         let authority = GovernedCapabilityAuthority::new(
-            Arc::new(UnreadableSelectorBackend(
-                chio_core::crypto::Ed25519Backend::new(Keypair::generate()),
-            )),
+            Arc::new(UnreadableSelectorBackend(Keypair::generate())),
             Arc::new(FixedClock(Ok(1_700_000_000_000))),
         );
         let subject = Keypair::generate().public_key();

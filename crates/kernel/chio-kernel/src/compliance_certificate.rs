@@ -6,14 +6,12 @@
 //! consume when they need a compact, signed summary of a session without
 //! re-walking the underlying receipt store.
 //!
-//! The kernel signs the envelope through a `&dyn SigningBackend`. The body
+//! The kernel signs the envelope through a `&dyn Signer`. The body
 //! has the same shape as the `chio-acp-proxy` form.
 //!
 //! Spec reference: `spec/COMPLIANCE-CERTIFICATE.md`.
 
-use chio_core::crypto::{
-    sign_wrapped_for_identity, verify_wrapped, PublicKey, Signature, SigningBackend,
-};
+use chio_core::crypto::{sign_wrapped_for_identity, verify_wrapped, PublicKey, Signature, Signer};
 use serde::{Deserialize, Serialize};
 
 /// Signing-wrapper schema id of a session compliance certificate.
@@ -23,10 +21,9 @@ pub const SESSION_COMPLIANCE_CERTIFICATE_SCHEMA: &str = "chio.session-compliance
 ///
 /// Mirrors the fields the auditor consumes (`session_id`, `policy_hash`,
 /// receipt counts, `all_signatures_valid`). Unknown members are refused.
-/// Canonical JSON of this body is the byte input to
-/// `SigningBackend::sign_bytes`; downstream verifiers reproduce the
-/// canonical bytes and call `PublicKey::verify` on the resulting
-/// signature.
+/// The signature covers the canonical body wrapped under
+/// [`SESSION_COMPLIANCE_CERTIFICATE_SCHEMA`]. Verifiers reproduce the
+/// wrapper and check the signature under the pinned signer key.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SessionComplianceCertificateBody {
@@ -84,7 +81,7 @@ pub enum ComplianceCertificateError {
 /// identity, canonical JSON or signing fails.
 pub fn issue_session_compliance_certificate(
     body: SessionComplianceCertificateBody,
-    backend: &dyn SigningBackend,
+    backend: &dyn Signer,
 ) -> Result<SessionComplianceCertificate, ComplianceCertificateError> {
     let signer_key = backend
         .public_key()

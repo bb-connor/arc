@@ -53,7 +53,7 @@ impl ChioKernel {
         use chio_core::capability::governance::ThresholdApprovalProposal;
 
         self.ensure_threshold_proposal_signer_ready()?;
-        ThresholdApprovalProposal::sign_with_backend(body, self.signing_authority.backend.as_ref())
+        ThresholdApprovalProposal::sign(body, self.signing_authority.backend.as_ref())
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))
     }
 }

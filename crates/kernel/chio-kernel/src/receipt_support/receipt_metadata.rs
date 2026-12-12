@@ -534,7 +534,7 @@ pub(crate) fn governed_request_metadata(
     let approval = if let Some(approval_token) = request.approval_token.as_ref() {
         Some(GovernedApprovalReceiptMetadata {
             token_id: approval_token.id.clone(),
-            approver_key: approval_token.approver.to_hex(),
+            approver_key: approval_token.approver.id().to_hex(),
             approval_artifact_digest: request.approval_artifact_digest().map_err(|error| {
                 KernelError::ReceiptSigningFailed(format!(
                     "failed to hash governed approval for receipt metadata: {error}"
@@ -545,7 +545,7 @@ pub(crate) fn governed_request_metadata(
     } else if let Some(proposal) = request.threshold_approval_proposal.as_ref() {
         Some(GovernedApprovalReceiptMetadata {
             token_id: proposal.body.proposal_id.clone(),
-            approver_key: proposal.body.policy_authority.to_hex(),
+            approver_key: proposal.body.policy_authority.id().to_hex(),
             approval_artifact_digest: request.approval_artifact_digest().map_err(|error| {
                 KernelError::ReceiptSigningFailed(format!(
                     "failed to hash threshold approval set for receipt metadata: {error}"
@@ -708,8 +708,8 @@ pub(crate) fn receipt_attribution_metadata(
 ) -> Result<Option<serde_json::Value>, KernelError> {
     Ok(Some(serde_json::json!({
         "attribution": ReceiptAttributionMetadata {
-            subject_key: capability.subject.to_hex(),
-            issuer_key: capability.issuer.to_hex(),
+            subject_key: capability.subject.id().to_hex(),
+            issuer_key: capability.issuer.id().to_hex(),
             delegation_depth: checked_receipt_count(capability.delegation_chain.len(), "delegation depth")?,
             grant_index: matched_grant_index.map(u32::try_from).transpose().map_err(|_| KernelError::ReceiptSigningFailed("grant index exceeds receipt range".into()))?,
         }

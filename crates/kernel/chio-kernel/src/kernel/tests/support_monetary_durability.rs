@@ -476,7 +476,7 @@ fn signed_nonce_for_request(
         chio_core::receipt::decision::ToolCallAction::from_parameters(request.arguments.clone())?
             .parameter_hash;
     let binding = crate::execution_nonce::NonceBinding {
-        subject_id: request.capability.subject.to_hex(),
+        subject_id: request.capability.subject.id().to_hex(),
         request_id: request.request_id.clone(),
         capability_id: request.capability.id.clone(),
         tool_server: request.server_id.clone(),

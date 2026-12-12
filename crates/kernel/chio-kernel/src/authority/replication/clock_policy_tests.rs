@@ -4,7 +4,7 @@ use crate::authority::AuthorityTrustedKeySnapshot;
 fn envelope() -> Result<(SignedAuthoritySnapshot, AuthorityReplicationAnchor), AuthorityStoreError>
 {
     let signer = Keypair::from_seed(&[42; 32]);
-    let key = signer.public_key().to_hex();
+    let key = signer.public_key().to_text();
     let anchor = AuthorityReplicationAnchor::new(
         "clock-policy".into(),
         AuthoritySnapshot {

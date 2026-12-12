@@ -24,7 +24,7 @@ pub(super) fn binding_for_request(
             .unwrap()
             .parameter_hash;
     NonceBinding {
-        subject_id: cap.subject.to_hex(),
+        subject_id: cap.subject.id().to_hex(),
         request_id: request.request_id.clone(),
         capability_id: cap.id.clone(),
         tool_server: request.server_id.clone(),

@@ -38,6 +38,7 @@ pub struct VerifiedFindingRecovery {
     pub original_capability_id: String,
     pub original_delivery_receipt_id: String,
     pub purchase_key: String,
+    /// Canonical public key text. The serialized field name is fixed.
     pub original_subject_key_hex: String,
 }
 

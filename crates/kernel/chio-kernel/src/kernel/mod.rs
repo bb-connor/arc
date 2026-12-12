@@ -34,6 +34,7 @@ mod error;
 mod guard_invocation_attempt;
 pub(crate) use guard_invocation_attempt::GuardInvocationAttempt;
 mod kernel_drop_guard;
+pub(crate) mod key_resolver;
 mod nested_flow_bridge;
 use nested_flow_bridge::SessionNestedFlowBridge;
 mod kernel_scopes;
@@ -46,7 +47,7 @@ use receipt_identity::{IdentityDisposition, RefusalReceiptMetadata};
 mod rejection_metadata;
 mod security_dispatch;
 mod security_runtime;
-mod signing_authority;
+pub(crate) mod signing_authority;
 mod threshold_issuance;
 mod verified_treaty;
 
@@ -1694,8 +1695,6 @@ mod market_disabled;
 #[cfg(feature = "finding-market")]
 #[path = "purchase_gate.rs"]
 mod purchase_gate;
-#[cfg(all(test, feature = "finding-market"))]
-pub(crate) use purchase_gate::validate_finding_pool_receipt_authority;
 #[cfg(feature = "finding-market")]
 mod recovery_gate;
 mod responses;

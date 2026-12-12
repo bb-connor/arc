@@ -68,7 +68,7 @@ pub struct ToolCallRequest {
     pub tool_name: String,
     /// The server hosting the tool.
     pub server_id: ServerId,
-    /// The calling agent's identifier (hex-encoded public key).
+    /// The calling agent's identifier (lowercase KeyId hex).
     pub agent_id: AgentId,
     /// Tool arguments.
     pub arguments: serde_json::Value,

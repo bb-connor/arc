@@ -643,7 +643,7 @@ fn durable_terminal_receipt_uses_the_admitted_tenant() {
     let (kernel, request, store, invocations) = durable_admission_fixture(request_id);
     let session_id = kernel
         .open_session(
-            request.capability.subject.to_hex(),
+            request.capability.subject.id().to_hex(),
             vec![request.capability.clone()],
         )
         .expect("tenant session");
@@ -659,7 +659,7 @@ fn durable_terminal_receipt_uses_the_admitted_tenant() {
     let context = make_operation_context(
         &session_id,
         request_id,
-        &request.capability.subject.to_hex(),
+        &request.capability.subject.id().to_hex(),
     );
     kernel
         .begin_session_request(&context, OperationKind::ToolCall, true)

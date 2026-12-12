@@ -227,10 +227,16 @@ fn drain_trusted_historical_key_does_not_accept_an_invalid_signature() -> TestRe
     let current = harness.keypair.public_key();
     trust(&mut harness, vec![current, historical.public_key()])?;
     let mut receipt = positive_receipt(&historical, 1);
-    receipt.signature = historical.sign_exempt(
-        chio_core::crypto::ExemptFormat::JwsSigningInput,
-        b"not the receipt signing body",
-    );
+    // A valid signature from the trusted key, over unrelated JWS bytes.
+    let format = chio_core::crypto::ExemptFormat::JwsSigningInput;
+    let unrelated = b"eyJhbGciOiJNTC1EU0EtODcifQ.bm90IHRoZSByZWNlaXB0IHNpZ25pbmcgYm9keQ";
+    receipt.signature = historical.sign_exempt(format, unrelated)?;
+    chio_core::crypto::verify_exempt(
+        &historical.public_key(),
+        format,
+        unrelated,
+        &receipt.signature,
+    )?;
     seed_receipt(&harness, &receipt)?;
     assert_eq!(harness.kernel.drain_settlement_attempts(1)?.completed, 1);
     assert_eq!(harness.hook.calls(), 0);

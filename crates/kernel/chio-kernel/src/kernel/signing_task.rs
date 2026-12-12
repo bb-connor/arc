@@ -49,7 +49,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use chio_core::crypto::{Ed25519Backend, SigningBackend};
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_log_redact::redacted;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
@@ -292,7 +292,7 @@ pub(crate) struct SigningTaskHandle {
     inner: OnceLock<SigningTaskInner>,
 
     /// One authority shared by the worker and every inline fallback.
-    backend: Arc<dyn SigningBackend>,
+    backend: Arc<dyn Signer>,
 
     /// Configured channel capacity. Exposed for diagnostics and tests.
     capacity: usize,
@@ -414,7 +414,7 @@ impl SigningTaskHandle {
         max_queued_bytes: usize,
     ) -> Self {
         Self::with_backend_and_limits(
-            Arc::new(Ed25519Backend::new(keypair)),
+            Arc::new(keypair),
             capacity,
             max_content_bytes,
             max_queued_bytes,
@@ -422,7 +422,7 @@ impl SigningTaskHandle {
     }
 
     pub(crate) fn with_backend_and_limits(
-        backend: Arc<dyn SigningBackend>,
+        backend: Arc<dyn Signer>,
         capacity: usize,
         max_content_bytes: usize,
         max_queued_bytes: usize,
@@ -448,7 +448,7 @@ impl SigningTaskHandle {
     /// shutdown state. No queued request can borrow the kernel during this call.
     /// Only test code reconfigures the backend, so the lib build sees it as dead.
     #[allow(dead_code)]
-    pub(crate) fn reconfigured_with_backend(&self, backend: Arc<dyn SigningBackend>) -> Self {
+    pub(crate) fn reconfigured_with_backend(&self, backend: Arc<dyn Signer>) -> Self {
         let next = Self::with_backend_and_limits(
             backend,
             self.capacity,
@@ -656,7 +656,7 @@ impl SigningTaskHandle {
         body: ChioReceiptBody,
         canonical_content: Vec<u8>,
     ) -> Result<ChioReceipt, KernelError> {
-        sign_one_with_backend(body, self.backend.as_ref(), canonical_content)
+        sign_one_with_backend(body, &self.backend, canonical_content)
     }
 
     /// Submit a signing request and `.await` the signed receipt.
@@ -969,10 +969,7 @@ impl Drop for SigningTaskHandle {
 /// dropped). The task does not panic on signing errors; it surfaces them
 /// via the oneshot reply so producers can observe them as
 /// [`KernelError::ReceiptSigningFailed`].
-async fn run_signing_task(
-    backend: Arc<dyn SigningBackend>,
-    mut receiver: mpsc::Receiver<SignRequest>,
-) {
+async fn run_signing_task(backend: Arc<dyn Signer>, mut receiver: mpsc::Receiver<SignRequest>) {
     debug!("signing task started");
     while let Some(request) = receiver.recv().await {
         let SignRequest {
@@ -981,7 +978,7 @@ async fn run_signing_task(
             reply,
             _aggregate_permit,
         } = request;
-        let result = sign_one_with_backend(body, backend.as_ref(), canonical_content);
+        let result = sign_one_with_backend(body, &backend, canonical_content);
         // Release the aggregate byte-budget permit only AFTER signing has
         // consumed `canonical_content` (the preimage is no longer retained), so
         // the budget reflects bytes actually held in memory. Dropping the
@@ -1001,7 +998,7 @@ async fn run_signing_task(
 /// and authority. Randomized signature bytes may differ on fresh signing.
 fn sign_one_with_backend(
     body: ChioReceiptBody,
-    backend: &dyn SigningBackend,
+    backend: &Arc<dyn Signer>,
     canonical_content: Vec<u8>,
 ) -> Result<ChioReceipt, KernelError> {
     // Delegate to the single canonical signing primitive
@@ -1009,7 +1006,7 @@ fn sign_one_with_backend(
     // the inline `build_and_sign_receipt` path uses. The primitive recomputes
     // `sha256_hex(canonical_content)` inside the trust boundary and refuses to
     // sign when it disagrees with `body.content_hash` (fail-closed),
-    // then routes through `ChioReceipt::sign_with_backend`, which performs the
+    // then routes through `ChioReceipt::sign`, which performs the
     // authoritative signing sequence: validate semantics, bind the
     // `chio_receipt_signing_nonce` metadata key to the pre-nonce receipt id,
     // compute the content-addressed id, build the `ChioReceiptSigningBody`
@@ -1023,12 +1020,20 @@ fn sign_one_with_backend(
     // `#[path]`-included by the crash/backpressure integration tests, whose
     // crate root does not carry the `receipt_support` module;
     // `chio_kernel_core` is reachable in both contexts.
+    use chio_kernel_core::{ReceiptSigner, ReceiptSigningError};
     let handle =
         chio_core::receipt::signing::ReceiptSigningHandle::from_content_preimage(canonical_content);
-    chio_kernel_core::sign_receipt_with_handle(body, backend, handle).map_err(|error| {
-        use chio_kernel_core::ReceiptSigningError;
+    // The backend signs receipts here only: bind it to the Receipt role so the
+    // core signer refuses any other schema.
+    let role_signer = RoleSigner::new(AuthorityRole::Receipt, Arc::clone(backend));
+    let signed = ReceiptSigner::new(&role_signer)
+        .and_then(|signer| chio_kernel_core::sign_receipt_with_handle(body, &signer, handle));
+    signed.map_err(|error| {
         let message = match error {
-            ReceiptSigningError::KernelKeyMismatch => {
+            ReceiptSigningError::RoleMismatch { role } => {
+                format!("receipt signer is bound to role {role}, not receipt")
+            }
+            ReceiptSigningError::SignerKeyMismatch => {
                 "kernel signing key does not match receipt body kernel_key".to_string()
             }
             ReceiptSigningError::ContentHashMismatch {

@@ -21,12 +21,12 @@ fn nested_flow_drop_post_dispatch_records_cancellation_receipt(
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-nested-dropped",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -105,12 +105,12 @@ fn nested_flow_normal_path_records_child_receipt_exactly_once(
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-nested-normal",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -181,12 +181,12 @@ fn nested_flow_unknown_child_append_retains_the_parent_obligation(
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-nested-child-timeout",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -258,12 +258,12 @@ fn nested_flow_transient_child_append_timeout_preserves_child_receipt(
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-nested-child-retry",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -346,12 +346,12 @@ fn nested_flow_drop_path_preserves_child_receipts_after_a_first_append_failure(
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-nested-drop-multi",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(
@@ -425,12 +425,12 @@ fn nested_flow_drop_post_dispatch_flushes_buffered_child_receipt(
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
-    let session_id = kernel.open_session(agent_kp.public_key().to_hex(), vec![cap.clone()])?;
+    let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         "req-chio-nested-child-dropped",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
     let request = make_request_with_arguments(

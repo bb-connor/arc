@@ -40,7 +40,7 @@ impl Fixture {
         )?;
         let request: ToolCallRequest = serde_json::from_value(json!({
             "request_id": "release-output-binding", "capability": capability,
-            "agent_id": signer.public_key().to_hex(), "arguments": {},
+            "agent_id": signer.public_key().id().to_hex(), "arguments": {},
             "server_id": "tool-outcome-test-server", "tool_name": "tool-outcome-test-tool"
         }))?;
         let (raw, _) = test_support::returned_value(

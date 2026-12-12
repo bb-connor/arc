@@ -976,7 +976,7 @@ pub(super) fn make_governed_call_chain_continuation_token(
             parent_receipt_id: fixture.call_chain.parent_receipt_id.clone(),
             parent_receipt_hash: fixture.parent_receipt_hash.map(str::to_string),
             parent_session_anchor: Some(fixture.parent_session_anchor),
-            current_subject: fixture.subject.to_hex(),
+            current_subject: fixture.subject.to_text(),
             delegator_subject: fixture.call_chain.delegator_subject.clone(),
             origin_subject: fixture.call_chain.origin_subject.clone(),
             parent_capability_id: None,
@@ -1038,7 +1038,7 @@ pub(super) fn make_credit_bond(fixture: CreditBondFixture<'_>) -> SignedCreditBo
         generated_at: now.saturating_sub(1),
         filters: ExposureLedgerQuery {
             capability_id: Some(fixture.cap.id.clone()),
-            agent_subject: Some(fixture.cap.subject.to_hex()),
+            agent_subject: Some(fixture.cap.subject.id().to_hex()),
             tool_server: Some(fixture.server.to_string()),
             tool_name: Some(fixture.tool.to_string()),
             since: None,

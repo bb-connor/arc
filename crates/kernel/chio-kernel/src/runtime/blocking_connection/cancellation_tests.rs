@@ -214,7 +214,7 @@ fn request() -> TestResult<ToolCallRequest> {
         capability: capability.clone(),
         tool_name: "work".into(),
         server_id: "blocking-adapter".into(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments: serde_json::json!({"record": "R2-007"}),
         dpop_proof: None,
         execution_nonce: None,

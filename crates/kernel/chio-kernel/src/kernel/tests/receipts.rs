@@ -583,7 +583,10 @@ fn kernel_persists_child_receipts_to_sqlite_store() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -628,7 +631,7 @@ fn kernel_persists_child_receipts_to_sqlite_store() {
     let context = make_operation_context(
         &session_id,
         "nested-tool-sqlite-1",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -695,7 +698,10 @@ fn nested_admission_denied_while_rss_shedding() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -741,7 +747,7 @@ fn nested_admission_denied_while_rss_shedding() {
     let context = make_operation_context(
         &session_id,
         "nested-rss-shed",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -855,7 +861,7 @@ fn non_tool_admission_denied_while_rss_shedding() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     // Sanity: with shedding OFF the non-tool admission helper passes (valid cap).
     kernel
@@ -888,14 +894,17 @@ fn session_tool_call_records_incomplete_terminal_state() {
         300,
     );
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![capability.clone()])
+        .open_session(
+            agent_kp.public_key().id().to_hex(),
+            vec![capability.clone()],
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
     let context = make_operation_context(
         &session_id,
         "incomplete-tool-call",
-        &agent_kp.public_key().to_hex(),
+        &agent_kp.public_key().id().to_hex(),
     );
     let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
@@ -1241,7 +1250,7 @@ fn checkpoint_triggers_at_100_receipts() {
                 capability: cap.clone(),
                 tool_name: "echo".to_string(),
                 server_id: "srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({}),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1296,7 +1305,7 @@ fn concurrent_receipt_checkpointing_keeps_contiguous_batches() {
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
     let kernel = std::sync::Arc::new(kernel);
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     let handles = (0..12)
         .map(|i| {
@@ -1375,7 +1384,7 @@ fn checkpoint_counters_restore_when_store_is_reattached() {
     let cap = first_kernel
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     for i in 0..2 {
         first_kernel
@@ -1493,7 +1502,7 @@ fn checkpoint_counters_refresh_across_kernels_sharing_store() {
     let cap = first_kernel
         .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
         .unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
 
     first_kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1606,7 +1615,7 @@ fn inclusion_proof_verifies_against_stored_checkpoint() {
                 capability: cap.clone(),
                 tool_name: "echo".to_string(),
                 server_id: "srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({}),
                 dpop_proof: None,
                 execution_nonce: None,
@@ -1673,7 +1682,7 @@ fn background_checkpoints_are_installed_at_store_attach_and_fire_off_the_request
                 capability: cap.clone(),
                 tool_name: "echo".to_string(),
                 server_id: "srv".to_string(),
-                agent_id: agent_kp.public_key().to_hex(),
+                agent_id: agent_kp.public_key().id().to_hex(),
                 arguments: serde_json::json!({ "i": i }),
                 dpop_proof: None,
                 execution_nonce: None,

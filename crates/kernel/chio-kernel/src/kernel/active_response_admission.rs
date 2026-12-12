@@ -6,9 +6,9 @@ use chio_core::capability::governance::{
 };
 use chio_core::capability::scope::Operation;
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::verify_wrapped_bytes;
+use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, KeyId, Signer};
 use chio_core::receipt::security::{ActiveDefenseReceiptBody, CorrelatedFindingReceiptBody};
-use chio_core::{canonical_json_bytes, CanonicalBytes, Hash, PublicKey, Signature, SigningBackend};
+use chio_core::{canonical_json_bytes, CanonicalBytes, Hash, PublicKey, Signature};
 use chio_security_types::ports::{
     ActionId, Digest32, OpaqueReceiptRef, RecordId, RESPONSE_AFFECTED_SET_DOMAIN,
 };
@@ -89,22 +89,16 @@ pub struct ActiveResponseSubmissionProof {
 }
 
 impl ActiveResponseSubmissionProof {
-    pub fn sign_with_backend(
+    pub fn sign(
         body: ActiveResponseSubmissionProofBody,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self, ActiveResponseSubmissionProofError> {
         body.validate()?;
         let expected_submitter = body.submitter.clone();
         let signing_body = active_response_submission_signing_body(&body)?;
-        let outcome = backend
-            .sign_wrapped_for_identity(
-                &expected_submitter,
-                ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
-                &signing_body,
-            )
+        let outcome = sign_wrapped_bytes(signer, ACTIVE_RESPONSE_SUBMISSION_SCHEMA, &signing_body)
             .map_err(|error| ActiveResponseSubmissionProofError::Signing(error.to_string()))?;
         if outcome.public_key != expected_submitter
-            || outcome.algorithm != expected_submitter.algorithm()
             || verify_wrapped_bytes(
                 &expected_submitter,
                 ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
@@ -114,7 +108,7 @@ impl ActiveResponseSubmissionProof {
             .is_err()
         {
             return Err(ActiveResponseSubmissionProofError::Signing(
-                "backend returned an invalid submitter identity or signature".to_string(),
+                "signer returned an invalid submitter identity or signature".to_string(),
             ));
         }
         Ok(Self {
@@ -689,12 +683,13 @@ fn validate_active_response_submission(
     now_unix_ms: u64,
 ) -> Result<(), KernelError> {
     let body = &proof.body;
-    let plan_submitter = parse_canonical_public_key(plan.submitter.as_str(), "submitter")?;
+    let plan_submitter = KeyId::from_hex(plan.submitter.as_str())
+        .map_err(|error| denied(&format!("invalid submitter key ID: {error}")))?;
     if body.action_id != plan.action_id
         || body.tenant_id != plan.tenant_id
         || body.plan_body_hash != plan_body_hash
         || body.governed_intent_hash != governed_intent_hash
-        || body.submitter != plan_submitter
+        || body.submitter.id() != plan_submitter
     {
         return Err(denied(
             "signed submission proof does not exactly match the active-response plan and governed intent",
@@ -872,11 +867,21 @@ fn validate_capability_bindings(
         ));
     }
 
-    let executor = parse_canonical_public_key(
+    validate_executor_subject(
         plan.operator_capability.executor_subject.as_str(),
-        "executor subject",
-    )?;
-    if executor != capability.subject || governed.executor_subject() != &capability.subject {
+        governed.executor_subject(),
+        &capability.subject,
+    )
+}
+
+fn validate_executor_subject(
+    encoded: &str,
+    governed: &PublicKey,
+    capability: &PublicKey,
+) -> Result<(), KernelError> {
+    let executor = KeyId::from_hex(encoded)
+        .map_err(|error| denied(&format!("invalid executor subject key ID: {error}")))?;
+    if executor != capability.id() || governed != capability {
         return Err(denied(
             "executor subject does not match the verified operator capability subject",
         ));
@@ -1000,15 +1005,6 @@ fn affected_set_hash(plan: &ResponsePlanAuthorizationBody) -> Result<Digest32, K
     preimage.extend_from_slice(RESPONSE_AFFECTED_SET_DOMAIN);
     preimage.extend_from_slice(&canonical);
     Ok(Digest32::new(*chio_core::sha256(&preimage).as_bytes()))
-}
-
-fn parse_canonical_public_key(value: &str, label: &str) -> Result<PublicKey, KernelError> {
-    let key = PublicKey::from_hex(value)
-        .map_err(|error| denied(&format!("{label} is not a valid public key: {error}")))?;
-    if key.to_hex() != value {
-        return Err(denied(&format!("{label} is not canonically encoded")));
-    }
-    Ok(key)
 }
 
 fn map_active_response_finding_authority_error(

@@ -158,7 +158,7 @@ impl DpopRoute {
             capability: self.capability.clone(),
             tool_name: TOOL.to_owned(),
             server_id: SERVER.to_owned(),
-            agent_id: self.capability.subject.to_hex(),
+            agent_id: self.capability.subject.id().to_hex(),
             arguments: arguments(),
             dpop_proof: Some(proof.clone()),
             execution_nonce: None,

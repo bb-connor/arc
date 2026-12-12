@@ -772,7 +772,7 @@ impl ChioKernel {
         tenant_id: Option<String>,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolDebitError> {
         if request.operation_context.agent_id
-            != request.purchase_context.capability.subject.to_hex()
+            != request.purchase_context.capability.subject.id().to_hex()
         {
             return Err(FindingPoolDebitError::PurchaserMismatch);
         }
@@ -878,7 +878,7 @@ impl ChioKernel {
         if purchase.accepted_price.units == 0 {
             return Err(FindingPoolDebitError::ZeroAmount);
         }
-        let payer_key = PublicKey::from_hex(&purchase.payer_key_hex)
+        let payer_key = PublicKey::from_text(&purchase.payer_key_hex)
             .map_err(|_| FindingPoolDebitError::InvalidField("payer_key_hex"))?;
         if purchase.purchase_intent_id != *candidate_purchase_id
             || payer_key != verified.purchaser_key

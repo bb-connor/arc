@@ -30,7 +30,7 @@ impl ChioKernel {
                 "original capability identity does not match".into(),
             ));
         }
-        self.validate_non_tool_capability(&capability, &expected_subject.to_hex())?;
+        self.validate_non_tool_capability(&capability, &expected_subject.id().to_hex())?;
         Ok(capability)
     }
 
@@ -126,7 +126,7 @@ impl ChioKernel {
         &self,
         capability: &CapabilityToken,
     ) -> Result<(), KernelError> {
-        self.validate_non_tool_capability(capability, &capability.subject.to_hex())?;
+        self.validate_non_tool_capability(capability, &capability.subject.id().to_hex())?;
         self.record_observed_capability_snapshot(capability)?;
         self.register_expiring_budget_parent(
             capability.id.clone(),

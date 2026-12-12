@@ -426,22 +426,22 @@ fn unavailable_clock_retains_unsigned_fault_until_idle_recovery() {
 }
 
 struct RecoveringSigner {
-    backend: Arc<dyn chio_core::crypto::SigningBackend>,
+    backend: Arc<dyn chio_core::crypto::Signer>,
     ready: AtomicBool,
     calls: AtomicU64,
 }
 
-impl chio_core::crypto::SigningBackend for RecoveringSigner {
+impl chio_core::crypto::Signer for RecoveringSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         self.backend.public_key()
     }
-    fn sign_bytes(
+    fn sign(
         &self,
         bytes: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<chio_core::Signature, chio_core::Error> {
+    ) -> Result<chio_core::crypto::SigningOutcome, chio_core::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.ready.load(Ordering::SeqCst) {
-            self.backend.sign_bytes(bytes)
+            self.backend.sign(bytes)
         } else {
             Err(chio_core::Error::InvalidSignature(
                 "signing temporarily unavailable".into(),
@@ -534,12 +534,12 @@ fn unsigned_child_survives_clock_outage_and_kernel_teardown() {
 }
 
 struct LockInspectingSigner {
-    backend: Arc<dyn chio_core::crypto::SigningBackend>,
+    backend: Arc<dyn chio_core::crypto::Signer>,
     kernel: Mutex<std::sync::Weak<ChioKernel>>,
     lock_held: AtomicBool,
 }
 
-impl chio_core::crypto::SigningBackend for LockInspectingSigner {
+impl chio_core::crypto::Signer for LockInspectingSigner {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
         if let Some(kernel) = self.kernel.lock().unwrap().upgrade() {
             self.lock_held.store(
@@ -549,11 +549,11 @@ impl chio_core::crypto::SigningBackend for LockInspectingSigner {
         }
         self.backend.public_key()
     }
-    fn sign_bytes(
+    fn sign(
         &self,
         bytes: chio_core::crypto::SigningMessage<'_>,
-    ) -> Result<chio_core::Signature, chio_core::Error> {
-        self.backend.sign_bytes(bytes)
+    ) -> Result<chio_core::crypto::SigningOutcome, chio_core::Error> {
+        self.backend.sign(bytes)
     }
 }
 

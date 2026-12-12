@@ -31,4 +31,4 @@ pub(crate) use receipt_scopes::{
     scope_pre_invocation_guard_output, GovernedCallChainReceiptEvidence,
 };
 pub use receipt_scopes::{scope_receipt_ids_for_current_thread, ReceiptIdScope};
-pub use signing::sign_receipt_body_with_backend;
+pub use signing::sign_receipt_body;

@@ -1195,7 +1195,7 @@ impl ThresholdApprovalReplayReservationV1 {
                 || token.issued_at >= proposal.body.proposal_deadline
                 || token.expires_at > proposal.body.proposal_deadline
                 || !token_ids.insert(token.id.clone())
-                || !approvers.insert(token.approver.to_hex())
+                || !approvers.insert(token.approver.id().to_hex())
             {
                 return Err(
                     crate::admission_operation::AdmissionOperationStoreError::Invariant(

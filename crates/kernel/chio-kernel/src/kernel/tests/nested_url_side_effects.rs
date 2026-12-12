@@ -283,14 +283,14 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
     let nonce_binding = binding_for_request(&capability, &request);
     let nonce = mint_nonce_for_request(&kernel, &capability, &request, &nonce_config);
     let session_id = kernel.open_session(
-        agent_keypair.public_key().to_hex(),
+        agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         &request.request_id,
-        &agent_keypair.public_key().to_hex(),
+        &agent_keypair.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -385,14 +385,14 @@ fn nested_notification_before_url_elicitation_is_terminal_without_child_receipt(
         "nested-notification-server",
     );
     let session_id = kernel.open_session(
-        agent_keypair.public_key().to_hex(),
+        agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         &request.request_id,
-        &agent_keypair.public_key().to_hex(),
+        &agent_keypair.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -457,14 +457,14 @@ fn nested_url_elicitation_surfaces_cancellation_receipt_failure(
         "nested-notification-server",
     );
     let session_id = kernel.open_session(
-        agent_keypair.public_key().to_hex(),
+        agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         &request.request_id,
-        &agent_keypair.public_key().to_hex(),
+        &agent_keypair.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,
@@ -524,14 +524,14 @@ fn cancellation_poll_before_url_elicitation_records_ambiguous_dispatch(
         "nested-cancellation-poll-server",
     );
     let session_id = kernel.open_session(
-        agent_keypair.public_key().to_hex(),
+        agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         &request.request_id,
-        &agent_keypair.public_key().to_hex(),
+        &agent_keypair.public_key().id().to_hex(),
     );
     kernel.begin_session_request(&context, OperationKind::ToolCall, true)?;
 
@@ -606,14 +606,14 @@ fn nested_flow_revalidates_after_credential_reservation() -> Result<(), Box<dyn 
     let nonce_binding = binding_for_request(&capability, &request);
     let nonce = mint_nonce_for_request(&kernel, &capability, &request, &nonce_config);
     let session_id = kernel.open_session(
-        agent_keypair.public_key().to_hex(),
+        agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
         &request.request_id,
-        &agent_keypair.public_key().to_hex(),
+        &agent_keypair.public_key().id().to_hex(),
     );
     let operation = ToolCallOperation {
         dpop_proof: None,

@@ -92,7 +92,7 @@ impl ChioKernel {
         Ok(Some(BudgetCumulativeApprovalRequest {
             operation_id: admission.operation_id().to_owned(),
             account_key: BudgetCumulativeApprovalAccountKey {
-                authority_id: constraint.authority_id.to_hex(),
+                authority_id: constraint.authority_id.id().to_hex(),
                 owner_id: constraint.owner_id,
                 approval_budget_id: constraint.approval_budget_id,
                 approval_budget_epoch: constraint.approval_budget_epoch,

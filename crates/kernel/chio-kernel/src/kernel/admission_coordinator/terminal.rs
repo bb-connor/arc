@@ -1408,7 +1408,7 @@ impl ChioKernel {
                     budget_remaining: financial_budget_remaining(budget_total, payment.reconcile.committed_cost_units_after)?,
                     budget_total,
                     delegation_depth: crate::receipt_support::checked_receipt_count(request.capability.delegation_chain.len(), "delegation depth")?,
-                    root_budget_holder: request.capability.issuer.to_hex(),
+                    root_budget_holder: request.capability.issuer.id().to_hex(),
                     payment_reference,
                     settlement_status: payment_pricing.as_ref().map_or(SettlementStatus::Settled, DurablePaymentPricing::settlement_status),
                     cost_breakdown: Some(payment_pricing::payment_cost_breakdown(&payment.journal, payment.amount_units, payment_pricing.as_ref())),

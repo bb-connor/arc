@@ -71,7 +71,7 @@ impl ChioKernel {
         let now = i64::try_from(self.trusted_now_millis()?.as_secs())
             .map_err(|_| chio_security_types::clock::ClockError::Overflow)?;
         let binding = crate::execution_nonce::NonceBinding {
-            subject_id: cap.subject.to_hex(),
+            subject_id: cap.subject.id().to_hex(),
             request_id: request.request_id.clone(),
             capability_id: cap.id.clone(),
             tool_server: request.server_id.clone(),
@@ -260,7 +260,7 @@ impl ChioKernel {
             })?
             .parameter_hash;
         let expected = crate::execution_nonce::NonceBinding {
-            subject_id: cap.subject.to_hex(),
+            subject_id: cap.subject.id().to_hex(),
             capability_id: cap.id.clone(),
             tool_server: request.server_id.clone(),
             tool_name: request.tool_name.clone(),

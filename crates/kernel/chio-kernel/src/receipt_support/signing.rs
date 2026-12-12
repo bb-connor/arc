@@ -1,8 +1,8 @@
 use crate::*;
 
-/// Sign an already-assembled [`ChioReceiptBody`] with an arbitrary
-/// [`SigningBackend`], recomputing `content_hash`
-/// inside the trust boundary (WYSIWYS).
+/// Sign an already-assembled [`ChioReceiptBody`] with a Receipt-role
+/// [`ReceiptSigner`](chio_kernel_core::ReceiptSigner), recomputing
+/// `content_hash` inside the trust boundary (WYSIWYS).
 ///
 /// Delegates to `chio_kernel_core::sign_receipt`, the production
 /// recompute-and-refuse primitive, so this signing path is held to the
@@ -14,7 +14,7 @@ use crate::*;
 /// `sha256_hex(canonical_content)` and refuses to sign when it disagrees with
 /// `body.content_hash`, closing the render-A / sign-B forgery on this path
 /// too rather than leaving it as a caller-hash-trust seam. This wrapper and the
-/// ordinary inline path bind the same canonical body for the same backend and
+/// ordinary inline path bind the same canonical body for the same signer and
 /// content. Fresh randomized signatures need not be byte-identical.
 ///
 /// Callers that genuinely cannot carry the content preimage (the thin transport
@@ -28,48 +28,32 @@ use crate::*;
 /// Returns [`KernelError::ReceiptSigningFailed`] when:
 /// - the body's claimed `content_hash` does not match
 ///   `sha256_hex(canonical_content)` (fail-closed: render-A / sign-B refused), OR
-/// - the body's `kernel_key` does not match the backend's public key
+/// - the body's `kernel_key` does not match the signer's public key
 ///   (fail-closed: the signing path refuses to issue a signature that would not
 ///   verify), OR
 /// - canonical signing fails.
-pub fn sign_receipt_body_with_backend(
+pub fn sign_receipt_body(
     body: ChioReceiptBody,
-    backend: &dyn chio_core::crypto::SigningBackend,
+    signer: &chio_kernel_core::ReceiptSigner<'_>,
     canonical_content: &[u8],
 ) -> Result<ChioReceipt, KernelError> {
-    chio_kernel_core::sign_receipt(body, backend, canonical_content).map_err(|error| {
-        use chio_kernel_core::ReceiptSigningError;
-        let message = match error {
-            ReceiptSigningError::KernelKeyMismatch => {
-                "kernel signing key does not match receipt body kernel_key".to_string()
-            }
-            // WYSIWYS mismatch: the body claimed a `content_hash` the
-            // signer could not reproduce from `canonical_content`, so the
-            // signature is refused fail-closed.
-            ReceiptSigningError::ContentHashMismatch {
-                recomputed,
-                claimed,
-            } => format!(
-                "receipt content_hash mismatch: body claimed {claimed} but signer \
-                 recomputed {recomputed} over the canonical content (WYSIWYS refused)"
-            ),
-            ReceiptSigningError::SigningFailed(reason) => reason,
-        };
-        KernelError::ReceiptSigningFailed(message)
-    })
+    chio_kernel_core::sign_receipt(body, signer, canonical_content)
+        .map_err(crate::kernel::signing_authority::receipt_signing_failed)
 }
 
 #[cfg(test)]
 mod borrowed_preimage_tests {
-    //! `sign_receipt_body_with_backend` recomputes
+    //! `sign_receipt_body` recomputes
     //! `sha256_hex(canonical_content)` from the borrowed preimage slice before
     //! any signing work, so render-A / sign-B is refused fail-closed.
-    use chio_core::crypto::{Ed25519Backend, Keypair};
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
     use chio_core::receipt::body::ChioReceiptBody;
     use chio_core::receipt::decision::{Decision, ToolCallAction};
     use chio_core::receipt::kinds::TrustLevel;
+    use chio_kernel_core::ReceiptSigner;
+    use std::sync::Arc;
 
-    use super::sign_receipt_body_with_backend;
+    use super::sign_receipt_body;
     use crate::KernelError;
 
     const PREIMAGE: &[u8] = br#"{"q":"borrowed-preimage"}"#;
@@ -109,15 +93,17 @@ mod borrowed_preimage_tests {
     }
 
     #[test]
-    fn borrowed_hash_path_signs_matching_body() {
+    fn borrowed_hash_path_signs_matching_body() -> Result<(), chio_kernel_core::ReceiptSigningError>
+    {
         // A body whose claimed `content_hash` matches the borrowed preimage must
         // sign: the borrowed-slice recompute agrees, so the hash check admits
         // the legitimate receipt.
         let kp = Keypair::from_seed(&seed());
-        let backend = Ed25519Backend::new(kp.clone());
+        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp.clone()));
+        let signer = ReceiptSigner::new(&role)?;
         let body = body_for(kp.public_key(), chio_core::crypto::sha256_hex(PREIMAGE));
 
-        let receipt = sign_receipt_body_with_backend(body, &backend, PREIMAGE)
+        let receipt = sign_receipt_body(body, &signer, PREIMAGE)
             .expect("matching body must sign through the borrowed-slice recompute path");
         assert!(
             receipt
@@ -125,20 +111,23 @@ mod borrowed_preimage_tests {
                 .expect("produced signature must verify"),
             "produced signature must verify under the signing key"
         );
+        Ok(())
     }
 
     #[test]
-    fn borrowed_hash_path_refuses_render_a_sign_b() {
+    fn borrowed_hash_path_refuses_render_a_sign_b(
+    ) -> Result<(), chio_kernel_core::ReceiptSigningError> {
         // WYSIWYS: the body binds `content_hash` to PREIMAGE but the
         // signer is handed a DIFFERENT preimage. The borrowed-slice recompute
         // must disagree and refuse, proving the clone-free hash check still
         // recomputes-and-refuses (case 4 must not weaken the gate).
         let kp = Keypair::from_seed(&seed());
-        let backend = Ed25519Backend::new(kp.clone());
+        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp.clone()));
+        let signer = ReceiptSigner::new(&role)?;
         let body = body_for(kp.public_key(), chio_core::crypto::sha256_hex(PREIMAGE));
         let attacker_preimage = br#"{"q":"a-different-thing"}"#;
 
-        let err = sign_receipt_body_with_backend(body, &backend, attacker_preimage)
+        let err = sign_receipt_body(body, &signer, attacker_preimage)
             .expect_err("render-A / sign-B must fail closed on the borrowed-slice path");
         match err {
             KernelError::ReceiptSigningFailed(message) => {
@@ -150,5 +139,25 @@ mod borrowed_preimage_tests {
             }
             other => panic!("expected ReceiptSigningFailed, got {other:?}"),
         }
+        Ok(())
+    }
+
+    #[test]
+    fn borrowed_hash_path_refuses_a_different_receipt_key(
+    ) -> Result<(), chio_kernel_core::ReceiptSigningError> {
+        let role = RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(&seed())),
+        );
+        let signer = ReceiptSigner::new(&role)?;
+        let body = body_for(
+            Keypair::from_seed(&[45; 32]).public_key(),
+            chio_core::crypto::sha256_hex(PREIMAGE),
+        );
+        assert!(matches!(
+            sign_receipt_body(body, &signer, PREIMAGE),
+            Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("kernel_key")
+        ));
+        Ok(())
     }
 }

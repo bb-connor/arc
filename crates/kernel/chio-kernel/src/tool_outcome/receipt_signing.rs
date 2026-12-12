@@ -1,7 +1,6 @@
 //! Retained public signing selection, never a signing permit or private key.
 
 use super::*;
-use chio_core::crypto::SigningAlgorithm;
 use chio_core::PublicKey;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,8 +38,7 @@ impl RawInvocationOutcomeV1 {
         let Ok(request) = self.recovery_request() else {
             return false;
         };
-        identity.public_key.algorithm() == SigningAlgorithm::Ed25519
-            && identity.public_key == request.capability.issuer
+        identity.public_key == request.capability.issuer
             && request.federated_origin_kernel_id.is_none()
             && matches!(self.output, InvocationOutputV1::Value { .. })
             && self.security_invocation_context.is_none()

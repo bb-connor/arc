@@ -141,9 +141,7 @@ impl ChioKernel {
         // Maintenance permits only the explicit original classical selection
         // equal to this immutable capability issuer. The receipt cannot select
         // its own trusted key, and a later installed signer does not replace it.
-        if request.capability.issuer.algorithm() != chio_core::crypto::SigningAlgorithm::Ed25519
-            || receipt.kernel_key != request.capability.issuer
-        {
+        if receipt.kernel_key != request.capability.issuer {
             return Err(KernelError::DurableAdmission(
                 "compacted replay receipt does not match the independently selected signer".into(),
             ));

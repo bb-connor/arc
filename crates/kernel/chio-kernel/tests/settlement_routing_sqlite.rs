@@ -287,7 +287,7 @@ fn request(request_id: &str, capability: &CapabilityToken) -> ToolCallRequest {
         capability: capability.clone(),
         tool_name: "charge".to_string(),
         server_id: "settlement".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         arguments: serde_json::json!({ "units": 100 }),
         dpop_proof: None,
         execution_nonce: None,

@@ -531,9 +531,9 @@ impl<'a> PostEffectObligation<'a> {
                     fault.body.timestamp = now.as_secs();
                     fault.observe_fault_timestamp(now.get());
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        chio_kernel_core::sign_receipt_with_handle(
+                        crate::kernel::signing_authority::sign_receipt_with_handle(
                             fault.body.clone(),
-                            self.kernel.signing_authority.backend.as_ref(),
+                            Arc::clone(&self.kernel.signing_authority.backend),
                             chio_core::receipt::signing::ReceiptSigningHandle::from_content_preimage(
                                 fault.canonical_content.clone(),
                             ),

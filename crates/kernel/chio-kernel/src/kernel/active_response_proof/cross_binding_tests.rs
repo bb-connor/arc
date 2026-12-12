@@ -65,7 +65,7 @@ fn fixture(
             capability_id: id("proof-cross-binding-capability")?,
             capability_digest: Digest32::new([30; 32]),
             expires_at_unix_ms: 70_000,
-            executor_subject: id(&identity.subject().to_hex())?,
+            executor_subject: id(&identity.subject().id().to_hex())?,
         },
         approval_requirement: ResponseApprovalRequirement::Governed {
             policy_id: id("proof-cross-binding-governance")?,
@@ -376,7 +376,8 @@ fn terminal_executor_binding_fixture(
     let anchor = build_active_response_operation_anchor(
         crate::kernel::active_response_operation_binding::ActiveResponseOperationAnchorInput {
             response_plan: plan,
-            executor_authority: request.executor_authority(),
+            executor_authority_id: request.executor_authority().authority_id(),
+            executor_authority_generation: request.executor_authority().generation(),
             authorized_at_unix_ms: request.authorized_at_unix_ms(),
             authorization_capability_hash: request.authorization_capability_hash(),
             governed_intent_hash: request.governed_intent_hash(),

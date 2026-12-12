@@ -18,7 +18,7 @@ use crate::tool_outcome::tests::{
     prepared_operation, projection_context, projection_context_under, provider_attempt, resolve,
     returned, successor_fence,
 };
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::Keypair;
 use chio_core_types::economic_continuity::{
     verify_economic_effect_cancellation_advance, verify_economic_state_batch_advance,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
@@ -440,7 +440,7 @@ fn economic_cancellation(
         namespace: "economy-prod".to_owned(),
         signer_key_id: "anchor-key-1".to_owned(),
         signer_key_epoch: 1,
-        signer_public_key: PublicKey::from_bytes(&keypair.public_key_bytes())?,
+        signer_public_key: keypair.public_key(),
     };
     let mut slot = EconomicEffectSlotV1 {
         schema: CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA.to_owned(),

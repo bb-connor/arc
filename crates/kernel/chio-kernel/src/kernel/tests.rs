@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use super::*;
 use crate::admission_operation::{
     AdmissionAttachment, AdmissionBeginResult, AdmissionCaptureError, AdmissionCommandResult,
@@ -342,3 +340,6 @@ mod receipt_namespace;
 mod evidence_recovery;
 #[path = "tests/obligation_capacity.rs"]
 mod obligation_capacity;
+
+#[path = "key_resolver/tests.rs"]
+mod key_resolver_tests;

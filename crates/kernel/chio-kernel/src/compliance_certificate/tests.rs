@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::{Ed25519Backend, Keypair};
+use chio_core::crypto::Keypair;
 
 fn body(session_id: &str, receipt_count: u64) -> SessionComplianceCertificateBody {
     SessionComplianceCertificateBody {
@@ -14,11 +14,9 @@ fn body(session_id: &str, receipt_count: u64) -> SessionComplianceCertificateBod
 #[test]
 fn verification_refuses_unwrapped_and_foreign_id_signatures() {
     let key = Keypair::from_seed(&[7; 32]);
-    let mut cert = issue_session_compliance_certificate(
-        body("sess-wrapper-refusal", 3),
-        &Ed25519Backend::new(key.clone()),
-    )
-    .unwrap();
+    let mut cert =
+        issue_session_compliance_certificate(body("sess-wrapper-refusal", 3), &key.clone())
+            .unwrap();
     verify_session_compliance_certificate(&cert, &key.public_key()).unwrap();
     for (label, signature) in crate::wrapper_refusals::refused_signatures(&key, &cert.body) {
         cert.signature = signature;
@@ -35,11 +33,8 @@ fn verification_refuses_unwrapped_and_foreign_id_signatures() {
 #[test]
 fn verification_refuses_a_certificate_from_an_unexpected_signer() {
     let key = Keypair::from_seed(&[7; 32]);
-    let cert = issue_session_compliance_certificate(
-        body("sess-unexpected-signer", 1),
-        &Ed25519Backend::new(key),
-    )
-    .unwrap();
+    let cert =
+        issue_session_compliance_certificate(body("sess-unexpected-signer", 1), &key).unwrap();
     assert!(matches!(
         verify_session_compliance_certificate(&cert, &Keypair::from_seed(&[8; 32]).public_key()),
         Err(ComplianceCertificateError::UntrustedSigner)
@@ -49,11 +44,8 @@ fn verification_refuses_a_certificate_from_an_unexpected_signer() {
 #[test]
 fn certificate_body_with_an_extra_member_changes_signed_bytes_and_fails() {
     let key = Keypair::from_seed(&[7; 32]);
-    let cert = issue_session_compliance_certificate(
-        body("sess-extra-member", 2),
-        &Ed25519Backend::new(key.clone()),
-    )
-    .unwrap();
+    let cert =
+        issue_session_compliance_certificate(body("sess-extra-member", 2), &key.clone()).unwrap();
     verify_session_compliance_certificate(&cert, &key.public_key()).unwrap();
 
     let mut extended_body = serde_json::to_value(&cert.body).unwrap();

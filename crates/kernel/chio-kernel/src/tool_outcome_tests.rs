@@ -235,7 +235,7 @@ fn request_for(
     serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": issuer.public_key().to_hex(),
+        "agent_id": issuer.public_key().id().to_hex(),
         "arguments": {},
         "server_id": server_id,
         "tool_name": tool_name,
@@ -524,7 +524,7 @@ fn raw_outcome_has_one_canonical_bounded_encoding() {
             "\"tool_server\":\"server\",\"transport_terminal_evidence_digest\":\"{terminal_digest}\"}}"
         ),
         operation_id = operation_id.as_str(),
-        receipt_key = Keypair::from_seed(&[0x72; 32]).public_key().to_hex(),
+        receipt_key = Keypair::from_seed(&[0x72; 32]).public_key().id().to_hex(),
         request_json = serde_json::to_string(&request_canonical_json).unwrap(),
         terminal_digest = "a".repeat(64),
     );
@@ -595,7 +595,7 @@ fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
     .unwrap();
     let request = ToolCallRequest {
         request_id: "request-credential-retention".into(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         capability,
         tool_name: "tool-1".into(),
         server_id: "server-1".into(),
@@ -705,7 +705,7 @@ fn raw_outcome_preserves_and_revalidates_authoritative_security_context() {
     .unwrap();
     let request = ToolCallRequest {
         request_id: "request-security-context".to_string(),
-        agent_id: capability.subject.to_hex(),
+        agent_id: capability.subject.id().to_hex(),
         capability,
         tool_name: "tool-1".to_string(),
         server_id: "server-1".to_string(),

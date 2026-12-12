@@ -134,7 +134,9 @@ impl ChioKernel {
         self.validate_delegation_admission(&request.capability)
             .map_err(denied)?;
         check_subject_binding(&request.capability, &request.agent_id).map_err(denied)?;
-        let submitter = chio_core::PublicKey::from_hex(&request.agent_id).map_err(denied)?;
+        // `check_subject_binding` above proved `agent_id` names this subject.
+        let submitter = request.capability.subject.clone();
+
         let matching = resolve_required_matching_grants(
             &request.capability,
             &request.tool_name,

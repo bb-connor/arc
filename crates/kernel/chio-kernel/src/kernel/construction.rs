@@ -1056,11 +1056,6 @@ impl ChioKernel {
         &mut self,
         authority: chio_core::crypto::PublicKey,
     ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
-        if authority.algorithm() != chio_core::crypto::SigningAlgorithm::Ed25519
-            || authority.is_weak_ed25519()
-        {
-            return Err(crate::finding_pool::FindingPoolLedgerError::InvalidAllocationAuthority);
-        }
         self.finding_pool_allocation_authority = Some(authority);
         Ok(())
     }
@@ -1344,10 +1339,12 @@ impl ChioKernel {
                 .capability_trust_roots_write_lock
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut next: HashMap<String, chio_core::capability::attenuation::ScopeHash> =
-                HashMap::new();
+            let mut next: HashMap<
+                chio_core::crypto::KeyId,
+                chio_core::capability::attenuation::ScopeHash,
+            > = HashMap::new();
             for (issuer, root) in roots {
-                next.insert(issuer.to_hex(), root);
+                next.insert(issuer.id(), root);
             }
             self.capability_trust_roots.store(Arc::new(next));
         }
@@ -1367,9 +1364,11 @@ impl ChioKernel {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let current = self.capability_trust_roots.load_full();
-        let mut next: HashMap<String, chio_core::capability::attenuation::ScopeHash> =
-            (*current).clone();
-        let prev = next.insert(issuer.to_hex(), root);
+        let mut next: HashMap<
+            chio_core::crypto::KeyId,
+            chio_core::capability::attenuation::ScopeHash,
+        > = (*current).clone();
+        let prev = next.insert(issuer.id(), root);
         self.capability_trust_roots.store(Arc::new(next));
         prev
     }
@@ -1380,14 +1379,15 @@ impl ChioKernel {
     /// rotations cannot tear an in-flight verification.
     pub(crate) fn capability_trust_root_resolver_snapshot(
         &self,
-    ) -> impl Fn(&chio_core::PublicKey) -> Option<chio_core::capability::attenuation::ScopeHash>
+    ) -> impl Fn(&chio_core::crypto::KeyId) -> Option<chio_core::capability::attenuation::ScopeHash>
            + Send
            + Sync
            + 'static {
-        let snapshot: Arc<HashMap<String, chio_core::capability::attenuation::ScopeHash>> =
-            self.capability_trust_roots.load_full();
-        move |issuer: &chio_core::PublicKey| -> Option<chio_core::capability::attenuation::ScopeHash> {
-            snapshot.get(&issuer.to_hex()).cloned()
+        let snapshot: Arc<
+            HashMap<chio_core::crypto::KeyId, chio_core::capability::attenuation::ScopeHash>,
+        > = self.capability_trust_roots.load_full();
+        move |issuer: &chio_core::crypto::KeyId| -> Option<chio_core::capability::attenuation::ScopeHash> {
+            snapshot.get(issuer).cloned()
         }
     }
 
@@ -1518,12 +1518,12 @@ impl ChioKernel {
     }
 
     /// Local kernel identifier used in bilateral co-signing. Falls back
-    /// to the hex encoding of the signing public key.
+    /// to the `KeyId` hex of the signing public key.
     pub fn federation_local_kernel_id(&self) -> String {
         if let Some(id) = self.federation_local_kernel_id.load_full().as_ref() {
             return id.clone();
         }
-        self.config.keypair.public_key().to_hex()
+        self.config.keypair.public_key().id().to_hex()
     }
 
     /// Post-sign hook. Invoked immediately after

@@ -309,7 +309,7 @@ fn reconcile_by_nonce_stamps_grant_budget_not_reservation_exposure() {
     assert_eq!(parsed.cost_charged, 30);
     // A root reservation carries no delegation: depth 0, root is the grant holder.
     assert_eq!(parsed.delegation_depth, 0);
-    assert_eq!(parsed.root_budget_holder, cap.issuer.to_hex());
+    assert_eq!(parsed.root_budget_holder, cap.issuer.id().to_hex());
 }
 
 #[test]
@@ -478,7 +478,7 @@ fn reconcile_by_nonce_stamps_delegated_lineage() {
     );
     assert_eq!(
         parsed.root_budget_holder,
-        fixture.child_a.issuer.to_hex(),
+        fixture.child_a.issuer.id().to_hex(),
         "a delegated reservation must stamp the true root budget holder"
     );
 

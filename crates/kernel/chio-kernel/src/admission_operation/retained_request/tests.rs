@@ -39,7 +39,7 @@ fn fixture() -> TestResult<(RetainedToolAdmissionRequestV1, AdmissionOperationBi
     )?;
     let request: ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": "retained-request", "capability": capability,
-        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().to_hex(),
+        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().id().to_hex(),
         "arguments": {"private_argument": "withheld"},
     }))?;
     let matching = [MatchingGrant {

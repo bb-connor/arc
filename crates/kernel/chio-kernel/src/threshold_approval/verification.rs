@@ -173,7 +173,7 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
     let eligible = requirement
         .eligible_approvers
         .iter()
-        .map(|approver| approver.public_key.to_hex())
+        .map(|approver| approver.public_key.id().to_hex())
         .collect::<BTreeSet<_>>();
     let mut token_ids = BTreeSet::new();
     let mut token_digests = BTreeSet::new();
@@ -198,7 +198,7 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
                 "approval token binding or validity is invalid",
             ));
         }
-        if !eligible.contains(&token.approver.to_hex())
+        if !eligible.contains(&token.approver.id().to_hex())
             || !token.verify_integrity_embedded_key().map_err(|error| {
                 threshold_denied(&format!("approval token signature failed: {error}"))
             })?
@@ -210,7 +210,7 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
             .map_err(|error| threshold_denied(&format!("approval token digest failed: {error}")))?;
         if !token_ids.insert(token.id.clone())
             || !token_digests.insert(digest.clone())
-            || !signers.insert(token.approver.to_hex())
+            || !signers.insert(token.approver.id().to_hex())
         {
             return Err(threshold_denied("approval token set contains a duplicate"));
         }

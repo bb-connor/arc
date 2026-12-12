@@ -220,7 +220,7 @@ impl ThresholdApprovalProposalRegistration {
             server_id: context.matched_request.server_id().to_string(),
             tool_name: context.matched_request.tool_name().to_string(),
             eligible_approvers: threshold_eligible_map(&context.requirement)?,
-            submitter_fingerprint: context.submitter.as_ref().map(PublicKey::to_hex),
+            submitter_fingerprint: context.submitter.as_ref().map(|key| key.id().to_hex()),
             separation_of_duties: context.separation_of_duties,
         };
         registration.validate_for_creation(context, trusted_policy_authorities, now)?;
@@ -312,9 +312,9 @@ impl ThresholdApprovalProposalRegistration {
             ));
         }
         if let Some(fingerprint) = self.submitter_fingerprint.as_deref() {
-            // This is the full algorithm-aware public-key encoding, not a
-            // replay identifier. Current authority validation compares it with
-            // the authenticated typed submitter.
+            // This is the submitter's `KeyId` hex, the same form as each
+            // vote's approver fingerprint. Current authority validation
+            // compares it with the authenticated typed submitter.
             validate_collector_text(
                 fingerprint,
                 "submitter_fingerprint",
@@ -395,7 +395,7 @@ impl ThresholdApprovalProposalRegistration {
                 "threshold proposal separation-of-duties policy changed".to_string(),
             ));
         }
-        let current_submitter = context.submitter.as_ref().map(PublicKey::to_hex);
+        let current_submitter = context.submitter.as_ref().map(|key| key.id().to_hex());
         if self.submitter_fingerprint != current_submitter {
             return Err(ApprovalStoreError::Conflict(
                 "threshold proposal authenticated submitter changed".to_string(),
@@ -528,12 +528,7 @@ impl ThresholdApprovalVoteRecord {
                 "approval token expiry is outside the proposal window".to_string(),
             ));
         }
-        if token.approver.algorithm() != token.signature.algorithm() {
-            return Err(invalid(
-                "approval token signing algorithm is inconsistent".to_string(),
-            ));
-        }
-        let approver_fingerprint = token.approver.to_hex();
+        let approver_fingerprint = token.approver.id().to_hex();
         if !registration
             .eligible_approvers
             .values()
@@ -758,7 +753,8 @@ impl ThresholdApprovalProposalRecord {
         let digest = token
             .artifact_digest()
             .map_err(|error| ApprovalStoreError::Invalid(error.to_string()))?;
-        let fingerprint = token.approver.to_hex();
+        let fingerprint = token.approver.id().to_hex();
+
         for vote in &self.votes {
             if vote.token.id == token.id
                 || vote.token_digest == digest

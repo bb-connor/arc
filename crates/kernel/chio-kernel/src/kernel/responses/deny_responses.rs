@@ -29,7 +29,7 @@ impl ChioKernel {
             cap.delegation_chain.len(),
             "delegation depth",
         )?;
-        let root_budget_holder = cap.issuer.to_hex();
+        let root_budget_holder = cap.issuer.id().to_hex();
         let (payment_reference, settlement_status) =
             ReceiptSettlement::not_applicable().into_receipt_parts();
 
@@ -171,7 +171,7 @@ impl ChioKernel {
             cap.delegation_chain.len(),
             "delegation depth",
         )?;
-        let root_budget_holder = cap.issuer.to_hex();
+        let root_budget_holder = cap.issuer.id().to_hex();
         let (payment_reference, settlement_status) =
             ReceiptSettlement::not_applicable().into_receipt_parts();
         let budget_remaining =

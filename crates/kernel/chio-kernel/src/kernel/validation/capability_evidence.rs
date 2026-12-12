@@ -64,7 +64,9 @@ impl ChioKernel {
         self.capability_authority
             .check_issuer_lifecycle(&cap.issuer, cap.issued_at, now)
             .map_err(IssuerLifecycle)?;
-        let trusted = self.trusted_issuer_keys();
+        let keys = self
+            .capability_key_resolver()
+            .map_err(|error| Preparation(format!("capability issuer keys are invalid: {error}")))?;
         let peer_profile = self
             .capability_negotiation_for_remote(remote_kernel_id, now)
             .map_err(Preparation)?;
@@ -78,7 +80,7 @@ impl ChioKernel {
 
         chio_kernel_core::verify_capability_full_with_evidence(
             cap,
-            &trusted,
+            &keys,
             &clock,
             chio_kernel_core::CapabilityEvidenceContext {
                 features: chio_kernel_core::CapabilityFeatureContext {

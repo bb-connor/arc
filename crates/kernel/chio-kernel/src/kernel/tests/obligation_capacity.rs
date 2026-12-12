@@ -420,7 +420,7 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
     }));
     let read_invocations = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(ReadOnlyServer(Arc::clone(&read_invocations))));
-    let agent_id = request.capability.subject.to_hex();
+    let agent_id = request.capability.subject.id().to_hex();
     let session = kernel
         .open_session(agent_id.clone(), vec![request.capability.clone()])
         .expect("parent session");

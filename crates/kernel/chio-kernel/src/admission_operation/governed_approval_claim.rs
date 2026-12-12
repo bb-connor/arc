@@ -124,7 +124,10 @@ impl GovernedApprovalCredentialV1 {
             ));
         }
         let value = Self {
-            subject_id: AdmissionIdentifier::try_new("approval_subject", token.subject.to_hex())?,
+            subject_id: AdmissionIdentifier::try_new(
+                "approval_subject",
+                token.subject.id().to_hex(),
+            )?,
             request_id: AdmissionIdentifier::try_new("approval_request", &token.request_id)?,
             intent_hash: AdmissionDigest::try_new("approval_intent", &token.governed_intent_hash)?,
             token_digest: AdmissionDigest::try_new(
@@ -133,7 +136,7 @@ impl GovernedApprovalCredentialV1 {
             )?,
             approver_id: AdmissionIdentifier::try_new(
                 "approval_approver",
-                token.approver.to_hex(),
+                token.approver.id().to_hex(),
             )?,
             issued_at_unix_secs: token.issued_at,
             expires_at_unix_secs: token.expires_at,

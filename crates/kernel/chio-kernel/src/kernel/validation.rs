@@ -610,8 +610,8 @@ impl ChioKernel {
         if last_link.delegatee != cap.subject {
             return Err(KernelError::DelegationInvalid(format!(
                 "leaf capability subject {} does not match final delegation delegatee {}",
-                cap.subject.to_hex(),
-                last_link.delegatee.to_hex()
+                cap.subject.id().to_hex(),
+                last_link.delegatee.id().to_hex()
             )));
         }
 
@@ -662,11 +662,11 @@ impl ChioKernel {
         {
             let parent_scope = scope_from_capability_snapshot(parent_snapshot)?;
 
-            if parent_snapshot.subject_key != link.delegator.to_hex() {
+            if parent_snapshot.subject_key != link.delegator.id().to_hex() {
                 return Err(KernelError::DelegationInvalid(format!(
                     "delegation link {} delegator {} does not match parent capability subject {}",
                     index,
-                    link.delegator.to_hex(),
+                    link.delegator.id().to_hex(),
                     parent_snapshot.subject_key
                 )));
             }
@@ -702,7 +702,7 @@ impl ChioKernel {
             } else {
                 (
                     cap.id.clone(),
-                    cap.subject.to_hex(),
+                    cap.subject.id().to_hex(),
                     cap.scope.clone(),
                     cap.issued_at,
                     cap.expires_at,
@@ -710,11 +710,11 @@ impl ChioKernel {
                 )
             };
 
-            if child_subject_key != link.delegatee.to_hex() {
+            if child_subject_key != link.delegatee.id().to_hex() {
                 return Err(KernelError::DelegationInvalid(format!(
                     "delegation link {} delegatee {} does not match child capability subject {}",
                     index,
-                    link.delegatee.to_hex(),
+                    link.delegatee.id().to_hex(),
                     child_subject_key
                 )));
             }
@@ -758,7 +758,7 @@ impl ChioKernel {
 
     fn local_budget_event_authority(&self) -> BudgetEventAuthority {
         BudgetEventAuthority {
-            authority_id: format!("kernel:{}", self.config.keypair.public_key().to_hex()),
+            authority_id: format!("kernel:{}", self.config.keypair.public_key().id().to_hex()),
             lease_id: "single-node".to_string(),
             lease_epoch: 1,
         }

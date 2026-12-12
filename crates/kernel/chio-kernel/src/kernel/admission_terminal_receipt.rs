@@ -152,7 +152,7 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        let receipt_authority_id = format!("kernel:{}", self.public_key().to_hex());
+        let receipt_authority_id = format!("kernel:{}", self.public_key().id().to_hex());
         if terminal.kind() == AdmissionOperationKind::ToolDispatch
             && terminal.coordinator_authority_id() != receipt_authority_id
         {
@@ -411,7 +411,7 @@ impl ChioKernel {
                 "active_response_terminal_evidence": {
                     "executor_receipt_id": executor_receipt.id,
                     "executor_receipt_hash": sha256_hex(&executor_receipt_bytes),
-                    "executor_receipt_key": executor_receipt.kernel_key.to_hex(),
+                    "executor_receipt_key": executor_receipt.kernel_key.to_text(),
                 }
             })),
         );
@@ -438,7 +438,7 @@ impl ChioKernel {
             terminal_coordinator_lease_epoch: terminal.coordinator_lease_epoch(),
             terminal_version: terminal.version(),
             terminal_last_error: None,
-            receipt_authority_id: format!("kernel:{}", receipt.kernel_key.to_hex()),
+            receipt_authority_id: format!("kernel:{}", receipt.kernel_key.id().to_hex()),
             receipt,
             executor_receipt: Some(executor_receipt.clone()),
         };
@@ -802,7 +802,7 @@ impl ChioKernel {
         let expected_evidence = serde_json::json!({
             "executor_receipt_id": executor_receipt.id,
             "executor_receipt_hash": executor_receipt_hash,
-            "executor_receipt_key": executor_receipt.kernel_key.to_hex(),
+            "executor_receipt_key": executor_receipt.kernel_key.to_text(),
         });
         if payload.receipt.content_hash != executor_receipt_hash
             || payload.receipt.action.parameters != expected_action.parameters
@@ -873,7 +873,7 @@ fn validate_terminal_receipt_payload(
             "terminal receipt outbox changed its operation projection".to_string(),
         ));
     }
-    let receipt_authority_id = format!("kernel:{}", payload.receipt.kernel_key.to_hex());
+    let receipt_authority_id = format!("kernel:{}", payload.receipt.kernel_key.id().to_hex());
     let evidence_shape_valid = matches!(
         (
             operation.kind(),

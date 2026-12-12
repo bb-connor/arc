@@ -480,11 +480,6 @@ impl QualifiedFindingPoolLedger for RecordingLedger {
         &self,
         authority: &chio_core::crypto::PublicKey,
     ) -> Result<(), FindingPoolLedgerError> {
-        if authority.algorithm() != chio_core::crypto::SigningAlgorithm::Ed25519
-            || authority.is_weak_ed25519()
-        {
-            return Err(FindingPoolLedgerError::InvalidReceiptAuthority);
-        }
         let mut bound = self.receipt_authority.lock().map_err(|_| {
             FindingPoolLedgerError::Storage("test receipt authority lock was poisoned".to_owned())
         })?;
@@ -505,11 +500,6 @@ impl QualifiedFindingPoolLedger for RecordingLedger {
         authority: &chio_core::crypto::PublicKey,
         receipt_sink_id: &str,
     ) -> Result<(), FindingPoolLedgerError> {
-        if authority.algorithm() != chio_core::crypto::SigningAlgorithm::Ed25519
-            || authority.is_weak_ed25519()
-        {
-            return Err(FindingPoolLedgerError::InvalidReceiptAuthority);
-        }
         if receipt_sink_id.is_empty() {
             return Err(FindingPoolLedgerError::InvalidReceiptSink);
         }

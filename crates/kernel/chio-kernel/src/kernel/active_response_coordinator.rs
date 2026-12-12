@@ -170,7 +170,8 @@ impl ChioKernel {
                 let anchor =
                     build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
                         response_plan: request.response_plan(),
-                        executor_authority: &executor_authority,
+                        executor_authority_id: executor_authority.authority_id(),
+                        executor_authority_generation: executor_authority.generation(),
                         authorized_at_unix_ms: verified.authorized_at_unix_ms,
                         authorization_capability_hash: operation.authorization_capability_hash(),
                         governed_intent_hash: &governed_intent_hash,
@@ -473,7 +474,8 @@ impl ChioKernel {
         let expected_anchor =
             build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
                 response_plan: request.response_plan(),
-                executor_authority: &executor_authority,
+                executor_authority_id: executor_authority.authority_id(),
+                executor_authority_generation: executor_authority.generation(),
                 authorized_at_unix_ms: reservation.authorized_at_unix_ms,
                 authorization_capability_hash: &reservation.authorization_capability_hash,
                 governed_intent_hash: &reservation.governed_intent_hash,
@@ -668,6 +670,7 @@ impl ChioKernel {
                     self.execution_request_for_committed_preparation(
                         request.response_plan(),
                         reservation,
+                        executor_authority,
                     )?
                 } else {
                     build_active_response_execution_request(

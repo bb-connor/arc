@@ -123,6 +123,7 @@ chio-test-support = { workspace = true }
 criterion = { workspace = true }
 dhat = { workspace = true }
 jsonschema = { workspace = true }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 toml = { workspace = true }
