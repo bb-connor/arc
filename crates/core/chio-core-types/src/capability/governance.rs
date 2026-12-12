@@ -1,11 +1,14 @@
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
+use crate::crypto::{
+    sha256_hex, verify_wrapped, wrapped_verdict, KeyId, PublicKey, Signature, Signer,
+};
 use crate::error::{Error, Result};
 use crate::hashing::Hash;
 use crate::schema_binding::ensure_schema_matches;
@@ -14,8 +17,13 @@ use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for
 
 use super::runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence};
 use super::scope::MonetaryAmount;
+use super::threshold_approval::{
+    ThresholdApprovalRefusal, ThresholdApprovalRequirement, MAX_THRESHOLD_APPROVAL_TOKENS,
+};
 
-const GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN: &[u8] = b"chio.governed-approval-token.v1\0";
+/// Names an approval token by its signed body, never by its signature bytes:
+/// signing is hedged, so two signatures over one body differ.
+const GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN: &[u8] = b"chio.governed-approval-token-digest.v2\0";
 
 /// Signing-wrapper schema id of a governed approval token.
 pub const GOVERNED_APPROVAL_TOKEN_SCHEMA: &str = "chio.governed-approval-token.v1";
@@ -1521,8 +1529,10 @@ impl GovernedApprovalToken {
         self.verify_signature(&self.approver)
     }
 
+    /// Identity of the signed body only. It names the approval, so two
+    /// signings of one body share it; it never proves the signature.
     pub fn artifact_digest(&self) -> Result<String> {
-        let canonical = canonical_json_bytes(self)?;
+        let canonical = canonical_json_bytes(&self.body())?;
         let mut preimage =
             Vec::with_capacity(GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN.len() + canonical.len());
         preimage.extend_from_slice(GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN);
@@ -1822,8 +1832,160 @@ impl ThresholdApprovalProposal {
     }
 }
 
-/// Serializable signed approval-set data. This body is not verification
-/// evidence; kernel approval verification binds it before reservation or use.
+/// One approval token that passed [`verify_approvals`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedApproval {
+    token: GovernedApprovalToken,
+    approver: KeyId,
+    token_digest: String,
+}
+
+impl VerifiedApproval {
+    #[must_use]
+    pub fn token(&self) -> &GovernedApprovalToken {
+        &self.token
+    }
+
+    #[must_use]
+    pub fn approver(&self) -> KeyId {
+        self.approver
+    }
+
+    /// The body-only token digest.
+    #[must_use]
+    pub fn token_digest(&self) -> &str {
+        &self.token_digest
+    }
+}
+
+/// A threshold approval set that passed [`verify_approvals`]: every approver
+/// key is eligible and distinct, and their number reaches the threshold.
+/// The fields are private, so holding one means every check passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedApprovals {
+    approvals: Vec<VerifiedApproval>,
+    proposal_hash: String,
+}
+
+impl VerifiedApprovals {
+    /// The approvals, ordered by token digest.
+    #[must_use]
+    pub fn approvals(&self) -> &[VerifiedApproval] {
+        &self.approvals
+    }
+
+    /// The number of distinct approver keys.
+    #[must_use]
+    pub fn approver_count(&self) -> usize {
+        self.approvals.len()
+    }
+}
+
+/// Verifies a threshold approval set against its signed proposal and the
+/// requirement the proposal was issued under. Used both when admitting a set
+/// and when reloading a stored one.
+///
+/// The requirement's eligible-set digest is recomputed from its content and
+/// compared with the signed proposal; a digest the requirement carries is
+/// never read. Its threshold and policy hash must equal the proposal's. Each
+/// token must be bound to the proposal (hash, request, intent, subject),
+/// approve, carry a canonical id, lie inside the proposal window, name an
+/// eligible approver key and verify under that key. A repeated approver key
+/// or token id refuses the whole set; it never counts once. Checks against
+/// the current time stay with the caller, because reloads replay past sets.
+pub fn verify_approvals(
+    tokens: &[GovernedApprovalToken],
+    proposal: &ThresholdApprovalProposal,
+    requirement: &ThresholdApprovalRequirement,
+) -> Result<VerifiedApprovals> {
+    if tokens.is_empty() {
+        return Err(refused(ThresholdApprovalRefusal::EmptySet));
+    }
+    if tokens.len() > MAX_THRESHOLD_APPROVAL_TOKENS {
+        return Err(refused(ThresholdApprovalRefusal::TooManyApprovals));
+    }
+    let body = &proposal.body;
+    let computed = ThresholdApprovalRequirement::new(
+        requirement.policy_hash.clone(),
+        requirement.threshold,
+        requirement.eligible_approvers.clone(),
+        requirement.directory_version.clone(),
+        requirement.timeout_seconds,
+    )
+    .map_err(|_| refused(ThresholdApprovalRefusal::RequirementInvalid))?;
+    if computed.eligible_set_digest() != body.eligible_set_digest
+        || computed.required() != body.threshold
+        || computed.policy_hash() != body.policy_hash
+    {
+        return Err(refused(ThresholdApprovalRefusal::RequirementMismatch));
+    }
+    let proposal_hash = proposal.artifact_digest()?;
+    let mut approvers = BTreeSet::new();
+    let mut token_ids = BTreeSet::new();
+    let mut approvals = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token.threshold_proposal_hash.as_deref() != Some(proposal_hash.as_str())
+            || token.request_id != body.request_id
+            || token.governed_intent_hash != body.governed_intent_hash
+            || token.subject != body.subject
+        {
+            return Err(refused(ThresholdApprovalRefusal::ProposalMismatch));
+        }
+        if token.decision != GovernedApprovalDecision::Approved {
+            return Err(refused(ThresholdApprovalRefusal::NotApproved));
+        }
+        if token.id.is_empty()
+            || token.id.trim() != token.id
+            || token.id.chars().any(char::is_control)
+        {
+            return Err(refused(ThresholdApprovalRefusal::InvalidTokenId));
+        }
+        if token.issued_at < body.proposal_created_at
+            || token.issued_at >= body.proposal_deadline
+            || token.expires_at <= token.issued_at
+            || token.expires_at > body.proposal_deadline
+        {
+            return Err(refused(ThresholdApprovalRefusal::OutsideProposalWindow));
+        }
+        let approver = token.approver.id();
+        let key = computed
+            .eligible_approvers
+            .iter()
+            .map(|eligible| &eligible.public_key)
+            .find(|key| key.id() == approver)
+            .ok_or_else(|| refused(ThresholdApprovalRefusal::IneligibleApprover))?;
+        if !token.verify_signature(key)? {
+            return Err(refused(ThresholdApprovalRefusal::SignatureInvalid));
+        }
+        if !approvers.insert(approver) {
+            return Err(refused(ThresholdApprovalRefusal::DuplicateApprover));
+        }
+        if !token_ids.insert(token.id.as_str()) {
+            return Err(refused(ThresholdApprovalRefusal::DuplicateTokenId));
+        }
+        approvals.push(VerifiedApproval {
+            token: token.clone(),
+            approver,
+            token_digest: token.artifact_digest()?,
+        });
+    }
+    if u32::try_from(approvers.len()).map_or(true, |count| count < body.threshold) {
+        return Err(refused(ThresholdApprovalRefusal::BelowThreshold));
+    }
+    approvals.sort_unstable_by(|left, right| left.token_digest.cmp(&right.token_digest));
+    Ok(VerifiedApprovals {
+        approvals,
+        proposal_hash,
+    })
+}
+
+fn refused(refusal: ThresholdApprovalRefusal) -> Error {
+    Error::ThresholdApprovalRefused(refusal)
+}
+
+/// Approval-set data, built by [`ApprovalSetBody::new`] from verified
+/// approvals. A deserialized body is not verification evidence: rebuild it
+/// from re-verified approvals before reservation or use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalSetBody {
@@ -1842,31 +2004,20 @@ pub struct ApprovalSetBody {
 }
 
 impl ApprovalSetBody {
-    pub fn new(
-        mut token_digests: Vec<String>,
-        proposal: &ThresholdApprovalProposal,
-    ) -> Result<Self> {
-        token_digests.sort();
-        if token_digests.is_empty()
-            || token_digests.iter().any(|digest| !is_sha256_hex(digest))
-            || token_digests
-                .array_windows::<2>()
-                .any(|pair| pair[0] == pair[1])
-        {
-            return Err(Error::CanonicalJson(
-                "verified approval token digests must be distinct SHA-256 values".into(),
-            ));
-        }
-        if u32::try_from(token_digests.len())
-            .map_or(true, |digest_count| digest_count < proposal.body.threshold)
-        {
-            return Err(Error::CanonicalJson(
-                "verified approval token digests do not satisfy the proposal threshold".into(),
-            ));
+    /// Builds the set from approvals [`verify_approvals`] accepted for this
+    /// proposal. There is no constructor from raw digests.
+    pub fn new(verified: &VerifiedApprovals, proposal: &ThresholdApprovalProposal) -> Result<Self> {
+        let proposal_hash = proposal.artifact_digest()?;
+        if verified.proposal_hash != proposal_hash {
+            return Err(refused(ThresholdApprovalRefusal::ProposalMismatch));
         }
         let body = &proposal.body;
         Ok(Self {
-            token_digests,
+            token_digests: verified
+                .approvals
+                .iter()
+                .map(|approval| approval.token_digest.clone())
+                .collect(),
             policy_hash: body.policy_hash.clone(),
             threshold: body.threshold,
             eligible_set_digest: body.eligible_set_digest.clone(),
@@ -1874,7 +2025,7 @@ impl ApprovalSetBody {
             governed_intent_hash: body.governed_intent_hash.clone(),
             subject: body.subject.clone(),
             authorizing_capability_digest: body.authorizing_capability_digest.clone(),
-            threshold_proposal_hash: proposal.artifact_digest()?,
+            threshold_proposal_hash: proposal_hash,
             proposal_id: body.proposal_id.clone(),
             proposal_created_at: body.proposal_created_at,
             proposal_deadline: body.proposal_deadline,

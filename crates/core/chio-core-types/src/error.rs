@@ -98,6 +98,9 @@ pub enum Error {
 
     #[cfg_attr(feature = "std", error("signer key does not match the pinned key"))]
     SignerKeyMismatch,
+
+    #[cfg_attr(feature = "std", error("threshold approval refused: {0}"))]
+    ThresholdApprovalRefused(crate::capability::threshold_approval::ThresholdApprovalRefusal),
 }
 
 // `From<serde_json::Error>` is emitted by `#[from]` under the `std` feature.
@@ -156,6 +159,9 @@ impl core::fmt::Display for Error {
             Error::ExemptFormatRejected(m) => write!(f, "exempt format rejected: {m}"),
             Error::SignatureRejected => write!(f, "signature rejected"),
             Error::SignerKeyMismatch => write!(f, "signer key does not match the pinned key"),
+            Error::ThresholdApprovalRefused(refusal) => {
+                write!(f, "threshold approval refused: {refusal}")
+            }
         }
     }
 }
