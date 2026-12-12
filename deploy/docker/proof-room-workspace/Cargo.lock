@@ -2425,7 +2425,6 @@ name = "chio-did"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
- "bs58",
  "chio-core-types",
  "serde",
  "serde_json",
