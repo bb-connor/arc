@@ -70,9 +70,8 @@ expressible in v1 (section 2.2).
   correlate presentations of one receipt with each other and with the
   producer.
 - **Proofs over several receipts** and boolean logic over hidden values.
-- **Hiding from the receiving verifier**, for messages the signed body
-  carries in the clear. The presentation carries the signed receipt body
-  (8.1). Fields the body carries only as salted commitments stay hidden.
+- **Hiding from the receiving verifier.** The presentation carries the
+  signed receipt body (8.1), which holds almost every field in the clear.
 
 A later mechanism for any of these is a specification change under a new
 projection version and a new presentation schema id.
@@ -414,18 +413,18 @@ cover that message in the clear, and v1 defines none. `TODO(pq-code)`: plan
 steward to confirm this consequence, or to rule how hidden messages stay
 hidden while the full signed body travels.
 
-Not every field travels in the clear. The receipt body already carries salted
-SHA-256 commitments in place of some values: the tool parameters, the
-content, selected metadata and the delegation-context subject, tenant and
-claim (`commitment = SHA-256(domain || salt || preimage)`, 32-byte salts that
-never enter a signed body). Those values stay hidden from a verifier that
-holds the signed body, and the holder opens any of them with an unsigned,
-self-verifying `chio.receipt-disclosure.v1` document that carries the salt.
-So the statement above applies to the messages that the signed body carries
-in the clear, not to committed fields. `TODO(pq-code)`: the plan steward is
-reading which fields are committed today and what BBS hid that the
-commitments do not; the ruling may make the existing commitments the
-disclosure mechanism.
+Almost every field travels in the clear. The signed tool receipt body has
+no commitment members: tool parameters are carried in the clear, and
+`parameter_hash` and `content_hash` are unsalted SHA-256 digests. The only
+values a signed body hides today are per-field salted commitments inside some
+metadata blocks, plus the delegation-context subject, tenant and claim
+commitments of the MCP root exchange. A holder opens those with an unsigned,
+self-verifying `chio.receipt-disclosure.v1` document. A receipt shown to a
+verifier therefore reveals every field except the few metadata fields a block
+commits. `TODO(pq-code)`: the plan steward has proposed to chio-lead that the
+Merkle disclosure root be dropped and a presentation be full signed receipts
+plus a holder-signed statement; whether the kernel commits parameters and
+content is a separate body-freeze question. Not yet ruled.
 
 ---
 
