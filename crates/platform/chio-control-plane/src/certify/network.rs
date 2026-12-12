@@ -795,6 +795,16 @@ mod tests {
 
     impl StubRegistry {
         fn serve(current: CertificationRegistryEntry) -> Fallible<Self> {
+            Self::serve_resolution(serde_json::to_value(CertificationResolutionResponse {
+                tool_server_id: current.tool_server_id.clone(),
+                state: CertificationResolutionState::Active,
+                total_entries: 1,
+                current: Some(current),
+            })?)
+        }
+
+        /// As `serve`, answering resolve with `resolution` exactly.
+        fn serve_resolution(resolution: serde_json::Value) -> Fallible<Self> {
             let listener = TcpListener::bind("127.0.0.1:0")?;
             listener.set_nonblocking(true)?;
             let url = format!("http://{}", listener.local_addr()?);
@@ -819,12 +829,7 @@ mod tests {
                 }],
                 discovery_informational_only: true,
             })?;
-            let resolution = serde_json::to_vec(&CertificationResolutionResponse {
-                tool_server_id: current.tool_server_id.clone(),
-                state: CertificationResolutionState::Active,
-                total_entries: 1,
-                current: Some(current),
-            })?;
+            let resolution = serde_json::to_vec(&resolution)?;
             let shutdown = Arc::new(AtomicBool::new(false));
             let stop = Arc::clone(&shutdown);
             let handle = std::thread::spawn(move || {
@@ -881,7 +886,13 @@ mod tests {
         current: CertificationRegistryEntry,
         set: &TrustedCertificationKeys,
     ) -> Fallible<CertificationConsumptionResponse> {
-        let registry = StubRegistry::serve(current)?;
+        consume_from(StubRegistry::serve(current)?, set)
+    }
+
+    fn consume_from(
+        registry: StubRegistry,
+        set: &TrustedCertificationKeys,
+    ) -> Fallible<CertificationConsumptionResponse> {
         let network = network_with("alpha", &registry.url, false);
         let request = CertificationConsumptionRequest {
             tool_server_id: TOOL_SERVER_ID.to_string(),
@@ -963,6 +974,28 @@ mod tests {
             }),
             "{reasons:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn consume_ignores_remote_signer_pinned() -> TestResult {
+        let current = published_entry(
+            artifact_signed_by(TOOL_SERVER_ID, 0, &untrusted_signer())?,
+            CHECKED_AT + 60,
+        )?;
+        let mut resolution = serde_json::to_value(CertificationResolutionResponse {
+            tool_server_id: current.tool_server_id.clone(),
+            state: CertificationResolutionState::Active,
+            total_entries: 1,
+            current: Some(current),
+        })?;
+        let claimed = resolution
+            .get_mut("current")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("the resolution carries a current entry")?;
+        claimed.insert("signerPinned".to_string(), serde_json::Value::Bool(true));
+        let response = consume_from(StubRegistry::serve_resolution(resolution)?, &trusted())?;
+        assert_not_admitted(&response, CERTIFICATION_SIGNER_UNTRUSTED);
         Ok(())
     }
 }

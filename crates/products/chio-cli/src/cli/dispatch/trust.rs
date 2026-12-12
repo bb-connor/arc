@@ -379,6 +379,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: None,
+                    trusted_certification_keys: &[],
                 },
             ),
         },
@@ -414,6 +415,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: None,
+                    trusted_certification_keys: &[],
                 },
             ),
         },
@@ -450,6 +452,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: None,
+                    trusted_certification_keys: &[],
                 },
             ),
         },
@@ -489,6 +492,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: None,
+                    trusted_certification_keys: &[],
                 },
             ),
         },
@@ -511,6 +515,7 @@ pub(crate) fn dispatch_trust(
             TrustCapitalAllocationCommands::Issue {
                 input_file,
                 certification_registry_file,
+                trusted_certification_keys,
                 capital_authority_keys,
             } => cmd_trust_capital_allocation_issue(
                 &input_file,
@@ -526,6 +531,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
         },
@@ -540,6 +546,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 decision_limit,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_credit_facility_evaluate(
                 AgentExposureLedgerQueryArgs {
                     agent_subject: &agent_subject,
@@ -562,6 +569,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: None,
                     authority_db_path: None,
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
             TrustCreditFacilityCommands::Issue {
@@ -575,6 +583,7 @@ pub(crate) fn dispatch_trust(
                 decision_limit,
                 supersedes_facility_id,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_credit_facility_issue(
                 CreditFacilityIssueArgs {
                     query: AgentExposureLedgerQueryArgs {
@@ -600,6 +609,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
             TrustCreditFacilityCommands::List {
@@ -641,6 +651,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 decision_limit,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_credit_bond_evaluate(
                 AgentExposureLedgerQueryArgs {
                     agent_subject: &agent_subject,
@@ -663,6 +674,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: None,
                     authority_db_path: None,
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
             TrustCreditBondCommands::Issue {
@@ -676,6 +688,7 @@ pub(crate) fn dispatch_trust(
                 decision_limit,
                 supersedes_bond_id,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_credit_bond_issue(
                 CreditBondIssueArgs {
                     query: AgentExposureLedgerQueryArgs {
@@ -701,6 +714,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
             TrustCreditBondCommands::Simulate {
@@ -841,6 +855,7 @@ pub(crate) fn dispatch_trust(
                 window_count,
                 stale_after_seconds,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_credit_backtest_export(
                 CreditBacktestExportArgs {
                     agent_subject: &agent_subject,
@@ -864,6 +879,7 @@ pub(crate) fn dispatch_trust(
                     },
                     budget_db_path: budget_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                     authority_seed_path: authority_seed_file.as_deref(),
                 },
             ),
@@ -880,6 +896,7 @@ pub(crate) fn dispatch_trust(
                 decision_limit,
                 recent_loss_limit,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_provider_risk_package_export(
                 ProviderRiskPackageExportArgs {
                     agent_subject: &agent_subject,
@@ -903,6 +920,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
         },
@@ -1177,6 +1195,7 @@ pub(crate) fn dispatch_trust(
                 until,
                 receipt_limit,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_underwriting_input_export(
                 UnderwritingPolicyInputArgs {
                     capability_id: capability.as_deref(),
@@ -1198,6 +1217,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
         },
@@ -1211,6 +1231,7 @@ pub(crate) fn dispatch_trust(
                 until,
                 receipt_limit,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_underwriting_decision_evaluate(
                 UnderwritingPolicyInputArgs {
                     capability_id: capability.as_deref(),
@@ -1230,6 +1251,7 @@ pub(crate) fn dispatch_trust(
                     },
                     budget_db_path: budget_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                     authority_seed_path: authority_seed_file.as_deref(),
                 },
             ),
@@ -1243,6 +1265,7 @@ pub(crate) fn dispatch_trust(
                 receipt_limit,
                 policy_file,
                 certification_registry_file,
+                trusted_certification_keys,
             } => cmd_trust_underwriting_decision_simulate(
                 UnderwritingDecisionSimulateArgs {
                     input: UnderwritingPolicyInputArgs {
@@ -1265,6 +1288,7 @@ pub(crate) fn dispatch_trust(
                     },
                     budget_db_path: budget_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                     authority_seed_path: authority_seed_file.as_deref(),
                 },
             ),
@@ -1277,6 +1301,7 @@ pub(crate) fn dispatch_trust(
                 until,
                 receipt_limit,
                 certification_registry_file,
+                trusted_certification_keys,
                 supersedes_decision_id,
             } => cmd_trust_underwriting_decision_issue(
                 UnderwritingDecisionIssueArgs {
@@ -1302,6 +1327,7 @@ pub(crate) fn dispatch_trust(
                     authority_seed_path: authority_seed_file.as_deref(),
                     authority_db_path: authority_db.as_deref(),
                     certification_registry_file: certification_registry_file.as_deref(),
+                    trusted_certification_keys: &trusted_certification_keys,
                 },
             ),
             TrustUnderwritingDecisionCommands::List {
@@ -1454,5 +1480,110 @@ pub(crate) fn dispatch_trust(
             control_url.as_deref(),
             control_token.as_deref(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod trusted_certification_key_flag_tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    const BAD_KEY_ERROR: &str = "invalid --trusted-certification-key `not-a-key`";
+
+    /// Parses `chio <globals> trust <command>` and runs it through
+    /// `dispatch_trust`, returning the command's error text.
+    fn trust_error(
+        globals: &[&str],
+        command: &[&str],
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let argv = ["chio"]
+            .iter()
+            .chain(globals)
+            .chain(["trust"].iter())
+            .chain(command)
+            .map(|arg| (*arg).to_string())
+            .collect::<Vec<_>>();
+        let cli = crate::main_tests_support::parse_cli(argv)?;
+        let json_output = cli.json_output();
+        let Commands::Trust { command } = cli.command else {
+            return Err("argv must parse to a trust command".into());
+        };
+        match dispatch_trust(
+            command,
+            json_output,
+            cli.receipt_db,
+            cli.revocation_db,
+            cli.authority_seed_file,
+            cli.authority_db,
+            cli.budget_db,
+            cli.session_db,
+            cli.control_url,
+            cli.control_token,
+        ) {
+            Ok(()) => Err("the command must fail".into()),
+            Err(error) => Ok(error.to_string()),
+        }
+    }
+
+    /// One command per backend: credit backtest export builds a
+    /// `BudgetQueryBackend`, underwriting input export a `SignedQueryBackend`.
+    const BACKEND_COMMANDS: [&[&str]; 2] = [
+        &[
+            "credit-backtest",
+            "export",
+            "--agent-subject",
+            "subject",
+            "--trusted-certification-key",
+            "not-a-key",
+        ],
+        &[
+            "underwriting-input",
+            "export",
+            "--tool-server",
+            "tool",
+            "--trusted-certification-key",
+            "not-a-key",
+        ],
+    ];
+
+    /// Without --control-url the flag reaches the backend and is parsed there:
+    /// a malformed key is refused before the receipt store is opened.
+    #[test]
+    fn local_trust_reports_carry_the_trusted_certification_key_flag() -> TestResult {
+        let directory = tempfile::tempdir()?;
+        let receipt_db = directory.path().join("receipts.db");
+        let receipt_db = receipt_db.to_str().ok_or("utf-8 temp path")?;
+        for command in BACKEND_COMMANDS {
+            let error = trust_error(&["--receipt-db", receipt_db], command)?;
+            assert!(error.contains(BAD_KEY_ERROR), "{command:?}: {error}");
+            assert!(
+                !directory.path().join("receipts.db").exists(),
+                "{command:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// With --control-url the service's keys decide: the flag is never read,
+    /// so even a malformed key is not refused.
+    #[test]
+    fn control_url_trust_reports_ignore_the_trusted_certification_key_flag() -> TestResult {
+        for command in BACKEND_COMMANDS {
+            let error = trust_error(
+                &[
+                    "--control-url",
+                    "http://127.0.0.1:9",
+                    "--control-token",
+                    "token",
+                ],
+                command,
+            )?;
+            assert!(
+                !error.contains("trusted-certification-key"),
+                "{command:?}: {error}"
+            );
+        }
+        Ok(())
     }
 }

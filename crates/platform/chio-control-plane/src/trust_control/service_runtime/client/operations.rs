@@ -215,10 +215,7 @@ impl TrustControlClient {
         self.get_json(CERTIFICATIONS_PATH)
     }
 
-    pub fn get_certification(
-        &self,
-        artifact_id: &str,
-    ) -> Result<CertificationRegistryEntry, CliError> {
+    pub fn get_certification(&self, artifact_id: &str) -> Result<CertificationEntryView, CliError> {
         self.get_json(&path_with_encoded_param(
             CERTIFICATION_PATH,
             "artifact_id",
@@ -236,7 +233,7 @@ impl TrustControlClient {
     pub fn resolve_certification(
         &self,
         tool_server_id: &str,
-    ) -> Result<CertificationResolutionResponse, CliError> {
+    ) -> Result<CertificationResolutionView, CliError> {
         self.get_json(&path_with_encoded_param(
             CERTIFICATION_RESOLVE_PATH,
             "tool_server_id",

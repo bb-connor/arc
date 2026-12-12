@@ -499,3 +499,176 @@ async fn ingress_body_limits_preserve_route_exceptions_and_stop_streams(
     assert!(!String::from_utf8_lossy(&error).contains("untrusted transport details"));
     Ok(())
 }
+
+/// A registry holding one entry from the fixture certifier, which
+/// `test_fixtures::trusted` pins, and one from a certifier no set pins.
+/// Returns the pinned and the unpinned artifact ids.
+fn pinned_and_unpinned_registry(
+    path: &std::path::Path,
+) -> Result<(String, String), Box<dyn std::error::Error>> {
+    use crate::certify::test_fixtures::{
+        artifact, artifact_signed_by, published_entry, untrusted_signer, CHECKED_AT,
+    };
+    let pinned = published_entry(artifact("pinned-tool", 0)?, CHECKED_AT + 1)?;
+    let unpinned = published_entry(
+        artifact_signed_by("unpinned-tool", 0, &untrusted_signer())?,
+        CHECKED_AT + 2,
+    )?;
+    let ids = (pinned.artifact_id.clone(), unpinned.artifact_id.clone());
+    let mut registry = crate::certify::CertificationRegistry::default();
+    for entry in [pinned, unpinned] {
+        registry.artifacts.insert(entry.artifact_id.clone(), entry);
+    }
+    registry.save(path)?;
+    Ok(ids)
+}
+
+fn read_route_state(
+    path: &std::path::Path,
+    trusted: crate::certify::TrustedCertificationKeys,
+) -> TrustServiceState {
+    let mut state = metrics_state("service-secret");
+    state.config.certification_registry_file = Some(path.to_path_buf());
+    state.config.advertise_url = Some("https://registry.example".to_string());
+    state.config.trusted_certification_keys = trusted;
+    state
+}
+
+/// GETs `uri`, with the service token when `token` is set, and returns the
+/// JSON body of a 200 response.
+async fn read_json(
+    router: &Router,
+    uri: &str,
+    token: Option<&str>,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let mut request = Request::builder().method("GET").uri(uri);
+    if let Some(token) = token {
+        request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let response = router.clone().oneshot(request.body(Body::empty())?).await?;
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await?;
+    let body: serde_json::Value = serde_json::from_slice(&body)?;
+    assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    Ok(body)
+}
+
+/// Every certification entry and event each read route returns, as
+/// (artifact id, entry or event JSON).
+async fn read_route_entries(
+    router: &Router,
+    ids: &(String, String),
+) -> Result<Vec<(String, serde_json::Value)>, Box<dyn std::error::Error>> {
+    let token = Some("service-secret");
+    let mut seen = Vec::new();
+    let list = read_json(router, CERTIFICATIONS_PATH, token).await?;
+    for entry in list["artifacts"].as_array().ok_or("list artifacts")? {
+        seen.push(("list".to_string(), entry.clone()));
+    }
+    for id in [&ids.0, &ids.1] {
+        let entry = read_json(router, &format!("/v1/certifications/{id}"), token).await?;
+        seen.push(("get".to_string(), entry));
+    }
+    for tool in ["pinned-tool", "unpinned-tool"] {
+        for (route, prefix, token) in [
+            ("resolve", "/v1/certifications/resolve", token),
+            ("public-resolve", "/v1/public/certifications/resolve", None),
+        ] {
+            let resolution = read_json(router, &format!("{prefix}/{tool}"), token).await?;
+            assert_eq!(resolution["state"], "active", "{resolution}");
+            seen.push((route.to_string(), resolution["current"].clone()));
+        }
+    }
+    let search = read_json(router, PUBLIC_CERTIFICATION_SEARCH_PATH, None).await?;
+    for result in search["results"].as_array().ok_or("search results")? {
+        seen.push(("search".to_string(), result["entry"].clone()));
+    }
+    let transparency = read_json(router, PUBLIC_CERTIFICATION_TRANSPARENCY_PATH, None).await?;
+    for event in transparency["events"]
+        .as_array()
+        .ok_or("transparency events")?
+    {
+        seen.push(("transparency".to_string(), event.clone()));
+    }
+    Ok(seen)
+}
+
+const ADMIN_READ_ROUTES: [&str; 4] = ["list", "get", "resolve", "public-resolve"];
+const PUBLIC_LISTING_ROUTES: [&str; 2] = ["search", "transparency"];
+
+/// Each of `routes` returns both entries, stored `verdict` and `status`
+/// unchanged, and `signerPinned` as `expected` gives it for the artifact id.
+fn assert_read_routes(
+    seen: &[(String, serde_json::Value)],
+    routes: &[&str],
+    ids: &(String, String),
+    expected: impl Fn(&str) -> bool,
+) {
+    for route in routes {
+        let returned = seen
+            .iter()
+            .filter(|(seen_route, _)| seen_route == route)
+            .map(|(_, entry)| entry)
+            .collect::<Vec<_>>();
+        for id in [&ids.0, &ids.1] {
+            let Some(entry) = returned
+                .iter()
+                .find(|entry| entry["artifactId"] == id.as_str())
+            else {
+                panic!("{route} omitted {id}");
+            };
+            assert_eq!(entry["verdict"], "pass", "{route}: {entry}");
+            assert_eq!(entry["status"], "active", "{route}: {entry}");
+            assert_eq!(
+                entry["signerPinned"],
+                serde_json::Value::Bool(expected(id.as_str())),
+                "{route}: {entry}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn list_get_resolve_report_signer_pinned() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("certifications.json");
+    let ids = pinned_and_unpinned_registry(&path)?;
+    let router = super::super::build_router(read_route_state(
+        &path,
+        crate::certify::test_fixtures::trusted(),
+    ));
+    let seen = read_route_entries(&router, &ids).await?;
+    assert_read_routes(&seen, &ADMIN_READ_ROUTES, &ids, |id| id == ids.0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_search_and_transparency_report_signer_pinned(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("certifications.json");
+    let ids = pinned_and_unpinned_registry(&path)?;
+    let router = super::super::build_router(read_route_state(
+        &path,
+        crate::certify::test_fixtures::trusted(),
+    ));
+    let seen = read_route_entries(&router, &ids).await?;
+    assert_read_routes(&seen, &PUBLIC_LISTING_ROUTES, &ids, |id| id == ids.0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_routes_report_unpinned_for_every_entry_when_no_key_is_configured(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("certifications.json");
+    let ids = pinned_and_unpinned_registry(&path)?;
+    let router = super::super::build_router(read_route_state(
+        &path,
+        crate::certify::TrustedCertificationKeys::default(),
+    ));
+    let seen = read_route_entries(&router, &ids).await?;
+    assert_read_routes(&seen, &ADMIN_READ_ROUTES, &ids, |_| false);
+    assert_read_routes(&seen, &PUBLIC_LISTING_ROUTES, &ids, |_| false);
+    Ok(())
+}

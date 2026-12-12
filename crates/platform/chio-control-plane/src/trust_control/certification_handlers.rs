@@ -14,11 +14,10 @@ pub(crate) async fn handle_list_certifications(
         return response;
     }
     match load_certification_registry_for_admin(&state.config) {
-        Ok((_, registry)) => Json(CertificationRegistryListResponse {
-            configured: true,
-            count: registry.artifacts.len(),
-            artifacts: registry.artifacts.into_values().collect(),
-        })
+        Ok((_, registry)) => Json(CertificationRegistryListResponse::from_registry(
+            registry,
+            &state.config.trusted_certification_keys,
+        ))
         .into_response(),
         Err(error) => plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     }
@@ -37,7 +36,11 @@ pub(crate) async fn handle_get_certification(
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
     match registry.get(&artifact_id) {
-        Some(entry) => Json(entry.clone()).into_response(),
+        Some(entry) => Json(CertificationEntryView::new(
+            entry.clone(),
+            &state.config.trusted_certification_keys,
+        ))
+        .into_response(),
         None => plain_http_error(
             StatusCode::NOT_FOUND,
             &format!("certification artifact `{artifact_id}` was not found"),
@@ -82,7 +85,11 @@ pub(crate) async fn handle_resolve_certification(
         Ok((_, registry)) => registry,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    Json(registry.resolve(&tool_server_id)).into_response()
+    Json(CertificationResolutionView::new(
+        registry.resolve(&tool_server_id),
+        &state.config.trusted_certification_keys,
+    ))
+    .into_response()
 }
 
 pub(crate) async fn handle_public_resolve_certification(
@@ -93,7 +100,11 @@ pub(crate) async fn handle_public_resolve_certification(
         Ok((_, registry)) => registry,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    Json(registry.resolve(&tool_server_id)).into_response()
+    Json(CertificationResolutionView::new(
+        registry.resolve(&tool_server_id),
+        &state.config.trusted_certification_keys,
+    ))
+    .into_response()
 }
 
 pub(crate) async fn handle_public_certification_metadata(
@@ -117,8 +128,17 @@ pub(crate) async fn handle_public_search_certifications(
         Ok(metadata) => metadata,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    certification_result(registry.search_public(&metadata.publisher, metadata.expires_at, &query))
-        .into_response()
+    certification_result(
+        registry
+            .search_public(&metadata.publisher, metadata.expires_at, &query)
+            .map(|response| {
+                CertificationPublicSearchView::new(
+                    response,
+                    &state.config.trusted_certification_keys,
+                )
+            }),
+    )
+    .into_response()
 }
 
 pub(crate) async fn handle_public_certification_transparency(
@@ -133,7 +153,12 @@ pub(crate) async fn handle_public_certification_transparency(
         Ok(metadata) => metadata,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    certification_result(registry.transparency(&metadata.publisher, &query)).into_response()
+    certification_result(registry.transparency(
+        &metadata.publisher,
+        &query,
+        &state.config.trusted_certification_keys,
+    ))
+    .into_response()
 }
 
 pub(crate) async fn handle_public_generic_namespace(

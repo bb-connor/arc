@@ -557,6 +557,7 @@ pub fn issue_signed_capital_allocation_decision(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
+    trusted_certification_keys: &crate::certify::TrustedCertificationKeys,
     request: &CapitalAllocationDecisionRequest,
     capital_authority: &TrustedCapitalAuthority,
 ) -> Result<SignedCapitalAllocationDecision, CliError> {
@@ -566,6 +567,7 @@ pub fn issue_signed_capital_allocation_decision(
         authority_seed_path,
         authority_db_path,
         certification_registry_file,
+        trusted_certification_keys,
         request,
         capital_authority,
     )
@@ -578,6 +580,7 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
+    trusted_certification_keys: &crate::certify::TrustedCertificationKeys,
     request: &CapitalAllocationDecisionRequest,
     capital_authority: &TrustedCapitalAuthority,
 ) -> Result<SignedCapitalAllocationDecision, TrustHttpError> {
@@ -590,6 +593,7 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
         receipt_store,
         budget_db_path,
         certification_registry_file,
+        trusted_certification_keys,
         request,
         &trusted_kernel_keys,
         capital_authority,
@@ -606,6 +610,7 @@ fn build_capital_allocation_decision_artifact_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
+    trusted_certification_keys: &crate::certify::TrustedCertificationKeys,
     request: &CapitalAllocationDecisionRequest,
     trusted_kernel_keys: &[String],
     capital_authority: &TrustedCapitalAuthority,
@@ -672,6 +677,7 @@ fn build_capital_allocation_decision_artifact_from_store(
             receipt_store,
             budget_db_path,
             certification_registry_file,
+            trusted_certification_keys,
             None,
             &normalized_query.exposure_query(),
             trusted_kernel_keys,

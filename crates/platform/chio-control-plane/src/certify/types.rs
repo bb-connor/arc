@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use chio_conformance::ResultStatus;
 use chio_core::{PublicKey, Signature};
 
+use super::verify::{verify_signed_certification_check, TrustedCertificationKeys};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CertificationVerdict {
@@ -213,12 +215,59 @@ pub struct CertificationRegistry {
     pub artifacts: BTreeMap<String, CertificationRegistryEntry>,
 }
 
+/// A registry entry as a read response carries it. `signer_pinned` is this
+/// node's own statement, computed from its trusted certification keys when the
+/// response is built; it is never stored and says nothing about other nodes.
+/// `Deserialize` exists only so this node's CLI can parse its own responses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertificationEntryView {
+    #[serde(flatten)]
+    pub entry: CertificationRegistryEntry,
+    pub signer_pinned: bool,
+}
+
+impl CertificationEntryView {
+    pub fn new(entry: CertificationRegistryEntry, trusted: &TrustedCertificationKeys) -> Self {
+        let signer_pinned = Self::signer_pinned(&entry.artifact, trusted);
+        Self {
+            entry,
+            signer_pinned,
+        }
+    }
+
+    /// The one place the flag is computed: the a8o pinned check passes.
+    pub(crate) fn signer_pinned(
+        artifact: &SignedCertificationCheck,
+        trusted: &TrustedCertificationKeys,
+    ) -> bool {
+        verify_signed_certification_check(artifact, trusted).is_ok()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CertificationRegistryListResponse {
     pub configured: bool,
     pub count: usize,
-    pub artifacts: Vec<CertificationRegistryEntry>,
+    pub artifacts: Vec<CertificationEntryView>,
+}
+
+impl CertificationRegistryListResponse {
+    pub(crate) fn from_registry(
+        registry: CertificationRegistry,
+        trusted: &TrustedCertificationKeys,
+    ) -> Self {
+        Self {
+            configured: true,
+            count: registry.artifacts.len(),
+            artifacts: registry
+                .artifacts
+                .into_values()
+                .map(|entry| CertificationEntryView::new(entry, trusted))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +278,33 @@ pub struct CertificationResolutionResponse {
     pub total_entries: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<CertificationRegistryEntry>,
+}
+
+/// `CertificationResolutionResponse` as this node's read routes return it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertificationResolutionView {
+    pub tool_server_id: String,
+    pub state: CertificationResolutionState,
+    pub total_entries: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<CertificationEntryView>,
+}
+
+impl CertificationResolutionView {
+    pub(crate) fn new(
+        resolution: CertificationResolutionResponse,
+        trusted: &TrustedCertificationKeys,
+    ) -> Self {
+        Self {
+            tool_server_id: resolution.tool_server_id,
+            state: resolution.state,
+            total_entries: resolution.total_entries,
+            current: resolution
+                .current
+                .map(|entry| CertificationEntryView::new(entry, trusted)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,6 +440,15 @@ pub struct CertificationPublicSearchResult {
     pub entry: CertificationRegistryEntry,
 }
 
+/// `CertificationPublicSearchResult` as this node's public search returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertificationPublicSearchResultView {
+    pub publisher: CertificationPublicPublisher,
+    pub metadata_expires_at: u64,
+    pub entry: CertificationEntryView,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CertificationDiscoveryError {
@@ -386,6 +471,46 @@ pub struct CertificationPublicSearchResponse {
     pub results: Vec<CertificationPublicSearchResult>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<CertificationDiscoveryError>,
+}
+
+/// `CertificationPublicSearchResponse` as this node's public search returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertificationPublicSearchView {
+    pub schema: String,
+    pub generated_at: u64,
+    pub peer_count: usize,
+    pub reachable_count: usize,
+    pub count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<CertificationPublicSearchResultView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<CertificationDiscoveryError>,
+}
+
+impl CertificationPublicSearchView {
+    pub(crate) fn new(
+        response: CertificationPublicSearchResponse,
+        trusted: &TrustedCertificationKeys,
+    ) -> Self {
+        Self {
+            schema: response.schema,
+            generated_at: response.generated_at,
+            peer_count: response.peer_count,
+            reachable_count: response.reachable_count,
+            count: response.count,
+            results: response
+                .results
+                .into_iter()
+                .map(|result| CertificationPublicSearchResultView {
+                    publisher: result.publisher,
+                    metadata_expires_at: result.metadata_expires_at,
+                    entry: CertificationEntryView::new(result.entry, trusted),
+                })
+                .collect(),
+            errors: response.errors,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +543,11 @@ pub struct CertificationTransparencyEvent {
     pub revoked_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispute: Option<CertificationDisputeRecord>,
+    /// This node's own statement, computed when the event is built. A value
+    /// read from any response, a peer's included, is dropped and parses as
+    /// `false`.
+    #[serde(default, skip_deserializing)]
+    pub signer_pinned: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,4 +624,74 @@ pub(crate) struct EvaluationArtifacts {
     pub(crate) criteria: Vec<CertificationCriterion>,
     pub(crate) findings: Vec<CertificationFinding>,
     pub(crate) summary: CertificationSummary,
+}
+
+#[cfg(test)]
+mod entry_view_tests {
+    use super::super::registry::test_fixtures::{
+        artifact, artifact_signed_by, published_entry, trusted, untrusted_signer, Fallible,
+        CHECKED_AT,
+    };
+    use super::*;
+
+    type TestResult = Fallible<()>;
+
+    #[test]
+    fn entry_view_is_pinned_only_for_a_trusted_signer() -> TestResult {
+        let pinned = published_entry(artifact("view-tool", 0)?, CHECKED_AT + 1)?;
+        assert!(CertificationEntryView::new(pinned.clone(), &trusted()).signer_pinned);
+        let other = published_entry(
+            artifact_signed_by("view-tool", 0, &untrusted_signer())?,
+            CHECKED_AT + 1,
+        )?;
+        assert!(!CertificationEntryView::new(other, &trusted()).signer_pinned);
+        let none_trusted = TrustedCertificationKeys::default();
+        assert!(!CertificationEntryView::new(pinned.clone(), &none_trusted).signer_pinned);
+        let mut altered = pinned;
+        altered.artifact.body.checked_at += 1;
+        assert!(!CertificationEntryView::new(altered, &trusted()).signer_pinned);
+        Ok(())
+    }
+
+    #[test]
+    fn entry_view_serialises_stored_fields_unchanged_plus_signer_pinned() -> TestResult {
+        let entry = published_entry(artifact("view-tool", 0)?, CHECKED_AT + 1)?;
+        let serde_json::Value::Object(stored) = serde_json::to_value(&entry)? else {
+            return Err("an entry serialises as an object".into());
+        };
+        for (set, pinned) in [
+            (trusted(), true),
+            (TrustedCertificationKeys::default(), false),
+        ] {
+            let view = CertificationEntryView::new(entry.clone(), &set);
+            let serde_json::Value::Object(mut viewed) = serde_json::to_value(&view)? else {
+                return Err("a view serialises as an object".into());
+            };
+            assert_eq!(
+                viewed.remove("signerPinned"),
+                Some(serde_json::Value::Bool(pinned))
+            );
+            assert_eq!(viewed, stored);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn transparency_event_drops_a_read_signer_pinned() -> TestResult {
+        let event = serde_json::json!({
+            "observedAt": CHECKED_AT,
+            "kind": "published",
+            "publisher": { "publisherId": "peer", "registryUrl": "https://peer.example" },
+            "toolServerId": "view-tool",
+            "artifactId": "a".repeat(64),
+            "verdict": "pass",
+            "status": "active",
+            "criteriaProfile": "conformance-all-pass-v1",
+            "evidenceProfile": "conformance-report-bundle-v1",
+            "signerPinned": true
+        });
+        let parsed: CertificationTransparencyEvent = serde_json::from_value(event)?;
+        assert!(!parsed.signer_pinned);
+        Ok(())
+    }
 }

@@ -934,6 +934,12 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             .any(|entry| entry["artifactId"] == replacement_artifact_id
                 && entry["status"] == "active")
     );
+    // No --trusted-certification-key was given, so no entry is pinned.
+    assert!(list_body["artifacts"]
+        .as_array()
+        .expect("artifacts array")
+        .iter()
+        .all(|entry| entry["signerPinned"] == false));
 
     let get = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -946,6 +952,8 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             &replacement_artifact_id,
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
+            "--trusted-certification-key",
+            &signer_key,
         ])
         .output()
         .expect("run local certification get");
@@ -959,6 +967,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
         serde_json::from_slice(&get.stdout).expect("parse get output");
     assert_eq!(get_body["artifactId"], replacement_artifact_id);
     assert_eq!(get_body["status"], "active");
+    assert_eq!(get_body["signerPinned"], true);
 
     let resolve = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -987,6 +996,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
         resolve_body["current"]["artifactId"],
         replacement_artifact_id
     );
+    assert_eq!(resolve_body["current"]["signerPinned"], false);
 
     let revoke = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -1170,6 +1180,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
         serde_json::from_slice(&list.stdout).expect("parse list output");
     assert_eq!(list_body["count"], 1);
     assert_eq!(list_body["artifacts"][0]["artifactId"], artifact_id);
+    assert_eq!(list_body["artifacts"][0]["signerPinned"], true);
 
     let get = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -1196,6 +1207,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
     let get_body: serde_json::Value =
         serde_json::from_slice(&get.stdout).expect("parse get output");
     assert_eq!(get_body["artifactId"], artifact_id);
+    assert_eq!(get_body["signerPinned"], true);
 
     let resolve = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -1223,6 +1235,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
         serde_json::from_slice(&resolve.stdout).expect("parse resolve output");
     assert_eq!(resolve_body["state"], "active");
     assert_eq!(resolve_body["current"]["artifactId"], artifact_id);
+    assert_eq!(resolve_body["current"]["signerPinned"], true);
 
     let revoke = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())

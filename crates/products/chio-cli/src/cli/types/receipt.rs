@@ -401,6 +401,12 @@ pub(crate) enum CertifyRegistryCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url each entry reports `signerPinned` against these keys,
+        /// and with none every entry is unpinned. With --control-url the
+        /// service's own keys decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Read one certification artifact from a local or remote registry.
@@ -411,6 +417,12 @@ pub(crate) enum CertifyRegistryCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url each entry reports `signerPinned` against these keys,
+        /// and with none every entry is unpinned. With --control-url the
+        /// service's own keys decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Resolve the current certification status for one tool server.
@@ -421,6 +433,12 @@ pub(crate) enum CertifyRegistryCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certification signer key (hex), repeatable. Without
+        /// --control-url each entry reports `signerPinned` against these keys,
+        /// and with none every entry is unpinned. With --control-url the
+        /// service's own keys decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Discover certification status across multiple configured operators.
