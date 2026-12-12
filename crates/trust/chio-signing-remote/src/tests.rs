@@ -951,7 +951,9 @@ fn remote_response_accepts_exactly_64_kib_and_refuses_one_more_valid_json_byte()
 
     // Both bodies decode to the same object. A reader that silently truncates
     // at the limit would accept the second body as well.
-    let mut body = format!("{:<limit$}", r#"{"ok":true}"#);
+    // Formatting widths cannot represent 65,536. Pad the actual wire bytes.
+    let mut body = String::from(r#"{"ok":true}"#);
+    body.extend(std::iter::repeat_n(' ', limit - body.len()));
     assert_eq!(body.len(), limit);
     assert_eq!(read(&body).test_unwrap(), json!({"ok": true}));
 
