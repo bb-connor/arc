@@ -56,6 +56,56 @@ fn recovery_quorum_suspends_the_active_key() {
 }
 
 #[test]
+fn suspend_refuses_valid_signatures_from_other_recovery_sets() {
+    use chio_core_types::{
+        sign_wrapped_bytes, verify_wrapped_bytes, DisjointRoleKeys, Error, RoleKeyResolver,
+    };
+    use chio_keyring::KEY_LOG_EVENT_SCHEMA;
+
+    let fixture = LogFixture::new();
+    let (genesis, genuine) = suspended(&fixture);
+    let canonical = genuine.body.signing_body().test_unwrap();
+    let member = log_fixture::role_key(&fixture.recovery[0]);
+    let owner = AuthorityRole::KeyLogRecovery;
+
+    for (role, seed) in [
+        (AuthorityRole::SemanticRootRecovery, 80),
+        (AuthorityRole::FlowRecovery, 81),
+        (AuthorityRole::AuthorityRecovery, 82),
+    ] {
+        let foreign = keypair(seed);
+        let key = foreign.public_key();
+        let mut pins = DisjointRoleKeys::from_pins([(owner, member.clone()), (role, key.clone())])
+            .test_unwrap();
+        // A failed attempt to put the same key in two sets must leave
+        // the original member and the independent foreign pin intact.
+        assert!(matches!(
+            pins.reload([(owner, key.clone()), (role, key.clone())]),
+            Err(Error::InvalidKeyId(_))
+        ));
+        assert_eq!(pins.resolve(owner, &member.id()).as_ref(), Some(&member));
+        assert_eq!(pins.resolve(role, &key.id()).as_ref(), Some(&key));
+        assert!(pins.resolve(owner, &key.id()).is_none());
+
+        // Produce a genuine signature on the identical event with the raw
+        // test key. A signing API refusal alone cannot exercise replay.
+        let signature = sign_wrapped_bytes(foreign.as_ref(), KEY_LOG_EVENT_SCHEMA, &canonical)
+            .test_unwrap()
+            .signature;
+        verify_wrapped_bytes(&key, KEY_LOG_EVENT_SCHEMA, &canonical, &signature).test_unwrap();
+        let mut substituted = genuine.clone();
+        substituted.authorizations.recovery[0].signature = signature;
+        assert!(matches!(
+            fixture.replay(&[&genesis, &substituted], None),
+            Err(KeyringError::InvalidSignature)
+        ));
+    }
+
+    let state = fixture.replay(&[&genesis, &genuine], None).test_unwrap();
+    assert!(state.is_suspended().test_unwrap());
+}
+
+#[test]
 fn suspend_below_threshold_is_refused() {
     let fixture = LogFixture::new();
     let genesis = fixture.genesis();
