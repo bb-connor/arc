@@ -95,8 +95,8 @@ The script fails closed. Any non-zero exit denies use of the artifact.
 7. **Artifact.** It checks the artifact's SHA-256 against the manifest entry
    with `sha256sum -c`.
 
-`TODO(pq-code)`: the manifest schema id (the plan uses
-`chio.release-manifest.v1`), and the enrolment statement schemas for the
+The manifest's schema id is `chio.release-manifest.v1`. `TODO(pq-code)`: the
+enrolment statement schemas for the
 builder key and the release-seal key.
 
 ## Running the verifier

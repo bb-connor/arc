@@ -556,8 +556,8 @@ Shipped beside the manifest:
 - the project key directory, which enrols both keys under the cold project
   root.
 
-`TODO(pq-code)`: the manifest schema id (the plan uses
-`chio.release-manifest.v1`), its body schema, how the workflow assigns the
+The manifest's schema id is `chio.release-manifest.v1`, signed under the
+ReleaseBuilder role. `TODO(pq-code)`: its body schema, how the workflow assigns the
 sequence number, and the file names, from WS6.
 
 ### How signing works

@@ -452,8 +452,9 @@ A release manifest carries the release builder's ML-DSA-87 signature (a KMS
 key reached from the release workflow) and an SLH-DSA seal from the delegated
 release-seal key. Rollback protection is the manifest's sequence number,
 which the verifier enforces. Registry-native provenance is not load-bearing.
-`TODO(pq-code)`: manifest schema id and `verify-release.sh` interface, from
-WS6.
+The manifest's schema id is `chio.release-manifest.v1`, signed under the
+ReleaseBuilder role. `TODO(pq-code)`: the manifest body and the
+`verify-release.sh` interface, from WS6.
 
 ---
 
