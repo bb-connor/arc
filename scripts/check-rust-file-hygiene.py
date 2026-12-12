@@ -246,11 +246,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "launch proof CLI fixture contract suite; capped to current size until split",
         max_lines=2_210,
     ),
-    "crates/products/chio-proof-room/src/lib.rs": allow(
-        "2026-10-31",
-        "Proof Room product surface; capped to current size until split",
-        max_lines=1_170,
-    ),
     "crates/economy/chio-settle/src/evm/tests.rs": allow(
         "2026-11-30",
         "EVM settlement unit test module with anchor content-hash regression coverage; capped until split",

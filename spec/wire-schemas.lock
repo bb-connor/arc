@@ -4481,7 +4481,7 @@ first_seen = "28d826e3e6"
 
 [[schema]]
 value = "chio.proof-room.bundle.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4491,22 +4491,22 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof-room.fixture-root-catalog.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs", "crates/products/chio-cli/src/cli/dispatch/proof/fixture.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs", "crates/products/chio-cli/src/cli/dispatch/proof/fixture.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof-room.receipt-evidence.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs", "crates/products/chio-cli/src/cli/dispatch/proof/fixture_receipt_evidence.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs", "crates/products/chio-cli/src/cli/dispatch/proof/fixture_receipt_evidence.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof-room.verifier-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.docker-quickstart-evidence.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/doctor.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4516,27 +4516,27 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.first-run.capability-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.first-run.command-log.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.first-run.guard-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.first-run.trust-roots.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.release-truth.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5016,7 +5016,7 @@ first_seen = "82ae081052"
 
 [[schema]]
 value = "chio.request.digest.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5036,7 +5036,7 @@ first_seen = "93277b4209"
 
 [[schema]]
 value = "chio.response.digest.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5386,7 +5386,7 @@ first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.runtime.terminal-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5411,7 +5411,7 @@ first_seen = "1b234492f4"
 
 [[schema]]
 value = "chio.runtime.trusted-time-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-proof-room/src/constants.rs"]
 first_seen = "1b234492f4"
 
 [[schema]]
