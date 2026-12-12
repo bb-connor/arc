@@ -2,6 +2,8 @@ name: PostgreSQL job process contract
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths:
       - "crates/platform/chio-finding-market-store-postgres/**"
       - "crates/platform/chio-finding-market-migrations/**"

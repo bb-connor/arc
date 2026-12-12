@@ -2,6 +2,8 @@ name: eval-receipt-bundle
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths:
       - "spec/eval/**"
       - "crates/sdk/chio-eval-receipt/**"

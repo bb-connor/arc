@@ -17,11 +17,14 @@ name: chio-arena-determinism
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths-ignore: ["**/*.md"]
   push:
     branches:
       - main
       - 'project/**'
+      - '!project/pq-cutover'  # pq-cutover: removed in wave 9
 
 concurrency:
   group: chio-arena-determinism-${{ github.workflow }}-${{ github.ref }}

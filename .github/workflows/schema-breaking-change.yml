@@ -19,6 +19,8 @@ name: schema-breaking-change
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths:
       - '.github/workflows/schema-breaking-change.yml'
       - 'scripts/classify-schema-compatibility.sh'

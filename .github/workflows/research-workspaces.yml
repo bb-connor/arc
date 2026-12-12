@@ -2,6 +2,8 @@ name: Research workspace qualification
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths:
       - 'examples/composed-baseline/**'
       - 'examples/funded-work-model/**'

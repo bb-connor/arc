@@ -16,6 +16,8 @@ name: Chio Runtime
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths:
       - "crates/trust/chio-attest-buyer/**"
       - "crates/trust/chio-attest-buyer-core/**"

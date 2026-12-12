@@ -12,6 +12,8 @@ name: ttfrh
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
     paths:
       - 'sdks/typescript/templates/**'
       - 'sdks/typescript/packages/create-chio-app/**'
