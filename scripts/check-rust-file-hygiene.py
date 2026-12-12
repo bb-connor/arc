@@ -381,11 +381,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "fiscal persistence surface; capped to current size until split",
         max_lines=2_931,
     ),
-    "crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs": allow(
-        "2026-11-30",
-        "cognition-market CLI regression suite with status trust-input migration coverage; capped to current size until split",
-        max_lines=2_175,
-    ),
     "crates/platform/chio-store-sqlite/src/serving_owner/tests.rs": allow(
         "2026-11-30",
         "serving-owner provisioning test suite with sequenced revocation stream coverage; capped to current size until split",
