@@ -923,7 +923,7 @@ Rust tests: these land in the owning wave cards, named here so the freeze pins t
 w1b `tests/role_signer.rs` role tests, table-driven over the 29 ids:
 
 - `trust_service_ids_require_their_exact_role`: the 20/9 partition in 3.1.1 matches the registry exactly for this slice. For each id, its `RoleSigner` signs and `ensure_schema_role` accepts.
-- `trust_service_ids_refuse_every_other_role`: for each id refuse each of the other 38 roles in the closed 39-role target. Also refuse a valid signature under the wrong service pin and the same key registered in both roles.
+- `trust_service_ids_refuse_every_other_role`: for each id refuse each of the other 39 roles in the closed 40-role target. Also refuse a valid signature under the wrong service pin and the same key registered in both roles.
 - `credit_ids_moved_by_d4_refuse_subject`: the 9 credit ids under `Subject` are refused. This is the D4 regression.
 - `capital_authority_step_proof_stays_subject`: the referenced proof id is still `Subject`, which guards against over-moving.
 

@@ -2,9 +2,9 @@
 
 - **Covers:** freeze-README section 6 row T2-10, the broker part of `spec/schemas/chio-wire/v1/security/` (the twelve broker wrapper ids and the three unsigned broker shapes that embed them). The rest of T2-10 (cage, active defense, detector, declassification, recovery) is not in this card.
 - **Waves served:** 5 (`chio-secret-broker`, `crates/security`, directory default; `chio-store-sqlite` holds no broker table) and 6 (`chio-cli` native broker host, which signs the capability, the authority response and the register-attempt authorization).
-- **Owning crates (production signing call):** `crates/security/chio-secret-broker` (SB) for nine ids; `crates/products/chio-cli/src/cli/process_host/native_broker` (NB) drives the signer for `chio.broker-capability.v1`, `chio.broker-authority-response.v1` and `chio.broker-register-attempt-authorization.v1`; the caller (any Chio SDK or the CLI) signs `chio.broker-request-proof.v1`; the external audit runner signs `chio.broker-audit-runner-authorization.v1`.
+- **Owning crates (production signing call):** `crates/security/chio-secret-broker` (SB) provides all twelve helpers, seven driven by the SecretBroker identity; `crates/products/chio-cli/src/cli/process_host/native_broker` (NB) drives the signer for `chio.broker-capability.v1`, `chio.broker-authority-response.v1` and `chio.broker-register-attempt-authorization.v1`; the caller (any Chio SDK or the CLI) signs `chio.broker-request-proof.v1`; the external audit runner signs `chio.broker-audit-runner-authorization.v1`.
 - **Ref read:** arc `origin/main` at `2949907fc5`. Evidence tags: **[V]** read with `git show` or `git grep` in a named folder; **[R]** from a ruling or card in this folder; **[U]** not verified.
-- **Status:** Final per author; not yet reviewed by the steward.
+- **Status:** ARC #2054 lead approved Q1-Q8 at 23:43 ET. Typed projection vectors, frame capacity and implementation evidence remain open.
 
 ## 1. Goal
 
@@ -73,9 +73,13 @@ keys: { "<keyId hex>": "<pk1. text>" }   propertyNames keyId, additionalProperti
                                           minProperties 1, maxProperties 1
 ```
 
-The broker builds a `KeySet` with `KeySet::from_untrusted_entries` (w1b 3.1: re-hash every key, refuse a mismatched or doubled id), then requires `keys` to hold exactly `capability.body.subject`, and verifies the proof under that key. The side table grants no trust (security-properties row 6): the key is trusted only because the capability, signed by the pinned `Capability` issuer, names its id as `subject`. Every other signer in the family (capability issuer, broker identity, host authority, audit runner) is pinned by its verifier on main (`trusted_capability_issuer`, `trusted_broker`, `trusted_authority`, `trusted_audit_runner`, `SB/daemon_runtime.rs:293-300` [R role-table-ruled]) and is resolved, not carried.
+Reject duplicate JSON names before map construction. Verify the capability under the independently pinned route issuer and configured audience first. The broker builds a `KeySet` with `KeySet::from_untrusted_entries` (w1b 3.1: re-hash every key, refuse a mismatched or doubled id), then requires `keys` to hold exactly `capability.body.subject`, and verifies the proof under that key. The side table grants no trust (security-properties row 6): the key is trusted only because the capability, signed by the pinned `Capability` issuer, names its id as `subject`. Resolve all other signers from independent tenant and route pins. Never use `keys` for issuer, daemon, authority, runner or approver trust. In particular, replace the self-pin in `SB/authority_ipc.rs:190-211` that takes its trusted broker from the signed request. Require both external pins in live exchanges and offline verification including `audit.rs:1230-1243` and `privileged_audit.rs:455-508`. Carry the bundle’s `trustedAuthority` as a KeyId only. Never derive the expected authority, verification time or permitted skew from the bundle. Check against independent evidence and enforce the 30-second cap.
 
-**3.1.4 Identity domains.** Each id has one body-digest domain, `"chio.secret-broker.<artifact>.body-digest.v1"` || 0x00, and its identity is SHA-256 of that domain followed by the canonical body (RFC 8785 canonical JSON as `CanonicalBytes` produces it). Every broker member that today stores a digest of another signed broker artifact is redefined to this body digest (section "Findings on main" lists each site). No digest in the family takes signature bytes.
+**3.1.4 Identity domains.** Each id has one body-digest domain, `"chio.secret-broker.<artifact>.body-digest.v1"` || 0x00, and its identity is SHA-256 of that domain followed by the canonical body (RFC 8785 canonical JSON as `CanonicalBytes` produces it). Every broker member that today stores a digest of another signed broker artifact is redefined to this body digest (section "Findings on main" lists each site). No identity digest in the family takes signature bytes.
+
+**Nested inputs.** Sign and verify the full canonical wire body. For identity use its typed canonical projection, identical to that body except for these replacements. In `prepare_execution` replace the embedded execute request with its section 3.6 v2 request registration digest. In `control` use verified F6 authorization identity and the typed command payload. Bind operation, tenant, target and result variant. Replace a signed issue result with the verified capability body digest in both authority response and admin `responseDigest`. Preserve all other fields. Refuse unknown shapes, opaque fallbacks and invalid nested signatures, including on retries. Keep the signed transport for evidence. Freeze exact projections and independent re-signing vectors before use (`authority_ipc.rs:40-60,88-126`, `daemon.rs:455-471,693-710`).
+
+For `authoritySnapshotDigest`, replace signed parent serialization (`kernel_admission/live_authority.rs:111-154`) with a versioned domain over verified parent and ordered delegation body references, audience, store, epoch, commit cut and verification time. Preserve mixed-cut rejection. Trace the operation request binding in `kernel_admission/registration.rs:171` through its producer before admitting `authorityMetadataDigest`. Recompute all four audit exchange digests from verified projections (`audit.rs:1324-1355`). For issue responses change the stored and replayed digest checks too (`provision.rs:926-931,976,1372`). Preserve separate exact transport commitments in supplemental quota checks. Require the kernel integration vectors in `w5-security.md` section 5.
 
 | Id | Body-digest domain |
 |---|---|
@@ -98,7 +102,7 @@ Existing domains that already hash bodies, not signatures, are kept unchanged [V
 
 **3.1.6 Identifiers.** The family's `identifier` def (`minLength 1, maxLength 512`) is kept: it is the code's own bound (`validate_identifier(.., 512)`, e.g. `provision.rs:77`, `registration.rs` via `validate_identifier`) and is tighter than nothing; tranche 2's 256 default yields to the code.
 
-**3.1.7 Generated wire types.** Every broker body and envelope struct keeps `#[serde(rename_all = "camelCase", deny_unknown_fields)]` (all have it on main [V]). The envelope structs (`SignedBrokerCapability`, `RequestProof`, `SignedAuthorityRequest`, `SignedAuthorityResponse`, `SignedRegisterAttemptAuthorization`, `SignedBrokerReceipt`, `SignedBrokerFailureReceipt`, `SignedAdminMutationReceipt`, `SignedAdminControlReceipt`, `SignedBrokerAuditRunnerAuthorization`, `SignedBrokerAuditComparison`, `SignedBrokerPrivilegedAuditChallenge`) and every struct that contains one (`BrokerExecuteRequest`, `BrokerExecuteResponse`, `BrokerExecuteFailure`, `AuthenticatedAttemptRequest`, `VerifiedAuthorityExchange`, `BrokerPrivilegedAuditEvidenceBundle`) derive `Clone, Debug, PartialEq, Eq, Serialize, Deserialize` only, never `Hash`, `Ord` or `PartialOrd`; the wave 5 card adds `static_assertions::assert_not_impl_any!(T: Hash, Ord, PartialOrd)` for each. None derives them on main [V for the twelve listed at their lines above]. The typify module regenerated by `cargo xtask codegen --lang rust` stays test-only (cutover-wave-items, "Generated wire types" [R]); the codegen setting that stops `Hash`/`Ord` on signature-text types covers the `signature` def these schemas now reference.
+**3.1.7 Generated wire types.** Every broker body and envelope struct keeps `#[serde(rename_all = "camelCase", deny_unknown_fields)]` (all have it on main [V]). The envelope structs (`SignedBrokerCapability`, `RequestProof`, `SignedAuthorityRequest`, `SignedAuthorityResponse`, `SignedRegisterAttemptAuthorization`, `SignedBrokerReceipt`, `SignedBrokerFailureReceipt`, `SignedAdminMutationReceipt`, `SignedAdminControlReceipt`, `SignedBrokerAuditRunnerAuthorization`, `SignedBrokerAuditComparison`, `SignedBrokerPrivilegedAuditChallenge`) and every struct that contains one (`BrokerExecuteRequest`, `BrokerExecuteResponse`, `BrokerExecuteFailure`, `AuthenticatedAttemptRequest`, `BrokerPrivilegedAuditEvidenceBundle`) retain only their necessary existing traits, never `Hash`, `Ord` or `PartialOrd`. In particular the privileged bundle at `privileged_audit.rs:443-453` keeps just Serialize and Deserialize; the wave 5 card adds `static_assertions::assert_not_impl_any!(T: Hash, Ord, PartialOrd)` for each. Keep `VerifiedAuthorityExchange` private-field and constructible only by verification (`authority_ipc.rs:135-146`). Assert it lacks `Deserialize`, `Hash`, `Ord` and `PartialOrd`. None derives them on main [V for the twelve listed at their lines above]. The typify module regenerated by `cargo xtask codegen --lang rust` stays test-only (cutover-wave-items, "Generated wire types" [R]); the codegen setting that stops `Hash`/`Ord` on signature-text types covers the `signature` def these schemas now reference.
 
 ### 3.2 `chio.broker-capability.v1`
 
@@ -126,13 +130,13 @@ Existing domains that already hash bodies, not signatures, are kept unchanged [V
 | `maximumExecutions` | integer | 1..4294967295 | yes | none |
 | `consumption` | string | const `capture_before_dispatch` | yes | none |
 | `revocationId` | string | identifier | yes | none |
-| `proof` | object {`mode` enum `public_key`, `loopback_bearer`; `nonceTtlSeconds` 1..300} | closed | yes | **`callerPublicKey` deleted.** On main it must equal `subject` (`protocol.rs:409`, check `self.subject != self.proof.caller_public_key`); with both as KeyIds the duplicate carries nothing, and one member cannot disagree with itself |
+| `proof` | object {`mode` const `public_key`; `nonceTtlSeconds` 1..300} | closed | yes | **`callerPublicKey` deleted.** On main it must equal `subject` (`protocol.rs:412`, check `self.subject != self.proof.caller_public_key`); with both as KeyIds the duplicate carries nothing, and one member cannot disagree with itself |
 
 **(c) `keys`.** None in the capability envelope: `issuer` is resolved through the pinned `Capability` resolver (`trusted_capability_issuer`). The subject's full key travels in the execute request's `keys` (3.1.3).
 
 **(d) Identity.** `capability_digest` = SHA-256(`"chio.secret-broker.capability.body-digest.v1"` || 0x00 || canonical body). Main hashes the whole signed capability, signature included (`SB/capability.rs:84-89`) and uses it as the hold's `authorization_artifact_digest`, the evidence `capabilityDigest`, the failure receipt `capabilityDigest` and the audit `capabilitySha256` (Findings F1).
 
-**(e) Binding members.** Audience: present (`audience`, the broker instance the capability is for; checked by the broker [U exact line]). Purpose: present as the closed `destination`, `constraints` and `credential` triple, which together name the single upstream call it authorises. Subject KeyId: present (`subject`). Expiry: present (`notBefore`, `expiresAt`; main refuses `issuedAt > notBefore` and `notBefore >= expiresAt`, `protocol.rs:404-405`). Sequence: absent by design: use is counted by `maximumExecutions` under `brokerQuotaKeyId` and stopped by `revocationId`, both enforced by the authority's hold ledger, so a counter in the body would add nothing.
+**(e) Binding members.** Audience: present (`audience`, the configured identifier checked in `service/authorization.rs:32-62` and `capability.rs:40-63`). Purpose: present as the closed `destination`, `constraints` and `credential` triple, which together name the single upstream call it authorises. Subject KeyId: present (`subject`). Expiry: present (`notBefore`, `expiresAt`; main refuses `issuedAt > notBefore` and `notBefore >= expiresAt`, `protocol.rs:408-409`). Sequence: absent by design: use is counted by `maximumExecutions` under `brokerQuotaKeyId` and stopped by `revocationId`, both enforced by the authority's hold ledger, so a counter in the body would add nothing.
 
 **(f) Wire type.** `BrokerCapabilityBody`, `ProofBinding`, `CredentialRef`, `BrokerDestination`, `RequestConstraints` keep `deny_unknown_fields` [V]. `SignedBrokerCapability` derives no `Hash`/`Ord` (3.1.7). `ProofBinding::validate` loses its `is_weak_ed25519` check (`protocol.rs:347`) with the field.
 
@@ -184,13 +188,13 @@ New member considered and refused: `capabilityDigest`. The proof already binds `
 | `audience` | string | `keyId` | yes | **new**: KeyId of the authority (`Dispatch` key) the request is addressed to |
 | `operation` | object, `oneOf` closed by `kind` | see below | yes | nested changes below |
 
-`operation` keeps its nine variants and `kind` tags (`authority_ipc.rs:40-52`): `capabilities`; `prepare_execution` (`request`: `chio.broker-execute.v1`, which now carries `keys`); `verify_live_parent` (`capabilityLivenessRequest`: `expectedSubject` changes from `publicKey` to `keyId`; `nowUnixSeconds` maximum 2^53-1); `check_broker_revocation`; `query_execution_hold`, `authorize_execution_hold` (`quotas` 1..8, `authorityMetadataDigest`), `reverse_execution_hold` (`proofDispatchDidNotBegin` const true), `capture_execution_hold` (`revocationIds` 1..128 unique, `revocationSetDigest`, `authorizationArtifactDigest` now the capability body digest of 3.2 (d), `authorityMetadataDigest`); `control` (`operation` enum `issue`,`revoke`,`status`; `authorization` byte array 1..65536; `payload` byte array 1..1048576). The byte arrays stay arrays of integers 0..255 as on main [V]; see For the steward Q4.
+`operation` keeps its nine variants and `kind` tags (`authority_ipc.rs:40-52`): `capabilities`; `prepare_execution` (`request`: `chio.broker-execute.v1`, which now carries `keys`); `verify_live_parent` (`capabilityLivenessRequest`: `expectedSubject` changes from `publicKey` to `keyId`; `nowUnixSeconds` maximum 2^53-1); `check_broker_revocation`; `query_execution_hold`, `authorize_execution_hold` (`quotas` 1..8, `authorityMetadataDigest`), `reverse_execution_hold` (`proofDispatchDidNotBegin` const true), `capture_execution_hold` (`revocationIds` 1..128 unique, `revocationSetDigest`, `authorizationArtifactDigest` now the capability body digest of 3.2 (d), `authorityMetadataDigest`); `control` (`operation` enum `issue`,`revoke`,`status`; `authorization` byte array 1..65536; `payload` byte array 1..1048576). The byte arrays stay arrays of integers 0..255 as on main [V]; see Q4 below.
 
 **(c) `keys`.** None: `signer` resolved through the pinned `SecretBroker` resolver (`trusted_broker`); `audience` is compared with the server's own key id.
 
-**(d) Identity.** SHA-256(`"chio.secret-broker.authority-request.body-digest.v1"` || 0x00 || canonical body). Main's `signed_request_digest` hashes the signed request (`authority_ipc.rs:897-902`) and the response binds it as `requestDigest` (Findings F3).
+**(d) Identity.** SHA-256(`"chio.secret-broker.authority-request.body-digest.v1"` || 0x00 || canonical projection in 3.1.4). Main's `signed_request_digest` hashes the signed request (`authority_ipc.rs:897-902`) and the response binds it as `requestDigest` (Findings F3).
 
-**(e) Binding.** Audience: **added**. On main the body names only the broker; a request a broker signs for authority A verifies at any authority that pins the same broker key, and the result it obtains (a live-parent check, a revocation snapshot, a hold capture) is then attributed to A. The member closes that confused-deputy path; the server refuses `audience != own key id` before acting. Purpose: present (`operation`). Subject KeyId: present (`signer`). Expiry: present as freshness, `issuedAt` within `maximum_clock_skew_seconds` (at most 30, `authority_ipc.rs:38, 241, 513`). Sequence: absent; `requestId` is a 256-bit random nonce. Main keeps no seen-set of `requestId` on the server [V: no such store in `authority_ipc.rs`], so a captured request replays inside the 30-second window; the hold operations are idempotent by their event ids [U], but `control` is not shown to be. The wave 5 card adds a bounded seen-set keyed by `requestId` for twice the skew window (no body change); test in section 7.
+**(e) Binding.** Audience: **added**. On main the body names only the broker; a request a broker signs for authority A verifies at any authority that pins the same broker key, and the result it obtains (a live-parent check, a revocation snapshot, a hold capture) is then attributed to A. The member closes that confused-deputy path; the server refuses `audience != own key id` before acting. Purpose: present (`operation`). Subject KeyId: present (`signer`). Expiry: present as freshness, `issuedAt` within `maximum_clock_skew_seconds` (at most 30, `authority_ipc.rs:38, 241, 513`). Sequence: absent; `requestId` is a 256-bit random nonce. Main keeps no seen-set of `requestId` on the server [V: no such store in `authority_ipc.rs`], so a captured request replays inside the 30-second window; the hold operations are idempotent by their event ids [U], but `control` is not shown to be. Atomically reserve the verified `requestId` under trusted broker and authority pins before handler entry. Share a durable bounded set across workers and restarts through the inclusive validity interval, at least twice skew from first acceptance. Refuse replay, saturation, clock rollback, storage error or ambiguous completion. No live eviction. Offline verification consumes no live entry.
 
 **(f) Wire type.** `SignedAuthorityRequest` derives no `Hash`/`Ord`.
 
@@ -209,11 +213,11 @@ New member considered and refused: `capabilityDigest`. The proof already binds `
 | `signer` | string | `keyId` | yes | **renamed from `authority`**, `PublicKey` to KeyId |
 | `result` | object, `oneOf` by `kind` | closed | yes | nested changes below |
 
-`result` keeps its seven variants (`authority_ipc.rs:88-98`): `capabilities` (`profile` const `authoritative_hold_event`, four booleans); `prepared` (`trustedExecutionContext`: `quotas` 1..8, `authorityMetadataDigest`, `revocationAuthorityDomain`, `sourceReceiptIds` 0..64 unique); `live_parent` (`liveParent.subject` from `publicKey` to `keyId`; `delegationAncestorIds` 0..128 unique; `authoritySnapshotDigest` 64-hex [U: its input; listed in For the steward Q3]); `revocation` (`commitIndex` 0..2^53-1); `hold` (`holdState` enum `unknown`,`denied`,`held`,`reversed` or `{captured}` with four commit indices and `leaderEpoch`, each 0..2^53-1); `control` (byte array 0..1048576); `rejected` (`code` identifier).
+`result` keeps its seven variants (`authority_ipc.rs:88-98`): `capabilities` (`profile` const `authoritative_hold_event`, four booleans); `prepared` (`trustedExecutionContext`: `quotas` 1..8, `authorityMetadataDigest`, `revocationAuthorityDomain`, `sourceReceiptIds` 0..64 unique); `live_parent` (`liveParent.subject` from `publicKey` to `keyId`; `delegationAncestorIds` 0..128 unique; `authoritySnapshotDigest` 64-hex (3.1.4)); `revocation` (`commitIndex` 0..2^53-1); `hold` (`holdState` enum `unknown`,`denied`,`held`,`reversed` or `{captured}` with four commit indices and `leaderEpoch`, each 0..2^53-1); `control` (byte array 0..1048576); `rejected` (`code` identifier).
 
 **(c) `keys`.** None: `signer` resolved through the pinned `Dispatch` resolver (`authority_public_key`).
 
-**(d) Identity.** SHA-256(`"chio.secret-broker.authority-response.body-digest.v1"` || 0x00 || canonical body). `VerifiedAuthorityExchange::response_sha256` hashes the signed response (`authority_ipc.rs:178-185`) and is retained as audit evidence (Findings F3).
+**(d) Identity.** SHA-256(`"chio.secret-broker.authority-response.body-digest.v1"` || 0x00 || canonical projection in 3.1.4). `VerifiedAuthorityExchange::response_sha256` hashes the signed response (`authority_ipc.rs:178-185`) and is retained as audit evidence (Findings F3).
 
 **(e) Binding.** Audience: present transitively: `requestDigest` binds the request body, which names the broker (`signer`) and, after this card, the authority (`audience`). Purpose: present (`result` kind must match the request `operation` kind [U where checked]). Subject: n/a. Expiry: freshness by `issuedAt` within the same skew. Sequence: `requestId` plus `requestDigest` make it a reply to exactly one request; a reply cannot be moved to another request. No member added.
 
@@ -239,7 +243,7 @@ The unsigned registration it covers, `chio.broker-attempt-registration.v1` (`sto
 
 **(d) Identity.** SHA-256(`"chio.secret-broker.register-attempt-authorization.body-digest.v1"` || 0x00 || canonical body). Nothing on main hashes this envelope [V: no digest function over `SignedRegisterAttemptAuthorization` in `SB`].
 
-**(e) Binding.** Audience: **added**. One host authority key may front several broker daemons for one tenant [U: whether a host runs more than one daemon per tenant]; the body names only the tenant, so an authorization for daemon A is accepted by daemon B with the same tenant and pin. Purpose: present (`action`; main passes the expected action to the verifier, `daemon.rs:612, 639`). Subject: present through `registrationDigest`, which binds the attempt ids, capability ids and proof. Expiry: freshness by `issuedAt` and the daemon's skew [U exact check lines `registration.rs:150-175`]. Sequence: the registration's attempt ids are single-use in the broker store [U]; no member added.
+**(e) Binding.** Audience: **added**. One host authority key may front several broker daemons for one tenant [U: whether a host runs more than one daemon per tenant]; the body names only the tenant, so an authorization for daemon A is accepted by daemon B with the same tenant and pin. Purpose: present (`action`; main passes the expected action to the verifier, `daemon.rs:612, 639`). Subject: present through `registrationDigest`, which binds the attempt ids, capability ids and proof. Expiry: require a positive `issuedAt` and trusted time within inclusive `issuedAt.saturating_sub(skew)` and `issuedAt.checked_add(skew)`, refusing overflow (`registration.rs:210-264`). Sequence: the registration's attempt ids are single-use in the broker store [U]; no member added.
 
 ### 3.7 `chio.broker-execution-receipt.v1`
 
@@ -259,7 +263,7 @@ The unsigned registration it covers, `chio.broker-attempt-registration.v1` (`sto
 | `credentialVersion` | integer | 1..9007199254740991 | yes | maximum added |
 | `normalizedDestination` | `destination` | as 3.2 | yes | none |
 | `requestBodySha256`, `callerHeadersSha256`, `callerOptionsSha256` | string | 64-hex | yes | none |
-| `quotas` | array of {`keyId` identifier, `maximumExecutions` 1..4294967295} | 1..8, unique | yes | none (`keyId` here is a quota key name, not a KeyId; see For the steward Q5) |
+| `quotas` | array of {`keyId` identifier, `maximumExecutions` 1..4294967295} | 1..8, unique | yes | none (`keyId` here is a quota key name, not a KeyId; see Q5 below) |
 | `brokerQuotaKeyId`, `providerAdapterId` | string | identifier | yes | none |
 | `providerAdapterVersion` | integer | 1..4294967295 | yes | none |
 | `requestBodyBytes` | integer | 0..524288 | yes | none |
@@ -331,7 +335,7 @@ Nullable members stay `oneOf [x, null]` and stay required, so absence is never c
 
 **(a) Role.** `SecretBroker` [R]: signed at `SB/provision.rs:219` via `SB/daemon.rs:462`.
 
-**(b) Body.** Rust `AdminControlReceiptBody`, `SB/provision.rs:159-172` [V]. Shape B. Members as 3.9 except: `operation` enum `issue`, `revoke`, `status` (schema already closed [V]; **Rust type is `String`** checked by `matches!` at `provision.rs:179`; the wave card makes it a closed enum, Findings F9); `responseDigest` 64-hex (present); no `credential`.
+**(b) Body.** Rust `AdminControlReceiptBody`, `SB/provision.rs:159-172` [V]. Shape B. Members as 3.9 except: `operation` enum `issue`, `revoke`, `status` (schema already closed [V]; **Rust type is `String`** checked by `matches!` at `provision.rs:179`; the wave card makes it a closed enum, Findings F9); `responseDigest` 64-hex (3.1.4 projection); no `credential`.
 
 **(c)-(e).** As 3.9, domain `chio.secret-broker.admin-control-receipt.body-digest.v1`; main's `admin_control_receipt_digest` hashes the signed receipt (`provision.rs:270-276`) (F4).
 
@@ -410,14 +414,14 @@ Two schemas describe this body on main: the generator-owned `broker-privileged-a
 - MASTER-PLAN 3: no algorithm field; `KeyId` in bodies; `pk1.`/`sig1.` texts; SHA-256 for every identifier outside the wrapper.
 - MASTER-PLAN 5.2: signer members are `KeyId` and named `signer` where the body names its signer (3.3 to 3.6 rename `authorityKey`, `broker`, `authority`); capability-style `issuer` and `subject` keep their names.
 - Steward ruling, part 1 Q2 (role-table-ruled section 6): the host `authority_seed_file` is `Dispatch`, distinct from the capability seed and the per-route issuer seed [R].
-- D3 adds `SecretBroker` and `AuditRunner`. The pre-channel enum has 36 roles (39 after B3) after removal of `TransportAuth`, the three-way Recovery split and the separate `AuthorityRecovery` role for CR-7 [R].
+- D3 adds `SecretBroker` and `AuditRunner`. The 36-role checkpoint `9897f9d648` becomes 39 at B3 `c18fb537ed` and targets 40 with B2 EconomicAnchor after removal of `TransportAuth`, the three-way Recovery split and the separate `AuthorityRecovery` role for CR-7 [R].
 - cutover-wave-items, "Hedged signing breaks identity hashes": every digest in section "Findings on main" moves to body-only.
 - freeze-README rules 1 to 9.
 
 ## 5. Dependencies and overlaps
 
-- **Before:** freeze-README section 4 shared step (X1: card a3 merged); w1b registry rows for the four new roles.
-- **f1-approval:** owns `GovernedApprovalToken` and its body-only `artifact_digest` (v2). 3.9's `authorizationDigest` consumes that digest; if f1-approval names a different domain, 3.9 follows it.
+- **Before:** freeze-README section 4 shared step (X1: card a3 merged); w1b registry rows for all twelve ids as mapped in `w5-security.md` section 3.1.
+- **f1-approval:** owns `GovernedApprovalToken` and its body-only `artifact_digest` (v2). 3.9's `authorizationDigest` consumes that digest; use the exact domain in Q8.
 - **f1-kernel-artifacts:** no shared file. The broker capability is not `chio.capability.v1`.
 - **Wave 5 broker card** (`chio-secret-broker`): makes every Rust change recorded here (struct members, digest functions, the request seen-set, `AdminControlReceiptBody.operation` enum, SQLite columns `proof_digest`, `proof_key_id` (to a 32-byte BLOB), `receipt_digest`). No migration code: old rows are not read (house rule).
 - **Wave 6 CLI card** (`chio-cli` native broker): `NB/preparation.rs`, `NB/authority.rs`, `NB/config.rs` sign through `RoleSigner`s for `Capability` and `Dispatch`; `native_broker.rs:220, 248` passes the daemon's KeyId as `audience`.
@@ -425,7 +429,7 @@ Two schemas describe this body on main: the generator-owned `broker-privileged-a
 
 ## 6. Must not change
 
-- The wire envelope shapes A and B, member order-independence (canonical JSON), and every closed enum's value set.
+- The wire envelope shapes A and B, member order-independence (canonical JSON), and all existing closed enum values except the removal in Q6.
 - The kept domains listed in 3.1.4.
 - The `quotas[].keyId` member name (it is a quota key, not a crypto key; renaming is out of scope).
 - No new broker wrapper id is registered; no id changes role.
@@ -441,17 +445,19 @@ Wave 5 broker card, `crates/security/chio-secret-broker/tests/freeze_bodies.rs` 
 - **Receipts:** `execution_receipt_digest_is_stable_across_two_hedged_signatures`; `failure_receipt_digest_is_stable_across_two_hedged_signatures`; `receipt_store_refuses_a_second_receipt_with_the_same_body_and_a_new_signature` (UNIQUE on body digest); `receipt_envelope_with_a_full_public_key_signer_is_refused_at_decode`; `receipt_signed_by_a_receipt_role_kernel_key_is_refused`.
 - **Admin:** `admin_operation_id_is_stable_when_approvals_are_resigned` and `resigned_approval_set_does_not_apply_the_admin_operation_twice` (F6); `admin_control_receipt_with_an_unknown_operation_is_refused_at_decode`.
 - **Audit:** `runner_authorization_signed_by_a_broker_key_is_refused`; `runner_authorization_digest_is_stable_across_two_hedged_signatures`; `audit_comparison_with_signature_bound_capability_digest_is_refused`; `privileged_audit_challenge_body_with_an_unbounded_nonce_is_refused_at_decode`.
-- **Schema examples** (section 4 harness, `examples/invalid/` with pinned `{path, keyword}`): `broker-capability-hex-issuer.json` (`/body/issuer`, `pattern`); `broker-capability-caller-public-key.json` (`/body/proof`, `additionalProperties`); `broker-request-proof-authority-key.json` (`/body`, `additionalProperties`); `broker-authority-request-missing-audience.json` (`/body`, `required`); `broker-authority-request-u64-max.json` (`/body/issuedAtUnixSeconds`, `maximum`); `broker-execution-receipt-hex-signature.json` (`/signature`, `minLength`); `broker-execute-two-keys.json` (`/keys`, `maxProperties`); `broker-privileged-audit-challenge-short-nonce.json` (`/body/sessionNonce`, `pattern`).
+- **Schema examples** (section 4 harness, `examples/invalid/` with pinned `{path, keyword}`): `broker-capability-loopback.json` (`/body/proof/mode`, `const`), `broker-register-attempt-missing-audience.json` (`/body`, `required`), `broker-capability-hex-issuer.json` (`/body/issuer`, `pattern`); `broker-capability-caller-public-key.json` (`/body/proof`, `additionalProperties`); `broker-request-proof-authority-key.json` (`/body`, `additionalProperties`); `broker-authority-request-missing-audience.json` (`/body`, `required`); `broker-authority-request-u64-max.json` (`/body/issuedAtUnixSeconds`, `maximum`); `broker-execution-receipt-hex-signature.json` (`/signature`, `minLength`); `broker-execute-two-keys.json` (`/keys`, `maxProperties`); `broker-privileged-audit-challenge-short-nonce.json` (`/body/sessionNonce`, `pattern`).
 - **w1b `tests/role_signer.rs`:** `secret_broker_signs_exactly_its_seven_schemas`; `audit_runner_signs_only_the_runner_authorization`; `dispatch_signs_the_broker_authority_response_and_register_attempt_authorization`; `capability_role_signs_the_broker_capability_and_refuses_broker_receipts`; `subject_signs_the_broker_request_proof`; `secret_broker_key_is_refused_for_every_other_role` and `audit_runner_key_is_refused_for_every_other_role` (role-table-ruled "How the table is applied" item 1 [R]).
 
-Tests to delete (wave 5 card, each with `#2054`): `ProofBinding` weak-key tests and the algorithm-mismatch proof test, if they exist [U names; `proof.rs:123`, `protocol.rs:347`].
+- **W5 regressions.** Run `w5-security.md` section 7 including independent pin failures on both legs live and offline, wrong roles across the 40-role target, nested re-signing and tamper controls, concurrent replay after restart, fresh approval verification on cache hits, duplicate subject names, quota identifiers, frame overflow before effects and refusal of loopback in every profile. Test invalid byte values and item and encoded size boundaries independently.
+
+Preserve negative coverage when replacing legacy weak-key and algorithm checks with key validation and role mismatch tests (`proof.rs:123`, `protocol.rs:347`).
 
 ## 8. Acceptance evidence
 
 The freeze-README section 5 commands, in order, all exit 0. Plus, each must print nothing:
 
 ```sh
-git grep -nE 'p256:|p384:|hybrid:|mldsa65|ed25519' -- 'spec/schemas/chio-wire/v1/security/broker-*'
+git grep -nE 'loopback_bearer|p256:|p384:|hybrid:|mldsa65|ed25519' -- 'spec/schemas/chio-wire/v1/security/broker-*'
 git grep -nE '18446744073709551615' -- 'spec/schemas/chio-wire/v1/security/broker-*'
 git grep -nE '"(authorityKey|callerPublicKey|broker|authority)"' -- 'spec/schemas/chio-wire/v1/security/broker-*-body-v1.schema.json'
 git grep -nE '"\$defs"[^}]*"(publicKey|signature)"' -- 'spec/schemas/chio-wire/v1/security/broker-*'
@@ -463,18 +469,16 @@ Must print exactly 12 lines: `ls spec/schemas/signed-artifact-examples/chio.brok
 ## 9. Unverified
 
 - Nothing was built or run.
-- Where the broker checks `capability.body.audience` against its own instance id (3.2 e).
 - Whether hold operations on the authority server are idempotent by event id, and whether `control` is (3.4 e).
 - Whether a host runs more than one broker daemon per tenant under one authority key (3.6 e).
-- The exact freshness checks in `verify_register_attempt_authorization` (`registration.rs:150-175`, not read line by line).
 - Whether `SignedBrokerAuditComparison::canonical_bytes` and `SignedBrokerPrivilegedAuditChallenge::canonical_bytes` are hashed downstream (3.12 d, 3.13 d).
-- The input of `authoritySnapshotDigest` and `authorityMetadataDigest` (3.5 b).
+- Exact nested projection vectors and signature-free metadata producer, replay-store integration and largest supported approval envelope after encoding.
 - Which SDKs build request proofs today.
 - Signer and verifier lines tagged [R] are role-table-ruled's reads, not re-read here (cutover-wave-items "Body freeze rule": the worker re-checks them before freezing).
 
 ## Findings on main
 
-Every site below computes an identity, a stored digest, a dedup key or a map key over bytes that include a signature. ML-DSA-87 signing is hedged, so each one changes when the same body is signed twice. Fix in every case: hash the body under the 3.1.4 domain.
+Every site below computes an identity, a stored digest, a dedup key or a map key over bytes that include a signature. ML-DSA-87 signing is hedged, so each one changes when the same body is signed twice. Fix in every case: use the verified identity projection in 3.1.4 or the derived domain specified below.
 
 - **F1. `capability_digest` over the signed capability** (`SB/capability.rs:84-89`). Used as the hold's `authorization_artifact_digest` (`kernel_admission/capture/authority.rs:87`, `capture/delivery.rs:211`, `service/custody/execution.rs:372`), the evidence `capability_digest` compared on return (`ipc_client.rs:640, 695`; `service/custody/execution.rs:864`; `kernel_admission/capture.rs:113`), the failure receipt member (`service/failure.rs:355-358, 639`), and the audit `capabilitySha256` (`audit.rs:213, 465, 1094, 1123`; `service/authorization.rs:268`). A capability re-signed by its issuer (same body) gets a new digest, so a captured hold no longer matches the capability that authorised it.
 - **F2. `proof_digest` over the signed proof** (`SB/proof.rs:167-171`). Stored in the attempt registration and its SQLite column (`kernel_admission/registration.rs:161`, `service/authorization.rs:378`, `daemon.rs:1242`, `sqlite.rs:155, 588-605`) and in the audit digests (`audit.rs:214, 466, 1095, 1124`). The caller holds the proof key, so a caller can produce a second proof with the same body and a different digest; the nonce still stops reuse, but every digest comparison is over the wrong bytes.
@@ -482,6 +486,9 @@ Every site below computes an identity, a stored digest, a dedup key or a map key
 - **F4. Receipt digests over signed receipts, used as UNIQUE keys and caller references.** `receipt_digest` and `failure_receipt_digest` (`SB/receipt.rs:443-454`) back `receipt_digest TEXT NOT NULL UNIQUE` (`receipt.rs:540, 561`) and the reference `broker-receipt-sha256-<digest>` (`service/custody/execution.rs:735`; checked at `service/ipc/response.rs:108-111`, `service/custody/execution.rs:850`, `daemon.rs:1341, 1371`). `admin_mutation_receipt_digest` and `admin_control_receipt_digest` (`SB/provision.rs:151-157, 270-276`) back `UNIQUE` columns (`provision.rs:544, 553`). A receipt re-signed after a crash between signing and persisting is a second row, not a duplicate.
 - **F5. Fallback request digests over the whole execute request.** `failure_receipt_key_digest` falls back to SHA-256 of the full `BrokerExecuteRequest` (capability and proof signatures included) under `FAILURE_RECEIPT_REQUEST_DOMAIN` (`service/failure.rs:283-296`), and that digest becomes the failure receipt id (`:298-301`); `failure_bound_request_digest` falls back to an undomained SHA-256 of the full request (`:303-310`). Fix: the fallback covers the capability and proof body digests plus the canonical `request`; the undomained hash gets a domain (`chio.broker-failure-bound-request.v1`).
 - **F6. Admin operation identity over approval signatures (security defect, not only hygiene).** `authorization_digest` is SHA-256 over the raw authorization bytes, i.e. the governed approval tokens with their signatures (`SB/provision.rs:1137-1140, 1200-1212`), and the admin `operation_id` is derived from it (`:1215-1222`). The operation id is the idempotency key of an applied admin operation. With hedged signing, the same approvers re-signing the same approvals yield a new operation id, so an operation could be applied twice unless the approval tokens themselves are single-use [U]. The per-token body digests are already computed at `:1133` and discarded. Fix: `authorization_digest` = SHA-256(`"chio.broker-admin-authorization.v2"` || 0x00 || ascending token body digests), and `chio.broker-admin-operation.v2`. Also, approvals are sorted by `approver.to_hex()` (`:385-389`) and trusted approvers by `PublicKey::to_hex` (`audit.rs:903`); `to_hex` is deleted by w1a, so both sort by `KeyId`.
+
+  Reauthorize before any operation lookup or pending-status return (`provision.rs:682-716,1105-1153,1200-1222`). On every retry verify the presented signatures, current trusted time and revocation state, independent tenant and role pins, policy, intent, proposal and request binding, eligibility, threshold and distinct approver and token ids. Reject expired, revoked or altered evidence even on a cache hit. Sort a copy of token body digests for lookup and insert, preserving consumed approval-id/digest pairs (`:744`). Atomically compare prior operation, context and consumption records. Permit only the identical reauthorized operation to reuse its record, never a second effect. Fail closed on ambiguity. Historical verification cannot authorize a live retry.
+
 - **F7. Runner authorization digest over the signed authorization** (`SB/audit.rs:622-635`), the input of the governed audit intent the threshold operators approve (`:639-644`). Re-signing the runner body changes the intent the operators must approve.
 - **F8. `canonical_bytes()` over signed envelopes** (`audit.rs:741-750`, `privileged_audit.rs:275-283`). Not an identity by itself; flagged so the wave worker checks every caller [U].
 - **F9. `AdminControlReceiptBody.operation` is a `String`** (`provision.rs:167`) checked by `matches!` (`:179`) and `validate_identifier(.., 64)` (`:197`). The schema is closed; the Rust type should be a closed enum (Review bar 7).
@@ -489,21 +496,21 @@ Every site below computes an identity, a stored digest, a dedup key or a map key
 - **F11. Two schemas for one body** (3.13): a loose generator-owned body and a tight inline body in the envelope.
 - **F12. No replay set on the authority server** (3.4 e).
 
-## For the steward
+## Broker decisions approved by lead at 23:43 ET
 
-- **Q1. Two binding members added** (`audience` on the authority request, 3.4; `audience` on the register-attempt authorization, 3.6). Both close a confused-deputy path that exists on main; neither is required by a ruling. Confirm, or rule them out and record the accepted risk.
-- **Q2. `callerPublicKey` deleted from the capability's `proof` object** (3.2). It duplicates `subject`; main refuses any capability where they differ. Confirm.
-- **Q3. The `keys` table sits in the unsigned execute request** (3.1.3), not in the proof envelope. Alternative: in `RequestProof`. The execute request is the one object that carries both the capability and the proof, so the subject id and the key meet there.
-- **Q4. Byte arrays as JSON integer arrays** (`authorization`, `payload`, `control` response, up to 1,048,576 items). Kept as on main; a base64url string would be about a quarter of the size. Out of scope for a body freeze unless the steward wants it.
-- **Q5. `quotas[].keyId`** is a quota key name, not a `KeyId`. Kept, but the name will mislead readers after the cutover. A rename is a format change; flag only.
-- **Q6. `ProofMode::LoopbackBearer`** stays in the closed enum (production refuses it, `protocol.rs:353-357`). Under "no feature flags that keep an old path", the steward may want it deleted.
-- **Q7. Roles.** No id was sent back; every role matches role-table-ruled. `chio.broker-capability.v1` under `Capability` puts the per-route broker issuer seed in the same role as kernel capability authorities; the daemon pins `trusted_capability_issuer` separately (`SB/daemon_runtime.rs:293-295` [R]), so role sharing grants no cross-signing at the verifier. Recorded, not changed.
-- **Q8. Conflict check with f1-approval** on the domain of `GovernedApprovalToken::artifact_digest` (F6).
+- **Q1.** Require a signed Dispatch audience on the authority request and a signed SecretBroker audience on the register-attempt authorization. Compare both with independent route and tenant configuration. Keep the broker capability audience an identifier.
+- **Q2.** Remove `callerPublicKey` from the capability proof. Refuse the old member. Use the verified capability subject.
+- **Q3.** Require exactly one rehashed Subject entry under unsigned execute `keys` as in 3.1.3.
+- **Q4.** Keep integer arrays of bytes 0..255 within 3.4 and 3.5 item bounds. Also limit each encoded frame to 1,048,576 bytes including all overhead (`protocol.rs:15`, `chio-secure-ipc/src/lib.rs:45`). Check the request and worst-case response before effects, then the actual response before release. Prove the largest supported authorization fits 65,536 bytes without weakening the threshold.
+- **Q5.** Retain `quotas[].keyId` as a quota name with identifier bounds. Never use it for key resolution.
+- **Q6.** Delete `ProofMode::LoopbackBearer`. Refuse `loopback_bearer` everywhere, including test profiles. Main already requires public-key proof in production (`protocol.rs:357-361`).
+- **Q7.** Keep all twelve assignments in `w5-security.md` section 3.1. A shared role never substitutes for an independently pinned route issuer, broker, authority or runner.
+- **Q8.** Use f1-approval section 4 exactly. Token identity is SHA-256(`"chio.governed-approval-token-digest.v2"` || 0x00 || canonical token body without `signature`). Apply F6 to verified tokens only.
 
 ## Review bar
 
 1. **Domain separation.** Met: each id has its wrapper schema id and a distinct body-digest domain (3.1.4); changed derived digests get new versioned domains (3.6, 3.9, F5, F6).
-2. **Identity over bodies.** Met in the frozen schemas; every main site over signature bytes is listed (F1 to F8) with its fix; 3.1.7 states the no-`Hash`/`Ord` rule.
+2. **Identity over bodies.** Require 3.1.4 vectors for nested references in addition to F1-F8. 3.1.7 states the no-`Hash`/`Ord` rule.
 3. **Hedged signing.** Met: the `*_is_stable_across_two_hedged_signatures` tests (section 7) assume non-deterministic signing; none assumes equal signatures.
 4. **Constant-time, zeroize, Debug.** Not applicable to schemas; the broker's secrets (credentials, seeds) are not in any body. The wave card keeps its existing handling.
 5. **Fail closed.** Met: `additionalProperties: false` everywhere, required members, unknown key ids refused, missing or extra `keys` refused.

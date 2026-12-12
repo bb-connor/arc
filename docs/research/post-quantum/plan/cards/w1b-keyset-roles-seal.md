@@ -46,7 +46,7 @@ pub enum AuthorityRole {          // closed: no non-exhaustive attribute
     QuorumMember, EpochAnchor, SlotAnchor, FederationIdentity,
     ReleaseBuilder, GovernanceAuthority, OperatorConfig, SecretBroker,
     AttestationAuthority, ProofBundleIssuer, AuditRunner, TrustServiceAttestation,
-    ChannelFunding, ChannelReservation, ChannelReleasePublisher,
+    ChannelFunding, ChannelReservation, ChannelReleasePublisher, EconomicAnchor,
     ExemptJws, ExemptDsse,
 }
 
@@ -142,6 +142,7 @@ The enum is closed and has no non-exhaustive attribute. `RootSeal` is not a role
 
 | Role | May sign | Source |
 |---|---|---|
+| `EconomicAnchor` | Anchor view, state batch and effect dispatch commit only. Separate after B3. | B2 |
 | `ChannelFunding` | Funding evidence and acknowledgement | B3 |
 | `ChannelReservation` | Reservation authority wrapper only, payer signs separately under Subject | B3 |
 | `ChannelReleasePublisher` | Release authorization | B3 |
@@ -209,7 +210,7 @@ The registry partition tests in `tests/role_signer.rs` govern ids outside the 28
 - Section 12, row `ws2-kernel-authorities.md`: `RootSeal` is not an `AuthorityRole` (the WS2 enum at its line 42 lists it; it is left out here). No `kind` member.
 - Section 12, row `ws1-core-suite.md`: no `RootSealBody`, no `chio.root-seal.v1`, no `RootKeypair`, no `chio.kem-key-binding.v1`; seals are signed by OpenSSL.
 - Section 3, "Exempt formats": a key enrolled for an exempt format is refused for every wrapper schema, and the reverse. `ExemptJws` and `ExemptDsse` implement that.
-- Preserve 36 roles at `9897f9d648` and add the three B3 roles in the next layer for 39. A new role requires lead approval. Cold roots and PKI do not add wrapper roles. The only two own-custody exceptions are the ids in section 3.4. Repeated entries in a `KeySet` are refused.
+- Preserve 36 roles at `9897f9d648` and add the three B3 roles in the next layer for 39. At `c18fb537ed` freeze that checkpoint and apply B2 for 40 via role-table-ruled. A new role requires lead approval. Cold roots and PKI do not add wrapper roles. The only two own-custody exceptions are the ids in section 3.4. Repeated entries in a `KeySet` are refused.
 - A0 ruling: seal verification in wasm has a budget of 3 ms; the differential lane measures it, this card does not gate on it.
 - Section 3, "Key identity": two different keys for one id reject the whole set.
 - Section 5.1, sealer rule: every seal is verified before release. `verify_seal` is the function a sealer and a verifier both call.
@@ -325,7 +326,7 @@ git grep -niE 'rcgen|TBSCertificate|tbs_certificate|sign_certificate|certificate
 
 Require the registry partition tests to run without an ignored role-assignment marker.
 
-`authority_role_serde_names_are_snake_case_and_unknown_names_fail` enumerates the 36 checkpoint names and all 39 names after B3 and rejects `recovery`, `transport_auth` and `directory_issuer`.
+`authority_role_serde_names_are_snake_case_and_unknown_names_fail` enumerates the 36 checkpoint names and 39 names after B3 and 40 after B2 and rejects `recovery`, `transport_auth` and `directory_issuer`.
 
 The cutover frontier workflow is green for `chio-core-types`.
 

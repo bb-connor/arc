@@ -1,6 +1,6 @@
 # skel-w5-store-sqlite: chio-store-sqlite cutover (wave 5)
 
-Skeleton by chio-docs, 2026-12-12, from origin/main 2949907fc5. Facts only; research adds design and tests.
+Skeleton by chio-docs, 2026-12-12, from origin/main 2949907fc5. Historical source observations. The 23:43 ET lead rulings and [SQLite implementation card](w5-store-sqlite.md) govern the target. Preserve this inventory as source evidence.
 
 All paths below are relative to `crates/platform/chio-store-sqlite/` unless they are written in full. Every line was read with `git grep`, `git ls-tree` or `git show` on `origin/main` `2949907fc5`, scoped to this crate's folder. Nothing was built or run.
 
@@ -23,7 +23,7 @@ Parts already owned by existing cards (this skeleton lists them only for referen
 - **a5** (`a5-gates-report-only.md:150, 212`): the `pq` feature declaration and the `frost-ed25519` dependency (`Cargo.toml:90`, in the dev-dependency block that starts before line 81).
 - **w2c** (`w2c-kernel-core.md:188, 203`): the `verify_integrity_embedded_key*` checkpoint functions are deleted in chio-kernel-core; "chio-store-sqlite (wave 5; 15 call sites)" move to a resolver. This skeleton counts 16 free-function call sites (section 2.6).
 - **w2d** (`w2d-federation-quorum-roster.md:235`): `src/frost_store/` (16 files) becomes `quorum_store`; `ceremony/`, `signer*`, `connection_recovery.rs` custody and the round-2 inbox are deleted; `channel_release_publisher_store*`, `tests/frost_*.rs`, `tests/support/frost_*.rs`. Wave 5.
-- **w3a** (`w3a-kernel-authorities.md:111`): the chio-kernel `ReceiptStore` trait's `create_next_receipt_checkpoint` and `enable_background_checkpoints` take `CheckpointSigner`. The SQLite implementations (`src/receipt_store.rs:3860-3863`, `src/receipt_store/support/store_impl.rs:846, 873`) must follow; w3a does not list them.
+- **w3a** (`w3a-kernel-authorities.md:111`): pass the owned thread-safe issuance provider through `create_next_receipt_checkpoint` and `enable_background_checkpoints` to the writer (`src/receipt_store.rs:3860-3863`, `src/receipt_store/support/store_impl.rs:846,873`). Borrow a fresh signer and obtain an independently verified Receipt-role log head on every batch and retry. Never cache either across rotation.
 - **w3s** Part B (`w3s-sealer-process.md:14, 167, 296`): the receipt-log head source reads this store directly (`store_impl.rs:858`). It opens when the wave-5 frontier row for this crate is green.
 - **a7i** (`a7i-trust-web-listener.md:413, 445`): read-only references to `finding_status_store/trusted_time.rs:23-42` and `finding_market_store.rs`. No crypto.
 
@@ -155,7 +155,7 @@ Totals: 112 production site rows below (a row with several line numbers counts o
 
 | Site | Kind | API or type | Schema id |
 |---|---|---|---|
-| `src/channel_lifecycle_store.rs:347, 554, 670`; `channel_lifecycle_store/reservation.rs:361, 366`; `src/economic_state_cache.rs:1105` | verify | `verify_economic_state_batch_advance`, `verify_economic_state_batch_commit`, `verify_economic_state_view` (chio-core `economic_continuity`) | `chio.economy.state-batch.v1`, `chio.economy.anchor-view.v1` (both deleted) |
+| `src/channel_lifecycle_store.rs:347, 554, 670`; `channel_lifecycle_store/reservation.rs:361, 366`; `src/economic_state_cache.rs:1105` | verify | `verify_economic_state_batch_advance`, `verify_economic_state_batch_commit`, `verify_economic_state_view` (chio-core `economic_continuity`) | `chio.economy.state-batch.v1`, `chio.economy.anchor-view.v1` (both retained under EconomicAnchor by B2) |
 | `src/security_state/flow_state.rs:145` | verify | `self.isolation_epoch_verifier.verify(transition)` (port trait; implementation outside this crate) | not read |
 | `src/security_state/correlation.rs:529-537` | hash-for-id | decodes `SignedSecurityEvent` and hashes `canonical_json_bytes(&signed)`; no signature check here | `chio.signed-security-event.v1` (deleted) |
 | `src/root_exchange_store/projection.rs:100-118` (callers `mint.rs:102, 375`, `reads.rs:225, 255`, `schema.rs:62`, `projection.rs:289`) | not crypto | `row.verify()` compares stored digests and fields; checks `capability.issuer == context.exchange.exchange_key` | |
@@ -165,7 +165,7 @@ Totals: 112 production site rows below (a row with several line numbers counts o
 
 - `## Items` (line 5), item "**CR-9, multi-hop delegation path**" (line 42): line 46 cites `chio-store-sqlite/src/receipt_store/support/store_impl.rs:925-941, 944-975` and `receipt_store/bootstrap/federated.rs` as readers that check provenance first; line 47 (freeze question on synthetic anchor rows) cites `receipt_store/reports/authorization.rs:112-224` and `support/claim_log/authorization.rs:71-103`; line 49: "Not read: `chio-store-sqlite/src/authority.rs:693`".
 - `## Hedged signing breaks identity hashes that include a signature` (line 196): "Rule for every wave: an identity, digest, id or dedup key is computed over the signed body, never over signature bytes." This crate has such hashes (section 2: `store_impl.rs:225-230`, `participant.rs:1013-1014`, `correlation.rs:529-537`).
-- `## Body freeze: digests changed or kept by the hedged-signing rule` (line 204): line 206 keeps the economic `checkpoint_digest` over the signed artifact. Its storage site in this crate is not read.
+- B2 supersedes the signed economic checkpoint exception. Store and compare the core `chio.economy.state-batch.checkpoint.v2` digest over the canonical unsigned batch signing preimage (`src/economic_state_cache.rs:862-876,1105,1619,1658`). Reverify signed evidence and enforce single-use CAS under the mutation fence.
 - `## Callers of the new quorum API (from w1a, 2026-12-12)` (line 217): line 222 (`receipt_store.rs:1241` re-verifies stored tokens; this is the chio-kernel file); line 224: "**Wave 5 (`chio-store-sqlite`):** `admission_operation_store/threshold_approval/nonce_capture.rs:126-131` re-verifies through the core verifier. The four SQLite tests move with it. The `UNIQUE(proposal_id, approver_fingerprint)` constraint stays as a second line of defence."; line 226: "Wave 5: a column in `admission_operation_store.sql` (beside `eligible_set_digest`, line 295 on main) stores it."
 - `## Per-caller receipt binding (from a8ab, 2026-12-12)` (line 254): names the control-plane append route, not this crate; the store's admission check is `receipt_verify.rs:91-121`.
 
@@ -185,8 +185,11 @@ Ids with a role whose sign or verify site is in this crate (role from `role-tabl
 | `chio.budget-snapshot-anchor-commitment.v1` | Capability (registry) | sign `src/authority.rs:298`; verify `src/budget_store/snapshot.rs:933-939` |
 | `chio.cluster-budget-anchor-signature.v1` | Capability (registry) | sign `src/budget_store/snapshot.rs:128`; verify `:890-895` (match through `CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA`, value not read) |
 | `chio.authority-snapshot.v1` | Capability (registry) | sign `src/authority/replication.rs:123`; verify `:135, 160` |
-| `chio.authority-lifecycle.v1` | Capability (registry) | sign `src/authority/replication.rs:280` (not confirmed); `Recover` in `src/authority/lifecycle.rs:111-141` |
-| `chio.enterprise-migration-transition.v1` | Recovery (registry) | sign and verify `src/enterprise_migration_state.rs:260-297` |
+| `chio.authority-lifecycle.v1` | Capability for ordinary lifecycle | `src/authority/replication.rs:280` |
+| `chio.authority-recovery.v1` | Pinned offline AuthorityRecovery for Recover | Migrate `src/authority/lifecycle.rs:111-169` |
+| `chio.economy.state-batch.v1`, `chio.economy.anchor-view.v1` | EconomicAnchor | See section 2.8 and `src/admission_operation_store/participant.rs:6,61` for retained state |
+| `chio.economy.effect-dispatch-commit.v1` | EconomicAnchor | Core verifies the commit. `src/channel_release_publisher_store.rs:409,489,657-681` consumes the verified dispatch and checks slot and commit id. |
+| `chio.enterprise-migration-transition.v1` | OperatorConfig | sign and verify `src/enterprise_migration_state.rs:260-297` |
 | `chio.caller-delivery-report.v1` | Subject (registry) | sign `src/caller_execution_ledger.rs:335`; verify `:269, 354` |
 | `chio.factor.assignment-acknowledgement.v1` | Receipt (registry) | sign `src/admission_operation_store/factor_assignment/results.rs:56` |
 | `chio.factor.assignment-not-applied.v1` | Receipt (registry) | sign `results.rs:125` |
@@ -203,7 +206,6 @@ Deleted ids (CHIO-PQ-1 "Deleted ids"; section 9.34 in `spec/CHIO-PQ-1.md` on pq-
 - delete: `chio.finding-pool.store-identity-proof.v1` (`src/finding_pool_ledger/qualification.rs:511, 546, 549`)
 - delete: `chio.obligation.status-proof.v1` (`src/admission_operation_store/factor_assignment.rs:21-25, 1116, 1805`; columns `status_proof_*` at `src/admission_operation_store.sql:1134-1144`)
 - delete: `chio.work-dispatch-permit.v1` (`src/delegation_store.rs:17, 252-268, 294-303, 509`)
-- delete: `chio.economy.state-batch.v1`, `chio.economy.anchor-view.v1` (`src/channel_lifecycle_store.rs:5-6, 347, 554, 670`; `channel_lifecycle_store/reservation.rs:361, 366`; `src/economic_state_cache.rs:6-9, 374-399, 1105`; `src/admission_operation_store.rs:4`; `admission_operation_store/participant.rs:6, 61`)
 - delete: `chio.frost.authorization.v1`, `chio.frost.authorization-slot-checkpoint.v1`, `chio.frost.dkg-package.v1`, `chio.frost.dkg-round2-sealed.v1`, `chio.frost.epoch-checkpoint.v1`, `chio.frost.roster.v1` (`src/frost_store/`, owned by w2d; `src/clearing_lifecycle_store.rs:14`; `src/serving_owner.rs:1665`)
 - delete: `chio.idp-key-snapshot.v1` (`src/root_exchange_store.rs:15, 332`; `root_exchange_store/maintenance.rs:3, 163`; `reads.rs:4, 130`)
 - delete: `chio.signed-security-event.v1` (`src/security_state.rs:25`; `security_state/correlation.rs:11, 529`)
@@ -234,7 +236,7 @@ Lines of `deleted-id-doc-references.md` for the deleted ids above (spec and docs
 - `isolation_epoch_verifier` (`security_state/flow_state.rs:145`) is a port; its signing scheme is outside this crate.
 - Every `.verify_signature(&x.signer_key)` in `receipt_store/liability_*.rs`, `underwriting_credit.rs`, `signed_readback.rs` and `fiscal_store/fee_schedule_binding.rs` uses the key embedded in the artifact. Whether any caller pins the signer against a trusted set was not read.
 - `execution_nonce_coordinator_id(signer_key)` (chio-kernel `admission_operation/execution_nonce.rs:21`) derives an id from a public key. Its output length, and the columns that store it, were not read.
-- `authority_state.seed_hex` stores the authority's private seed as hex text in the SQLite file (`authority/schema.sql:3`, `authority.rs:97-98`). Which card owns moving it out (w8k covers the control-plane seed file, not this table) is not settled.
+- `authority_state.seed_hex` stores the private seed at the source pin (`authority/schema.sql:3`, `authority.rs:97-98`). 5S-1 removes it. Use an externally enrolled Capability handle, persist generation and KeyId only in one atomic operation and forbid lazy generation. Recovery requires independent offline AuthorityRecovery.
 - The sign site that writes `operator_key` in `finding_status_store.sql:46, 97` and its encoding (hex or other) were not read.
 
 ## Length constraints

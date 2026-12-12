@@ -200,7 +200,8 @@ ML-DSA-87 signing is hedged, so signing one body twice gives two different signa
 
 - Changed to body-only, new domain strings: `CumulativeApprovalRootBinding::digest` (`chio.cumulative-approval-root-binding-digest.v2\0`), `AggregateBudgetRootBinding::digest` (`...aggregate-budget-root-binding-digest.v2\0`), `GovernedApprovalToken::artifact_digest` (v2, body-only, identity only).
 - f1-approval owns proposal body identity. Wave 3 replay reservations and Wave 5 reload use that digest and verify the proposal separately. Re-signing the same body must not create a fresh reservation.
-- Kept over the signed artifact on purpose, each pinning one exact artifact with no dedup or count: economic `checkpoint_digest` (covers `anchor_signature` by design; a re-sealed batch is refused at commit), `IdpKeySnapshot::digest`, the presentation `chain_digest`, `confined_capability_digest`. The freeze records why each stays.
+- Economic checkpoint identity is the body-only v2 digest (w3e-economic-review). Signed evidence is verified separately before single-use compare-and-swap.
+- Kept over the signed artifact on purpose, each pinning one exact artifact with no dedup or count: `IdpKeySnapshot::digest`, the presentation `chain_digest`, `confined_capability_digest`. The freeze records why each stays.
 - The spec text (IETF draft, `protocol-primitives-design.md:110`) still describes the v1 aggregate digest; the freeze updates it.
 - Threshold approval counting moves from digests to distinct approver `KeyId`s (w1a; quorum invariant, steward and lead 2026-12-12).
 

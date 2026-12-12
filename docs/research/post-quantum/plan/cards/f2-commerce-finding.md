@@ -74,7 +74,7 @@ All five body schemas are generator-owned: each id has an `artifacts` row in SAS
 
 **(c) `keys`.** None. The verifier pins the key passed by the caller.
 
-**(d) Identity.** `"chio.finding.hosted-replication-check.body-digest.v1"` || 0x00 || canonical body. Main computes no identity over the check [U: PG table key at `replication.rs:502-588` not read line by line].
+**(d) Identity.** `"chio.finding.hosted-replication-check.body-digest.v1"` || 0x00 || canonical body. PG `replication.rs:544-545` currently hashes the signed envelope. Replace with the canonical unsigned body digest and verify that re-signing preserves identity.
 
 **(e) Binding members.**
 - Audience: absent. The check is written to the same tenant's store by the same service; `tenantId` scopes it.
@@ -309,7 +309,7 @@ Apply `../deleted-id-reachability.md` and Step 1 before removing code. The five 
 
 **Rust (recorded for the wave cards; names from sections 3.2 to 3.6 (g)).** Plus, in each owning crate: `signed_<artifact>_is_not_hash_or_ord` (`assert_not_impl_any!`), and `<artifact>_body_digest_ignores_signature` (two hedged signatures over one body give one body digest).
 
-**Role tests** in w1b `tests/role_signer.rs`: for each of the five ids, `role_signer_signs_<artifact>_under_its_row_role` and `role_signer_refuses_<artifact>_under_other_role`, using S-2. Exercise all 35 wrong roles per id. For the two `AttestationAuthority` ids, also swap checker and worker keys and try an unrelated worker pin. Require refusal despite the shared role. Test `finding_worker_without_an_enrolled_attestation_seed_refuses_to_start`.
+**Role tests** in w1b `tests/role_signer.rs`: for each of the five ids, `role_signer_signs_<artifact>_under_its_row_role` and `role_signer_refuses_<artifact>_under_other_role`, using S-2. Exercise all 39 wrong roles per id against the 40-role target including EconomicAnchor. For the two `AttestationAuthority` ids, also swap checker and worker keys and try an unrelated worker pin. Require refusal despite the shared role. Test `finding_worker_without_an_enrolled_attestation_seed_refuses_to_start`.
 
 **Schema examples** (section 4 harness, `chio-wire/v1/finding/examples/invalid/`, pinned `{path, keyword}`):
 - `replication-check-signer-key.json` (`/`, `additionalProperties`)
@@ -373,7 +373,7 @@ EOF
 - **F6. Schema id reused as a signing domain over a foreign body; hex signature text.** `FINDING_BUYER_ASK_SIGNATURE_SCHEMA` equals the job id (`finding_purchase_coordinator.rs:73`) and signs `AskResponse` (:76-84); the job stores `to_hex()` (`finding_operator_purchase.rs:852`). Fix: 3.6.
 - **F7. `AskResponse` is not closed and holds a signature.** `bidding.rs:174-175` has no `deny_unknown_fields`, and `token_offer` (:185) is a signed `CapabilityToken`. Fix: open-market card; 3.6 stops signing it here.
 - **F8. Replication check verified under the key that just signed it.** MS `main.rs:393-397` passes `signer.public_key()` as the expected signer to PG `replication.rs:502`, which checks at `:1119`. The check cannot fail on a wrong key. Fix: the store resolves the signer through its pinned resolver.
-- **F9. Replication check attests nothing about a target.** MS `main.rs:381-385` sets `targetProjectionSha256` to the source digest and `lagSeconds`, `projectionDifferenceCount`, `securityCounterCount` to 0. Fix: compute them, or delete the members and rename the artifact a source checkpoint (S-4).
+- **F9. Replication check attests nothing about a target.** MS `main.rs:381-385` sets `targetProjectionSha256` to the source digest and `lagSeconds`, `projectionDifferenceCount`, `securityCounterCount` to 0. Lead W6, 23:43 ET. Require independent target measurements or refuse attestation. Test `replication_refuses_missing_target_measurements` and `resigning_replication_check_preserves_identity`.
 - **F10. One hosted key for two artifacts.** The replication check is signed with the hosted `AuthorityStatus` key (MS `main.rs:215-217`), which also signs `authority-status` (TC `finding_verified_fix.rs:1443` [U same key]). Fix: separate role and key per S-2.
 - **F11. Worker result checked only by its producer.** FW `executor.rs:468-477` signs then verifies with the same backend's key. Fix: the consumer of the result verifies under its pin [U consumer].
 - **F12. Open generated item.** SAS `:2029` override sets `/result/diagnostics` items to `{"type":"object"}`. Fix: 3.3.
@@ -393,8 +393,8 @@ EOF
   - `status-intent-submission`: `Revocation`, control-plane revocation service key.
   - `voluntary-retraction-receipt`: seller's own key. Subject is correct.
   - `operator-purchase-job`: `Subject`, buyer credential under operator custody. Load the buyer seed from `RoleSeedDirectory`, never generate it.
-- **S-3. Subject rows that look wrong (OTHER TRANCHE, for their card).** `admission` (venue key), `authority-status` (hosted authority-status key), `challenge-verifier-profile` (governance root; GovernanceAuthority), `status-epoch` (status-feed operator; Revocation), `purchase-record` (purchase authority), `failed-delivery` (failed-delivery authority), `bond-backing` (collateral authority), `challenge-outcome` (challenge evaluator), `challenge-enforcement` (venue finalization). All are hosted profile keys (`TC/finding_hosted_profile.rs:144-156, 860-882`), not party keys.
-- **S-4. Design changes needing approval.** 3.5 moves `source_receipt` out of the signed body and adds an unsigned carrier. 3.6 replaces the signed `AskResponse` with a new acceptance body. F9 asks whether the replication check should compute a target or be renamed.
+- **S-3. Hosted authority assignments.** Lead S-3, 23:43 ET. Pin a FindingPool reservation signer and a distinct independently enrolled Subject purchase-record signer bound to the configured purchase authority. Never infer the latter from buyer identity. Verify both statuses separately and require independent buyer and payer consent. Hold purchase standing until coordinator, profile, challenge and offline verifier agree. Split the shared key at TC `finding_purchase_coordinator.rs:1179,1618` and challenge `standing.rs:49,220`. Historical review list follows. `admission` (venue key), `authority-status` (hosted authority-status key), `challenge-verifier-profile` (governance root; GovernanceAuthority), `status-epoch` (status-feed operator; Revocation), `purchase-record` (purchase authority), `failed-delivery` (failed-delivery authority), `bond-backing` (collateral authority), `challenge-outcome` (challenge evaluator), `challenge-enforcement` (venue finalization). All are hosted profile keys (`TC/finding_hosted_profile.rs:144-156, 860-882`), not party keys.
+- **S-4. Design changes needing approval.** 3.5 moves `source_receipt` out of the signed body and adds an unsigned carrier. 3.6 replaces the signed `AskResponse` with a new acceptance body. F9 is resolved above. The W6 worker canary must consume an independently authorized market-server row exactly once. Reject self-provisioning, retries and concurrent reuse. This does not restore the D2 observation id.
 - **S-5.** `guestResultSha256` keeps a plain SHA-256 with no domain (3.3 (d)). Rule it, or require a domain the guest must also use.
 - **S-6. Resolved.** Section 5.2 distinguishes surviving unsigned bodies from removals.
 

@@ -2,7 +2,7 @@
 
 ## Effective decisions for ARC #2054
 
-The approved enum has **39 roles**. The recovery checkpoint at `9897f9d648` has **36 roles**. The local implementation snapshot at `4a714068aa` has **33**. Use the snapshot as the baseline and apply the deltas here and the later per-wave decisions before freezing. The numbered sections below preserve the first investigation of 206 unassigned ids and its decision history. Their earlier totals, DELETE entries, OPEN rows and role proposals do not override this reconciliation or the later rulings.
+The approved enum has **40 roles**. The channel checkpoint at `c18fb537ed` has **39 roles**. The recovery checkpoint at `9897f9d648` has **36 roles**. The local implementation snapshot at `4a714068aa` has **33**. Use the snapshot as the baseline and apply the deltas here and the later per-wave decisions before freezing. The numbered sections below preserve the first investigation of 206 unassigned ids and its decision history. Their earlier totals, DELETE entries, OPEN rows and role proposals do not override this reconciliation or the later rulings.
 
 ### Baseline checked from source
 
@@ -73,6 +73,18 @@ Both reservation wrappers cover identical canonical unsigned body bytes with ord
 **Count deltas.** The recovery checkpoint has 287 single-role rows, 2 custody rows, 121 pending and 39 unsigned, total 449. Move one reservation id to unsigned and add two signed ids. The isolated B3 result has 288 single-role rows, 2 custody, 121 pending and 40 unsigned, total 451. The independent D2 vendor and CR-1 holder additions each add one Subject row. The ten w2e changes below are additional moves, never new ids. Count only applied changes at each ref.
 
 **Other transitions.** D2 requires `chio.workflow.vendor-attestation.v1` under Subject and full proof of replacement before deleting the prior receipt path. The historical OperatorConfig assignments for `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1` and `chio.pheromone.query-report.v1` leave with the pheromone cut. Keep destructive admission refused pending its replacement gate.
+
+### B2 economic anchor layer (lead 23:43 ET)
+
+Preserve both validated static checkpoints. Add only `EconomicAnchor` (wire `economic_anchor`) after B3. Move exactly these existing ids out of the pending deletion set:
+
+| Economic schema | Role |
+|---|---|
+| `chio.economy.anchor-view.v1` | `EconomicAnchor` |
+| `chio.economy.state-batch.v1` | `EconomicAnchor` |
+| `chio.economy.effect-dispatch-commit.v1` | `EconomicAnchor` |
+
+The isolated result has 291 single-role ids, 2 custody, 118 pending, 40 unsigned and 451 total. No new metadata exception. Verify the independently configured anchor, namespace, key and epoch for each artifact. Each id has its own signature domain. Follow [the economic review](w3e-economic-review.md) for checkpoint identity, nested evidence and compare-and-swap replay tests. The historical D2 cuts below are superseded for all three.
 
 ### w2e-4 surviving bodies
 

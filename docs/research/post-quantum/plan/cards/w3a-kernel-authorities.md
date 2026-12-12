@@ -147,7 +147,7 @@ Grep run: `canonical_json_bytes(` over a signed artifact, `digest(self)`, `sha25
 | `kernel/mod.rs:845-856` `LocalReceiptArtifact::artifact_hash` | full receipt; compared with the continuation token's parent hash | w3b (continuation; id is DELETE per D1, so this goes with it). |
 | `threshold_approval/verification.rs:122` (main) `authorization_capability_hash` | full capability token incl. signature; lands in `authorizing_capability_digest` | w3b: body-only. |
 | `ThresholdApprovalProposal` digest | signed proposal | Consume w1a and f1-approval: SHA-256(`chio.threshold-approval-proposal.v1\0` ‖ canonical unsigned proposal body), including `policy_authority: KeyId`. Resolve and verify the Capability signer independently on issuance, validation and reload. |
-| `checkpoint_digest` | signed evidence | Keep only for proof of exact bytes. Never use it as identity. |
+| Economic `checkpoint_digest` | chain and lookup identity | Use the v2 unsigned batch preimage (B2). Verify exact signed evidence separately. |
 
 `receipt_body_ref(receipt) = SHA-256("chio.kernel.receipt-body-ref.v1\0" ‖ canonical(receipt.body()))` and the same for `ChildRequestReceipt::body()` under `chio.kernel.child-receipt-body-ref.v1\0`. `ChioReceipt::body()` exists at `chio-core-types/src/receipt/body.rs:459`, `ChildRequestReceipt::body()` at `lineage.rs:182`. A reference is always checked together with a signature verify under a resolved key; a body ref alone is never evidence.
 

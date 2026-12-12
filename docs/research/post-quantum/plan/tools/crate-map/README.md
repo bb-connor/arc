@@ -8,12 +8,12 @@ These scripts read the workspace manifests from `origin/main` with `git show`. T
 
 Run them in an empty working folder, and copy the output to `plan/`. A worker confirms the graph against `cargo metadata` on ws2.
 
-## Recovery and channel role checks
+## Recovery, channel and economic role checks
 
-Run `python3 check-recovery.py --self-test --candidate 9897f9d648` here. The
-checker reads the local plan and two Git commits, `4a714068aa0859de676565a196dd99f38ed5a63c`
-(33 roles) and `9897f9d648e72783ecd9c9e227a20cc382255b0a` (36 roles). It checks
-the recovery split and the planned B3 table. Self-tests include swapped
+Run `python3 check-recovery.py --self-test --candidate 9897f9d648 --channel-candidate c18fb537ed --economic-candidate beee83ab64` here. The
+checker reads the local plan and three Git commits, `4a714068aa0859de676565a196dd99f38ed5a63c`
+(33 roles), `9897f9d648e72783ecd9c9e227a20cc382255b0a` (36 roles) and `c18fb537ed48f93eef2e47338f461451c8b3cda1` (39 roles). It checks
+the recovery split, B3 and the separate B2 projection. Self-tests include swapped
 signers, missing roles, stale wire names and unexpected schema changes.
 
 - `--candidate REF` checks only the 36-role checkpoint (287 single-role ids).
@@ -21,6 +21,10 @@ signers, missing roles, stale wire names and unexpected schema changes.
   single-role ids, 40 unsigned). Add `--with-d2` for the vendor attestation
   or `--with-cr1` for the holder binding. Each flag requires exactly that
   additional Subject row. Both may be used together.
+- `--economic-candidate REF` compares an isolated B2 child against the pinned
+  B3 set, independently of optional channel flags. Move exactly three pending
+  ids to EconomicAnchor (40 roles, 291 single-role ids, 40 unsigned, 118
+  pending, two custody). B3 itself must fail this comparison.
 
 Use isolated commits. Unrelated registry changes fail the comparison. These
 are static source checks. Run compiled registry, resolver and signature

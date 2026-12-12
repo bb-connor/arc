@@ -84,7 +84,7 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a8f-federation-derivation-secret.md` | A8 federation derivation secret | Final; released |
 | `a8i-1a-verified-caller-type.md`, `a8i-1b-mtls-listener-wiring.md`, `a8i-2-subject-proof.md` | A8 verified caller identity. Chain: a7a, a8i-1a, a8h, a8i-2, a8a; a8i-1b rides in the TLS joint merge | Final from the author; steward read pending; a8i-1a starts after a7a merges |
 | `w1a-core-suite-types.md` | Wave 1 | Released; `pq/w1a` in progress |
-| `w1b-keyset-roles-seal.md` | Wave 1 (36 recovery checkpoint, 39 after B3) | Released 2026-12-12 |
+| `w1b-keyset-roles-seal.md` | Wave 1 (36 recovery checkpoint, 39 after B3, 40 after B2) | Released 2026-12-12 |
 | `w0-cutover-frontier.md` | Wave 0: frontier file and workflow | PR #2066; held for the two-branch filter lines (71 marked lines) |
 | `a8a-3a` to `a8a-3d` | A8 capability by reference, SDKs by language | Held; joint merge with a8a-2 after a8i |
 | `a1a-delete-floors-features.md` | A1 | PR #2064; fail-closed tests read; waiting for the lane |
@@ -147,7 +147,7 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `w8k-operator-key-cli.md` | Wave 6 `chio key`: role-bound seed file format, `generate`, `show`, key-log events (enrol, rotate, abort-rotation, retire, revoke, suspend, recover) as prepare, authorize, append, witness; deletes every generate-on-missing seed loader (w3a F9) with `MissingSeed` at startup; bootstrap key binding held for a ruling (K1) | Steward-read 2026-12-12; released at wave 6 as w8k-1 then w8k-2; K1 ruled |
 | `w1x-pheromone-transit-deletion.md` | Retire receiver and relay | Verify w4i dependency cut and both locks first |
 | `w3-platform.md` | Workflow authority, vendor pins and result digest | Replacement approved, prior path removal waits for buyer proof |
-| `w3x-binding-helpers-vector-gen.md` | Helpers, fixture generator and ABI handoff | Land after manifest. ABI numbering and T2-10 domain need agreement |
+| `w3x-binding-helpers-vector-gen.md` | Helpers, fixture generator and ABI handoff | Land after manifest. ABI 2 and T2-10 approved |
 | `w3e-channel-roles.md` | B3 reservation and release signer map | Separate follow-up to the recovery checkpoint |
 | `f2-bond-snapshot.md` | B8 immutable vault and authenticated hold evidence | Design approved, live evidence required |
 | `w1-sweep.md` | Wave 1 sweep owner card: 33 crates with no signing call. Adversarial corpus labels and Sigstore class deletion, spec-validate text forms, migration-transition text shapes; the shared-definitions rule | Steward-written, lead-accepted and released 2026-12-12 |
@@ -157,7 +157,7 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `w3a-0-chio-kernel-mechanical.md` | Wave 3 `chio-kernel` owner card (XL; PR-A library, PR-B tests): onto the w1a API with no trust decision changed; three codemods (`backend_to_signer`, `ed25519_predicates`, `key_hex`) plus 102 listed human sites; w2c seam adopted with a minimal `KernelKeyResolver`; w3b approval items 1 and 2 ride as commit 6; findings F-a to F-h (rule 4 versus cargo dev-dependencies, w3a section 5 errors); gated by the listed dependency owners | Steward-reviewed, lead-approved and released 2026-12-12 (PR-A, PR-B) |
 | `w3d.md` | Wave 3 owner card for `chio-core` and `chio-credentials` (map `w3d`), split w3d-1 (`chio-core`, S: 18 deleted-id re-exports and deleted crypto names dropped, four unregistered identity-network signed aliases and non-`did:chio` methods deleted, D8 `receipt_body_ref`) and w3d-2 (`chio-credentials`, L, stacked PR-A deletions, PR-B native lane, PR-C JOSE lane); every verifier role-pinned (no embedded key), body-only passport id, credential digest and request ref, `SignedBodyRef` for portable reputation and financial bundles, required challenge and policy, ppm, AKP JWK and `ExemptJws`; deletes the 11 cross-issuer and financial passport ids (Step 1: no outside caller); findings F1 to F10; blocks B1 to B7 (T2-7 freeze, fincred roles, JOSE holder key) | Steward-reviewed 2026-12-12: accepted; B3 separate ExemptJws key approved subject to holder verification; needs freeze T2-7 before w3d-2 |
 | `w3e.md` | Link, metering and settlement. w3e-4 owns c5 on the joint branch after contracts and B8. Run it before w3e-3. | Reviewed. D9 migration approved. Sequence c5 before channel changes. |
-| `w3e-economic-review.md` | Economic anchor verification | B2 hold pending ruling |
+| `w3e-economic-review.md` | Economic anchor verification | B2 approved, consumer verification required |
 | `w4-guards.md` | Guard admission and reload paths | G1 transport and G2 startup gates |
 | `w4-kernel.md` | Runtime admission and process custody | Authority and journal gates |
 | `w4-platform.md` | Platform verification and configuration | Profile removal and configuration rulings pending |

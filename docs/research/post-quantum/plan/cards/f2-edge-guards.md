@@ -225,7 +225,7 @@ Row: `signature` column changes from hex (`signature.to_hex()`, near `:339` [V])
 
 ### 3.7 `chio.wasm-module.v1`
 
-**(a)** Role `GuardModule` [R w1b 3.4]. Signer: the guard publisher through `chio-cli` guard publish (`crates/products/chio-cli/src/guard/publish.rs:183-235`) [R cutover-wave-items (c)]. Verifier: `verify_signed_module` (`crates/guards/chio-wasm-guards/src/manifest.rs:278-339` [V]).
+**(a)** Role `GuardModule` [R w1b 3.4]. Signer: the guard publisher through `crates/products/chio-cli/src/guards/sign.rs:35`. The CLI publication path `src/guard/publish.rs:33-56` must bind and transport the sidecar. Lines 183-235 concern pull. Verifier: `verify_signed_module` (`crates/guards/chio-wasm-guards/src/manifest.rs:278-339` [V]).
 
 **(b) Frozen body** (the statement built in `signed_module_message`, `manifest.rs:194-211` [V]) and sidecar (`SignedWasmModule`, `:102-114` [V], no `deny_unknown_fields` on main: F-E1).
 
@@ -239,6 +239,8 @@ Row: `signature` column changes from hex (`signature.to_hex()`, near `:339` [V])
 
 The `GuardManifest` YAML (`manifest.rs:56-92` [V]) is an unsigned operator file and is not frozen here; its `signer_public_key` becomes a `keyId` and `allow_unsigned` is deleted by the wave card [R cutover-wave-items (c)].
 
+**Descriptor transport (23:43 ET, G1 approved).** Require the exact five-member `SignedWasmModule` object above as `module_signature` in the closed `chio.guard.config.v2` OCI config. Keep the top-level `signer` KeyId equal to the nested signer and manifest pin. Preserve the three layers and the config descriptor digest. The cached `config.json` carries the same object. Reject missing, duplicate, unknown or legacy members. Only the four-member statement enters the signature preimage. The registry (w2-sweep-3) transports the descriptor, the CLI (w6) verifies publication inputs and the loader (w4-guards) re-verifies the actual immutable module bytes, name, version and authorized signer before every local, pulled, offline, reloaded or restored instantiation.
+
 **(c) `keys`:** none. The host holds `trusted_guard_module_keys` [R]; a manifest pin outside that set is refused.
 
 **(d) Identity:** module statement digest = SHA-256(`"chio.guard.wasm-module.body-digest.v1"` || 0x00 || canonical statement). Nothing on main computes one; the module itself is identified by `module_hash`, which is over the module bytes, not over any signature.
@@ -247,7 +249,7 @@ The `GuardManifest` YAML (`manifest.rs:56-92` [V]) is an unsigned operator file 
 
 **(f) Wire type:** `SignedWasmModule` gains `deny_unknown_fields`; holds a `Signature`: no `Hash`/`Ord`.
 
-**(g) Negative tests:** the required tests of cutover-wave-items (c) (`correctly_signed_module_is_admitted`, unsigned module, empty trusted set, signer outside the set, changed bytes, changed name or version, other role, leftover `sigstore-bundle.json`), plus `wasm_sidecar_with_unknown_member_is_refused`, `wasm_sidecar_with_signer_public_key_member_is_refused`, `wasm_statement_with_uppercase_or_0x_module_hash_is_refused`.
+**(g) Negative tests:** the required tests of cutover-wave-items (c) (`correctly_signed_module_is_admitted`, unsigned module, empty trusted set, signer outside the set, changed bytes, changed name or version, other role, leftover `sigstore-bundle.json`), plus `registry_descriptor_without_module_signature_is_refused`, `descriptor_signer_mismatch_is_refused`, `cached_signature_swap_is_refused_on_reload`, `wasm_sidecar_with_unknown_member_is_refused`, `wasm_sidecar_with_signer_public_key_member_is_refused`, `wasm_statement_with_uppercase_or_0x_module_hash_is_refused`.
 
 ### 3.8 `chio.manifest.v1`
 

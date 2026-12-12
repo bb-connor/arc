@@ -137,7 +137,7 @@ The genesis operation variant gains the role:
      "description": "AuthorityRole of the log, snake_case serde form (w1b 3.1), closed: the worker copies the enum from AuthorityRole on the freeze base and lists it in the PR."}}}
 ```
 
-The recovery checkpoint has 36 roles. B3 adds ChannelFunding, ChannelReservation and ChannelReleasePublisher for a closed target of 39. Gate the copy on the split of `Recovery` into `KeyLogRecovery`, `SemanticRootRecovery` and `FlowRecovery`, plus the separate `AuthorityRecovery`. In w2a, `key_log_genesis_role_enum_equals_authority_role` asserts cardinality 39 after B3, uniqueness, exact serde-name set equality with `AuthorityRole`, and rejection of the removed `recovery` role. The wire slot named `recovery` is unchanged.
+The recovery checkpoint has 36 roles. B3 adds ChannelFunding, ChannelReservation and ChannelReleasePublisher for the 39-role checkpoint. B2 adds EconomicAnchor for 40. Gate the copy on the split of `Recovery` into `KeyLogRecovery`, `SemanticRootRecovery` and `FlowRecovery`, plus the separate `AuthorityRecovery`. In w2a, `key_log_genesis_role_enum_equals_authority_role` asserts cardinality 39 after B3 and 40 after B2, uniqueness, exact serde-name set equality with `AuthorityRole`, and rejection of the removed `recovery` role. The wire slot named `recovery` is unchanged.
 
 `operation.oneOf`: every `previous_key_id` becomes `{"$ref": "#/$defs/keyId"}`; add the seventh variant:
 

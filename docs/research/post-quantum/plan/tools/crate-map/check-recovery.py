@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check ARC #2054 CR-2/CR-7 and B3 by reading named Git blobs and the local plan."""
+"""Check ARC #2054 CR-2/CR-7 and B3/B2 by reading named Git blobs and the local plan."""
 import argparse
 import hashlib
 import json
@@ -12,6 +12,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PIN = "4a714068aa0859de676565a196dd99f38ed5a63c"
 RECOVERY_PIN = "9897f9d648e72783ecd9c9e227a20cc382255b0a"
+CHANNEL_PIN = "c18fb537ed48f93eef2e47338f461451c8b3cda1"
+ECONOMIC_IDS = {"chio.economy.anchor-view.v1", "chio.economy.state-batch.v1",
+                "chio.economy.effect-dispatch-commit.v1"}
 CORE = "crates/core/chio-core-types/"
 AUTH = "chio.authority-recovery.v1"
 LIFECYCLE = "chio.authority-lifecycle.v1"
@@ -192,10 +195,15 @@ def expected(base):
 
 
 def check_plan(plan, split):
-    require("The approved enum has **39 roles**" in plan and
+    require("The approved enum has **40 roles**" in plan and
+            f"channel checkpoint at `{CHANNEL_PIN[:10]}` has **39 roles**" in plan and
             f"recovery checkpoint at `{RECOVERY_PIN[:10]}` has **36 roles**" in plan and
             f"snapshot at `{PIN[:10]}` has **33**" in plan,
             "wrong planned total or pin")
+    economic = between(plan, "| Economic schema | Role |\n|---|---|\n", "\n\n")
+    expected_rows = {f"| `{schema}` | `EconomicAnchor` |" for schema in ECONOMIC_IDS}
+    require(len(economic.splitlines()) == 3 and set(economic.splitlines()) == expected_rows,
+            "economic role table differs")
     layer = between(plan, "### B3 channel layer", "| Channel schema | Role or kind |")
     for role in CHANNEL_ROLES:
         require(f"`{wire(role)}`" in layer, f"missing channel wire name for {role}")
@@ -237,6 +245,16 @@ def channel_projection(checkpoint, additions=frozenset()):
     return result
 
 
+def economic_projection(channel):
+    require(ECONOMIC_IDS <= channel.pending, "economic ids must be pending at B3")
+    rows = {**channel.rows, **dict.fromkeys(ECONOMIC_IDS, "EconomicAnchor")}
+    result = Registry(channel.names | {"EconomicAnchor"}, rows,
+                      channel.unsigned, channel.pending - ECONOMIC_IDS)
+    require((len(result.names), len(rows), len(result.unsigned), len(result.pending))
+            == (40, 291, 40, 118), "unexpected isolated B2 projection")
+    return result
+
+
 def compare(actual, target):
     for key in Registry._fields:
         got, wanted = getattr(actual, key), getattr(target, key)
@@ -267,6 +285,7 @@ def controls(plan, checkpoint, split):
     reject(check_manifest, payload, manifest + manifest.splitlines(keepends=True)[-1])
     example = next(line for line in plan.splitlines() if line.startswith("| `" + AUTH + "`"))
     for before, after in [(PIN[:10], "0000000000"), (RECOVERY_PIN[:10], "badref"),
+                          ("40 roles", "41 roles"), (CHANNEL_PIN[:10], "badref"),
                           ("36 roles", "35 roles"), ("39 roles", "38 roles"),
                           ("channel_funding", "channel_funds"),
                           (example, example + "\n" + example), (example, ""),
@@ -283,6 +302,12 @@ def controls(plan, checkpoint, split):
     reject(unique, [(AUTH, "AuthorityRecovery"), (AUTH, "AuthorityRecovery")], "schema role row")
 
     b3 = channel_projection(checkpoint)
+    b2 = economic_projection(b3)
+    reject(compare, b3, b2)
+    for schema in ECONOMIC_IDS:
+        reject(compare, b2._replace(rows={**b2.rows, schema: "Subject"}), b2)
+        reject(compare, b2._replace(pending=b2.pending | {schema}), b2)
+        reject(check_plan, plan.replace(schema, "unexpected"), split)
     reject(compare, checkpoint, b3)
     for name in CHANNEL_ROLES:
         reject(compare, b3._replace(names=b3.names - {name}), b3)
@@ -314,6 +339,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", help="36-role recovery commit or local ref")
     parser.add_argument("--channel-candidate", help="39-role B3 commit or local ref")
+    parser.add_argument("--economic-candidate", help="isolated 40-role B2 commit or local ref")
     parser.add_argument("--with-d2", action="store_true", help="require vendor attestation on B3")
     parser.add_argument("--with-cr1", action="store_true", help="require holder binding on B3")
     parser.add_argument("--self-test", action="store_true", help="also reject known bad mutations")
@@ -331,7 +357,10 @@ def main():
     check_target(checkpoint.names, checkpoint.rows, target, split)
     compare(checkpoint, base._replace(names=target, rows={**base.rows, **split}))
     b3 = channel_projection(checkpoint, additions)
-    print(f"PASS baseline {PIN} 33 roles, checkpoint {RECOVERY_PIN} 36 roles, plan 39 roles")
+    channel = read_registry(CHANNEL_PIN)
+    compare(channel, channel_projection(checkpoint))
+    b2 = economic_projection(channel)
+    print(f"PASS {PIN} 33 roles, {RECOVERY_PIN} 36 roles, {CHANNEL_PIN} 39 roles, plan 40 roles")
     if args.self_test:
         controls(plan, checkpoint, split)
     if args.candidate:
@@ -339,7 +368,11 @@ def main():
     if args.channel_candidate:
         candidate(args.channel_candidate, b3, "channel candidate")
     else:
-        print("No channel candidate checked")
+        print("No additional channel candidate checked")
+    if args.economic_candidate:
+        candidate(args.economic_candidate, b2, "economic candidate")
+    else:
+        print("No economic candidate checked")
 
 
 if __name__ == "__main__":
