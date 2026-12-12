@@ -40,6 +40,19 @@ The three drafts covering two paths each are #2107, #2110 and #2111. The latter 
 
 Before integration, preserve the root recovery selector in #2117, the four trust inventory references and scheduler lease selector in #2118, the shared threshold fixture in #2119 and the root `full_evidence_bundle_verifies_the_required_facets` selector for `manifest.finding.bond_backed` in #2121. Recompute proof inputs on the combined tree. The result column records static review of the draft heads. Crate tests and the integrated gate remain separate acceptance checks.
 
+### Four further drafts through #2125, 04:04 ET
+
+W4C verified the four additional heads against `2949907fc5`. Together the 18 reviewed drafts remove 21 distinct exceptions and leave 67 on the allowlist. Each of the four subsequent rehearsals removes exactly one expired entry. The full gate still exits 1 with **20 expired entries**. Another 23 targets expire on December 31, leaving 43 of the original 64 targets outside these drafts.
+
+| Draft | Static evidence |
+|---|---|
+| #2122 | Nine tests moved to `evm::tests::rpc::`. The Web3 qualification command still runs the entire library. |
+| #2123 | All 35 liability tests and the private authority helper moved together. The parametric fixtures still use the parent market fixture. |
+| #2124 | Eight tests moved to `serving_owner::tests::schema_integrity::`. Both wall-clock calls remain in the original expiry test. The ignored child-process helper retains its exact selector. |
+| #2125 | Four tests moved to `strict_dsse_trust::`. The three individual DSSE selectors still resolve at the root and the `buyer_review` filter selects the same 16 cases. |
+
+Check dependencies as well as root files during the next overlap review. The D1 cutover changes `active_defense/deception_dispatch.rs`, which `active_defense.rs` includes. The `pq/a8aj` tip at `fb7b6377cb` changes `finding_market_store/boundary.rs`. Coordinate with those owners before moving either dependency.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -73,7 +86,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | pending |
 | `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | pending |
 | `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | pending |
-| `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | pending |
+| `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | [Draft #2125](https://github.com/bb-connor/arc/pull/2125), removal verified at `81a9891ac3` |
 | `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | pending |
 | `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | pending |
 | `crates/platform/chio-control-plane/src/trust_control/capital_and_liability/liability.rs` | 2131 / 0 | chio-control-plane | 2026-11-30 | no | pending |
@@ -84,13 +97,13 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | pending |
 | `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2121](https://github.com/bb-connor/arc/pull/2121), removal verified at `b4f7ca0e95` |
 | `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | pending |
-| `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | [Draft #2124](https://github.com/bb-connor/arc/pull/2124), removal verified at `7c4ee1ac19` |
 | `crates/platform/chio-store-sqlite/src/finding_market_store.rs` | 2287 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
 | `crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs` | 2322 / 0 | chio-transaction-passport | 2026-11-30 | no | pending |
 | `crates/platform/chio-store-sqlite/tests/response_dispatch.rs` | 2332 / 1 | chio-store-sqlite | 2026-11-30 | no | [Draft #2118](https://github.com/bb-connor/arc/pull/2118), removal verified at `5e2bd4bdc8` |
 | `crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs` | 2372 / 2 | chio-store-sqlite | 2026-11-30 | no | pending |
-| `crates/economy/chio-settle/src/evm/tests.rs` | 2380 / 0 | chio-settle | 2026-11-30 | no | pending |
-| `crates/economy/chio-market/src/tests.rs` | 2387 / 0 | chio-market | 2026-11-30 | no | pending |
+| `crates/economy/chio-settle/src/evm/tests.rs` | 2380 / 0 | chio-settle | 2026-11-30 | no | [Draft #2122](https://github.com/bb-connor/arc/pull/2122), removal verified at `bb30cacb52` |
+| `crates/economy/chio-market/src/tests.rs` | 2387 / 0 | chio-market | 2026-11-30 | no | [Draft #2123](https://github.com/bb-connor/arc/pull/2123), removal verified at `bfa1e5f316` |
 | `crates/platform/chio-control-plane/src/trust_control/finding_handlers.rs` | 2412 / 0 | chio-control-plane | 2026-11-30 | no | pending |
 | `crates/platform/chio-control-plane/src/trust_control/cluster_and_reports.rs` | 2605 / 0 | chio-control-plane | 2026-12-31 | no | pending |
 | `crates/platform/chio-transaction-passport/tests/cognition_market.rs` | 2615 / 2 | chio-transaction-passport | 2026-12-31 | no | pending |
