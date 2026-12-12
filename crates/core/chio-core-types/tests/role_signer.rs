@@ -344,6 +344,8 @@ fn receipt_role_refuses_execution_nonce_schemas() {
         "chio.execution_nonce.v1",
         "chio.operation_execution_nonce.v1",
         "chio.caller-dispatch-authorization.v1",
+        "chio.broker-authority-response.v1",
+        "chio.broker-register-attempt-authorization.v1",
     ] {
         assert!(!signs(AuthorityRole::Receipt, schema_id), "{schema_id}");
     }
@@ -355,6 +357,8 @@ fn dispatch_role_signs_them() {
         "chio.execution_nonce.v1",
         "chio.operation_execution_nonce.v1",
         "chio.caller-dispatch-authorization.v1",
+        "chio.broker-authority-response.v1",
+        "chio.broker-register-attempt-authorization.v1",
     ]
     .into_iter()
     .collect();
