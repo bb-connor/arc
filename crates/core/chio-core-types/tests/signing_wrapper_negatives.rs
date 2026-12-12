@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{
-    sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity, verify_wrapped,
+    assemble_wrapper, sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity, verify_wrapped,
     verify_wrapped_bytes, verify_wrapper, ExemptFormat, Keypair, PublicKey, Signature, Signer,
-    SigningMessage, SigningOutcome, SigningWrapper,
+    SigningMessage, SigningOutcome, SigningWrapper, SIGNING_WRAPPER_LEN,
 };
 use chio_core_types::{CanonicalBytes, Error, Result};
 use chio_test_support::stack::on_big_stack;
@@ -225,6 +225,36 @@ fn wrong_key_rejects() {
         verify_wrapped_bytes(&other, "chio.receipt.v1", &body(), &sig),
         Err(Error::SignatureRejected)
     ));
+}
+
+proptest::proptest! {
+    #[test]
+    fn no_byte_string_is_both_a_wrapper_and_an_exempt_message(
+        arbitrary in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=2 * SIGNING_WRAPPER_LEN),
+        schema_digest in proptest::prelude::any::<[u8; 64]>(),
+        body_digest in proptest::prelude::any::<[u8; 64]>(),
+    ) {
+        // Random bytes alone are unlikely to hit the 24-byte wrapper prefix.
+        let wrapper = assemble_wrapper(schema_digest, body_digest);
+        proptest::prop_assert!(SigningWrapper::from_bytes(&wrapper).is_ok());
+
+        // Exercise the accepting side of each exempt parser at wrapper length too.
+        let mut jws = [b'A'; SIGNING_WRAPPER_LEN];
+        jws[..4].copy_from_slice(b"e30.");
+        let mut pae = b"DSSEv1 4 type 134 ".to_vec();
+        pae.extend_from_slice(&wrapper[..134]);
+        proptest::prop_assert_eq!(pae.len(), SIGNING_WRAPPER_LEN);
+        proptest::prop_assert!(SigningMessage::exempt(ExemptFormat::JwsSigningInput, &jws).is_ok());
+        proptest::prop_assert!(SigningMessage::exempt(ExemptFormat::DssePae, &pae).is_ok());
+
+        for bytes in [arbitrary.as_slice(), &wrapper, &jws, pae.as_slice()] {
+            let wrapped = SigningWrapper::from_bytes(bytes).is_ok();
+            for format in [ExemptFormat::JwsSigningInput, ExemptFormat::DssePae] {
+                let exempt = SigningMessage::exempt(format, bytes).is_ok();
+                proptest::prop_assert!(!(wrapped && exempt), "overlap with {:?}: {:?}", format, bytes);
+            }
+        }
+    }
 }
 
 #[test]
