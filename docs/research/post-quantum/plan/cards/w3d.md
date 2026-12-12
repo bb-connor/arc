@@ -130,7 +130,7 @@ The 18 removals are flat re-exports only. Surviving unsigned ids, including the 
 | Site | Change |
 |---|---|
 | `CD/lib.rs:4` | Doc: ML-DSA-87 under wrapper v2, role-resolved. |
-| `CD/lib.rs:48` `PROOF_TYPE = "Ed25519Signature2020"` | `CHIO_CREDENTIAL_PROOF_TYPE`, fixed, no year (master plan section 12, review-consistency R10 [R]); string from B1. The verifier refuses any other value. |
+| `CD/lib.rs:48` `PROOF_TYPE = "Ed25519Signature2020"` | `CHIO_CREDENTIAL_PROOF_TYPE`, fixed, no year (master plan section 12, review-consistency R10 [R]); B1 proposes `ChioSignature` pending lead approval, outside the CR-1 ruling. The verifier refuses any other value. |
 | `CD/challenge.rs:136-183` issue | `&RoleSigner` (Capability). `DidChio::for_public_key(signer.public_key())` (`:151`). `PublicKey::from_hex(&scorecard.subject_key)` (`:153`) becomes `KeyId` parse of the scorecard subject. `sign_wrapped_bytes` (`:171-172`). `proof_value: Signature` (`:180`). |
 | `CD/challenge.rs:185-231` verify | Signature 3.1: resolve `Capability` for the issuer DID `KeyId`, then `verify_wrapped`. Subject check by `KeyId` (`:200`). `Signature::from_hex` (`:219`) deleted (serde text). |
 | `CD/challenge.rs:233-361` | `build_agent_passport` unchanged in shape; `passport_artifact_id` (`:277-279`) becomes the 3.1 `PassportId` (F1); `verify_agent_passport` (`:297-361`) takes `&dyn RoleKeyResolver` and returns `VerifiedAgentPassport`. |
@@ -154,7 +154,7 @@ The 18 removals are flat re-exports only. Surviving unsigned ids, including the 
 
 **PR-C, JOSE lane.**
 
-CR-1 (lead approved). T2-7 must first freeze and register `chio.holder-key-binding.v1` under `Subject`, including how the issuer and verifier receive the binding and check its validity and scope. Resolve the expected native subject independently. Verify that subject's wrapper signature over the binding to a separate `ExemptJws` holder key before issuance and again before accepting a presentation. Check equality of the bound holder key id, the id derived from validated `cnf.jwk` and the key verifying the holder JWS. Preserve the presentation challenge and intended verifier checks. Reject the same key in both roles. Pin the issuer's JWS key separately from its native credential signing key. External wallet verification stays at the row 19 boundary.
+CR-1 (23:27 ET lead ruling, design approved). T2-7 must first freeze and register `chio.holder-key-binding.v1` under `Subject`. Require the signed sidecar `{body, signature}` at both native portable issuance and presentation verification. Its closed body requires `schema, subject, holderKeyId, passportId, issuer, purpose, notBefore, expiresAt` per f2-credentials section 4. Enforce the expected issuer, verified passport and subject, purpose `portable-passport-holder` and `notBefore <= now < expiresAt` within passport validity. Independently resolve the active distinct holder key under ExemptJws for the holder purpose at both steps. Neither a JWK nor the sidecar establishes that authority. Resolve the expected native subject independently. Verify that subject's wrapper signature over the binding to a separate `ExemptJws` holder key before issuance and again before accepting a presentation. Check equality of the bound holder key id, the id derived from validated `cnf.jwk` and the key verifying the holder JWS. Preserve the presentation challenge and intended verifier checks. Reject the same key in both roles. Pin the issuer's JWS key separately from its native credential signing key. External wallet verification stays at the row 19 boundary.
 
 | Site | Change |
 |---|---|
@@ -261,7 +261,7 @@ Each test is named, lives in the crate's `tests/` folder unless a path is given,
 - `financial_bundle_decision_signed_by_subject_role_refused` (f2-trust-service-capability name [R]); `source_completeness_attestation_from_an_unresolved_key_is_refused`
 - `sd_jwt_signed_by_a_wrapper_role_key_is_refused` and `capability_signer_refuses_jws_signing_input` (F10); `sd_jwt_with_an_unpinned_kid_is_refused_before_verification`; `jwt_vc_with_an_unpinned_kid_is_refused`; `oid4vp_request_object_from_an_unpinned_verifier_key_is_refused`
 - `oid4vci_response_is_not_verified_under_its_own_issuer_jwk` (a response whose carried JWK signed the credential, with that key absent from the pinned set, is refused)
-- CR-1: accept a correctly bound distinct-key presentation. Refuse missing or altered bindings at both issuance and verification, another subject's valid binding, a substituted `cnf.jwk`, a different proof key, reuse of a native key for a JWS, and an issuer JWS key reused as a holder authority without an independent binding.
+- CR-1: run `holder_binding_distinct_keys_round_trip`, `holder_binding_rejects_invalid_window`, `holder_binding_rejects_substitution`, `holder_binding_rejects_wrong_purpose` and `holder_binding_requires_sidecar` exactly as defined in f2-credentials section 5. Cover both time boundaries, substituted issuer or passport, wrong purpose and separate omission of sidecar and `cnf.jwk`. Accept a correctly bound distinct-key presentation. Refuse missing or altered bindings at both issuance and verification, another subject's valid binding, a substituted `cnf.jwk`, a different proof key, reuse of a native key for a JWS, and an issuer JWS key reused as a holder authority without an independent binding.
 - Refuse a discovery statement, portable summary, scorecard or exposure ledger under `Capability`. Refuse a loss lifecycle or underwriting decision under `TrustServiceAttestation`.
 
 **Fail closed and replay:**
@@ -339,7 +339,7 @@ The frontier job is green with both crate rows. Each PR text lists every digest,
 
 **Blocked (a ruling or another card is needed; nothing is invented here):**
 
-- **B1. T2-7.** `f2-credentials.md` is the credentials freeze proposal. Registration, schema implementation and validation remain prerequisites for all of w3d-2, including PR-A. Include the CR-1 binding, native passport, reputation credential, presentation response side keys, verifier policy, proof type, body domains and AKP JWK shape.
+- **B1. T2-7.** The CR-1 fields and mandatory sidecar are approved in `f2-credentials.md`. The native proof literal remains pending. Registration, schema implementation and validation remain prerequisites for all of w3d-2, including PR-A. Include the CR-1 binding, native passport, reputation credential, presentation response side keys, verifier policy, proof type, body domains and AKP JWK shape.
 - **B2. Production signer mapping.** The eight `chio.fincred.*` ids use `Subject` at `4a714068aa`. Confirm per-id production issuers before PR-B commit B5. The four bundled credit and underwriting inputs have fixed roles in section 3.1.
 - **B3. Approved by chio-lead (CR-1).** Section 3.4 governs. The former ws4 equality of the holder JWS key and native DID key is superseded by the Subject-signed binding. T2-7 remains a prerequisite.
 - **B4. Code with no remaining user after the deletions.** The unsigned cross-issuer portfolio (`chio.cross-issuer-portfolio.v1`, `verify_cross_issuer_portfolio`), `evaluate_financial_credentials`, `FinancialVerifierPolicyRegistry` and `create_financial_verifier_policy_v1` (`chio.fincred.verifier-policy.v1`, whose constant is in `chio-fincred`) only serve the deleted flows. Proposed delete, held as commits A2-tail and A4, like w2e B5.
@@ -365,7 +365,7 @@ The frontier job is green with both crate rows. Each PR text lists every digest,
 - the F1 to F10 fixes as specified (body-only `PassportId`, a required challenge and verifier-owned policy, role-pinned verifiers with one wrong-role refusal test each, ppm instead of floats, strict SHA-256 hex, a signer-bound issuer id, `SignedBodyRef` digests).
 
 Blocks:
-- **B1.** T2-7 (`f2-credentials.md`) is a proposal. Complete the freeze and register the new id before starting w3d-2.
+- **B1.** T2-7 (`f2-credentials.md`) has CR-1 design approval only. Complete the freeze and register the new id before starting w3d-2.
 - **B2.** Each `chio.fincred.*` and financial-source id takes its role from the key that signs it in production: the trust-service key gives TrustServiceAttestation (an attested fact), and an external issuer's own enrolled key gives Subject. A fincred id that decides something (allocates, authorizes) stays on Capability. w1b confirms the signer per id in its next layer.
 - **B3.** APPROVED: `chio.holder-key-binding.v1` under `Subject`, with a distinct `ExemptJws` holder key. Freeze and register in T2-7 before w3d-2.
 - **B4.** APPROVED: the portfolio, `evaluate_financial_credentials` and the fincred verifier policy registry are deleted once their only inputs are. Step 1 confirms there are no other callers. The commits stay separate for review.

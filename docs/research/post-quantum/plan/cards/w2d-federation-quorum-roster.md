@@ -62,7 +62,7 @@ pub fn quorum_registration(domain: QuorumAuthorizationDomain) -> &'static Quorum
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemberId(String);
 
-/// Strictly ascending by MemberId, ids unique, key ids unique, 1..=255 members.
+/// Strictly ascending by MemberId, ids unique, key ids unique, 2..=255 members.
 /// No public constructor except try_from; Deserialize goes through it.
 #[serde(try_from = "Vec<QuorumMemberV1>", into = "Vec<QuorumMemberV1>")]
 pub struct QuorumMembers(Vec<QuorumMemberV1>);
@@ -97,8 +97,9 @@ pub struct QuorumRosterV1 {
     pub valid_until: u64,                // valid_until - valid_from <= MAX_ROSTER_LIFETIME_SECS
 }
 
-/// What resolvers return and the log carries as a leaf.
+/// Resolvers return the complete link. Only its validated roster is the leaf body.
 pub struct QuorumRosterLinkV1 {
+    pub schema: String,                               // exactly chio.quorum.roster-link.v1
     pub roster: QuorumRosterV1,
     pub keys: KeySet,                                  // unsigned side table; ids must equal the members' key ids exactly
     pub acceptances: QuorumSignatures,                 // exactly every member
@@ -107,7 +108,7 @@ pub struct QuorumRosterLinkV1 {
 
 /// A position in the sealed log, read from a verified inclusion proof. Never built from a number.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct LogPosition { tree_size: u64, leaf_index: u64 }
+pub struct LogPosition(u64); // checked leaf_index + 1. Retain proof tree size separately.
 pub struct QuorumLogInclusion { pub proof: MerkleProof, pub leaf_kind: QuorumLogLeafKind }
 pub trait SealedLogRoots {           // implemented over the sealed log (section 9, B1); refuses when unsealed
     fn verify_inclusion(&self, leaf_hash: &[u8; 32], inclusion: &QuorumLogInclusion) -> Result<LogPosition, QuorumLogError>;
@@ -150,11 +151,13 @@ pub fn assemble_certificate(body: QuorumAuthorizationBodyV1, received: Vec<Quoru
 Rules behind the API.
 
 - **Signed message.** Every member signs `sign_wrapped(member, "chio.quorum.authorization.v1", &body)` through a `RoleSigner` of role `QuorumMember` (w1b 3.4) [V w1a `crypto.rs:497-506`]. The member id is not in the message; distinct seats have distinct keys (`QuorumMembers` invariant), so a signature is attributable to one seat. Acceptances sign `("chio.quorum.roster-acceptance.v1", {rosterDigest, memberId})` under the same role.
-- **Verification rule** (`verify_quorum_signatures`, private): (1) `ensure_schema_role(CHIO_QUORUM_AUTHORIZATION_SCHEMA, QuorumMember)`; (2) `t = quorum_registration(body.domain).size.threshold`; the roster's `threshold` and the body's `quorum_n` must equal it, and `signatures.len() == t` exactly; (3) every `member_id` is in the roster and the roster's key for it resolves in the link's `KeySet`; (4) every signature verifies under that key; all are checked before the verdict. Order and distinctness are not checked here: `QuorumSignatures` cannot hold anything else.
+- **Verification rule** (`verify_quorum_signatures`, private): (1) `ensure_schema_role(CHIO_QUORUM_AUTHORIZATION_SCHEMA, QuorumMember)`; (2) `t = quorum_registration(body.domain).size.threshold`; the roster's `threshold` and the body's `quorum_n` must equal it. Require `members.len() == quorum_m == registration.size.members` and `signatures.len() == t` exactly; (3) every `member_id` is in the roster and the roster's key for it resolves in the link's `KeySet`; (4) every signature verifies under that key; all are checked before the verdict. Order and distinctness are not checked here: `QuorumSignatures` cannot hold anything else.
 - **Threshold.** The number of signatures required is read from the registry by domain, never from the roster or the body; those two are required to agree with it. A smaller `t` needs a code change to the registry table (F6 is closed by deleting the literals).
 - **Roster identity.** `roster_digest` is SHA-256 over the unsigned body with prefix `chio.quorum.roster.digest.v1\0` (master plan section 3, "Hashes": SHA-256, overruling WS3's SHA-512). No signature is an input to any id, digest or map key in the crate (F1 to F4). `roster_id` and `roster_digest` collapse into one.
-- **Chain walk** (`verify_roster_chain`). From the target to the pinned genesis digest of its scope or a cached verified digest, at most `MAX_ROSTER_CHAIN_DEPTH` links and cross-scope recursion depth 2. Per link: digest recomputed; `KeySet` ids equal the members' key ids exactly; all `n` acceptances verify (proof of possession and consent: a roster cannot seat a key whose holder did not sign for that seat); `key_epoch = predecessor + 1`; `scope_id`, `authority_scope`, `rotation_scope_id` and `allowed_domains` unchanged from the predecessor (a rotation cannot widen domains or move its rotation authority); `retired_member_keys` equals predecessor keys minus own keys, and no member key is in the cumulative retired set of the chain; window length at most `MAX_ROSTER_LIFETIME_SECS`; inclusion of the link leaf verified through `SealedLogRoots`, and the predecessor's position strictly precedes the successor's; and the rotation certificate (below). Genesis (`key_epoch == 1`) is trusted by the pinned digest and needs no rotation; its inclusion is still verified.
-- **Rotation certificate.** `rotation.body.domain == RosterRotate`; `rotation.body.scope_id == predecessor.rotation_scope_id`; `rotation.body.roster_digest` names the roster that the chain of `rotation_scope_id` verifies as active at `rotation.body.issued_at`, and `rotation.body.key_epoch` its epoch; the action preimage (`QuorumRosterRotateActionV1`, today `action.rs:116-127`) names the predecessor digest and this roster's digest; `predecessor.valid_from <= rotation.body.issued_at < predecessor.valid_until` (F7); `this.valid_from >= rotation.body.issued_at`. This closes F5.
+- **Chain walk** (`verify_roster_chain`). From the target to the pinned genesis digest of its scope or an authenticated cached prefix in the same log, scope and trust snapshot, at most `MAX_ROSTER_CHAIN_DEPTH` links and cross-scope recursion depth 2. Per link: digest recomputed; `KeySet` ids equal the members' key ids exactly; all `n` acceptances verify (proof of possession and consent: a roster cannot seat a key whose holder did not sign for that seat); `key_epoch = predecessor + 1`; `scope_id`, `authority_scope`, `rotation_scope_id` and `allowed_domains` unchanged from the predecessor (a rotation cannot widen domains or move its rotation authority); `retired_member_keys` equals predecessor keys minus own keys, and no member key is in the cumulative retired set of the chain; window length at most `MAX_ROSTER_LIFETIME_SECS`; inclusion of the link leaf verified through `SealedLogRoots`, and the predecessor's position strictly precedes the successor's; and the rotation certificate (below). Genesis (`key_epoch == 1`) is trusted by the pinned digest and needs no rotation; its inclusion is still verified.
+- **Cache hits (Q1).** A cached prefix saves rewalking prior history only. On every supplied link, including a cache hit, independently recompute the roster digest and member key ids, check the exact key table, verify each of the `n` acceptances, and separately verify successor rotation and sealed inclusion. Reject a rotation on genesis. No cache entry substitutes for supplied proofs. Reject a different pinned log, anchor or trust context and require verified continuity before extending the prefix.
+- **Per-slot cardinality (Q4).** For every authorization slot, including rotation, require exactly `t` distinct valid signers over one body, with `n` distinct roster members and `n` distinct recomputed member key ids. Reject repeated signer ids before collection, any duplicate acceptance or duplicate seat and any key reused across seats, including a second claimed key id. Assembly may select the lowest `t` from a larger valid pool only after these uniqueness checks. Verification never truncates, silently deduplicates or pools signatures from different slots.
+- **Rotation certificate.** `rotation.body.domain == RosterRotate`; `rotation.body.scope_id == predecessor.rotation_scope_id`; `rotation.body.roster_digest` names the roster that the chain of `rotation_scope_id` verifies as active immediately before the successor link position in the same sealed log (require authenticated continuity up to that position, including intervening links, and reject missing history), and `rotation.body.key_epoch` its epoch; the action preimage (`QuorumRosterRotateActionV1`, today `action.rs:116-127`) names the predecessor digest and this roster's digest; `predecessor.valid_from <= rotation.body.issued_at < predecessor.valid_until` (F7); `this.valid_from >= rotation.body.issued_at`. This closes F5.
 - **Removed members.** A key in the cumulative retired set is refused as a member of any later roster in the chain, and its acceptance is refused. A certificate under roster `k` is accepted historically only if its completed-slot leaf precedes roster `k + 1`'s link in the log; at execution only the anchored current roster counts. So a removed member's signature never counts after the rotation's position.
 - **Replay and domain separation.** The authorization body binds `scope_id`, `roster_digest` (which commits to the scope, epoch, threshold and members) and `key_epoch` explicitly, plus `domain`, `action_digest` and the resource triple. The wrapper's schema digest separates the authorization from the acceptance, which share keys. Slot ids keep their prefix rename (`chio.quorum.authorization.slot.id.v1\0`).
 - **Completed slot identity** (F4). The Completed slot checkpoint records `authorization_id` and `signer_set_digest = SHA-256("chio.quorum.signer-set.v1\0" || canonical(ascending member ids))`. The anchored blob is evidence: it must decode, its body must equal the bound body, its signer ids must hash to `signer_set_digest`, and it must verify. `aggregate_signature_digest`, `authorization_blob_digest` and `proof_digest` are deleted.
@@ -173,7 +176,7 @@ Rules behind the API.
 | `quorum_cert/action.rs` | From `frost/action.rs`: rename types and the seven `chio.frost.action.*` tags (`:12-23`) to `chio.quorum.action.*`. Logic unchanged. |
 | `quorum_cert/members.rs` (new) | `MemberId`, `QuorumMembers`, `QuorumSignatures`, `QuorumSize`. |
 | `quorum_cert/roster.rs` | From `frost/roster.rs`: delete `FrostParticipantV1`, `FrostRosterKeyOrigin`, `FROST_ED25519_SHA512_SUITE_ID`, the id and digest preimages over the signature (`:62-72, 17-19, 99-152`), `group_public_key`, `suite_id`, `key_origin`, `ceremony_transcript_digest`, `roster_authority_*`, `validate_for_active_resolution` (`:240-248`), every `frost_ed25519` call (`:5-6, 186-190, 304-311`). Add `QuorumRosterV1`, `QuorumRosterLinkV1`, `verify_roster_chain`, `VerifiedRosterCache` (keyed by `roster_digest`; holds verified links and positions only, never "current"). Resolver traits (`:483-502`) become `QuorumRosterLinkResolver::resolve_link(&Digest32)`. |
-| `quorum_cert/log.rs` (new) | `LogPosition`, `QuorumLogInclusion`, `QuorumLogLeafKind` (`RosterLink`, `EpochCheckpoint`, `CompletedSlot`), `SealedLogRoots`, leaf hashing over the unsigned body. The only implementation in this card is `UnavailableSealedLog`, which refuses every inclusion (section 9, B1). |
+| `quorum_cert/log.rs` (new) | `LogPosition`, `QuorumLogInclusion`, `QuorumLogLeafKind` (`RosterLink`, `EpochCheckpoint`, `CompletedSlot`), `SealedLogRoots`, leaf hashing over the unsigned body. Use w2a sealed key-log proofs (B1). Keep `UnavailableSealedLog` exclusively as a negative test double. |
 | `quorum_cert/trust.rs` | From `frost/trust.rs`: delete the `Roster` role and the Ed25519 check (`:19, 67-71`); free-form `key_id` (`:27`) becomes `KeyId`; per-role non-empty check replaces `:89-93`; signature text parsing (`:150`) goes to w1a `sig1.` decoding. |
 | `quorum_cert/verify.rs` | From `frost/verify.rs`: `FrostAuthorizationV1` (`:67-98`) becomes `QuorumAuthorizationV1`; `verify_group_signature` (`:958-971`) becomes `verify_quorum_signatures`; `resolve_active_roster_for_execution` (`:543-608`) is folded into `verify_for_execution` (`:610-641`) as one snapshot; `verify_current_epoch` (`:931-956`) deleted as a separate step; `verify_historical_evidence` (`:643-673`) deleted (F13); `verify_historical_completed_authorization` (`:675-754`) takes the chain and log context and the position rule of 3.1; `proof_digest` (`:376, 476, 495`) deleted; `verify_completed_slot_artifact` (`:856-929`) checks `signer_set_digest`, not signature or blob digests; `session_id` keeps its preimage (`:983-989`, no signature input). |
 | `quorum_cert/slot.rs` | From `frost/slot.rs`: the six transition verifiers (`:226-534`) keep their structure over the new state enum; `FrostAuthorizationSlotCompletion` (`:76-85`) drops `aggregate_signature_digest` and `authorization_blob_digest` and gains `signer_set_digest`. The 4 MiB blob bound (`:301-304`) stays. |
@@ -198,7 +201,7 @@ The frontier row needs every test in the crate green, so this card also moves th
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Delete `pq` feature (`:16`) and `frost-ed25519` (`:26`). Add `chio-keyring` only if B1 resolves to the key log [U]. |
+| `Cargo.toml` | Delete `pq` feature (`:16`) and `frost-ed25519` (`:26`). Add `chio-keyring` for the B1 sealed key log. |
 | `README.md`, `ARCHITECTURE.md` | FROST sections (`README.md:4, 40, 53`; `ARCHITECTURE.md:6, 27, 51, 102, 108`) rewritten for quorum certificates, the chain and the log rule. |
 
 ### 3.5 `FA` (`chio-federation-authority`): FROST deleted, nothing replaces it here
@@ -222,7 +225,7 @@ The rest of `FA` (leases, governance receipts, revocation checkpoints, `profile.
 | `supply-chain/config.toml` | Delete the exemptions whose note is "Bootstrap exemption for the FROST 3.0 dependency chain" (six entries: `const-crc32-nostd`, `derive-getters`, `frost-core`, `frost-ed25519`, `frost-rerandomized` at `:1294-1307`, `litrs` [V]) for every crate the lock no longer holds. |
 | `fuzz/fuzz_targets/frost_round2_envelope.rs`, `fuzz/src/entries/frost_round2_envelope.rs`, `fuzz/corpus/frost_round2_envelope/` (20 files) | Deleted; entries in `fuzz/Cargo.toml:331-332`, `fuzz/target-map.toml:454-458`, `fuzz/owners.toml:151`, `fuzz/src/entries.rs`, `fuzz/tests/smoke.rs`, `fuzz/oss-fuzz/build.sh`, `fuzz/corpus_metadata.toml`, `.github/workflows/fuzz.yml:154`. Two new targets in section 7. `fuzz/Cargo.lock` follows. |
 | `scripts/verify-frost-sealing-vectors.py` | Deleted, with its callers [U which]. |
-| `crates/core/chio-core-types/src/signed_artifact.rs:26-31`, `schema_specs/core_artifacts.rs:43-63`, `schema_specs/ecosystem_artifacts.rs:393`, `src/lib.rs:167-168`; `crates/core/chio-core/src/lib.rs:396-397` | Delete the six registered FROST ids: `chio.frost.authorization.v1`, `.authorization-slot-checkpoint.v1`, `.epoch-checkpoint.v1`, `.roster.v1`, `.dkg-round2-sealed.v1`, `.dkg-package.v1` (w1b 3.4 says five; there are six). `tests/signed_artifact_catalog_order.rs` loses the rows. |
+| `crates/core/chio-core-types/src/signed_artifact.rs:26-31`, `schema_specs/core_artifacts.rs:43-63`, `schema_specs/ecosystem_artifacts.rs:393`, `src/lib.rs:167-168`; `crates/core/chio-core/src/lib.rs:396-397` | Delete the six registered FROST ids: `chio.frost.authorization.v1`, `.authorization-slot-checkpoint.v1`, `.epoch-checkpoint.v1`, `.roster.v1`, `.dkg-round2-sealed.v1`, `.dkg-package.v1` (all six confirmed at `4a714068aa` in `spec/schemas/registry.json` and `tests/support/ids_deleted_pending_removal.rs`). Remove the six pending entries atomically with the production registrations. `tests/signed_artifact_catalog_order.rs` loses the rows. |
 | `crates/core/chio-core-types/src/economic_continuity.rs:206-219, 265, 543, 742`, `economic_continuity/anchor.rs:488, 793-796, 968`, and the two test files | `EconomicFrostBindingV1` becomes `EconomicQuorumBindingV1 { authorization_slot_id, authorization_id, action_digest, signer_set_digest }`; `signed_envelope_digest` is deleted (F4); field `frost` becomes `quorum`. Body change: the freeze delivers the schema. |
 | `spec/schemas/chio-frost/v1/` (10 files), `spec/schemas/chio-wire/v1/frost/` (5 files), `spec/schemas/signed-artifact-examples/chio.frost.*/` (5 folders, 8 files) [V `ls-tree`], rows in `spec/schemas/registry.json` and `signed-artifact-schemas.json` | Deleted. The quorum schema files are the body freeze's. `spec/wire-schemas.lock` and `spec/schemas/MANIFEST.sha256` are wave 8's. |
 
@@ -267,9 +270,9 @@ This card deletes the dependency, so these files do not compile from this card o
 
 ## 5. Dependencies and overlaps
 
-- **Must be on `project/pq-cutover` first:** w1a, w1b (`RoleSigner`, `ensure_schema_role`, `KeySet`, `RoleKeyResolver`, the four `chio.quorum.*` ids registered by `pq_cutover.rs`), w0 (frontier), w2a (sealed key-log heads, if B1 picks the key log).
-- **Body freeze** must deliver, under `spec/schemas/chio-wire/v1/`: the quorum authorization body and certificate, roster, roster link, epoch and slot checkpoints, signer-set digest rule, `EconomicQuorumBindingV1`, the bilateral DSSE predicate without `alg`. Where the frozen schema and 3.1 differ, the schema wins and the worker tells the steward.
-- **w2a** (`chio-keyring`) owns the sealed log and `KeyLogPin`. If B1 places federation leaves in the key log, `SealedLogRoots` is implemented over w2a's `ArchiveVerified` result and only that; this card adds the leaf kind to no file of w2a's.
+- **Must be on `project/pq-cutover` first:** w1a, w1b (`RoleSigner`, `ensure_schema_role`, `KeySet`, `RoleKeyResolver`, the four `chio.quorum.*` ids registered by `pq_cutover.rs`), w0 (frontier), w2a (sealed key-log heads, B1).
+- **Q5.** f1-quorum freezes the authorization body, certificate, roster, link, epoch and slot checkpoints and signer-set digest. T2-1 must supply `EconomicQuorumBindingV1` before the economy edits. T2-2 must supply the bilateral DSSE predicate without `alg` before the bilateral edits. Both are prerequisites to w2d acceptance (`freeze-README.md`, conflict 7). Report any divergence from the frozen schemas.
+- **w2a** (`chio-keyring`) owns the sealed log and `KeyLogPin`. Verify inclusion under the expected log id and role, with the authenticated key-log checkpoint, seal, leaf domain and proof. A key-status result alone does not prove inclusion. Keep the w2a leaf implementation with its owner.
 - **Shared files:** `crates/core/chio-core-types/src/signed_artifact*` with w1b (w1b added `pq_cutover.rs`; this card deletes FROST rows in `core_artifacts.rs` and `ecosystem_artifacts.rs`, which w1b leaves alone); `economic_continuity*.rs` (this card only); `Cargo.toml`, `deny.toml`, `supply-chain/config.toml` (lock-changing; rebase on the other wave-2 cards); `ci-gates/pq-cutover-frontier.toml` (add the `chio-federation` row, `wave = "w2d"`; rows sorted, keep both on conflict).
 - **Lockfile pins:** `Cargo.lock` and the `.rs` file set change. Per w0 and w9 the cutover branch does not re-pin; w9 does it once.
 - No Kani harness names either crate [V `git grep chio-federation origin/main -- .kani` empty]. The `formal/` entries for `revocation_gossip.rs` (`formal/proof-manifest.toml:87, 723, 908`) are untouched.
@@ -280,7 +283,7 @@ This card deletes the dependency, so these files do not compile from this card o
 - The seven registered action classes, their ladder ids and their quorum sizes (`registry.rs:186-243`).
 - Burn-before-rotation: no rotation while old-epoch collection sessions are live.
 - Action preimage validation (`action.rs:212-385`) and `authorization_id` as SHA-256 of the prefixed body preimage (`types.rs:114-140`).
-- `revocation_gossip.rs`, `pheromone_gossip.rs`, `treaty.rs`, `open_admission.rs` logic.
+- `revocation_gossip.rs`, `treaty.rs`, `open_admission.rs` logic. (`pheromone_gossip.rs` is removed by this card under the pheromone deletion order in cutover-wave-items; steward amendment 2026-12-12, from w2-trust B10.)
 - No feature flag, compatibility reader or migration for FROST rosters, proofs or stored sessions.
 
 ## 7. Tests
@@ -293,6 +296,7 @@ This card deletes the dependency, so these files do not compile from this card o
 - `signature_copied_under_another_member_id_is_refused`
 - `non_member_id_is_refused`, `valid_signature_by_a_key_outside_the_roster_is_refused`
 - `two_seats_sharing_one_key_are_refused` (roster level; the duplicate-member attack)
+- `slot_cardinality_and_member_keys_are_distinct`: run every registered action with exactly `t` valid signers as the control. Reject `t - 1`, `t + 1`, duplicate signer ids even with different valid signatures, fewer than `n` acceptances, extra or duplicate acceptances, two seats sharing one key or a mislabelled key, and signatures combined from two slots. Run against cold and warm caches. Check that a repeated assembly input fails before selecting the lowest `t` ids.
 - `rogue_key_has_nothing_to_aggregate` (a roster member's key chosen as a function of the others' keys gains no signature on a body the others did not sign)
 - `one_bad_signature_in_any_position_refuses_with_the_same_error`
 - `body_field_flip_refuses` (each field), `signature_bit_flip_refuses` (each signature)
@@ -310,6 +314,11 @@ This card deletes the dependency, so these files do not compile from this card o
 - `member_role_signer_refuses_other_schemas` and `anchor_keys_cannot_sign_member_schemas`
 
 In `FED/tests/quorum_roster_chain.rs` (new):
+
+- `roster_link_leaf_is_the_roster_alone_and_ignores_acceptance_bytes`: independently recompute from the complete roster, repeat with valid re-signed acceptances, change a roster member and recompute the roster digest to prove the leaf changes.
+- `cached_roster_cannot_bypass_link_evidence`: warm the cache with a valid successor. Verify it again and count all `n` acceptance verifications and the independent rotation check. Mutate keys, each acceptance, rotation and inclusion separately. Each malformed link fails even when the roster leaf matches. Change log or trust context and verify the prior hit grants nothing.
+- `roster_and_link_tags_are_required_and_not_interchangeable`, including missing tags and unsupported values.
+- `quorum_leaves_advance_tree_size_without_replacing_the_key_event_tip`: execute the mixed-log fixture in f1-quorum section 8 on w2a append, replay and paginated sync.
 
 - `missing_acceptance_is_refused`, `acceptance_moved_to_another_seat_is_refused`, `acceptance_by_a_non_member_is_refused`
 - `key_side_table_with_an_extra_or_missing_key_is_refused`, `mislabelled_key_in_side_table_is_refused`
@@ -330,6 +339,9 @@ In `FED/tests/quorum_roster_chain.rs` (new):
 - `trust_store_with_an_empty_anchor_role_is_refused` (F14)
 
 In `FED/tests/quorum_execution.rs` (new):
+
+- `slot_recomputes_message_and_session_and_rejects_substitution`: mutate each digest separately, change the wrapper domain and replay a different authorization for the same member and slot after restart. All fail. A valid hedged re-sign does not change either digest.
+- `registered_sizes_bind_threshold_and_members`: verify both registered sizes, reject mismatches in `quorumN`, `quorumM`, roster threshold and member count separately, reject incompatible allowed domains and check the 1 and 256 bounds.
 
 - `execution_reads_the_epoch_anchor_once_and_binds_its_checkpoint` (the anchor mock counts calls and changes its answer after the first)
 - `anchor_change_between_calls_cannot_combine_old_roster_with_new_checkpoint`
@@ -353,7 +365,7 @@ Golden vectors (KAT build only): body wrapper bytes, `authorization_id`, `roster
 - #2054 `crates/trust/chio-federation-authority/tests/frost_ceremony.rs` (4), `frost_coordinator.rs` (1), `frost_signer.rs` (2), and `src/frost_ceremony/sealing/tests.rs`.
 - #2054 the tests of the four export ids in `crates/trust/chio-federation/src/tests.rs` and `tests/integration_smoke.rs` [U which, per the holding-file item].
 
-**Held:** every test that needs a link inclusion beyond genesis waits on B1 and is marked `#[ignore = "pq-cutover-freeze: federation log leaf"]`; the rest run now against a test `SealedLogRoots` that accepts proofs under a fixed test root, and `UnavailableSealedLog` is tested to refuse everything (`production_log_refuses_until_the_leaf_kind_exists`).
+**Inclusion gate.** Run all inclusion tests against the w2a sealed key log. A test double alone cannot clear this gate. Require refusal on unsealed roots and `UnavailableSealedLog`. Only the separately tracked wave 8 fixtures may remain ignored.
 
 ## 8. Acceptance evidence
 
@@ -370,7 +382,7 @@ python3 scripts/check-pq-cutover-frontier.py validate
 python3 scripts/check-pq-cutover-frontier.py markers
 ```
 
-The first command's ignored count equals `git grep -c 'pq-cutover-wave-8\|pq-cutover-freeze' HEAD -- crates/trust/chio-federation` summed over files.
+The first command's ignored count equals the number of wave 8 vector markers in the tested crate. Require zero ignored inclusion tests.
 
 Must print nothing:
 
@@ -391,7 +403,7 @@ The frontier workflow's `frontier` job is green with the `chio-federation` row.
 
 | # | Point | Where met |
 |---|---|---|
-| 1 | Domain separation | Four signed ids, each with one role (w1b 3.4). Hash prefixes, all versioned and `\0`-terminated: `chio.quorum.authorization.id.v1`, `.roster.digest.v1`, `.signer-set.v1`, `.authorization.slot.id.v1`, `.authorization.session.id.v1`, `.epoch-checkpoint.id.v1`, `.authorization-slot-checkpoint.id.v1`, `.session-burn-root.v1` (the last replaces the non-conforming `CHIO-FROST-SESSION-BURN-ROOT-V1\0`, `rotation.rs:12`). The authorization body binds `scope_id`, `roster_digest` and `key_epoch`. Log leaves are hashed with their `QuorumLogLeafKind` tag (kind id blocked, B2). |
+| 1 | Domain separation | Four signed ids, each with one role (w1b 3.4). Hash prefixes, all versioned and `\0`-terminated: `chio.quorum.authorization.id.v1`, `.roster.digest.v1`, `.signer-set.v1`, `.authorization.slot.id.v1`, `.authorization.session.id.v1`, `.epoch-checkpoint.id.v1`, `.authorization-slot-checkpoint.id.v1`, `.session-burn-root.v1` (the last replaces the non-conforming `CHIO-FROST-SESSION-BURN-ROOT-V1\0`, `rotation.rs:12`). The authorization body binds `scope_id`, `roster_digest` and `key_epoch`. Log leaves are hashed with their `QuorumLogLeafKind` tag (B2). |
 | 2 | Identity over bodies | F1 to F4 removed; `no_identifier_depends_on_signature_bytes`. `VerifiedRosterCache` keys on `roster_digest`. `QuorumSignatures` holds `Signature` in a `Vec`, never as a key. |
 | 3 | Hedged signing | No test compares two signings' bytes. `resigned_certificate_by_the_same_members_is_accepted` relies on hedging being allowed, not on its output. Golden certificates only in the KAT build. |
 | 4 | Constant time, zeroize, `Debug` | No secret remains in either crate after FROST: `FrostSignerNonceSecret`, `FrostCeremonySecret`, `FrostSealingKey` are deleted with their redacted `Debug` impls. Member keys stay behind `Signer`. Comparisons are of public digests and ids; no MAC exists here. Not applicable beyond that. |
@@ -403,11 +415,14 @@ The frontier workflow's `frontier` job is green with the `chio-federation` row.
 
 ## 9. Unverified and blocked
 
-**Blocked on the role table or a ruling (no id or role is invented here):**
+**Freeze decisions (f1-quorum section 10, lead design approval 2026-12-11 at 23:27 ET).** Wire acceptance remains open.
 
-- **B1. Which sealed log carries the federation leaves.** Master plan 5.3 and the ownership table ("Federation epoch and slot checkpoints as log leaves: WS3, on WS2's log") do not say whether that is the key log (w2a) or the receipt log (`chio.checkpoint_statement.v1`). Both are sealed by the checkpoint-seal key (5.1 item 2). Author's recommendation: the key log, as the brief for this card assumes. Until ruled, `UnavailableSealedLog` refuses every inclusion, so no roster beyond genesis verifies and rotation tests are held. That is fail closed and is the state the branch may merge in.
-- **B2. The leaf kind identifiers** for roster link, epoch checkpoint and completed slot in that log. w1b registers no such id; w2a's key log has one leaf type (key-log events).
-- **B3.** Whether `chio.quorum.action.*`, `chio.quorum.authorization-body.v1`, `chio.quorum.roster.v1`, `chio.quorum.roster-link.v1` and `chio.quorum.session-burn-summary.v1` are unsigned body tags with no registry row (author's reading: yes, as their FROST names are today [V: not in `signed_artifact.rs`]). The freeze confirms.
+- **B1 and B2.** The sealed key log and four distinct leaf domains are ruled below. Reject use of proof tree size as the leaf position, and reject unsealed or wrong-role proofs even for genesis.
+- **Q1.** The roster-link leaf hashes only the canonical roster including its validated digest, with the B2 prefix and domain. Verify the signers and all side evidence independently, including when the roster digest is cached. Require rotation authority at the link position. No claim that inclusion proves particular signature bytes existed.
+- **B3 and Q2.** Require exact `schema` tags on the unsigned roster (`chio.quorum.roster.v1`) and its unsigned container (`chio.quorum.roster-link.v1`), both registered as `unsigned-body` by f1-quorum. No role may sign them. `chio.quorum.action.*`, `chio.quorum.authorization-body.v1` and `chio.quorum.session-burn-summary.v1` remain internal tags without standalone registration. Reject swapped or missing tags.
+- **Q3.** Derive `signingMessageDigest` from SHA-256 of the 152-byte authorization wrapper v2. Recompute `sessionId` from the prefixed canonical three-field object in f1-quorum section 4. Verify bound, completed and burned transitions against the original binding. Persist the sign-once constraint by slot and member regardless of session id before returning a signature.
+- **Q4.** Require the same registered `(t, n)` for every allowed domain of a roster. Check both values in the authorization and roster, and exactly `t` signatures. Wire bounds do not grant authority.
+- **Q5 and Q6.** Section 5 names the tranche prerequisites. Section 3.6 removes all six ids, with no live or pending row left behind.
 
 **Not verified:**
 
@@ -423,20 +438,20 @@ The frontier workflow's `frontier` job is green with the `chio-federation` row.
 
 ## Steward read (2026-12-12)
 
-The design is accepted. F1 to F15 are real, and author decisions 1 to 11 are confirmed, subject to the requirements below. The card is released for a worker once B1 and B2 are ruled. Until then a worker may build everything up to `UnavailableSealedLog`.
+The design is accepted. F1 to F15 are real, and author decisions 1 to 11 are confirmed, subject to the requirements below. B1 and B2 were ruled below. Section 5 dependencies and implementation evidence remain required.
 
 **Required changes:**
 
 1. **`LogPosition` ordering is wrong.** The derived `Ord` over `(tree_size, leaf_index)` is lexicographic. Leaf 10, proven in a tree of size 100, then compares after leaf 50 proven in a tree of size 60, although it precedes it in the log. A leaf's position is its own index only. Use one field, `position = leaf_index + 1` (the tree size that first includes the leaf), which matches w2a's rule. Keep the proof's tree size as evidence beside it, never as part of the order. Test: `earlier_leaf_proven_in_a_larger_tree_still_precedes`.
 
-2. **The rotation authority is judged by log position, not by a timestamp.** "The roster that the chain of `rotation_scope_id` verifies as active at `rotation.body.issued_at`" lets the members of a retired rotation-scope roster backdate `issued_at` into their old window and rotate the scope. This is the backdating attack w2a closes for the key log.
+2. **The rotation authority is judged by log position, not by a timestamp.** "The roster that the chain of `rotation_scope_id` verifies as active immediately before the successor link position in the same sealed log (require authenticated continuity up to that position, including intervening links, and reject missing history)" lets the members of a retired rotation-scope roster backdate `issued_at` into their old window and rotate the scope. This is the backdating attack w2a closes for the key log.
    - The rotation certificate must be signed by the rotation-scope roster that is current at the successor link's log position: the latest roster of that scope whose link precedes that position, with no successor link before it.
    - The `issued_at` window checks (F7) stay as an extra check.
    - Test: `retired_rotation_roster_backdating_issued_at_cannot_rotate`.
 
 3. **Sign-once is durable before release.** `SignOnceLedger::record` makes the record durable before `authorize_and_sign` returns a signature, by the same rule as c1. A crash-injection test proves a crash between the record and the return never lets a member sign a second authorization for that slot.
 
-4. **The registry is checked against itself.** A compile-time or unit check proves that every registry row has `1 <= t <= n` and `t > n / 2`. Today's table (3-of-5) satisfies it. Test: `every_registered_quorum_is_a_strict_majority`.
+4. **The registry is checked against itself.** A compile-time or unit check proves that every registry row has `2 <= t <= n <= 255` and `t > n / 2`. At `2949907fc5`, `FED/src/frost/registry.rs:186-243` has five 2-of-3 and two 3-of-5 registrations (governance sanction and roster rotation). Preserve all seven. Test: `every_registered_quorum_is_a_strict_majority`.
 
 5. **Roster expiry fails closed, and the docs say so.** A scope whose roster passes `valid_until` with no rotation is dead until the operator re-pins genesis. The card's docs line says this; it is the price of the lifetime limit.
 
