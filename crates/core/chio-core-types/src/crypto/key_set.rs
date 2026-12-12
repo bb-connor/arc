@@ -49,7 +49,7 @@ impl KeySet {
     pub fn from_untrusted_entries<I: IntoIterator<Item = (KeyId, PublicKey)>>(
         entries: I,
     ) -> Result<Self> {
-        let mut keys = BTreeMap::new();
+        let mut keys: BTreeMap<KeyId, PublicKey> = BTreeMap::new();
         for (claimed, key) in entries {
             let id = key.id();
             if claimed != id {
@@ -128,8 +128,8 @@ impl<'de> Deserialize<'de> for KeySet {
                 self,
                 mut map: A,
             ) -> core::result::Result<KeySet, A::Error> {
-                let mut seen = BTreeSet::new();
-                let mut entries = Vec::new();
+                let mut seen: BTreeSet<KeyId> = BTreeSet::new();
+                let mut entries: Vec<(KeyId, PublicKey)> = Vec::new();
                 while let Some(id) = map.next_key::<KeyId>()? {
                     if !seen.insert(id) {
                         return Err(serde::de::Error::custom(format_args!(

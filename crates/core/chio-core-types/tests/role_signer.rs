@@ -839,7 +839,7 @@ fn role_signer_refuses_an_outcome_from_another_key() {
 
 #[test]
 fn no_schema_id_has_two_roles() {
-    let mut seen = BTreeMap::new();
+    let mut seen: BTreeMap<&str, AuthorityRole> = BTreeMap::new();
     for (schema_id, role) in schema_role_rows() {
         if let Some(previous) = seen.insert(*schema_id, *role) {
             panic!("{schema_id} has two rows: {previous} and {role}");
@@ -885,8 +885,8 @@ const W1B_NO_ROLE_REASON: &str = "no role assigned at w1b; see role-table-rediff
 /// ids only, each once, each with a reason.
 #[test]
 fn every_registered_signed_id_has_exactly_one_home() {
-    let mut failures = Vec::new();
-    let mut homeless = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    let mut homeless: Vec<&str> = Vec::new();
 
     let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
     for (schema_id, reason) in IDS_WITHOUT_ROLE {

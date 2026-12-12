@@ -74,7 +74,7 @@ fn serde_round_trip_is_in_id_order() {
         serde_json::from_str(&json).test_unwrap();
     let mut ids: Vec<String> = keys.iter().map(|key| key.id().to_hex()).collect();
     ids.sort();
-    let mut written = Vec::new();
+    let mut written: Vec<String> = Vec::new();
     let mut rest = json.as_str();
     for id in &ids {
         let at = rest.find(id.as_str()).test_expect("id is written");
