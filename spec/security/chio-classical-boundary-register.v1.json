@@ -1,0 +1,144 @@
+{
+  "schema": "chio.classical_boundary_register.v1",
+  "rows": [
+    {
+      "row": 1,
+      "tag": "chain-account-secp256k1",
+      "dependency": "secp256k1 account signatures, including the account that submits release and anchor transactions",
+      "controlled_by": ["Ethereum", "Base"],
+      "classes": ["secp256k1"]
+    },
+    {
+      "row": 2,
+      "tag": "chain-consensus",
+      "dependency": "Chain consensus and sequencing, including Solana for the chio-anchor memo lane (a timestamp memo; Chio verifies no Ed25519 signature there)",
+      "controlled_by": ["Ethereum", "Base", "Solana"],
+      "classes": ["secp256k1", "bls-pairing", "ed25519"]
+    },
+    {
+      "row": 3,
+      "tag": "erc20-token",
+      "dependency": "ERC-20 token contracts",
+      "controlled_by": ["Token issuers"],
+      "classes": ["secp256k1"]
+    },
+    {
+      "row": 4,
+      "tag": "oracle-price-feed",
+      "dependency": "Price-feed signatures in chio-link",
+      "controlled_by": ["Oracle networks"],
+      "classes": ["secp256k1"]
+    },
+    {
+      "row": 5,
+      "tag": "tee-quote-chain",
+      "dependency": "TEE quote chains",
+      "controlled_by": ["AMD", "Intel", "AWS", "Azure", "Google"],
+      "classes": ["ecdsa-nist", "rsa"]
+    },
+    {
+      "row": 6,
+      "tag": "webauthn-es256",
+      "dependency": "WebAuthn authenticators (ES256)",
+      "controlled_by": ["Authenticator vendors"],
+      "classes": ["ecdsa-nist"]
+    },
+    {
+      "row": 7,
+      "tag": "mobile-app-attest",
+      "dependency": "App Attest, Play Integrity",
+      "controlled_by": ["Apple", "Google"],
+      "classes": ["ecdsa-nist", "rsa"]
+    },
+    {
+      "row": 8,
+      "tag": "github-oidc",
+      "dependency": "GitHub Actions OIDC to the builder KMS; trusted publishing",
+      "controlled_by": ["GitHub", "registries"],
+      "classes": ["rsa", "ecdsa-nist"]
+    },
+    {
+      "row": 9,
+      "tag": "registry-provenance",
+      "dependency": "Registry signatures and provenance",
+      "controlled_by": ["Registries", "Sigstore"],
+      "classes": ["ecdsa-nist", "ed25519", "rsa"]
+    },
+    {
+      "row": 10,
+      "tag": "bitcoin-pow-ots",
+      "dependency": "Bitcoin proof-of-work via OpenTimestamps (no signature)",
+      "controlled_by": ["Bitcoin"],
+      "classes": []
+    },
+    {
+      "row": 11,
+      "tag": "iroh-endpoint-ed25519",
+      "dependency": "iroh Ed25519 endpoint key: classical key held, no security reliance (D2). An addressing label only; identity is the ML-DSA-87 exporter signature above the transport",
+      "controlled_by": ["iroh"],
+      "classes": ["ed25519"]
+    },
+    {
+      "row": 12,
+      "tag": "webpki-public",
+      "dependency": "Public WebPKI chains, and the P-384 leaf keys Chio generates for browser-facing listeners",
+      "controlled_by": ["CAs", "browsers"],
+      "classes": ["ecdsa-nist", "rsa"]
+    },
+    {
+      "row": 13,
+      "tag": "tls-external-hybrid",
+      "dependency": "Hybrid groups offered to third parties in Profile::External",
+      "controlled_by": ["Peers"],
+      "classes": ["hybrid-kex", "classical-dh"]
+    },
+    {
+      "row": 14,
+      "tag": "idp-jwt",
+      "dependency": "External IdP JWT algorithms",
+      "controlled_by": ["IdPs"],
+      "classes": ["rsa", "ecdsa-nist", "ed25519"]
+    },
+    {
+      "row": 15,
+      "tag": "kms-vault-transport",
+      "dependency": "KMS and Vault transport: server authentication is classical WebPKI, so a forged certificate reads a KEK",
+      "controlled_by": ["Cloud providers"],
+      "classes": ["ecdsa-nist", "rsa"]
+    },
+    {
+      "row": 16,
+      "tag": "release-bootstrap",
+      "dependency": "Distribution of the release root pin, installers and docs",
+      "controlled_by": ["WebPKI", "GitHub"],
+      "classes": ["ecdsa-nist", "rsa"]
+    },
+    {
+      "row": 17,
+      "tag": "database-link",
+      "dependency": "Database links: TLS to the operator's Postgres through sqlx with default groups (D1)",
+      "controlled_by": ["Operator", "database vendor"],
+      "classes": ["hybrid-kex", "classical-dh", "ecdsa-nist", "rsa"]
+    },
+    {
+      "row": 18,
+      "tag": "quic-initial-aes128",
+      "dependency": "AES-128-GCM for QUIC Initial packets on iroh links (D2; a protocol requirement, not a classical public-key dependency)",
+      "controlled_by": ["RFC 9001"],
+      "classes": []
+    },
+    {
+      "row": 19,
+      "tag": "oid4vp-wallet-key-binding",
+      "dependency": "OID4VP wallet key-binding algorithms: a third-party wallet proves key binding with the classical algorithm it supports (lead ruling 2026-12-11; the row is defined in CHIO-PQ-1 section 15)",
+      "controlled_by": ["Wallet vendors"],
+      "classes": ["ecdsa-nist", "ed25519", "rsa", "secp256k1"]
+    }
+  ],
+  "residuals": [
+    {
+      "id": "hash-256-collision",
+      "statement": "256-bit hashes bind at 128-bit collision strength (master plan decision 3). Not a classical dependency."
+    }
+  ]
+}
