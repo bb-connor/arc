@@ -102,6 +102,7 @@ pub(crate) async fn handle_issue_capital_allocation_decision(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
         state.config.certification_registry_file.as_deref(),
+        &state.config.trusted_certification_keys,
         &request,
         capital_authority,
     ) {

@@ -286,6 +286,12 @@ peer's response, and consume runs its own pinned check.
 `verdict`, `status` and `state` are the stored values. They are not a
 statement of trust on their own; read them together with `signerPinned`.
 
+Underwriting reads the current entry the same way. An active pass or a
+superseded entry from a signer that is not pinned counts as no certification
+evidence. A revoked entry, or an active fail, counts as stored whoever signed
+it, so a stored failing check from a signer that is no longer pinned still
+denies; publishing a new check from a pinned certifier supersedes it.
+
 ## Signing Model
 
 Use a dedicated seed file for certification signing. The command will create it

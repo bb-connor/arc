@@ -4,6 +4,7 @@ pub(crate) fn build_underwriting_policy_input(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
+    trusted_certification_keys: &crate::certify::TrustedCertificationKeys,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
     trusted_kernel_keys: &[String],
@@ -55,7 +56,11 @@ pub(crate) fn build_underwriting_policy_input(
         .tool_server
         .as_deref()
         .map(|tool_server| {
-            resolve_underwriting_certification_evidence(certification_registry_file, tool_server)
+            resolve_underwriting_certification_evidence(
+                certification_registry_file,
+                trusted_certification_keys,
+                tool_server,
+            )
         })
         .transpose()
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
@@ -172,26 +177,62 @@ fn underwriting_reputation_from_behavioral_summary(
 
 fn resolve_underwriting_certification_evidence(
     certification_registry_file: Option<&Path>,
+    trusted_certification_keys: &crate::certify::TrustedCertificationKeys,
     tool_server_id: &str,
 ) -> Result<UnderwritingCertificationEvidence, CliError> {
     let Some(path) = certification_registry_file else {
-        return Ok(UnderwritingCertificationEvidence {
-            tool_server_id: tool_server_id.to_string(),
-            state: UnderwritingCertificationState::Unavailable,
-            artifact_id: None,
-            verdict: None,
-            checked_at: None,
-            published_at: None,
-        });
+        return Ok(unavailable_certification_evidence(tool_server_id));
     };
 
     let registry = CertificationRegistry::load(path)?;
-    let resolution = registry.resolve(tool_server_id);
+    Ok(underwriting_certification_evidence(
+        registry.resolve(tool_server_id),
+        trusted_certification_keys,
+    ))
+}
+
+fn unavailable_certification_evidence(tool_server_id: &str) -> UnderwritingCertificationEvidence {
+    UnderwritingCertificationEvidence {
+        tool_server_id: tool_server_id.to_string(),
+        state: UnderwritingCertificationState::Unavailable,
+        artifact_id: None,
+        verdict: None,
+        checked_at: None,
+        published_at: None,
+    }
+}
+
+/// Underwriting evidence for one resolution. A current entry whose signer is
+/// not pinned loses only positive evidence: an active pass, or a superseded
+/// entry, reports `Unavailable` as if no registry were configured. A revoked
+/// entry, or an active fail, is reported as stored, because it can only make
+/// a decision stricter; a pinned publish for the tool server supersedes it.
+fn underwriting_certification_evidence(
+    resolution: CertificationResolutionResponse,
+    trusted_certification_keys: &crate::certify::TrustedCertificationKeys,
+) -> UnderwritingCertificationEvidence {
+    if let Some(entry) = resolution.current.as_ref() {
+        let positive = match resolution.state {
+            CertificationResolutionState::Active => {
+                entry.verdict == crate::certify::CertificationVerdict::Pass
+            }
+            CertificationResolutionState::Superseded => true,
+            CertificationResolutionState::Revoked | CertificationResolutionState::NotFound => false,
+        };
+        if positive
+            && !crate::certify::CertificationEntryView::signer_pinned(
+                &entry.artifact,
+                trusted_certification_keys,
+            )
+        {
+            return unavailable_certification_evidence(&resolution.tool_server_id);
+        }
+    }
     let current = resolution.current;
     let verdict = current
         .as_ref()
         .map(|entry| entry.verdict.label().to_string());
-    Ok(UnderwritingCertificationEvidence {
+    UnderwritingCertificationEvidence {
         tool_server_id: resolution.tool_server_id,
         state: match resolution.state {
             CertificationResolutionState::Active => UnderwritingCertificationState::Active,
@@ -203,7 +244,7 @@ fn resolve_underwriting_certification_evidence(
         verdict,
         checked_at: current.as_ref().map(|entry| entry.checked_at),
         published_at: current.as_ref().map(|entry| entry.published_at),
-    })
+    }
 }
 
 fn build_underwriting_receipt_evidence(
