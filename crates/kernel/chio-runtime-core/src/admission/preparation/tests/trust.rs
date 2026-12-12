@@ -593,9 +593,12 @@ fn changed_tool_arguments_refuse_before_trust_floor_commit(
         report.failure_code.as_deref(),
         Some("request_binding_mismatch")
     );
-    assert!(store
-        .runtime_trust_floor("did:chio:buyer-verifier", "verifier-key-1")?
-        .is_none());
+    assert!(RuntimeAdmissionStore::runtime_trust_floor(
+        &store,
+        "did:chio:buyer-verifier",
+        "verifier-key-1"
+    )?
+    .is_none());
     Ok(())
 }
 
