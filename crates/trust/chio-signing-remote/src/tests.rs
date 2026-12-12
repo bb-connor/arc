@@ -123,6 +123,7 @@ impl Seen {
 
 enum Reply {
     Json(Value),
+    Redirect(Value),
     Status(u16),
     /// Close the connection without answering.
     Hangup,
@@ -160,6 +161,9 @@ impl MockService {
                     seen.lock().test_unwrap().push(request.clone());
                     match handler(&request) {
                         Reply::Json(body) => write_response(&mut stream, 200, &body.to_string()),
+                        Reply::Redirect(body) => {
+                            write_response(&mut stream, 307, &body.to_string())
+                        }
                         Reply::Status(status) => write_response(&mut stream, status, "{}"),
                         Reply::Hangup => {}
                         Reply::Stall(duration) => thread::sleep(duration),
@@ -284,8 +288,13 @@ fn read_request(stream: &mut TcpStream) -> Option<Seen> {
 }
 
 fn write_response(stream: &mut TcpStream, status: u16, body: &str) {
+    let location = if status == 307 {
+        "Location: /redirected\r\n"
+    } else {
+        ""
+    };
     let response = format!(
-        "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} Mock\r\n{location}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(response.as_bytes());
@@ -987,6 +996,45 @@ fn assert_not_a_signature_verdict(error: &Error) {
         ),
         "a network or service fault surfaced as a signature verdict: {error:?}"
     );
+}
+
+#[test]
+fn preflight_rejects_a_redirect_even_with_the_pinned_document() {
+    let key = pin(&keypair(67), AuthorityRole::Receipt);
+    let document = key_document(&key);
+    let service = MockService::start(Box::new(move |_| Reply::Redirect(document.clone())));
+    let error = service.connect(key).test_expect_err("redirected preflight");
+    assert!(matches!(error, Error::ServiceRefused { status: 307 }));
+    assert_eq!(service.requests(), 1);
+    assert!(service.sign_requests().is_empty());
+}
+
+#[test]
+fn signing_rejects_a_redirect_even_with_a_valid_bound_signature() {
+    let key = keypair(68);
+    let service_key = key.clone();
+    let (result, service) = sign_against(&key, move |request| {
+        Reply::Redirect(honest_reply(&service_key, request))
+    });
+    assert!(matches!(result, Err(Error::ServiceRefused { status: 307 })));
+    assert_eq!(service.requests(), 2);
+    assert_eq!(service.sign_requests().len(), 1);
+}
+
+#[test]
+fn only_success_statuses_reach_the_json_decoder() {
+    for status in [199, 300, 304, 399, 400, 503] {
+        // The body would fail JSON decoding if the status check came too late.
+        let response = ureq::Response::new(status, "Mock", "invalid").test_unwrap();
+        assert!(matches!(
+            read_json::<Value>(Ok(response)),
+            Err(Error::ServiceRefused { status: actual }) if actual == status
+        ));
+    }
+    for status in [200, 201, 299] {
+        let response = ureq::Response::new(status, "Mock", "{}").test_unwrap();
+        assert_eq!(read_json::<Value>(Ok(response)).test_unwrap(), json!({}));
+    }
 }
 
 #[test]
