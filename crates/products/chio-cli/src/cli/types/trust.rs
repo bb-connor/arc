@@ -104,6 +104,10 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         certification_discovery_file: Option<PathBuf>,
 
+        /// Trusted certification signer key (hex), repeatable; none refuses all.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
+
         /// Pinned fiscal genesis policy JSON loaded before the service binds.
         #[arg(
             long,

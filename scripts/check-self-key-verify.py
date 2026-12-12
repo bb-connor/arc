@@ -123,6 +123,7 @@ SELF_KEY_SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("crates/kernel/chio-runtime-core/src/pheromone_policy.rs", "evaluate_runtime_pheromone_policy"): ("GUARDED", 2),
     ("crates/platform/chio-commerce-order/src/escrow.rs", "require_pinned_signature"): ("PINNED", 1),
     ("crates/platform/chio-control-plane/src/attestation/model.rs", "verify_and_appraise"): ("GUARDED", 1),
+    ("crates/platform/chio-control-plane/src/certify/verify.rs", "verify_certification_check_integrity"): ("GUARDED", 1),
     ("crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator/governance_pins.rs", "require_pinned_governance"): ("GUARDED", 5),
     ("crates/platform/chio-control-plane/src/trust_control/finding_handlers.rs", "handle_activate_finding"): ("GUARDED", 1),
     ("crates/platform/chio-control-plane/src/trust_control/finding_operator_bundle.rs", "verify_at"): ("GUARDED", 1),

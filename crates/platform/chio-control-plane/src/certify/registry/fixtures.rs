@@ -18,10 +18,35 @@ pub(crate) type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) const CHECKED_AT: u64 = 1_710_000_000;
 const SIGNER_SEED: u8 = 81;
+const UNTRUSTED_SIGNER_SEED: u8 = 82;
 
-/// A signed check for `tool_server_id` whose single finding carries `pad`
-/// extra ASCII bytes.
+/// The fixture certifier. `trusted` pins its key.
+pub(crate) fn signer() -> Keypair {
+    Keypair::from_seed(&[SIGNER_SEED; 32])
+}
+
+/// A second certifier whose key no fixture set pins.
+pub(crate) fn untrusted_signer() -> Keypair {
+    Keypair::from_seed(&[UNTRUSTED_SIGNER_SEED; 32])
+}
+
+/// The operator set that pins the fixture certifier, and only it.
+pub(crate) fn trusted() -> TrustedCertificationKeys {
+    TrustedCertificationKeys::new(vec![signer().public_key()])
+}
+
+/// A check for `tool_server_id` signed by the fixture certifier, whose single
+/// finding carries `pad` extra ASCII bytes.
 pub(crate) fn artifact(tool_server_id: &str, pad: usize) -> Fallible<SignedCertificationCheck> {
+    artifact_signed_by(tool_server_id, pad, &signer())
+}
+
+/// As `artifact`, signed by `keypair`.
+pub(crate) fn artifact_signed_by(
+    tool_server_id: &str,
+    pad: usize,
+    keypair: &Keypair,
+) -> Fallible<SignedCertificationCheck> {
     let digest = "0".repeat(64);
     let body = CertificationCheckBody {
         schema: CERTIFICATION_SCHEMA.to_string(),
@@ -67,20 +92,18 @@ pub(crate) fn artifact(tool_server_id: &str, pad: usize) -> Fallible<SignedCerti
             status: None,
         }],
     };
-    Ok(sign_artifact(
-        body,
-        &Keypair::from_seed(&[SIGNER_SEED; 32]),
-    )?)
+    Ok(sign_artifact(body, keypair)?)
 }
 
-/// The entry publish records for `artifact` at `published_at`.
+/// The entry publish records for `artifact` at `published_at`. Only the
+/// entry's integrity is checked, as registry load checks it, so the signer
+/// need not be pinned.
 pub(crate) fn published_entry(
     artifact: SignedCertificationCheck,
     published_at: u64,
 ) -> Fallible<CertificationRegistryEntry> {
-    verify_signed_certification_check(&artifact)?;
     let artifact_id = certification_artifact_id(&artifact)?;
-    Ok(CertificationRegistryEntry {
+    let entry = CertificationRegistryEntry {
         artifact_sha256: artifact_id.clone(),
         artifact_id,
         tool_server_id: artifact.body.target.tool_server_id.clone(),
@@ -95,5 +118,7 @@ pub(crate) fn published_entry(
         revoked_reason: None,
         dispute: None,
         artifact,
-    })
+    };
+    verify_certification_registry_entry(&entry)?;
+    Ok(entry)
 }

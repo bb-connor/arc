@@ -101,6 +101,8 @@ pub struct TrustServiceConfig {
     pub passport_issuance_offers_file: Option<PathBuf>,
     pub certification_registry_file: Option<PathBuf>,
     pub certification_discovery_file: Option<PathBuf>,
+    /// From `--trusted-certification-key`; the empty set refuses every check.
+    pub trusted_certification_keys: crate::certify::TrustedCertificationKeys,
     pub issuance_policy: Option<crate::policy::ReputationIssuancePolicy>,
     pub runtime_assurance_policy: Option<crate::policy::RuntimeAssuranceIssuancePolicy>,
     pub advertise_url: Option<String>,
@@ -365,6 +367,7 @@ mod service_config_tests {
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
+            trusted_certification_keys: Default::default(),
             issuance_policy: None,
             runtime_assurance_policy: None,
             advertise_url: None,

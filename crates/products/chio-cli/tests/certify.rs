@@ -139,6 +139,7 @@ fn spawn_trust_service(
     certification_discovery_file: Option<&Path>,
     advertise_url: Option<&str>,
     certification_public_metadata_ttl_seconds: Option<u64>,
+    trusted_certification_key: &str,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
@@ -148,6 +149,8 @@ fn spawn_trust_service(
         &listen.to_string(),
         "--access-config",
         &trust_access::write_access_config(service_token, &[]),
+        "--trusted-certification-key",
+        trusted_certification_key,
     ]);
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
@@ -191,6 +194,7 @@ fn spawn_trust_service_with_public_registry(
     advertise_url: &str,
     receipt_db_path: &Path,
     authority_db_path: &Path,
+    trusted_certification_key: &str,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
@@ -206,6 +210,8 @@ fn spawn_trust_service_with_public_registry(
         &trust_access::write_access_config(service_token, &[]),
         "--advertise-url",
         advertise_url,
+        "--trusted-certification-key",
+        trusted_certification_key,
     ]);
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
@@ -309,6 +315,8 @@ fn write_discovery_network(path: &Path, operators: &[(&str, &str, &str, bool)]) 
     .expect("write discovery network");
 }
 
+/// Runs `chio certify check` and returns the signer's public key in the
+/// text form `--trusted-certification-key` takes.
 fn run_certify_check(
     scenarios_dir: &Path,
     results_dir: &Path,
@@ -316,7 +324,7 @@ fn run_certify_check(
     seed_path: &Path,
     tool_server_id: &str,
     tool_server_name: Option<&str>,
-) {
+) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
         "certify",
@@ -342,6 +350,18 @@ fn run_certify_check(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    signer_public_key_of(output_path)
+}
+
+/// The signer public key of the certification check at `artifact_path`.
+fn signer_public_key_of(artifact_path: &Path) -> String {
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(artifact_path).expect("read certification artifact"))
+            .expect("parse certification artifact");
+    artifact["signerPublicKey"]
+        .as_str()
+        .expect("certification signer public key")
+        .to_string()
 }
 
 fn publish_remote_certification(
@@ -679,7 +699,7 @@ fn certify_verify_accepts_signed_artifact() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -696,6 +716,8 @@ fn certify_verify_accepts_signed_artifact() {
             "verify",
             "--input",
             output_path.to_str().expect("artifact path"),
+            "--trusted-certification-key",
+            &signer_key,
         ])
         .output()
         .expect("run chio certify verify");
@@ -718,6 +740,73 @@ fn certify_verify_accepts_signed_artifact() {
 }
 
 #[test]
+fn certify_verify_and_local_publish_refuse_an_unpinned_certifier() {
+    let scenarios_dir = unique_path("chio-certify-unpinned-scenarios", "");
+    let results_dir = unique_path("chio-certify-unpinned-results", "");
+    let output_path = unique_path("chio-certify-unpinned-artifact", ".json");
+    let seed_path = unique_path("chio-certify-unpinned-seed", ".txt");
+    let registry_path = unique_path("chio-certify-unpinned-registry", ".json");
+
+    write_scenario(&scenarios_dir, "initialize");
+    write_results(&results_dir, "initialize", "pass");
+    let signer_key = run_certify_check(
+        &scenarios_dir,
+        &results_dir,
+        &output_path,
+        &seed_path,
+        "demo-server",
+        Some("Demo Server"),
+    );
+    let other_key = Keypair::generate().public_key().to_hex();
+    assert_ne!(other_key, signer_key);
+    let artifact = output_path.to_str().expect("artifact path");
+    let registry = registry_path.to_str().expect("registry path");
+
+    for (pins, identifier) in [
+        (
+            vec!["--trusted-certification-key", other_key.as_str()],
+            "certification_signer_untrusted: ",
+        ),
+        (Vec::new(), "certification_trusted_signers_unconfigured: "),
+    ] {
+        for subcommand in [
+            vec!["certify", "verify", "--input", artifact],
+            vec![
+                "certify",
+                "registry",
+                "publish",
+                "--input",
+                artifact,
+                "--certification-registry-file",
+                registry,
+            ],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_chio"))
+                .current_dir(workspace_root())
+                .args(&subcommand)
+                .args(&pins)
+                .output()
+                .expect("run chio certify");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success(),
+                "{subcommand:?} {pins:?} succeeded"
+            );
+            assert!(stderr.contains(identifier), "{subcommand:?}: {stderr}");
+        }
+    }
+    assert!(
+        !registry_path.exists(),
+        "a refused publish created a registry"
+    );
+
+    let _ = fs::remove_dir_all(scenarios_dir);
+    let _ = fs::remove_dir_all(results_dir);
+    let _ = fs::remove_file(output_path);
+    let _ = fs::remove_file(seed_path);
+}
+
+#[test]
 fn certify_registry_local_publish_resolve_and_revoke_work() {
     let scenarios_dir = unique_path("chio-certify-registry-local-scenarios", "");
     let results_dir = unique_path("chio-certify-registry-local-results", "");
@@ -729,7 +818,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -757,6 +846,8 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             output_path.to_str().expect("artifact path"),
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
+            "--trusted-certification-key",
+            &signer_key,
         ])
         .output()
         .expect("run local certification publish");
@@ -788,6 +879,8 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
                 .expect("replacement artifact path"),
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
+            "--trusted-certification-key",
+            &signer_key,
         ])
         .output()
         .expect("run replacement certification publish");
@@ -977,7 +1070,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -995,6 +1088,7 @@ fn certify_registry_remote_publish_list_get_resolve_and_revoke_work() {
         None,
         None,
         None,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     let base_url = format!("http://{listen}");
@@ -1205,7 +1299,7 @@ fn certify_registry_discover_reports_per_operator_public_state() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1218,10 +1312,24 @@ fn certify_registry_discover_reports_per_operator_public_state() {
     let listen_b = reserve_listen_addr();
     let token_a = "certify-discover-token-a";
     let token_b = "certify-discover-token-b";
-    let _service_a =
-        spawn_trust_service(listen_a, token_a, Some(&registry_a_path), None, None, None);
-    let _service_b =
-        spawn_trust_service(listen_b, token_b, Some(&registry_b_path), None, None, None);
+    let _service_a = spawn_trust_service(
+        listen_a,
+        token_a,
+        Some(&registry_a_path),
+        None,
+        None,
+        None,
+        &signer_key,
+    );
+    let _service_b = spawn_trust_service(
+        listen_b,
+        token_b,
+        Some(&registry_b_path),
+        None,
+        None,
+        None,
+        &signer_key,
+    );
     let client = Client::builder().build().expect("build reqwest client");
     let base_url_a = format!("http://{listen_a}");
     let base_url_b = format!("http://{listen_b}");
@@ -1310,7 +1418,7 @@ fn certify_registry_publish_network_and_remote_discover_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1325,10 +1433,24 @@ fn certify_registry_publish_network_and_remote_discover_work() {
     let token_a = "certify-network-token-a";
     let token_b = "certify-network-token-b";
     let aggregator_token = "certify-network-aggregator-token";
-    let _service_a =
-        spawn_trust_service(listen_a, token_a, Some(&registry_a_path), None, None, None);
-    let _service_b =
-        spawn_trust_service(listen_b, token_b, Some(&registry_b_path), None, None, None);
+    let _service_a = spawn_trust_service(
+        listen_a,
+        token_a,
+        Some(&registry_a_path),
+        None,
+        None,
+        None,
+        &signer_key,
+    );
+    let _service_b = spawn_trust_service(
+        listen_b,
+        token_b,
+        Some(&registry_b_path),
+        None,
+        None,
+        None,
+        &signer_key,
+    );
     let client = Client::builder().build().expect("build reqwest client");
     let base_url_a = format!("http://{listen_a}");
     let base_url_b = format!("http://{listen_b}");
@@ -1351,6 +1473,7 @@ fn certify_registry_publish_network_and_remote_discover_work() {
         Some(&network_path),
         None,
         None,
+        &signer_key,
     );
     wait_for_trust_service(&client, &base_url_aggregator);
 
@@ -1484,7 +1607,7 @@ fn certify_registry_discover_fails_closed_on_stale_and_mismatched_public_metadat
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1509,6 +1632,7 @@ fn certify_registry_discover_fails_closed_on_stale_and_mismatched_public_metadat
         None,
         Some(&base_url_good),
         None,
+        &signer_key,
     );
     let _service_stale = spawn_static_certification_metadata_service(
         listen_stale,
@@ -1537,6 +1661,7 @@ fn certify_registry_discover_fails_closed_on_stale_and_mismatched_public_metadat
         None,
         Some("https://mismatch.example"),
         None,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     wait_for_trust_service(&client, &base_url_good);
@@ -1631,7 +1756,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
 
     write_scenario(&scenarios_dir, "initialize");
     write_results(&results_dir, "initialize", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1656,6 +1781,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
         None,
         Some(&base_url_alpha),
         None,
+        &signer_key,
     );
     let _service_beta = spawn_trust_service(
         listen_beta,
@@ -1664,6 +1790,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
         None,
         Some(&base_url_beta),
         None,
+        &signer_key,
     );
     let client = Client::builder().build().expect("build reqwest client");
     wait_for_trust_service(&client, &base_url_alpha);
@@ -1683,6 +1810,7 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
         Some(&network_path),
         Some(&base_url_aggregator),
         None,
+        &signer_key,
     );
     wait_for_trust_service(&client, &base_url_aggregator);
 
@@ -1941,7 +2069,7 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
 
     write_scenario(&scenarios_dir, "generic-listing");
     write_results(&results_dir, "generic-listing", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -1960,6 +2088,7 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
         &base_url,
         &receipt_db_path,
         &authority_db_path,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -2066,6 +2195,139 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
 }
 
 #[test]
+fn certify_public_generic_listings_skip_a_certification_from_an_unpinned_certifier() {
+    if skip_when_loopback_bind_denied(
+        "certify_public_generic_listings_skip_a_certification_from_an_unpinned_certifier",
+    ) {
+        return;
+    }
+
+    let scenarios_dir = unique_path("chio-generic-unpinned-scenarios", "");
+    let results_dir = unique_path("chio-generic-unpinned-results", "");
+    let output_path = unique_path("chio-generic-unpinned-artifact", ".json");
+    let seed_path = unique_path("chio-generic-unpinned-seed", ".txt");
+    let receipt_db_path = unique_path("chio-generic-unpinned-receipts", ".sqlite");
+    let (_authority_directory, authority_db_path) = private_authority_database();
+    let registry_path = unique_path("chio-generic-unpinned-certifications", ".json");
+    let tool_server_id = "demo-server-generic-unpinned";
+    let provider_id = "carrier-generic-unpinned";
+    let service_token = "generic-unpinned-token";
+
+    write_scenario(&scenarios_dir, "generic-unpinned");
+    write_results(&results_dir, "generic-unpinned", "pass");
+    let signer_key = run_certify_check(
+        &scenarios_dir,
+        &results_dir,
+        &output_path,
+        &seed_path,
+        tool_server_id,
+        Some("Generic Unpinned Server"),
+    );
+    issue_local_liability_provider(&receipt_db_path, &authority_db_path, provider_id);
+
+    // The entry enters the registry while its certifier is pinned locally.
+    let publish = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--json",
+            "certify",
+            "registry",
+            "publish",
+            "--input",
+            output_path.to_str().expect("artifact path"),
+            "--certification-registry-file",
+            registry_path.to_str().expect("registry path"),
+            "--trusted-certification-key",
+            &signer_key,
+        ])
+        .output()
+        .expect("run local certification publish");
+    assert!(
+        publish.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&publish.stdout),
+        String::from_utf8_lossy(&publish.stderr)
+    );
+    let publish_body: serde_json::Value =
+        serde_json::from_slice(&publish.stdout).expect("parse publish output");
+    let artifact_id = publish_body["artifactId"]
+        .as_str()
+        .expect("artifact id")
+        .to_string();
+
+    // The service pins a different certifier, so the entry stays readable
+    // but is never listed.
+    let other_key = Keypair::generate().public_key().to_hex();
+    let listen = reserve_listen_addr();
+    let base_url = format!("http://{listen}");
+    let _service = spawn_trust_service_with_public_registry(
+        listen,
+        service_token,
+        Some(&registry_path),
+        &base_url,
+        &receipt_db_path,
+        &authority_db_path,
+        &other_key,
+    );
+    let client = Client::new();
+    wait_for_trust_service(&client, &base_url);
+
+    let listing_response = client
+        .get(format!("{base_url}/v1/public/registry/listings/search"))
+        .send()
+        .expect("fetch public generic listings");
+    assert_eq!(listing_response.status(), reqwest::StatusCode::OK);
+    let listing_body: serde_json::Value = listing_response
+        .json()
+        .expect("parse public generic listings");
+    let listings = listing_body["listings"].as_array().expect("listing array");
+    assert!(!listings.iter().any(|listing| {
+        listing["body"]["compatibility"]["sourceArtifactId"] == artifact_id
+            || listing["body"]["subject"]["actorKind"] == "tool_server"
+    }));
+    assert!(listings
+        .iter()
+        .any(|listing| { listing["body"]["subject"]["actorKind"] == "credential_issuer" }));
+    assert!(listings
+        .iter()
+        .any(|listing| { listing["body"]["subject"]["actorKind"] == "credential_verifier" }));
+    assert!(listings.iter().any(|listing| {
+        listing["body"]["subject"]["actorKind"] == "liability_provider"
+            && listing["body"]["subject"]["actorId"] == provider_id
+    }));
+    assert_eq!(listing_body["summary"]["matchingListings"], 3);
+
+    let get = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--json",
+            "--control-url",
+            &base_url,
+            "--control-token",
+            service_token,
+            "certify",
+            "registry",
+            "get",
+            "--artifact-id",
+            &artifact_id,
+        ])
+        .output()
+        .expect("run remote certification get");
+    assert!(
+        get.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&get.stdout),
+        String::from_utf8_lossy(&get.stderr)
+    );
+
+    let _ = fs::remove_dir_all(scenarios_dir);
+    let _ = fs::remove_dir_all(results_dir);
+    let _ = fs::remove_file(output_path);
+    let _ = fs::remove_file(seed_path);
+    let _ = fs::remove_file(registry_path);
+}
+
+#[test]
 fn certify_generic_registry_trust_activation_requires_explicit_local_activation_and_fails_closed() {
     if skip_when_loopback_bind_denied(
         "certify_generic_registry_trust_activation_requires_explicit_local_activation_and_fails_closed",
@@ -2086,7 +2348,7 @@ fn certify_generic_registry_trust_activation_requires_explicit_local_activation_
 
     write_scenario(&scenarios_dir, "generic-activation");
     write_results(&results_dir, "generic-activation", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2105,6 +2367,7 @@ fn certify_generic_registry_trust_activation_requires_explicit_local_activation_
         &base_url,
         &receipt_db_path,
         &authority_db_path,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -2336,7 +2599,7 @@ fn certify_generic_registry_governance_charters_and_cases_enforce_bounded_open_g
 
     write_scenario(&scenarios_dir, "generic-governance");
     write_results(&results_dir, "generic-governance", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2355,6 +2618,7 @@ fn certify_generic_registry_governance_charters_and_cases_enforce_bounded_open_g
         &base_url,
         &receipt_db_path,
         &authority_db_path,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -2670,7 +2934,7 @@ fn certify_open_market_fee_schedules_and_slashing_require_explicit_bounded_autho
 
     write_scenario(&scenarios_dir, "open-market");
     write_results(&results_dir, "open-market", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -2689,6 +2953,7 @@ fn certify_open_market_fee_schedules_and_slashing_require_explicit_bounded_autho
         &base_url,
         &receipt_db_path,
         &authority_db_path,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
@@ -3083,7 +3348,7 @@ fn certify_adversarial_multi_operator_open_market_preserves_visibility_without_t
 
     write_scenario(&scenarios_dir, "adversarial-open-market");
     write_results(&results_dir, "adversarial-open-market", "pass");
-    run_certify_check(
+    let signer_key = run_certify_check(
         &scenarios_dir,
         &results_dir,
         &output_path,
@@ -3102,6 +3367,7 @@ fn certify_adversarial_multi_operator_open_market_preserves_visibility_without_t
         &base_url,
         &receipt_db_path,
         &authority_db_path,
+        &signer_key,
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);

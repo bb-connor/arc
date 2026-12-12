@@ -75,6 +75,11 @@ Optional shared registries and federation state:
 - `--verifier-policies-file <path>`
 - `--verifier-challenge-db <path>`
 - `--certification-registry-file <path>`
+- one or more `--trusted-certification-key <hex>` values when publishing,
+  fanning out or consuming certification checks; a check is accepted only
+  when its signer is one of these keys, every check is refused when none is
+  configured, and the public generic listings omit any registry entry whose
+  signer is not one of them (see `docs/reference/CHIO_CERTIFY_GUIDE.md`)
 - `--policy <path>` when using reputation-gated issuance or runtime-assurance
   issuance tiers
 - one or more `--capital-authority-key <hex>` values when serving capital
@@ -239,7 +244,8 @@ single source of truth.
      --enterprise-providers-file /etc/chio/enterprise-providers.json \
      --verifier-policies-file /etc/chio/verifier-policies.json \
      --verifier-challenge-db /var/lib/chio/verifier-challenges.sqlite3 \
-     --certification-registry-file /etc/chio/certifications.json
+     --certification-registry-file /etc/chio/certifications.json \
+     --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
    ```
 
 4. Verify service readiness:

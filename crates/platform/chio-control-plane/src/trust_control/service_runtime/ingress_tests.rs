@@ -16,6 +16,15 @@ mod signed_json;
 #[path = "ingress_tests/wallet_credentials.rs"]
 mod wallet_credentials;
 
+const CERTIFIER_SEED: [u8; 32] = [74; 32];
+
+/// The service set that pins the key `certification` is signed by.
+fn certification_keys() -> crate::certify::TrustedCertificationKeys {
+    crate::certify::TrustedCertificationKeys::new(vec![
+        Keypair::from_seed(&CERTIFIER_SEED).public_key()
+    ])
+}
+
 fn certification() -> Result<SignedCertificationCheck, Box<dyn std::error::Error>> {
     let body: crate::certify::CertificationCheckBody = serde_json::from_value(serde_json::json!({
         "schema": "chio.certify.check.v1",
@@ -39,7 +48,7 @@ fn certification() -> Result<SignedCertificationCheck, Box<dyn std::error::Error
             "generatedReportMediaType": "text/markdown", "provenanceMode": "artifact-signer-key"
         }
     }))?;
-    let signer = Keypair::from_seed(&[74; 32]);
+    let signer = Keypair::from_seed(&CERTIFIER_SEED);
     let signature = signer.sign_wrapped(
         crate::certify::CERTIFICATION_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&body)?,
@@ -93,6 +102,7 @@ async fn ingress_certification_rejects_duplicate_original_keys_without_store_cha
     let path = temp.path().join("certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
+    state.config.trusted_certification_keys = certification_keys();
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&certification()?)?;
     let response = send(
@@ -133,6 +143,7 @@ async fn ingress_nested_routers_preserve_original_input_validation(
     let path = temp.path().join("nested-certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
+    state.config.trusted_certification_keys = certification_keys();
     let inner = Router::new().nest("/{tenant}", super::super::build_router(state));
     let router = Router::new().nest("/mounted", inner);
     let uri = format!("/mounted/team{CERTIFICATIONS_PATH}");
@@ -160,6 +171,45 @@ async fn ingress_nested_routers_preserve_original_input_validation(
     .await?;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn publish_route_refuses_untrusted_certifier_with_valid_caller_credential(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("certifications.json");
+    let honest = serde_json::to_string(&certification()?)?;
+    let unpinned =
+        crate::certify::TrustedCertificationKeys::new(vec![
+            Keypair::from_seed(&[75; 32]).public_key()
+        ]);
+    for (set, identifier) in [
+        (unpinned, crate::certify::CERTIFICATION_SIGNER_UNTRUSTED),
+        (
+            crate::certify::TrustedCertificationKeys::default(),
+            crate::certify::CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
+        ),
+    ] {
+        let mut state = metrics_state("service-secret");
+        state.config.certification_registry_file = Some(path.clone());
+        state.config.trusted_certification_keys = set;
+        let router = super::super::build_router(state);
+        let response = send(
+            &router,
+            "POST",
+            CERTIFICATIONS_PATH,
+            "application/json",
+            "service-secret",
+            honest.clone(),
+        )
+        .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(&format!("{identifier}: ")), "{body}");
+        assert!(!path.exists(), "a refused publish created a registry");
+    }
     Ok(())
 }
 
@@ -215,6 +265,7 @@ async fn ingress_router_preserves_media_auth_method_and_enforces_body_bound(
     let path = temp.path().join("certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
+    state.config.trusted_certification_keys = certification_keys();
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&certification()?)?;
     for (method, media, token, body, expected) in [
@@ -281,6 +332,7 @@ async fn ingress_nested_signed_certification_is_checked_before_network_dispatch(
     let before = std::fs::read(&path)?;
     let mut state = metrics_state("service-secret");
     state.config.certification_discovery_file = Some(path.clone());
+    state.config.trusted_certification_keys = certification_keys();
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&CertificationNetworkPublishRequest {
         artifact: certification()?,

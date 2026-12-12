@@ -345,6 +345,11 @@ pub(crate) enum CertifyCommands {
         /// Input path for the signed certification artifact JSON.
         #[arg(long)]
         input: PathBuf,
+        /// Trusted certifier public key (hex). Repeat for each key. The check
+        /// is accepted only when its signer is one of these keys; with none,
+        /// it is refused.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Publish, resolve, and revoke certification artifacts in a registry.
@@ -364,6 +369,12 @@ pub(crate) enum CertifyRegistryCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        /// Trusted certifier public key (hex). Repeat for each key. Without
+        /// --control-url the check is accepted only when its signer is one of
+        /// these keys, and with none it is refused. With --control-url the
+        /// service's own keys decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Publish one certification artifact across configured discovery-network operators.
@@ -377,6 +388,12 @@ pub(crate) enum CertifyRegistryCommands {
         /// Optional operator id allowlist. Repeat to target specific operators.
         #[arg(long = "operator-id")]
         operator_ids: Vec<String>,
+        /// Trusted certifier public key (hex). Repeat for each key. Without
+        /// --control-url the check is accepted only when its signer is one of
+        /// these keys, and with none it is refused. With --control-url the
+        /// service's own keys decide and this flag is not used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// List certification artifacts from a local or remote registry.
@@ -468,6 +485,13 @@ pub(crate) enum CertifyRegistryCommands {
         /// Optional allowed evidence profile. Repeat to allow multiple profiles.
         #[arg(long = "evidence-profile")]
         allowed_evidence_profiles: Vec<String>,
+        /// Trusted certifier public key (hex). Repeat for each key. Without
+        /// --control-url a listing is admitted only when its check's signer is
+        /// one of these keys, and with none no listing is admitted. With
+        /// --control-url the service's own keys decide and this flag is not
+        /// used.
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Revoke one certification artifact in a local or remote registry.

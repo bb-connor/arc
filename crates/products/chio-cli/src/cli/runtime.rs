@@ -1489,6 +1489,7 @@ pub(crate) fn cmd_trust_serve(
     passport_issuance_offers_file: Option<&Path>,
     certification_registry_file: Option<&Path>,
     certification_discovery_file: Option<&Path>,
+    trusted_certification_keys: &[String],
     fiscal_genesis_policy: Option<&Path>,
     fiscal_anchor_url: Option<&str>,
     fiscal_anchor_token: Option<&str>,
@@ -1524,6 +1525,10 @@ pub(crate) fn cmd_trust_serve(
         .unwrap_or((None, None));
     let roster_policy = roster_policy_file.map(load_roster_policy).transpose()?;
     let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
+    let trusted_certification_keys =
+        chio_control_plane::certify::TrustedCertificationKeys::from_flag_values(
+            trusted_certification_keys,
+        )?;
     let fiscal_runtime = match (
         fiscal_genesis_policy,
         fiscal_anchor_url,
@@ -1575,6 +1580,7 @@ pub(crate) fn cmd_trust_serve(
         passport_issuance_offers_file: passport_issuance_offers_file.map(Path::to_path_buf),
         certification_registry_file: certification_registry_file.map(Path::to_path_buf),
         certification_discovery_file: certification_discovery_file.map(Path::to_path_buf),
+        trusted_certification_keys,
         issuance_policy,
         runtime_assurance_policy,
         advertise_url: advertise_url.map(ToOwned::to_owned),

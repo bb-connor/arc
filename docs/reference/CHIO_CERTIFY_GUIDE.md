@@ -10,7 +10,8 @@ The current surface is intentionally narrow but now covers the operator loop:
 - it evaluates an explicit conformance scenario/result corpus
 - it applies one fail-closed criteria profile, `conformance-all-pass-v1`
 - it signs the resulting artifact with an operator-controlled Ed25519 key
-- it can verify a signed artifact locally
+- it accepts a signed artifact only from a certifier key the operator pins
+  with `--trusted-certification-key`
 - it can publish, list, get, resolve, and revoke signed artifacts in a local
   or trust-control-backed registry
 
@@ -39,11 +40,12 @@ chio certify check \
   --signing-seed-file .chio/certify-ed25519.seed
 ```
 
-Verify one artifact:
+Verify one artifact against the certifier keys you trust:
 
 ```bash
 chio certify verify \
-  --input target/release-qualification/conformance/mcp_core/certification.json
+  --input target/release-qualification/conformance/mcp_core/certification.json \
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Publish into a local registry:
@@ -51,7 +53,8 @@ Publish into a local registry:
 ```bash
 chio certify registry publish \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --certification-registry-file .chio/certifications.json
+  --certification-registry-file .chio/certifications.json \
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Resolve the current certification state for one tool server:
@@ -75,7 +78,8 @@ Publish across a configured discovery network:
 ```bash
 chio certify registry publish-network \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --certification-discovery-file .chio/certification-network.json
+  --certification-discovery-file .chio/certification-network.json \
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Discover one tool server across multiple operators:
@@ -117,7 +121,9 @@ The generated JSON artifact contains:
 - the signer's public key and the Ed25519 signature over the canonical JSON body
 
 The artifact is portable: a verifier only needs the body, signature, and public
-key to validate integrity.
+key to validate integrity. Integrity alone trusts nothing, because the key is
+the artifact's own claim. A verifier accepts the artifact only when that key is
+one it pins (see [Trusted Certification Keys](#trusted-certification-keys)).
 
 ## Registry Model
 
@@ -181,7 +187,8 @@ chio trust serve \
   --listen 127.0.0.1:8940 \
   --access-config .chio/trust-access.toml \
   --certification-registry-file .chio/certifications.json \
-  --certification-discovery-file .chio/certification-network.json
+  --certification-discovery-file .chio/certification-network.json \
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 The authenticated aggregator surface is:
@@ -212,6 +219,53 @@ Discovery is still conservative:
 - discovery returns operator-scoped truth, not synthetic global verdicts
 - publication fan-out is explicit and opt-in per operator
 
+## Trusted Certification Keys
+
+A signed certification check is trusted only when its signer is one of the
+certifier keys the operator configures. Configure each key with the repeatable
+flag `--trusted-certification-key <public key>`, in the hex text form the other
+public-key flags take. There is no environment variable, no file form and no
+default.
+
+The flag is read by:
+
+- `chio certify verify`
+- `chio certify registry publish` without `--control-url`
+- `chio certify registry publish-network` without `--control-url`
+- `chio certify registry consume` without `--control-url`
+- `chio trust serve`, which applies its keys to the publish, network publish
+  and consume routes and to the public generic listings
+
+With `--control-url`, the CLI sends the check to the service and the service's
+own keys decide; the CLI flag is not used.
+
+The check fails closed. With no key configured, every certification check is
+refused. The pin is checked before the signature, so an untrusted signer costs
+no verification work. A refusal message starts with one of two stable
+identifiers:
+
+- `certification_trusted_signers_unconfigured`: no `--trusted-certification-key`
+  is configured; every certification check is refused
+- `certification_signer_untrusted`: the check's signer is not a trusted
+  certifier
+
+The trust-control publish routes answer a refusal with HTTP 400.
+
+Trust is decided again from the configured keys every time a check is used to
+make a claim:
+
+- publish and network publish refuse a check from an unpinned signer, and
+  network publish contacts no operator
+- consume never admits a listing whose check is not from a pinned signer
+- the public generic listing report builds no listing for a registry entry
+  whose signer is not pinned; it logs a warning and keeps the issuer,
+  verifier and liability-provider listings
+
+Registry files are not rewritten and carry no trust marker. An entry already in
+a registry from a signer that is not (or is no longer) pinned stays readable
+through list, get, resolve, search and transparency, and it can still be
+revoked or disputed, but it is never listed.
+
 ## Signing Model
 
 Use a dedicated seed file for certification signing. The command will create it
@@ -238,7 +292,8 @@ pipeline. A typical flow is:
 1. run `./scripts/qualify-release.sh`
 2. inspect the generated compatibility report and raw results
 3. run `chio certify check` against the selected scenario corpus
-4. optionally run `chio certify verify` as a local integrity gate
+4. optionally run `chio certify verify --trusted-certification-key <key>` as a
+   local gate
 5. publish the signed artifact into the local or remote certification registry
 6. use `chio certify registry resolve` to surface the current operator-facing
    status for that tool server

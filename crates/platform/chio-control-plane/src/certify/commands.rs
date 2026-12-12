@@ -20,14 +20,18 @@ use super::types::{
     CertificationRegistryListResponse, CertificationRegistryState, CertificationResolutionState,
     CertificationTransparencyQuery,
 };
-use super::verify::certification_artifact_id;
+use super::verify::{certification_artifact_id, TrustedCertificationKeys};
 
 #[allow(
     clippy::print_stdout,
     reason = "This CLI command emits its requested report to standard output."
 )]
-pub fn cmd_certify_verify(input: &Path, json_output: bool) -> Result<(), CliError> {
-    let artifact = load_signed_certification_check(input)?;
+pub fn cmd_certify_verify(
+    input: &Path,
+    trusted: &TrustedCertificationKeys,
+    json_output: bool,
+) -> Result<(), CliError> {
+    let artifact = load_signed_certification_check(input, trusted)?;
     let artifact_id = certification_artifact_id(&artifact)?;
     if json_output {
         let message = serde_json::json!({
@@ -121,11 +125,13 @@ pub fn cmd_certify_check(
 pub fn cmd_certify_registry_publish_local(
     input: &Path,
     registry_path: &Path,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let artifact = load_signed_certification_check(input)?;
-    let entry =
-        CertificationRegistry::update(registry_path, |registry| registry.publish(artifact))?;
+    let artifact = load_signed_certification_check(input, trusted)?;
+    let entry = CertificationRegistry::update(registry_path, |registry| {
+        registry.publish(artifact, trusted)
+    })?;
     emit_registry_entry("published certification artifact", &entry, json_output)
 }
 
@@ -361,6 +367,7 @@ pub fn cmd_certify_registry_consume(
     operator_ids: &[String],
     allowed_criteria_profiles: &[String],
     allowed_evidence_profiles: &[String],
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -378,7 +385,7 @@ pub fn cmd_certify_registry_consume(
     } else {
         let path = require_certification_discovery_path(discovery_path)?;
         let network = CertificationDiscoveryNetwork::load(path)?;
-        network::consume_public_certification_across_network(&network, &request)?
+        network::consume_public_certification_across_network(&network, &request, trusted)?
     };
     if json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);

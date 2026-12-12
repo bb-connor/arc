@@ -289,8 +289,13 @@ run_conformance_area() {
     --tool-server-name "Chio Conformance ${area}" \
     --signing-seed-file "${certify_seed}"
 
+  # The release pins the key of its own certify seed, which just signed this
+  # check, as the one trusted certifier.
+  local signer_key
+  signer_key="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["signerPublicKey"])' "${certification_path}")"
   cargo run -p chio-cli --bin chio -- certify verify \
-    --input "${certification_path}" >"${verification_path}"
+    --input "${certification_path}" \
+    --trusted-certification-key "${signer_key}" >"${verification_path}"
 }
 
 run_conformance_area mcp-core tests/conformance/scenarios/mcp_core

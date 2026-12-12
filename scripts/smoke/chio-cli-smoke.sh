@@ -1023,17 +1023,27 @@ JSON
     --tool-server-name "Smoke Server" \
     --signing-seed-file "${seed}"
   json_assert "${ARTIFACT_ROOT}/certify/check.out" "payload['verdict'] == 'pass'"
+  local signer_key
+  signer_key="$(python3 - "${artifact}" <<'PY'
+import json
+import sys
+from pathlib import Path
+print(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["signerPublicKey"])
+PY
+)"
 
   run_cmd "certify" "verify" "${CHIO_BIN}" \
     --format json \
-    certify verify --input "${artifact}"
+    certify verify --input "${artifact}" \
+    --trusted-certification-key "${signer_key}"
   json_assert "${ARTIFACT_ROOT}/certify/verify.out" "payload['verified'] is True and payload['verdict'] == 'pass'"
 
   run_cmd "certify" "registry-publish" "${CHIO_BIN}" \
     --format json \
     certify registry publish \
     --input "${artifact}" \
-    --certification-registry-file "${registry}"
+    --certification-registry-file "${registry}" \
+    --trusted-certification-key "${signer_key}"
   json_assert "${ARTIFACT_ROOT}/certify/registry-publish.out" "payload['status'] == 'active' and payload['toolServerId'] == 'smoke-server'"
   local artifact_id
   artifact_id="$(python3 - "${ARTIFACT_ROOT}/certify/registry-publish.out" <<'PY'

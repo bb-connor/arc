@@ -142,12 +142,16 @@ fn generic_listing_status_from_provider(
     }
 }
 
+/// Signs the public listing for `entry`, but only after its check passes the
+/// pinned certifier check under `trusted`; that refusal is returned unchanged.
 fn build_signed_generic_listing_from_certification_entry(
     entry: &crate::certify::CertificationRegistryEntry,
     metadata: &CertificationPublicMetadata,
     ownership: &GenericNamespaceOwnership,
     signer_keypair: &Keypair,
+    trusted: &crate::certify::TrustedCertificationKeys,
 ) -> Result<SignedGenericListing, CliError> {
+    crate::certify::verify_signed_certification_check(&entry.artifact, trusted)?;
     let listing_id = generic_listing_id(
         &ownership.namespace,
         GenericListingActorKind::ToolServer,
@@ -188,6 +192,40 @@ fn build_signed_generic_listing_from_certification_entry(
             entry.artifact_id
         ))
     })
+}
+
+/// The listings for `entries`. An entry whose check is not signed by a
+/// trusted certifier is skipped with a warning, so it is never listed and
+/// does not take the rest of the report down; any other failure fails the
+/// whole report. With an empty `trusted` set every entry is skipped.
+fn build_certification_listings<'a>(
+    entries: impl IntoIterator<Item = &'a crate::certify::CertificationRegistryEntry>,
+    metadata: &CertificationPublicMetadata,
+    ownership: &GenericNamespaceOwnership,
+    signer_keypair: &Keypair,
+    trusted: &crate::certify::TrustedCertificationKeys,
+) -> Result<Vec<SignedGenericListing>, CliError> {
+    let mut listings = Vec::new();
+    for entry in entries {
+        match build_signed_generic_listing_from_certification_entry(
+            entry,
+            metadata,
+            ownership,
+            signer_keypair,
+            trusted,
+        ) {
+            Ok(listing) => listings.push(listing),
+            Err(error) => match crate::certify::certification_pin_refusal(&error) {
+                Some(identifier) => tracing::warn!(
+                    artifact_id = %entry.artifact_id,
+                    refusal = identifier,
+                    "certification entry is not listed: its signer is not a trusted certifier"
+                ),
+                None => return Err(error),
+            },
+        }
+    }
+    Ok(listings)
 }
 
 fn build_signed_generic_listing_from_public_issuer(
@@ -359,14 +397,13 @@ pub(crate) fn build_public_generic_listing_report(
             metadata.expires_at,
             &crate::certify::CertificationPublicSearchQuery::default(),
         )?;
-        for result in public.results {
-            listings.push(build_signed_generic_listing_from_certification_entry(
-                &result.entry,
-                &metadata,
-                &namespace,
-                &signer_keypair,
-            )?);
-        }
+        listings.extend(build_certification_listings(
+            public.results.iter().map(|result| &result.entry),
+            &metadata,
+            &namespace,
+            &signer_keypair,
+            &config.trusted_certification_keys,
+        )?);
     }
 
     listings.push(build_signed_generic_listing_from_public_issuer(
@@ -484,4 +521,134 @@ pub(crate) fn build_public_generic_listing_report(
             .take(normalized_query.limit_or_default())
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod certification_listing_tests {
+    use super::*;
+    use crate::certify::test_fixtures::{
+        artifact, artifact_signed_by, published_entry, trusted, untrusted_signer, Fallible,
+        CHECKED_AT,
+    };
+    use crate::certify::{CertificationRegistryEntry, TrustedCertificationKeys};
+
+    type TestResult = Fallible<()>;
+
+    const REGISTRY_URL: &str = "https://registry.example";
+    const PUBLISHED_AT: u64 = CHECKED_AT + 60;
+
+    fn metadata() -> CertificationPublicMetadata {
+        CertificationPublicMetadata {
+            schema: "chio.certify.discovery-metadata.v1".to_string(),
+            generated_at: PUBLISHED_AT,
+            expires_at: PUBLISHED_AT + 3_600,
+            publisher: crate::certify::CertificationPublicPublisher {
+                publisher_id: REGISTRY_URL.to_string(),
+                publisher_name: None,
+                registry_url: REGISTRY_URL.to_string(),
+            },
+            public_resolve_path_template: format!(
+                "{REGISTRY_URL}/v1/public/certifications/resolve/{{tool_server_id}}"
+            ),
+            public_search_path: format!("{REGISTRY_URL}/v1/public/certifications/search"),
+            public_transparency_path: format!(
+                "{REGISTRY_URL}/v1/public/certifications/transparency"
+            ),
+            supported_profiles: Vec::new(),
+            discovery_informational_only: true,
+        }
+    }
+
+    fn registry_signer() -> Keypair {
+        Keypair::from_seed(&[91; 32])
+    }
+
+    fn ownership() -> GenericNamespaceOwnership {
+        GenericNamespaceOwnership {
+            namespace: REGISTRY_URL.to_string(),
+            owner_id: REGISTRY_URL.to_string(),
+            owner_name: None,
+            registry_url: REGISTRY_URL.to_string(),
+            signer_public_key: registry_signer().public_key(),
+            registered_at: PUBLISHED_AT,
+            transferred_from_owner_id: None,
+        }
+    }
+
+    fn pinned_entry() -> Fallible<CertificationRegistryEntry> {
+        published_entry(artifact("tool-server-pinned", 0)?, PUBLISHED_AT)
+    }
+
+    fn unpinned_entry() -> Fallible<CertificationRegistryEntry> {
+        published_entry(
+            artifact_signed_by("tool-server-unpinned", 0, &untrusted_signer())?,
+            PUBLISHED_AT,
+        )
+    }
+
+    fn listings(
+        entries: &[CertificationRegistryEntry],
+        set: &TrustedCertificationKeys,
+    ) -> Result<Vec<SignedGenericListing>, CliError> {
+        build_certification_listings(entries, &metadata(), &ownership(), &registry_signer(), set)
+    }
+
+    fn listed_artifact_ids(listings: &[SignedGenericListing]) -> Vec<String> {
+        listings
+            .iter()
+            .map(|listing| listing.body.compatibility.source_artifact_id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn listing_is_built_for_pinned_certifier() -> TestResult {
+        let pinned = pinned_entry()?;
+        let built = listings(std::slice::from_ref(&pinned), &trusted())?;
+        assert_eq!(
+            listed_artifact_ids(&built),
+            vec![pinned.artifact_id.clone()]
+        );
+        assert_eq!(
+            built[0].body.compatibility.source_schema,
+            "chio.certify.check.v1"
+        );
+        assert_eq!(built[0].body.subject.actor_id, pinned.tool_server_id);
+        Ok(())
+    }
+
+    #[test]
+    fn listing_is_skipped_for_unpinned_certifier() -> TestResult {
+        let pinned = pinned_entry()?;
+        let unpinned = unpinned_entry()?;
+        let built = listings(&[unpinned.clone(), pinned.clone()], &trusted())?;
+        let listed = listed_artifact_ids(&built);
+        assert_eq!(listed, vec![pinned.artifact_id.clone()]);
+        assert!(!listed.contains(&unpinned.artifact_id));
+        Ok(())
+    }
+
+    #[test]
+    fn listing_is_skipped_when_no_certifier_is_trusted() -> TestResult {
+        let built = listings(
+            &[pinned_entry()?, unpinned_entry()?],
+            &TrustedCertificationKeys::default(),
+        )?;
+        assert!(built.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn listing_builder_propagates_other_errors() -> TestResult {
+        let mut tampered = pinned_entry()?;
+        tampered.artifact.body.checked_at += 1;
+        let error = listings(&[unpinned_entry()?, tampered], &trusted())
+            .err()
+            .ok_or("an invalid signature from a pinned certifier must fail the report")?;
+        assert_eq!(crate::certify::certification_pin_refusal(&error), None);
+        assert!(
+            error.to_string().contains("signature is invalid"),
+            "{error}"
+        );
+        Ok(())
+    }
 }
