@@ -722,9 +722,12 @@ not raised (card a8a, "Lifetime"; card a8a-2). The setting is
 | `--trusted-anchor-kernel-key` (`trusted_kernel_keys`) | The kernel key that signed the bundle's receipt and checkpoint | Pending: a host binary. Card a8u names the flag and adds none, because no binary calls the verifier. | The library refuses every bundle: `anchor_kernel_trusted_signers_unconfigured` | card a8u |
 | `trusted_verifier_keys` (runtime admission hook) | OperatorConfig: `chio.runtime.verifier-trust-bundle.v1` and `chio.runtime.peer-weights.v1` | The runtime admission hook. Pending: how a process host loads them (OWNER-QUESTIONS item 8) | Construction fails: `runtime_trusted_verifier_keys_unconfigured` | card a8r; CHIO-PQ-1 section 9.26 |
 
-Destructive admission in `chio-runtime-core` refuses; replacement pending
-(GovernanceAuthority destructive-action approval). It refuses with
-`DestructiveAdmissionGateUnavailable` (OWNER-QUESTIONS item 19).
+Destructive admission in `chio-runtime-core` is gated by a
+GovernanceAuthority-signed destructive-action approval: a durable single-use
+nonce, a closed action-class enum, and expiry at most 15 minutes after
+`issued_at` (CHIO-PQ-1 section 9.26; lead ruling). One key signs it; a quorum
+is OWNER-QUESTIONS item 20. Until the gate is built, destructive admission
+refuses with `DestructiveAdmissionGateUnavailable` (OWNER-QUESTIONS item 19).
 
 Other pins the sources name:
 
