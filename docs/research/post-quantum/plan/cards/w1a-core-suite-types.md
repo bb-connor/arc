@@ -8,6 +8,10 @@ Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5` on 2026-12-11 b
 
 ## 1. Goal
 
+**W1A follow-up (lead 23:27 ET).** At the role-aware verifier boundary use only `resolve(role, id)`. Missing and wrong-role ids return the same `UnresolvedSigner { role }`. Never search other roles to diagnose a miss. Use a resolver spy and verifier call counter: one role-local lookup and zero verifier calls in either refusal, no key details in public errors. With the correct key resolved, require a separate invalid-signature refusal and a positive verification case.
+
+**Recovery coverage (w1a+, T2-10).** Coordinate with w2-sweep-1 and w3x. At `4a714068aa`, chio-flow recovery_authority.rs:460-469 and xtask recovery_authority_vectors.rs:127-136 canonicalize signed attestations. Replace both preimages together with the same sorted body references. Freeze the new domain before generating vectors. Re-signing cannot change the grant.
+
 **Freeze amendment (ARC #2054).** The f1-approval layer on w1b owns the KeyId conversion and changes `ThresholdApprovalProposal::artifact_digest` to hash the canonical unsigned proposal body including policy authority under the existing domain. Apply f1-approval sections 4.2 and 7 to all proposal, set and reload paths. The original signed-envelope implementation at `4a714068aa` does not satisfy acceptance.
 
 On this branch `chio-core-types` has one signature scheme. `Keypair`, `PublicKey` and `Signature` keep their names and are ML-DSA-87; the signed bytes are the 152-byte wrapper v2; keys and signatures are `pk1.` and `sig1.` text; `KeyId` exists; one `Signer` trait replaces `SigningBackend`; `ed25519-dalek` is gone from the crate. The crate's own tests pass, apart from the tests listed in section 7 that wait for regenerated fixtures and are marked for wave 8. Every other crate in the workspace is expected to be red.
@@ -118,7 +122,7 @@ Rules behind the signatures.
 - **Signing.** Pure ML-DSA-87 (FIPS 204 `ML-DSA.Sign`), empty context, hedged. A failed entropy draw is `Err`, never a fallback to deterministic signing. Every signature is verified under the signer's own public key before it is returned; a failure is `Error::SigningFailed`.
 - **Backends.** With feature `std` on a target that is not wasm32: aws-lc-rs signs, verifies and does the post-sign check (hedged and seed-keeping [A0 row 1]; `PqdsaKeyPair::from_seed`, `third_party/aws-lc-rs-chio/aws-lc-rs/src/pqdsa/key_pair.rs:175`, sign and verify with no context at `pqdsa.rs:155,161` [V]). Without `std`, or on wasm32: RustCrypto `ml-dsa` through `sign_randomized`. The RustCrypto `signature::Signer` trait is deterministic on these keys [A0 row 2] and is never imported outside `crypto/kat.rs`.
 - **`generate()` and `from_seed`** stay infallible (master plan 3.1; 3,864 call sites). Key expansion from a seed cannot fail mathematically; a backend error there is handled like an RNG failure, by one private `fn fatal_keygen() -> !`.
-- **Text forms.** `pk1.` and `sig1.` followed by base64url without padding. Decoding checks, in this order: total length against the constant (before any decoding), the label, the alphabet, and that unused trailing bits are zero. Anything else is an error: no hex form, no `0x`, no upper-case label, no whitespace, no padding.
+- **Text forms.** `pk1.` and `sig1.` followed by base64url without padding. Decoding checks, in this order: total encoded byte length, exact expected label, canonical unpadded base64url alphabet and zero unused trailing bits, decoded length, then key validity. Never normalize text. Anything else is an error: no hex form, no `0x`, no upper-case label, no whitespace, no padding.
 - **`KeyId` kind constant.** `"pk1\0"` for these keys (W1b uses `"rpk1\0"` for seal keys). It is private to `crypto/key_id.rs`. Next to the type, write the argument from master plan section 3 for why 32 bytes is enough.
 - **Wrapper v2.** `"chio.signing-wrapper.v2\0"` ‖ SHA-512(schema id) ‖ SHA-512(canonical body). The schema id must be registered, as today.
 - **Exempt formats.** `SigningMessage::exempt` refuses: any input that starts with `chio.signing-wrapper.`; a `JwsSigningInput` that is not two non-empty runs of base64url characters joined by exactly one `.`; a `DssePae` that does not start with `DSSEv1 `. `verify_exempt` applies the same checks before verifying.
@@ -248,6 +252,7 @@ A1b is cancelled (section 10). Its Rust scope is already inside the rewrite of 3
 - `oversized_text_is_refused_before_decoding`
 - `wrong_label_padding_whitespace_and_case_are_refused`
 - `nonzero_trailing_bits_are_refused` (signature text)
+- `wrong_length_precedes_wrong_label` uses both faults together for public key and signature, then correct length with a wrong label. Verify the specific internal errors and no decoder invocation before both checks pass.
 - `hex_and_legacy_prefixed_forms_are_refused` (a 64-hex key, a 128-hex signature, `p256:`, `hybrid:`)
 - `text_round_trips_for_keys_and_signatures` (property test)
 - `serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy` (kept, new encodings)

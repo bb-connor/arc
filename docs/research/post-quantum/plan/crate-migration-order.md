@@ -17,7 +17,7 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 |---|---|---|---|---|---|
 | `w1-sweep` | 1 | 33 | 25 | S | card written |
 | `w1a` | 1 | 1 | 1228 | XL | card written |
-| `w1x-pheromone-transit-deletion` | 1 | 2 | 1 | XS | to write |
+| `w1x-pheromone-transit-deletion` | 1 | 2 | 1 | M | card written |
 | `w2-sweep` | 2 | 26 | 223 | M | card written |
 | `w2-trust` | 2 | 9 | 245 | M | card written |
 | `w2a` | 2 | 1 | 246 | M | card written |
@@ -25,14 +25,14 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 | `w2c` | 2 | 1 | 61 | M | card written |
 | `w2d` | 2 | 1 | 118 | M | card written |
 | `w2e` | 2 | 12 | 282 | L | card written |
-| `w3-platform` | 3 | 1 | 19 | S | to write |
+| `w3-platform` | 3 | 1 | 19 | S | card written |
 | `w3-sweep` | 3 | 8 | 140 | M | card written |
 | `w3a-0` | 3 | 1 | 1094 | XL | card written |
 | `w3c` | 3 | 3 | 160 | L (subject proofs added; steward 2026-12-12) | card written |
 | `w3d` | 3 | 2 | 147 | M | card written |
 | `w3e` | 3 | 3 | 50 | S | card written |
 | `w3r` | 3 | 1 | 65 | M | card written |
-| `w3x` | 3 | 2 | 74 | M | to write |
+| `w3x` | 3 | 2 | 74 | M | card written |
 | `w4-guards` | 4 | 5 | 123 | M | to write |
 | `w4-kernel` | 4 | 2 | 111 | M | to write |
 | `w4-platform` | 4 | 10 | 235 | M | to write |

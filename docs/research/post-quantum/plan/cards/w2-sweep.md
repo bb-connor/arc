@@ -134,6 +134,7 @@ The w1a+ envelope layer (B2) changes `signed_authority!` in `chio-core-types/src
 | `FL/engine.rs:309-315` (re-check of authority key equality) | Compares `KeyId`s. |
 | `FL/recovery_authority.rs:48-52` `RecoveryAuthorityAssignment { key: PublicKey }` | `key: KeyId`. |
 | `FL/recovery_authority.rs:413`, `:438-443` | Resolve under `FlowRecovery`, verify under the resolved key. |
+| `FL/recovery_authority.rs:460-469` | At `4a714068aa`, `CanonicalBytes::new(&ordered)` hashes signed attestations, as does `xtask/src/recovery_authority_vectors.rs:127-136`. Require the shared w1a+ helper over ordered body refs with signer ids. Preserve principal and issuer ordering, reject duplicate identities, and remove signatures from the digest preimage. Proposed domain `chio.recovery.authority-coverage.v2` pending T2-10. Do not land divergent generator and verifier formats. See [w3x](w3x-binding-helpers-vector-gen.md). |
 
 #### 3.3.2 w2-sweep-2
 
@@ -374,6 +375,7 @@ Names are new tests unless marked. One negative test per security property; the 
 **w2-sweep-1**
 - CR-2 evidence from w1b plus local verifier tests: each of the four recovery role sets (including CR-7) accepts its own valid fixture and rejects all three other roles, all twelve ordered mismatches. Refuse cross-role key reuse and unresolved signers before verification. Test that a valid key in the correct role but on the wrong semantic route is also rejected.
 - `chio-decoy`: `registry_refuses_signed_watermark_surface` [deleted id unreachable].
+- `chio-flow/src/recovery_authority.rs`: `coverage_digest_survives_resigning`, `coverage_digest_binds_signer_and_body`, `coverage_rejects_duplicate_principal_issuer` and `coverage_matches_xtask_vector`. Require the w1a+ coverage helper and T2-10 decision before landing this path. Independently verify the vector after w3x generates it.
 - `chio-flow`: `recovery_declassification_with_unknown_key_id_is_refused`, `recovery_declassification_signed_by_a_resolver_key_of_another_role_is_refused` [role pinning], `recovery_declassification_with_altered_grant_is_refused` [integrity], `recovery_declassification_verifies_under_resolved_key` (positive).
 - `chio-semantic-contracts`: `semantic_artifact_with_unresolvable_signer_is_refused`, `publisher_root_equal_to_operator_root_is_refused` (existing rule, kept), `semantic_artifact_signed_by_operator_key_on_a_publisher_route_is_refused` [confused deputy].
 - `chio-recovery`: `explanation_report_with_unknown_signer_is_refused`, `explanation_report_body_changed_after_signing_is_refused`.
@@ -441,7 +443,7 @@ Unverified [U]:
 - Which `postgres_store` cases touch the 12 ids (the worker lists them).
 
 Blocked or needing a ruling:
-- **B1. CR-2 approved.** Replace the single Recovery variant in the 33-role baseline (`4a714068aa`) with three distinct roles, yielding 35 before CR-7. The separate `AuthorityRecovery` for CR-7 brings the target to 36. Of the original 20 Recovery rows, the six semantic rows and scoped endorsement become `SemanticRootRecovery`, key-log event becomes `KeyLogRecovery`, and the other twelve (including the explanation pair) become `FlowRecovery`. w1b owns the registry and pairwise refusal tests. w2-sweep-1 consumes the split and w2a owns the key-log verifier. Require distinct `RoleKeyResolver` sets and preserve per-route pins within each role.
+- **B1. CR-2 approved.** Replace the single Recovery variant in the 33-role baseline (`4a714068aa`) with three distinct roles, yielding 35 before CR-7. The separate `AuthorityRecovery` for CR-7 brings the recovery checkpoint to 36. B3 then adds three channel roles. Of the original 20 Recovery rows, the six semantic rows and scoped endorsement become `SemanticRootRecovery`, key-log event becomes `KeyLogRecovery`, and the other twelve (including the explanation pair) become `FlowRecovery`. w1b owns the registry and pairwise refusal tests. w2-sweep-1 consumes the split and w2a owns the key-log verifier. Require distinct `RoleKeyResolver` sets and preserve per-route pins within each role.
 - **B2. `signed_authority!` macro form.** Does the B1 envelope ruling extend to the macro (`authority_key: PublicKey` to `signer: KeyId`)? Owner w1a. This card works with either (3.3.1).
 - **B3. `RoleKeyDigest` versus `KeyId`.** Semantic routes key on `RoleKeyDigest` (`chio-security-types/src/semantic/package.rs:168-171`, from `semantic_key_digest`, `chio-core-types/src/recovery/semantic.rs:117`). Recommended: replace with `KeyId`. `chio-security-types` is w1-sweep's (released); the steward names the commit's owner.
 - **B4. What gates a worker job after the capability goes.** Recommended: the store row is the authority (the authenticated enqueue writes tenant, job id and `payload_sha256`); the worker checks the payload digest against the row and takes `max_attempts` from worker config. Steward or chio-lead to confirm before w2-sweep-4 merges.

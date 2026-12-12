@@ -107,7 +107,7 @@ impl VerifiedEpochRoot {
     pub fn signed(&self) -> &SignedEpochRoot;      // for storage and forwarding only
     pub fn body_ref(&self) -> [u8; 32];            // SHA-256(ROOT_BODY_REF_DOMAIN || canonical EpochRoot)
 }
-/// ensure_schema_role(PASSPORT_REVOCATION_ROOT_SCHEMA, Revocation); keys.resolve(Revocation, signer) or UnknownSigner;
+/// ensure_schema_role(PASSPORT_REVOCATION_ROOT_SCHEMA, Revocation); keys.resolve(Revocation, signer) or UnresolvedSigner { role: Revocation };
 /// verify_wrapped under the resolved key. Nothing in the artifact selects the role or the key.
 pub fn verify_epoch_root(signed: &SignedEpochRoot, keys: &dyn RoleKeyResolver) -> Result<VerifiedEpochRoot>;
 

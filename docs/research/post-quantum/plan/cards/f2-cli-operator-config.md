@@ -17,9 +17,9 @@ Ids in this card: 9 assigned, **6 frozen**, **3 sent back** (section "For the st
 | `chio.runtime.verifier-trust-bundle.v1` | `OperatorConfig` (CR-3) | frozen, 3.5 |
 | `chio.weights.model-card.v1` | `OperatorConfig` (new id) | frozen, 3.6 |
 | `chio.web3.deployment-promotion-approval.v1` | `GovernanceAuthority` (CR-8, new id) | frozen, 3.7 |
-| `chio.runtime.pheromone-policy.v1` | `OperatorConfig` (CR-3) | **sent back: probable DELETE with pheromone transit** |
-| `chio.runtime.peer-weights.v1` | `OperatorConfig` (CR-3) | **sent back: probable DELETE with pheromone transit** |
-| `chio.pheromone.query-report.v1` | `OperatorConfig` (CR-3) | **sent back: probable DELETE with pheromone transit** |
+| `chio.runtime.pheromone-policy.v1` | `OperatorConfig` (CR-3) | **DELETE with pheromone transit** |
+| `chio.runtime.peer-weights.v1` | `OperatorConfig` (CR-3) | **DELETE with pheromone transit** |
+| `chio.pheromone.query-report.v1` | `OperatorConfig` (CR-3) | **DELETE with pheromone transit** |
 
 ## 1. Goal
 
@@ -281,7 +281,7 @@ All members required, unknown members refused (ruling [R]). The three `_sha256` 
 
 - MASTER-PLAN section 3 (KeyId hex, `pk1.`, `sig1.`, wrapper v2, SHA-256 outside the wrapper) and 3.1 (CR-3, CR-8, `OperatorConfig`, `GovernanceAuthority`, model-card reversal) [R].
 - MASTER-PLAN 5.2 (signer fields are `KeyId`) and 5.4 (`did:chio:<KeyId>`) [R].
-- role-table-ruled: D6 (swarm profile to `OperatorConfig`, signing path change); Q-A (pheromone transit deleted); TransportAuth removed, target enum 36 after the three-way Recovery split and CR-7 `AuthorityRecovery` [R].
+- role-table-ruled: D6 (swarm profile to `OperatorConfig`, signing path change); Q-A (pheromone transit deleted); TransportAuth removed, target enum 39 with B3, up from 36 after the three-way Recovery split and CR-7 `AuthorityRecovery` [R].
 - w1b section 11: model-card and deployment-approval rows land with their registration at the freeze [R].
 - cutover-wave-items: Sigstore item (a); "Wave 6" CR-8; "Hedged signing breaks identity hashes"; "Generated wire types over signature text derive Hash and Ord" [R].
 - freeze-README rules 1 to 9 [R].
@@ -291,7 +291,7 @@ All members required, unknown members refused (ruling [R]). The three `_sha256` 
 - **f1-kernel-artifacts:** owns `SignedExportEnvelope` in `chio-core-types`; tranche 2 convention 1 (`signer` KeyId replaces `signerKey`) must match what it freezes for that type. Conflict check listed under For the steward.
 - **f2-edge-guards:** owns `chio.manifest.v1`. 3.4 embeds its manifest body and moves its signature to `manifest_signature`.
 - **f2-control-plane-registry:** owns `chio.enterprise-migration-transition.v1`, whose head digest 3.4 carries.
-- **Wave cards:** wave 3 `chio-process` (3.2 digest), wave 3 `chio-runtime-core` (3.5, and the pheromone removal if ruled), wave 3 `chio-weights` and wave 4 `chio-policy` (3.6), wave 6 `chio-cli` (all signers; 3.3, 3.4, 3.7 verifiers), w8k (`chio key` seed handling) for `load_existing_authority_keypair`.
+- **Wave cards:** wave 3 `chio-process` (3.2 digest), wave 3 `chio-runtime-core` (3.5, and the pheromone removal), wave 3 `chio-weights` and wave 4 `chio-policy` (3.6), wave 6 `chio-cli` (all signers; 3.3, 3.4, 3.7 verifiers), w8k (`chio key` seed handling) for `load_existing_authority_keypair`.
 - **Card a8r** (runtime config requires verifier keys) and **a8s** (operator files off Sigstore): already on main or queued; this card does not change their pins.
 
 ## 6. Must not change
@@ -304,7 +304,7 @@ All members required, unknown members refused (ruling [R]). The three `_sha256` 
 ## 7. Tests
 
 Per-id negative tests are in 3.2(g) to 3.7(g). Role tests for w1b `tests/role_signer.rs` (most exist by name in w1b):
-- `operator_config_signs_exactly_its_schemas` gains `chio.weights.model-card.v1` (w1b [R]); if the three pheromone ids are deleted it loses `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1`.
+- `operator_config_signs_exactly_its_schemas` gains `chio.weights.model-card.v1` (w1b [R]); on deletion it loses `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1`.
 - `capability_and_receipt_roles_refuse_each_operator_config_schema` (loops the same list).
 - `capability_and_operator_config_roles_refuse_the_deployment_promotion_approval` (w1b [R]).
 - `governance_authority_signs_exactly_its_schemas` (renamed from `..._only_the_governance_receipt`, w1b [R]).
@@ -355,7 +355,7 @@ Other defects:
 
 ## For the steward
 
-1. **Three ids sent back as probable DELETE (Q-A knock-on).** `chio.pheromone.query-report.v1` is produced only by `chio pheromone query` over the `chio-pheromone-runtime` SQLite store (`crates/products/chio-cli/src/cli/chio/dispatch/pheromone/runtime.rs:60-80` [V]), which only `chio pheromone receive` fills (`:8-57` [V]); role-table-ruled (owner rule) says `chio-pheromone-runtime` is deleted with transit under Q-A. The CLI's signing command also validates the report through the pheromone runtime's advisory parser (`signing.rs:62-69` [V]). `chio.runtime.pheromone-policy.v1` and `chio.runtime.peer-weights.v1` are verified only together with a query report (`crates/kernel/chio-runtime-core/src/pheromone_policy.rs:30-68` [V]: a policy without a query report is refused, `missing_runtime_pheromone_advisory`). With the query report gone, neither can ever pass. Recommendation: DELETE all three with transit (D1, flow whole), plus `RuntimePheromonePolicy*`, `RuntimePeerWeights`, `evaluate_runtime_pheromone_policy`, the three `chio runtime sign-*` commands and `chio runtime peer-weights-hash` (`signing.rs:25-100`). **Ruling needed:** `pheromone_policy.rs:30-34` refuses every destructive admission that lacks all three artifacts (`runtime_pheromone_required_for_destructive`). Deleting the ids must either delete that requirement or keep destructive admission refused; the author recommends deleting the requirement with the ids, because no production loader supplies them (CR-3 text), so main already refuses every destructive runtime admission on that path.
+1. **Three ids deleted under the pheromone ruling.** `chio.pheromone.query-report.v1` is produced only by `chio pheromone query` over the `chio-pheromone-runtime` SQLite store (`crates/products/chio-cli/src/cli/chio/dispatch/pheromone/runtime.rs:60-80` [V]), which only `chio pheromone receive` fills (`:8-57` [V]); role-table-ruled (owner rule) says `chio-pheromone-runtime` is deleted with transit under Q-A. The CLI's signing command also validates the report through the pheromone runtime's advisory parser (`signing.rs:62-69` [V]). `chio.runtime.pheromone-policy.v1` and `chio.runtime.peer-weights.v1` are verified only together with a query report (`crates/kernel/chio-runtime-core/src/pheromone_policy.rs:30-68` [V]: a policy without a query report is refused, `missing_runtime_pheromone_advisory`). With the query report gone, neither can ever pass. Recommendation: DELETE all three with transit (D1, flow whole), plus `RuntimePheromonePolicy*`, `RuntimePeerWeights`, `evaluate_runtime_pheromone_policy`, the three `chio runtime sign-*` commands and `chio runtime peer-weights-hash` (`signing.rs:25-100`). **Ruled (OQ 19).** Require `DestructiveAdmissionGateUnavailable` until the replacement gate is installed. Absence of pheromone artifacts never grants admission.
 2. **`chio.treaty-epoch.v1`** (OperatorConfig; struct in `chio-runtime-core`; only `crates/kernel/chio-runtime-harness/src/treaty.rs:61-90` signs, per cutover-wave-items [R]) belongs in freeze-README T2-2 (federation), as that table already lists it. Its schema is `spec/schemas/chio-runtime/v1/treaty-epoch.schema.json` [V registry]. With no production signer it is a D2 candidate; the lead ruled it a row, so it is frozen, not deleted, unless the lead says otherwise.
 3. **`chio.root-policy.v1`** (OperatorConfig; signed in `chio-core-types/src/root_authority/root_policy.rs:480-490` [R w1b]) belongs in T2-4 (`spec/schemas/chio-wire/v1/root_authority/root-policy-body.schema.json` [V]). Tranche 1 does not list it; T2-4 does.
 4. **Convention check with f1-kernel-artifacts:** tranche 2 freezes `SignedExportEnvelope` as `{body, signer, signature}`. If f1 freezes another member name or keeps a full key, 3.5 to 3.7 follow f1 and this card is amended.
