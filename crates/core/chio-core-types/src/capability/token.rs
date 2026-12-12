@@ -27,7 +27,6 @@ use super::attenuation::{
     AttenuationProof, AttenuationWitness, DelegationLink, ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
-use super::crypto_floor::{CapabilityCryptoFloor, CapabilityFloorVerifyError};
 use super::cumulative_approval::{
     bind_family_roots, bind_family_roots_with_backend, cumulative_approval_delegation_marker,
     validate_cumulative_approval_body, validate_cumulative_approval_token,
@@ -884,86 +883,6 @@ impl CapabilityToken {
         ))
     }
 
-    /// Verify the token's signature and enforce the kernel-side
-    /// `crypto_floor` posture in one pass.
-    ///
-    /// The floor reads the issuer key's algorithm:
-    ///
-    /// - [`SigningAlgorithm::Hybrid`] tokens are accepted under
-    ///   [`CapabilityCryptoFloor::AllowHybrid`] and
-    ///   [`CapabilityCryptoFloor::PqRequired`] and rejected under
-    ///   [`CapabilityCryptoFloor::AllowClassical`].
-    /// - Classical tokens (Ed25519 / P-256 / P-384) are accepted under
-    ///   [`CapabilityCryptoFloor::AllowClassical`] and
-    ///   [`CapabilityCryptoFloor::AllowHybrid`] and rejected under
-    ///   [`CapabilityCryptoFloor::PqRequired`].
-    ///
-    /// The floor check fires BEFORE the cryptographic verification step
-    /// so a forged classical signature on a hybrid-only deployment cannot
-    /// burn CPU cycles on a doomed verify call.
-    ///
-    /// # Errors
-    ///
-    /// Returns
-    /// [`CapabilityFloorVerifyError::RejectedByCryptoFloor`] when the
-    /// signature algorithm violates the floor.
-    /// [`CapabilityFloorVerifyError::Crypto`] when canonical
-    /// re-serialization fails or the signature algorithm differs from the
-    /// issuer key's.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_with_floor(
-        &self,
-        floor: CapabilityCryptoFloor,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        self.verify_signature_with_floor(&self.issuer, floor)
-    }
-
-    /// Verify the token's signature under `pinned` and enforce the
-    /// `crypto_floor` posture over the pinned key's algorithm. A carried
-    /// issuer that differs from `pinned` is refused first.
-    pub fn verify_signature_with_floor(
-        &self,
-        pinned: &PublicKey,
-        floor: CapabilityCryptoFloor,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        crate::crypto::ensure_pinned_signer(&self.issuer, pinned)
-            .map_err(CapabilityFloorVerifyError::Crypto)?;
-        let signature_algorithm = pinned.algorithm();
-
-        // Floor enforcement. Reject any combination that the
-        // configured floor disallows BEFORE doing the cryptographic
-        // check. Threat model row `pq_signature_downgrade` is the
-        // surface this guards.
-        let is_hybrid = matches!(signature_algorithm, SigningAlgorithm::Hybrid);
-        let allowed = if is_hybrid {
-            floor.allows_hybrid()
-        } else {
-            floor.allows_classical_only()
-        };
-        if !allowed {
-            return Err(CapabilityFloorVerifyError::RejectedByCryptoFloor {
-                floor,
-                signature_algorithm,
-            });
-        }
-
-        // Schema and cryptographic verification.
-        self.validate_schema()
-            .map_err(CapabilityFloorVerifyError::Crypto)?;
-        match verify_wrapped(
-            pinned,
-            CHIO_CAPABILITY_SCHEMA,
-            &self.signing_body(),
-            &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(Error::SignatureRejected) => Ok(false),
-            Err(error) => Err(CapabilityFloorVerifyError::Crypto(error)),
-        }
-    }
-
     /// Verify the signature AND enforce the validity window in one pass.
     ///
     /// This is the sanctioned entry point when a verifier also needs
@@ -995,49 +914,6 @@ impl CapabilityToken {
             return Ok(false);
         }
         self.validate_time(now)?;
-        Ok(true)
-    }
-
-    /// Verify the signature, enforce the `crypto_floor` posture, AND enforce
-    /// the validity window in one pass.
-    ///
-    /// Equivalent to [`CapabilityToken::verify_integrity_embedded_key_with_floor`] followed
-    /// by [`CapabilityToken::validate_time`], with the same fail-closed
-    /// ordering: floor + signature are checked before the time window, so a
-    /// floor violation or invalid signature is reported ahead of expiry. A
-    /// clock is threaded explicitly via `now` (unix seconds).
-    ///
-    /// # Errors
-    ///
-    /// Propagates every error of
-    /// [`CapabilityToken::verify_integrity_embedded_key_with_floor`]. When the signature
-    /// and floor pass but the token is outside its validity window, the time
-    /// error is surfaced as [`CapabilityFloorVerifyError::Crypto`] wrapping
-    /// [`Error::CapabilityNotYetValid`] / [`Error::CapabilityExpired`].
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_with_floor_at(
-        &self,
-        floor: CapabilityCryptoFloor,
-        now: u64,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        self.verify_signature_with_floor_at(&self.issuer, floor, now)
-    }
-
-    /// Verify the signature under `pinned`, enforce the `crypto_floor`
-    /// posture, and enforce the validity window.
-    pub fn verify_signature_with_floor_at(
-        &self,
-        pinned: &PublicKey,
-        floor: CapabilityCryptoFloor,
-        now: u64,
-    ) -> core::result::Result<bool, CapabilityFloorVerifyError> {
-        if !self.verify_signature_with_floor(pinned, floor)? {
-            return Ok(false);
-        }
-        self.validate_time(now)
-            .map_err(CapabilityFloorVerifyError::Crypto)?;
         Ok(true)
     }
 

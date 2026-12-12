@@ -57,8 +57,6 @@ pub mod merkle_steps;
 pub mod message;
 pub mod oracle;
 pub mod plan;
-#[cfg(feature = "pq")]
-pub mod pq;
 pub mod provider_attempt;
 pub mod receipt;
 pub mod recovery;
@@ -94,10 +92,6 @@ pub use crypto::{
     ExemptFormat, Keypair, PublicKey, Signature, SigningAlgorithm, SigningBackend, SigningMessage,
     SigningOutcome, SigningWrapper, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
 };
-#[cfg(feature = "pq")]
-pub use crypto::{HybridBackend, MlDsa65Backend};
-#[cfg(feature = "fips")]
-pub use crypto::{P256Backend, P384Backend};
 pub use declassification::{SignedDeclassificationGrant, CHIO_DECLASSIFICATION_GRANT_SCHEMA};
 pub use delegation_receipt::{DelegationReceipt, ScopeAttenuation};
 pub use economic_continuity::{
