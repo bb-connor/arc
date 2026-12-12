@@ -347,8 +347,13 @@ while IFS=$'\t' read -r crate harness unwind timeout features unwinding_checks r
       cover_args+=(--public-key-hex-unwind "$public_key_hex_unwind")
     fi
     if [[ "$p256_encoder_bounds" == "true" ]]; then cover_args+=(--p256-encoder-bounds); fi
-    if [[ "${#cover_args[@]}" -gt 0 ]]; then cover_args+=(--); fi
-    CMD=(bash scripts/run-kani-with-cover.sh "$qualified_harness" "${cover_args[@]}" "${CMD[@]}")
+    # Bash 3.2 with nounset refuses expansion of an empty array. Keep
+    # the option delimiter exclusive to profiles that provide overrides.
+    if [[ "${#cover_args[@]}" -gt 0 ]]; then
+      CMD=(bash scripts/run-kani-with-cover.sh "$qualified_harness" "${cover_args[@]}" -- "${CMD[@]}")
+    else
+      CMD=(bash scripts/run-kani-with-cover.sh "$qualified_harness" "${CMD[@]}")
+    fi
   fi
   # The cap includes symbol discovery and verification together.
   if [[ "$HAS_TIMEOUT" -eq 1 ]]; then

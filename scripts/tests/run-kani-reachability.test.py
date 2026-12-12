@@ -97,7 +97,7 @@ if "--list-goto-functions" in args:
  if "--export-json" in args or "--default-unwind" in args:
   sys.exit(22)
  print("<chio_core_types::PublicKey as core::cmp::PartialEq>::eq /* _RNvPublicKeyEq */")
- print("chio_core_types::PublicKey::to_hex /* _RNvPublicKeyHex */")
+ print("chio_core_types::KeyId::to_hex /* _RNvKeyIdHex */")
  sys.exit(0)
 if "--cbmc-args" in args:
  delimiter=args.index("--cbmc-args")
@@ -105,7 +105,7 @@ if "--cbmc-args" in args:
  if os.environ["KANI_TEST_KEY_EQ"]:
   expected.append("_RNvPublicKeyEq:8")
  if os.environ["KANI_TEST_KEY_HEX"]:
-  expected.append("_RNvPublicKeyHex:"+os.environ["KANI_TEST_KEY_HEX"])
+  expected.append("_RNvKeyIdHex:"+os.environ["KANI_TEST_KEY_HEX"])
  if not expected:
   expected=["memcmp.0:66"]
  overrides=args[delimiter+1:]
