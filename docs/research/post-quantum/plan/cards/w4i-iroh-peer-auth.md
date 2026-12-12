@@ -331,3 +331,4 @@ The only production mount of the iroh crate was the pheromone lane (`dispatch/ph
 - **Docs:** boundary register row 11 is deleted (MASTER-PLAN §7), and §1 and CHIO-PQ-1 §16 name two classical keys. Security-properties rows 24 to 26 close as "no iroh lane exists", pinned by the gate test.
 - **The PR body** lists every removed command, route, example and crate.
 - The cut is in OWNER-QUESTIONS item 19.
+- **QUIC after iroh (register row 18).** On main both reqwest versions in the lock (0.12.28 and 0.13.2) depend on `quinn`, which is reqwest's `http3` feature, enabled by some crate in the graph, likely through iroh-relay. After the deletion, the worker runs `cargo tree -i quinn`. If `quinn` is gone, the PR says so and register row 18 is struck. If it remains, the PR names the crate that enables `http3`, and the steward rules on that crate.

@@ -103,3 +103,10 @@ In the cutover, the same rule holds by role. w3a resolves receipt signers throug
 | 7 Illegal states | Signing a feed or checkpoint is reachable only through the re-verify step. |
 | 8 TOCTOU | The trusted set is read once per query or signing operation and used for both the filter and the re-verify. |
 | 9 Replay, downgrade, confused deputy | A token holder can no longer append as another kernel, or under its own key, unless enrolled. A revoked kernel drops out at query time. |
+
+## Steward rulings (2026-12-12, from the worker's step-1 read)
+
+1. **CLI-local reports.** Every CLI-local command that reads stored receipts into a report or a signed artifact takes a required, repeatable `--trusted-kernel-key`, the same as the checkpoint CLI. This covers `trust_reports.rs:159, 450, 516` and the control-plane callers at reports.rs, credit_and_loss.rs and risk_finance_handlers when they run without the trust service. The authority signing key is never trusted implicitly. An operator whose kernel signs under that key names it explicitly. An absent flag is an explicit error before any read. Test: `local_report_without_a_trusted_kernel_key_is_refused`. Trust-service callers use the enrolled set, and that includes reputation and credit.
+2. **Store column.** Accepted. `kernel_key_id` goes into the CREATE TABLE only, and a database created before this change fails the catalog check and refuses to open. There is no backfill, and the "filled for existing rows" line above is superseded. The PR body states that existing receipt databases must be recreated.
+3. **Checkpoints.** Accepted. The builder refuses the whole range if any receipt's key is outside the set or fails verification. It never filters, because a Merkle range cannot skip rows. Test: `checkpoint_range_with_one_untrusted_receipt_is_refused_whole`.
+4. **Per-caller binding** is deferred, as recorded in cutover-wave-items.

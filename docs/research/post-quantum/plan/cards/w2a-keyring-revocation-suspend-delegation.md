@@ -375,3 +375,7 @@ Row numbers are those of `security-properties-tests.md` in this folder. Tests th
 ## Consistency check for the sealer (from w3s B-N2-3, steward, 2026-12-12)
 
 w2a adds `SqliteKeyLogStore::verify_extends(older, newer)`, an RFC 6962 consistency proof between two key-log checkpoints, refusing any history rewrite. The sealer (card w3s) calls it before sealing a key-log head. Test: `newer_key_log_head_that_rewrites_history_fails_verify_extends`.
+
+## Crate split for offline verification (from N4 B-N4-1, steward, 2026-12-12)
+
+w2a creates `chio-keylog-verify` (it depends only on `chio-core-types` and has no SQLite) and moves into it the key-log state replay, event and authorization verification, checkpoint, inclusion and consistency proofs (including `verify_extends`), and time. `chio-keyring` keeps storage and the runtime, and calls the new crate. The two-proof `ArchiveVerified` type is defined there once, constructible only by `verify_archive`. Tests: `offline_verifier_has_no_sqlite_in_its_tree` and `archive_verified_cannot_be_built_from_a_key_log_proof_alone`.

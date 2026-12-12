@@ -465,3 +465,7 @@ The seven writes are housekeeping the server chooses (expiry flags, a monotonic 
 Accepted as they are: the expiry updates in rows 1 to 4 (bounded to the row the request names, idempotent) and the trusted-time floor write in rows 6 and 7 (moves forward only, one row). Both run inside the routes' existing lanes. `HEALTH_PATH` (control and web) is read in `T/health.rs:11-45` only to the lane; the worker confirms it writes nothing and reports otherwise.
 
 With this, the release gate is closed: the advertise_url classes, the credential-before-body change, the search cap (1 MiB, `T/json_ingress.rs:167`), the replay tests and the GET read are in the card. a7i is released into the joint set with a7c, a7d, a7e, a7f and a7h.
+
+## Steward ruling: the readiness probe (2026-12-12, from the a7e worker)
+
+`chio security supervise --ready-http` and `deploy/reference-runtime/systemd/chio-trust-control.service:34` probe `/health` on the **web listener** over TLS, as soon as a7i lands. `/health` is ControlAndWeb, and the web listener is the one listener whose trust store an external probe can hold. The plain-HTTP loopback probe is deleted in the same PR, with no fallback. Test: `ready_probe_against_plain_http_is_refused`.

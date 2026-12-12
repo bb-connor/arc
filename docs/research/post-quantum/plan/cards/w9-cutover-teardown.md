@@ -147,3 +147,5 @@ Then the pull request from `project/pq-cutover` to main is opened, and the defin
 
 - **Owner's second review.** The owner's second review of the body-freeze baseline and the gate allowlists is complete, and every format change it required has gone through the waves (MASTER-PLAN §8, the chio-lead interpretation of 2026-12-12; OWNER-QUESTIONS item 20).
 - **Pending removals.** `IDS_DELETED_PENDING_REMOVAL` is empty (`role-table-ruled.md`, "How the table is applied").
+- **No deleted id outside §9.34.** A grep gate over `spec/`, `docs/` and `crates/` finds no id from `IDS_DELETED_PENDING_REMOVAL` (now emptied) except in CHIO-PQ-1 §9.34, `plan/deleted-id-doc-references.md`, and the historical records (`CHANGELOG*`, `docs/reviews/`, `docs/superpowers/`, `docs/research/`, `docs/papers/`). The allowlist is these exact paths, never a pattern wider than them.
+- **`PRODUCERS_DELETED_PENDING_REMOVAL` is empty.** Like `IDS_DELETED_PENDING_REMOVAL`, it must be empty before the cutover merges. This means the SCIM `chio.receipt.v1` producer is gone (`build_scim_deprovision_receipt`, wave 5).

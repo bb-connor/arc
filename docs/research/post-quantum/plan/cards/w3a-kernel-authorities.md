@@ -375,3 +375,11 @@ The design and the split are accepted. w3a is released at its wave 3 frontier ro
 **F1, the cross-role trust union** (`kernel/mod.rs:821-843`, `governed_validation.rs:964-966`): a trusted capability issuer's key is accepted as the signer of a parent receipt. On main this is a confused deputy among trusted keys, not a bypass by an untrusted party: forging a parent receipt still needs a trusted issuer key. w3a fixes it by structure, because parent receipts resolve under the Receipt role only. Test: `capability_issuer_key_cannot_sign_a_parent_receipt`.
 
 **Lead conditions (2026-12-12):** the PR body names the cross-role union as a fixed confused deputy. The security-properties page gains the row "a capability issuer key cannot sign a kernel receipt", pointing at `capability_issuer_key_cannot_sign_a_parent_receipt`.
+
+
+## Added scope (steward, 2026-12-12)
+
+- **One DPoP type (from w3c B3).** Delete `chio-kernel/src/dpop.rs`; callers use the kernel-core `chio.dpop_proof.v1` type that w3c adds.
+- **Comptroller rename (from chio-docs).** The unsigned response schema string in chio-kernel becomes `chio.comptroller.surface-report-response.v1`.
+- **The four deletions** (call_chain_continuation, governed-upstream-call-chain-proof, passkey-capability, request_lineage_record) are w3a's (there is no w3b card).
+- **Base:** w3a starts after w3a-0 (mechanical) merges.

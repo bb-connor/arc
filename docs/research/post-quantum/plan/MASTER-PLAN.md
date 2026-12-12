@@ -28,7 +28,7 @@ Evidence tags used below: **[V]** read on arc `origin/main` by a planner or revi
 | 1 | Chio-to-Chio TLS key exchange: pure `MLKEM1024`, or the `SECP384R1MLKEM1024` hybrid? | **Pure**, following "all in". | Dropping the hybrid removes the only protection link confidentiality would have if ML-KEM or its implementation fails, and adds no security in return. Signatures get a hash-based second line; key exchange gets none. The crypto reviewer recommends the hybrid as the one stated exception. Switching later is a one-constant change in `chio-tls`. | TLS track, item 2 |
 | 2 | One settlement per escrow (remainder refunded), or several receipt-bound partial releases? | **One settlement**, with a single LM-OTS key. | Partial release exists in the contract today [V `contracts/src/ChioEscrow.sol:230-262`] and would be removed. Keeping it means a Merkle verifier, a leaf counter and stateful-key hazards in audited Solidity. | Contracts branch |
 | 3 | What does Chio claim about its security level? | **"ML-DSA-87 signatures over a 128-bit-collision hash layer."** Not "category 5". | The honest claim is weaker-sounding. Every Merkle root, content id and key id is SHA-256. | Spec and docs |
-| 4 | Keep the iroh transport if it cannot negotiate pure `MLKEM1024`? **Settled by experiment 13: it can, so iroh stays (D2).** | **Delete it** in that case. No hybrid fallback on one transport only. | Loses the peer-to-peer lanes until iroh supports the group. Experiment 13 answers this in a day. | Wave 4 |
+| 4 | Keep the iroh transport if it cannot negotiate pure `MLKEM1024`? **Superseded 2026-12-12: iroh is deleted whole (no production mount after the pheromone cut; card `w4i`).** | **Delete it** in that case. No hybrid fallback on one transport only. | Loses the peer-to-peer lanes until iroh supports the group. Experiment 13 answers this in a day. | Wave 4 |
 | 5 | External audit of the pinned `ml-dsa` and `slh-dsa` versions and the on-chain verifier: when? | **Before any long-lived key is generated or any escrow funded.** | Delays the first real key ceremony, not the code. | First key ceremony |
 | 6 | Which KMS account holds the release-builder key? | None chosen. | | Release signing |
 | 7 | Who holds the cold project root and the release-seal key, and how many copies? | None chosen. | | Release signing |
@@ -193,7 +193,7 @@ This replaces my earlier ruling, which the crypto review showed would let one fo
 
 - **`chio-tls`** is the only place a TLS config is built. `Profile::Chio`: TLS 1.3, `MLKEM1024`, ML-DSA-87 certificates. `Profile::External`: TLS 1.3, `X25519MLKEM768` or `SECP384R1MLKEM1024` required, WebPKI. A gate fails the build on any other constructor.
 - **`chio-pki`**: root and leaf, ML-DSA-87, 7-day leaves, on `rcgen` ≥ 0.14.12.
-- `ureq` 2 leaves the tree in the TLS joint merge. `ring` leaves the lock at wave 4, when iroh moves to 1.7 with `tls-aws-lc-rs`; after card a7g the iroh family is the only path that still brings it in (card a7g, section 9).
+- `ureq` 2 leaves the tree in the TLS joint merge. `ring` leaves the lock at wave 4, when card `w4i` deletes iroh; after card a7g the iroh family is the only path that still brings it in (card a7g, section 9).
 - **`did:chio:<KeyId>`** is the only DID method. RFC 9964 JOSE (`AKP`, `ML-DSA-87`, `kid` = `KeyId`) for Chio-issued JWTs. The credential proof `type` is a fixed constant with no year in it.
 - Standards status [W]: `draft-ietf-tls-mlkem-11` is in the RFC Editor queue; `draft-ietf-tls-mldsa-06` is on stream hold. Both ends are Chio's, so a stalled draft breaks nothing. rustls 0.23.49 exports `MLKEM1024`.
 
@@ -241,6 +241,8 @@ The mirror to chio freezes at A1. None of these depends on ML-DSA.
 
 A workflow on `project/**` reads a committed frontier file and runs `cargo test -p` for every crate below it. **A wave is done when its crates' tests pass**, not when they compile. Only the wave-8 worker regenerates baselines, manifests and hashes.
 
+**Crate ownership (chio-lead, 2026-12-12).** Every workspace crate on the cutover is owned by exactly one card, which delivers it compiling and tested on the stack: mechanical migration plus semantic changes. A card migrates its crates only after all their workspace dependencies are migrated. The map, in topological order with owner cards, is `crate-migration-order.md`.
+
 | Wave | Content | Depth | Workers |
 |---|---|---|---|
 | 1 | `chio-core-types`: suite module, wrapper v2, core types, `KeyId`, `KeySet`, `RoleSigner`, seal types; remove `ed25519-dalek`; `chio-test-support` helpers | 0-1 | 1 (WS1) |
@@ -248,8 +250,8 @@ A workflow on `project/**` reads a committed frontier file and runs `cargo test 
 | 2 | `chio-kernel-core`, `chio-keyring` (provisional revocation, `Suspend`, delegations), `chio-did`, `chio-federation` (quorum certificate, roster chain), economy leaves | 2-8 | 4 |
 | 3 | `chio-binding-helpers` and the xtask vector generator **first**; then `chio-core`, `chio-credentials`, `chio-settle`, `chio-kernel` with `KernelAuthorities` | 9-12 | 2 |
 | SDK start | SDKs begin against generated vectors: Rust KAT signer writes, Go reproduces byte for byte, Python and Node verify | | WS5 |
-| 4 | Protocol adapters, `chio-anchor`, guards, `chio-http-core`, iroh | 13-17 | 3 |
-| 5 | `chio-store-sqlite` (371 length constraints [V]), `chio-proof-room`, `chio-control-plane` | 18-20 | 2 |
+| 4 | Protocol adapters, `chio-anchor`, guards, `chio-http-core`, iroh deletion (`w4i`) | 13-17 | 3 |
+| 5 | `chio-store-sqlite` (311 length limits on key, signature and id columns, each listed in `cards/skel-w5-store-sqlite.md`, plus 155 on JSON and proof columns; the earlier figure of 371 is withdrawn, 2026-12-12), `chio-proof-room`, `chio-control-plane` | 18-20 | 2 |
 | 6 | Products, `chio-mcp-remote`, `chio-cli` | 21-23 | 2 |
 | C | **`project/pq-contracts`**, branched after wave 1, merged into the cutover before wave 8: `chio-lms`, the Solidity verifier, escrow and bond changes | | WS6 |
 | 7 | `sdks/`, `fuzz/`, `formal/`, `tests/`, `examples/` | | 4 |

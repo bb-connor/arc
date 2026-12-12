@@ -98,3 +98,10 @@ Cards edited (one appended section each): `w1a-core-suite-types.md`, `w1b-keyset
 - **Row 5 grep.** a1a's acceptance grep forbids the old floor identifiers anywhere under `crates`. Card a1c allowlists its one test file by path in that grep, so the test names the member plainly (steward and lead, 2026-12-12).
 - **Row 44 needs a deny change.** The w9a test only passes if the bans block lists `sigstore` and `tough`; MASTER-PLAN section 8 does not list them today.
 - **Held tests.** Rows 15, 16 and 17 sit behind w2a's B1 and B2 (no delegation, enrolment or succession id yet), so they are written as ignored tests with the freeze marker until the ids land.
+
+## Added 2026-12-12 (chio-lead)
+
+| Property | Tests | Card |
+|---|---|---|
+| Embedded adapters require proof of subject-key possession before evaluate | `evaluate_without_subject_proof_is_refused` (browser, mobile, C ABI); subject proof under another key refused; replayed subject proof refused | w3c |
+| Exported adapter APIs take no caller-chosen clock | `exported_api_has_no_clock_parameter` | w3c |

@@ -227,7 +227,7 @@ w1a changes `ApprovalSetBody::new` to take `VerifiedApproval`s built by `Verifie
 
 ## From w2c (kernel-core), 2026-12-12
 
-- **Subject possession in the adapters.** `chio-kernel-browser`, `chio-kernel-mobile` and `chio-cpp-kernel-ffi` must prove that the caller holds the capability subject key before `evaluate`, unless w2c's `EvaluateInput` takes a verified-caller type. Each adapter's wave adds `evaluate_without_subject_proof_is_refused`. Which wave owns these three crates is still open; the steward assigns it with the wave 3 cards.
+(Closed 2026-12-12: specified in card w3c.) - **Subject possession in the adapters.** `chio-kernel-browser`, `chio-kernel-mobile` and `chio-cpp-kernel-ffi` must prove that the caller holds the capability subject key before `evaluate`, unless w2c's `EvaluateInput` takes a verified-caller type. Each adapter's wave adds `evaluate_without_subject_proof_is_refused`. Which wave owns these three crates is still open; the steward assigns it with the wave 3 cards.
 - **Revocation root identity.** `RevocationSnapshot.root_hash` (`chio-kernel-core` `revocation_view.rs:87-90`) is produced outside kernel-core. If its producer hashes a signed root including the signature, wave 3 moves it to a body-only digest under a new domain.
 
 ## Tests added for the security-properties page (steward, 2026-12-12)
@@ -254,3 +254,31 @@ Row numbers are those of `security-properties-tests.md` in this folder. Each nam
 ## Per-caller receipt binding (from a8ab, 2026-12-12)
 
 On main a `ReceiptsAppend` credential carries no key (`caller_credentials.rs:627-633, 782-812`; `credential_roles.rs:25-38`), so a8ab admits receipts against the enrolled kernel set alone. In the cutover, the trust service's caller credential binds each kernel host to its Receipt-role `KeyId`, and the append route accepts only receipts signed under the caller's own key (owners: w3a for the resolver, the wave 5 control-plane card for the credential). Test: `caller_cannot_append_a_receipt_for_another_enrolled_kernel`.
+
+## Comptroller surface report (w5-control-plane, 2026-12-12)
+Delete the test-only signer at `trust_control/reports.rs:292-293`. The unsigned response schema becomes `chio.comptroller.surface-report-response.v1`, outside the signed registry.
+
+## Verification levels in every verify command (from N4, 2026-12-12)
+Every command or route that reports verification (`chio proof verify`, the Mercury bundle exports, `chio evidence verify`) prints a level from the closed set {signature-verified, archive-verified} or a refusal with a reason id. None prints a bare "verified". Owners come from crate-migration-order.md.
+
+## Wave 7 findings from the chio-docs skeletons (2026-12-12)
+- **SDKs** (`skel-w7-sdks.md`): no card yet moves any SDK signer or verifier to ML-DSA-87. There are at least six hand-written wrapper copies, which go to the shared generated wrapper. SDKs that sign `chio.receipt.v1` lose that signer, because it is Receipt-only and SDKs hold no Receipt key. The k8s webhook must enforce or refuse restriction members (a8ad section 5).
+- **Formal:** delete `ASSUME-ED25519` (`formal/assumptions.toml`) and the Lean ed25519 constant (`AdmissionBinding.lean:292, 298`) in favor of an ML-DSA-87 EUF-CMA assumption. The TLA trace fixtures become unsigned traces (trace observations survive unsigned).
+- **Fuzz:** delete the `response_authority_protocol` target's active-response signing and the deleted anchor-proof-bundle corpus seeds.
+- **Tests:** regenerate the wrapper vectors without the deleted ids (wave 8). The 2,761 proof-room fixture files are regenerated. The conformance code drops its 15 deleted ids. The replay gate's `test-key.seed` moves to the `fixtures` ML-DSA seed.
+- **Examples:** 24 of 44 have crypto sites. `chio-3vendor`'s five pheromone ids are deleted with pheromone. The PyNaCl examples move to the Python SDK signer.
+
+## Wave 6 findings from the chio-docs skeletons (2026-12-12)
+- **No throwaway keys (F9 class; owners w6-products and w5-sweep per the map).** `proof/export.rs:711` signs the proof-room DSSE with a fresh key when no signer is configured. It must refuse instead. Mercury and wall generate a key each run and then trust it, and both must load a configured seed. Tests: `proof_export_without_a_signer_is_refused` and `<product>_without_seed_refuses`.
+- **Fixture generators stay out of release binaries (w6-cli).** `chio proof fixture` ships every fixture generator with fixed seeds. It moves to the xtask vector generator (w3x), and the release `chio` binary has no command that can sign with a fixed seed. Gate: a test that no fixed-seed constant is linked into the release `chio` binary (a symbol and string check on the release build).
+- **Pinned signer for federated delegation policy (w6-cli).** `admin.rs:699` signs a federated delegation policy with no pinned key. It signs only with the role key from `RoleSeedDirectory`, and the verifier pins that role.
+- **One seed, two roles (w6-products, chio-api-protect).** One seed signs both receipts and capabilities, but the roles are distinct (Receipt and Capability), and w1b's KeySet refuses one key in two roles. chio-api-protect takes two seeds. Test: `api_protect_refuses_one_seed_for_receipt_and_capability`.
+
+## Wave 5 findings from the chio-docs skeletons (2026-12-12)
+- **Length limits (w5-store-sqlite).** The 4 limits too small for ML-DSA-87 are the 3 key columns, plus `operator_key <= 4096`. Keys are stored as KeyId (32 bytes) or as raw public key bytes (2,592), never as hex. Each limit is set exactly to the stored form, and a test per table inserts the maximum valid and the maximum plus one.
+- **Receipt id over the body (w5-store-sqlite).** `store_impl.rs:225-230` hashes the receipt id over the whole receipt including its signature. Under hedged ML-DSA, one body would then get many ids. The id becomes the body digest under the receipt's body-digest domain (the freeze), and the signature is never hashed into identity. Test: `two_signatures_over_one_receipt_body_have_one_id`.
+- **Authority seed at rest (w5-store-sqlite, with w8k).** `authority_state.seed_hex` keeps a private seed as plain hex in the database. The column and its code are deleted. The authority key comes only from `RoleSeedDirectory` (w8k). Test: `store_schema_has_no_seed_column`, a catalog check for any column named `*seed*` or `*secret*`.
+- **Proof room survives (w5-sweep).** `chio.proof-room.bundle.v1` leaves the signed registry because it is not a wrapper id. It remains the DSSE `payloadType` of the bundle, signed under `ExemptDsse`. Receipt coverage stops checking the two D2-deleted ids (`receipt-evidence`, `terminal-receipt-signature`). It verifies `chio.receipt.v1` receipts under the trusted Receipt set instead, with the trusted-at-query rule of a8ab.
+- **Attestation verifiers (w5-control-plane).** The RSA, P-384 and JWT verifiers for external TEE attestation (cloud vendor formats) are external-format verification. Each gets a boundary register row naming its format, or is deleted if no production path reaches it. Chio's own finding-market checks (Ed25519-only today) move to ML-DSA-87 under their role.
+- **Keys generated in production code (w5-control-plane, F9 class).** `Keypair::generate()` at `passport_verifier.rs:1891` and `finding_verified_fix.rs:228` (outside a8c) is replaced by a configured role key, or the site is deleted.
+- **Comptroller rename.** The response schema string is in `chio-kernel`, so the rename belongs to `w3a`, which carries the semantic layer on chio-kernel. The test-only signer deletion stays with w5-control-plane.

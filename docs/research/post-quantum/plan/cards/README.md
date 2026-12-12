@@ -39,6 +39,8 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 |---|---|---|
 | `a1a-delete-floors-features.md` | A1: floors, backends, features | Released; `pq/a1a` in progress |
 | `a8ab-receipt-admission-enrolled-kernel-keys.md` | PHASE A FAST-TRACK on main: receipt admission, replication and every consumer require enrolled kernel keys; signed feeds and checkpoints re-verify each receipt | Steward card 2026-12-12, lead-approved scope; released, jumps the merge queue |
+| `a8ac-evidence-import-operator-trust.md` | Phase A fast-track (a8ab priority): evidence import verifies only under operator-configured trust; stored shares used only while trusted | Steward-written 2026-12-12 under the lead's pre-ruling; released |
+| `a8ad-sdk-example-key-hygiene.md` | Phase A fast-track: delete chio-bedrock's MAC receipt verifier (public constant key) and the example that sends a seed over HTTP | Steward-written 2026-12-12; released |
 | `a8aa-trusted-key-sets-refuse-empty-at-startup.md` | Follow-up on main: an enabled trust family with an empty `--trusted-*-key` set refuses to start | Steward card 2026-12-12; starts after a8o and a8q merge |
 | `a1c-floor-member-refusal-test.md` | Follow-up on main after a1a: a configuration naming a deleted floor member is refused at load (security-properties row 5) | Steward card 2026-12-12; starts when a1a merges |
 | `a1b-delete-alt-key-types.md` | A1: alternative key data forms | Cancelled; scope moved to W1a |
@@ -120,7 +122,10 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `c10-release-workflow-kms-seal.md` | Phase C: binaries release workflow: manifest, KMS builder signature through OIDC with verify-before-attach, offline seal, `release-publish.yml` gated on both verifiers, cosign removed, `deterministic:1` gate; joint merge with c12 | Paused draft, not reviewed |
 | `c11-verify-release-sh.md` | Phase C: `scripts/verify-release.sh` on OpenSSL 3.5 only; agreement test with `chio release verify` on every vector and on mutations | Paused draft, not reviewed |
 | c12 | Phase C: npm, PyPI and C++ channels onto the sealed manifest; registry publish after the seal verifies | PAUSED: not yet written |
+| `w3c-kernel-adapters.md` | Wave 3 `chio-kernel-browser`, `chio-kernel-mobile`, `chio-cpp-kernel-ffi` on the w2c API: `PortableKernel` instances with role-pinned `pk1.` keys, a `chio.dpop_proof.v1` subject proof checked before every evaluate (shared `no_std` verifier in kernel-core; w2c F8, case 2), `agent_id` off the wire, seeds as wiped bytes, C ABI 2 with every entry inside `catch_unwind`, passport bindings deleted; held items: frozen DPoP body, subject key placement (w2c B2), two DPoP Rust types | Steward-read 2026-12-12 (L); released after w2c, w2-trust and the freeze |
 | `w3a-kernel-authorities.md` | Wave 3 `chio-kernel`: KernelAuthorities (six role slots, one key per role, no generated key), role key resolver, atomic reload with frozen signer ids, five threshold issuance tests, CR-6, CR-7, ExemptDsse key, body-only identities; quorum and approval callers split to w3b (specified inside) | Steward-read 2026-12-12; released at its wave 3 row with w3b stacked; D8 moved to chio-core |
+| `w5v-verification-results-server.md` | N4, two cards (property rows 20, 22): N4a sidecar `/chio/verify` and `POST /v1/receipts/verify` return `level: signature-verified` bound to the receipt body ref, refusals 422 (waves 4 and 6); N4b offline bundle verifier, exporter and `/v1/evidence/import` archive-verified or refused, per-role trust file, request-supplied trust deleted (bundle-verify row, wave 5; archive path held on B1, bundle format, B-N4-1 crate placement) | Steward-read 2026-12-12; N4a released; N4b part 1 released, part 2 held; B-N4-1 ruled (chio-keylog-verify) |
+| `w8k-operator-key-cli.md` | Wave 6 `chio key`: role-bound seed file format, `generate`, `show`, key-log events (enrol, rotate, abort-rotation, retire, revoke, suspend, recover) as prepare, authorize, append, witness; deletes every generate-on-missing seed loader (w3a F9) with `MissingSeed` at startup; bootstrap key binding held for a ruling (K1) | Steward-read 2026-12-12; released at wave 6 as w8k-1 then w8k-2; K1 ruled |
 
 ## Review bar (chio-lead, 2026-12-12; applies to every card and every PR)
 
@@ -137,3 +142,20 @@ Review as a senior cryptographer and Rust systems engineer. Each card's author a
 9. Replay, downgrade and confused-deputy considered for every authenticated message.
 
 Anything that merely works but is not correct by construction is flagged.
+
+## Crate ownership (chio-lead rule, 2026-12-12)
+
+Every workspace crate on the cutover is owned by exactly one card. That card delivers the crate compiling and tested on the stack, with both the mechanical migration and the semantic changes. A card migrates its crates only after all their workspace dependencies are migrated. The map is `../crate-migration-order.md`, and it gates every further wave card. Feature cards such as w3a and w8k layer on after the owner card.
+
+## Author queue (lead order, 2026-12-12)
+
+Critical-path order. Each card is started as an author slot frees.
+1. `w2e-economy-leaves` (chio-credit, chio-fiscal, chio-market, chio-underwriting, and the other crates/economy defaults except chio-settle).
+2. `w3x-binding-helpers-vector-gen` (chio-binding-helpers and the xtask vector generator; wave 3 runs it first).
+3. `w3d-core-credentials` (chio-core, chio-credentials).
+4. `w3e-settle` (chio-settle, the EVM signing path; row 1 key stays).
+5. Wave 4: protocol adapters, guards, chio-http-core, chio-anchor.
+6. Wave 5: chio-store-sqlite, chio-proof-room, chio-control-plane.
+7. Wave 6: products, chio-mcp-remote, the rest of chio-cli.
+8. Wave 7, one card per family: sdks (with N5), fuzz, formal, tests, examples. Wave 8: an XS regen run card.
+9. N6, then c12.
