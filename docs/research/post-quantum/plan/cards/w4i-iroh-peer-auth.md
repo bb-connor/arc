@@ -12,7 +12,16 @@ The only production mount of the iroh crate was the pheromone lane (`dispatch/ph
 - **Docs:** boundary register row 11 is deleted (MASTER-PLAN §7), and §1 and CHIO-PQ-1 §16 name two classical keys. Security-properties rows 24 to 26 close as "no iroh lane exists", pinned by the gate test.
 - **The PR body** lists every removed command, route, example and crate.
 - The cut is in OWNER-QUESTIONS item 19.
-- **QUIC after iroh (register row 18).** Both main and the pruned root lock retain `quinn 0.11.9` through `reqwest 0.12.28` and `0.13.2`. Neither lock edge proves active HTTP/3. Both cached reqwest manifests include weak optional Quinn feature references. Their HTTP/3 features also require `h3` and `h3-quinn`, absent from the pruned lock. Require the worker's inverse feature tree for the deployment targets and features. Record any active consumer for steward review before closing row 18.
+- **QUIC after Iroh (register row 18, partial evidence).** The pruned root lock retains `quinn 0.11.9` through `reqwest 0.12.28` and `0.13.2`. The saved locked, offline Cargo trees at `6e50d02eabe1688973efac1b963c6355b139ed6c` show no active Quinn dependency in the four default-feature selections below.
+
+| Package | Manifest used | Linux musl targets |
+|---|---|---|
+| `chio-cli` | `deploy/docker/chio-workspace/Cargo.toml` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
+| `chio-proof-room` | Repository root `Cargo.toml` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
+
+For all four selections, inverse normal, build and feature queries for `quinn@0.11.9` exited 0 with empty stdout. The corresponding `reqwest@0.13.2` controls reached the selected package. Forward normal and build trees contained no Quinn, h3 or Iroh packages and no reqwest HTTP/3 feature.
+
+**Keep row 18 open** for the integrated graph, other targets and other feature selections. The Proof Room result covers the root workspace only. Require matching deployment evidence and steward review of any active consumer before closing the row.
 
 ### Integration evidence required
 
