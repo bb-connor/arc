@@ -450,7 +450,7 @@ ProofBundleIssuer, AuditRunner, TrustServiceAttestation,
 ChannelFunding, ChannelReservation, ChannelReleasePublisher, EconomicAnchor.
 
 The channel checkpoint at `c18fb537ed` has 39 roles. The separate
-economic anchor change targets 40 (section 9.38). The channel migration
+economic anchor candidate at `beee83ab64` has 40 (section 9.38). The channel migration
 follows the recovery checkpoint. Section 9.37 describes
 the channel assignments and the checks required before acceptance.
 
@@ -763,7 +763,9 @@ The reviewed freeze needs new evidence against its own revision.
 - **Key holder:** The kernel's separate finding-pool receipt key
   (`finding_pool_receipt_authority`). The key separation stays.
 - **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
-- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Pin rule:** Mode A or mode B. For a reservation, independently pin
+  the venue reservation key under FindingPool. Keep it separate from
+  the Subject purchase authority in section 9.19.
 - **Open:** On main the mutation receipt is signed as `chio.receipt.v1`. Until
   the freeze the FindingPool signer refuses it.
 
@@ -1785,9 +1787,13 @@ wrong pin or substitution of a batch for a commit. Re-signing the same
 body must preserve its checkpoint and cannot authorize another effect.
 
 Relative to `c18fb537ed`, move exactly these three existing ids from
-pending removal to single-role. This isolated design projects 291
+pending removal to single-role. The isolated candidate has 291
 single-role rows, 118 pending removals, 40 unsigned bodies and two
-custody statements. Other migrations require their own reconciliation.
+custody statements. Its `tests/role_signer.rs` defines
+`economic_anchor_requires_its_own_role_key_and_exact_domain` in
+`chio-core-types`. That test covers role and schema isolation. It cannot
+establish remote anchor trust, atomicity or replay behavior. Other
+migrations require their own reconciliation.
 
 ---
 

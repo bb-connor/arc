@@ -107,6 +107,7 @@ parity and an approved schema freeze each need separate evidence.
 | `da59ace017` | Channel roles and their pins remain distinct | `channel_rows_and_authority_pins_are_isolated` |
 | `da59ace017` | A failed reservation reload replaces neither pin | `rejected_reservation_reload_installs_neither_replacement` |
 | `da59ace017` | The two reservation domains require independent pins on identical bytes | `reservation_domains_require_independent_pins_on_the_same_bytes` |
+| `beee83ab64` | EconomicAnchor requires its own role key and the expected view, batch or dispatch domain | `economic_anchor_requires_its_own_role_key_and_exact_domain` |
 
 The first revision has 36 roles. The second adds three channel roles.
 It does not establish that the production channel path requires both
@@ -114,6 +115,12 @@ signatures. The unsigned reservation tag is present in the second
 revision's JSON registry, but its manifest still records a different
 registry digest. At `c18fb537ed` the same registry bytes match the
 updated manifest, including its self-hash. This repairs the pin only.
+
+The economic anchor candidate `beee83ab64` is a direct child of
+`c18fb537ed`. It moves three existing ids from pending removal to the
+40th role and leaves the registry bytes unchanged. Verify the independent
+anchor pins, unsigned checkpoint identity and single-use compare-and-swap
+separately, including concurrent requests and stale predecessors.
 
 The generator reads a separate Python list,
 `sdks/python/chio-py/src/chio/invariants/_generated_signed_artifact_schemas.py`.
