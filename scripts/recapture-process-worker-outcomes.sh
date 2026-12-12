@@ -12,15 +12,18 @@
 #     --bin-dir DIR            directory holding chio, chio-cage-init and
 #                              enforcement-probe built from this checkout
 #     --worker-image ID        image id built from
-#                              examples/reference-swarm/ProcessWorker.Dockerfile
+#                              examples/reference-swarm/QualificationWorker.Dockerfile
 #     --work-dir DIR           empty directory for campaign output
 #     --anchor-root DIR        empty tmpfs directory for receipt rollback anchors
 #
 # The outcome artifacts are kernel receipts signed under chio.receipt.v1; the
 # swarm, launch-policy and native launch artifacts they carry are signed under
 # their own registered wrapper ids. Afterwards run
-#   cargo test -p chio-cli --lib process_host::call_evidence::outcomes_native
+#   cargo test --locked -p chio-cli --bin chio --features real-linux-enforcement process_host::call_evidence::outcomes::native::tests::
 set -euo pipefail
+umask 077
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || exit 1
+unset PYTHONOPTIMIZE PYTHONPATH PYTHONHOME
 
 usage() {
   sed -n '9,18p' "$0" >&2
@@ -106,9 +109,12 @@ PY
   install -m 0644 "$out/pins.json" "$fixtures/current-native-$name-pins.json"
 }
 
-mkdir -p "$anchor_root/budget" "$anchor_root/clean"
+[[ "$(findmnt -n -o FSTYPE -T "$anchor_root")" == tmpfs ]] || exit 1
+[[ "$worker_image" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+[[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' "$worker_image")" == "linux/amd64 $worker_image" ]] || exit 1
+mkdir -m 700 "$anchor_root/budget" "$anchor_root/clean"
 capture budget qualify-process-budget.py alice-probe bob-probe carol-probe dave-probe
 capture clean qualify-process-clean-exit.py erin-probe frank-probe
 
 echo "recaptured into $fixtures; update provenance.json with this run's source revision, binary and image digests, then run:"
-echo "  cargo test -p chio-cli --lib process_host::call_evidence::outcomes_native"
+echo "  cargo test --locked -p chio-cli --bin chio --features real-linux-enforcement process_host::call_evidence::outcomes::native::tests::"
