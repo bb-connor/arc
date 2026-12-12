@@ -8,7 +8,7 @@ use chio_core_types::crypto::canonical_json_bytes;
 pub(super) fn verify_signed_lineage(
     token: &CapabilityToken,
     ancestors: &[CapabilityToken],
-    trusted: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
     clock: &dyn Clock,
     features: CapabilityFeatureContext<'_>,
     resolver: &dyn TrustRootResolver,
@@ -23,11 +23,14 @@ pub(super) fn verify_signed_lineage(
         .first()
         .ok_or_else(|| invalid("signed lineage is empty"))?;
     let issuer_root = resolver
-        .trust_root_scope_hash(&token.issuer)
+        .trust_root_scope_hash(&token.issuer.id())
         .ok_or_else(|| invalid("signed lineage has no pinned issuer scope"))?;
+    // Identity is over the signing bodies, never the signatures: hedged
+    // ML-DSA gives two signatures over one body, and each copy's signature
+    // is verified on its own path.
     if let Some(direct_root) = features.direct_root {
-        if canonical_json_bytes(direct_root).map_err(map_optional_feature_error)?
-            != canonical_json_bytes(root).map_err(map_optional_feature_error)?
+        if canonical_json_bytes(&direct_root.signing_body()).map_err(map_optional_feature_error)?
+            != canonical_json_bytes(&root.signing_body()).map_err(map_optional_feature_error)?
         {
             return Err(invalid(
                 "signed lineage differs from the negotiated family root",
@@ -49,25 +52,25 @@ pub(super) fn verify_signed_lineage(
         if !identifiers.insert(parent.id.as_str()) {
             return Err(invalid("signed lineage repeats a capability identity"));
         }
-        verify_capability_base(parent, trusted, clock, aggregate, cumulative)?;
+        let BaseVerification {
+            issuer_key: parent_issuer_key,
+            ..
+        } = verify_capability_base(parent, keys, clock, aggregate, cumulative)?;
         verify_delegation_chain_shape(parent)?;
         let child = ancestors.get(index + 1).unwrap_or(token);
         let link = token
             .delegation_chain
             .get(index)
             .ok_or_else(|| invalid("missing signed delegation link"))?;
-        if parent.issuer != token.issuer
+        let token_prefix = token
+            .delegation_chain
+            .get(..index)
+            .ok_or_else(|| invalid("invalid delegation prefix"))?;
+        if parent.issuer.id() != token.issuer.id()
             || parent.id != link.capability_id
-            || parent.subject != link.delegator
-            || child.subject != link.delegatee
-            || canonical_json_bytes(&parent.delegation_chain).map_err(map_optional_feature_error)?
-                != canonical_json_bytes(
-                    &token
-                        .delegation_chain
-                        .get(..index)
-                        .ok_or_else(|| invalid("invalid delegation prefix"))?,
-                )
-                .map_err(map_optional_feature_error)?
+            || parent.subject.id() != link.delegator.id()
+            || child.subject.id() != link.delegatee.id()
+            || !same_link_bodies(&parent.delegation_chain, token_prefix)?
         {
             return Err(invalid(
                 "signed ancestor does not match the exact delegation prefix",
@@ -131,8 +134,28 @@ pub(super) fn verify_signed_lineage(
             ));
         }
         let family_root = (index != 0).then_some(root);
-        verify_negotiated_aggregate_budget(parent, trusted, aggregate, family_root)?;
-        verify_negotiated_cumulative_approval(parent, trusted, cumulative, family_root)?;
+        verify_negotiated_aggregate_budget(parent, &parent_issuer_key, aggregate, family_root)?;
+        verify_negotiated_cumulative_approval(parent, &parent_issuer_key, cumulative, family_root)?;
     }
     Ok(())
+}
+
+/// Whether two delegation prefixes have the same links, compared by the
+/// canonical bytes of each link's signing body. A link re-signed over the
+/// same body is the same link; any body change is a different link.
+fn same_link_bodies(
+    left: &[chio_core_types::capability::attenuation::DelegationLink],
+    right: &[chio_core_types::capability::attenuation::DelegationLink],
+) -> Result<bool, CapabilityError> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right) {
+        if canonical_json_bytes(&left.body()).map_err(map_optional_feature_error)?
+            != canonical_json_bytes(&right.body()).map_err(map_optional_feature_error)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

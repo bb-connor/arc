@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_keys::PinnedRoleKeys;
 use crate::InMemoryBudgetRegistry;
 use alloc::vec;
 use chio_core_types::capability::{
@@ -14,6 +15,11 @@ use chio_core_types::capability::{
 use chio_core_types::crypto::Keypair;
 use chio_core_types::delegation_receipt::ScopeAttenuation;
 use core::cell::Cell;
+
+/// Pin every key in `issuers` for the `Capability` role.
+fn capability_keys<I: IntoIterator<Item = PublicKey>>(issuers: I) -> PinnedRoleKeys {
+    PinnedRoleKeys::pinned(AuthorityRole::Capability, issuers)
+}
 
 #[test]
 fn aggregate_invocation_budget_rejects_until_negotiated() -> Result<(), CapabilityError> {
@@ -37,7 +43,7 @@ fn aggregate_invocation_budget_rejects_until_negotiated() -> Result<(), Capabili
         .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
 
-    let result = verify_capability(&token, &[issuer.public_key()], &clock);
+    let result = verify_capability(&token, &capability_keys([issuer.public_key()]), &clock);
     assert!(matches!(
         result,
         Err(CapabilityError::AttenuationViolation(_))
@@ -132,12 +138,12 @@ fn aggregate_invocation_budget_accepts_only_when_negotiated() -> Result<(), Capa
     let token = CapabilityToken::sign(body, &issuer)
         .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &PublicKey| None;
+    let resolver = |_issuer: &KeyId| None;
     let mut budgets = NoopBudgetRegistry;
 
     let verified = verify_capability_full(
         &token,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &aggregate_peer(),
         &resolver,
@@ -169,12 +175,12 @@ fn full_verifier_rejects_malformed_peer_before_feature_use() {
     };
     let mut peer = aggregate_peer();
     peer.schema = "chio.capabilities.invalid".to_string();
-    let resolver = |_issuer: &PublicKey| None;
+    let resolver = |_issuer: &KeyId| None;
     let mut budgets = NoopBudgetRegistry;
 
     let result = verify_capability_full(
         &token,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &crate::FixedClock::new(150),
         &peer,
         &resolver,
@@ -240,12 +246,12 @@ fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), C
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &PublicKey| None;
+    let resolver = |_issuer: &KeyId| None;
     let mut budgets = NoopBudgetRegistry;
 
     let missing_root = verify_capability_full(
         &child,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &aggregate_peer(),
         &resolver,
@@ -259,7 +265,7 @@ fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), C
 
     let omission = verify_capability_full_with_root(
         &child,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         CapabilityFeatureContext {
             peer: &aggregate_peer(),
@@ -320,13 +326,13 @@ fn delegated_aggregate_budget_accepts_authenticated_root() -> Result<(), Capabil
         &issuer,
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let resolver = |_issuer: &PublicKey| None;
+    let resolver = |_issuer: &KeyId| None;
     let mut budgets = InMemoryBudgetRegistry::new();
     budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
 
     let verified = verify_capability_full_with_root(
         &child,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &crate::FixedClock::new(150),
         CapabilityFeatureContext {
             peer: &aggregate_peer(),
@@ -358,12 +364,12 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &PublicKey| None;
+    let resolver = |_issuer: &KeyId| None;
     let mut budgets = NoopBudgetRegistry;
 
     let disabled = verify_capability_full(
         &token,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &CapabilityNegotiation::v1_default(),
         &resolver,
@@ -377,7 +383,7 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
 
     let verified = verify_capability_full(
         &token,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &cumulative_peer(),
         &resolver,
@@ -387,15 +393,16 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
     Ok(())
 }
 
-#[test]
-fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), CapabilityError> {
-    let issuer = Keypair::generate();
+fn cumulative_family(
+    root_issuer: &Keypair,
+    child_issuer: &Keypair,
+) -> Result<(CapabilityToken, CapabilityToken), CapabilityError> {
     let root_subject = Keypair::generate();
     let delegatee = Keypair::generate();
     let root = CapabilityToken::sign_cumulative_approval_family_root(
         CapabilityTokenBody {
             id: "cap-cumulative-root".to_string(),
-            issuer: issuer.public_key(),
+            issuer: root_issuer.public_key(),
             subject: root_subject.public_key(),
             scope: cumulative_scope(true, cumulative_constraint(None)),
             issued_at: 100,
@@ -403,7 +410,7 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        root_issuer,
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let binding = root
@@ -428,7 +435,7 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
     let child = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-cumulative-child".to_string(),
-            issuer: issuer.public_key(),
+            issuer: child_issuer.public_key(),
             subject: delegatee.public_key(),
             scope: child_scope,
             issued_at: 120,
@@ -436,17 +443,64 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
             delegation_chain: receipt.complete_chain(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        child_issuer,
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    Ok((root, child))
+}
+
+#[test]
+fn cumulative_root_requires_trust_and_the_child_issuer() -> Result<(), CapabilityError> {
+    let root_issuer = Keypair::generate();
+    let child_issuer = Keypair::generate();
+    let (root, child) = cumulative_family(&root_issuer, &child_issuer)?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &PublicKey| None;
+    let peer = cumulative_peer();
+    let resolver = |_issuer: &KeyId| None;
+    let mut budgets = InMemoryBudgetRegistry::new();
+    budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
+    let mut verify = |keys: &PinnedRoleKeys| {
+        verify_capability_full_with_root(
+            &child,
+            keys,
+            &clock,
+            CapabilityFeatureContext {
+                peer: &peer,
+                direct_root: Some(&root),
+            },
+            &resolver,
+            &mut budgets,
+        )
+    };
+
+    // The child's trusted key cannot authenticate the supplied root.
+    assert!(matches!(
+        verify(&capability_keys([child_issuer.public_key()])),
+        Err(CapabilityError::UntrustedIssuer)
+    ));
+    // Pinning both authenticates each token separately. Only the child's
+    // resolved issuer is allowed to authorize this family.
+    let both = capability_keys([root_issuer.public_key(), child_issuer.public_key()]);
+    assert!(matches!(
+        verify(&both),
+        Err(CapabilityError::AttenuationViolation(reason))
+            if reason == "cumulative approval root issuer is not trusted"
+    ));
+    Ok(())
+}
+
+#[test]
+fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), CapabilityError> {
+    let issuer = Keypair::generate();
+    let (root, child) = cumulative_family(&issuer, &issuer)?;
+    let clock = crate::FixedClock::new(150);
+    let resolver = |_issuer: &KeyId| None;
     let mut budgets = InMemoryBudgetRegistry::new();
     budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
 
     let missing_root = verify_capability_full(
         &child,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &cumulative_peer(),
         &resolver,
@@ -460,7 +514,7 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
 
     let verified = verify_capability_full_with_root(
         &child,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         CapabilityFeatureContext {
             peer: &cumulative_peer(),
@@ -474,13 +528,13 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
 }
 
 struct CountingTrustRootResolver {
-    issuer: PublicKey,
+    issuer: KeyId,
     root: ScopeHash,
     calls: Cell<u32>,
 }
 
 impl CountingTrustRootResolver {
-    fn new(issuer: PublicKey, root: ScopeHash) -> Self {
+    fn new(issuer: KeyId, root: ScopeHash) -> Self {
         Self {
             issuer,
             root,
@@ -494,7 +548,7 @@ impl CountingTrustRootResolver {
 }
 
 impl TrustRootResolver for CountingTrustRootResolver {
-    fn trust_root_scope_hash(&self, issuer: &PublicKey) -> Option<ScopeHash> {
+    fn trust_root_scope_hash(&self, issuer: &KeyId) -> Option<ScopeHash> {
         self.calls.set(self.calls.get() + 1);
         if issuer == &self.issuer {
             Some(self.root.clone())
@@ -536,7 +590,7 @@ fn make_attenuated_token(id: &str, issuer: &Keypair, subject: &Keypair) -> Capab
 
 fn counting_resolver_for(issuer: &Keypair) -> CountingTrustRootResolver {
     CountingTrustRootResolver::new(
-        issuer.public_key(),
+        issuer.public_key().id(),
         scope_hash(&ChioScope::default()).expect("trust root hash"),
     )
 }
@@ -553,8 +607,8 @@ fn full_verifier_rejects_attenuated_token_when_chain_binding_feature_is_disabled
     let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
-    let trust_roots = move |candidate: &PublicKey| {
-        if candidate == &resolver_issuer {
+    let trust_roots = move |candidate: &KeyId| {
+        if *candidate == resolver_issuer.id() {
             Some(trust_root_hash.clone())
         } else {
             None
@@ -564,7 +618,7 @@ fn full_verifier_rejects_attenuated_token_when_chain_binding_feature_is_disabled
 
     let err = verify_capability_full(
         &token,
-        &[issuer_public],
+        &capability_keys([issuer_public]),
         &clock,
         &peer,
         &trust_roots,
@@ -585,8 +639,15 @@ fn full_verifier_rejects_untrusted_attenuated_token_before_resolver_lookup() {
     let resolver = counting_resolver_for(&issuer);
     let mut budgets = NoopBudgetRegistry;
 
-    let err = verify_capability_full(&token, &[], &clock, &peer, &resolver, &mut budgets)
-        .expect_err("untrusted attenuated token must fail before chain binding");
+    let err = verify_capability_full(
+        &token,
+        &PinnedRoleKeys::empty(),
+        &clock,
+        &peer,
+        &resolver,
+        &mut budgets,
+    )
+    .expect_err("untrusted attenuated token must fail before chain binding");
 
     assert_eq!(err, CapabilityError::UntrustedIssuer);
     assert_eq!(resolver.calls(), 0);
@@ -605,7 +666,7 @@ fn full_verifier_rejects_tampered_attenuated_token_before_resolver_lookup() {
 
     let err = verify_capability_full(
         &token,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &peer,
         &resolver,
@@ -629,7 +690,7 @@ fn full_verifier_rejects_expired_attenuated_token_before_resolver_lookup() {
 
     let err = verify_capability_full(
         &token,
-        &[issuer.public_key()],
+        &capability_keys([issuer.public_key()]),
         &clock,
         &peer,
         &resolver,
@@ -686,8 +747,8 @@ fn full_verifier_accepts_plain_pass_through_delegation_when_chain_binding_featur
     let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
-    let trust_roots = move |candidate: &PublicKey| {
-        if candidate == &resolver_issuer {
+    let trust_roots = move |candidate: &KeyId| {
+        if *candidate == resolver_issuer.id() {
             Some(trust_root_hash.clone())
         } else {
             None
@@ -706,7 +767,7 @@ fn full_verifier_accepts_plain_pass_through_delegation_when_chain_binding_featur
 
     let verified = verify_capability_full(
         &token,
-        &[issuer_public],
+        &capability_keys([issuer_public]),
         &clock,
         &peer,
         &trust_roots,
@@ -756,8 +817,8 @@ fn full_verifier_rejects_delegation_chain_with_wrong_final_delegatee() {
     let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
-    let trust_roots = move |candidate: &PublicKey| {
-        if candidate == &resolver_issuer {
+    let trust_roots = move |candidate: &KeyId| {
+        if *candidate == resolver_issuer.id() {
             Some(trust_root_hash.clone())
         } else {
             None
@@ -767,7 +828,7 @@ fn full_verifier_rejects_delegation_chain_with_wrong_final_delegatee() {
 
     let err = verify_capability_full(
         &token,
-        &[issuer_public],
+        &capability_keys([issuer_public]),
         &clock,
         &peer,
         &trust_roots,
@@ -823,8 +884,8 @@ fn full_verifier_rejects_tampered_delegation_link_payload() {
     let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
-    let trust_roots = move |candidate: &PublicKey| {
-        if candidate == &resolver_issuer {
+    let trust_roots = move |candidate: &KeyId| {
+        if *candidate == resolver_issuer.id() {
             Some(trust_root_hash.clone())
         } else {
             None
@@ -834,7 +895,7 @@ fn full_verifier_rejects_tampered_delegation_link_payload() {
 
     let err = verify_capability_full(
         &token,
-        &[issuer_public],
+        &capability_keys([issuer_public]),
         &clock,
         &peer,
         &trust_roots,
@@ -887,12 +948,20 @@ fn resolver_entrypoints_reject_tampered_plain_delegation_link() {
     let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
     let resolver = counting_resolver_for(&issuer);
 
-    let resolver_err =
-        verify_capability_with_resolver(&token, &[issuer.public_key()], &clock, &resolver)
-            .expect_err("resolver verifier must validate plain delegation-chain links");
-    let trust_root_err =
-        verify_capability_with_trust_root(&token, &[issuer.public_key()], &clock, &trust_root_hash)
-            .expect_err("trust-root verifier must validate plain delegation-chain links");
+    let resolver_err = verify_capability_with_resolver(
+        &token,
+        &capability_keys([issuer.public_key()]),
+        &clock,
+        &resolver,
+    )
+    .expect_err("resolver verifier must validate plain delegation-chain links");
+    let trust_root_err = verify_capability_with_trust_root(
+        &token,
+        &capability_keys([issuer.public_key()]),
+        &clock,
+        &trust_root_hash,
+    )
+    .expect_err("trust-root verifier must validate plain delegation-chain links");
 
     for err in [resolver_err, trust_root_err] {
         match err {
@@ -971,8 +1040,8 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
     let peer = CapabilityNegotiation::t1_default();
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
-    let trust_roots = move |candidate: &PublicKey| {
-        if candidate == &resolver_issuer {
+    let trust_roots = move |candidate: &KeyId| {
+        if *candidate == resolver_issuer.id() {
             Some(trust_root_hash.clone())
         } else {
             None
@@ -982,7 +1051,7 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
 
     let err = verify_capability_full(
         &token,
-        &[issuer_public],
+        &capability_keys([issuer_public]),
         &clock,
         &peer,
         &trust_roots,
@@ -1082,8 +1151,8 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
     let peer = CapabilityNegotiation::t1_default();
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
-    let trust_roots = move |candidate: &PublicKey| {
-        if candidate == &resolver_issuer {
+    let trust_roots = move |candidate: &KeyId| {
+        if *candidate == resolver_issuer.id() {
             Some(trust_root_hash.clone())
         } else {
             None
@@ -1093,7 +1162,7 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
 
     let err = verify_capability_full(
         &token,
-        &[issuer_public],
+        &capability_keys([issuer_public]),
         &clock,
         &peer,
         &trust_roots,
@@ -1157,11 +1226,394 @@ fn delegated_budget_unknown_parent_fails_closed() {
     let clock = crate::FixedClock::new(150);
     let mut budgets = crate::InMemoryBudgetRegistry::new();
 
-    let err = verify_capability_with_budgets(&token, &[issuer.public_key()], &clock, &mut budgets)
-        .expect_err("unknown budget parent must fail closed");
+    let err = verify_capability_with_budgets(
+        &token,
+        &capability_keys([issuer.public_key()]),
+        &clock,
+        &mut budgets,
+    )
+    .expect_err("unknown budget parent must fail closed");
 
     assert!(matches!(
         err,
         CapabilityError::BudgetSplitRejected(BudgetSplitError::UnknownParent { .. })
     ));
+}
+
+fn direct_token(id: &str, issuer: &Keypair, subject: &Keypair) -> CapabilityToken {
+    CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: id.to_string(),
+            issuer: issuer.public_key(),
+            subject: subject.public_key(),
+            scope: ChioScope::default(),
+            issued_at: 100,
+            expires_at: 200,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        issuer,
+    )
+    .expect("sign direct token")
+}
+
+#[test]
+fn capability_issuer_resolved_under_another_role_is_untrusted() {
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-wrong-role", &issuer, &Keypair::generate());
+    let clock = crate::FixedClock::new(150);
+
+    for role in [
+        AuthorityRole::Receipt,
+        AuthorityRole::Checkpoint,
+        AuthorityRole::Subject,
+        AuthorityRole::Dispatch,
+    ] {
+        let keys = PinnedRoleKeys::pinned(role, [issuer.public_key()]);
+        assert_eq!(
+            verify_capability(&token, &keys, &clock).map(|verified| verified.id().to_string()),
+            Err(CapabilityError::UntrustedIssuer),
+            "issuer pinned only as {role} was trusted for a capability"
+        );
+    }
+    // Control: the same key pinned as Capability verifies.
+    let keys = capability_keys([issuer.public_key()]);
+    assert!(verify_capability(&token, &keys, &clock).is_ok());
+}
+
+#[test]
+fn capability_issuer_absent_from_the_resolver_is_untrusted() {
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-absent-issuer", &issuer, &Keypair::generate());
+    let clock = crate::FixedClock::new(150);
+
+    let empty = PinnedRoleKeys::empty();
+    assert_eq!(
+        verify_capability(&token, &empty, &clock).map(|verified| verified.id().to_string()),
+        Err(CapabilityError::UntrustedIssuer)
+    );
+    let others = capability_keys([
+        Keypair::generate().public_key(),
+        Keypair::generate().public_key(),
+    ]);
+    assert_eq!(
+        verify_capability(&token, &others, &clock).map(|verified| verified.id().to_string()),
+        Err(CapabilityError::UntrustedIssuer)
+    );
+}
+
+/// A resolver that answers every lookup with one fixed key, whatever id was
+/// asked for.
+struct AnswersWithKey(PublicKey);
+
+impl RoleKeyResolver for AnswersWithKey {
+    fn resolve(&self, _role: AuthorityRole, _id: &KeyId) -> Option<PublicKey> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn resolver_answer_under_another_key_id_is_untrusted() {
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-resolver-lies", &issuer, &Keypair::generate());
+    let clock = crate::FixedClock::new(150);
+
+    let keys = AnswersWithKey(Keypair::generate().public_key());
+    assert_eq!(
+        verify_capability(&token, &keys, &clock).map(|verified| verified.id().to_string()),
+        Err(CapabilityError::UntrustedIssuer)
+    );
+}
+
+#[test]
+fn capability_carrying_a_trusted_issuer_id_but_signed_by_another_key_fails_signature() {
+    let trusted = Keypair::generate();
+    let attacker = Keypair::generate();
+    let mut token = direct_token("cap-forged-issuer", &attacker, &Keypair::generate());
+    // The token names the trusted issuer, but the signature is the attacker's.
+    token.issuer = trusted.public_key();
+    let keys = capability_keys([trusted.public_key()]);
+    let clock = crate::FixedClock::new(150);
+
+    assert_eq!(
+        verify_capability(&token, &keys, &clock).map(|verified| verified.id().to_string()),
+        Err(CapabilityError::InvalidSignature)
+    );
+}
+
+#[test]
+fn capability_with_one_body_byte_changed_fails_signature() {
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-body-byte", &issuer, &Keypair::generate());
+    let keys = capability_keys([issuer.public_key()]);
+    let clock = crate::FixedClock::new(150);
+    assert!(verify_capability(&token, &keys, &clock).is_ok());
+
+    let mut renamed = token.clone();
+    renamed.id = "cap-body-byty".to_string();
+    let mut widened = token.clone();
+    widened.expires_at = 201;
+    let mut other_signature = token;
+    other_signature.signature =
+        direct_token("cap-other-body", &issuer, &Keypair::generate()).signature;
+    for tampered in [renamed, widened, other_signature] {
+        assert_eq!(
+            verify_capability(&tampered, &keys, &clock).map(|verified| verified.id().to_string()),
+            Err(CapabilityError::InvalidSignature)
+        );
+    }
+}
+
+#[test]
+fn issuer_key_carried_only_in_a_side_table_is_untrusted() {
+    use chio_core_types::crypto::{KeyResolver, KeySet};
+
+    let issuer = Keypair::generate();
+    let mut token = direct_token("cap-side-table", &issuer, &Keypair::generate());
+    // The envelope's side table carries the issuer key, re-hashed to its id.
+    let side_table = KeySet::from_untrusted_keys([issuer.public_key()]).expect("side table");
+    assert!(side_table.resolve(&issuer.public_key().id()).is_some());
+    // The Capability role pins another key only.
+    let keys = capability_keys([Keypair::generate().public_key()]);
+    let clock = crate::FixedClock::new(150);
+
+    assert_eq!(
+        verify_capability(&token, &keys, &clock).map(|verified| verified.id().to_string()),
+        Err(CapabilityError::UntrustedIssuer)
+    );
+    // Refused before signature work: a broken signature still reports the
+    // trust failure, not a signature failure.
+    token.signature = direct_token("cap-unrelated", &issuer, &issuer).signature;
+    assert_eq!(
+        verify_capability(&token, &keys, &clock).map(|verified| verified.id().to_string()),
+        Err(CapabilityError::UntrustedIssuer)
+    );
+}
+
+#[test]
+fn aggregate_root_signed_by_a_trusted_key_other_than_the_issuer_is_refused(
+) -> Result<(), CapabilityError> {
+    let root_issuer = Keypair::generate();
+    let child_issuer = Keypair::generate();
+    let root_subject = Keypair::generate();
+    let delegatee = Keypair::generate();
+    let root = CapabilityToken::sign_aggregate_family_root(
+        CapabilityTokenBody {
+            id: "cap-aggregate-foreign-root".to_string(),
+            issuer: root_issuer.public_key(),
+            subject: root_subject.public_key(),
+            scope: delegable_scope(),
+            issued_at: 100,
+            expires_at: 200,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        4,
+        &root_issuer,
+    )
+    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    let receipt = delegate(
+        &root,
+        &ChioScope::default(),
+        &root_subject,
+        &delegatee.public_key(),
+        ScopeAttenuation::empty(),
+        120,
+        [9_u8; 16],
+    )
+    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    let child = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "cap-aggregate-foreign-child".to_string(),
+            issuer: child_issuer.public_key(),
+            subject: delegatee.public_key(),
+            scope: ChioScope::default(),
+            issued_at: 120,
+            expires_at: 190,
+            delegation_chain: receipt.complete_chain(),
+            aggregate_invocation_budget: root.aggregate_invocation_budget.clone(),
+        },
+        &child_issuer,
+    )
+    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    let resolver = |_issuer: &KeyId| None;
+    let mut budgets = InMemoryBudgetRegistry::new();
+    budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
+    // Both issuers are trusted Capability keys, and each token verifies on
+    // its own; only the child's resolved issuer key reaches the root check.
+    let keys = capability_keys([root_issuer.public_key(), child_issuer.public_key()]);
+    let clock = crate::FixedClock::new(150);
+    assert!(verify_capability_with_negotiation(&root, &keys, &clock, &aggregate_peer()).is_ok());
+
+    let result = verify_capability_full_with_root(
+        &child,
+        &keys,
+        &clock,
+        CapabilityFeatureContext {
+            peer: &aggregate_peer(),
+            direct_root: Some(&root),
+        },
+        &resolver,
+        &mut budgets,
+    );
+
+    assert!(
+        matches!(result, Err(CapabilityError::AttenuationViolation(_))),
+        "a family root signed by another trusted key was accepted: {result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn trust_root_resolver_is_keyed_by_issuer_key_id() {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let token = make_attenuated_token("cap-trust-root-key-id", &issuer, &subject);
+    let keys = capability_keys([issuer.public_key()]);
+    let clock = crate::FixedClock::new(150);
+
+    let asked = core::cell::RefCell::new(Vec::new());
+    let root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
+    let recording = |candidate: &KeyId| {
+        asked.borrow_mut().push(*candidate);
+        (*candidate == issuer.public_key().id()).then(|| root_hash.clone())
+    };
+    let verified = verify_capability_with_resolver(&token, &keys, &clock, &recording)
+        .expect("issuer id resolves its trust root");
+    assert_eq!(verified.issuer(), issuer.public_key().id());
+    assert_eq!(asked.borrow().as_slice(), &[issuer.public_key().id()]);
+
+    // A trust root registered under another key id is no trust root.
+    let other = Keypair::generate().public_key().id();
+    let foreign = |candidate: &KeyId| (*candidate == other).then(|| root_hash.clone());
+    assert!(matches!(
+        verify_capability_with_resolver(&token, &keys, &clock, &foreign),
+        Err(CapabilityError::AttenuationViolation(message))
+            if message.contains("no trust-root scope hash registered for issuer")
+    ));
+}
+
+#[test]
+fn verified_capability_carries_the_budget_admission_of_the_verified_token() {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let parent_link = DelegationLink::sign(
+        DelegationLinkBody {
+            capability_id: "parent-of-verified".to_string(),
+            delegator: issuer.public_key(),
+            delegatee: issuer.public_key(),
+            attenuations: Vec::new(),
+            timestamp: 100,
+            scope_hash: None,
+            aggregate_budget: None,
+            cumulative_approval: None,
+        },
+        &issuer,
+    )
+    .expect("sign delegation link");
+    let scope = ChioScope::default();
+    let proof = AttenuationProof {
+        parent_scope_hash: scope_hash(&scope).expect("parent scope hash"),
+        child_scope_hash: scope_hash(&scope).expect("child scope hash"),
+        normalized_subset_proof: compute_attenuation_witness(&scope, &scope)
+            .expect("attenuation witness"),
+    };
+    let token = CapabilityToken::sign_attenuated(
+        CapabilityTokenAttenuationBody {
+            body: CapabilityTokenBody {
+                id: "cap-verified-share".to_string(),
+                issuer: issuer.public_key(),
+                subject: subject.public_key(),
+                scope,
+                issued_at: 100,
+                expires_at: 200,
+                delegation_chain: Vec::from([parent_link]),
+                aggregate_invocation_budget: None,
+            },
+            caveats: Vec::new(),
+            scope_attenuations: Vec::new(),
+            attenuation_proof: proof,
+            budget_share_bps: Some(2_500),
+        },
+        &issuer,
+    )
+    .expect("sign child token");
+    let keys = capability_keys([issuer.public_key()]);
+    let clock = crate::FixedClock::new(150);
+
+    let verified = verify_capability(&token, &keys, &clock).expect("verified");
+    assert_eq!(
+        verified.delegated_budget(),
+        Some(&DelegatedBudget {
+            parent_capability_id: "parent-of-verified".to_string(),
+            requested_share_bps: 2_500,
+        })
+    );
+    assert_eq!(verified.subject(), subject.public_key().id());
+    assert_eq!(verified.issuer(), issuer.public_key().id());
+
+    let mut budgets = InMemoryBudgetRegistry::new();
+    budgets
+        .register_parent(
+            "parent-of-verified".to_string(),
+            crate::MAX_BUDGET_SHARE_BPS,
+        )
+        .expect("register parent");
+    admit_delegated_budget(&verified, &mut budgets).expect("admitted");
+    let split = budgets.split("parent-of-verified").expect("parent split");
+    assert_eq!(split.current_total_child_bps(), Ok(2_500));
+    assert_eq!(split.child_count(), 1);
+
+    // A direct token requests no admission.
+    let direct = direct_token("cap-direct-no-share", &issuer, &subject);
+    let verified_direct = verify_capability(&direct, &keys, &clock).expect("verified");
+    assert_eq!(verified_direct.delegated_budget(), None);
+}
+
+#[test]
+fn admit_delegated_budget_takes_the_verified_value() {
+    // Compile-time pin: admission accepts a `VerifiedCapability`, never a
+    // token. Changing the parameter back to `&CapabilityToken` breaks this
+    // line.
+    let admit: fn(&VerifiedCapability, &mut dyn BudgetRegistry) -> Result<(), CapabilityError> =
+        admit_delegated_budget;
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-admit-type", &issuer, &issuer);
+    let verified = verify_capability(
+        &token,
+        &capability_keys([issuer.public_key()]),
+        &crate::FixedClock::new(150),
+    )
+    .expect("verified");
+    assert_eq!(admit(&verified, &mut NoopBudgetRegistry), Ok(()));
+}
+
+#[test]
+fn live_capability_and_unsealed_receipt_verification_never_report_archive_verified() {
+    use chio_core_types::receipt::body::ChioReceipt;
+
+    // Compile-time pins: live capability verification returns the
+    // signature-verified value and nothing else, and receipt verification
+    // without a sealed inclusion returns a plain verdict. Neither signature
+    // names `SealedCheckpoint`, the only archive-verified type, and that type
+    // has no constructor that a `RoleKeyResolver` alone can reach (see the
+    // compile-fail doctest on `SealedCheckpoint`).
+    let live: fn(
+        &CapabilityToken,
+        &dyn RoleKeyResolver,
+        &dyn Clock,
+    ) -> Result<VerifiedCapability, CapabilityError> = verify_capability;
+    let unsealed_receipt: fn(&ChioReceipt, &PublicKey) -> chio_core_types::Result<bool> =
+        ChioReceipt::verify_signature;
+
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-live-only", &issuer, &issuer);
+    let verified = live(
+        &token,
+        &capability_keys([issuer.public_key()]),
+        &crate::FixedClock::new(150),
+    )
+    .expect("signature verified");
+    assert_eq!(verified.id(), "cap-live-only");
+    let _ = unsealed_receipt;
 }

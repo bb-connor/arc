@@ -24,12 +24,16 @@ use chio_core_types::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair};
 use chio_kernel_core::evaluate::{evaluate, EvaluateInput};
 use chio_kernel_core::guard::PortableToolCallRequest;
 use chio_kernel_core::scope::{resolve_matching_grants, MatchedGrant};
 use chio_kernel_core::{FixedClock, Verdict};
 use proptest::prelude::*;
+
+#[path = "support/role_keys.rs"]
+mod role_keys;
+use role_keys::PinnedRoleKeys;
 
 /// Build a `ProptestConfig` whose case count honours the `PROPTEST_CASES`
 /// environment variable used by the CI lanes (`256` for PR, `4096` for
@@ -134,7 +138,7 @@ fn build_request(
         request_id: "req-property".to_string(),
         tool_name,
         server_id,
-        agent_id: subject_kp.public_key().to_hex(),
+        agent_id: subject_kp.public_key().id().to_hex(),
         arguments,
     }
 }
@@ -214,13 +218,13 @@ proptest! {
             arguments,
         );
         let clock = FixedClock::new(NOW);
-        let trusted = [issuer_kp.public_key()];
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer_kp.public_key()]);
         let guards: [&dyn chio_kernel_core::Guard; 0] = [];
 
         let verdict = evaluate(EvaluateInput {
             request: &request,
             capability: &capability,
-            trusted_issuers: &trusted,
+            keys: &keys,
             clock: &clock,
             guards: &guards,
             session_filesystem_roots: None,
@@ -274,13 +278,13 @@ proptest! {
             arguments,
         );
         let clock = FixedClock::new(NOW);
-        let trusted = [issuer_kp.public_key()];
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer_kp.public_key()]);
         let guards: [&dyn chio_kernel_core::Guard; 0] = [];
 
         let verdict = evaluate(EvaluateInput {
             request: &request,
             capability: &capability,
-            trusted_issuers: &trusted,
+            keys: &keys,
             clock: &clock,
             guards: &guards,
             session_filesystem_roots: None,

@@ -15,6 +15,7 @@ use chio_core_types::capability::{
     },
     token::CapabilityToken,
 };
+use chio_core_types::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 
 use crate::capability_verify::VerifiedCapability;
@@ -301,8 +302,10 @@ impl NormalizedScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NormalizedCapability {
     pub id: String,
-    pub issuer_hex: String,
-    pub subject_hex: String,
+    /// Issuer key id.
+    pub issuer: KeyId,
+    /// Subject key id.
+    pub subject: KeyId,
     pub scope: NormalizedScope,
     pub issued_at: u64,
     pub expires_at: u64,
@@ -350,8 +353,8 @@ impl TryFrom<&CapabilityToken> for NormalizedCapability {
     fn try_from(capability: &CapabilityToken) -> Result<Self, Self::Error> {
         Ok(Self {
             id: capability.id.clone(),
-            issuer_hex: capability.issuer.to_hex(),
-            subject_hex: capability.subject.to_hex(),
+            issuer: capability.issuer.id(),
+            subject: capability.subject.id(),
             scope: NormalizedScope::try_from(&capability.scope)?,
             issued_at: capability.issued_at,
             expires_at: capability.expires_at,
@@ -366,8 +369,8 @@ impl TryFrom<&VerifiedCapability> for NormalizedVerifiedCapability {
         Ok(Self {
             capability: NormalizedCapability {
                 id: verified.id().to_string(),
-                issuer_hex: verified.issuer_hex().to_string(),
-                subject_hex: verified.subject_hex().to_string(),
+                issuer: verified.issuer(),
+                subject: verified.subject(),
                 scope: NormalizedScope::try_from(verified.scope())?,
                 issued_at: verified.issued_at(),
                 expires_at: verified.expires_at(),
@@ -853,9 +856,12 @@ mod tests {
             &issuer,
         )
         .expect("signed fixture");
-        let verified =
-            crate::verify_capability(&token, &[issuer.public_key()], &crate::FixedClock::new(15))
-                .expect("verified fixture");
+        let keys = crate::test_keys::PinnedRoleKeys::pinned(
+            chio_core_types::crypto::AuthorityRole::Capability,
+            [issuer.public_key()],
+        );
+        let verified = crate::verify_capability(&token, &keys, &crate::FixedClock::new(15))
+            .expect("verified fixture");
         let verdict = EvaluationVerdict {
             verdict: Verdict::Allow,
             reason: None,

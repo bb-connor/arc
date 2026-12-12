@@ -9,7 +9,8 @@ use chio_core_types::{
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     },
-    Keypair, PublicKey,
+    crypto::{AuthorityRole, KeyId},
+    Keypair,
 };
 use chio_kernel_core::{
     evaluate, evaluate_full, evaluate_full_with_evidence, evaluate_full_with_root,
@@ -17,6 +18,10 @@ use chio_kernel_core::{
     CapabilityFeatureContext, EvaluateInput, EvaluationVerdict, FixedClock, Guard, GuardContext,
     KernelCoreError, NoopBudgetRegistry, PortableToolCallRequest, Verdict,
 };
+
+#[path = "support/role_keys.rs"]
+mod role_keys;
+use role_keys::PinnedRoleKeys;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -51,15 +56,15 @@ fn bound_token(issuer: &Keypair) -> Result<CapabilityToken> {
         tenant_id: "tenant-a".into(),
         lineage_id: "lineage-a".into(),
         session_id: "session-a".into(),
-        principal_id: issuer.public_key().to_hex(),
+        principal_id: issuer.public_key().id().to_hex(),
         isolation_epoch_id: "epoch-a".into(),
         context_generation: 1,
         workload_id: "workload-a".into(),
         server_id: "workload-server-a".into(),
-        workload_signer_public_key: issuer.public_key().to_hex(),
+        workload_signer_public_key: issuer.public_key().to_text(),
     };
     let token = CapabilityToken::sign_with_security_binding(body(issuer), binding.clone(), issuer)?;
-    assert!(token.verify_integrity_embedded_key()?);
+    assert!(token.verify_signature(&issuer.public_key())?);
     assert_eq!(token.security_binding()?, Some(binding));
     token.validate_time(100)?;
     Ok(token)
@@ -92,23 +97,23 @@ fn evaluate_public_entries(
         request_id: "portable-context-projection".into(),
         tool_name: "inspect".into(),
         server_id: "workload-server-a".into(),
-        agent_id: issuer.public_key().to_hex(),
+        agent_id: issuer.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
     };
     let clock = FixedClock::new(100);
-    let trusted = [issuer.public_key()];
+    let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
     let guards: [&dyn Guard; 1] = [guard];
     let input = || EvaluateInput {
         request: &request,
         capability: token,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
     };
     let peer = CapabilityNegotiation::default();
     let root_hash = scope_hash(&token.scope)?;
-    let resolver = |_: &PublicKey| Some(root_hash.clone());
+    let resolver = |_: &KeyId| Some(root_hash.clone());
     let mut budgets = NoopBudgetRegistry;
     Ok(vec![
         ("evaluate", evaluate(input())),
@@ -168,7 +173,7 @@ fn security_binding_projection_denies_all_portable_evaluators_before_guards() ->
 fn security_binding_projection_preserves_unbound_portable_evaluation() -> Result {
     let issuer = Keypair::from_seed(&[43; 32]);
     let token = CapabilityToken::sign(body(&issuer), &issuer)?;
-    assert!(token.verify_integrity_embedded_key()?);
+    assert!(token.verify_signature(&issuer.public_key())?);
     assert!(token.security_binding()?.is_none());
     let guard = CountingGuard::default();
     for (entry, result) in evaluate_public_entries(&issuer, &token, &guard)? {
@@ -187,12 +192,13 @@ fn security_binding_projection_preserves_verification_for_context_aware_native_a
     let token = bound_token(&issuer)?;
     let peer = CapabilityNegotiation::default();
     let root_hash = scope_hash(&token.scope)?;
-    let resolver = |_: &PublicKey| Some(root_hash.clone());
+    let resolver = |_: &KeyId| Some(root_hash.clone());
     // Native admission retains the original token and independently verifies its
     // authoritative context. This pure cryptographic result is not an Allow.
+    let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
     let verified = verify_capability_full_with_evidence(
         &token,
-        &[issuer.public_key()],
+        &keys,
         &FixedClock::new(100),
         CapabilityEvidenceContext {
             features: CapabilityFeatureContext {

@@ -6,12 +6,16 @@
 
 use crate::formal_aeneas;
 
-/// Time-window classification for capability validity.
+pub use crate::formal_aeneas::NOT_BEFORE_SKEW_SECS;
+
+/// Time-window classification for capability validity. Not-before tolerates
+/// [`NOT_BEFORE_SKEW_SECS`] of issuer clock skew; expiry tolerates none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeWindowStatus {
-    /// `issued_at <= now < expires_at`.
+    /// `issued_at <= now.saturating_add(NOT_BEFORE_SKEW_SECS)`, and
+    /// `now < expires_at`.
     Valid,
-    /// `now < issued_at`.
+    /// `now.saturating_add(NOT_BEFORE_SKEW_SECS) < issued_at`.
     NotYetValid,
     /// `now >= expires_at`.
     Expired,

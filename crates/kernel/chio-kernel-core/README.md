@@ -7,16 +7,44 @@ mobile, and native kernels.
 
 ## Usage
 
-Verify an incoming portable passport before consuming its payload. This small
-example exercises malformed-envelope rejection with a deterministic clock.
-It runs on the host with the crate's existing dependencies.
+Verify a capability token before acting on it. The issuer key is resolved
+under the `Capability` role through a `RoleKeyResolver` you supply, and the
+signature is verified under that resolved key. This example shows that an
+issuer the resolver does not know is refused.
 
 ```rust
-use chio_kernel_core::{verify_passport, FixedClock, VerifyError};
+use chio_core_types::capability::scope::ChioScope;
+use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core_types::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver};
+use chio_kernel_core::{verify_capability, CapabilityError, FixedClock};
 
-let clock = FixedClock::new(1_700_000_000);
-let result = verify_passport(b"{}", &[], &clock);
-assert!(matches!(result, Err(VerifyError::InvalidEnvelope(_))));
+struct NoTrustedKeys;
+impl RoleKeyResolver for NoTrustedKeys {
+    fn resolve(&self, _role: AuthorityRole, _id: &KeyId) -> Option<PublicKey> {
+        None
+    }
+}
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let issuer = Keypair::generate();
+let token = CapabilityToken::sign(
+    CapabilityTokenBody {
+        id: "cap-1".to_string(),
+        issuer: issuer.public_key(),
+        subject: Keypair::generate().public_key(),
+        scope: ChioScope::default(),
+        issued_at: 1_700_000_000,
+        expires_at: 1_700_000_600,
+        delegation_chain: Vec::new(),
+        aggregate_invocation_budget: None,
+    },
+    &issuer,
+)?;
+let clock = FixedClock::new(1_700_000_100);
+let result = verify_capability(&token, &NoTrustedKeys, &clock);
+assert!(matches!(result, Err(CapabilityError::UntrustedIssuer)));
+# Ok(())
+# }
 ```
 
 For tool calls, supply `EvaluateInput` to `evaluate` and inspect its returned
@@ -32,18 +60,28 @@ the corresponding `evaluate_full*` APIs when needed.
 | `revocation-view` | Yes, via `default` | Adds the `arc-swap` snapshot cache; implies `std`. |
 | `kani` | No | Enables the shared types' Kani hash backend. |
 | `fuzz` | No | Exposes receipt replay fuzz helpers; implies `std`. |
-| `dudect` | No | Enables the two timing harnesses; implies `std`. |
+| `dudect` | No | Enables the scope-subset timing harness; implies `std`. |
 
 ## Guarantees
 
-- `evaluate` checks issuer/signature/time, subject binding, scope, and ordered
-  synchronous guards. Guard errors and denial produce a deny verdict.
-- `sign_receipt` checks the supplied content bytes against `content_hash` and
-  checks the signing key. `sign_receipt_with_handle` consumes a signing handle.
+- `evaluate` checks the issuer against the role-resolved issuer key, the
+  signature under that key, the time window, subject binding by key id, scope,
+  and ordered synchronous guards. Guard errors and denial produce a deny
+  verdict.
+- Subject binding compares `agent_id` with the capability subject's key id.
+  The caller must already have proven that the requester holds the subject
+  key; this crate cannot prove possession.
+- Receipts are signed only through a `ReceiptSigner`, which only a
+  `Receipt`-role signer can become. `sign_receipt` checks the supplied content
+  bytes against `content_hash` and checks the signer key id.
+  `sign_receipt_with_handle` consumes a signing handle.
 - `sign_receipt_relaying_trusted_body` trusts the upstream content hash; callers
   own the integrity of that upstream body.
-- `verify_passport` checks envelope/schema, pinned issuer, canonical signature,
-  subject presence, and the validity window.
+- Checkpoints are signed only through a `Checkpoint`-role `CheckpointSigner`
+  and verified under the role-resolved signer key. Verification returns a
+  signature-verified result; an integrity check under an untrusted key table
+  returns a separate type, and no result is archive evidence until seals can
+  be verified.
 
 ## Status
 

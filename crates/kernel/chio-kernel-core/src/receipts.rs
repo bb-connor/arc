@@ -1,24 +1,90 @@
 //! Portable receipt signing.
 //!
-//! Wraps `chio_core_types::receipt::body::ChioReceipt::sign_with_backend` so the kernel core
-//! can produce signed receipts without depending on the `chio-kernel` full
-//! crate's keypair-based helper. Using the `SigningBackend` trait keeps
-//! the FIPS-capable signing path available on every adapter.
+//! Wraps `chio_core_types::receipt::body::ChioReceipt::sign` so the kernel
+//! core can produce signed receipts without depending on the full
+//! `chio-kernel` crate. Every entry point takes a [`ReceiptSigner`], which
+//! only a `Receipt`-role [`RoleSigner`] can become, so no other kernel key
+//! can sign a receipt through this module.
 
 use alloc::string::ToString;
 
-use chio_core_types::crypto::SigningBackend;
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleSigner, Signer};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_core_types::receipt::{body::ChioReceipt, body::ChioReceiptBody};
+
+/// A signer bound to the `Receipt` role.
+///
+/// [`ReceiptSigner::new`] refuses a [`RoleSigner`] whose role is not
+/// [`AuthorityRole::Receipt`] before any key read. The `RoleSigner` also
+/// refuses, by schema digest, every wrapper outside the `Receipt` role, so
+/// the role is checked twice by design: once by type here, once at signing.
+///
+/// Under `cfg(kani)` the proofs build the signer from a model through a
+/// crate-private constructor; the role refusal is then established by the
+/// `RoleSigner` tests in `chio-core-types` (formal assumption
+/// `ASSUME-ROLE-SIGNER-REFUSAL`).
+#[derive(Clone, Copy)]
+pub struct ReceiptSigner<'a> {
+    signer: &'a dyn Signer,
+}
+
+impl<'a> ReceiptSigner<'a> {
+    /// Bind `signer` for receipt signing. Refuses any role but `Receipt`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReceiptSigningError::RoleMismatch`] when `signer.role()` is not
+    /// [`AuthorityRole::Receipt`].
+    pub fn new(signer: &'a RoleSigner) -> Result<Self, ReceiptSigningError> {
+        match signer.role() {
+            AuthorityRole::Receipt => Ok(Self { signer }),
+            role => Err(ReceiptSigningError::RoleMismatch { role }),
+        }
+    }
+
+    /// Model constructor for the proofs; no other path builds a signer that
+    /// is not a `Receipt`-role [`RoleSigner`].
+    #[cfg(kani)]
+    pub(crate) fn from_model(signer: &'a dyn Signer) -> Self {
+        Self { signer }
+    }
+
+    /// The signing key's public key.
+    ///
+    /// # Errors
+    ///
+    /// [`ReceiptSigningError::SigningFailed`] when the signer cannot report
+    /// its key.
+    pub fn public_key(&self) -> Result<PublicKey, ReceiptSigningError> {
+        self.signer
+            .public_key()
+            .map_err(|error| ReceiptSigningError::SigningFailed(error.to_string()))
+    }
+
+    fn as_signer(&self) -> &'a dyn Signer {
+        self.signer
+    }
+}
+
+impl core::fmt::Debug for ReceiptSigner<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ReceiptSigner")
+    }
+}
 
 /// Errors raised by [`sign_receipt`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReceiptSigningError {
-    /// The receipt body's `kernel_key` does not match the signing backend's
-    /// public key. Signing would succeed but verification against the
-    /// embedded `kernel_key` would then fail; we fail early to catch
-    /// config drift.
-    KernelKeyMismatch,
+    /// The [`RoleSigner`] offered to [`ReceiptSigner::new`] is bound to
+    /// another role.
+    RoleMismatch {
+        /// The role the signer is bound to.
+        role: AuthorityRole,
+    },
+    /// The receipt body names a signer key id other than the signer's. The
+    /// check runs before signing, and the core signing path repeats it
+    /// against the key the signature was made with.
+    SignerKeyMismatch,
     /// The body's claimed `content_hash` does not match the hash the signer
     /// recomputed over the bound canonical content. WYSIWYS fail-closed gate:
     /// closes render-A / sign-B forgeries. Carries the recomputed and claimed
@@ -47,7 +113,7 @@ pub enum ReceiptSigningError {
 /// fail-closed). On the production path a caller cannot render content `A` to
 /// a human while submitting a body claiming the hash of content `B`.
 ///
-/// The recompute runs **before** the kernel-key check and before any signing
+/// The recompute runs **before** the signer-key check and before any signing
 /// work, so a hash mismatch can never reach the signer.
 ///
 /// For the move-only, one-time API that binds a signature to a single evaluated
@@ -57,21 +123,21 @@ pub enum ReceiptSigningError {
 /// do **not** hold the content preimage, see
 /// [`sign_receipt_relaying_trusted_body`].
 ///
-/// The `body.kernel_key` must equal `backend.public_key()`; otherwise we fail
-/// fast with [`ReceiptSigningError::KernelKeyMismatch`] so the caller doesn't
-/// produce a receipt whose signature cannot be verified.
+/// The key id of `body.kernel_key` must equal the signer's key id; otherwise
+/// signing is refused with [`ReceiptSigningError::SignerKeyMismatch`] before
+/// any signing work.
 ///
 /// # Errors
 ///
 /// - [`ReceiptSigningError::ContentHashMismatch`] when the body's claimed
 ///   `content_hash` does not match `sha256_hex(canonical_content)`.
-/// - [`ReceiptSigningError::KernelKeyMismatch`] when `body.kernel_key` does not
-///   match `backend.public_key()`.
-/// - [`ReceiptSigningError::SigningFailed`] when the backend identity cannot be
+/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.kernel_key` does not
+///   name the signer's key id.
+/// - [`ReceiptSigningError::SigningFailed`] when the signer identity cannot be
 ///   read or canonical signing fails.
 pub fn sign_receipt(
     body: ChioReceiptBody,
-    backend: &dyn SigningBackend,
+    signer: &ReceiptSigner<'_>,
     canonical_content: &[u8],
 ) -> Result<ChioReceipt, ReceiptSigningError> {
     // Recompute-and-refuse FIRST, inside the trust boundary, before any
@@ -97,10 +163,10 @@ pub fn sign_receipt(
         });
     }
 
-    sign_receipt_relaying_trusted_body(body, backend)
+    sign_receipt_relaying_trusted_body(body, signer)
 }
 
-/// Sign a receipt body using the given [`SigningBackend`] **without**
+/// Sign a receipt body with the given [`ReceiptSigner`] **without**
 /// recomputing `content_hash` from a content preimage.
 ///
 /// This trusts the caller-supplied `body.content_hash`. It exists **only** for
@@ -120,21 +186,21 @@ pub fn sign_receipt(
 /// where caller `content_hash` is trusted, rather than that trust being the
 /// silent default of `sign_receipt`.
 ///
-/// The `body.kernel_key` must equal `backend.public_key()`; otherwise we
-/// fail fast with [`ReceiptSigningError::KernelKeyMismatch`] so the caller
-/// doesn't produce a receipt whose signature cannot be verified.
+/// The key id of `body.kernel_key` must equal the signer's key id; otherwise
+/// signing is refused with [`ReceiptSigningError::SignerKeyMismatch`] before
+/// any signing work.
 ///
 /// # Errors
 ///
-/// - [`ReceiptSigningError::KernelKeyMismatch`] when `body.kernel_key` does not
-///   match `backend.public_key()`.
-/// - [`ReceiptSigningError::SigningFailed`] when the backend identity cannot be
+/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.kernel_key` does not
+///   name the signer's key id.
+/// - [`ReceiptSigningError::SigningFailed`] when the signer identity cannot be
 ///   read or canonical signing fails.
 pub fn sign_receipt_relaying_trusted_body(
     body: ChioReceiptBody,
-    backend: &dyn SigningBackend,
+    signer: &ReceiptSigner<'_>,
 ) -> Result<ChioReceipt, ReceiptSigningError> {
-    let backend_key = match backend.public_key() {
+    let signer_key = match signer.as_signer().public_key() {
         Ok(key) => key,
         Err(error) => {
             // The proof models the refusal, not the rendering of its error.
@@ -150,33 +216,42 @@ pub fn sign_receipt_relaying_trusted_body(
             return Err(ReceiptSigningError::SigningFailed(error.to_string()));
         }
     };
-    let key_mismatch =
-        body.kernel_key.algorithm() != backend_key.algorithm() || body.kernel_key != backend_key;
+    // One 32-byte key id comparison, before any signing work.
+    let key_mismatch = body.kernel_key.id() != signer_key.id();
     // The proof models authorization and signing, not heap reclamation. Keep
     // the actual comparison but omit recursive key drop on either branch.
     #[cfg(kani)]
-    core::mem::forget(backend_key);
+    core::mem::forget(signer_key);
     if key_mismatch {
         #[cfg(kani)]
         core::mem::forget(body);
 
-        return Err(ReceiptSigningError::KernelKeyMismatch);
+        return Err(ReceiptSigningError::SignerKeyMismatch);
     }
 
     #[cfg(kani)]
     {
         // Kani cannot practically symbolically execute the serde/RFC 8785
         // canonicalization stack. This model still exercises the successful
-        // public branch: matching kernel key, backend signing, and field
+        // public branch: matching signer key, signing, the post-sign identity
+        // check production makes in `ChioReceipt::sign`, and field
         // preservation into the returned receipt. Move every body field, as
         // production does, so this model neither resets metadata nor retains
         // discarded fields whose destructors inflate the proof state.
-        let model_wrapper = chio_core_types::crypto::SigningWrapper::from_digests([0; 32], [0; 32]);
-        let signature = backend
-            .sign_bytes(chio_core_types::crypto::SigningMessage::of_wrapper(
+        let model_wrapper = chio_core_types::crypto::SigningWrapper::from_digests([0; 64], [0; 64]);
+        let outcome = signer
+            .as_signer()
+            .sign(chio_core_types::crypto::SigningMessage::of_wrapper(
                 &model_wrapper,
             ))
             .map_err(|error| ReceiptSigningError::SigningFailed(error.to_string()))?;
+        if outcome.public_key.id() != body.kernel_key.id() {
+            core::mem::forget(outcome);
+            core::mem::forget(body);
+            return Err(ReceiptSigningError::SignerKeyMismatch);
+        }
+        let signature = outcome.signature;
+        core::mem::forget(outcome.public_key);
         return Ok(ChioReceipt {
             id: body.id,
             timestamp: body.timestamp,
@@ -205,8 +280,10 @@ pub fn sign_receipt_relaying_trusted_body(
     }
 
     #[cfg(not(kani))]
-    ChioReceipt::sign_with_backend(body, backend)
-        .map_err(|error| ReceiptSigningError::SigningFailed(error.to_string()))
+    ChioReceipt::sign(body, signer.as_signer()).map_err(|error| match error {
+        chio_core_types::Error::SignerKeyMismatch => ReceiptSigningError::SignerKeyMismatch,
+        other => ReceiptSigningError::SigningFailed(other.to_string()),
+    })
 }
 
 /// WYSIWYS receipt signing bound to a *specific* evaluated artifact via a
@@ -224,7 +301,7 @@ pub fn sign_receipt_relaying_trusted_body(
 /// The kernel `build_and_sign_receipt` path and the mpsc signing task both route
 /// through here, so every signature the kernel mints recomputes
 /// `content_hash` inside the trust boundary and is bound to a single artifact.
-/// The kernel key check from [`sign_receipt`] still applies.
+/// The signer key check from [`sign_receipt`] still applies.
 ///
 /// # Content source
 ///
@@ -238,13 +315,13 @@ pub fn sign_receipt_relaying_trusted_body(
 ///
 /// - [`ReceiptSigningError::ContentHashMismatch`] when the body's claimed
 ///   `content_hash` does not match the handle's recomputed hash.
-/// - [`ReceiptSigningError::KernelKeyMismatch`] when `body.kernel_key` does not
-///   match `backend.public_key()`.
-/// - [`ReceiptSigningError::SigningFailed`] when the backend identity cannot be
+/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.kernel_key` does not
+///   name the signer's key id.
+/// - [`ReceiptSigningError::SigningFailed`] when the signer identity cannot be
 ///   read or canonical signing fails.
 pub fn sign_receipt_with_handle(
     body: ChioReceiptBody,
-    backend: &dyn SigningBackend,
+    signer: &ReceiptSigner<'_>,
     handle: ReceiptSigningHandle,
 ) -> Result<ChioReceipt, ReceiptSigningError> {
     // Consume the handle by value (enforcing one-time use per signature) and
@@ -253,5 +330,5 @@ pub fn sign_receipt_with_handle(
     // mismatch with `body.content_hash`, which is exactly the handle's
     // recompute-and-refuse contract.
     let (_recomputed_hash, canonical_content) = handle.into_parts();
-    sign_receipt(body, backend, &canonical_content)
+    sign_receipt(body, signer, &canonical_content)
 }

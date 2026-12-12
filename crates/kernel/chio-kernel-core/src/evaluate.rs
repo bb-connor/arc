@@ -4,8 +4,10 @@
 //! sync checks that do not require I/O or mutable kernel state:
 //!
 //! 1. Issuer trust + signature + time-bound verification via
-//!    [`crate::capability_verify::verify_capability`].
-//! 2. Subject-binding check (agent_id == capability.subject hex).
+//!    [`crate::capability_verify::verify_capability`], with the issuer key
+//!    resolved under the `Capability` role.
+//! 2. Subject-binding check: `agent_id`, parsed as a strict key id, equals
+//!    the capability subject's key id.
 //! 3. Portable scope match via [`crate::scope::resolve_matching_grants`].
 //! 4. Guard pipeline: every registered guard is invoked in order;
 //!    fail-closed on error or `Deny`.
@@ -24,6 +26,17 @@
 //! Callers (`chio-kernel::ChioKernel::evaluate_tool_call`, the browser
 //! and mobile adapters) wrap this pure core in the I/O checks they need.
 //!
+//! # Subject possession is the caller's obligation
+//!
+//! The subject check compares `request.agent_id` with the capability subject.
+//! Nothing in this crate proves that the caller holds the subject's key: the
+//! verified caller type and the proof of possession live in `std` crates that
+//! this `no_std` core cannot depend on. Every caller of an `evaluate*` entry
+//! point must have proven possession of the subject key (a subject proof or
+//! an equivalent transport binding) for the request before it sets
+//! `agent_id`, and must refuse the request when it has not. Without that
+//! proof, `agent_id` is a claim, and a bearer of the token passes the check.
+//!
 //! Verified-core boundary note:
 //! `formal/proof-manifest.toml` names this module as covered Rust surface for
 //! the current bounded verified core. The covered semantics stop at pure
@@ -36,12 +49,12 @@ use alloc::string::{String, ToString};
 use chio_core_types::capability::{
     features::CapabilityNegotiation, scope::ChioScope, token::CapabilityToken,
 };
-use chio_core_types::crypto::PublicKey;
+use chio_core_types::crypto::{KeyId, RoleKeyResolver};
 
 use crate::budget_split::{BudgetRegistry, NoopBudgetRegistry};
 use crate::capability_verify::{
-    admit_delegated_budget, verify_capability_with_budgets, CapabilityError, TrustRootResolver,
-    VerifiedCapability,
+    admit_delegated_budget, verify_capability_with_budgets, CapabilityError, SecurityBindingState,
+    TrustRootResolver, VerifiedCapability,
 };
 use crate::clock::Clock;
 use crate::guard::{Guard, GuardContext, PortableToolCallRequest};
@@ -55,11 +68,17 @@ use crate::{guard_projection_allows_continuation, guard_step_admits, GuardStep};
 /// without breaking the public signature.
 pub struct EvaluateInput<'a> {
     /// Tool call request being evaluated.
+    ///
+    /// `request.agent_id` must be the capability subject's key id in strict
+    /// hex (64 lowercase characters), and the caller must already have proven
+    /// that the requester holds that subject key. This crate compares the id;
+    /// it cannot prove possession (see the module docs).
     pub request: &'a PortableToolCallRequest,
     /// The capability token authorising this call.
     pub capability: &'a CapabilityToken,
-    /// Trusted issuer public keys (typically CA + kernel + authority).
-    pub trusted_issuers: &'a [PublicKey],
+    /// Trusted keys by role. The capability issuer is resolved under the
+    /// `Capability` role (typically the CA, kernel and authority keys).
+    pub keys: &'a dyn RoleKeyResolver,
     /// Clock used for time-bound enforcement.
     pub clock: &'a dyn Clock,
     /// Guard pipeline. Evaluated in order, fail-closed on deny or error.
@@ -121,8 +140,9 @@ impl EvaluationVerdict {
 pub enum KernelCoreError {
     /// Capability signature or issuer trust failed.
     InvalidCapability(CapabilityError),
-    /// Subject mismatch: `request.agent_id` != `capability.subject`.
-    SubjectMismatch { expected: String, actual: String },
+    /// Subject mismatch: `request.agent_id` is not the capability subject's
+    /// key id in strict hex. A malformed `agent_id` is a mismatch.
+    SubjectMismatch { expected: KeyId, actual: String },
     /// No grant in scope covers the requested tool/server.
     OutOfScope { tool: String, server: String },
     /// Portable scope matching failed closed on an unsupported constraint.
@@ -169,7 +189,7 @@ impl KernelCoreError {
                 let mut out = String::from("request agent ");
                 out.push_str(actual);
                 out.push_str(" does not match capability subject ");
-                out.push_str(expected);
+                out.push_str(&expected.to_hex());
                 out
             }
             KernelCoreError::OutOfScope { tool, server } => {
@@ -242,7 +262,8 @@ fn resolve_matched_grant_index(
 /// Performs in order:
 ///
 /// 1. Capability signature / issuer / time-bound verification.
-/// 2. Subject binding (agent_id match).
+/// 2. Subject binding: `agent_id` equals the capability subject key id. The
+///    caller must have proven possession of that key first (module docs).
 /// 3. Portable scope match.
 /// 4. Guard pipeline (fail-closed).
 ///
@@ -283,7 +304,7 @@ pub fn evaluate_with_budgets(
     let mut verify_only_budgets = NoopBudgetRegistry;
     let verified = match verify_capability_with_budgets(
         input.capability,
-        input.trusted_issuers,
+        input.keys,
         input.clock,
         &mut verify_only_budgets,
     ) {
@@ -353,7 +374,7 @@ pub fn evaluate_full_with_evidence(
     let mut verify_only_budgets = NoopBudgetRegistry;
     let verified = match crate::capability_verify::verify_capability_full_with_evidence(
         input.capability,
-        input.trusted_issuers,
+        input.keys,
         input.clock,
         evidence,
         trust_root,
@@ -365,7 +386,7 @@ pub fn evaluate_full_with_evidence(
             return deny(core_err, None, None);
         }
     };
-    if input.capability.aggregate_invocation_budget.is_some() {
+    if verified.uses_aggregate_budget() {
         return deny(
             KernelCoreError::UnsupportedCapabilityFeature {
                 feature: "aggregate invocation enforcement".to_string(),
@@ -374,7 +395,7 @@ pub fn evaluate_full_with_evidence(
             Some(verified),
         );
     }
-    if input.capability.scope.has_cumulative_approval() {
+    if verified.uses_cumulative_approval() {
         return deny(
             KernelCoreError::UnsupportedCapabilityFeature {
                 feature: "cumulative approval enforcement".to_string(),
@@ -395,8 +416,9 @@ fn finish_verified_evaluation(
     // Pure verification is shared with native admission, which retains the
     // original token and enforces an authoritative security context. Portable
     // evaluation has no such context and must refuse before guards or budgets.
-    match input.capability.security_binding() {
-        Ok(Some(_)) => {
+    // Every value read from here on comes from the verified capability.
+    match verified.security_binding() {
+        SecurityBindingState::Bound => {
             return deny(
                 KernelCoreError::UnsupportedCapabilityFeature {
                     feature: "authenticated security context".to_string(),
@@ -405,11 +427,11 @@ fn finish_verified_evaluation(
                 None,
             );
         }
-        Ok(None) => {}
-        Err(error) => {
+        SecurityBindingState::Absent => {}
+        SecurityBindingState::Invalid(reason) => {
             return deny(
                 KernelCoreError::InvalidCapability(CapabilityError::AttenuationViolation(
-                    error.to_string(),
+                    reason.clone(),
                 )),
                 None,
                 None,
@@ -417,10 +439,13 @@ fn finish_verified_evaluation(
         }
     }
 
-    // Step 2: subject binding.
-    if verified.subject_hex() != input.request.agent_id {
+    // Step 2: subject binding, typed. `agent_id` must parse as a strict key
+    // id; a malformed id is a mismatch, never a string comparison.
+    let subject_matches =
+        KeyId::from_hex(&input.request.agent_id).is_ok_and(|agent| agent == verified.subject());
+    if !subject_matches {
         let core_err = KernelCoreError::SubjectMismatch {
-            expected: verified.subject_hex().to_string(),
+            expected: verified.subject(),
             actual: input.request.agent_id.clone(),
         };
         return deny(core_err, None, Some(verified));
@@ -475,7 +500,7 @@ fn finish_verified_evaluation(
 
     // Step 5: mutate delegated sibling budget only after every deny-capable
     // local check has passed.
-    if let Err(error) = admit_delegated_budget(input.capability, budgets) {
+    if let Err(error) = admit_delegated_budget(&verified, budgets) {
         let core_err = KernelCoreError::InvalidCapability(error);
         return deny(core_err, Some(matched_grant_index), Some(verified));
     }
@@ -504,6 +529,7 @@ fn deny(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_keys::PinnedRoleKeys;
     use crate::{BudgetRegistry, InMemoryBudgetRegistry, MAX_BUDGET_SHARE_BPS};
     use alloc::vec;
     use chio_core_types::capability::{
@@ -513,7 +539,7 @@ mod tests {
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core_types::crypto::Keypair;
+    use chio_core_types::crypto::{AuthorityRole, Keypair};
 
     fn grant(server_id: &str, tool_name: &str) -> ToolGrant {
         ToolGrant {
@@ -629,15 +655,15 @@ mod tests {
         let subject = Keypair::generate();
         let capability = direct_capability(&issuer, &subject);
         let mut request = request();
-        request.agent_id = subject.public_key().to_hex();
-        let trusted = [issuer.public_key()];
+        request.agent_id = subject.public_key().id().to_hex();
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
         let clock = crate::FixedClock::new(150);
         let guards = [guard];
 
         evaluate(EvaluateInput {
             request: &request,
             capability: &capability,
-            trusted_issuers: &trusted,
+            keys: &keys,
             clock: &clock,
             guards: &guards,
             session_filesystem_roots: None,
@@ -722,8 +748,8 @@ mod tests {
         let parent_capability_id = "parent-capability";
         let capability = delegated_capability(&issuer, &subject, parent_capability_id);
         let mut request = request();
-        request.agent_id = wrong_agent.public_key().to_hex();
-        let trusted = [issuer.public_key()];
+        request.agent_id = wrong_agent.public_key().id().to_hex();
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
         let clock = crate::FixedClock::new(150);
         let guards: [&dyn Guard; 0] = [];
         let mut budgets = InMemoryBudgetRegistry::new();
@@ -737,7 +763,7 @@ mod tests {
             EvaluateInput {
                 request: &request,
                 capability: &capability,
-                trusted_issuers: &trusted,
+                keys: &keys,
                 clock: &clock,
                 guards: &guards,
                 session_filesystem_roots: None,
@@ -762,12 +788,12 @@ mod tests {
         let parent_capability_id = "parent-capability-full";
         let capability = delegated_capability(&issuer, &subject, parent_capability_id);
         let mut request = request();
-        request.agent_id = wrong_agent.public_key().to_hex();
-        let trusted = [issuer.public_key()];
+        request.agent_id = wrong_agent.public_key().id().to_hex();
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
         let clock = crate::FixedClock::new(150);
         let guards: [&dyn Guard; 0] = [];
         let peer = CapabilityNegotiation::t1_default();
-        let trust_roots = |_issuer: &chio_core_types::crypto::PublicKey| None;
+        let trust_roots = |_issuer: &KeyId| None;
         let mut budgets = InMemoryBudgetRegistry::new();
         if let Err(error) =
             budgets.register_parent(parent_capability_id.to_string(), MAX_BUDGET_SHARE_BPS)
@@ -779,7 +805,7 @@ mod tests {
             EvaluateInput {
                 request: &request,
                 capability: &capability,
-                trusted_issuers: &trusted,
+                keys: &keys,
                 clock: &clock,
                 guards: &guards,
                 session_filesystem_roots: None,
@@ -826,21 +852,21 @@ mod tests {
             Err(error) => panic!("failed to sign aggregate capability: {error}"),
         };
         let mut request = request();
-        request.agent_id = subject.public_key().to_hex();
-        let trusted = [issuer.public_key()];
+        request.agent_id = subject.public_key().id().to_hex();
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
         let clock = crate::FixedClock::new(150);
         let guards: [&dyn Guard; 0] = [];
         let mut peer = CapabilityNegotiation::v1_default();
         peer.features
             .insert(AGGREGATE_INVOCATION_BUDGET.to_string(), true);
-        let trust_roots = |_issuer: &chio_core_types::crypto::PublicKey| None;
+        let trust_roots = |_issuer: &KeyId| None;
         let mut budgets = InMemoryBudgetRegistry::new();
 
         let verdict = evaluate_full(
             EvaluateInput {
                 request: &request,
                 capability: &capability,
-                trusted_issuers: &trusted,
+                keys: &keys,
                 clock: &clock,
                 guards: &guards,
                 session_filesystem_roots: None,
@@ -853,5 +879,172 @@ mod tests {
         assert!(verdict.is_deny());
         assert!(verdict.reason.as_deref().is_some_and(|reason| reason
             .contains("unsupported on this runtime: aggregate invocation enforcement")));
+    }
+
+    fn evaluate_direct(
+        issuer: &Keypair,
+        capability: &CapabilityToken,
+        agent_id: &str,
+    ) -> EvaluationVerdict {
+        let mut request = request();
+        request.agent_id = agent_id.to_string();
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
+        let clock = crate::FixedClock::new(150);
+        let guards: [&dyn Guard; 0] = [];
+        evaluate(EvaluateInput {
+            request: &request,
+            capability,
+            keys: &keys,
+            clock: &clock,
+            guards: &guards,
+            session_filesystem_roots: None,
+        })
+    }
+
+    #[test]
+    fn agent_id_not_in_strict_key_id_hex_is_refused() {
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate();
+        let capability = direct_capability(&issuer, &subject);
+        let strict_subject_id = subject.public_key().id().to_hex();
+        let allowed = evaluate_direct(&issuer, &capability, &strict_subject_id);
+        assert!(allowed.is_allow(), "control: the strict id is admitted");
+
+        let malformed = [
+            strict_subject_id.to_uppercase(),
+            alloc::format!("0x{strict_subject_id}"),
+            strict_subject_id[..63].to_string(),
+            alloc::format!("{strict_subject_id}0"),
+            subject.public_key().to_text(),
+            alloc::format!(" {strict_subject_id}"),
+            String::new(),
+        ];
+        for agent_id in malformed {
+            let verdict = evaluate_direct(&issuer, &capability, &agent_id);
+            assert!(
+                verdict.is_deny(),
+                "malformed agent id {agent_id:?} admitted"
+            );
+            let expected = KernelCoreError::SubjectMismatch {
+                expected: subject.public_key().id(),
+                actual: agent_id.clone(),
+            }
+            .deny_reason();
+            assert_eq!(verdict.reason.as_deref(), Some(expected.as_str()));
+            assert_eq!(verdict.matched_grant_index, None);
+        }
+    }
+
+    #[test]
+    fn agent_id_of_another_key_is_refused() {
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate();
+        let other = Keypair::generate();
+        let capability = direct_capability(&issuer, &subject);
+        let expected_suffix = alloc::format!(
+            "does not match capability subject {}",
+            subject.public_key().id().to_hex()
+        );
+
+        for agent in [&other, &issuer] {
+            let verdict = evaluate_direct(&issuer, &capability, &agent.public_key().id().to_hex());
+            assert!(verdict.is_deny());
+            assert!(verdict
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.ends_with(&expected_suffix)));
+        }
+    }
+
+    #[test]
+    fn security_bound_flag_comes_from_the_verified_capability() {
+        use chio_core_types::capability::caveat::{
+            CapabilitySecurityBinding, CAPABILITY_SECURITY_BINDING_SCHEMA,
+        };
+
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate();
+        let binding = CapabilitySecurityBinding {
+            schema: CAPABILITY_SECURITY_BINDING_SCHEMA.to_string(),
+            tenant_id: "tenant-a".to_string(),
+            lineage_id: "lineage-a".to_string(),
+            session_id: "session-a".to_string(),
+            principal_id: subject.public_key().id().to_hex(),
+            isolation_epoch_id: "epoch-a".to_string(),
+            context_generation: 1,
+            workload_id: "workload-a".to_string(),
+            server_id: "srv-a".to_string(),
+            workload_signer_public_key: issuer.public_key().to_text(),
+        };
+        let bound = CapabilityToken::sign_with_security_binding(
+            CapabilityTokenBody {
+                id: "bound-capability".to_string(),
+                issuer: issuer.public_key(),
+                subject: subject.public_key(),
+                scope: ChioScope {
+                    grants: vec![grant("srv-a", "echo")],
+                    resource_grants: vec![],
+                    prompt_grants: vec![],
+                },
+                issued_at: 100,
+                expires_at: 200,
+                delegation_chain: vec![],
+                aggregate_invocation_budget: None,
+            },
+            binding,
+            &issuer,
+        )
+        .unwrap();
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
+        let clock = crate::FixedClock::new(150);
+
+        // The verifier records the binding of the token it verified.
+        let verified = crate::verify_capability(&bound, &keys, &clock).unwrap();
+        assert_eq!(verified.security_binding(), &SecurityBindingState::Bound);
+        let unbound = direct_capability(&issuer, &subject);
+        let verified_unbound = crate::verify_capability(&unbound, &keys, &clock).unwrap();
+        assert_eq!(
+            verified_unbound.security_binding(),
+            &SecurityBindingState::Absent
+        );
+
+        // The post-verify step reads the verified flag, not the token: the
+        // unbound token with a verified value that says "bound" is refused.
+        let mut request = request();
+        request.agent_id = subject.public_key().id().to_hex();
+        let guards: [&dyn Guard; 0] = [];
+        let input = || EvaluateInput {
+            request: &request,
+            capability: &unbound,
+            keys: &keys,
+            clock: &clock,
+            guards: &guards,
+            session_filesystem_roots: None,
+        };
+        let mut budgets = NoopBudgetRegistry;
+        assert!(
+            finish_verified_evaluation(input(), verified_unbound.clone(), &mut budgets).is_allow()
+        );
+        let mut flagged = verified_unbound;
+        flagged.set_security_binding_for_test(SecurityBindingState::Bound);
+        let verdict = finish_verified_evaluation(input(), flagged, &mut budgets);
+        assert!(verdict.is_deny());
+        assert!(verdict.verified.is_none());
+        assert!(verdict
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("authenticated security context")));
+
+        // The bound token itself is refused on the public path.
+        request.agent_id = subject.public_key().id().to_hex();
+        let verdict = evaluate(EvaluateInput {
+            request: &request,
+            capability: &bound,
+            keys: &keys,
+            clock: &clock,
+            guards: &guards,
+            session_filesystem_roots: None,
+        });
+        assert!(verdict.is_deny());
     }
 }

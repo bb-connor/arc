@@ -11,11 +11,15 @@ use chio_core_types::capability::{
         CHIO_CAPABILITY_SCHEMA,
     },
 };
-use chio_core_types::crypto::{Keypair, PublicKey, Signature};
+use chio_core_types::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, Signature};
 use chio_kernel_core::{
-    verify_capability_full_with_evidence, CapabilityEvidenceContext, CapabilityFeatureContext,
-    FixedClock, NoopBudgetRegistry,
+    verify_capability_full_with_evidence, CapabilityError, CapabilityEvidenceContext,
+    CapabilityFeatureContext, FixedClock, NoopBudgetRegistry, VerifiedCapability,
 };
+
+#[path = "support/role_keys.rs"]
+mod role_keys;
+use role_keys::PinnedRoleKeys;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -160,10 +164,11 @@ fn accepted(
     peer: &CapabilityNegotiation,
 ) -> Result<bool> {
     let root_hash = scope_hash(&f.root.scope)?;
-    let resolver = |_: &PublicKey| Some(root_hash.clone());
+    let resolver = |_: &KeyId| Some(root_hash.clone());
+    let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
     Ok(verify_capability_full_with_evidence(
         leaf,
-        &[f.issuer.public_key()],
+        &keys,
         &FixedClock::new(150),
         CapabilityEvidenceContext {
             features: CapabilityFeatureContext {
@@ -178,18 +183,19 @@ fn accepted(
     .is_ok())
 }
 
-fn lineage_refusal(
+fn verify_with_root(
     f: &Fixture,
     ancestors: &[CapabilityToken],
     leaf: &CapabilityToken,
     direct_root: Option<&CapabilityToken>,
-) -> Result<String> {
+) -> Result<std::result::Result<VerifiedCapability, CapabilityError>> {
     let root_hash = scope_hash(&f.root.scope)?;
-    let resolver = |_: &PublicKey| Some(root_hash.clone());
+    let resolver = |_: &KeyId| Some(root_hash.clone());
+    let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
     let peer = CapabilityNegotiation::v1_default();
-    let result = verify_capability_full_with_evidence(
+    Ok(verify_capability_full_with_evidence(
         leaf,
-        &[f.issuer.public_key()],
+        &keys,
         &FixedClock::new(150),
         CapabilityEvidenceContext {
             features: CapabilityFeatureContext {
@@ -200,9 +206,17 @@ fn lineage_refusal(
         },
         &resolver,
         &mut NoopBudgetRegistry,
-    );
-    match result {
-        Err(chio_kernel_core::CapabilityError::AttenuationViolation(reason)) => Ok(reason),
+    ))
+}
+
+fn lineage_refusal(
+    f: &Fixture,
+    ancestors: &[CapabilityToken],
+    leaf: &CapabilityToken,
+    direct_root: Option<&CapabilityToken>,
+) -> Result<String> {
+    match verify_with_root(f, ancestors, leaf, direct_root)? {
+        Err(CapabilityError::AttenuationViolation(reason)) => Ok(reason),
         other => Err(format!("expected owning lineage refusal, got {other:?}").into()),
     }
 }
@@ -289,7 +303,7 @@ fn signed_lineage_refuses_invalid_link_times_at_the_validity_boundary() -> Resul
 }
 
 #[test]
-fn signed_lineage_refuses_repeated_identity_and_mismatched_negotiated_root() -> Result {
+fn signed_lineage_refuses_repeated_identity() -> Result {
     let f = fixture()?;
     let mut repeated = f.leaf.clone();
     repeated.id = f.child.id.clone();
@@ -299,6 +313,12 @@ fn signed_lineage_refuses_repeated_identity_and_mismatched_negotiated_root() -> 
         error.contains("signed lineage repeats a capability identity"),
         "{error}"
     );
+    Ok(())
+}
+
+#[test]
+fn negotiated_root_with_another_body_is_refused() -> Result {
+    let f = fixture()?;
     let mut another_body = f.root.body();
     another_body.id = "other-root".into();
     let other_root = CapabilityToken::sign(another_body, &f.issuer)?;
@@ -433,5 +453,55 @@ fn a_signed_leaf_cannot_extend_its_parents_validity_or_budget_share() -> Result 
         &oversized,
         &peer
     )?);
+    Ok(())
+}
+
+/// Hedged signing: a negotiated family root re-signed over the same body is
+/// the same root. Identity is the signing body, not the signature bytes.
+#[test]
+fn negotiated_root_resigned_over_the_same_body_is_accepted() -> Result {
+    let f = fixture()?;
+    let mut resigned_root = f.root.clone();
+    resigned_root.signature = resign(&f.issuer, &f.root)?;
+    assert!(resigned_root.verify_signature(&f.issuer.public_key())?);
+    let ancestors = [f.root.clone(), f.child.clone()];
+
+    let verified = verify_with_root(&f, &ancestors, &f.leaf, Some(&resigned_root))?
+        .map_err(|error| format!("re-signed negotiated root refused: {error:?}"))?;
+    assert_eq!(verified.id(), f.leaf.id);
+    Ok(())
+}
+
+/// A parent whose delegation prefix carries re-signed links over the same
+/// link bodies matches the leaf's prefix.
+#[test]
+fn delegation_prefix_with_resigned_links_over_the_same_bodies_is_accepted() -> Result {
+    let f = fixture()?;
+    let mut child = f.child.clone();
+    child.delegation_chain[0] =
+        DelegationLink::sign(f.child.delegation_chain[0].body(), &f.root_key)?;
+    child.signature = resign(&f.issuer, &child)?;
+    let peer = CapabilityNegotiation::v1_default();
+
+    assert!(accepted(&f, &[f.root.clone(), child], &f.leaf, &peer)?);
+    Ok(())
+}
+
+/// A parent whose delegation prefix carries a link with another body, even
+/// one validly signed by the same delegator, does not match the leaf's prefix.
+#[test]
+fn delegation_prefix_with_a_changed_link_body_is_refused() -> Result {
+    let f = fixture()?;
+    let mut child = f.child.clone();
+    let mut changed = f.child.delegation_chain[0].body();
+    changed.timestamp = 105;
+    child.delegation_chain[0] = DelegationLink::sign(changed, &f.root_key)?;
+    child.signature = resign(&f.issuer, &child)?;
+
+    let error = lineage_refusal(&f, &[f.root.clone(), child], &f.leaf, None)?;
+    assert!(
+        error.contains("signed ancestor does not match the exact delegation prefix"),
+        "{error}"
+    );
     Ok(())
 }

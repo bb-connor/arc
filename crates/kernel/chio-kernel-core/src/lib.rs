@@ -33,7 +33,12 @@
 //!   and returns `Ok(Verdict::Allow)` or `Ok(Verdict::Deny { reason })`. No
 //!   I/O, no budget mutation, no revocation lookup.
 //! - [`verify_capability`] -- offline capability verification used by tools
-//!   that only need to inspect a token (no scope, no revocation).
+//!   that only need to inspect a token (no scope, no revocation). The issuer
+//!   key is resolved under the `Capability` role through a
+//!   `RoleKeyResolver`, and the signature is verified under that resolved
+//!   key, never under the key the token carries.
+//! - [`ReceiptSigner`] -- a signer bound to the `Receipt` role; the only
+//!   signer the receipt entry points accept.
 //! - [`sign_receipt`] -- WYSIWYS signing: recompute `content_hash` over the
 //!   supplied canonical content inside the trust boundary and refuse on
 //!   mismatch (fail-closed). The production signing primitive.
@@ -93,11 +98,23 @@ pub mod formal_core;
 pub mod fuzz;
 pub mod guard;
 pub mod normalized;
-pub mod passport_verify;
 pub mod receipts;
 #[cfg(feature = "revocation-view")]
 pub mod revocation_view;
 pub mod scope;
+#[cfg(test)]
+mod test_keys;
+
+/// A build without the `fuzz` feature exports no fuzz surface. The receipt
+/// replay entry point exists only under that feature, and it takes the
+/// pinned key as an argument: no key seed lives in this crate. The fixture
+/// seed belongs to the fuzz harness crate.
+#[cfg_attr(not(feature = "fuzz"), doc = "```compile_fail,E0432")]
+#[cfg_attr(feature = "fuzz", doc = "```ignore")]
+/// use chio_kernel_core::fuzz::fuzz_receipt_log_replay;
+/// ```
+#[cfg(doctest)]
+pub struct DefaultBuildExportsNoFuzzSurface;
 
 pub use budget_split::{
     BudgetRegistry, BudgetSplit, BudgetSplitError, InMemoryBudgetRegistry, NoopBudgetRegistry,
@@ -117,6 +134,9 @@ pub use evaluate::{
     evaluate, evaluate_full, evaluate_full_with_evidence, evaluate_full_with_root,
     evaluate_with_budgets, EvaluateInput, EvaluationVerdict, KernelCoreError,
 };
+pub use evidence_verify::{
+    CheckpointSigner, IntegrityOnlyCheckpoint, SealedCheckpoint, SignatureVerifiedCheckpoint,
+};
 pub use formal_core::{
     budget_charge_admits, budget_commit, budget_increment_admits, budget_precheck,
     composite_quota_authorize, dpop_admits, dpop_freshness_valid, dpop_verification_admits,
@@ -124,7 +144,7 @@ pub use formal_core::{
     guard_step_admits, nonce_admits, quota_maximum_compatible, receipt_fields_coupled,
     revocation_lookup_denies, revocation_snapshot_denies, threshold_distinct_eligible_signers,
     BudgetAdmissionProjectionError, BudgetCommitResult, CompositeQuotaResult, GuardStep,
-    RevocationCheckTarget,
+    RevocationCheckTarget, NOT_BEFORE_SKEW_SECS,
 };
 pub use guard::{Guard, GuardContext, PortableToolCallRequest};
 pub use normalized::{
@@ -133,12 +153,9 @@ pub use normalized::{
     NormalizedResourceGrant, NormalizedRuntimeAssuranceTier, NormalizedScope, NormalizedToolGrant,
     NormalizedVerdict, NormalizedVerifiedCapability,
 };
-pub use passport_verify::{
-    verify_parsed_passport, verify_passport, PortablePassportBody, PortablePassportEnvelope,
-    VerifiedPassport, VerifyError, PORTABLE_PASSPORT_SCHEMA,
-};
 pub use receipts::{
-    sign_receipt, sign_receipt_relaying_trusted_body, sign_receipt_with_handle, ReceiptSigningError,
+    sign_receipt, sign_receipt_relaying_trusted_body, sign_receipt_with_handle, ReceiptSigner,
+    ReceiptSigningError,
 };
 #[cfg(feature = "revocation-view")]
 pub use revocation_view::{
