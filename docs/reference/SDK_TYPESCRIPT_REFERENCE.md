@@ -136,18 +136,19 @@ or signing fails.
 
 Wraps `GET /v1/receipts/query` with TypeScript types and automatic `Bearer` token injection.
 
-Point the client at the trust service's `--web-listen` URL. That listener
-uses the public TLS profile with its own certificate and carries the bearer
-read routes. The trust service's `--listen` address uses the Chio profile,
-which this client does not connect to. `TODO(pq-code)`: card a7i specifies
-`--web-listen`. It is specified and not built.
+Use the HTTPS base URL supplied by the operator. In the proposed split,
+this is the public TLS origin advertised by `--web-advertise-url`.
+`--web-listen` sets the bind address. If web is disabled, do not fall
+back to the Chio control listener. Use a bearer credential with
+`ReceiptsRead` for these queries. `TODO(pq-code)` Verify the split
+against the integrated listener before deployment.
 
 ```typescript
 import { ReceiptQueryClient } from "@chio-protocol/sdk";
 
 const client = new ReceiptQueryClient(
-  "http://localhost:7391",  // trust-control base URL
-  "my-control-token",       // Bearer secret of a trust-control credential
+  "https://receipts.example.com",
+  process.env.RECEIPT_TOKEN!,
 );
 ```
 
@@ -255,7 +256,7 @@ for await (const page of client.paginate({ toolServer: "filesystem" })) {
 ### Example: Fetch All Denied Receipts in a Time Range
 
 ```typescript
-const client = new ReceiptQueryClient("http://localhost:7391", token);
+const client = new ReceiptQueryClient("https://receipts.example.com", token);
 
 const all: ChioReceipt[] = [];
 for await (const page of client.paginate({

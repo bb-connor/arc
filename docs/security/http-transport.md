@@ -56,6 +56,11 @@ separate web listener and give the client its advertised URL.
 | Internal | `internal_listen` in the [access configuration](../reference/TRUST_CONTROL_ACCESS.md) | Cluster peers and admission authority | Chio, leaf from `chio pki issue-leaf` |
 | Web | `--web-listen` with `--web-advertise-url` | Dashboard, wallets, finding clients and SDK receipt queries | Public, `--web-tls-cert` and `--web-tls-key`, P-384 leaf signed by a public CA |
 
+In the proposed split, `--web-listen` names the local socket and
+`--web-advertise-url` names the HTTPS origin clients use. Never give
+clients a wildcard bind address. Keep `--advertise-url` for control and
+cluster communication. See the [deployment checks](../operations/pq-deployment.md#trust-web-deployment-checks-a7i-draft).
+
 Without `--web-listen` the web surface is off. The web listener has no
 operator writes, admin routes, peer routes or metrics. SCIM provisioning
 from an external identity provider is not reachable on web. Both SCIM

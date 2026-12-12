@@ -2,6 +2,14 @@
 
 The receipt query API provides multi-filter, cursor-paginated access to the kernel's signed tool receipt log. It is available both as an HTTP endpoint served by the trust-control server and as a CLI subcommand.
 
+In the proposed listener split, browser and SDK clients use the HTTPS
+origin published as `--web-advertise-url`. The bind address in
+`--web-listen` may be a wildcard. Keep the control URL for operator
+clients. The [listener table](../security/http-transport.md#trust-service-listeners)
+lists the shared reads and their bearer scopes. Snapshot recovery is
+a control operation. A web client cannot invoke it by adding a stronger
+credential.
+
 The trust-control server answers receipt reads from an authenticated query
 snapshot: a process-owned projection of the receipt log that is authenticated
 once, extended by authenticating only what was appended, and recertified on a

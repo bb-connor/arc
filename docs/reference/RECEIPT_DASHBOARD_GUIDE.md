@@ -11,13 +11,17 @@ npm run test
 npm run build
 ```
 
-The build output lands in `crates/products/chio-cli/dashboard/dist/`. The trust-control server serves the `dist/` directory as a static catch-all after all API routes. No separate web server is needed.
+The build output lands in `crates/products/chio-cli/dashboard/dist/`. The proposed web router serves the static dashboard. Unmatched API paths must return 404 instead of dashboard HTML.
 
 The dashboard has no dependency on the `siem` feature flag. It communicates with the trust-control server's existing HTTP API.
 
 ## Accessing the Dashboard
 
-Start the trust-control server, then open `http://localhost:<port>/` in a browser. The server port is set in your Chio configuration.
+For the proposed split, open the HTTPS origin configured by
+`--web-advertise-url`. A control-only service has no dashboard. Confirm
+the deployed version supports the [web listener](../security/http-transport.md#trust-service-listeners)
+before sending a bearer credential. The six shared reads still require
+their respective scopes.
 
 ### Authentication
 
@@ -43,7 +47,7 @@ The left sidebar exposes the following filters:
 - **Outcome**: `allow`, `deny`, `cancelled`, or `incomplete`
 - **Since / Until**: Unix second timestamps for a time range
 
-All filters map directly to the parameters on `GET /v1/receipts/query` (see `docs/RECEIPT_QUERY_API.md`). Changing any filter resets pagination to page 1. Results are shown 50 per page with Previous and Next pagination buttons backed by cursor-based pagination.
+All filters map directly to the parameters on `GET /v1/receipts/query` (see [Receipt Query API](RECEIPT_QUERY_API.md)). Changing any filter resets pagination to page 1. Results are shown 50 per page with Previous and Next pagination buttons backed by cursor-based pagination.
 
 ## Operator Report Summary
 
@@ -60,7 +64,7 @@ This is the primary operator view for "is this agent/tool slice healthy and expo
 
 ## Comptroller Surface Shapes
 
-The in-repo dashboard consumes the comptroller surface response via the
+The dashboard imports comptroller surface types via the
 generated TypeScript binding at `src/generated/comptroller-surface.ts`. This
 file is generated from the canonical JSON Schema at
 `spec/schemas/chio-comptroller/v1/surface-report.schema.json` and must not be
@@ -69,34 +73,23 @@ dashboard source; any shape change is propagated by re-running codegen from the
 schema.
 
 When the `check-comptroller-contract-no-drift.sh` gate is clean, the generated
-binding and the schema are in sync. Dashboard components import types from
-`src/generated/comptroller-surface.ts` and rely on schema-validated responses
-from `GET /v1/reports/comptroller-surface`; they do not reconstruct surface
-fields from individual receipt or analytics endpoints.
+binding and the schema are in sync. The proposed web listener excludes
+`GET /v1/reports/comptroller-surface` and the dashboard's
+`/v1/chio/pheromone/` calls. Check the operator summary through
+`GET /v1/reports/operator` independently of these features.
 
 ## Portable Reputation Comparison
 
-When the **Agent Subject** filter is set, the dashboard also exposes a
-portable comparison panel above the receipt table. Operators can upload a
-passport JSON artifact and the dashboard will call
-`POST /v1/reputation/compare/{subject_key}` on the trust-control service.
-
-The panel renders:
-
-- subject match vs mismatch between the live local subject key and the passport subject DID
-- current local effective score and resolved tier
-- optional relying-party acceptance state if the compared artifact already carries a verifier-evaluation result
-- per-credential drift for composite score, reliability, delegation hygiene, and resource stewardship
-- shared-evidence provenance for the local subject, including partner/share IDs,
-  remote capability IDs, local anchor capability IDs, and local receipt counts
-
-This keeps the browser on the same comparison contract already used by
-`chio reputation compare --control-url ...`; the dashboard does not invent a
-second local scoring path.
+In the proposed split, reputation comparison is unavailable from the
+dashboard. `POST /v1/reputation/compare/{subject_key}` requires
+`ReputationWrite` and remains on control. A web request must return 404.
+Use the authorized operator workflow on control. Do not point the browser
+at the control listener to recover the feature.
 
 ## Shared Evidence API Surface
 
-Trust-control now also exposes `GET /v1/federation/evidence-shares`, which
+The separate control route `GET /v1/federation/evidence-shares` is outside
+the proposed web allowlist. It
 returns the same shared-evidence report shape used inside operator reports and
 portable reputation comparison. The CLI wrapper is:
 

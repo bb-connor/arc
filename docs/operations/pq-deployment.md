@@ -609,7 +609,28 @@ Database links and AWS SDK links are boundaries, not Chio listeners
 - SCIM create and delete stay on the control listener. An external identity
   provider cannot reach them (OWNER-QUESTIONS item 12).
 
-The Docker entry script `deploy/docker/chio-trust-serve.sh` reads
+#### Trust web deployment checks (A7I draft)
+
+At `56ba39865e`, the Docker entry script still binds control on 8940
+and configures the internal listener on 8941. The image exposes 8940
+for this service. The reference unit still probes plain HTTP on 8940.
+These artifacts do not yet implement the three-listener deployment.
+
+| Deployment surface | Required change | Acceptance check |
+| --- | --- | --- |
+| `deploy/docker/chio-trust-serve.sh` | Pass the four web settings below together. Leave web disabled when unconfigured. | Inspect the executed arguments with web disabled and with two distinct certificate pairs. Require exit 64 for invalid combinations. |
+| `deploy/docker/Dockerfile` | Declare 8942 beside 8940 for the trust image. | Verify the intended port mapping separately. An exposed port alone does not start or publish the listener. |
+| `deploy/reference-runtime/systemd/chio-trust-control.service` | Configure web TLS and point `security supervise --ready-http` at the web listener's HTTPS `/health`. | Verify the certificate for the probe hostname. Reject plain HTTP without fallback. A deployment with web disabled cannot use this probe. |
+| Dashboard and SDKs | Use the reachable web origin. | Check the [six authorized reads](../security/http-transport.md#trust-service-listeners), tenant isolation and a 404 for control-only paths. |
+
+Treat `--web-listen` as a bind socket. Give clients the HTTPS origin
+from `--web-advertise-url`. Check reachability from a client, then verify
+that issuer metadata, wallet endpoints and signed verifier identities
+use this origin. Keep cluster addressing on `--advertise-url`. A healthy
+listener alone does not show that the receipt snapshot is ready. Check
+`receiptQuerySnapshot.state` before querying.
+
+The target Docker entry script `deploy/docker/chio-trust-serve.sh` reads
 `CHIO_WEB_LISTEN`, `CHIO_WEB_TLS_CERT`, `CHIO_WEB_TLS_KEY` and
 `CHIO_WEB_ADVERTISE_URL`. It refuses with exit 64 when (card a7i section 3):
 
@@ -618,6 +639,23 @@ The Docker entry script `deploy/docker/chio-trust-serve.sh` reads
 2. both listeners are enabled and only one certificate pair is supplied;
 3. `CHIO_WEB_TLS_CERT` equals `CHIO_TLS_CERT`;
 4. `CHIO_WEB_LISTEN` is set without `CHIO_WEB_ADVERTISE_URL`.
+
+Check the mapping from environment to CLI in
+`scripts/tests/chio-trust-serve.test.sh`. These are proposed cases until
+the integrated entry script and tests are reviewed.
+
+| Docker setting | CLI option | Example value |
+| --- | --- | --- |
+| `CHIO_WEB_LISTEN` | `--web-listen` | `0.0.0.0:8942` |
+| `CHIO_WEB_TLS_CERT` | `--web-tls-cert` | `/run/chio/web-chain.pem` |
+| `CHIO_WEB_TLS_KEY` | `--web-tls-key` | `/run/chio/web-key.pem` |
+| `CHIO_WEB_ADVERTISE_URL` | `--web-advertise-url` | `https://receipts.example.com` |
+
+For web startup, verify that an unavailable passport verifier, OID4VP
+or revocation store stops startup. Remove a test store after startup
+and require 503 from affected reads without recreating it. Check that
+status resolution can read while a separate writer holds a transaction.
+Keep these checks separate from the TLS readiness probe.
 
 ### 4.4 Certificates
 
