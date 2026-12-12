@@ -112,7 +112,18 @@ The first revision has 36 roles. The second adds three channel roles.
 It does not establish that the production channel path requires both
 signatures. The unsigned reservation tag is present in the second
 revision's JSON registry, but its manifest still records a different
-registry digest. Verify the regenerated manifest at the integration pin.
+registry digest. At `c18fb537ed` the same registry bytes match the
+updated manifest, including its self-hash. This repairs the pin only.
+
+The generator reads a separate Python list,
+`sdks/python/chio-py/src/chio/invariants/_generated_signed_artifact_schemas.py`.
+At `c18fb537ed` its 442 ids include 40 unsigned bodies and the exempt
+`chio.proof-room.bundle.v1` DSSE payload type. Ten ids in the candidate
+wrapper catalog are absent from the list. The generator therefore asks
+for an example of an exempt payload as if it were wrapper-signed.
+Reconcile the generated projection with the reviewed registry before
+checking example completeness. An invented signature example would
+misrepresent the trust boundary.
 
 ### Target properties
 
