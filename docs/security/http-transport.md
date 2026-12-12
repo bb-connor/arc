@@ -33,7 +33,12 @@ requires the three refusal tests for TLS without a profile on
 `server_transport_profile_defaults_to_chio_and_parses_public` alongside
 the client test.
 
-The latter test parses a public profile for `trust serve` with a TLS
+The joint candidate `ab644b4f7a` retains both sets of parser checks.
+Its control-plane manifest lists one `chio-tls` dependency and one
+`chio-pki` fixture dependency. These source checks do not establish a
+successful handshake.
+
+The server profile test parses a public profile for `trust serve` with a TLS
 pair. Parser acceptance alone cannot establish route isolation. Hold
 acceptance until the combined listener wiring rejects a public control
 profile and demonstrates that the separate web listener excludes writes,
