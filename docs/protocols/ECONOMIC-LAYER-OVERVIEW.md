@@ -319,8 +319,9 @@ EVM chains, projects on-chain state back into the Chio receipt family.
    `prepare_bond_lock`, etc.)
 3. Static validation ensures the call is well-formed before submission
 4. The call is submitted and confirmed on-chain
-5. Finality is inspected and the execution receipt is projected back into the
-   Chio receipt family
+5. Finality is inspected and the unsigned execution record, carrying the
+   chain transaction hash and confirmations, is projected back into the Chio
+   receipt family
 6. Watchdog automation monitors for expiry, state changes, and recovery
    opportunities
 

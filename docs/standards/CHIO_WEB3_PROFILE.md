@@ -5,7 +5,7 @@
 This profile freezes Chio's first official web3 settlement boundary. It defines
 the trust profile, contract package, chain configuration, anchoring proof
 bundle, oracle evidence envelope, settlement dispatch artifact, settlement
-execution receipt, and qualification matrix that the official web3 stack must
+execution record, and qualification matrix that the official web3 stack must
 honor.
 
 > Version posture: this is a pre-release standards profile for the v1 protocol
@@ -153,9 +153,11 @@ The shipped dispatch and receipt surface claims only what Chio can verify:
 - governed capital instructions authorize one real web3 settlement attempt
 - dispatch artifacts bind that instruction to one escrow, one bond-vault
   contract, one beneficiary, and one support boundary
-- execution receipts capture observed execution, settlement lifecycle, anchor
+- the settlement execution record is unsigned. It carries the chain
+  transaction (its hash and confirmations), the settlement lifecycle, anchor
   reconciliation, and explicit `chio_link_runtime_v1` oracle evidence when
-  cross-currency settlement paths require it
+  cross-currency settlement paths require it. Reconciliation rests on that
+  chain transaction
 - each escrow and each bond settles once, on one LM-OTS signature under the
   release key fixed in its terms ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
   section 15). Settling moves no tokens; each payee collects by a separate
@@ -175,7 +177,8 @@ The bounded runtime extensions over the official web3 stack are now:
   bond watchdog jobs under explicit replay windows, state fingerprints, and
   operator-override controls
 - one CCIP message family that coordinates settlement state across chains and
-  reconciles delivery back to canonical Chio execution receipts
+  reconciles delivery back to the unsigned settlement execution record and
+  its chain transaction
 - one payment-interop surface that projects governed settlement into x402,
   Circle nanopayment, and ERC-4337 compatibility artifacts without
   mutating signed Chio truth

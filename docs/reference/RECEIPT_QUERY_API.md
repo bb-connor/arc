@@ -703,13 +703,13 @@ GET /v1/reports/comptroller-surface
 
 It uses the same Bearer authentication model as the other report endpoints.
 
-The response envelope schema identifier is `chio.comptroller.surface-report.v1`. Every response carries this identifier in the top-level `schema` field so consumers can reject unknown schema versions fail-closed before parsing the body.
+The response envelope schema identifier is `chio.comptroller.surface-report-response.v1`. Every response carries this identifier in the top-level `schema` field so consumers can reject unknown schema versions fail-closed before parsing the body. The response is unsigned. `TODO(pq-code)`: renamed in code by card w3a.
 
 ### Response Shape
 
 ```json
 {
-  "schema": "chio.comptroller.surface-report.v1",
+  "schema": "chio.comptroller.surface-report-response.v1",
   "generatedAt": 1700000000,
   "filters": {},
   "exposurePositions": [
@@ -764,7 +764,7 @@ Note: `executionNonceRef` and `holdRef` are omitted from the JSON response when 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `schema` | string | Always `chio.comptroller.surface-report.v1`. Consumers must reject unknown values fail-closed. |
+| `schema` | string | Always `chio.comptroller.surface-report-response.v1`. Consumers must reject unknown values fail-closed. |
 | `generatedAt` | integer (Unix seconds) | Epoch timestamp when this report was produced. |
 | `filters` | object | The corpus filters applied to this snapshot (mirrors the request parameters). |
 | `exposurePositions` | array | Per-currency credit-exposure rows (`ExposurePosition`). Fields: `currency`, `governedMaxExposureUnits`, `reservedUnits`, `settledUnits`, `pendingUnits`, `failedUnits`, `provisionalLossUnits`, `recoveredUnits`, `quotedPremiumUnits`, `activeQuotedPremiumUnits`. Positions are never netted across currencies. |
@@ -779,7 +779,7 @@ The projection implies no fund movement. The surface report is a read-only snaps
 
 ### Schema Governance
 
-The canonical JSON Schema for `chio.comptroller.surface-report.v1` is
+The canonical JSON Schema for `chio.comptroller.surface-report-response.v1` is
 `spec/schemas/chio-comptroller/v1/surface-report.schema.json` in this repository.
 The TypeScript binding at `src/generated/comptroller-surface.ts` is generated
 from that schema and must not be hand-edited. Any shape change requires a schema

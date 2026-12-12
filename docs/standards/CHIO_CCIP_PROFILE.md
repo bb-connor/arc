@@ -5,8 +5,9 @@
 This profile freezes Chio's bounded CCIP coordination surface.
 
 The shipped lane is not a generic bridge. It transports one bounded settlement
-coordination message family and reconciles delivery back to canonical Chio
-execution receipts.
+coordination message family and reconciles delivery back to the settlement
+execution record. That record is unsigned. Reconciliation rests on the chain
+transaction it carries: the transaction hash and its confirmations.
 
 ## Shipped Boundary
 
@@ -25,7 +26,8 @@ Chio now ships one CCIP message family with these properties:
 The shipped payload carries:
 
 - dispatch id
-- execution receipt id
+- execution record id (`execution_receipt_id`), naming the unsigned
+  settlement execution record
 - settlement reference
 - lifecycle state
 - settled amount

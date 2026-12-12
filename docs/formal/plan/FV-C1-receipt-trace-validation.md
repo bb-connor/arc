@@ -11,13 +11,13 @@ successful revocation commit, completed tool-call revocation admission, and
 receipt append. A synchronous `RuntimeTraceObserver` receives those events.
 `RuntimeTraceRecorder` joins admission and receipt callbacks by the signed
 request ID, accounts for every kernel-assigned causal sequence exactly once,
-restores causal order across concurrent callback delivery, and refuses to sign
+restores causal order across concurrent callback delivery, and refuses to emit
 an incomplete or ambiguous stream. Admission events preserve the exact revoked
 token or delegation ancestor rather than inferring it from the presented ID,
 and bind every presented or ancestral capability ID checked at admission.
 
-The validator accepts canonical NDJSON signed by a caller-pinned observer,
-reverifies every embedded receipt and action hash, and emits a full-state ITF
+The observation is unsigned tool output. The validator accepts the canonical
+NDJSON log, reverifies every embedded receipt and action hash, and emits a full-state ITF
 projection containing all six `RevocationPropagation` variables. That ITF is
 the sole state source for direct Apalache invariant evaluation and for the
 generated bounded-reachability input. The nightly lane retains the log, ITF,
@@ -36,15 +36,14 @@ kernel supplies its depth limit in the callbacks. The recorder detects
 inconsistent depth limits, missing admission-to-receipt joins, duplicate
 admissions, duplicate effective revocations, unaccounted callbacks, unmatched
 or noncausal revocation sources, relevant revocations between admission and
-receipt append, and callbacks after finalization. The signed subject list must
+receipt append, and callbacks after finalization. The recorded subject list must
 match the presented capability and delegation depth, contain unique IDs, and
 contain any nonzero revocation source. Events lost before the observer receives
 them remain an audited assumption. The assumption does not assert that an
 observed kernel decision is safe.
 
-Observation signatures depend on `ASSUME-ED25519`; trace IDs and artifact
-bindings depend on `ASSUME-SHA256`; canonical signed bytes depend on
-`ASSUME-CANONICAL-JSON`.
+Trace IDs and artifact bindings depend on `ASSUME-SHA256`; canonical bytes
+depend on `ASSUME-CANONICAL-JSON`.
 
 ## Runtime Capture
 
@@ -60,8 +59,7 @@ capability, registers a real tool server, and executes this sequence through
    appended with a deny receipt that retains the child ID while the observation
    records the ancestor ID.
 
-The deterministic nightly observer key is checked against a separate in-tree
-pin. The trace ID hashes caller context, canonical captured events, the signed
+The trace ID hashes caller context, canonical captured events, the kernel
 delegation-depth limit, and the calibration mode. Ordinary conformance fixture
 receipts are not repackaged as runtime evidence.
 
@@ -85,8 +83,8 @@ boundaries is therefore not projected as though the earlier admission had seen
 it; recorder finalization fails closed instead.
 
 For an evaluation with a nonzero observed epoch, the projection interns the
-exact revocation source as the effective model capability. The signed
-observation still contains the presented child in the receipt. This explicit
+exact revocation source as the effective model capability. The observation
+still contains the presented child in the receipt. This explicit
 ancestor-cut abstraction lets the single-subject TLA transition represent a
 real child denial without erasing either runtime identity.
 
@@ -124,12 +122,12 @@ formal trace invariant has a negative produced from real kernel callbacks:
   falsifying `NoAllowAfterRevoke`.
 - The observer calibration maps a second real receipt append to a duplicate
   logical time, falsifying `MonotoneLog`.
-- The observer calibration maps a real admitted delegation above the signed
-  kernel depth limit, falsifying `AttenuationPreserving`.
+- The observer calibration maps a real admitted delegation above the kernel
+  depth limit, falsifying `AttenuationPreserving`.
 - The observer calibration maps a real committed revocation to a future epoch,
   falsifying `RevocationFreshness`.
 - A callback wrapper drops a real admission callback, and recorder
-  finalization fails before any trace can be signed.
+  finalization fails before any trace is emitted.
 
 The lane requires the actual Apalache expression for each registered invariant
 to be `false`. Hand-written fixture traces remain decoder regressions and do
@@ -161,7 +159,7 @@ validation as `not_run` and contain no generated trace artifact hashes.
   the expected Apalache expression set to `false`.
 - Exactly 50 replay manifests independently drive real runtime capture.
 - The known-good checked fixture passes; the allow-after-revoke fixture fails.
-- Strict qualification binds all models, logs, ITFs, witnesses, keys, reports,
+- Strict qualification binds all models, logs, ITFs, witnesses, reports,
   the checker executable, and the negative registry.
 
 ## Decisions
@@ -180,14 +178,14 @@ validation as `not_run` and contain no generated trace artifact hashes.
 - `formal/proof-manifest.toml` registers the trace observer, recorder,
   projection, checker, positive and calibrated negative artifacts, and strict
   report gate.
-- `formal/MAPPING.md` records the callback-completeness, signature, hash, and
+- `formal/MAPPING.md` records the callback-completeness, hash, and
   canonical-JSON assumptions at the runtime-to-model boundary.
 - `formal/assumptions.toml` scopes `ASSUME-TRACE-OBSERVER` without treating the
   observer as proof that the observed kernel decision is safe.
 
 ## Claim Boundary
 
-The approved claim covers callback-complete signed traces projected to
+The approved claim covers callback-complete traces projected to
 `Revoke`, `Attenuate`, propagation, and `Evaluate` behavior in
 `RevocationPropagation`. It is bounded implementation evidence, not a proof of
 the entire kernel, distributed delivery, SQLite cross-row crash recovery, or

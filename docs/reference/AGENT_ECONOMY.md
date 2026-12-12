@@ -1333,9 +1333,9 @@ published schema before parsing:
 spec/schemas/chio-comptroller/v1/surface-report.schema.json
 ```
 
-The response carries `"schema": "chio.comptroller.surface-report.v1"` as the
+The response carries `"schema": "chio.comptroller.surface-report-response.v1"` as the
 top-level identifier. Consumers must reject any response where this field is
-absent or does not match the pinned version -- this is the fail-closed contract.
+absent or does not match the pinned version -- this is the fail-closed contract. The response is unsigned. `TODO(pq-code)`: renamed in code by card w3a.
 
 **Schema-governed HTTP polling** is the integration pattern. The
 endpoint is read-only, requires a Bearer token, and returns a snapshot as of

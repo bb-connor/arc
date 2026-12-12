@@ -409,8 +409,7 @@ Rules beside the enum:
   market penalty. It is separate from Capability, so a lease-key holder
   cannot approve its own destructive step.
 - OperatorConfig signs operator-signed configuration, exactly these ids:
-  `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.pheromone-policy.v1`,
-  `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1`,
+  `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.peer-weights.v1`,
   `chio.mcp.cage-launch-policy.v1`, `chio.root-policy.v1`,
   `chio.treaty-epoch.v1`, `chio.process.swarm-profile.v1`,
   `chio.registry.market-fee-schedule.v1`, `chio.bedrock.iam-principals.v1`
@@ -460,7 +459,9 @@ Rules beside the enum:
 - Some registered ids are deleted. They have no role and every signer and
   verifier refuses them. Section 9.34 lists them.
 - ExemptJws and ExemptDsse keys are the keys enrolled for an exempt format
-  (section 4). They never sign a wrapper.
+  (section 4). They never sign a wrapper. The proof-room bundle is a DSSE
+  envelope with payloadType `chio.proof-room.bundle.v1`, signed under
+  ExemptDsse (section 9.28).
 - Key-log events (`chio.key-log.event.v1`) are signed by Recovery only. The
   KeyLogOperator role signs key-log checkpoints, activation commits and
   enterprise receipts.
@@ -1058,8 +1059,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
 ### 9.26 OperatorConfig
 
 - **Schema ids:** `chio.runtime.verifier-trust-bundle.v1`;
-  `chio.runtime.pheromone-policy.v1`; `chio.runtime.peer-weights.v1`;
-  `chio.pheromone.query-report.v1`; `chio.mcp.cage-launch-policy.v1`;
+  `chio.runtime.peer-weights.v1`; `chio.mcp.cage-launch-policy.v1`;
   `chio.root-policy.v1`; `chio.treaty-epoch.v1`;
   `chio.process.swarm-profile.v1`; `chio.registry.market-fee-schedule.v1`;
   `chio.bedrock.iam-principals.v1` (registered on main by card a8s; the row
@@ -1106,7 +1106,9 @@ Where a subsection names no other pin, these general rules are the pin rule.
 ### 9.28 ExemptDsse
 
 - **Schema ids:** None. The role signs `DssePae` only and refuses every
-  wrapper.
+  wrapper. The proof-room bundle is a DSSE envelope with payloadType
+  `chio.proof-room.bundle.v1`, signed under ExemptDsse. The payloadType is not
+  a registered schema id.
 - **Key holder:** Enrolment data, not a role (for example a DSSE co-signer).
   The bilateral in-toto statement gets a dedicated ExemptDsse key, new for
   every kernel.
@@ -1214,15 +1216,17 @@ refused (section 9.12).
   `chio.signed-security-event.v1`, `chio.signed-watermark-envelope.v1`.
 - **Trace observation.** `chio.trace-observation.v1`. The command
   `chio trust trace-verify` goes with it.
-- **Pheromone transit.** `chio.pheromone-deposit.v1`,
+- **Pheromone transit and local pheromone.** `chio.pheromone-deposit.v1`,
   `chio.pheromone-observation-cost-statement.v1`,
   `chio.pheromone-observation-cost-verifier-root.v1`,
   `chio.pheromone-transit-policy.v1`,
   `chio.pheromone.peer-directory-bundle.v1`,
   `chio.pheromone.relay-http-request.v1`,
   `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1`,
-  `chio.pheromone.relay-alert-assurance-export-manifest.v1`. The command
-  `chio pheromone receive` and the relay setup go with them.
+  `chio.pheromone.relay-alert-assurance-export-manifest.v1`,
+  `chio.runtime.pheromone-policy.v1`, `chio.pheromone.query-report.v1`. The
+  command `chio pheromone` (`receive` and `query`), the local pheromone store
+  and the relay setup go with them.
 - **Active-response authority flow.**
   `chio.active-response-policy-authority-request.v1`,
   `chio.active-response-policy-authority-response.v1`,
@@ -1252,12 +1256,14 @@ refused (section 9.12).
   `chio.capability.proof.v1`, `chio.proof.first-run.capability-proof.v1`,
   `chio.guard.decision.v1`, `chio.proof.first-run.guard-report.v1`,
   `chio.proof-room.receipt-evidence.v1`, `chio.trust.root.v1`,
-  `chio.proof-room.bundle.v1`, `chio.proof-room.fixture-catalog.v1`,
+  `chio.proof-room.fixture-catalog.v1`,
   `chio.proof-room.fixture-root-catalog.v1`,
   `chio.proof-room.verifier-report.v1`,
   `chio.proof.docker-quickstart-evidence.v1`,
   `chio.proof.first-run.command-log.v1`, `chio.proof.release-truth.v1`. The
-  governed action graph keeps only its trust-roots node (section 9.31).
+  governed action graph keeps only its trust-roots node (section 9.31). The
+  proof room survives: its receipt coverage uses `chio.receipt.v1` under the
+  trusted Receipt set (section 9.1).
 - **Financial passport flow and cross-issuer trust.**
   `chio.financial-agent-passport-presentation-challenge.v1`,
   `chio.financial-agent-passport-presentation-response.v1`,
@@ -1353,6 +1359,11 @@ refused (section 9.12).
   `chio.response.digest.v1`, `chio.request_lineage_record.v1`,
   `chio.revocation-request.v1`, `chio.workflow.preflight-plan.v1`,
   `chio.workflow.preflight-report.v1`.
+
+**Exempt payload types.** `chio.proof-room.bundle.v1` is not a wrapper schema
+id and has no signed-registry row. It is the DSSE payloadType of the
+proof-room bundle, signed under ExemptDsse (section 9.28), and it is listed in
+the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 
 ### 9.35 Freeze questions
 

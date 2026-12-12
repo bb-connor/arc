@@ -550,7 +550,7 @@ not spent proving properties of objects that need a different harness. These
 route to the load-chaos program plan (PLAN-load-chaos):
 
 - Fault injection under real components. The chaos and attack-simulation
-  fixtures under `fixtures/proof-room/runtime-security/` are signed
+  fixtures under `fixtures/proof-room/runtime-security/` are unsigned
   `status: passed` assertions that no harness produces; the eight whitelisted
   chaos cases (receipt-log-unavailable, duplicate-nonce-race,
   registry-split-brain, clock-skew-expiry-bypass, tool-restart-lost-lease-cache,

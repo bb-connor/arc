@@ -9,8 +9,8 @@ Status: architecture target, not an implementation patch
 >   evidence is illustrative and must be rechecked against the live tree.
 > - Last verification command: `python3 scripts/check-architecture-docs.py docs/architecture/CHIO_FINAL_ARCHITECTURE.md`.
 
-This document defines the Chio architecture for federation, attest, runtime,
-and pheromone surfaces.
+This document defines the Chio architecture for federation, attest and runtime
+surfaces.
 
 The public product model is:
 
@@ -21,8 +21,6 @@ The public product model is:
   subcommands.
 - `chio runtime`: local live admission, trust-floor state, runtime proof
   regeneration, and operator-owned policy evaluation.
-- `chio pheromone`: operator pheromone policy, concentration query, and query
-  reporting.
 
 The rule is hard: emitters, schemas, public commands, fixtures, and docs use
 Chio names only. Historical artifact inspection belongs outside the active
@@ -32,12 +30,6 @@ runtime and attest surfaces.
 
 This section is grounded in the current source tree. Line numbers are evidence,
 not a stability promise.
-
-### Pheromone runtime
-
-- `crates/trust/chio-pheromone-runtime/src/lib.rs:155` defines
-  `PheromoneAdmissionPolicyDocument`, the operator's pheromone policy.
-  `TODO(pq-code)`: confirm this type carries `chio.runtime.pheromone-policy.v1`.
 
 ### Treaty, buyer proof, and DSSE
 
@@ -77,10 +69,8 @@ not a stability promise.
   `chio federation`.
 - `crates/products/chio-cli/src/cli/types.rs:356` defines top-level `chio attest`.
 - `crates/products/chio-cli/src/cli/types.rs:362` defines top-level `chio runtime`.
-- `crates/products/chio-cli/src/cli/types.rs:368` defines top-level `chio pheromone`.
-- `crates/products/chio-cli/src/cli/types.rs` now gives the public `chio runtime` and
-  `chio pheromone` command trees Chio-named type boundaries
-  (`ChioRuntimeCommands` and `ChioPheromoneCommands`).
+- `crates/products/chio-cli/src/cli/types.rs` gives the public `chio runtime`
+  command tree a Chio-named type boundary (`ChioRuntimeCommands`).
 - The public `chio federation authority` and `chio federation treaty` command
   trees now use Chio-named type boundaries (`ChioAuthorityCommands` and
   `ChioTreatyCommands`).
@@ -97,9 +87,8 @@ not a stability promise.
   peer pins, and verifier trust bundles. New authority emitters write
   `chio.federation.*` wrapper IDs.
 - `cargo xtask check fixtures runtime` and
-  `scripts/check-chio-authority-issuance.sh` own Chio pheromone schema,
-  fixture, public query CLI validation, and federation authority issuance
-  validation.
+  `scripts/check-chio-authority-issuance.sh` own Chio runtime fixture
+  validation and federation authority issuance validation.
 - `scripts/check-chio-runtime-spine.sh`, `scripts/check-chio-runtime-policy.sh`,
   `scripts/check-chio-runtime-proof-parity.sh`,
   `scripts/check-chio-runtime-ops-hardening.sh`, and
@@ -109,8 +98,8 @@ not a stability promise.
   `scripts/check-chio-treaty-bound-provenance.sh`, and
   `scripts/check-chio-live-treaty-buyer-closure.sh` own proof package,
   treaty-bound provenance, and live treaty buyer closure validation.
-- Generated help for normal public Chio federation, runtime, and pheromone
-  commands uses Chio material names.
+- Generated help for normal public Chio federation and runtime commands uses
+  Chio material names.
 - `chio receipt explain bilateral` JSON and human output describe the DSSE
   envelope as treaty-bound Chio bilateral invocation material without emitting
   the old Chio bilateral spec path.
@@ -129,18 +118,13 @@ not a stability promise.
 - `crates/products/chio-cli/src/cli/chio/dispatch/buyer.rs` exposes
   `cmd_chio_attest_buyer_verify_proof` for Chio-native proof-package
   verification.
-- `crates/products/chio-cli/src/cli/chio/dispatch/pheromone/runtime.rs:109`
-  exposes the Chio-named pheromone query handler. The public
-  `chio pheromone query` dispatcher calls that handler in
-  `crates/products/chio-cli/src/cli/dispatch`.
 - `crates/products/chio-cli/src/cli/chio/dispatch/runtime/*.rs` expose Chio-named
-  runtime handlers for admission, signing and peer-weight hashing, pheromone
-  evaluation, orchestration, operations, retention planning, and loopback.
+  runtime handlers for admission, signing and peer-weight hashing,
+  orchestration, operations, retention planning, and loopback.
   Public `chio runtime ...` dispatch now uses Chio-named command enum matches
   and calls only Chio-named runtime handlers.
-- Nested public `chio runtime policy`, `peer-weights`, `pheromone`,
-  `orchestrate`, `ops`, and `ops retention` subtrees now use Chio-named type
-  boundaries.
+- Nested public `chio runtime policy`, `peer-weights`, `orchestrate`, `ops`,
+  and `ops retention` subtrees now use Chio-named type boundaries.
 - `crates/kernel/chio-runtime/src/lib.rs` is now the Chio-named runtime admission and
   orchestration facade. Public `chio runtime ...` dispatch modules call
   `chio_runtime::` instead of naming `chio_runtime_core::` directly. The
@@ -177,27 +161,6 @@ not a stability promise.
   `tee-quotes` feature.
 
 ## Target Boundaries
-
-### `chio-pheromone`
-
-Owns pure pheromone semantics:
-
-- concentration query math and evaporation
-- no SQLite, HTTP, CLI, or runtime trust roots
-- no dependency on reputation implementation; reputation enters as an injected
-  weight function pinned to an epoch
-
-### `chio-pheromone-runtime`
-
-Owns operator pheromone policy and query reporting:
-
-- JSON schema validation before serde for the pheromone policy, peer weights,
-  and query reports
-- SQLite persistence for the local pheromone store that concentration queries
-  read
-
-The runtime layer is where Rust defaults are most dangerous. A schema-invalid
-policy must not become valid through serde defaults.
 
 ### `chio-federation`
 
@@ -290,8 +253,7 @@ the historical runtime core while the implementation split continues:
 
 The facade exposes operation-owned runtime admission through a hook bound to a
 qualified SQLite source and a provisioned destination authority. Admission occurs
-inside kernel execution. Standalone admission and pheromone evaluation commands
-are not exposed; signing commands prepare inputs for the kernel-owned path.
+inside kernel execution. Standalone admission commands are not exposed; signing commands prepare inputs for the kernel-owned path.
 
 ## Public CLI Model
 
@@ -307,7 +269,6 @@ chio attest runtime-quote verify ...
 chio attest buyer verify-proof ...
 chio runtime proof ...
 chio runtime ops ...
-chio pheromone query ...
 ```
 
 Retired command behavior:
@@ -328,8 +289,8 @@ Final naming policy:
 
 - New schema IDs use `chio.*`.
 - New schema files live under Chio-native directories such as
-  `spec/schemas/chio-pheromone/v1` and future `spec/schemas/chio-federation/v1`,
-  `spec/schemas/chio-attest/v1`, and `spec/schemas/chio-runtime/v1`.
+  `spec/schemas/chio-federation/v1` and future `spec/schemas/chio-attest/v1`
+  and `spec/schemas/chio-runtime/v1`.
 - `artifactKind` values in `spec/schemas/registry.json` use Chio-native names.
 - Every schema semantic change requires three tracked changes in the same
   patch: schema file, registry entry, and `spec/schemas/MANIFEST.sha256`.
@@ -341,8 +302,7 @@ Final naming policy:
 
 Signed artifact policy:
 
-- active attest, federation, runtime, and pheromone artifacts use Chio-native
-  schema IDs
+- active attest, federation and runtime artifacts use Chio-native schema IDs
 - registry entries backed by retired schema roots are removed from the active
   registry
 - active verifiers reject retired proof schema IDs instead of silently accepting
@@ -452,7 +412,6 @@ No broad cargo gate is required for this document-only architecture pass.
 
 - Do not preserve public Chio compatibility for new artifacts.
 - Do not rewrite bytes inside historical signed artifacts.
-- Do not put reputation weighting inside `chio-pheromone`.
 - Do not let naming work hide trust-boundary fixes.
 
 ## Risks

@@ -178,6 +178,8 @@ The supported flow is:
 3. local inspection and comparison surfaces report imported trust separately
    from native local reputation
 
+Pending card a8ac: import verifies only under operator-configured trust; the request carries no `trust` member.
+
 That separation is deliberate. Imported evidence does not rewrite the local
 receipt log, local budget history, or the native `scorecard` that Chio uses for
 local truth.

@@ -69,7 +69,7 @@ The shipped operator surface is explicit and narrow:
   kernel-signed checkpoints; append-only remote receipt mirrors are not a
   supported substitute for Merkle evidence
 - cross-currency conversion evidence stays explicit; when a lane marks FX
-  evidence as required, the execution receipt must carry
+  evidence as required, the unsigned settlement execution record must carry
   `authority = chio_link_runtime_v1` evidence from `chio-link` rather than from a
   hidden settlement-side oracle
 - `./scripts/qualify-web3-e2e.sh` writes the generated partner-facing

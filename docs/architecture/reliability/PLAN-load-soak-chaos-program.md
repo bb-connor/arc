@@ -14,8 +14,8 @@ running system. The nightly "sustained p99" lane times a local `VecDeque<u64>` l
 required TTFRH gate computes percentiles of five hard-coded integers; the healthcare
 capacity "harness" is linear arithmetic whose constants were chosen to land just inside
 the SLO bounds and it runs in no workflow; the chaos and attack-simulation "coverage" is a
-set of hand-committed, cryptographically signed JSON reports declaring `status: passed`
-with no harness that ever injects the fault, and those signed reports are consumed as
+set of hand-committed JSON reports declaring `status: passed`
+with no harness that ever injects the fault, and those reports are consumed as
 resilience evidence by the transaction-passport verifier itself. This plan replaces the
 theater with two real harness crates (`chio-loadgen`, `chio-chaos`), a `growth-probe`
 cargo feature that lets soaks assert bounded maps rather than only RSS, real CI tiering for
@@ -53,8 +53,8 @@ Blast radius, by finding:
   ring-vs-shutdown, wasm-guard pre-reload-vs-checkout) and no lane ever sets `--cfg loom`, so
   interleaving coverage is zero while a reviewer reasonably assumes model-checked concurrency.
 - F53 (high, production path). The eight declared fault classes are never executed, yet
-  signed `status: passed` chaos reports sit in the proof-room chain and are accepted by
-  production passport validation on shape and signature alone. Two-sided: an actual crash can
+  `status: passed` chaos reports sit in the proof-room chain and are accepted by
+  production passport validation with no run behind them. Two-sided: an actual crash can
   tear the WAL or lose a terminal receipt in the append-only audit log with unknown recovery
   (L5), and relying parties are told chaos experiments passed when no mechanism to run them
   exists (L3).
@@ -175,7 +175,7 @@ outputs as measured fact ("P2 replayed that baseline", "5x replay row stayed ins
 envelope", 125,000/day = "Maximum tested headroom") and calibrates P1 incident thresholds off
 them.
 
-### Signed but unexecuted chaos evidence (F53)
+### Unexecuted chaos evidence (F53)
 
 `ci-gates/runtime.toml` declares `runtime-attack-simulation` (10 docs) and `runtime-chaos`
 (8 docs) pointing at `fixtures/proof-room/runtime-security/valid-side-effecting-call/`. The
@@ -184,12 +184,12 @@ xtask handlers `handle_attack_simulation` and `handle_chaos`
 (schema-validate the committed docs) and `run_runtime_cargo_tests`. Executed per PR by the
 `chio-runtime.yml` matrix legs (`capability: [..., attack-simulation, chaos]`). A fixture such
 as `chaos-run-receipt-log-unavailable.json` carries `status: "passed"`, `failure_injected:
-"append-only receipt log cannot commit terminal status"`, real-looking digests, and an ML-DSA-87
-`signature`, but no harness injects that fault. The transaction-passport verifier consumes it:
+"append-only receipt log cannot commit terminal status"`, and real-looking digests, but no
+harness injects that fault. The transaction-passport verifier consumes it:
 `crates/platform/chio-transaction-passport/src/runtime_security.rs` parses `chaos_reports` by
 role and calls `validate_chaos_run_report`, which (in `.../runtime_security/artifacts.rs`)
 checks schema id, non-empty fields, digest shape, the `is_supported_chaos_case` whitelist,
-`status == "passed"`, trusted issuer, and signature. The eight whitelisted cases are
+and `status == "passed"`. The eight whitelisted cases are
 `revocation-oracle-unavailable`, `receipt-log-unavailable`, `policy-reload-during-dispatch`,
 `duplicate-nonce-race`, `tool-restart-lost-lease-cache`, `registry-split-brain`,
 `clock-skew-expiry-bypass`, `sandbox-profile-drift`. The build script embeds these bytes into
@@ -392,8 +392,8 @@ Two soak tiers driven by the same harness:
 
 A nightly harness that boots kernel + durable `SqliteReceiptStore` + revocation oracle + tool
 server + federation relay stub, induces each fault for real, asserts the fixture's own
-`expected_result`, and emits + signs a fresh `chaos-run` / `attack-simulation` report from the
-actual run. The reliability-lens scenarios named by this program and the passport whitelist are
+`expected_result`, and emits a fresh unsigned `chaos-run` / `attack-simulation` report from
+the actual run. The reliability-lens scenarios named by this program and the passport whitelist are
 the same eight failure modes viewed two ways; the mapping is in the table below.
 
 ```rust
@@ -432,26 +432,24 @@ pub enum ChaosError {
     InjectionNoOp(&'static str),
     #[error("post-fault invariant violated: {0}")]
     InvariantViolated(String),
-    #[error("report signing failed: {0}")]
-    Signing(String),
 }
 ```
 
 Report emission is fail-closed and canonical: the `RuntimeChaosRunReport` is serialized as
-canonical JSON (RFC 8785) before signing, `runner_version_digest` is the SHA-256 of the runner
+canonical JSON (RFC 8785), `runner_version_digest` is the SHA-256 of the runner
 binary, `deterministic_seed_digest` is the SHA-256 of the run seed, and
-`actual_verifier_report_digest` is computed from the real verifier output. The report is signed
-only by a dedicated CI chaos-runner key (a distinct trust root), so a hand-committed report
-signed by any other key fails the passport trusted-issuer check. The nightly writes fresh
+`actual_verifier_report_digest` is computed from the real verifier output. The report is
+unsigned tool output: it carries no signature, and its standing comes from the run that
+produced it and the digests it records. The nightly writes fresh
 fixtures under `fixtures/proof-room/runtime-security/valid-side-effecting-call/`; a PR-tier
 freshness gate (below) then makes hand-committed reports unable to pass.
 
 Digest-and-freshness gate. Add to `ci-gates/runtime.toml` a `regenerated_by` binding and a
 `max_age_days` per chaos/attack facet, and extend the xtask handlers so `handle_chaos` /
-`handle_attack_simulation` additionally: (a) require each fixture's issuer to be the chaos-runner
-trust root, and (b) require `generated_at_unix_ms` within `max_age_days`. A committed report
-older than the window, or signed by a developer key, fails the per-PR `chio-runtime.yml` matrix
-leg. The schema gains one field (see below).
+`handle_attack_simulation` additionally: (a) require each fixture to match the report that the
+latest nightly `chio-chaos` run produced (the `regenerated_by` binding), and (b) require
+`generated_at_unix_ms` within `max_age_days`. A committed report older than the window, or one
+that no nightly run produced, fails the per-PR `chio-runtime.yml` matrix leg. The schema gains one field (see below).
 
 Injection-to-finding-and-RFC map:
 
@@ -524,16 +522,15 @@ comes from `chio-loadgen`.
 - `spec/schemas/.../chaos-run-report.schema.json` and `attack-simulation-report.schema.json`
   gain one required field, `generated_at_unix_ms` (integer), so the freshness gate has a
   provenance timestamp. Existing fields (`runner_version_digest`, `deterministic_seed_digest`,
-  `actual_verifier_report_digest`, `runtime_receipt_refs`, `status`, `issuer`, `signature`)
-  are unchanged in shape but become genuinely computed. All reports are signed over canonical
-  JSON (RFC 8785); adding a field is a v1-compatible additive change guarded by schema id.
+  `actual_verifier_report_digest`, `runtime_receipt_refs`, `status`) are unchanged in shape
+  but become genuinely computed. The reports are unsigned canonical JSON (RFC 8785) tool
+  output; they carry no `issuer` or `signature` field.
 - `RuntimeChaosRunReport` / `RuntimeAttackSimulationReport` and their validators
   (`validate_chaos_run_report`, `validate_attack_simulation_report`) gain a
-  `generated_at_unix_ms` field and a freshness check invoked from the ci-gate handler (not from
-  production passport verification, which stays shape-plus-signature; freshness is a CI
-  admission property, not a wire property).
+  `generated_at_unix_ms` field and a freshness check invoked from the ci-gate handler.
+  Freshness is a CI admission property, not a wire property.
 - No change to `ChioReceipt`, receipt kinds, or the dispatch wire path. `chio-loadgen` and
-  `chio-chaos` consume existing signed types; they add no new receipt kind.
+  `chio-chaos` consume existing types; they add no new receipt kind.
 - `ci-gates/runtime.toml` gains `max_age_days` and `regenerated_by` keys on the chaos and
   attack-simulation facets. `LoadgenConfig`, `LoadReport`, `ChaosScenario`, and `ChaosOutcome`
   are internal harness types, not wire types.
@@ -583,8 +580,8 @@ comes from `chio-loadgen`.
 - Perf regression. `bench-regression` compares store/guard/adapter benches against a rolling
   baseline; the named guard is the `criterion-compare.sh` step failing when
   `store_receipt_write_throughput` regresses more than 10% vs the 7-day baseline.
-- Freshness gate. `chio-runtime.yml` matrix legs fail when a chaos fixture is stale or signed
-  by a non-runner key; the named test is `chaos_fixture_rejected_when_hand_committed`.
+- Freshness gate. `chio-runtime.yml` matrix legs fail when a chaos fixture is stale or was
+  not produced by a nightly `chio-chaos` run; the named test is `chaos_fixture_rejected_when_hand_committed`.
 
 This plan is the load-chaos program that the readiness review's formal-methods and
 reliability RFCs depend on for their acceptance evidence; each RFC references the specific
@@ -600,8 +597,8 @@ named test above.
 - `quota.md`'s 2x/5x rows are regenerated from a measured `chio-loadgen --mode replay` artifact,
   or are explicitly labeled modeled projections with "Maximum tested headroom" removed until
   they are; `default_shadow_profile_stays_within_bounds` no longer asserts a tautology.
-- All eight whitelisted chaos fixtures are produced by `chio-chaos` from real fault injection,
-  signed by the CI runner key, and carry a fresh `generated_at_unix_ms`; a hand-committed or
+- All eight whitelisted chaos fixtures are produced by `chio-chaos` from real fault injection
+  and carry a fresh `generated_at_unix_ms`; a hand-committed or
   stale fixture fails the per-PR runtime gate.
 - Loom runs nightly over the three models (with the kernel model ported to real types); the
   wasm-guards escape/watchdog/reload/blocklist targets run on every PR touching the crate.
@@ -621,15 +618,11 @@ named test above.
 - Chaos flakiness. Real fault injection (SIGKILL races, `SQLITE_FULL` shims) is inherently
   noisier than schema validation. Mitigation: deterministic seeds, bounded retries with typed
   errors, and nightly (not PR) placement for the injection runs; only the fast
-  freshness-and-signature gate runs per PR. Rejected: keeping the hand-committed fixtures
+  freshness gate runs per PR. Rejected: keeping the hand-committed fixtures
   (the F53 defect).
 - Runtime cost. The 8-hour weekly soak and the loom sweep are expensive. Mitigation: weekly
   cadence, bounded `LOOM_MAX_PREEMPTIONS`, single-job concurrency with `cancel-in-progress:
   false`. Rejected: a synthetic proxy that is cheap and measures nothing (the status quo).
-- Signing-key custody. The chaos-runner trust root must be CI-only; if a developer key could
-  sign accepted fixtures the freshness gate is defeated. Mitigation: the runner key is a
-  distinct trust root, held only in CI secrets, and the passport whitelist and CI gate both
-  require it for chaos/attack roles.
 - Throughput perturbation from probes. `growth-probe` is off by default and compiled only in
   soaks, so production and PR builds are unaffected; the exact-count path is not on the hot
   path.
@@ -646,7 +639,7 @@ named test above.
 4. Land the TTFRH `--samples-file` path and rename the PR lane; land the healthcare replay
    mode and regenerate `quota.md`.
 5. Land `bench/chio-chaos`, regenerate the eight fixtures, add the schema field, then enable
-   the runtime freshness-and-key gate.
+   the runtime freshness gate.
 6. Land `loom-nightly.yml` and the wasm-guards PR gate; rework `bench-regression.yml`.
 
 Steps 3 through 6 are independent of each other and can proceed in parallel once steps 1 and 2
@@ -699,12 +692,11 @@ the tests and lanes named.
 
 Named here so no reader overestimates coverage:
 
-- Chaos report regeneration, signing, and freshness gates (the evidence-pipeline
-  half of F53). The signed `chaos-run` / `attack-simulation` fixtures the
-  transaction-passport verifier consumes are still hand-committed. This branch
-  injects the faults for real in-tree but does not regenerate those signed
-  fixtures from the runs, and the CI chaos-runner signing key and per-facet
-  `max_age_days` / `regenerated_by` freshness gate are not wired.
+- Chaos report regeneration and freshness gates (the evidence-pipeline half of
+  F53). The `chaos-run` / `attack-simulation` fixtures are still hand-committed.
+  This branch injects the faults for real in-tree but does not regenerate those
+  fixtures from the runs, and the per-facet `max_age_days` / `regenerated_by`
+  freshness gate is not wired.
 - `growth-probe` / `SizeProbe` feature and the soaks (F56 beyond RSS and queue
   accounting), including the weekly 8-hour soak.
 - `RelayOutage` chaos scenario (needs federation relay infrastructure); it is the

@@ -46,6 +46,8 @@ chio --receipt-db imported.sqlite3 evidence import --input ./evidence-package \
 ```
 
 Import also requires the existing signed bilateral federation policy attachment.
+
+Pending card a8ac: import verifies only under operator-configured trust; the request carries no `trust` member.
 The trust file's optional `checkpoint_trust_anchor` holds a complete
 independently obtained `CheckpointPublicationTrustAnchorBinding`. Every publication must match its
 identity, anchor identity/reference, certificate reference and profile version;

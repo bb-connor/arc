@@ -212,7 +212,7 @@ by SHARE, and network clients move to their proper service/adapter boundaries.
 
 #1171 informs interoperable publication; it is not evidence that the installed
 Computer API already exists. #1197 is internal development automation and may
-become a consumer. Reputation/pheromone signals can rank already eligible work
+become a consumer. Reputation signals can rank already eligible work
 profiles, but cannot issue rights, establish trustworthy code or bypass the
 receiver. Browser/mobile/FFI paths keep their actual qualified scope.
 

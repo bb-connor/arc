@@ -275,10 +275,11 @@ kernel/browser/mobile qualification lanes.
   anchoring, and settlement runtime reports, explicit indexer lag/drift or
   replay classes, and emergency modes that narrow write authority instead of
   widening trust
-- Chio now also ships one signed web3 settlement-dispatch artifact and one
-  signed web3 settlement-execution-receipt artifact that bind governed capital
+- Chio now also ships one unsigned web3 settlement dispatch artifact and one
+  unsigned web3 settlement execution record that bind governed capital
   instruction, escrow, bond-vault, anchor-proof, and FX-provenance state into
-  one reconciled external-rail record
+  one reconciled external-rail record. Reconciliation rests on the chain
+  transaction the record carries: its hash and confirmations
 - Chio now also locally qualifies that official web3 lane across settled,
   partial-settlement, custody-boundary, and reversal-recovery cases without
   treating chain observation as a replacement for canonical Chio truth

@@ -497,6 +497,8 @@ capability ID. `chio trust federated-issue --upstream-capability-id ...`
 persists a local delegation anchor that bridges to the imported parent. It does
 not record the imported capability as natively issued by the local authority.
 
+Pending card a8ac: import verifies only under operator-configured trust; the request carries no `trust` member.
+
 Multi-hop federated issuance is same organization only. The delegation policy
 signer must equal the signer of the imported share and must also be a trusted
 key of the local capability authority, so two organizations with different keys

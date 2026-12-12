@@ -252,10 +252,11 @@ let finality = inspect_finality_for_receipt(&tx, &receipt_binding)?;
 let exec_receipt = project_escrow_execution_receipt(&projection_input)?;
 ```
 
-The projected execution receipt is a signed artifact that:
+The projected execution record is unsigned. Reconciliation rests on the
+chain transaction it carries. The record:
 
 - References the originating capability and tool-call receipt.
-- Carries the on-chain transaction hash and block reference.
+- Carries the on-chain transaction hash, block reference and confirmations.
 - Gets stored alongside the original receipt so downstream consumers see a
   complete `receipt -> settlement -> finality` chain.
 

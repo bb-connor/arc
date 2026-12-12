@@ -44,6 +44,8 @@ column that is not `verified` refuses with
 `attest:bundle-required-column-unverified`. An import stores and forwards
 nothing it refuses; the route answers 400 with the registry code.
 
+Pending card a8ac: import verifies only under operator-configured trust; the request carries no `trust` member.
+
 ## Report
 
 One row per tool receipt with five columns, each `verified`, `observed`,

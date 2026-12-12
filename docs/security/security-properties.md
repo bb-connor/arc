@@ -220,6 +220,8 @@ freeze supplies a schema id. It does not run until then.
 | A local OAuth access token is an opaque 32-byte handle, and its sender binding is checked on every lookup. | `a8b-opaque-oauth-handles.md`: `handle_is_43_base64url_characters_and_not_a_jwt`, `sender_bound_handle_is_checked_on_every_lookup`. | specified in card a8b |
 | An unbound OAuth grant is refused unless a flag is set, and the flag works on loopback only. | `a8b-opaque-oauth-handles.md`: `unbound_grant_is_refused_by_default`, `unbound_grant_is_refused_with_the_flag_on_a_non_loopback_listener`. | specified in card a8b |
 | A capability is accepted from 30 seconds before its `issued_at`, and its expiry gets no tolerance. | `a8x-not-before-clock-skew.md`: `token_is_refused_beyond_the_not_before_skew`, `expiry_gets_no_skew`. | specified in card a8x |
+| Embedded adapters (browser, mobile and the C ABI) require proof of possession of the subject key before evaluation. | `w3c-kernel-adapters.md`, in each adapter: `evaluate_without_subject_proof_is_refused`, `subject_proof_under_another_key_is_refused`, `replayed_subject_proof_is_refused`. | specified in card w3c |
+| Exported adapter APIs take no caller-chosen clock. | `w3c-kernel-adapters.md`: `exported_api_has_no_clock_parameter`. | specified in card w3c |
 
 ## 9. Federation and quorum
 
