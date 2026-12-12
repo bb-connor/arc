@@ -87,6 +87,8 @@ fn reference_receipt() -> Value {
         .unwrap();
     let mut receipt = serde_json::to_value(&body).unwrap();
     receipt["signature"] = serde_json::to_value(&signature).unwrap();
+    // Raw duplicate-key cases depend on stable object order across serde_json features.
+    receipt.sort_all_objects();
     receipt
 }
 
