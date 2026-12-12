@@ -726,7 +726,7 @@ Destructive admission in `chio-runtime-core` is gated by a
 GovernanceAuthority-signed destructive-action approval: a durable single-use
 nonce, a closed action-class enum, and expiry at most 15 minutes after
 `issued_at` (CHIO-PQ-1 section 9.26; lead ruling). One key signs it; a quorum
-is OWNER-QUESTIONS item 20. Until the gate is built, destructive admission
+is OWNER-QUESTIONS item 22. Until the gate is built, destructive admission
 refuses with `DestructiveAdmissionGateUnavailable` (OWNER-QUESTIONS item 19).
 
 Other pins the sources name:
