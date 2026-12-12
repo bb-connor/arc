@@ -153,7 +153,12 @@ not a stability promise.
   `chio-attest-verify`. Its trust boundary is TEE quote verification, which
   is boundary-register row 5 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
   section 16). Buyer proof verification must not be collapsed into that
-  crate. `TODO(pq-code)`: confirm the crate description.
+  crate. At `2949907fc5` the package description still names Sigstore.
+  The TEE scope above describes the cutover target. The existing TDX
+  fixture tests in `crates/trust/chio-attest-verify/tests/tdx_unit.rs`
+  include `tdx_verifier_accepts_bound_quote_with_current_collateral` and
+  `tdx_verifier_rejects_malformed_or_wrong_tee_quote`. They do not
+  establish that the Sigstore path has been removed.
 - `chio attest runtime-quote verify` must not return success from
   `report-data` equality alone. Report-data-only mode is an unresolved
   diagnostic; accepted verification requires quote bytes, a TEE kind, verifier

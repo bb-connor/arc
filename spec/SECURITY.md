@@ -538,7 +538,7 @@ Existing controls:
 - a seal signs the subject's own 152-byte wrapper, so it cannot be moved to
   another subject or another artifact type
 - a verifier in trust mode B requires both the ML-DSA-87 signature and a valid
-  seal on every sealed subject; forging one needs a break of both schemes
+  seal on each sealed checkpoint and release manifest
 - a verifier reports one of two results, `signature-verified` or
   `archive-verified`, and no API returns a bare success
   ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 12)
@@ -553,6 +553,16 @@ Required mitigations:
   from a release-seal key enrolled in the project key directory, and **MUST**
   enforce the manifest sequence number against rollback
   ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10.3)
+- receipt checkpoint signatures and seals **MUST** cover the same
+  `receipt_key_log` coordinate. At sealing, check the Receipt log id,
+  checkpoint hash and positive tree size against the latest trusted
+  witnessed local head. Reject a stale head or fork. Historical
+  verification must prove the exact coordinate under sealed history,
+  independently of receipt inclusion. Neither a later head nor the
+  receipt count supplies missing authority. Require
+  `grant <= position < revoke` on that log when a revocation exists,
+  with the position no later than the artifact anchor. No archive
+  promotion is allowed until those checks are implemented.
 - the offline evidence-bundle verifier **MUST** require `archive-verified`
   and **MUST** refuse a bundle that reaches only `signature-verified`
 - a consumer that needs archive evidence **MUST NOT** accept a
@@ -919,8 +929,9 @@ Required mitigations:
 - verifiers **MUST** trust a key only when its `KeyId` is pinned for the
   expected role (mode A) or enrolled for that role in the key directory at
   the artifact's anchored position (mode B)
-- key encodings **MUST** be decoded with the label, length and canonical
-  base64url checks of [CHIO-PQ-1.md](CHIO-PQ-1.md) section 6
+- decoders **MUST** check total encoded byte length before the expected
+  label, then canonical unpadded base64url, decoded length and public-key
+  validity without normalizing the input. See [CHIO-PQ-1.md](CHIO-PQ-1.md) section 6
 
 Residual risk:
 
@@ -978,7 +989,8 @@ used for routine signing.
 
 Existing controls:
 
-- the cold root delegates each seal key with exactly one scope, a schema id
+- the cold root delegates an exact scope set per class: both checkpoint
+  schema ids for a checkpoint key or only the manifest id for a release key
   ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 7.2)
 - a seal signs the subject's own wrapper, which contains the digest of the
   subject's schema id, so a seal never moves between artifact types
@@ -996,8 +1008,16 @@ Required mitigations:
   reverse
 - operators **MUST** keep the cold root offline and use it only for seal-key
   delegation, operator enrolment, and suite succession
-- `TODO(pq-code)`: the statement that revokes a seal-key delegation and its
-  schema id, from WS2
+- a verifier **MUST** check the cold-root seal on both the original
+  `chio.seal.key-delegation.v1` grant and any revocation. Recompute
+  `delegation_body_digest` over the original grant wrapper. Require
+  matching key, class and exact scope set. A key alone cannot identify
+  which grant the root revoked.
+- checkpoint grants and revocations **MUST** identify the same trusted
+  log as the checkpoint, even when another log has the same seal key and
+  tree size. Release grants and revocations **MUST NOT** contain a log
+  identifier or position. See [the digest controls](vectors/pq/check_seal_binding.py)
+  for synthetic equal-size logs and swapped revocations.
 
 Residual risk:
 
@@ -1178,14 +1198,14 @@ Residual risk:
 Every TLS configuration in Chio is built in `chio-tls` and nowhere else. It
 offers two profiles ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14):
 
-- **`Profile::Chio`**, for every link where both ends are Chio components:
+- **`Profile::Chio`**, for internal links between Rust processes in Chio:
   TLS 1.3 only, key-exchange group `MLKEM1024` only (pure, no hybrid), and
   ML-DSA-87 certificates from `chio-pki` (root and leaf, 7-day leaves).
-- **`Profile::External`**, for listeners that third-party clients and
-  browsers reach: TLS 1.3, group `X25519MLKEM768` or `SECP384R1MLKEM1024`
+- **`Profile::External`**, for listeners that non-Rust SDKs, browsers and
+  other third-party clients reach: TLS 1.3, group `X25519MLKEM768` or `SECP384R1MLKEM1024`
   required, and WebPKI certificates (register rows 12 and 13). Browser-facing
-  listeners use P-384 leaf keys. These are the only classical private keys
-  Chio holds.
+  listeners use P-384 leaf keys. Chain accounts are a separate boundary
+  (register row 1).
 
 There are no Chio KEM keys outside TLS, no HPKE, and no sealing of data to a
 recipient key.
@@ -1198,7 +1218,7 @@ minimum rules.
 | Native Chio direct transport | **MUST** use TLS for any cross-host or untrusted-network deployment, with `Profile::Chio`. Same-host UDS or loopback development **MAY** omit TLS. | **MUST** use mTLS when the remote peer identity is itself part of the authorization trust decision or when operators cross an untrusted boundary. | **MUST** use DPoP whenever the matched grant requires it. | Only same-host UDS or loopback development is conformant. Otherwise the deployment is nonconformant and capability/session material is considered exposed. |
 | Hosted MCP HTTP (`/mcp`) | **MUST** use TLS for any remote or non-loopback deployment: `Profile::External` for third-party clients and browsers, `Profile::Chio` when both ends are Chio. Plain HTTP is only for loopback or explicit test harnesses. | **MUST** use mTLS when the active sender-constrained session profile binds to an mTLS thumbprint. Otherwise mTLS is optional, not universal. | **MUST** use DPoP when the active sender-constrained profile or downstream matched grant requires it. Proofs travel in the request body. Missing required proof is a denial, not a downgrade. | Remote plaintext deployment is nonconformant. Session ids, capability handles, proofs, and authority material are treated as observable and replayable. |
 | Trust-control HTTP (`/v1/...`) | **MUST** use TLS for any remote or non-loopback deployment, with `Profile::Chio` between Chio services. Plain HTTP is only for local development and test harnesses. | **MUST** use mTLS for operator-internal service-to-service deployments that rely on transport identity rather than bearer auth alone. | DPoP is not the primary trust-control transport mechanism today. If sender-constrained issuance inputs are used, the receiving profile **MUST** preserve their required proof semantics downstream. | Remote plaintext deployment is nonconformant and downgrades issuance, revocation, and receipt-query confidentiality and authenticity to local-dev-only posture. |
-| Kernel-to-tool transport | Same-host UDS **SHOULD** be preferred. If TCP or another network transport is used, TLS is implicit in the mTLS requirement, with `Profile::Chio` when the tool server is a Chio component. | Cross-host or cross-process TCP transport **MUST** use mTLS. Same-host UDS does not need mTLS because the OS path is the authenticated boundary. | DPoP does not replace kernel-to-tool transport authentication. Sender proof binds the caller to the capability, not the tool server to the kernel. | Unauthenticated network transport is nonconformant for production. Tool identity and confidentiality are not established. |
+| Kernel-to-tool transport | Same-host UDS **SHOULD** be preferred. If TCP or another network transport is used, TLS is implicit in the mTLS requirement, with `Profile::Chio` for internal Rust-to-Rust links. | Cross-host or cross-process TCP transport **MUST** use mTLS. Same-host UDS does not need mTLS because the OS path is the authenticated boundary. | DPoP does not replace kernel-to-tool transport authentication. Sender proof binds the caller to the capability, not the tool server to the kernel. | Unauthenticated network transport is nonconformant for production. Tool identity and confidentiality are not established. |
 
 `TODO(pq-code)`: confirm which profile each listener and client uses, from the
 WS4 `chio-tls` call-site list.

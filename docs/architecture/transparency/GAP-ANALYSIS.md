@@ -161,14 +161,22 @@ control and both are advisory telemetry only (`spec/PROTOCOL.md` section 6.5.1):
   boundary-register row 2. The memo lane and the EVM root registry are real
   code and unwired (section 5).
 
-The Rekor lane is deleted. Sigstore, cosign and Rekor are not Chio signing or
+The cutover removes the Rekor lane. Sigstore, cosign and Rekor are not Chio signing or
 transparency mechanisms ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section
 18). The `require_public_witness` claim is withdrawn from the spec: a verifier
 policy has no such setting, and no witness state upgrades a batch to a stronger
 claim. No lane gives anti-equivocation today. The long-term protection of the
-receipt archive is the sealed checkpoint head (section 9 of the suite), not a
-witness lane. `TODO(pq-code)`: confirm that `chio-anchor`
+receipt archive requires both sealed artifact inclusion and independently
+sealed signer history (sections 10 to 12 of the suite). A public witness
+cannot establish either proof by itself. `TODO(pq-code)`: confirm that `chio-anchor`
 drops the Rekor witness module and the `require_public_witness` policy setting.
+
+The kernel signer pin is a separate requirement. Candidate `49e39fabd0`
+has tests in `crates/economy/chio-anchor/src/lib.rs` for
+`bundle_signed_by_an_untrusted_key_is_refused`,
+`untrusted_key_is_refused_before_any_signature_check` and
+`checkpoint_or_binding_key_that_differs_from_the_pinned_key_is_refused`.
+These cover signer selection, not witness removal or anti-equivocation.
 
 ## 7. Qualification surfaces disagree with each other
 

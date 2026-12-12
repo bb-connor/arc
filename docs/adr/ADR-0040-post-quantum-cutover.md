@@ -19,26 +19,28 @@ to stay compatible with.
 
 ## Decision
 
-1. **One suite, `chio-pq-1`.** Every Chio-native signature is ML-DSA-87
+1. **One suite, `chio-pq-1`.** Native role signers use ML-DSA-87
    (FIPS 204), hedged, with an empty context, over the 152-byte signing
    wrapper v2 (CHIO-PQ-1 sections 2 and 3). Key ids are SHA-256 (section 5).
    The security claim is ML-DSA-87 signatures over a 128-bit-collision hash
    layer.
 2. **A hash-based second line where it matters.** Checkpoint heads, release
-   manifests and cold-root statements also carry an SLH-DSA-SHA2-256s seal
+   manifests carry an additional SLH-DSA-SHA2-256s seal. Cold-root
+   statements carry only the SLH-DSA signature
    (CHIO-PQ-1 section 10). Live authorisation has no second line.
-3. **Key exchange.** Links between Chio's own processes negotiate ML-KEM-1024
+3. **Key exchange.** Internal links between Chio Rust processes negotiate ML-KEM-1024
    only (the Chio TLS profile, CHIO-PQ-1 section 14). Surfaces that browsers
-   and SDKs reach use the public profile.
-4. **No classical, no compatibility.** There is no hybrid mode, no fallback,
+   and non-Rust SDKs reach use the public profile.
+4. **No classical, no compatibility.** Native signatures have no hybrid mode, no fallback,
    no algorithm negotiation in signed bodies and no reader for the classical
    formats. Classical cryptography remains only where a third party controls
    it, and each such dependency is a row of the boundary register (CHIO-PQ-1
    section 16). Chio holds exactly two classical private keys: the P-384 leaf
    keys of browser-facing listeners and the secp256k1 chain-account key.
-5. **Authority roles.** Every signed schema id has exactly one authority role,
-   and a key signs only for its role (CHIO-PQ-1 sections 8 and 9). Ids with no
-   role are deleted.
+5. **Authority roles.** Each native signing key serves one role. Native
+   wrapper schemas have a single role except for the two restricted
+   own-custody statements (CHIO-PQ-1 sections 8 and 9). Unsigned body
+   tags can retain their validators without granting signing authority.
 6. **Deleted constructions.** BBS selective disclosure, FROST, Sigstore and
    cosign, and the iroh transport are deleted, together with the flows built
    only on them (CHIO-PQ-1 section 9.34).

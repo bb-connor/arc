@@ -125,6 +125,15 @@ Reconcile the generated projection with the reviewed registry before
 checking example completeness. An invented signature example would
 misrepresent the trust boundary.
 
+**Buyer path.** The existing vendor check at `447a39bd8d` has controls
+in `crates/trust/chio-attest-buyer-core/src/tests.rs` named
+`package_with_no_required_vendor_signer_is_refused` and
+`package_with_one_required_vendor_signer_still_verifies`. These cover
+the empty and single-vendor cases only. Before retiring the workflow
+receipt path, test complete and incomplete multi-vendor sets, duplicate
+identities, substituted workflow or capability, untrusted keys and
+threshold failures against the new Subject attestation.
+
 ### Target properties
 
 | Property | Enforced by | Status |
