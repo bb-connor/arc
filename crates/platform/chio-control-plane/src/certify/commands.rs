@@ -15,9 +15,10 @@ use super::helpers::{
 use super::network;
 use super::types::{
     CertificationConsumptionRequest, CertificationDisputeRequest, CertificationDisputeState,
-    CertificationMarketplaceSearchQuery, CertificationMarketplaceTransparencyQuery,
-    CertificationPublicSearchQuery, CertificationRegistry, CertificationRegistryEntry,
-    CertificationRegistryListResponse, CertificationRegistryState, CertificationResolutionState,
+    CertificationEntryView, CertificationMarketplaceSearchQuery,
+    CertificationMarketplaceTransparencyQuery, CertificationPublicSearchQuery,
+    CertificationRegistry, CertificationRegistryEntry, CertificationRegistryListResponse,
+    CertificationRegistryState, CertificationResolutionState, CertificationResolutionView,
     CertificationTransparencyQuery,
 };
 use super::verify::{certification_artifact_id, TrustedCertificationKeys};
@@ -141,34 +142,54 @@ pub fn cmd_certify_registry_publish_local(
 )]
 pub fn cmd_certify_registry_list_local(
     registry_path: &Path,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
 ) -> Result<(), CliError> {
     let registry = CertificationRegistry::load(registry_path)?;
-    let response = CertificationRegistryListResponse {
-        configured: true,
-        count: registry.artifacts.len(),
-        artifacts: registry.artifacts.into_values().collect(),
-    };
+    let response = CertificationRegistryListResponse::from_registry(registry, trusted);
     if json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);
     } else {
-        println!("certifications: {}", response.count);
-        for artifact in response.artifacts {
-            println!(
-                "- {} server={} verdict={} status={}",
-                artifact.artifact_id,
-                artifact.tool_server_id,
-                artifact.verdict.label(),
-                artifact.status.label()
-            );
-        }
+        print_registry_list(&response);
     }
     Ok(())
 }
 
+/// Text form of a registry list, shared by the local and service paths.
+#[allow(
+    clippy::print_stdout,
+    reason = "This CLI command emits its requested report to standard output."
+)]
+pub fn print_registry_list(response: &CertificationRegistryListResponse) {
+    println!("certifications: {}", response.count);
+    for view in &response.artifacts {
+        println!(
+            "- {} server={} verdict={} status={} signer_pinned={}",
+            view.entry.artifact_id,
+            view.entry.tool_server_id,
+            view.entry.verdict.label(),
+            view.entry.status.label(),
+            yes_no(view.signer_pinned)
+        );
+    }
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
+#[allow(
+    clippy::print_stdout,
+    reason = "This CLI command emits its requested report to standard output."
+)]
 pub fn cmd_certify_registry_get_local(
     artifact_id: &str,
     registry_path: &Path,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
 ) -> Result<(), CliError> {
     let registry = CertificationRegistry::load(registry_path)?;
@@ -177,7 +198,14 @@ pub fn cmd_certify_registry_get_local(
             "certification artifact `{artifact_id}` was not found"
         ))
     })?;
-    emit_registry_entry("certification artifact", &entry, json_output)
+    let view = CertificationEntryView::new(entry, trusted);
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&view)?);
+        return Ok(());
+    }
+    emit_registry_entry("certification artifact", &view.entry, false)?;
+    println!("signer_pinned:   {}", yes_no(view.signer_pinned));
+    Ok(())
 }
 
 #[allow(
@@ -187,31 +215,42 @@ pub fn cmd_certify_registry_get_local(
 pub fn cmd_certify_registry_resolve_local(
     tool_server_id: &str,
     registry_path: &Path,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
 ) -> Result<(), CliError> {
     let registry = CertificationRegistry::load(registry_path)?;
-    let response = registry.resolve(tool_server_id);
+    let response = CertificationResolutionView::new(registry.resolve(tool_server_id), trusted);
     if json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);
     } else {
-        println!("tool_server_id: {}", response.tool_server_id);
-        println!(
-            "state:          {}",
-            match response.state {
-                CertificationResolutionState::Active => "active",
-                CertificationResolutionState::Superseded => "superseded",
-                CertificationResolutionState::Revoked => "revoked",
-                CertificationResolutionState::NotFound => "not-found",
-            }
-        );
-        println!("total_entries:  {}", response.total_entries);
-        if let Some(current) = response.current {
-            println!("artifact_id:    {}", current.artifact_id);
-            println!("verdict:        {}", current.verdict.label());
-            println!("status:         {}", current.status.label());
-        }
+        print_resolution(&response);
     }
     Ok(())
+}
+
+/// Text form of a resolution, shared by the local and service paths.
+#[allow(
+    clippy::print_stdout,
+    reason = "This CLI command emits its requested report to standard output."
+)]
+pub fn print_resolution(response: &CertificationResolutionView) {
+    println!("tool_server_id: {}", response.tool_server_id);
+    println!(
+        "state:          {}",
+        match response.state {
+            CertificationResolutionState::Active => "active",
+            CertificationResolutionState::Superseded => "superseded",
+            CertificationResolutionState::Revoked => "revoked",
+            CertificationResolutionState::NotFound => "not-found",
+        }
+    );
+    println!("total_entries:  {}", response.total_entries);
+    if let Some(current) = response.current.as_ref() {
+        println!("artifact_id:    {}", current.entry.artifact_id);
+        println!("verdict:        {}", current.entry.verdict.label());
+        println!("status:         {}", current.entry.status.label());
+        println!("signer_pinned:  {}", yes_no(current.signer_pinned));
+    }
 }
 
 pub fn cmd_certify_registry_revoke_local(

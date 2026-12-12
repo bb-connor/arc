@@ -446,6 +446,7 @@ pub(crate) fn cmd_certify_registry_publish(
 
 pub(crate) fn cmd_certify_registry_list(
     certification_registry_file: Option<&Path>,
+    trusted: &certify::TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -457,54 +458,51 @@ pub(crate) fn cmd_certify_registry_list(
         if json_output {
             println!("{}", serde_json::to_string_pretty(&response)?);
         } else {
-            println!("certifications: {}", response.count);
-            for artifact in response.artifacts {
-                println!(
-                    "- {} server={} verdict={} status={}",
-                    artifact.artifact_id,
-                    artifact.tool_server_id,
-                    artifact.verdict.label(),
-                    artifact.status.label()
-                );
-            }
+            certify::print_registry_list(&response);
         }
         Ok(())
     } else {
         let path = require_certification_registry_file(certification_registry_file)?;
-        certify::cmd_certify_registry_list_local(path, json_output)
+        certify::cmd_certify_registry_list_local(path, trusted, json_output)
     }
 }
 
 pub(crate) fn cmd_certify_registry_get(
     artifact_id: &str,
     certification_registry_file: Option<&Path>,
+    trusted: &certify::TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     if let Some(url) = control_url {
         let token = require_control_token(control_token)?;
-        let entry = trust_control::service_runtime::client::build_client(url, token)?
+        let view = trust_control::service_runtime::client::build_client(url, token)?
             .get_certification(artifact_id)?;
         if json_output {
-            println!("{}", serde_json::to_string_pretty(&entry)?);
+            println!("{}", serde_json::to_string_pretty(&view)?);
         } else {
             println!("certification artifact");
-            println!("artifact_id:     {}", entry.artifact_id);
-            println!("tool_server_id:  {}", entry.tool_server_id);
-            println!("verdict:         {}", entry.verdict.label());
-            println!("status:          {}", entry.status.label());
+            println!("artifact_id:     {}", view.entry.artifact_id);
+            println!("tool_server_id:  {}", view.entry.tool_server_id);
+            println!("verdict:         {}", view.entry.verdict.label());
+            println!("status:          {}", view.entry.status.label());
+            println!(
+                "signer_pinned:   {}",
+                if view.signer_pinned { "yes" } else { "no" }
+            );
         }
         Ok(())
     } else {
         let path = require_certification_registry_file(certification_registry_file)?;
-        certify::cmd_certify_registry_get_local(artifact_id, path, json_output)
+        certify::cmd_certify_registry_get_local(artifact_id, path, trusted, json_output)
     }
 }
 
 pub(crate) fn cmd_certify_registry_resolve(
     tool_server_id: &str,
     certification_registry_file: Option<&Path>,
+    trusted: &certify::TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -516,25 +514,12 @@ pub(crate) fn cmd_certify_registry_resolve(
         if json_output {
             println!("{}", serde_json::to_string_pretty(&response)?);
         } else {
-            println!("tool_server_id: {}", response.tool_server_id);
-            let state = match response.state {
-                certify::CertificationResolutionState::Active => "active",
-                certify::CertificationResolutionState::Superseded => "superseded",
-                certify::CertificationResolutionState::Revoked => "revoked",
-                certify::CertificationResolutionState::NotFound => "not-found",
-            };
-            println!("state:          {state}");
-            println!("total_entries:  {}", response.total_entries);
-            if let Some(current) = response.current {
-                println!("artifact_id:    {}", current.artifact_id);
-                println!("verdict:        {}", current.verdict.label());
-                println!("status:         {}", current.status.label());
-            }
+            certify::print_resolution(&response);
         }
         Ok(())
     } else {
         let path = require_certification_registry_file(certification_registry_file)?;
-        certify::cmd_certify_registry_resolve_local(tool_server_id, path, json_output)
+        certify::cmd_certify_registry_resolve_local(tool_server_id, path, trusted, json_output)
     }
 }
 

@@ -11,7 +11,7 @@ use super::schema::{
 };
 use super::types::{
     CertificationDisputeRecord, CertificationDisputeRequest, CertificationDisputeState,
-    CertificationPublicPublisher, CertificationPublicSearchQuery,
+    CertificationEntryView, CertificationPublicPublisher, CertificationPublicSearchQuery,
     CertificationPublicSearchResponse, CertificationPublicSearchResult, CertificationRegistry,
     CertificationRegistryEntry, CertificationRegistryState, CertificationResolutionResponse,
     CertificationResolutionState, CertificationTransparencyEvent,
@@ -322,10 +322,12 @@ impl CertificationRegistry {
         })
     }
 
+    /// Each event's `signer_pinned` is computed from `trusted` for its entry.
     pub(crate) fn transparency(
         &self,
         publisher: &CertificationPublicPublisher,
         query: &CertificationTransparencyQuery,
+        trusted: &TrustedCertificationKeys,
     ) -> Result<CertificationTransparencyResponse, crate::CliError> {
         let clock_now = unix_now()?;
         let mut events = Vec::new();
@@ -337,6 +339,7 @@ impl CertificationRegistry {
             {
                 continue;
             }
+            let signer_pinned = CertificationEntryView::signer_pinned(&entry.artifact, trusted);
             events.push(CertificationTransparencyEvent {
                 observed_at: entry.published_at,
                 kind: CertificationTransparencyEventKind::Published,
@@ -350,6 +353,7 @@ impl CertificationRegistry {
                 superseded_by: entry.superseded_by.clone(),
                 revoked_reason: entry.revoked_reason.clone(),
                 dispute: entry.dispute.clone(),
+                signer_pinned,
             });
             if let Some(superseded_at) = entry.superseded_at {
                 events.push(CertificationTransparencyEvent {
@@ -365,6 +369,7 @@ impl CertificationRegistry {
                     superseded_by: entry.superseded_by.clone(),
                     revoked_reason: entry.revoked_reason.clone(),
                     dispute: entry.dispute.clone(),
+                    signer_pinned,
                 });
             }
             if let Some(revoked_at) = entry.revoked_at {
@@ -381,6 +386,7 @@ impl CertificationRegistry {
                     superseded_by: entry.superseded_by.clone(),
                     revoked_reason: entry.revoked_reason.clone(),
                     dispute: entry.dispute.clone(),
+                    signer_pinned,
                 });
             }
             if let Some(dispute) = entry.dispute.clone() {
@@ -411,6 +417,7 @@ impl CertificationRegistry {
                     superseded_by: entry.superseded_by.clone(),
                     revoked_reason: entry.revoked_reason.clone(),
                     dispute: Some(dispute),
+                    signer_pinned,
                 });
             }
         }
@@ -561,6 +568,40 @@ mod certification_pin_tests {
             reloaded.get(&artifact_id).map(|entry| entry.status),
             Some(CertificationRegistryState::Revoked)
         );
+        Ok(())
+    }
+    /// The stored entry type has no `signerPinned` member and does not deny
+    /// unknown members, so a file that carries one loads with the member
+    /// dropped, and the view computes the flag from the set alone.
+    #[test]
+    fn registry_file_cannot_set_signer_pinned() -> TestResult {
+        let directory = chio_test_support::private_tempdir()?;
+        let path = directory.path().join("certifications.json");
+        let entry = published_entry(
+            artifact_signed_by("tool-server-unpinned", 0, &untrusted_signer())?,
+            CHECKED_AT + 60,
+        )?;
+        let artifact_id = entry.artifact_id.clone();
+        let registry = CertificationRegistry {
+            artifacts: BTreeMap::from([(artifact_id.clone(), entry.clone())]),
+            ..CertificationRegistry::default()
+        };
+        registry.save(&path)?;
+        let mut file = serde_json::to_value(&registry)?;
+        let stored = file
+            .get_mut("artifacts")
+            .and_then(|artifacts| artifacts.get_mut(&artifact_id))
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("the entry is an object in the file")?;
+        stored.insert("signerPinned".to_string(), serde_json::Value::Bool(true));
+        // Rewrite the saved file in place so it keeps its permissions.
+        std::fs::write(&path, serde_json::to_vec(&file)?)?;
+
+        let loaded = CertificationRegistry::load(&path)?;
+        let loaded_entry = loaded.get(&artifact_id).ok_or("entry kept")?;
+        assert_eq!(loaded_entry, &entry);
+        let view = CertificationEntryView::new(loaded_entry.clone(), &trusted());
+        assert!(!view.signer_pinned);
         Ok(())
     }
 }

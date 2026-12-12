@@ -62,7 +62,8 @@ Resolve the current certification state for one tool server:
 ```bash
 chio certify registry resolve \
   --tool-server-id demo-server \
-  --certification-registry-file .chio/certifications.json
+  --certification-registry-file .chio/certifications.json \
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Use the trust-control service instead of a local file:
@@ -233,6 +234,8 @@ The flag is read by:
 - `chio certify registry publish` without `--control-url`
 - `chio certify registry publish-network` without `--control-url`
 - `chio certify registry consume` without `--control-url`
+- `chio certify registry list`, `get` and `resolve` without `--control-url`,
+  which use it only to report `signerPinned`
 - `chio trust serve`, which applies its keys to the publish, network publish
   and consume routes and to the public generic listings
 
@@ -265,6 +268,23 @@ Registry files are not rewritten and carry no trust marker. An entry already in
 a registry from a signer that is not (or is no longer) pinned stays readable
 through list, get, resolve, search and transparency, and it can still be
 revoked or disputed, but it is never listed.
+
+### `signerPinned`
+
+Every certification entry that list, get, resolve, public resolve and public
+search return carries `signerPinned`, and so does every public transparency
+event. It is `true` exactly when the entry's check passes the pinned check
+above against the answering node's configured keys, computed when the response
+is built. With no key configured it is `false` for every entry. No entry is
+omitted, and the CLI's text output shows it as `signer_pinned: yes` or `no`.
+
+`signerPinned` is the answering node's statement about its own configuration
+only. It is never stored, and a registry file cannot set it. A node never
+trusts another node's `signerPinned`: it drops the member when it reads a
+peer's response, and consume runs its own pinned check.
+
+`verdict`, `status` and `state` are the stored values. They are not a
+statement of trust on their own; read them together with `signerPinned`.
 
 ## Signing Model
 

@@ -67,8 +67,10 @@ pub(crate) fn dispatch_certify(
             ),
             CertifyRegistryCommands::List {
                 certification_registry_file,
+                trusted_certification_keys,
             } => admin::cmd_certify_registry_list(
                 certification_registry_file.as_deref(),
+                &certify::TrustedCertificationKeys::from_flag_values(&trusted_certification_keys)?,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -76,9 +78,11 @@ pub(crate) fn dispatch_certify(
             CertifyRegistryCommands::Get {
                 artifact_id,
                 certification_registry_file,
+                trusted_certification_keys,
             } => admin::cmd_certify_registry_get(
                 &artifact_id,
                 certification_registry_file.as_deref(),
+                &certify::TrustedCertificationKeys::from_flag_values(&trusted_certification_keys)?,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -86,9 +90,11 @@ pub(crate) fn dispatch_certify(
             CertifyRegistryCommands::Resolve {
                 tool_server_id,
                 certification_registry_file,
+                trusted_certification_keys,
             } => admin::cmd_certify_registry_resolve(
                 &tool_server_id,
                 certification_registry_file.as_deref(),
+                &certify::TrustedCertificationKeys::from_flag_values(&trusted_certification_keys)?,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
