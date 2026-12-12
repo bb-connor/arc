@@ -72,10 +72,15 @@ Bitcoin publication. Witness clients currently use direct reqwest clients;
 EVM RPC helpers separately enforce `HttpEgressContract`.
 
 `verify_proof_bundle` checks local signatures and declared lane material.
-V2 bundles require a primary chain record. Bitcoin linkage checks digest and
-attestation-height markers, and Solana checks canonical memo/root/sequence;
-neither path independently fetches trusted chain state. Discovery-aware checks
-also enforce identity agreement, lane inventory, and supplied freshness state.
+It verifies a bundle only when the receipt, checkpoint statement and binding
+certificate are signed by one of the caller's trusted kernel keys, and an
+empty trusted set refuses every bundle. The pin is checked before any
+signature. V2 bundles require a primary chain record. Bitcoin linkage checks
+digest and attestation-height markers, and Solana checks canonical
+memo/root/sequence; neither path independently fetches trusted chain state,
+so every report lane sets `chain_state_checked` to false. Discovery-aware
+checks also enforce identity agreement, lane inventory, and supplied freshness
+state; the discovery artifact itself is not authenticated.
 
 ## Dependencies
 

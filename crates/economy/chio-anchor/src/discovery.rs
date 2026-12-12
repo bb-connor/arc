@@ -1,6 +1,7 @@
 use chio_core::web3::identity::{
     verify_web3_identity_binding, SignedWeb3IdentityBinding, Web3KeyBindingPurpose,
 };
+use chio_core::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -207,11 +208,21 @@ pub fn build_anchor_discovery_artifact(
     })
 }
 
+/// Verify an anchor proof bundle under the caller's trusted kernel keys, then
+/// check it against a discovery artifact's binding, freshness and lane policy.
+///
+/// `trusted_kernel_keys` goes to [`verify_proof_bundle`] first, so the binding
+/// comparison below compares against a pinned key.
+///
+/// The discovery artifact is not authenticated by this function. The caller
+/// must have obtained it from a source it trusts; freshness and lane policy
+/// are only as trustworthy as that source.
 pub fn verify_proof_bundle_with_discovery(
     bundle: &AnchorProofBundle,
     discovery: &AnchorDiscoveryArtifact,
+    trusted_kernel_keys: &[PublicKey],
 ) -> Result<AnchorVerificationReport, AnchorError> {
-    let report = verify_proof_bundle(bundle)?;
+    let report = verify_proof_bundle(bundle, trusted_kernel_keys)?;
     let bundle_binding = &bundle.primary_proof.key_binding_certificate.certificate;
     let discovery_binding = &discovery.operator_binding.certificate;
     if bundle_binding.chio_identity != discovery_binding.chio_identity

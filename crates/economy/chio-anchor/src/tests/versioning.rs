@@ -1,6 +1,8 @@
 use super::*;
 
-fn sample_primary_proof_with_chain_anchor() -> AnchorInclusionProof {
+/// A complete proof signed by a fresh kernel key, with a matching binding
+/// certificate and chain anchor record.
+pub(super) fn sample_primary_proof_with_chain_anchor() -> AnchorInclusionProof {
     let sample = sample_primary_proof();
     let checkpoint_key = chio_core::Keypair::generate();
     let mut receipt_body = sample.receipt.body().clone();
@@ -117,6 +119,8 @@ fn proof_bundle_refuses_retired_bundle_and_primary_proof_schemas() {
         solana_anchor: Some(solana),
         note: None,
     };
+    // The bundle is signed by its own fresh kernel key; pin that key.
+    let trusted = [bundle.primary_proof.receipt.kernel_key.clone()];
 
     let mut schema_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     schema_path.push("../../../spec/schemas/chio-web3/v1/anchor-proof-bundle.schema.json");
@@ -131,7 +135,11 @@ fn proof_bundle_refuses_retired_bundle_and_primary_proof_schemas() {
     )
     .test_expect("serialized proof bundle satisfies its published schema");
 
-    assert!(verify_proof_bundle(&bundle).test_unwrap().verified);
+    assert!(
+        verify_proof_bundle(&bundle, &trusted)
+            .test_unwrap()
+            .verified
+    );
 
     let document = serde_json::to_string(&bundle).test_unwrap();
     let solana = serde_json::to_string(&bundle.solana_anchor).test_unwrap();
@@ -141,7 +149,7 @@ fn proof_bundle_refuses_retired_bundle_and_primary_proof_schemas() {
 
     let mut retired_primary = bundle.clone();
     retired_primary.primary_proof.schema = "chio.anchor-inclusion-proof.v2".to_string();
-    let error = verify_proof_bundle(&retired_primary).test_unwrap_err();
+    let error = verify_proof_bundle(&retired_primary, &trusted).test_unwrap_err();
     assert_eq!(
         error.to_string(),
         crate::AnchorError::Verification(
@@ -152,7 +160,7 @@ fn proof_bundle_refuses_retired_bundle_and_primary_proof_schemas() {
     );
 
     bundle.schema = "chio.anchor-proof-bundle.v2".to_string();
-    let error = verify_proof_bundle(&bundle).test_unwrap_err();
+    let error = verify_proof_bundle(&bundle, &trusted).test_unwrap_err();
     assert_eq!(
         error.to_string(),
         crate::AnchorError::Verification(
@@ -187,8 +195,10 @@ fn proof_bundle_requires_evm_anchor_evidence_for_the_primary_lane() {
         solana_anchor: Some(solana),
         note: None,
     };
+    // The bundle is signed by its own fresh kernel key; pin that key.
+    let trusted = [bundle.primary_proof.receipt.kernel_key.clone()];
 
-    let report = verify_proof_bundle(&bundle).test_unwrap();
+    let report = verify_proof_bundle(&bundle, &trusted).test_unwrap();
     assert!(report
         .lanes
         .iter()
@@ -211,7 +221,7 @@ fn proof_bundle_requires_evm_anchor_evidence_for_the_primary_lane() {
         .is_err(),
         "published bundle schema accepted a missing primary chain anchor"
     );
-    let error = verify_proof_bundle(&bundle).test_unwrap_err();
+    let error = verify_proof_bundle(&bundle, &trusted).test_unwrap_err();
     assert!(
         error.to_string().contains(
             "proof bundle must carry primary_proof.chain_anchor for the EVM primary lane"
@@ -227,7 +237,7 @@ fn proof_bundle_requires_evm_anchor_evidence_for_the_primary_lane() {
         .test_unwrap()
         .anchored_checkpoint_seq += 1;
     bundle.primary_proof = anchored;
-    let error = verify_proof_bundle(&bundle).test_unwrap_err();
+    let error = verify_proof_bundle(&bundle, &trusted).test_unwrap_err();
     assert!(
         error
             .to_string()
