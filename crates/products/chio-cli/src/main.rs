@@ -153,6 +153,11 @@ pub(crate) use dispatch_cli::{cmd_chio_attest_runtime_quote_verify, write_cli_er
 mod chio_dispatch;
 use chio_dispatch::*;
 
+fn init_control_tls(path: &std::path::Path) -> Result<(), CliError> {
+    let pem = crate::input::read_text_bounded(path, 1024 * 1024)?;
+    chio_control_plane::trust_control::configure_control_tls(vec![pem])
+}
+
 fn main() {
     if let Err(error) = init_process_tls() {
         eprintln!("chio: {error}");

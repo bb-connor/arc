@@ -97,12 +97,14 @@ fn capability_signed_by(authority: &Keypair) -> CapabilityToken {
 }
 
 fn validate(sidecar: &Sidecar, token: &CapabilityToken) -> serde_json::Value {
-    ureq::post(&format!("{}/v1/capabilities/validate", sidecar.base_url))
-        .timeout(REQUEST_TIMEOUT)
-        .set("Authorization", &format!("Bearer {CONTROL_TOKEN}"))
+    chio_control_plane::trust_control::control_agent(REQUEST_TIMEOUT)
+        .expect("control agent")
+        .post(format!("{}/v1/capabilities/validate", sidecar.base_url))
+        .header("Authorization", format!("Bearer {CONTROL_TOKEN}"))
         .send_json(serde_json::to_value(token).expect("serialize capability"))
         .expect("validate capability")
-        .into_json()
+        .into_body()
+        .read_json()
         .expect("validate response body")
 }
 

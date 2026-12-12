@@ -692,3 +692,18 @@ fn server_transport_cli_flags_are_paired_and_explicit() {
     ]);
     assert!(parse_cli(args).is_ok());
 }
+
+#[test]
+fn control_tls_root_is_a_global_argument() -> Result<(), Box<dyn std::error::Error>> {
+    for argv in [
+        ["chio", "--control-tls-root", "r.pem", "init", "demo"],
+        ["chio", "init", "demo", "--control-tls-root", "r.pem"],
+    ] {
+        let cli = parse_cli(argv)?;
+        assert_eq!(
+            cli.control_tls_root.as_deref(),
+            Some(std::path::Path::new("r.pem"))
+        );
+    }
+    Ok(())
+}

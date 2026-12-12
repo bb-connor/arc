@@ -147,6 +147,11 @@ pub(crate) struct Cli {
     #[arg(long, global = true)]
     pub(crate) control_url: Option<String>,
 
+    /// PEM root certificate of the control service. Control and finding HTTPS
+    /// use the Chio profile (ML-KEM-1024, ML-DSA-87) and trust only this root.
+    #[arg(long, global = true, env = "CHIO_CONTROL_TLS_ROOT", value_name = "PEM")]
+    pub(crate) control_tls_root: Option<PathBuf>,
+
     /// Trust-control internal listener base URL, which a kernel host with
     /// durable admission reaches the admission authority through.
     #[arg(long, global = true, env = "CHIO_CONTROL_INTERNAL_URL")]

@@ -39,11 +39,21 @@ other accepts. Socket peer addresses remain available to rate limiting and the
 Server TLS authenticates the server; this profile does not authenticate client
 certificates or promote caller-supplied certificate headers into identity.
 
-Trust-control clients accept HTTPS or literal loopback HTTP only. Names such as
-`localhost` do not qualify for the HTTP exception; use `127.0.0.1` or `[::1]`.
-Clients canonicalize endpoints, refuse URL credentials/query/fragment, and never
-follow HTTP redirects. Use a certificate already trusted by the client's TLS
-configuration. Remote MCP's implicit resource base uses HTTPS when TLS is enabled;
+## Control connections
+
+Pass the deployment CA certificate with `--control-tls-root root.pem` or
+`CHIO_CONTROL_TLS_ROOT` (a PEM file of at most 1 MiB). Trust-control, cluster
+peer and `chio finding` HTTPS requests use the Chio TLS profile with ML-KEM-1024
+and ML-DSA-87 certificates. They trust only the supplied deployment roots.
+Without this file no HTTPS control service is reachable. Neither Mozilla roots
+nor `CHIO_TLS_EXTRA_ROOTS` apply. A service started with `--tls-profile public`
+or behind a public TLS terminator cannot serve these clients over HTTPS.
+
+Plain HTTP is limited to `127.0.0.0/8`, `[::1]` and `localhost`. Control clients
+reject credentials, queries and fragments in base URLs. They never follow
+redirects or use ambient proxies.
+
+Remote MCP's implicit resource base uses HTTPS when TLS is enabled;
 set `--public-base-url` when advertising an external proxy address.
 
 ## Session revocation response

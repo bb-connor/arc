@@ -190,6 +190,12 @@ fn init_redacted_tracing() {
 
 pub(crate) fn run() {
     let cli = Cli::parse();
+    if let Some(path) = cli.control_tls_root.as_deref() {
+        if let Err(error) = crate::init_control_tls(path) {
+            eprintln!("chio: --control-tls-root: {error}");
+            std::process::exit(2);
+        }
+    }
     let receipt_db = cli.receipt_db.clone();
     let revocation_db = cli.revocation_db.clone();
     let authority_seed_file = cli.authority_seed_file.clone();
