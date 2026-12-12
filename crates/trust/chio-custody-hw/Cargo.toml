@@ -1,6 +1,6 @@
 [package]
 name = "chio-custody-hw"
-description = "Chio hardware custody surface (backend-signed capabilities, replay-resistant nonce store, revocation cascade)"
+description = "Mobile attestation verification, challenge custody and App Attest counters"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.93"
@@ -12,18 +12,7 @@ publish = false
 name = "chio_custody_hw"
 
 [features]
-# The durable SQLite-backed stores (revocation oracle + nonce store) are
-# the WIRED-BY-DEFAULT custody path: a default build persists revocation
-# and replay state across issuer restarts. Mobile attestation consumers
-# that only need verification (and want to avoid the rusqlite/OpenSSL
-# graph in iOS staticlib builds) disable default features; the in-memory
-# stores remain available for tests and single-process deployments.
-default = ["passkey", "sqlite-store"]
-# Passkey/WebAuthn relying-party verification is enabled for the custody
-# issuer by default. Mobile attestation consumers can disable default
-# features to avoid pulling the OpenSSL-backed webauthn-rs graph into iOS
-# staticlib builds.
-passkey = ["dep:webauthn-rs", "dep:webauthn-rs-proto"]
+default = ["sqlite-store"]
 
 # Synthetic mobile-attestation fixtures (the App Attest compact-map shape
 # and caller-supplied Play Integrity JWKS). These bypasses exist only for
@@ -36,16 +25,8 @@ passkey = ["dep:webauthn-rs", "dep:webauthn-rs-proto"]
 # Google root.
 dev-fixtures = []
 
-# SQLite-backed durable stores: the replay-detection `PasskeyNonceStore`,
-# the `CredentialRevocationOracle` cascade, and server-owned mobile
-# attestation challenges plus App Attest counters. Re-uses the rusqlite
-# version pinned by the workspace (the same version chio-store-sqlite
-# uses) so a deployment persists both the replay-detection store and the
-# revocation, challenge, and counter state across issuer restarts. ON by
-# default (see the `default` feature); disable default features to fall back to the
-# in-memory stores for unit tests and single-process integration tests.
+# Persist mobile challenges and App Attest counters across restarts.
 sqlite-store = [
-    "chio-revocation-oracle/sqlite",
     "dep:chio-file-custody",
     "dep:chio-sqlite-file-identity",
     "dep:rusqlite",
@@ -54,24 +35,18 @@ sqlite-store = [
 
 [dependencies]
 chio-core-types = { workspace = true }
-chio-revocation-oracle = { workspace = true }
 chio-sqlite-file-identity = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-chrono = { workspace = true, features = ["serde"] }
 base64ct = { workspace = true, features = ["alloc"] }
 coset = { workspace = true }
-der = { workspace = true }
 hex = { workspace = true }
 jsonwebtoken = { workspace = true }
 rand_core = { workspace = true }
 rustix = { workspace = true, optional = true }
 sha2 = { workspace = true }
-webauthn-rs = { workspace = true, optional = true }
-webauthn-rs-proto = { workspace = true, optional = true }
 x509-parser = { workspace = true, features = ["verify"] }
-url = { workspace = true }
 rusqlite = { workspace = true, optional = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
@@ -79,7 +54,6 @@ chio-file-custody = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-proptest = { workspace = true }
 rusqlite = { workspace = true }
 tempfile = { workspace = true }
 # Enable the synthetic mobile-attestation fixtures for this crate's own
@@ -87,9 +61,6 @@ tempfile = { workspace = true }
 # library, so the development-fixture helpers would otherwise be compiled
 # out; this self dev-dependency turns them on under `cargo test` only,
 # without making `dev-fixtures` a default feature of the shipped crate.
-# `default-features = false` so a `--no-default-features` (mobile/staticlib)
-# test profile is not silently re-enabled with `default = ["passkey"]` (and the
-# OpenSSL-backed webauthn-rs graph) via feature unification on this self edge.
 chio-custody-hw = { version = "=0.1.0", path = ".", default-features = false, features = ["dev-fixtures"] }
 
 [lints]
