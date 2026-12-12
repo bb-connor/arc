@@ -452,6 +452,316 @@ fn two_conflicting_unsealed_checkpoints_still_halt_with_equivocation() {
     ));
 }
 
+/// Two operator-signed genesis checkpoints in the same log, with the first
+/// already accepted and the second still only a sync candidate.
+struct PendingFork {
+    fixture: LogFixture,
+    path: std::path::PathBuf,
+    pin: chio_keyring::KeyLogPin,
+    candidate: chio_keyring::KeyLogSyncResponse,
+}
+
+impl PendingFork {
+    fn new(directory: &tempfile::TempDir) -> (Self, SqlitePinnedKeyLogVerifier) {
+        let fixture = LogFixture::new();
+        let first =
+            fixture.store_with_genesis(&trusted_temp_path(directory, "first.sqlite"), 3_000);
+        let second =
+            fixture.store_with_genesis(&trusted_temp_path(directory, "second.sqlite"), 3_050);
+        let path = trusted_temp_path(directory, "verifier.sqlite");
+        let verifier = SqlitePinnedKeyLogVerifier::provision(
+            &path,
+            fixture.policy(),
+            Arc::new(FixedClock(3_060)),
+        )
+        .test_unwrap();
+        let pin = verifier
+            .apply_sync(&first.synchronization_response(None).test_unwrap())
+            .test_unwrap();
+        let candidate = second.synchronization_response(None).test_unwrap();
+        assert_eq!(candidate.checkpoints.len(), 1);
+        let other = &candidate.checkpoints[0];
+        assert_eq!(other.body.checkpoint_sequence, pin.checkpoint_sequence);
+        assert_ne!(other.checkpoint_hash().test_unwrap(), pin.checkpoint_hash);
+        (
+            Self {
+                fixture,
+                path,
+                pin,
+                candidate,
+            },
+            verifier,
+        )
+    }
+
+    fn reopen(&self) -> chio_keyring::Result<SqlitePinnedKeyLogVerifier> {
+        SqlitePinnedKeyLogVerifier::open(
+            &self.path,
+            self.fixture.policy(),
+            Arc::new(FixedClock(3_060)),
+        )
+    }
+
+    fn assert_healthy(&self, verifier: &SqlitePinnedKeyLogVerifier) {
+        assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&self.pin));
+        assert!(verifier.conflicts().test_unwrap().is_empty());
+        assert!(verifier.witnessed_state().test_unwrap().is_some());
+    }
+
+    fn retain_fork(
+        &self,
+        verifier: SqlitePinnedKeyLogVerifier,
+    ) -> chio_keyring::CheckpointEquivocationEvidence {
+        assert!(matches!(
+            verifier.apply_sync(&self.candidate),
+            Err(KeyringError::EquivocationDetected)
+        ));
+        assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&self.pin));
+        let mut conflicts = verifier.conflicts().test_unwrap();
+        assert_eq!(conflicts.len(), 1);
+        let pair = conflicts.remove(0);
+        assert_eq!(
+            pair.first.checkpoint_hash().test_unwrap(),
+            self.pin.checkpoint_hash
+        );
+        assert_eq!(pair.conflicting, self.candidate.checkpoints[0]);
+        drop(verifier);
+        assert!(matches!(
+            self.reopen(),
+            Err(KeyringError::EquivocationDetected)
+        ));
+        pair
+    }
+}
+
+#[test]
+fn duplicate_witness_slots_cannot_poison_retained_conflict_evidence() {
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let mut malformed = fork.candidate.clone();
+    let checkpoint = &mut malformed.checkpoints[0];
+    let slots = &mut checkpoint.witness_signatures;
+    assert_eq!(slots.len(), 2);
+    slots[1] = slots[0].clone();
+    // Witness slots are outside the operator commitment. This typed input is
+    // authentic at that layer, but cannot be decoded from the archive.
+    checkpoint
+        .verify_operator(&log_fixture::role_key(&fork.fixture.operator))
+        .test_unwrap();
+    let encoded = chio_core_types::canonical_json_bytes(&malformed).test_unwrap();
+    assert!(matches!(
+        chio_keyring::KeyLogSyncResponse::from_canonical_bytes(&encoded),
+        Err(KeyringError::UntrustedInput(
+            chio_core_types::canonical::UntrustedJsonError::Decode(_)
+        ))
+    ));
+    assert!(matches!(
+        verifier.apply_sync(&malformed),
+        Err(KeyringError::StateInvariant(
+            "conflict evidence cannot round trip"
+        ))
+    ));
+    fork.assert_healthy(&verifier);
+    drop(verifier);
+    fork.assert_healthy(&fork.reopen().test_unwrap());
+}
+
+#[test]
+fn ignored_conflict_insert_must_not_report_durable_equivocation() {
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    // The verifier writes through a different connection, so this trigger
+    // belongs to the private test database, not the connection's TEMP schema.
+    let db = rusqlite::Connection::open(&fork.path).test_unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER ignore_conflict BEFORE INSERT ON verifier_conflicts
+         BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .test_unwrap();
+    let result = verifier.apply_sync(&fork.candidate);
+    db.execute_batch("DROP TRIGGER ignore_conflict;")
+        .test_unwrap();
+    drop(db);
+    assert!(matches!(
+        result,
+        Err(KeyringError::StateInvariant(
+            "conflict evidence was not retained"
+        ))
+    ));
+    fork.assert_healthy(&verifier);
+    drop(verifier);
+    let reopened = fork.reopen().test_unwrap();
+    fork.assert_healthy(&reopened);
+    fork.retain_fork(reopened);
+}
+
+#[test]
+fn wrong_conflict_hash_is_corruption_not_equivocation() {
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let pair = fork.retain_fork(verifier);
+    let incorrect = sha256(b"wrong conflict digest");
+    assert_ne!(incorrect, pair.evidence_hash().test_unwrap());
+    let db = rusqlite::Connection::open(&fork.path).test_unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE verifier_conflicts SET conflict_hash = ?1 WHERE conflict_hash = ?2",
+            rusqlite::params![
+                incorrect.to_string(),
+                pair.evidence_hash().test_unwrap().to_string()
+            ],
+        )
+        .test_unwrap(),
+        1
+    );
+    drop(db);
+    assert!(matches!(
+        fork.reopen(),
+        Err(KeyringError::StateInvariant(
+            "conflict evidence hash mismatch"
+        ))
+    ));
+}
+
+#[test]
+fn correctly_hashed_same_head_pair_is_corruption_not_equivocation() {
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let mut pair = fork.retain_fork(verifier);
+    let original = pair.evidence_hash().test_unwrap();
+    pair.conflicting = pair.first.clone();
+    let encoded = chio_core_types::canonical_json_bytes(&pair).test_unwrap();
+    let digest = sha256(&encoded);
+    assert_ne!(original, digest);
+    let db = rusqlite::Connection::open(&fork.path).test_unwrap();
+    assert_eq!(db.execute(
+        "UPDATE verifier_conflicts SET conflict_hash = ?1, canonical_evidence = ?2 WHERE conflict_hash = ?3",
+        rusqlite::params![digest.to_string(), encoded, original.to_string()],
+    ).test_unwrap(), 1);
+    drop(db);
+    assert!(matches!(
+        fork.reopen(),
+        Err(KeyringError::StateInvariant(
+            "invalid checkpoint conflict pair"
+        ))
+    ));
+}
+
+#[test]
+fn conflicting_gossip_halts_eventless_verifier_before_first_sync() {
+    let directory = private_tempdir().test_unwrap();
+    let fixture = LogFixture::new();
+    let path = trusted_temp_path(&directory, "eventless.sqlite");
+    let verifier =
+        SqlitePinnedKeyLogVerifier::provision(&path, fixture.policy(), Arc::new(FixedClock(3_060)))
+            .test_unwrap();
+    let gossip = |name: &str, at: u64, slot: usize| {
+        let store = fixture.store_with_genesis(&trusted_temp_path(&directory, name), at);
+        let checkpoint = head(&store, 0);
+        chio_keyring::CheckpointGossip {
+            witness_signature: checkpoint.witness_signatures[slot].clone(),
+            checkpoint,
+        }
+    };
+    let first = gossip("first.sqlite", 3_000, 0);
+    let second = gossip("second.sqlite", 3_050, 1);
+    assert_eq!(
+        first.checkpoint.body.checkpoint_sequence,
+        second.checkpoint.body.checkpoint_sequence
+    );
+    assert_ne!(
+        first.checkpoint.checkpoint_hash().test_unwrap(),
+        second.checkpoint.checkpoint_hash().test_unwrap()
+    );
+
+    let assert_empty_history = || {
+        assert_eq!(verifier.pin().test_unwrap(), None);
+        let db = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .test_unwrap();
+        let events: i64 = db
+            .query_row("SELECT COUNT(*) FROM verifier_events", [], |row| row.get(0))
+            .test_unwrap();
+        assert_eq!(events, 0);
+    };
+    assert_empty_history();
+    verifier.import_gossip(&first).test_unwrap();
+    assert_empty_history();
+    assert!(verifier.witnessed_state().test_unwrap().is_none());
+    assert!(matches!(
+        verifier.import_gossip(&second),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    assert_empty_history();
+    assert_eq!(verifier.conflicts().test_unwrap().len(), 1);
+    assert!(matches!(
+        verifier.witnessed_state(),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    drop(verifier);
+    assert!(matches!(
+        SqlitePinnedKeyLogVerifier::open(&path, fixture.policy(), Arc::new(FixedClock(3_060))),
+        Err(KeyringError::EquivocationDetected)
+    ));
+}
+
+#[test]
+fn retained_fork_blocks_an_otherwise_valid_witnessed_increment() {
+    let directory = private_tempdir().test_unwrap();
+    let fixture = LogFixture::new();
+    let first = fixture.store_with_genesis(&trusted_temp_path(&directory, "first.sqlite"), 3_000);
+    let second = fixture.store_with_genesis(&trusted_temp_path(&directory, "second.sqlite"), 3_050);
+    let provision = |name: &str| {
+        SqlitePinnedKeyLogVerifier::provision(
+            trusted_temp_path(&directory, name),
+            fixture.policy(),
+            Arc::new(FixedClock(3_060)),
+        )
+        .test_unwrap()
+    };
+    let control = provision("control.sqlite");
+    let verifier = provision("verifier.sqlite");
+    let base = first.synchronization_response(None).test_unwrap();
+    let pin = verifier.apply_sync(&base).test_unwrap();
+    assert_eq!(control.apply_sync(&base).test_unwrap(), pin);
+
+    // Grow the accepted branch, including a witnessed rotation and consistency proof.
+    let rotation = fixture.rotation(&base.event_envelopes[0], 2_000);
+    let next = fixture.append_witnessed(&first, &rotation);
+    let next_hash = next.checkpoint_hash().test_unwrap();
+    first
+        .activate_rotation(&rotation.body.event_id, &next_hash, &fixture.operator)
+        .test_unwrap();
+    let increment = first.synchronization_response(Some(&pin)).test_unwrap();
+    assert_eq!(
+        increment.base_checkpoint_hash.as_ref(),
+        Some(&pin.checkpoint_hash)
+    );
+    assert!(increment.consistency_proof.is_some());
+    assert_eq!(increment.checkpoints.len(), 1);
+    assert_eq!(increment.checkpoints[0].witness_signatures.len(), 2);
+    let advanced = control.apply_sync(&increment).test_unwrap();
+    assert_eq!(advanced.checkpoint_hash, next_hash);
+    assert_eq!(advanced.checkpoint_sequence, pin.checkpoint_sequence + 1);
+
+    let conflicting = second.synchronization_response(None).test_unwrap();
+    assert!(matches!(
+        verifier.apply_sync(&conflicting),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    let retained = verifier.conflicts().test_unwrap();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&pin));
+    assert!(matches!(
+        verifier.apply_sync(&increment),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    assert_eq!(verifier.pin().test_unwrap(), Some(pin));
+    assert_eq!(verifier.conflicts().test_unwrap(), retained);
+}
+
 /// A durable log holding [`Deactivated`]'s events with `operation` at
 /// sequence 2, the rotation activated, every checkpoint witnessed.
 fn durable(log: &Deactivated, path: &std::path::Path) -> Arc<SqliteKeyLogStore> {

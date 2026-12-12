@@ -7,6 +7,7 @@ use chio_core_types::{canonical_json_bytes, Hash, KeyId};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha512};
 
+use crate::gossip::ConflictArchive;
 use crate::{
     verify_retained_history, verify_sync_update, ArtifactTimeAnchorKind, ArtifactTimeEvidence,
     CheckpointConflictKind, CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin,
@@ -154,7 +155,7 @@ impl SqlitePinnedKeyLogVerifier {
             Err(error) => return Err(error),
         };
         if let Some(conflict) = find_response_conflict(&transaction, response, &gossip, now)? {
-            persist_conflict(&transaction, &conflict)?;
+            ConflictArchive::Verifier.persist(&transaction, &conflict)?;
             transaction.commit()?;
             return Err(KeyringError::EquivocationDetected);
         }
@@ -221,15 +222,9 @@ impl SqlitePinnedKeyLogVerifier {
         artifact_hash: &Hash,
         time_evidence: &ArtifactTimeEvidence,
     ) -> Result<KeyStatusVerification> {
-        let connection = self.connection()?;
-        let state = rebuild_state(
-            &connection,
-            &self.policy,
-            self.clock
-                .unix_millis()
-                .map(chio_security_types::clock::UnixMillis::get)?,
-        )?;
-        state.verification_key_for_artifact(key_id, artifact_hash, time_evidence)
+        self.require_snapshot()?
+            .state
+            .verification_key_for_artifact(key_id, artifact_hash, time_evidence)
     }
 
     /// Imports a seal over a retained checkpoint. The seal is verified
@@ -264,30 +259,14 @@ impl SqlitePinnedKeyLogVerifier {
             return Err(KeyringError::InvalidSignature);
         }
         ensure_schema_role(schema_id, self.policy.role)?;
-        let now = self
-            .clock
-            .unix_millis()
-            .map(chio_security_types::clock::UnixMillis::get)?;
-        let connection = self.connection()?;
-        ensure_no_local_conflicts(&connection, &self.policy)?;
-        let events = load_events(&connection)?;
-        let checkpoints = load_checkpoints(&connection)?;
-        let activation_commits = load_commits(&connection)?;
-        let verified = verify_retained_history(
-            &events,
-            &checkpoints,
-            &activation_commits,
-            &self.policy,
-            now,
-            true,
-        )?;
+        let verified = self.require_snapshot()?;
         let artifact_hash = crate::router::artifact_hash(artifact)?;
         if signature_evidence.artifact_hash != artifact_hash
             || signed_time_anchor.body.artifact_hash != artifact_hash
         {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
-        verify_verifier_artifact_anchor_context(&checkpoints, signed_time_anchor)?;
+        verify_verifier_artifact_anchor_context(&verified.checkpoints, signed_time_anchor)?;
         let time_verifier = self.policy.artifact_time_verifier(
             Arc::clone(&self.clock),
             self.policy.max_checkpoint_future_skew,
@@ -297,8 +276,8 @@ impl SqlitePinnedKeyLogVerifier {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
         let epoch_key = verifier_key_for_epoch(
-            &events,
-            &activation_commits,
+            &verified.events,
+            &verified.activation_commits,
             signature_evidence.signing_epoch,
         )?;
         if epoch_key.body.key_id != signature_evidence.key_id {
@@ -321,22 +300,31 @@ impl SqlitePinnedKeyLogVerifier {
     }
 
     pub fn witnessed_state(&self) -> Result<Option<KeyLogState>> {
-        let connection = self.connection()?;
-        if load_events(&connection)?.is_empty() {
-            return Ok(None);
-        }
-        rebuild_state(
-            &connection,
-            &self.policy,
-            self.clock
-                .unix_millis()
-                .map(chio_security_types::clock::UnixMillis::get)?,
-        )
-        .map(Some)
+        Ok(self.read_snapshot()?.map(|verified| verified.state))
+    }
+
+    fn require_snapshot(&self) -> Result<crate::sync::VerifiedKeyLog> {
+        self.read_snapshot()?.ok_or(KeyringError::InvalidCheckpoint(
+            "synchronization ranges are not contiguous",
+        ))
+    }
+
+    /// Use one SQLite snapshot for the fork check, history and pin. The
+    /// handle mutex alone does not serialize another handle to the same log.
+    fn read_snapshot(&self) -> Result<Option<crate::sync::VerifiedKeyLog>> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        ensure_no_local_conflicts(&transaction, &self.policy)?;
+        let verified = self.replay_snapshot(&transaction)?;
+        transaction.commit()?;
+        Ok(verified)
     }
 
     pub fn conflicts(&self) -> Result<Vec<CheckpointEquivocationEvidence>> {
-        crate::gossip::scoped_conflicts(load_conflicts(&*self.connection()?)?, &self.policy)
+        crate::gossip::scoped_conflicts(
+            ConflictArchive::Verifier.load(&*self.connection()?)?,
+            &self.policy,
+        )
     }
 
     /// Pin a witness's durable storage identity the first time this verifier
@@ -385,34 +373,46 @@ impl SqlitePinnedKeyLogVerifier {
     }
 
     fn validate_startup(&self) -> Result<()> {
-        let connection = self.connection()?;
-        let events = load_events(&connection)?;
-        let checkpoints = load_checkpoints(&connection)?;
-        let commits = load_commits(&connection)?;
-        let pin = load_pin(&connection)?;
-        validate_retained_gossip(
-            &connection,
-            &self.policy,
-            self.clock
-                .unix_millis()
-                .map(chio_security_types::clock::UnixMillis::get)?,
-        )?;
+        let mut connection = self.connection()?;
+        // A fork first observed on open must be committed before refusal.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = self.clock.unix_millis()?.get();
+        match validate_retained_gossip(&transaction, &self.policy, now) {
+            Ok(_) => {
+                let _ = self.replay_snapshot(&transaction)?;
+                transaction.commit()?;
+                Ok(())
+            }
+            Err(KeyringError::EquivocationDetected) => {
+                transaction.commit()?;
+                Err(KeyringError::EquivocationDetected)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn replay_snapshot(
+        &self,
+        transaction: &rusqlite::Transaction<'_>,
+    ) -> Result<Option<crate::sync::VerifiedKeyLog>> {
+        let events = load_events(transaction)?;
+        let checkpoints = load_checkpoints(transaction)?;
+        let commits = load_commits(transaction)?;
+        let pin = load_pin(transaction)?;
         if events.is_empty() {
             if !checkpoints.is_empty() || !commits.is_empty() || pin.is_some() {
                 return Err(KeyringError::StateInvariant(
                     "empty verifier has retained verification state",
                 ));
             }
-            return Ok(());
+            return Ok(None);
         }
         let verified = verify_retained_history(
             &events,
             &checkpoints,
             &commits,
             &self.policy,
-            self.clock
-                .unix_millis()
-                .map(chio_security_types::clock::UnixMillis::get)?,
+            self.clock.unix_millis()?.get(),
             true,
         )?;
         if pin.as_ref() != Some(&verified.pin) {
@@ -420,7 +420,7 @@ impl SqlitePinnedKeyLogVerifier {
                 "verifier pin does not match retained history",
             ));
         }
-        Ok(())
+        Ok(Some(verified))
     }
 
     fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
@@ -472,14 +472,6 @@ impl KeyLogAuditMonitor {
         self.verifier
             .pin_witness_observation(witness_id, storage_identity, pin)
     }
-}
-
-fn rebuild_state(connection: &Connection, policy: &KeyLogPolicy, now: u64) -> Result<KeyLogState> {
-    ensure_no_local_conflicts(connection, policy)?;
-    let checkpoints = load_checkpoints(connection)?;
-    let events = load_events(connection)?;
-    let commits = load_commits(connection)?;
-    Ok(verify_retained_history(&events, &checkpoints, &commits, policy, now, true)?.state)
 }
 
 fn verify_verifier_artifact_anchor_context(
@@ -684,20 +676,6 @@ fn evidence(
     }
 }
 
-fn persist_conflict(
-    connection: &Connection,
-    evidence: &CheckpointEquivocationEvidence,
-) -> Result<()> {
-    connection.execute(
-        "INSERT OR IGNORE INTO verifier_conflicts (conflict_hash, canonical_evidence) VALUES (?1, ?2)",
-        params![
-            evidence.evidence_hash()?.to_string(),
-            canonical_json_bytes(evidence)?,
-        ],
-    )?;
-    Ok(())
-}
-
 fn checkpoint_query(
     connection: &Connection,
     sql: &str,
@@ -737,7 +715,9 @@ fn load_gossip(connection: &Connection) -> Result<Vec<CheckpointGossip>> {
 /// branch. Replaying the installed history alone would therefore miss a fork.
 /// Only authenticated evidence for this log halts use of its unsealed state.
 fn ensure_no_local_conflicts(connection: &Connection, policy: &KeyLogPolicy) -> Result<()> {
-    if !crate::gossip::scoped_conflicts(load_conflicts(connection)?, policy)?.is_empty() {
+    if !crate::gossip::scoped_conflicts(ConflictArchive::Verifier.load(connection)?, policy)?
+        .is_empty()
+    {
         return Err(KeyringError::EquivocationDetected);
     }
     Ok(())
@@ -765,7 +745,7 @@ fn validate_retained_gossip(
         let hash = checkpoint.checkpoint_hash()?;
         if let Some(first) = sequences.get(&checkpoint.body.checkpoint_sequence) {
             if first.checkpoint_hash()? != hash {
-                persist_conflict(
+                ConflictArchive::Verifier.persist(
                     connection,
                     &evidence(
                         (*first).clone(),
@@ -779,7 +759,7 @@ fn validate_retained_gossip(
         }
         if let Some(first) = tree_sizes.get(&checkpoint.body.tree_size) {
             if first.checkpoint_hash()? != hash {
-                persist_conflict(
+                ConflictArchive::Verifier.persist(
                     connection,
                     &evidence(
                         (*first).clone(),
@@ -864,14 +844,6 @@ fn load_pin(connection: &Connection) -> Result<Option<KeyLogPin>> {
             })
         })
         .transpose()
-}
-
-fn load_conflicts(connection: &Connection) -> Result<Vec<CheckpointEquivocationEvidence>> {
-    load_bounded_rows(
-        connection,
-        "SELECT CASE WHEN length(canonical_evidence) <= 1048576 THEN canonical_evidence END FROM verifier_conflicts ORDER BY conflict_hash",
-        crate::from_bounded_json,
-    )
 }
 
 fn to_i64(value: u64) -> Result<i64> {

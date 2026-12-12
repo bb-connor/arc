@@ -6,6 +6,7 @@ use chio_core_types::{canonical_json_bytes, AuthorityRole, Hash, RoleSigner, Sig
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
+use crate::gossip::ConflictArchive;
 use crate::{
     verify_retained_history, verify_sync_update, Clock, KeyLogPolicy, KeyLogSyncResponse,
     KeyringError, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
@@ -440,7 +441,10 @@ impl SqliteKeyLogWitness {
     }
 
     pub fn conflicts(&self) -> Result<Vec<CheckpointEquivocationEvidence>> {
-        crate::gossip::scoped_conflicts(load_conflicts(&*self.connection()?)?, &self.policy)
+        crate::gossip::scoped_conflicts(
+            ConflictArchive::Witness.load(&*self.connection()?)?,
+            &self.policy,
+        )
     }
 
     pub fn gossip_for_sequence(&self, sequence: u64) -> Result<Option<CheckpointGossip>> {
@@ -667,14 +671,7 @@ fn persist_conflict(
         conflicting: conflicting.clone(),
         detected_at,
     };
-    connection.execute(
-        "INSERT OR IGNORE INTO witness_conflicts (conflict_hash, canonical_evidence) VALUES (?1, ?2)",
-        params![
-            evidence.evidence_hash()?.to_string(),
-            canonical_json_bytes(&evidence)?,
-        ],
-    )?;
-    Ok(())
+    ConflictArchive::Witness.persist(connection, &evidence)
 }
 
 fn load_events(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {
@@ -808,7 +805,7 @@ fn validate_retained_gossip(
     now: u64,
 ) -> Result<Vec<CheckpointGossip>> {
     let observations = crate::gossip::scoped_gossip(load_gossip(connection)?, policy, now)?;
-    crate::gossip::scoped_conflicts(load_conflicts(connection)?, policy)?;
+    crate::gossip::scoped_conflicts(ConflictArchive::Witness.load(connection)?, policy)?;
     let checkpoints = load_checkpoints(connection)?;
     for checkpoint in &checkpoints {
         crate::gossip::ensure_local_checkpoint(checkpoint, policy)?;
@@ -915,21 +912,6 @@ fn load_pin(connection: &Connection) -> Result<Option<crate::KeyLogPin>> {
             })
         })
         .transpose()
-}
-
-fn load_conflicts(connection: &Connection) -> Result<Vec<CheckpointEquivocationEvidence>> {
-    let mut statement = connection.prepare(
-        "SELECT CASE WHEN length(canonical_evidence) <= 1048576 THEN canonical_evidence END FROM witness_conflicts ORDER BY conflict_hash",
-    )?;
-    let rows = statement.query_map([], |row| row.get::<_, Option<Vec<u8>>>(0))?;
-    let mut conflicts = Vec::new();
-    for row in rows {
-        let bytes = row?.ok_or(KeyringError::StateInvariant(
-            "witness conflict exceeds byte limit",
-        ))?;
-        conflicts.push(crate::from_bounded_json(&bytes)?);
-    }
-    Ok(conflicts)
 }
 
 fn to_i64(value: u64) -> Result<i64> {

@@ -10,17 +10,18 @@ use chio_core_types::{
 };
 use chio_keyring::{
     verify_key_log_leaf_inclusion, AnchorId, ArtifactTimeAnchorBody, ArtifactTimeAnchorKind,
-    BootstrapAuthorization, KeyLogAuthorizations, KeyLogCheckpointExpectation, KeyLogLeafKind,
-    KeyLogPolicy, KeyringError, KeyringSigningRouter, RecoveryAuthorization, RecoveryAuthorizerId,
-    SignedArtifactTimeAnchor, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore,
-    SqlitePinnedKeyLogVerifier, ARTIFACT_TIME_ANCHOR_SCHEMA,
+    BootstrapAuthorization, CheckpointGossip, KeyLogAuthorizations, KeyLogCheckpointExpectation,
+    KeyLogLeafKind, KeyLogPolicy, KeyringError, KeyringSigningRouter, RecoveryAuthorization,
+    RecoveryAuthorizerId, SignedArtifactTimeAnchor, SignedKeyLogCheckpoint, SignedKeyLogEvent,
+    SigningTopology, SqliteKeyLogStore, SqlitePinnedKeyLogVerifier, WitnessId, WitnessSignature,
+    ARTIFACT_TIME_ANCHOR_SCHEMA,
 };
 
 #[path = "support/log.rs"]
 mod log_fixture;
 mod support;
 
-use log_fixture::{FixedClock, LogFixture, ANCHOR_ID, RECOVERY_IDS};
+use log_fixture::{FixedClock, LogFixture, ANCHOR_ID, RECOVERY_IDS, WITNESS_IDS};
 use support::{
     keypair, private_tempdir, role_signer, trusted_temp_path, LOG_ROLE, LOG_ROLE_SCHEMA,
 };
@@ -226,11 +227,9 @@ fn verifier_refuses_an_artifact_schema_outside_the_logs_role() {
         )
         .test_unwrap();
     // Anchored after the genesis checkpoint the store issued at 3,000.
-    let anchor = fixture.anchor(
-        signed.artifact_hash,
-        3_020,
-        &store.load_checkpoints().test_unwrap()[0].checkpoint,
-    );
+    let checkpoints = store.load_checkpoints().test_unwrap();
+    let head = &checkpoints[0].checkpoint;
+    let anchor = fixture.anchor(signed.artifact_hash, 3_020, head);
     let verifier = SqlitePinnedKeyLogVerifier::provision(
         trusted_temp_path(&directory, "verifier.sqlite"),
         fixture.policy(),
@@ -275,15 +274,50 @@ fn verifier_refuses_an_artifact_schema_outside_the_logs_role() {
         ),
         Err(KeyringError::InvalidSignature)
     ));
-    assert!(!verifier
-        .verify_artifact_signing_evidence(
+    let verify_routed = || {
+        verifier.verify_artifact_signing_evidence(
             LOG_ROLE_SCHEMA,
             routed_wrapper.as_bytes(),
             &signed,
             &anchor,
         )
+    };
+    let pin = verifier.pin().test_unwrap().test_unwrap();
+    assert_eq!(pin.checkpoint_hash, head.checkpoint_hash().test_unwrap());
+    assert!(!verify_routed()
         .test_unwrap()
         .is_key_status_archive_verified());
+
+    // The third witness authenticates an operator-signed fork at the same
+    // coordinate. Only the verifier's retained evidence changes on retry.
+    let mut fork_body = head.body.clone();
+    fork_body.root_hash = sha256(b"conflicting routed log root");
+    let fork = SignedKeyLogCheckpoint::sign(fork_body, &fixture.operator).test_unwrap();
+    let gossip = CheckpointGossip {
+        witness_signature: WitnessSignature::sign(
+            &fork,
+            WitnessId::new(WITNESS_IDS[2]).test_unwrap(),
+            &fixture.witnesses[2],
+        )
+        .test_unwrap(),
+        checkpoint: fork,
+    };
+    assert!(matches!(
+        verifier.import_gossip(&gossip),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    let conflicts = verifier.conflicts().test_unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(
+        conflicts[0].first.checkpoint_hash().test_unwrap(),
+        pin.checkpoint_hash
+    );
+    assert_eq!(conflicts[0].conflicting, gossip.checkpoint);
+    assert!(matches!(
+        verify_routed(),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    assert_eq!(verifier.pin().test_unwrap(), Some(pin));
 }
 
 #[test]
