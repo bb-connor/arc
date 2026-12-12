@@ -1,14 +1,8 @@
 use creusot_std::prelude::*;
 
 #[allow(dead_code)]
-mod aeneas_body {
-    use creusot_std::{
-        prelude::*,
-        std::{clone::Clone, cmp::PartialEq, default::Default},
-    };
-
-    include!("../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs");
-}
+#[path = "../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs"]
+mod aeneas_body;
 
 pub use aeneas_body::{BudgetCommitResult, ReservationLedger};
 
