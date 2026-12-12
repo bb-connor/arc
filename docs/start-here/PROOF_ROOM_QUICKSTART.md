@@ -20,8 +20,11 @@ cargo run -p chio-proof-room -- \
 ```
 
 Open `http://127.0.0.1:7391/?view=proof-room`. The page reads
-`manifest.json` and `ui/proof-room-static/load-report.json`; the displayed
-verdict comes from the verifier report bound by the bundle manifest.
+`manifest.json` and `ui/proof-room-static/load-report.json`. The verifier
+report is an unsigned body, and its `verdict` is display only: it is not
+evidence that verification happened. Proof Room re-runs verification over the
+bundle's signed members and uses that result (`TODO(pq-code)`: the proof-room
+map card; on `main` the displayed verdict is read from the report).
 The `chio-proof-room --verify-only` command checks the same bundle without
 starting the server, which is useful for container health checks and release
 qualification.

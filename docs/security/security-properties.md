@@ -31,7 +31,7 @@ section 1.1). No row below makes any other.
     `docs/research/post-quantum/plan/cards/` on branch `pq/plan`);
   - a test file path and function, for a test on `main`;
   - a gate name and its script.
-  "NV n" names negative vector n of CHIO-PQ-1 section 18. Those vectors have
+  "NV n" names negative vector n of CHIO-PQ-1 section 19. Those vectors have
   no file names yet (`TODO(pq-code)` there), so an NV is never the only
   check a row cites.
 - **Status.** One of six values:
@@ -341,10 +341,9 @@ one exists.
 
 ### Notes
 
-1. **Seal scope.** The plan (MASTER-PLAN section 5.1, card w2a) gives the
-   checkpoint-seal key a scope set of two schema ids. CHIO-PQ-1 section 7.2
-   and SECURITY.md section 2.24 say "exactly one scope". The plan governs.
-   The two spec sections need correcting.
+1. **Seal scope.** The checkpoint-seal key's scope set is exactly two schema
+   ids, `chio.checkpoint_statement.v1` and `chio.key-log.checkpoint.v1`
+   (MASTER-PLAN section 5.1, card w2a, CHIO-PQ-1 section 7.2).
 2. **Classical keys held.** MASTER-PLAN section 1 and CHIO-PQ-1 section 16
    name two classical private keys: the P-384 leaf keys (row 12) and the
    secp256k1 chain-account key (row 1).

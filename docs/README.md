@@ -152,7 +152,7 @@ The primary live release documents. Auditors and operators start here.
 ## Products built on Chio
 
 - [Chio-Wall documentation suite](chio-wall/README.md) - companion product recording tool-boundary control evidence for information-domain separation
-- [Proof Room](start-here/PROOF_ROOM_QUICKSTART.md) - companion product that verifies a Chio proof bundle and serves its dashboard, with the displayed verdict bound to the bundle's verifier report
+- [Proof Room](start-here/PROOF_ROOM_QUICKSTART.md) - companion product that verifies a Chio proof bundle and serves its dashboard
 
 ## Operations and planning
 
