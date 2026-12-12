@@ -651,6 +651,12 @@ pub use chio_core::receipt::metadata::{
 };
 
 #[cfg(not(loom))]
+pub use kernel::authorities::{
+    AuthorityProfile, AuthoritySeedSource, FrozenSignerIdentityV1, FrozenSignerMismatch,
+    KernelAuthorities, KernelAuthoritiesError, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+    LocalRootSeed, SeedSourceError,
+};
+#[cfg(not(loom))]
 pub use kernel::{
     active_response_admission_artifact_payload_digest,
     active_response_artifact_authority_signing_body, active_response_submission_proof_digest,

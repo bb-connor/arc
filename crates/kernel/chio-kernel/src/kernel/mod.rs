@@ -26,6 +26,7 @@ mod admission_cleanup;
 mod admission_coordinator;
 mod admission_terminal_receipt;
 mod approval_cleanup;
+pub(crate) mod authorities;
 mod client_denial;
 mod credential_reservation;
 mod effect_obligation;
@@ -735,6 +736,7 @@ impl BudgetAdmissionOutcome {
 }
 
 pub(crate) struct GovernedValidationContext<'a> {
+    snapshot: &'a authorities::KernelAuthoritySnapshot,
     parent_context: Option<&'a OperationContext>,
     now: u64,
 }
@@ -816,26 +818,33 @@ pub(crate) enum LocalReceiptArtifact {
 }
 
 impl LocalReceiptArtifact {
-    /// `trusted` holds this kernel's receipt signer and its trusted issuer
-    /// keys; a parent signed under any other key is refused before its
-    /// signature is checked.
-    fn verify_signature(&self, trusted: &[chio_core::PublicKey]) -> Result<bool, KernelError> {
+    /// Parent receipts may use an independently installed historical Receipt
+    /// key. A carried child key identifies which pin to check.
+    fn verify_signature(
+        &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
+    ) -> Result<bool, KernelError> {
+        use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+
         let signer = match self {
-            Self::Tool(receipt) => &receipt.kernel_key,
-            Self::Child(receipt) => &receipt.kernel_key,
+            Self::Tool(receipt) => receipt.signer,
+            Self::Child(receipt) => receipt.kernel_key.id(),
         };
-        let Some(trusted_signer) = trusted.iter().find(|key| *key == signer) else {
+        let Some(trusted_signer) = snapshot
+            .resolve(AuthorityRole::Receipt, &signer)
+            .filter(|key| key.id() == signer)
+        else {
             return Err(KernelError::GovernedTransactionDenied(
                 "governed call_chain parent receipt signer is not trusted".to_string(),
             ));
         };
         match self {
-            Self::Tool(receipt) => receipt.verify_signature(trusted_signer).map_err(|error| {
+            Self::Tool(receipt) => receipt.verify_signature(&trusted_signer).map_err(|error| {
                 KernelError::GovernedTransactionDenied(format!(
                     "governed call_chain parent receipt failed signature verification: {error}"
                 ))
             }),
-            Self::Child(receipt) => receipt.verify_signature(trusted_signer).map_err(|error| {
+            Self::Child(receipt) => receipt.verify_signature(&trusted_signer).map_err(|error| {
                 KernelError::GovernedTransactionDenied(format!(
                     "governed call_chain parent receipt failed signature verification: {error}"
                 ))
@@ -1626,6 +1635,9 @@ fn tool_grant_covers_target(grant: &ToolGrant, server_id: &str, tool_name: &str)
 pub(crate) struct ReceiptParams<'a> {
     request_id: Option<&'a str>,
     capability_id: &'a str,
+    /// Derived only from authenticated admission. An unauthenticated
+    /// observation has no subject, even if the request names one.
+    subject: Option<chio_core_types::crypto::KeyId>,
     tool_name: &'a str,
     server_id: &'a str,
     decision: Decision,

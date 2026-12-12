@@ -560,11 +560,13 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn begin_durable_tool_admission(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
         trusted_now_unix_ms: u64,
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         self.begin_durable_tool_admission_for_transport(
+            snapshot,
             request,
             matching_grants,
             None,
@@ -576,6 +578,7 @@ impl ChioKernel {
 
     pub(crate) fn begin_durable_tool_admission_for_transport(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
         security_context: Option<&SecurityInvocationContext>,
@@ -602,8 +605,11 @@ impl ChioKernel {
                 .map_err(|error| KernelError::InvalidReceiptMetadata(error.to_string()))?;
             self.validate_security_invocation_context_binding(request, security_context, None)?;
             let security_binding = self.admission_security_binding(security_context)?;
-            let aggregate_quota =
-                self.verify_aggregate_quota_for_admission(request, trusted_now_unix_ms / 1_000)?;
+            let aggregate_quota = self.verify_aggregate_quota_for_admission(
+                snapshot,
+                request,
+                trusted_now_unix_ms / 1_000,
+            )?;
             let cumulative_matching_grant_count = matching_grants
                 .iter()
                 .filter(|matching| {
@@ -1330,6 +1336,7 @@ impl ChioKernel {
 
     fn verify_aggregate_quota_for_admission(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         now: u64,
     ) -> Result<Option<BudgetInvocationQuota>, KernelError> {
@@ -1337,26 +1344,30 @@ impl ChioKernel {
             verify_aggregate_invocation_budget, AggregateInvocationScope,
         };
 
-        if request.capability.aggregate_invocation_budget.is_none() {
+        let cap = &request.capability;
+        if cap.aggregate_invocation_budget.is_none() {
             return Ok(None);
         }
         let peer = self
             .capability_negotiation_for_remote(request.federated_origin_kernel_id.as_deref(), now)
             .map_err(KernelError::DurableAdmission)?;
         let direct_root = self
-            .negotiated_capability_root(&request.capability, &peer)
+            .negotiated_capability_root(cap, &peer)
             .map_err(KernelError::DurableAdmission)?;
-        let verified = verify_aggregate_invocation_budget(
-            &request.capability,
-            &self.trusted_issuer_keys(),
-            direct_root.as_ref(),
-        )
-        .map_err(|error| KernelError::DurableAdmission(error.to_string()))?
-        .ok_or_else(|| {
-            KernelError::DurableAdmission(
-                "aggregate invocation budget did not produce a verified quota".to_string(),
-            )
-        })?;
+        let verified = snapshot
+            .current_capability_issuer(&cap.issuer)
+            .ok_or_else(|| chio_core_types::Error::AttenuationViolation {
+                reason: "aggregate capability issuer is not trusted".to_owned(),
+            })
+            .and_then(|issuer| {
+                verify_aggregate_invocation_budget(cap, &[issuer], direct_root.as_ref())
+            })
+            .map_err(|error| KernelError::DurableAdmission(error.to_string()))?
+            .ok_or_else(|| {
+                KernelError::DurableAdmission(
+                    "aggregate invocation budget did not produce a verified quota".to_string(),
+                )
+            })?;
         let profile = match verified.scope {
             AggregateInvocationScope::Capability => {
                 BudgetQuotaProfile::AggregateCapabilityInvocation

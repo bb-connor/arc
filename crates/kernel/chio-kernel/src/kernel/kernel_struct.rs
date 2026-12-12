@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 
+use super::authorities::{KernelAuthorities, KernelAuthoritySnapshot};
 use super::*;
+use chio_core_types::capability::attenuation::ScopeHash;
+use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet};
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -244,11 +247,15 @@ mod hot_path_deadline_config_tests {
 
 /// Configuration for the Chio Runtime Kernel.
 pub struct KernelConfig {
-    /// Kernel keypair for signing receipts and issuing capabilities.
-    pub keypair: Keypair,
-
-    /// Public keys of trusted Capability Authorities.
-    pub ca_public_keys: Vec<chio_core::PublicKey>,
+    /// Validated signing slots. There is no generated or implicit authority.
+    pub authorities: Arc<KernelAuthorities>,
+    /// Explicit verification keys for each role, including any retired keys.
+    pub verify_only_keys: BTreeMap<AuthorityRole, KeySet>,
+    /// Operator-pinned capability issuers.
+    pub capability_issuers: KeySet,
+    /// Delegation scope hashes keyed by current Capability issuer ID.
+    /// A scope hash does not grant issuer trust.
+    pub capability_trust_roots: BTreeMap<KeyId, ScopeHash>,
 
     /// Maximum allowed delegation depth.
     pub max_delegation_depth: u32,
@@ -307,6 +314,24 @@ pub struct KernelConfig {
     /// Wall-clock budgets for the mediation hot path. Construction input only,
     /// not a wire payload, so this changes no signed or transmitted bytes.
     pub deadlines: HotPathDeadlineConfig,
+}
+
+/// Non-authority options retained after consuming the installation inputs.
+/// The checkpoint batch size lives directly on the kernel.
+pub(super) struct KernelRuntimeConfig {
+    pub(super) max_delegation_depth: u32,
+    pub(super) policy_hash: String,
+    pub(super) allow_sampling: bool,
+    pub(super) allow_sampling_tool_use: bool,
+    pub(super) allow_elicitation: bool,
+    pub(super) max_stream_duration_secs: u64,
+    pub(super) max_stream_total_bytes: u64,
+    pub(super) require_web3_evidence: bool,
+    pub(super) allow_ephemeral_receipt_log: bool,
+    pub(super) allow_ephemeral_revocation_store: bool,
+    pub(super) retention_config: Option<crate::receipt_store::RetentionConfig>,
+    pub(super) memory_budget: MemoryBudgetConfig,
+    pub(super) deadlines: HotPathDeadlineConfig,
 }
 
 impl KernelConfig {
@@ -489,7 +514,8 @@ fn read_process_rss_bytes() -> Option<u64> {
 pub struct ChioKernel {
     pub(super) clock: Arc<dyn chio_security_types::clock::Clock>,
     pub(super) clock_fence: Arc<Mutex<chio_security_types::clock::ClockFence>>,
-    pub(super) config: KernelConfig,
+    pub(super) config: KernelRuntimeConfig,
+    pub(super) authorities: ArcSwap<KernelAuthoritySnapshot>,
     pub(super) durable_admission_mode: crate::admission_operation::DurableAdmissionMode,
     pub(super) durable_admission_runtime: Option<DurableAdmissionRuntime>,
     #[cfg(feature = "admission-test-support")]
@@ -516,7 +542,6 @@ pub struct ChioKernel {
     pub(super) approval_store: Option<Arc<dyn crate::approval::ApprovalStore>>,
     pub(super) dispatch_worker_count: usize,
     pub(super) revocation_store: Arc<dyn RevocationStore>,
-    pub(super) capability_authority: Box<dyn CapabilityAuthority>,
     pub(super) capability_issuance_admission_authority:
         Option<Arc<dyn CapabilityIssuanceAdmissionAuthority>>,
     pub(super) active_response_requirement_resolver:
@@ -575,12 +600,6 @@ pub struct ChioKernel {
     pub(super) finding_delivery_receipt_authorities: Vec<chio_core::crypto::PublicKey>,
     #[cfg(feature = "finding-market")]
     pub(super) finding_pool_allocation_authority: Option<chio_core::crypto::PublicKey>,
-    /// Stable deployment authority for signed pool-mutation receipts. This is
-    /// intentionally separate from the ordinary kernel receipt key so routine
-    /// kernel-key rotation cannot strand an allocation between reserve, claim,
-    /// and terminal settlement.
-    #[cfg(feature = "finding-market")]
-    pub(super) finding_pool_receipt_authority: Option<chio_core::crypto::Keypair>,
     #[cfg(feature = "finding-market")]
     pub(super) finding_pool_ledger:
         Option<Arc<dyn crate::finding_pool::QualifiedFindingPoolLedger>>,
@@ -629,7 +648,6 @@ pub struct ChioKernel {
         Option<super::admission_coordinator::GovernedApprovalAuthority>,
     pub(super) threshold_approval_requirement_resolver:
         Option<Arc<dyn crate::threshold_approval::ThresholdApprovalRequirementResolver>>,
-    pub(super) signing_authority: super::signing_authority::KernelSigningAuthority,
     pub(super) threshold_approval_policy_configured: bool,
     pub(super) threshold_governed_approvals_enabled: bool,
     pub(super) threshold_approval_policy_authorities: Vec<chio_core::PublicKey>,
@@ -663,14 +681,6 @@ pub struct ChioKernel {
     /// co-signature. Absent in non-federated deployments.
     pub(super) federation_peers:
         ArcSwap<HashMap<String, chio_federation::trust_establishment::FederationPeer>>,
-    /// `ArcSwap` so trust-root rotations can land without holding a
-    /// kernel mutex. Keyed by the issuer's `KeyId`.
-    pub(super) capability_trust_roots:
-        ArcSwap<HashMap<chio_core::crypto::KeyId, chio_core::capability::attenuation::ScopeHash>>,
-
-    /// Serializes read-modify-write updates to `capability_trust_roots`.
-    /// Snapshot reads remain lock-free through ArcSwap.
-    pub(super) capability_trust_roots_write_lock: Mutex<()>,
     /// Bilateral co-signer. Separate from the peer set so
     /// runtime can install it independently - for instance, a deployment
     /// can declare peers while still using a mock cosigner in tests.
@@ -707,12 +717,8 @@ pub struct ChioKernel {
     /// encoding of the kernel's signing public key, but operators can
     /// override it to a stable DNS name via `with_federation_peers`.
     pub(super) federation_local_kernel_id: ArcSwap<Option<String>>,
-    /// Mpsc-backed signing task handle. Owns a clone of `config.keypair` and
-    /// pulls signing requests from a bounded channel; producers `.await` on
-    /// backpressure rather than on a mutex. Spawned at [`ChioKernel::new`] and
-    /// joined by [`ChioKernel::shutdown`]. Wrapped in `Arc` so shared kernel
-    /// handles can pass the signing handle to in-flight evaluators without
-    /// cloning the whole kernel.
+    /// Bounded signing queue. Each job carries the request's selected
+    /// snapshot, so a reload cannot change the signer of a queued body.
     pub(super) signing_task: std::sync::Arc<signing_task::SigningTaskHandle>,
     pub(super) settlement_observer: Option<crate::settlement_routing::SettlementObserverRuntime>,
     /// Recursive-delegation oracle handle. When `Some`, the verifier consults this

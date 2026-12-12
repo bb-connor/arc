@@ -1,7 +1,45 @@
 use super::*;
+use crate::admission_operation::AdmissionOperationId;
+use crate::kernel::authorities::{FrozenSignerIdentityV1, KernelAuthoritySnapshot};
 use crate::kernel::effect_obligation::publication::{ReceiptAppendFailure, ReceiptCommit};
+use crate::kernel::signing_task::sign_one;
 use chio_core::receipt::metadata::{ReceiptSessionAnchorV1, SESSION_ANCHOR_METADATA_KEY};
+use chio_core_types::crypto::{AuthorityRole, KeyId};
+use chio_kernel_core::VerifiedCapability;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+
+#[cfg(test)]
+mod subject_tests;
+
+/// Check the caller's projection before deriving any receipt fields.
+/// Only the verified capability can supply the signed subject.
+fn validated_receipt_subject(
+    params: &ReceiptParams<'_>,
+    verified: Option<&VerifiedCapability>,
+) -> Result<Option<KeyId>, KernelError> {
+    match (verified, params.subject) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(KernelError::ReceiptSigningFailed(
+            "receipt subject supplied without verified admission".to_string(),
+        )),
+        (Some(_), None) => Err(KernelError::ReceiptSigningFailed(
+            "receipt subject missing for verified admission".to_string(),
+        )),
+        (Some(capability), Some(projected)) => {
+            if capability.id() != params.capability_id {
+                return Err(KernelError::ReceiptSigningFailed(
+                    "receipt capability ID differs from verified admission".to_string(),
+                ));
+            }
+            if capability.subject() != projected {
+                return Err(KernelError::ReceiptSigningFailed(
+                    "receipt subject differs from verified admission".to_string(),
+                ));
+            }
+            Ok(Some(capability.subject()))
+        }
+    }
+}
 
 fn require_receipt_body_fields_coupled(
     body: &ChioReceiptBody,
@@ -77,48 +115,43 @@ impl ChioKernel {
         )
     }
 
-    /// Build and sign a receipt from a `ReceiptParams` descriptor.
+    /// Use the selection retained at request entry. Only verified admission
+    /// supplies a subject. Pass None only for a genuinely unauthenticated
+    /// decision, never to recover from missing admission evidence.
     pub(crate) fn build_and_sign_receipt(
         &self,
-        params: ReceiptParams<'_>,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: Option<&VerifiedCapability>,
+        mut params: ReceiptParams<'_>,
     ) -> Result<ChioReceipt, KernelError> {
-        self.build_and_sign_receipt_with_authority(
-            params,
-            Arc::clone(&self.signing_authority.backend),
-            None,
-        )
+        let receipt = snapshot
+            .authorities()
+            .freeze(AuthorityRole::Receipt)
+            .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+        let canonical_content = std::mem::take(&mut params.canonical_content);
+        let body = self.prepare_receipt_body(params, receipt.key_id(), verified)?;
+        // The same boundary consumes the content preimage for direct and queued signing.
+        sign_one(snapshot, body, canonical_content)
     }
 
-    /// Pin the body to the admission-time key. The core primitive requires the
-    /// backend's atomic identity-bound signature, including after re-entrancy.
+    /// The caller must supply the original selection retained for this
+    /// operation. A verify-only key cannot authorize a replacement signature.
     pub(crate) fn build_and_sign_receipt_for_identity(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: Option<&VerifiedCapability>,
         params: ReceiptParams<'_>,
-        key: &chio_core::PublicKey,
+        frozen: &FrozenSignerIdentityV1,
+        operation_id: &AdmissionOperationId,
     ) -> Result<ChioReceipt, KernelError> {
-        self.build_and_sign_receipt_with_authority(
-            params,
-            Arc::clone(&self.signing_authority.backend),
-            Some(key),
-        )
-    }
-
-    fn build_and_sign_receipt_with_authority(
-        &self,
-        mut params: ReceiptParams<'_>,
-        authority: Arc<dyn chio_core::crypto::Signer>,
-        expected_key: Option<&chio_core::PublicKey>,
-    ) -> Result<ChioReceipt, KernelError> {
-        let authority_key = crate::kernel::signing_authority::signing_identity(authority.as_ref())?;
-        let canonical_content = std::mem::take(&mut params.canonical_content);
-        let body =
-            self.prepare_receipt_body(params, expected_key.cloned().unwrap_or(authority_key))?;
-
-        // The signing handle binds the canonical content to body.content_hash.
-        // Body assembly and persistence are outside the portable signing boundary.
-        let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
-        crate::kernel::signing_authority::sign_receipt_with_handle(body, authority, handle)
-            .map_err(crate::kernel::signing_authority::receipt_signing_failed)
+        if frozen.role() != AuthorityRole::Receipt
+            || snapshot.authorities().require_frozen(frozen).is_err()
+        {
+            return Err(KernelError::OperationConflict {
+                operation_id: operation_id.as_str().to_owned(),
+            });
+        }
+        self.build_and_sign_receipt(snapshot, verified, params)
     }
 
     /// Prepare the exact unsigned body, including authenticated receipt scope.
@@ -127,8 +160,10 @@ impl ChioKernel {
     pub(in crate::kernel) fn prepare_receipt_body(
         &self,
         params: ReceiptParams<'_>,
-        expected_key: chio_core::PublicKey,
+        expected_key: KeyId,
+        verified: Option<&VerifiedCapability>,
     ) -> Result<ChioReceiptBody, KernelError> {
+        let subject = validated_receipt_subject(&params, verified)?;
         let expected_action = params.action.clone();
         let expected_decision = params.decision.clone();
         let expected_content_hash = params.content_hash.clone();
@@ -207,8 +242,8 @@ impl ChioKernel {
             metadata,
             trust_level: params.trust_level,
             tenant_id,
-            kernel_key: expected_key,
-            bbs_projection_version: None,
+            signer: expected_key,
+            subject,
         };
         let expected = ReceiptCouplingExpectation {
             capability_id: params.capability_id,

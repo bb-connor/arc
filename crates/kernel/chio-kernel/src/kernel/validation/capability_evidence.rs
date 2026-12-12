@@ -1,5 +1,7 @@
 //! Shared full capability evidence verification with caller-owned clock selection.
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_kernel_core::VerifiedCapability;
 
 /// Typed policy and operational failures from full capability verification.
 pub(in crate::kernel) enum CapabilityPreAdmissionError {
@@ -27,50 +29,62 @@ impl CapabilityPreAdmissionError {
 impl ChioKernel {
     pub(in crate::kernel) fn verify_capability_full_pre_admit_typed(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         remote_kernel_id: Option<&str>,
         now: u64,
-    ) -> Result<(), CapabilityPreAdmissionError> {
-        self.verify_capability_full_typed_with_clock(cap, remote_kernel_id, now, |kernel| {
-            // Sample after authority/lineage lookups, retaining the fresh
-            // caller's admission floor and its owned clock refusal.
-            let fresh_now = kernel
-                .read_authority_time()
-                .map_err(|error| KernelError::Clock(error).to_string())?
-                .as_secs();
-            Ok(chio_kernel_core::FixedClock::new(now.max(fresh_now)))
-        })
+    ) -> Result<VerifiedCapability, CapabilityPreAdmissionError> {
+        self.verify_capability_full_typed_with_clock(
+            snapshot,
+            cap,
+            remote_kernel_id,
+            now,
+            |kernel| {
+                // Sample after authority/lineage lookups, retaining the fresh
+                // caller's admission floor and its owned clock refusal.
+                let fresh_now = kernel
+                    .read_authority_time()
+                    .map_err(|error| KernelError::Clock(error).to_string())?
+                    .as_secs();
+                Ok(chio_kernel_core::FixedClock::new(now.max(fresh_now)))
+            },
+        )
     }
 
     pub(super) fn verify_capability_full_pre_admit_with_clock(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         remote_kernel_id: Option<&str>,
         now: u64,
         verification_clock: impl FnOnce(&Self) -> Result<chio_kernel_core::FixedClock, String>,
-    ) -> Result<(), String> {
-        self.verify_capability_full_typed_with_clock(cap, remote_kernel_id, now, verification_clock)
-            .map_err(CapabilityPreAdmissionError::deny_reason)
+    ) -> Result<VerifiedCapability, String> {
+        self.verify_capability_full_typed_with_clock(
+            snapshot,
+            cap,
+            remote_kernel_id,
+            now,
+            verification_clock,
+        )
+        .map_err(CapabilityPreAdmissionError::deny_reason)
     }
 
     pub(super) fn verify_capability_full_typed_with_clock(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         remote_kernel_id: Option<&str>,
         now: u64,
         verification_clock: impl FnOnce(&Self) -> Result<chio_kernel_core::FixedClock, String>,
-    ) -> Result<(), CapabilityPreAdmissionError> {
-        use CapabilityPreAdmissionError::{Issuance, IssuerLifecycle, Preparation, Verification};
-        self.capability_authority
-            .check_issuer_lifecycle(&cap.issuer, cap.issued_at, now)
-            .map_err(IssuerLifecycle)?;
-        let keys = self
-            .capability_key_resolver()
-            .map_err(|error| Preparation(format!("capability issuer keys are invalid: {error}")))?;
+    ) -> Result<VerifiedCapability, CapabilityPreAdmissionError> {
+        use CapabilityPreAdmissionError::{Issuance, Preparation, Verification};
+        self.check_capability_issuer_lifecycle(snapshot, cap, now)?;
+        let keys = self.capability_key_resolver(snapshot);
         let peer_profile = self
             .capability_negotiation_for_remote(remote_kernel_id, now)
             .map_err(Preparation)?;
-        let trust_resolver = self.capability_trust_root_resolver_snapshot();
+        let trust_resolver =
+            |issuer: &chio_core_types::crypto::KeyId| snapshot.trusted_scope_hash(issuer);
         let mut budgets = chio_kernel_core::NoopBudgetRegistry;
         let direct_root = self
             .negotiated_capability_root(cap, &peer_profile)
@@ -78,7 +92,7 @@ impl ChioKernel {
         let ancestors = self.signed_capability_ancestors(cap).map_err(Preparation)?;
         let clock = verification_clock(self).map_err(Preparation)?;
 
-        chio_kernel_core::verify_capability_full_with_evidence(
+        let verified = chio_kernel_core::verify_capability_full_with_evidence(
             cap,
             &keys,
             &clock,
@@ -93,7 +107,7 @@ impl ChioKernel {
             &mut budgets,
         )
         .map_err(Verification)?;
-        crate::ensure_capability_issuance_supported(&cap.scope).map_err(Issuance)?;
-        Ok(())
+        crate::ensure_capability_issuance_supported(verified.scope()).map_err(Issuance)?;
+        Ok(verified)
     }
 }

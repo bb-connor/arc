@@ -1,6 +1,7 @@
 //! Explicit shared-family issuance through the installed authority.
 
-use super::*;
+use super::{CapabilityToken, ChioKernel, ChioScope, KernelError};
+use crate::authority::CapabilityAuthority;
 
 impl ChioKernel {
     /// Issue a root whose descendants share one authoritative invocation limit.
@@ -13,6 +14,7 @@ impl ChioKernel {
         ttl_seconds: u64,
         max_invocations: u32,
     ) -> Result<CapabilityToken, KernelError> {
+        let snapshot = self.authority_snapshot();
         if self.capability_issuance_admission_authority.is_some() {
             return Err(KernelError::CapabilityIssuanceDenied(
                 "authoritative tenant and lineage context is required for capability issuance"
@@ -30,21 +32,24 @@ impl ChioKernel {
         crate::ensure_capability_issuance_supported(&scope)?;
         // Refuse a clock fault before invoking an authority that may persist issuance.
         self.read_authority_time()?;
-        let capability = self.capability_authority.issue_aggregate_family_root(
+        let (authority, issuer) = self.unbound_local_issuer(&snapshot)?;
+        let capability = authority.issue_aggregate_family_root(
             subject,
             scope.clone(),
             ttl_seconds,
             max_invocations,
         )?;
+        let now = self.read_authority_time()?;
         crate::authority::validate_issued_aggregate_family_root_response(
             &capability,
             subject,
             &scope,
             ttl_seconds,
-            &self.capability_authority.authority_public_key()?,
+            &issuer,
             max_invocations,
-            self.read_authority_time()?,
+            now,
         )?;
+        authority.check_issuer_lifecycle(&issuer, capability.issued_at, now.as_secs())?;
         self.record_observed_capability_snapshot(&capability)?;
         Ok(capability)
     }

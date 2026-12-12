@@ -1,44 +1,91 @@
 //! Capability issuance and response validation share kernel authority time.
 
 use super::{CapabilityToken, ChioKernel, ChioScope, KernelError, SecurityInvocationContext};
+use crate::authority::{CapabilityAuthority, LocalCapabilityAuthority};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core::crypto::{AuthorityRole, PublicKey};
 use tracing::info;
 
+/// Select only the installed signing slot. Other current issuers may verify
+/// their own tokens, but cannot satisfy a response from this local issuance.
+fn selected_issuance_key(snapshot: &KernelAuthoritySnapshot) -> Result<PublicKey, KernelError> {
+    let id = snapshot
+        .authorities()
+        .key_id(AuthorityRole::Capability)
+        .ok_or(KernelError::UntrustedIssuer)?;
+    snapshot
+        .current_capability_issuer(&id)
+        .filter(|key| key.id() == id)
+        .ok_or(KernelError::UntrustedIssuer)
+}
+
 impl ChioKernel {
+    /// The local slot has no workload source. A workload-bound provider
+    /// needs an authenticated binding path before it can issue here.
+    pub(super) fn unbound_local_issuer<'s>(
+        &self,
+        snapshot: &'s KernelAuthoritySnapshot,
+    ) -> Result<(LocalCapabilityAuthority<'s>, PublicKey), KernelError> {
+        let issuer = selected_issuance_key(snapshot)?;
+        let authority = self.local_capability_authority(snapshot);
+        if authority.workload_binding().is_some() {
+            return Err(KernelError::CapabilityIssuanceDenied(
+                "local capability issuance cannot satisfy a workload binding".into(),
+            ));
+        }
+        Ok((authority, issuer))
+    }
+
+    fn issue_unbound_local_capability(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        subject: &PublicKey,
+        scope: &ChioScope,
+        ttl_seconds: u64,
+    ) -> Result<CapabilityToken, KernelError> {
+        crate::ensure_capability_issuance_supported(scope)?;
+        self.capability_issuance_now()?;
+        let (authority, issuer) = self.unbound_local_issuer(snapshot)?;
+        let capability = authority.issue_capability(subject, scope.clone(), ttl_seconds)?;
+        let now = self.capability_issuance_now()?;
+        crate::validate_issued_capability_response_with_binding_at(
+            &capability,
+            subject,
+            scope,
+            ttl_seconds,
+            &issuer,
+            now,
+            crate::authority::DEFAULT_CAPABILITY_ISSUANCE_CLOCK_SKEW_SECONDS,
+            None,
+        )?;
+        authority.check_issuer_lifecycle(&issuer, capability.issued_at, now)?;
+        Ok(capability)
+    }
+
     /// Issue a new capability for an agent.
     ///
-    /// The kernel delegates issuance to the configured capability authority.
+    /// The signing slot and response pin share the request's snapshot.
     pub fn issue_capability(
         &self,
         subject: &chio_core::PublicKey,
         scope: ChioScope,
         ttl_seconds: u64,
     ) -> Result<CapabilityToken, KernelError> {
+        let snapshot = self.authority_snapshot();
         if self.capability_issuance_admission_authority.is_some() {
             return Err(KernelError::CapabilityIssuanceDenied(
                 "authoritative tenant and lineage context is required for capability issuance"
                     .to_string(),
             ));
         }
-        crate::ensure_capability_issuance_supported(&scope)?;
-        self.capability_issuance_now()?;
         let capability =
-            self.capability_authority
-                .issue_capability(subject, scope.clone(), ttl_seconds)?;
-        crate::validate_issued_capability_response_at(
-            &capability,
-            subject,
-            &scope,
-            ttl_seconds,
-            &self.capability_authority.authority_public_key()?,
-            self.capability_issuance_now()?,
-            crate::authority::DEFAULT_CAPABILITY_ISSUANCE_CLOCK_SKEW_SECONDS,
-        )?;
+            self.issue_unbound_local_capability(&snapshot, subject, &scope, ttl_seconds)?;
 
         info!(
             capability_id = %capability.id,
             subject = %subject.id().to_hex(),
             ttl = ttl_seconds,
-            issuer = %capability.issuer.id().to_hex(),
+            issuer = %capability.issuer.to_hex(),
             "issuing capability"
         );
 
@@ -47,7 +94,9 @@ impl ChioKernel {
         Ok(capability)
     }
 
-    /// Issue a capability through the installed tenant and lineage admission authority.
+    /// Apply tenant and lineage admission to local issuance. This checks the
+    /// authenticated subject and freeze state without signing tenant, session
+    /// or workload evidence into the returned capability.
     pub fn issue_capability_with_security_context(
         &self,
         subject: &chio_core::PublicKey,
@@ -55,7 +104,8 @@ impl ChioKernel {
         ttl_seconds: u64,
         security_context: &SecurityInvocationContext,
     ) -> Result<CapabilityToken, KernelError> {
-        let authority = self
+        let snapshot = self.authority_snapshot();
+        let admission = self
             .capability_issuance_admission_authority
             .as_ref()
             .ok_or_else(|| {
@@ -77,67 +127,28 @@ impl ChioKernel {
             operation: chio_security_types::ports::CapabilityIssuanceOperation::Issue,
             parent_capability_id: None,
         };
-        authority.authorize(&query).map_err(|error| {
+        admission.authorize(&query).map_err(|error| {
             KernelError::CapabilityIssuanceDenied(format!(
                 "active issuance freeze rejected capability admission: {error}"
             ))
         })?;
 
-        crate::ensure_capability_issuance_supported(&scope)?;
-        self.capability_issuance_now()?;
-        let issuance_context = crate::CapabilityIssuanceContext::authoritative_session(
-            query.tenant_id,
-            query.lineage_id,
-            context.session_id().clone(),
-            context.principal_id().clone(),
-            context.isolation_epoch_id().clone(),
-            context.context_generation(),
-        );
-        let workload_binding = self.capability_authority.workload_binding();
-        let expected_binding = workload_binding
-            .as_ref()
-            .map(|workload| crate::capability_security_binding(&issuance_context, workload))
-            .transpose()?;
-        let capability = self
-            .capability_authority
-            .issue_capability_with_security_context(
-                subject,
-                scope.clone(),
-                ttl_seconds,
-                None,
-                &issuance_context,
-            )?;
-        crate::validate_issued_capability_response_with_binding_at(
-            &capability,
-            subject,
-            &scope,
-            ttl_seconds,
-            &self.capability_authority.authority_public_key()?,
-            self.capability_issuance_now()?,
-            crate::authority::DEFAULT_CAPABILITY_ISSUANCE_CLOCK_SKEW_SECONDS,
-            expected_binding.as_ref(),
-        )?;
-        authority
-            .authorize(&chio_security_types::ports::IssuanceFreezeAdmissionQuery {
-                tenant_id: context.tenant_id().clone(),
-                lineage_id: context.lineage_root_id().clone(),
-                operation: chio_security_types::ports::CapabilityIssuanceOperation::Issue,
-                parent_capability_id: None,
-            })
-            .map_err(|error| {
-                KernelError::CapabilityIssuanceDenied(format!(
-                    "active issuance freeze changed before capability publication: {error}"
-                ))
-            })?;
+        let capability =
+            self.issue_unbound_local_capability(&snapshot, subject, &scope, ttl_seconds)?;
+        admission.authorize(&query).map_err(|error| {
+            KernelError::CapabilityIssuanceDenied(format!(
+                "active issuance freeze changed before capability publication: {error}"
+            ))
+        })?;
 
         info!(
             capability_id = %capability.id,
             subject = %subject.id().to_hex(),
             ttl = ttl_seconds,
-            issuer = %capability.issuer.id().to_hex(),
+            issuer = %capability.issuer.to_hex(),
             tenant = %context.tenant_id().as_str(),
             lineage = %context.lineage_root_id().as_str(),
-            "issuing security-bound capability"
+            "issuing local capability after tenant and lineage admission"
         );
         self.record_observed_capability_snapshot(&capability)?;
         Ok(capability)
@@ -239,5 +250,58 @@ impl ChioKernel {
         self.read_authority_time()
             .map(|time| time.as_secs())
             .map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{selected_issuance_key, AuthorityRole, KernelAuthoritySnapshot};
+    use crate::kernel::authorities::{KernelAuthorities, LocalRootSeed};
+    use chio_core::crypto::{KeySet, Keypair, RoleKeyResolver, Signer};
+    use std::{collections::BTreeMap, sync::Arc};
+
+    #[test]
+    fn local_issuance_pin_excludes_other_current_and_retired_issuers(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let peer = Keypair::from_seed(&[17; 32]).public_key();
+        let issuers = KeySet::from_untrusted_keys([peer.clone()])?;
+        let first = KernelAuthoritySnapshot::new(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [18; 32],
+            ))?),
+            &BTreeMap::new(),
+            &issuers,
+        )?;
+        let selected = selected_issuance_key(&first)?;
+        assert_eq!(selected, first.authorities().capability().public_key()?);
+        assert_eq!(
+            first.current_capability_issuer(&peer.id()).as_ref(),
+            Some(&peer)
+        );
+        assert_ne!(selected, peer);
+
+        let history = BTreeMap::from([(
+            AuthorityRole::Capability,
+            KeySet::from_untrusted_keys([selected.clone()])?,
+        )]);
+        let next = first.next(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [19; 32],
+            ))?),
+            &history,
+            &issuers,
+        )?;
+        assert_eq!(
+            next.resolve(AuthorityRole::Capability, &selected.id())
+                .as_ref(),
+            Some(&selected)
+        );
+        assert_eq!(next.current_capability_issuer(&selected.id()), None);
+        let replacement = selected_issuance_key(&next)?;
+        assert_eq!(replacement, next.authorities().capability().public_key()?);
+        assert_ne!(replacement, peer);
+        assert_ne!(replacement, selected);
+        assert_eq!(selected_issuance_key(&first)?, selected);
+        Ok(())
     }
 }

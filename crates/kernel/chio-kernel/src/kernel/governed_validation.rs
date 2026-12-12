@@ -300,6 +300,7 @@ impl ChioKernel {
     /// capability-authority keys and the receipt's embedded key are not.
     fn verify_persisted_parent_session_anchor(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         parent: Option<&LocalReceiptArtifact>,
         parent_receipt_hash: Option<&str>,
         token_anchor: &chio_core::session::SessionAnchorReference,
@@ -317,7 +318,11 @@ impl ChioKernel {
         let Some(LocalReceiptArtifact::Tool(parent)) = parent else {
             return Err(denied("parent receipt carries no session anchor"));
         };
-        if parent.kernel_key != self.receipt_signing_public_key()? {
+        if snapshot
+            .authorities()
+            .key_id(chio_core_types::crypto::AuthorityRole::Receipt)
+            != Some(parent.signer)
+        {
             return Err(denied("parent receipt signer is not trusted"));
         }
         if parent.decision != Some(Decision::Allow)
@@ -342,30 +347,13 @@ impl ChioKernel {
         Ok(())
     }
 
-    fn trusted_governance_authorities(&self) -> Vec<chio_core::PublicKey> {
-        let kernel_pk = self.config.keypair.public_key();
-        let mut trusted = self.config.ca_public_keys.clone();
-        for authority_pk in self.capability_authority.trusted_public_keys() {
-            if !trusted.contains(&authority_pk) {
-                trusted.push(authority_pk);
-            }
-        }
-        if !trusted.contains(&kernel_pk) {
-            trusted.push(kernel_pk);
-        }
-        trusted
-    }
-
-    /// An unreadable proposal signer is an error.
+    /// Local proposals are issued by the active Capability slot. Neither a
+    /// Receipt signer nor a general verification pin authorizes a proposal.
     pub(super) fn trusted_threshold_proposal_authorities(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
     ) -> Result<Vec<chio_core::PublicKey>, KernelError> {
-        let mut trusted = self.trusted_governance_authorities();
-        let signing_key = self.threshold_proposal_signing_key()?;
-        if !trusted.contains(&signing_key) {
-            trusted.push(signing_key);
-        }
-        Ok(trusted)
+        Ok(vec![self.threshold_proposal_signing_key(snapshot)?])
     }
 
     fn verify_governed_runtime_attestation(
@@ -569,6 +557,7 @@ impl ChioKernel {
 
     pub(crate) fn validate_threshold_approval_set(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         intent_hash: &str,
@@ -623,7 +612,8 @@ impl ChioKernel {
                 policy_hash: &self.config.policy_hash,
                 proposal,
                 approval_tokens: &request.approval_tokens,
-                trusted_policy_authorities: &self.trusted_threshold_proposal_authorities()?,
+                trusted_policy_authorities: &self
+                    .trusted_threshold_proposal_authorities(snapshot)?,
                 now,
             },
             &requirement,
@@ -735,8 +725,7 @@ impl ChioKernel {
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         intent: &chio_core::capability::governance::GovernedTransactionIntent,
-        parent_context: Option<&OperationContext>,
-        now: u64,
+        context: &GovernedValidationContext<'_>,
     ) -> Result<Option<ValidatedGovernedCallChainProof>, KernelError> {
         let Some(call_chain) = intent.call_chain.as_ref() else {
             return Ok(None);
@@ -758,7 +747,7 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        if let Some(parent_context) = parent_context {
+        if let Some(parent_context) = context.parent_context {
             let local_parent_request_id = parent_context.request_id.to_string();
             if call_chain.parent_request_id != local_parent_request_id {
                 return Err(KernelError::GovernedTransactionDenied(
@@ -809,14 +798,7 @@ impl ChioKernel {
             }
         }
 
-        self.validate_governed_call_chain_upstream_proof(
-            request,
-            cap,
-            intent,
-            call_chain,
-            parent_context,
-            now,
-        )
+        self.validate_governed_call_chain_upstream_proof(request, cap, intent, call_chain, context)
     }
 
     fn validate_governed_call_chain_upstream_proof(
@@ -825,9 +807,11 @@ impl ChioKernel {
         cap: &CapabilityToken,
         intent: &chio_core::capability::governance::GovernedTransactionIntent,
         call_chain: &chio_core::capability::governance::GovernedCallChainContext,
-        parent_context: Option<&OperationContext>,
-        now: u64,
+        context: &GovernedValidationContext<'_>,
     ) -> Result<Option<ValidatedGovernedCallChainProof>, KernelError> {
+        let snapshot = context.snapshot;
+        let parent_context = context.parent_context;
+        let now = context.now;
         if let Some(continuation_token) = intent.explicit_continuation_token().map_err(|error| {
             KernelError::GovernedTransactionDenied(format!(
                 "governed call_chain continuation token is malformed: {error}"
@@ -961,9 +945,7 @@ impl ChioKernel {
             {
                 match self.local_receipt_artifact(parent_receipt_id)? {
                     Some(parent_receipt) => {
-                        let mut trusted = self.trusted_issuer_keys();
-                        trusted.push(self.receipt_signing_public_key()?);
-                        let signature_valid = parent_receipt.verify_signature(&trusted)?;
+                        let signature_valid = parent_receipt.verify_signature(snapshot)?;
                         if !signature_valid {
                             return Err(KernelError::GovernedTransactionDenied(
                                 "governed call_chain parent receipt failed signature verification"
@@ -1012,6 +994,7 @@ impl ChioKernel {
             {
                 let Some(parent_context) = parent_context else {
                     self.verify_persisted_parent_session_anchor(
+                        snapshot,
                         local_parent_receipt.as_ref(),
                         continuation_token.parent_receipt_hash.as_deref(),
                         parent_session_anchor,
@@ -1339,10 +1322,8 @@ impl ChioKernel {
         ) {
             Self::validate_bound_tool_invocation(request, cap)?;
         }
-        let GovernedValidationContext {
-            parent_context,
-            now,
-        } = context;
+        let snapshot = context.snapshot;
+        let now = context.now;
         let (
             intent_required,
             approval_threshold_units,
@@ -1391,7 +1372,7 @@ impl ChioKernel {
             self.verify_governed_request_runtime_attestation(request, now)?;
 
         let validated_upstream_call_chain_proof =
-            self.validate_governed_call_chain_context(request, cap, intent, parent_context, now)?;
+            self.validate_governed_call_chain_context(request, cap, intent, &context)?;
 
         let intent_hash = intent.binding_hash().map_err(|error| {
             KernelError::GovernedTransactionDenied(format!(
@@ -1587,7 +1568,8 @@ impl ChioKernel {
                 }),
             )
         } else if !request.approval_tokens.is_empty() {
-            let verified = self.validate_threshold_approval_set(request, cap, &intent_hash, now)?;
+            let verified =
+                self.validate_threshold_approval_set(snapshot, request, cap, &intent_hash, now)?;
             let digest = verified
                 .body
                 .approval_set_hash()

@@ -603,28 +603,15 @@ fn kernel_rejects_historical_issuance_key() {
     assert!(matches!(result, Err(KernelError::UntrustedIssuer)));
 }
 
-struct FixedCapabilityIssuanceAdmission {
-    deny: bool,
-}
-
-impl CapabilityIssuanceAdmissionAuthority for FixedCapabilityIssuanceAdmission {
-    fn ensure_ready(&self) -> chio_security_types::ports::PortResult<()> {
-        Ok(())
-    }
-
-    fn authorize(
-        &self,
-        _: &chio_security_types::ports::IssuanceFreezeAdmissionQuery,
-    ) -> chio_security_types::ports::PortResult<()> {
-        if self.deny {
-            Err(chio_security_types::ports::PortError::conflict())
-        } else {
-            Ok(())
-        }
-    }
-}
+#[path = "capability_validation/issuance_admission.rs"]
+mod issuance_admission;
+use issuance_admission::FreezeChecks;
 
 fn issuance_security_context(subject: &PublicKey) -> SecurityInvocationContext {
+    issuance_security_context_at(subject, 1)
+}
+
+fn issuance_security_context_at(subject: &PublicKey, generation: u64) -> SecurityInvocationContext {
     SecurityInvocationContext::V1(SecurityInvocationContextV1::new(
         chio_security_types::ports::TenantId::new("tenant-issuance")
             .unwrap_or_else(|error| panic!("tenant: {error}")),
@@ -636,48 +623,55 @@ fn issuance_security_context(subject: &PublicKey) -> SecurityInvocationContext {
             .unwrap_or_else(|error| panic!("epoch: {error}")),
         chio_security_types::ports::LineageId::new("lineage-issuance")
             .unwrap_or_else(|error| panic!("lineage: {error}")),
-        1,
+        generation,
     ))
 }
 
 #[test]
-fn installed_issuance_admission_requires_context_and_allows_exact_subject() {
+fn installed_issuance_admission_requires_context_and_allows_exact_subject(
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());
+    let kernel_checks = Arc::new(FreezeChecks::default());
     kernel
-        .set_capability_issuance_admission_authority(Arc::new(FixedCapabilityIssuanceAdmission {
-            deny: false,
-        }))
+        .set_capability_issuance_admission_authority(kernel_checks.clone())
         .unwrap_or_else(|error| panic!("install issuance admission: {error}"));
     let subject = Keypair::generate().public_key();
 
     assert!(matches!(
         kernel.issue_capability(&subject, ChioScope::default(), 60),
-        Err(KernelError::CapabilityIssuanceDenied(_))
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "authoritative tenant and lineage context is required for capability issuance"
     ));
     assert!(matches!(
         kernel.issue_aggregate_family_root(&subject, ChioScope::default(), 60, 2),
         Err(KernelError::CapabilityIssuanceDenied(reason))
             if reason.contains("tenant and lineage context")
     ));
-    let capability = kernel
-        .issue_capability_with_security_context(
-            &subject,
-            ChioScope::default(),
-            60,
-            &issuance_security_context(&subject),
-        )
-        .unwrap_or_else(|error| panic!("security-bound issuance: {error}"));
-    assert_eq!(capability.subject, subject);
+    let context = issuance_security_context(&subject);
+    kernel_checks.assert_checks(&context, 0);
+    let issuer = issuance_admission::selected_issuer(&kernel);
+    let capability = kernel.issue_capability_with_security_context(
+        &subject,
+        ChioScope::default(),
+        60,
+        &context,
+    )?;
+    kernel_checks.assert_checks(&context, 2);
+    assert_eq!(capability.subject, subject.id());
+    assert_eq!(capability.issuer, issuer.id());
+    assert!(capability.verify_signature(&issuer)?);
+    // The local admission checks do not create a signed workload binding.
+    assert!(capability.security_binding()?.is_none());
+    Ok(())
 }
 
 #[test]
 fn installed_issuance_admission_rejects_freeze_and_principal_substitution() {
     let subject = Keypair::generate().public_key();
     let mut frozen_kernel = make_kernel(make_config());
+    let frozen_kernel_checks = Arc::new(FreezeChecks::denying(1));
     frozen_kernel
-        .set_capability_issuance_admission_authority(Arc::new(FixedCapabilityIssuanceAdmission {
-            deny: true,
-        }))
+        .set_capability_issuance_admission_authority(frozen_kernel_checks.clone())
         .unwrap_or_else(|error| panic!("install issuance admission: {error}"));
     assert!(matches!(
         frozen_kernel.issue_capability_with_security_context(
@@ -686,14 +680,15 @@ fn installed_issuance_admission_rejects_freeze_and_principal_substitution() {
             60,
             &issuance_security_context(&subject),
         ),
-        Err(KernelError::CapabilityIssuanceDenied(_))
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason.starts_with("active issuance freeze rejected capability admission:")
     ));
+    frozen_kernel_checks.assert_checks(&issuance_security_context(&subject), 1);
 
     let mut open_kernel = make_kernel(make_config());
+    let open_kernel_checks = Arc::new(FreezeChecks::default());
     open_kernel
-        .set_capability_issuance_admission_authority(Arc::new(FixedCapabilityIssuanceAdmission {
-            deny: false,
-        }))
+        .set_capability_issuance_admission_authority(open_kernel_checks.clone())
         .unwrap_or_else(|error| panic!("install issuance admission: {error}"));
     let substituted = Keypair::generate().public_key();
     assert!(matches!(
@@ -703,8 +698,10 @@ fn installed_issuance_admission_rejects_freeze_and_principal_substitution() {
             60,
             &issuance_security_context(&substituted),
         ),
-        Err(KernelError::CapabilityIssuanceDenied(_))
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "capability issuance context does not bind the requested subject"
     ));
+    open_kernel_checks.assert_checks(&issuance_security_context(&substituted), 0);
 }
 
 #[test]

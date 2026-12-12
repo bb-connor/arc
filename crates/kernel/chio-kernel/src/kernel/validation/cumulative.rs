@@ -5,11 +5,14 @@ use super::*;
 impl ChioKernel {
     pub(super) fn cumulative_approval_request_for_grant(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         matching: &MatchingGrant<'_>,
         admission: Option<&DurableToolAdmission>,
         now: u64,
     ) -> Result<Option<BudgetCumulativeApprovalRequest>, KernelError> {
+        use chio_core::capability::cumulative_approval::verify_cumulative_approval_constraints;
+
         let cumulative_constraint_count = matching
             .grant
             .constraints
@@ -32,7 +35,7 @@ impl ChioKernel {
         }
         // A configured cumulative profile must be able to issue an admissible
         // proposal before reserving an allowance that could require approval.
-        self.ensure_threshold_proposal_signer_ready()?;
+        self.ensure_threshold_proposal_signer_ready(snapshot)?;
         let admission = admission.ok_or_else(|| {
             KernelError::DurableAdmission(
                 "cumulative approval requires a durable admission operation".to_owned(),
@@ -46,15 +49,18 @@ impl ChioKernel {
                 "cumulative approval budgets were not negotiated".to_owned(),
             ));
         }
+        let cap = &request.capability;
         let direct_root = self
-            .negotiated_capability_root(&request.capability, &peer)
+            .negotiated_capability_root(cap, &peer)
             .map_err(KernelError::GovernedTransactionDenied)?;
-        let verified =
-            chio_core::capability::cumulative_approval::verify_cumulative_approval_constraints(
-                &request.capability,
-                &self.trusted_issuer_keys(),
-                direct_root.as_ref(),
-            )
+        let verified = snapshot
+            .current_capability_issuer(&cap.issuer)
+            .ok_or_else(|| chio_core_types::Error::AttenuationViolation {
+                reason: "cumulative approval capability issuer is not trusted".to_owned(),
+            })
+            .and_then(|issuer| {
+                verify_cumulative_approval_constraints(cap, &[issuer], direct_root.as_ref())
+            })
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let mut matching_constraints = verified
             .into_iter()
@@ -92,7 +98,7 @@ impl ChioKernel {
         Ok(Some(BudgetCumulativeApprovalRequest {
             operation_id: admission.operation_id().to_owned(),
             account_key: BudgetCumulativeApprovalAccountKey {
-                authority_id: constraint.authority_id.id().to_hex(),
+                authority_id: constraint.authority_id.to_hex(),
                 owner_id: constraint.owner_id,
                 approval_budget_id: constraint.approval_budget_id,
                 approval_budget_epoch: constraint.approval_budget_epoch,
@@ -109,6 +115,7 @@ impl ChioKernel {
 
     pub(super) fn ensure_cumulative_approval_proposal(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         required: &ApprovalRequiredBudgetHold,
         admission: &mut DurableToolAdmission,
@@ -141,7 +148,13 @@ impl ChioKernel {
                     "retained threshold proposal changed its admission operation".into(),
                 ));
             }
-            self.validate_cumulative_threshold_proposal(request, &proposal, &requirement, now)?;
+            self.validate_cumulative_threshold_proposal(
+                snapshot,
+                request,
+                &proposal,
+                &requirement,
+                now,
+            )?;
             return Ok(proposal);
         }
         let intent = request.governed_intent.as_ref().ok_or_else(|| {
@@ -182,6 +195,7 @@ impl ChioKernel {
             )
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let proposal = self.sign_threshold_proposal(
+            snapshot,
             chio_core::capability::governance::ThresholdApprovalProposalBody {
                 schema: chio_core::capability::governance::THRESHOLD_APPROVAL_PROPOSAL_SCHEMA
                     .to_owned(),
@@ -195,10 +209,16 @@ impl ChioKernel {
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at,
                 proposal_deadline,
-                policy_authority: self.threshold_proposal_signing_key()?,
+                policy_authority: self.threshold_proposal_signing_key(snapshot)?,
             },
         )?;
-        self.validate_cumulative_threshold_proposal(request, &proposal, &requirement, now)?;
+        self.validate_cumulative_threshold_proposal(
+            snapshot,
+            request,
+            &proposal,
+            &requirement,
+            now,
+        )?;
         let proposal_hash = AdmissionDigest::try_new(
             "threshold_proposal_hash",
             proposal
@@ -223,6 +243,7 @@ impl ChioKernel {
 
     pub(in crate::kernel) fn validate_cumulative_threshold_proposal(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         proposal: &chio_core::capability::governance::ThresholdApprovalProposal,
         requirement: &chio_core::capability::threshold_approval::ThresholdApprovalRequirement,
@@ -259,7 +280,8 @@ impl ChioKernel {
                     .unwrap_or(u64::MAX),
                 policy_hash: &self.config.policy_hash,
                 proposal,
-                trusted_policy_authorities: &self.trusted_threshold_proposal_authorities()?,
+                trusted_policy_authorities: &self
+                    .trusted_threshold_proposal_authorities(snapshot)?,
                 now,
             },
             requirement,
@@ -270,6 +292,7 @@ impl ChioKernel {
 
     pub(super) fn authorize_cumulative_approval(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         grant_index: usize,
         required: &ApprovalRequiredBudgetHold,
@@ -277,6 +300,7 @@ impl ChioKernel {
         trusted_now_unix_ms: u64,
     ) -> Result<crate::budget_store::BudgetHoldMutationDecision, KernelError> {
         let proposal = self.ensure_cumulative_approval_proposal(
+            snapshot,
             request,
             required,
             admission,
@@ -299,6 +323,7 @@ impl ChioKernel {
             .binding_hash()
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let verified = self.validate_threshold_approval_set(
+            snapshot,
             request,
             &request.capability,
             &intent_hash,

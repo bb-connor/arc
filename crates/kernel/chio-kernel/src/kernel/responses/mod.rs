@@ -1,6 +1,6 @@
 use chio_core::{
     receipt::kinds::BoundaryClass, receipt::kinds::ReceiptKind, receipt::kinds::RedactionMode,
-    receipt::kinds::ToolOrigin, receipt::signing::ReceiptSigningHandle,
+    receipt::kinds::ToolOrigin,
 };
 use chio_log_redact::redacted;
 

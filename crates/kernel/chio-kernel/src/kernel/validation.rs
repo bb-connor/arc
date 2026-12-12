@@ -325,11 +325,12 @@ impl ChioKernel {
     /// is the kernel-side enforcement of that MUST.
     pub(crate) fn verify_capability_full_pre_admit(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         remote_kernel_id: Option<&str>,
         now: u64,
-    ) -> Result<(), String> {
-        self.verify_capability_full_pre_admit_typed(cap, remote_kernel_id, now)
+    ) -> Result<chio_kernel_core::VerifiedCapability, String> {
+        self.verify_capability_full_pre_admit_typed(snapshot, cap, remote_kernel_id, now)
             .map_err(CapabilityPreAdmissionError::deny_reason)
     }
 
@@ -337,14 +338,16 @@ impl ChioKernel {
     /// refusal preserved.
     pub(super) fn verify_active_response_immutable_capability_pre_admit(
         &self,
+        snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
         cap: &CapabilityToken,
         recorded_at_unix_secs: u64,
-    ) -> Result<(), KernelError> {
+    ) -> Result<chio_kernel_core::VerifiedCapability, KernelError> {
         let authority_now = self
             .read_authority_time()
             .map_err(KernelError::Clock)?
             .as_secs();
         self.verify_capability_full_pre_admit_with_clock(
+            snapshot,
             cap,
             None,
             authority_now,

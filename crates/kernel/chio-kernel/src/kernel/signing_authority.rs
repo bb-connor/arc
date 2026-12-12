@@ -51,6 +51,9 @@ pub(crate) fn receipt_signing_failed(error: ReceiptSigningError) -> KernelError 
             "receipt content_hash mismatch: body claimed {claimed} but signer \
              recomputed {recomputed} over the canonical content (WYSIWYS refused)"
         ),
+        ReceiptSigningError::AdmissionMismatch => {
+            "receipt body does not match verified admission".to_string()
+        }
         ReceiptSigningError::SigningFailed(reason) => reason,
     };
     KernelError::ReceiptSigningFailed(message)

@@ -9,6 +9,7 @@ use super::{
     RetainedToolAdmissionRequestV1,
 };
 use crate::execution_nonce::{validate_execution_nonce, NonceBinding, SignedExecutionNonce};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 mod profile;
 pub use profile::{verify_operation_execution_nonce_at, OPERATION_EXECUTION_NONCE_SCHEMA};
@@ -61,12 +62,13 @@ impl std::fmt::Debug for AdmissionExecutionNonceReservationV1 {
 }
 
 impl AdmissionExecutionNonceReservationV1 {
-    /// `trusted_issuer` is an operator-owned trust input, never an HTTP field.
+    /// The caller authenticates the operation's original authority snapshot.
+    /// The presented nonce cannot select a key or a verification policy.
     pub fn verify(
         operation: &AdmissionOperationV1,
         original: &RetainedToolAdmissionRequestV1,
         signed_nonce: &SignedExecutionNonce,
-        trusted_issuer: &PublicKey,
+        snapshot: &KernelAuthoritySnapshot,
         now_unix_ms: u64,
     ) -> Result<Self, AdmissionOperationStoreError> {
         let nonce = &signed_nonce.nonce;
@@ -93,21 +95,23 @@ impl AdmissionExecutionNonceReservationV1 {
         let wire = ReservationWire {
             schema: "chio.admission-execution-nonce-reservation.v1".into(),
             operation_id: operation.binding().operation_id().clone(),
-            issuer: trusted_issuer.clone(),
+            issuer: snapshot.dispatch_key().clone(),
             signed_nonce: signed_nonce.clone(),
         };
         let canonical = canonical_json_bytes(&wire).map_err(invalid)?;
-        Self::from_canonical_bytes(&canonical, operation, original, trusted_issuer, now_unix_ms)
+        Self::from_canonical_bytes(&canonical, operation, original, snapshot, now_unix_ms)
     }
 
-    /// Recheck persisted material with a caller-supplied trusted issuer and time.
+    /// Recheck persisted material against the authenticated original snapshot.
+    /// If that snapshot is unavailable, callers must refuse recovery. Never
+    /// reconstruct trust from the wire issuer or substitute a current signer.
     /// Historical validation uses the independently authenticated reservation
     /// time; it must not turn an expired artifact into new execution authority.
     pub fn from_canonical_bytes(
         bytes: &[u8],
         operation: &AdmissionOperationV1,
         original: &RetainedToolAdmissionRequestV1,
-        trusted_issuer: &PublicKey,
+        snapshot: &KernelAuthoritySnapshot,
         now_unix_ms: u64,
     ) -> Result<Self, AdmissionOperationStoreError> {
         if bytes.is_empty() || bytes.len() > MAX_NONCE_BYTES {
@@ -121,7 +125,8 @@ impl AdmissionExecutionNonceReservationV1 {
                 .map_err(AdmissionOperationStoreError::from)?;
         if wire.schema != "chio.admission-execution-nonce-reservation.v1"
             || wire.operation_id != *operation.binding().operation_id()
-            || wire.issuer != *trusted_issuer
+            || wire.issuer != *snapshot.dispatch_key()
+            || wire.issuer.id() != snapshot.dispatch_id()
             || !operation
                 .binding()
                 .participant_requirements()
@@ -149,12 +154,12 @@ impl AdmissionExecutionNonceReservationV1 {
         }
         let binding = expected_binding(operation, original);
         if nonce.schema == OPERATION_EXECUTION_NONCE_SCHEMA {
-            profile::verify(&wire.signed_nonce, operation, trusted_issuer, &binding, now)?;
+            profile::verify(&wire.signed_nonce, operation, snapshot, &binding, now)?;
         } else {
             // chio.execution_nonce.v1 artifacts remain authenticated history and
             // compensation evidence. Fresh durable authority requires
             // chio.operation_execution_nonce.v1.
-            validate_execution_nonce(&wire.signed_nonce, trusted_issuer, &binding, now)
+            validate_execution_nonce(&wire.signed_nonce, snapshot, &binding, now)
                 .map_err(invalid)?;
         }
         let canonical = canonical_json_bytes(&wire).map_err(invalid)?;
@@ -209,7 +214,7 @@ fn expected_binding(
 ) -> NonceBinding {
     let request = original.request_for_revalidation();
     NonceBinding {
-        subject_id: request.capability.subject.id().to_hex(),
+        subject_id: request.capability.subject.to_hex(),
         request_id: request.request_id.clone(),
         capability_id: request.capability.id.clone(),
         tool_server: request.server_id.clone(),

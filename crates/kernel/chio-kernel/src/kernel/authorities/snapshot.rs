@@ -1,0 +1,224 @@
+//! One validated selection of signing slots and verification keys.
+//!
+//! Load one snapshot at request entry. A replacement is a separate candidate
+//! until its caller publishes it. A generation is local bookkeeping, never
+//! proof of the signer selected for a retained operation.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+
+use chio_core_types::capability::attenuation::ScopeHash;
+use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet, PublicKey, RoleKeyResolver};
+
+use super::{KernelAuthorities, KernelAuthoritiesError};
+use crate::kernel::key_resolver::KernelKeyResolver;
+
+#[cfg(test)]
+mod tests;
+
+/// The signer set and the resolver built from the same installation.
+pub struct KernelAuthoritySnapshot {
+    generation: u64,
+    authorities: Arc<KernelAuthorities>,
+    resolver: KernelKeyResolver,
+    current_issuers: BTreeSet<KeyId>,
+    roots: BTreeMap<KeyId, ScopeHash>,
+    dispatch_id: KeyId,
+    dispatch_key: PublicKey,
+}
+
+impl KernelAuthoritySnapshot {
+    /// Build the initial snapshot from installed slots and explicit policy.
+    pub fn new(
+        authorities: Arc<KernelAuthorities>,
+        verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+        capability_issuers: &KeySet,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        Self::new_with_roots(
+            authorities,
+            verify_only_keys,
+            capability_issuers,
+            &BTreeMap::new(),
+        )
+    }
+
+    /// Install role pins and their issuer scope commitments atomically.
+    pub fn new_with_roots(
+        authorities: Arc<KernelAuthorities>,
+        verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+        capability_issuers: &KeySet,
+        roots: &BTreeMap<KeyId, ScopeHash>,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        Self::build(0, authorities, verify_only_keys, capability_issuers, roots)
+    }
+
+    /// Prepare a complete replacement. Failed validation leaves the current
+    /// selection unchanged. No old key is copied into the new trust set.
+    pub fn next(
+        &self,
+        authorities: Arc<KernelAuthorities>,
+        verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+        capability_issuers: &KeySet,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        self.next_with_roots(
+            authorities,
+            verify_only_keys,
+            capability_issuers,
+            &BTreeMap::new(),
+        )
+    }
+
+    /// Revalidate every root against the incoming issuer set.
+    pub fn next_with_roots(
+        &self,
+        authorities: Arc<KernelAuthorities>,
+        verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+        capability_issuers: &KeySet,
+        roots: &BTreeMap<KeyId, ScopeHash>,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        Self::build(
+            self.next_generation()?,
+            authorities,
+            verify_only_keys,
+            capability_issuers,
+            roots,
+        )
+    }
+
+    fn next_generation(&self) -> Result<u64, KernelAuthoritiesError> {
+        self.generation
+            .checked_add(1)
+            .ok_or(KernelAuthoritiesError::GenerationExhausted)
+    }
+
+    /// A root-only replacement must keep the exact slots and resolver. It
+    /// cannot repopulate retired issuers from the verification history.
+    pub(super) fn replace_roots(
+        &self,
+        roots: &BTreeMap<KeyId, ScopeHash>,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        self.validate_roots(roots)?;
+        Ok(Self {
+            generation: self.next_generation()?,
+            authorities: Arc::clone(&self.authorities),
+            resolver: self.resolver.clone(),
+            current_issuers: self.current_issuers.clone(),
+            roots: roots.clone(),
+            dispatch_id: self.dispatch_id,
+            dispatch_key: self.dispatch_key.clone(),
+        })
+    }
+
+    fn build(
+        generation: u64,
+        authorities: Arc<KernelAuthorities>,
+        verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+        capability_issuers: &KeySet,
+        roots: &BTreeMap<KeyId, ScopeHash>,
+    ) -> Result<Self, KernelAuthoritiesError> {
+        let resolver = KernelKeyResolver::from_authorities(
+            &authorities,
+            verify_only_keys,
+            capability_issuers,
+        )?;
+        // This slot is mandatory and frozen at installation. Historical
+        // resolver entries are never eligible for the request selection.
+        let dispatch_id = authorities.dispatch.id;
+        let dispatch_key = resolver
+            .selected_dispatch(&dispatch_id)
+            .filter(|key| key.as_bytes() == authorities.dispatch.key.as_bytes())
+            .ok_or(KernelAuthoritiesError::InvalidResolverKeys)?;
+        let mut current_issuers: BTreeSet<_> =
+            capability_issuers.iter().map(|(id, _)| *id).collect();
+        current_issuers.insert(authorities.capability.id);
+        let snapshot = Self {
+            generation,
+            authorities,
+            resolver,
+            current_issuers,
+            roots: roots.clone(),
+            dispatch_id,
+            dispatch_key,
+        };
+        snapshot.validate_roots(&snapshot.roots)?;
+        Ok(snapshot)
+    }
+
+    fn validate_roots(
+        &self,
+        roots: &BTreeMap<KeyId, ScopeHash>,
+    ) -> Result<(), KernelAuthoritiesError> {
+        for (id, digest) in roots {
+            if digest.len() != 64
+                || !digest
+                    .bytes()
+                    .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+                || self.current_capability_issuer(id).is_none()
+            {
+                return Err(KernelAuthoritiesError::InvalidIssuerRoot);
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve for live admission. A key retained only to check historic
+    /// evidence is deliberately absent from the current issuer set.
+    #[must_use]
+    pub fn current_capability_issuer(&self, id: &KeyId) -> Option<PublicKey> {
+        if !self.current_issuers.contains(id) {
+            return None;
+        }
+        self.resolve(AuthorityRole::Capability, id)
+            .filter(|key| key.id() == *id)
+    }
+
+    /// Retrieve only operator-installed roots from this immutable view.
+    #[must_use]
+    pub fn trusted_scope_hash(&self, issuer: &KeyId) -> Option<ScopeHash> {
+        self.roots.get(issuer).cloned()
+    }
+
+    pub(crate) fn capability_trust_roots(&self) -> &BTreeMap<KeyId, ScopeHash> {
+        &self.roots
+    }
+
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    #[must_use]
+    pub fn authorities(&self) -> &KernelAuthorities {
+        &self.authorities
+    }
+
+    pub(crate) fn resolver(&self) -> &KernelKeyResolver {
+        &self.resolver
+    }
+
+    #[must_use]
+    pub fn dispatch_id(&self) -> KeyId {
+        self.dispatch_id
+    }
+
+    #[must_use]
+    pub fn dispatch_key(&self) -> &PublicKey {
+        &self.dispatch_key
+    }
+}
+
+impl RoleKeyResolver for KernelAuthoritySnapshot {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        self.resolver().resolve(role, id)
+    }
+}
+
+impl fmt::Debug for KernelAuthoritySnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KernelAuthoritySnapshot")
+            .field("generation", &self.generation)
+            .field("authorities", &self.authorities)
+            .finish_non_exhaustive()
+    }
+}
