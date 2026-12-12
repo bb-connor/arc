@@ -802,6 +802,12 @@ The reviewed freeze needs new evidence against its own revision.
   `chio.key-log.audit-readiness.v1`, `chio.key-log.witness-readiness.v1` or a
   time anchor.
 
+For a keyring operation, verify the enterprise receipt sidecar under
+KeyLogOperator and the outer Chio receipt separately under Receipt.
+Require distinct keys and bind the verified sidecar to the same operation.
+Retain the first committed canonical body for replay. A regenerated
+signature cannot identify a retry. Refuse a different body for that id.
+
 ### 9.9 KeyLogAuditor
 
 - **Schema ids:** `chio.key-log.audit-readiness.v1`.
@@ -865,6 +871,13 @@ schemas and enrolment details.
 - Resolve the signer against the configured flow recovery authorities,
   including for explanation reports and views.
 
+For authority coverage, verify the proof before counting any item.
+Rebuild the exact set of typed canonical body references in the
+`chio.recovery.authority-coverage.v2` domain. Require deterministic
+ordering. Reject duplicate, missing or extra references, ambiguous
+ordering and a different domain. This digest domain does not replace
+the signed attestation schema above.
+
 #### 9.12.3 SemanticRootRecovery
 
 - **Schema ids:** `chio.recovery.signed-scoped-endorsement.v1`;
@@ -920,6 +933,10 @@ not a passing run.
   branch are deleted, with no development exception.
 - **Open:** The replacement must test that a correctly signed module is
   admitted. The strict path on main admits nothing.
+
+Each load and reload requires a `SignedWasmModule`. Verify the pinned
+publisher, its signature and the actual module bytes against the signed
+descriptor before activation. Reject substitution after a successful load.
 
 ### 9.15 CaptureFrame
 
@@ -1109,6 +1126,13 @@ not a passing run.
   are deleted (section 9.34). Open trace (CR-4): whether each caller of the key-binding
   certificate compares its key with an on-chain hash or a configured pin. The
   anchor discovery artifact may become a Subject id (section 9.35).
+
+A purchase record requires a Subject key independently enrolled for
+the configured purchase authority. The reservation requires a distinct
+FindingPool key. Check both keys and their status separately. Verify
+buyer and payer consent independently. Neither the buyer identity nor
+a reservation selects the purchase authority. Hold acceptance until
+coordinator, profile, challenge and offline verification agree.
 
 ### 9.20 QuorumMember
 
@@ -1309,6 +1333,11 @@ entries. The number of example directories is not a registry count.
   treaty epoch record and trust bundle that lists a kernel's bilateral key is
   reissued.
 
+For Proof Room, authenticate the trust roots and require a sorted
+`dsse_signer_ids` list of 1 to 16 unique ids. Accept a signer only in
+the intersection with independently pinned ExemptDsse keys. Require the
+exact payload type above. Never reuse a ProofBundleIssuer key.
+
 ### 9.29 SecretBroker
 
 - **Schema ids:** `chio.broker-admin-control-receipt.v1`;
@@ -1458,6 +1487,11 @@ accept it by signing `chio.quorum.roster-acceptance.v1` (QuorumMember).
 The channel migration moves `chio.channel.reservation.v1` to
 `unsigned-body`. Neither party signs under that id (section 9.37).
 
+**Runtime admission.** Retain `chio.runtime.admission-report.v1` as
+an unsigned body while it has no signer. Its presence grants no authority.
+Check the evidence behind the report. This change is separate from the
+economic anchor projection.
+
 **Bodies retained by the economic migration.** The Web3 settlement
 proof bundle and nine autonomy and capital-pool reports retain their
 validators. Move these ten ids from pending deletion to unsigned bodies
@@ -1521,7 +1555,7 @@ refused (section 9.12).
   `chio.runtime.tool-server-ack-signature.v1`,
   `chio.runtime.tool-server-ack.v1`,
   `chio.runtime.trusted-time-proof-signature.v1`,
-  `chio.runtime.trusted-time-proof.v1`, `chio.runtime.admission-report.v1`.
+  `chio.runtime.trusted-time-proof.v1`.
   The runtime-security claims check
   (`verify_runtime_security_claims_with_trust`) is deleted whole.
 - **Capability proof, guard decision and proof-room evidence.**
@@ -2080,7 +2114,7 @@ stores it.
    `effective_position` and creates no leaf. The bootstrap operator key
    and the KeyLogOperator checkpoint key MUST be distinct.
 
-**Checkpoint delegation binding (review hold).** Verify both cold-root
+**Checkpoint delegation binding.** Verify both cold-root
 signatures when applying a revocation. Hash the complete original grant
 wrapper, including the original log id, position and issue time in its
 body. Match the revocation to that digest and the original key, class,

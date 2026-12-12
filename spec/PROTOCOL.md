@@ -2546,6 +2546,13 @@ digest-bound relationship between those objects and Chio receipts; it does not
 claim those protocols natively enforce Chio policy unless the runtime adapter
 path separately verifies authority and emits receipts.
 
+The draft requires a configured Receipt signer and independent verifier
+before invoking Bedrock. If issuance or verification fails after a provider
+effect, record the unresolved effect and refuse replay. Kubernetes admission
+must verify the complete delegated chain against independent trust and
+refuse missing parents, cycles and scope expansion. An identity provider
+snapshot consumer must retain the verified binding or refuse the snapshot.
+
 ### 6.4.7 Finding Artifact Family
 
 `chio.finding.v1` is the signed information-good artifact for cognition-market
@@ -2771,6 +2778,11 @@ members together exceed the carrier bound. The carrier authorizes nothing:
 the reveal path MUST re-verify every member from its bytes.
 
 #### 6.4.7.10 `chio.finding.purchase-record.v1`
+
+The draft separates the FindingPool reservation from the Subject
+purchase record. Independently enroll the configured purchase authority,
+check both distinct keys and their status, and verify buyer and payer
+consent separately. Never infer the signer from the buyer.
 
 The purchase-authority-signed record of one settled sale: the purchase
 intent, the authoritative payment operation, buyer and payer keys, the exact
@@ -3874,7 +3886,10 @@ are:
   Room verifier-report references, the served artifact list, rendered
   claims, a receipt-coverage matrix, explicit negative cases, advisory and
   excluded artifact declarations, and a detached DSSE signature
-  (payload type `application/vnd.chio.proof-room.bundle.v1+json`). All of
+  (draft payload type `chio.proof-room.bundle.v1`). Require an authenticated
+  sorted list of 1 to 16 unique `dsse_signer_ids` and membership in both
+  that list and the independent ExemptDsse pins. Reject ProofBundleIssuer
+  key reuse and any other payload type. All of
   those fields are required, and unknown schema identifiers are rejected.
 - Verifier report (`chio.proof-room.verifier-report.v1`,
   `verifier-report.schema.json`): the Proof-Room-level verdict over one
