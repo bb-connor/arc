@@ -67,7 +67,8 @@ classical-only peer; the leaf pin; required client authentication; an
 External handshake on `X25519MLKEM768`; the profile checks; empty and invalid
 inputs; a leaf paired with another key of the right type (refused for both
 profiles, as server and client identity, with a matching-pair control); a
-malformed leaf; the provider parts; and that `Identity` does not print key bytes.
+Chio leaf whose key AlgorithmIdentifier carries parameters, which RFC 9881
+requires absent; a malformed leaf; the provider parts; and that `Identity` does not print key bytes.
 
 Two integration test binaries, `tests/process_default.rs` and
 `tests/foreign_default.rs`, each own a process, because the default provider

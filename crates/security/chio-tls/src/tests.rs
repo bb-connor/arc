@@ -616,6 +616,129 @@ fn identity_with_a_malformed_leaf_is_refused() -> TestResult<()> {
     Ok(())
 }
 
+/// The first DER element of `input`: its tag, the whole element, its
+/// contents, and what follows it.
+fn der_split(input: &[u8]) -> Option<(u8, &[u8], &[u8], &[u8])> {
+    let (&tag, after_tag) = input.split_first()?;
+    let (&first, after_first) = after_tag.split_first()?;
+    let (length, after_header) = if first < 0x80 {
+        (usize::from(first), after_first)
+    } else {
+        let count = usize::from(first & 0x7f);
+        let length = after_first
+            .get(..count)?
+            .iter()
+            .try_fold(0_usize, |acc, byte| {
+                acc.checked_mul(256)?.checked_add(usize::from(*byte))
+            })?;
+        (length, after_first.get(count..)?)
+    };
+    let header = input.len().checked_sub(after_header.len())?;
+    Some((
+        tag,
+        input.get(..header.checked_add(length)?)?,
+        after_header.get(..length)?,
+        after_header.get(length..)?,
+    ))
+}
+
+/// Every whole element in a run of DER elements.
+fn der_elements(mut input: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut elements = Vec::new();
+    while !input.is_empty() {
+        let (_, whole, _, rest) = der_split(input)?;
+        elements.push(whole);
+        input = rest;
+    }
+    Some(elements)
+}
+
+fn der_contents(element: &[u8]) -> Option<&[u8]> {
+    der_split(element).map(|(_, _, contents, _)| contents)
+}
+
+/// A DER element with `tag` around `contents`.
+fn der_tlv(tag: u8, contents: &[u8]) -> TestResult<Vec<u8>> {
+    let mut out = vec![tag];
+    let length = contents.len();
+    if length < 0x80 {
+        out.push(u8::try_from(length)?);
+    } else {
+        let bytes = u32::try_from(length)?.to_be_bytes();
+        let significant: Vec<u8> = bytes
+            .iter()
+            .copied()
+            .skip_while(|byte| *byte == 0)
+            .collect();
+        out.push(0x80 | u8::try_from(significant.len())?);
+        out.extend_from_slice(&significant);
+    }
+    out.extend_from_slice(contents);
+    Ok(out)
+}
+
+/// `leaf` with a DER NULL added as the parameters of its
+/// SubjectPublicKeyInfo AlgorithmIdentifier. Everything else is kept; the
+/// certificate signature no longer verifies, which the key binding never
+/// looks at. Fails if the original AlgorithmIdentifier already had
+/// parameters, because RFC 9881 requires them absent for ML-DSA.
+fn with_null_spki_parameters(leaf: &CertificateDer<'_>) -> TestResult<CertificateDer<'static>> {
+    let malformed = "leaf is not the expected DER";
+    let certificate =
+        der_elements(der_contents(leaf.as_ref()).ok_or(malformed)?).ok_or(malformed)?;
+    let (tbs, signature_fields) = certificate.split_first().ok_or(malformed)?;
+    let mut tbs_fields = der_elements(der_contents(tbs).ok_or(malformed)?).ok_or(malformed)?;
+    let spki_index = if tbs_fields.first().and_then(|field| field.first()) == Some(&0xa0) {
+        6
+    } else {
+        5
+    };
+    let spki = *tbs_fields.get(spki_index).ok_or(malformed)?;
+    let spki_fields = der_elements(der_contents(spki).ok_or(malformed)?).ok_or(malformed)?;
+    let (algorithm, key_bits) = match spki_fields.as_slice() {
+        [algorithm, key_bits] => (*algorithm, *key_bits),
+        _ => return Err(malformed.into()),
+    };
+    let algorithm_fields =
+        der_elements(der_contents(algorithm).ok_or(malformed)?).ok_or(malformed)?;
+    let oid = match algorithm_fields.as_slice() {
+        [oid] => *oid,
+        _ => return Err("the fixture's ML-DSA AlgorithmIdentifier already has parameters".into()),
+    };
+    let algorithm = der_tlv(0x30, &[oid, &[0x05, 0x00][..]].concat())?;
+    let spki = der_tlv(0x30, &[algorithm.as_slice(), key_bits].concat())?;
+    let slot = tbs_fields.get_mut(spki_index).ok_or(malformed)?;
+    *slot = &spki;
+    let tbs = der_tlv(0x30, &tbs_fields.concat())?;
+    let mut certificate = tbs;
+    for field in signature_fields {
+        certificate.extend_from_slice(field);
+    }
+    Ok(CertificateDer::from(der_tlv(0x30, &certificate)?))
+}
+
+#[test]
+fn chio_leaf_whose_spki_algorithm_carries_parameters_is_refused() -> TestResult<()> {
+    let chain = ml_dsa_root_and_leaf(&[NAME])?;
+    let with_parameters = with_null_spki_parameters(&chain.leaf)?;
+    let result = chio_server(
+        Identity::new(vec![with_parameters], chain.key.clone_key())?,
+        ClientAuth::None,
+        &[],
+    );
+    assert!(
+        matches!(result, Err(TlsError::KeyMismatch)),
+        "unexpected result: {result:?}"
+    );
+    // Control: the unmodified leaf and the same key are accepted.
+    chio_server(
+        Identity::new(vec![chain.leaf], chain.key)?,
+        ClientAuth::None,
+        &[],
+    )?;
+    Ok(())
+}
+
 #[test]
 fn identity_debug_does_not_print_key_bytes() -> TestResult<()> {
     let chain = ml_dsa_root_and_leaf(&[NAME])?;
