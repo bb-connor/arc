@@ -15,8 +15,10 @@ pub(super) mod recovery;
 pub(super) mod runtime;
 
 use evidence::EvidenceSlot;
-use preparation::{fault_response, DischargeBinding};
-pub(in crate::kernel) use preparation::{PostEffectPreparation, PreparedPostEffect};
+use preparation::fault_response;
+pub(in crate::kernel) use preparation::{
+    DischargeBinding, PostEffectPreparation, PreparedPostEffect,
+};
 use publication::{ReceiptAppendFailure, ReceiptCommit};
 use recovery::{
     PendingChildReceipt, PendingPostEffectEvidence, PendingPostEffectRecord, PreparedFaultReceipt,

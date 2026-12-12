@@ -1,14 +1,17 @@
 //! Inputs that must be valid and bounded before a non-durable effect starts.
 
+mod native;
+
 use super::*;
 use crate::kernel::receipt_identity::{with_identity_disposition, IdentityDisposition};
 use crate::kernel::responses::PreparedResponse;
+use native::NativeAllowCustody;
 
 pub(super) const FAULT_RESERVE_HEADROOM: usize = 64 * 1024;
 const FAULT_REASON: &str = "post-effect finalization failed; output withheld";
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct DischargeBinding {
+pub(in crate::kernel) struct DischargeBinding {
     pub evaluation_id: String,
     pub namespace: String,
     pub request_id: String,
@@ -72,6 +75,7 @@ impl DischargeBinding {
 }
 
 pub(in crate::kernel) struct PreparedPostEffect {
+    native_allow: NativeAllowCustody,
     pub(super) binding: DischargeBinding,
     pub(super) evaluation_timestamp: u64,
     pub(super) fault: Option<PreparedFaultReceipt>,
@@ -128,6 +132,7 @@ impl ChioKernel {
         };
         if input.admission.is_some() {
             return Ok(PreparedPostEffect {
+                native_allow: NativeAllowCustody::Held { _original: None },
                 binding,
                 evaluation_timestamp: input.evaluation_started_at / 1_000,
                 fault: None,
@@ -203,6 +208,7 @@ impl ChioKernel {
             std::num::NonZeroUsize::new(bytes).ok_or(KernelError::PostEffectEvidenceCapacity)?;
         let slot = self.acquire_post_effect_evidence_slot(bytes)?;
         Ok(PreparedPostEffect {
+            native_allow: NativeAllowCustody::Open,
             binding,
             evaluation_timestamp: input.evaluation_started_at / 1_000,
             fault: Some(PreparedFaultReceipt {

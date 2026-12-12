@@ -11,9 +11,9 @@
 //! A request that exceeds the aggregate budget or meets backpressure signs
 //! inline with the very same snapshot. The worker never loads a newer one.
 //!
-//! Both paths and the synchronous receipt builder use [`sign_one`] to
-//! check the canonical content and bind the signed body to the selected
-//! Receipt key. Persistence retains the original signed envelope.
+//! Each admitted allow carries its original one-use native permit. Both
+//! paths consume that permit and the content under the selected Receipt key.
+//! Persistence retains the original signed envelope.
 //!
 //! ## Crash recovery contract
 //!
@@ -41,6 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use chio_core_types::crypto::AuthorityRole;
+use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::ReceiptSigningError;
 use chio_log_redact::redacted;
@@ -50,15 +51,14 @@ use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
 use super::authorities::KernelAuthoritySnapshot;
+use super::evaluation::receipt_permit::NativeAllowPermit;
 use crate::{ChioReceipt, ChioReceiptBody, KernelError, DEFAULT_MAX_STREAM_TOTAL_BYTES};
 
 /// Default bounded capacity for the signing-task mpsc channel.
 ///
-/// 256 in-flight signing requests is generous for a single-process kernel
-/// (each request is a `ChioReceiptBody` plus a `oneshot::Sender`, well under
-/// 1 KiB amortised) and small enough to surface backpressure during a
-/// signing-task stall before producer memory grows unbounded. Operators
-/// can override via [`SigningTaskHandle::with_capacity`].
+/// Bounds the number of request snapshots, receipt bodies and permits
+/// retained by the queue. The separate byte budget covers content preimages.
+/// Operators can override via [`SigningTaskHandle::with_capacity`].
 pub const DEFAULT_SIGNING_CHANNEL_CAPACITY: usize = 256;
 
 /// Default *per-request* byte budget on a single queued canonical-content
@@ -182,57 +182,44 @@ type TrySignOutcome =
 ///
 /// - [`Self::Enqueued`]: the request reached the channel; await the oneshot.
 /// - [`Self::Backpressure`]: the aggregate budget was exhausted or the channel
-///   was full. The snapshot, body and content return together so the caller can
-///   INLINE-sign them rather than parking with the preimage held. Memory held
-///   by would-be waiters is thereby bounded.
+///   was full. The complete unsent input moves back for one inline attempt.
 /// - [`Self::Closed`]: shutdown had begun (the closed flag was latched, or the
 ///   sender was already taken). The request is refused, never enqueued after
 ///   shutdown.
 enum EnqueueOutcome {
     Enqueued(oneshot::Receiver<Result<ChioReceipt, KernelError>>),
-    Backpressure(Arc<KernelAuthoritySnapshot>, ChioReceiptBody, Vec<u8>),
+    Backpressure(SigningInput),
     // Return the snapshot on shutdown too. Dropping the last reference to
     // an installed signer must happen outside the admission lock.
-    Closed(Arc<KernelAuthoritySnapshot>, ChioReceiptBody, Vec<u8>),
+    Closed(SigningInput),
 }
 
-/// One unit of work submitted to the signing task.
-///
-/// Carries the constructed receipt body and a oneshot reply channel for
-/// the signed `ChioReceipt`. The body is moved into the task; the task
-/// signs it and sends the result (or a [`KernelError`]) back through
-/// `reply`. Callers that drop the receiver before the task replies cause
-/// the task to silently discard the signed receipt without poisoning
-/// itself.
+/// Keep all inputs to one signing attempt together. An admitted allow
+/// carries its original permit through queueing or inline fallback.
+struct SigningInput {
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    permit: Option<NativeAllowPermit>,
+    body: ChioReceiptBody,
+    canonical_content: Vec<u8>,
+}
+
+impl SigningInput {
+    fn sign(self) -> Result<ChioReceipt, KernelError> {
+        match self.permit {
+            Some(permit) => {
+                sign_one_admitted(&self.snapshot, permit, self.body, self.canonical_content)
+            }
+            None => sign_one(&self.snapshot, self.body, self.canonical_content),
+        }
+    }
+}
+
+/// Work accepted by the bounded channel. The byte permit covers the content
+/// preimage until the signing attempt finishes, even if the receiver leaves.
 pub(crate) struct SignRequest {
-    /// The exact authority selection used to construct this receipt body.
-    pub(crate) snapshot: Arc<KernelAuthoritySnapshot>,
-
-    /// Receipt body to sign. Constructed on the producer side
-    /// (`build_and_sign_receipt` and friends) so the task only owns the
-    /// pure cryptographic step.
-    pub(crate) body: ChioReceiptBody,
-
-    /// The exact byte preimage `body.content_hash` was derived from. The task
-    /// recomputes `sha256_hex(canonical_content)` at the signing boundary and
-    /// refuses to sign on mismatch (WYSIWYS), so this async funnel is
-    /// canonical-body-identical and equally fail-closed to the inline
-    /// `build_and_sign_receipt` path.
-    pub(crate) canonical_content: Vec<u8>,
-
-    /// Oneshot channel for the signed receipt or signing error. The task
-    /// uses `send` and ignores `Err(_)` (dropped receiver).
-    pub(crate) reply: oneshot::Sender<Result<ChioReceipt, KernelError>>,
-
-    /// Aggregate byte-budget permit held for the lifetime of this queued
-    /// request. Acquired (sized to the preimage) before the request is
-    /// enqueued and dropped by the signing task once signing returns, which
-    /// releases the permits back to the shared [`Semaphore`] so the *sum* of
-    /// queued preimage bytes stays under the aggregate budget. `None` only on
-    /// the `#[path]`-included test/crash binaries that
-    /// build `SignRequest` directly without an aggregate budget; the lib path
-    /// always carries a permit.
-    pub(crate) _aggregate_permit: Option<OwnedSemaphorePermit>,
+    input: SigningInput,
+    reply: oneshot::Sender<Result<ChioReceipt, KernelError>>,
+    _aggregate_permit: OwnedSemaphorePermit,
 }
 
 /// Inner state shared between the kernel-side handle and the signing
@@ -528,42 +515,35 @@ impl SigningTaskHandle {
     /// queue budget. The async signer is the documented off-critical-path
     /// signer, and the inline primitive preserves canonical body bytes and is equally
     /// fail-closed (WYSIWYS), so the fallback is safe.
-    fn try_enqueue_if_open(
-        &self,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        body: ChioReceiptBody,
-        canonical_content: Vec<u8>,
-    ) -> EnqueueOutcome {
+    fn try_enqueue_if_open(&self, input: SigningInput) -> EnqueueOutcome {
         let _spawn_guard = self.lock_spawn_gate();
         // Hole 3: the closed-check is INSIDE the gate and stays held through the
         // `try_send` below, so shutdown cannot interleave between the check and
         // the enqueue.
         if self.closed.load(Ordering::Acquire) {
-            return EnqueueOutcome::Closed(snapshot, body, canonical_content);
+            return EnqueueOutcome::Closed(input);
         }
         let Some(sender) = self.inner.get().and_then(SigningTaskInner::sender_clone) else {
-            return EnqueueOutcome::Closed(snapshot, body, canonical_content);
+            return EnqueueOutcome::Closed(input);
         };
         // Hole 2: non-blocking permit acquisition. If the aggregate budget is
         // exhausted we do NOT park holding the preimage; we report backpressure
         // and the caller inline-signs.
-        let Ok(permits) = self.permits_for(canonical_content.len()) else {
-            return EnqueueOutcome::Backpressure(snapshot, body, canonical_content);
+        let Ok(permits) = self.permits_for(input.canonical_content.len()) else {
+            return EnqueueOutcome::Backpressure(input);
         };
         let permit = match Arc::clone(&self.aggregate_byte_budget).try_acquire_many_owned(permits) {
             Ok(permit) => permit,
             Err(_) => {
                 record_signing_queue_block("byte_budget");
-                return EnqueueOutcome::Backpressure(snapshot, body, canonical_content);
+                return EnqueueOutcome::Backpressure(input);
             }
         };
         let (reply_tx, reply_rx) = oneshot::channel();
         let request = SignRequest {
-            snapshot,
-            body,
-            canonical_content,
+            input,
             reply: reply_tx,
-            _aggregate_permit: Some(permit),
+            _aggregate_permit: permit,
         };
         // Non-blocking send: holding the gate across `try_send` is what makes
         // the closed-check and the enqueue atomic relative to shutdown. A full
@@ -572,16 +552,46 @@ impl SigningTaskHandle {
             Ok(()) => EnqueueOutcome::Enqueued(reply_rx),
             Err(mpsc::error::TrySendError::Full(rejected)) => {
                 record_signing_queue_block("channel_full");
-                EnqueueOutcome::Backpressure(
-                    rejected.snapshot,
-                    rejected.body,
-                    rejected.canonical_content,
-                )
+                EnqueueOutcome::Backpressure(rejected.input)
             }
             Err(mpsc::error::TrySendError::Closed(rejected)) => {
-                EnqueueOutcome::Closed(rejected.snapshot, rejected.body, rejected.canonical_content)
+                EnqueueOutcome::Closed(rejected.input)
             }
         }
+    }
+
+    /// Submit a subjectless receipt. This path cannot attest a subject.
+    pub(crate) async fn sign(
+        &self,
+        snapshot: Arc<KernelAuthoritySnapshot>,
+        body: ChioReceiptBody,
+        canonical_content: Vec<u8>,
+    ) -> Result<ChioReceipt, KernelError> {
+        self.submit(SigningInput {
+            snapshot,
+            permit: None,
+            body,
+            canonical_content,
+        })
+        .await
+    }
+
+    /// Consume the host permit issued for this invocation. Only an unsent
+    /// request can move to the inline signer. A lost reply never starts a retry.
+    pub(super) async fn sign_admitted(
+        &self,
+        snapshot: Arc<KernelAuthoritySnapshot>,
+        permit: NativeAllowPermit,
+        body: ChioReceiptBody,
+        canonical_content: Vec<u8>,
+    ) -> Result<ChioReceipt, KernelError> {
+        self.submit(SigningInput {
+            snapshot,
+            permit: Some(permit),
+            body,
+            canonical_content,
+        })
+        .await
     }
 
     /// Submit a signing request and `.await` the signed receipt.
@@ -611,14 +621,9 @@ impl SigningTaskHandle {
     ///    held, so the bytes retained by would-be waiters cannot exceed the
     ///    configured queue budget.
     ///
-    /// Every inline fallback uses [`sign_one`] with the original snapshot.
-    pub(crate) async fn sign(
-        &self,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        body: ChioReceiptBody,
-        canonical_content: Vec<u8>,
-    ) -> Result<ChioReceipt, KernelError> {
-        let len = canonical_content.len();
+    /// Every inline fallback consumes the original input exactly once.
+    async fn submit(&self, input: SigningInput) -> Result<ChioReceipt, KernelError> {
+        let len = input.canonical_content.len();
 
         // Step 1: per-request cap. Fail-closed: never truncate, which
         // would break the WYSIWYS recompute).
@@ -633,7 +638,7 @@ impl SigningTaskHandle {
         // a post-shutdown oversized request is refused, not inline-signed.
         if self.exceeds_aggregate_budget(len) {
             record_signing_queue_block("oversized");
-            return self.sign_inline_if_open(&snapshot, body, canonical_content);
+            return self.sign_inline_if_open(input);
         }
 
         // Spawn the task (and surface a pre-spawn shutdown) before admission.
@@ -641,7 +646,7 @@ impl SigningTaskHandle {
 
         // Step 3: atomic, non-blocking admission. No sender clone is held across
         // any `.await`, and no park happens while the preimage is owned.
-        match self.try_enqueue_if_open(snapshot, body, canonical_content) {
+        match self.try_enqueue_if_open(input) {
             EnqueueOutcome::Enqueued(reply_rx) => match reply_rx.await {
                 Ok(result) => result,
                 Err(_) => Err(KernelError::Internal(
@@ -651,11 +656,9 @@ impl SigningTaskHandle {
             // Step 4: backpressure -> inline fallback (case 2). The request is
             // signed off-queue rather than blocking while holding the preimage,
             // so retained memory stays bounded under load.
-            EnqueueOutcome::Backpressure(snapshot, body, canonical_content) => {
-                sign_one(&snapshot, body, canonical_content)
-            }
+            EnqueueOutcome::Backpressure(unsent) => unsent.sign(),
             // Shutdown began before the request reached the channel (case 3).
-            EnqueueOutcome::Closed(_snapshot, _body, _content) => Err(Self::shutdown_error()),
+            EnqueueOutcome::Closed(_unsent) => Err(Self::shutdown_error()),
         }
     }
 
@@ -666,12 +669,7 @@ impl SigningTaskHandle {
     /// drain. Checking `closed` under the spawn gate here preserves the same
     /// shutdown-exclusion invariant the enqueue path enforces: no work (queued
     /// OR inline) is admitted after shutdown began.
-    fn sign_inline_if_open(
-        &self,
-        snapshot: &KernelAuthoritySnapshot,
-        body: ChioReceiptBody,
-        canonical_content: Vec<u8>,
-    ) -> Result<ChioReceipt, KernelError> {
+    fn sign_inline_if_open(&self, input: SigningInput) -> Result<ChioReceipt, KernelError> {
         {
             let _spawn_guard = self.lock_spawn_gate();
             if self.closed.load(Ordering::Acquire) {
@@ -680,10 +678,10 @@ impl SigningTaskHandle {
                 ));
             }
         }
-        sign_one(snapshot, body, canonical_content)
+        input.sign()
     }
 
-    /// Try to submit a signing request without blocking on backpressure.
+    /// Try to submit a subjectless receipt without blocking on backpressure.
     /// Callers that might retry must retain a clone of this same snapshot.
     ///
     /// Returns `Err((body, canonical_content))` immediately when the channel is
@@ -743,20 +741,21 @@ impl SigningTaskHandle {
         };
         let (reply_tx, reply_rx) = oneshot::channel();
         let request = SignRequest {
-            snapshot,
-            body,
-            canonical_content,
+            input: SigningInput {
+                snapshot,
+                permit: None,
+                body,
+                canonical_content,
+            },
             reply: reply_tx,
-            _aggregate_permit: Some(permit),
+            _aggregate_permit: permit,
         };
         match sender.try_send(request) {
             Ok(()) => Ok(reply_rx),
-            Err(mpsc::error::TrySendError::Full(rejected)) => {
-                Err((rejected.body, rejected.canonical_content))
-            }
-            Err(mpsc::error::TrySendError::Closed(rejected)) => {
-                Err((rejected.body, rejected.canonical_content))
-            }
+            Err(
+                mpsc::error::TrySendError::Full(rejected)
+                | mpsc::error::TrySendError::Closed(rejected),
+            ) => Err((rejected.input.body, rejected.input.canonical_content)),
         }
     }
 
@@ -896,47 +895,85 @@ async fn run_signing_task(mut receiver: mpsc::Receiver<SignRequest>) {
     debug!("signing task started");
     while let Some(request) = receiver.recv().await {
         let SignRequest {
-            snapshot,
-            body,
-            canonical_content,
+            input,
             reply,
             _aggregate_permit,
         } = request;
-        let result = sign_one(&snapshot, body, canonical_content);
+        let result = input.sign();
         // Release the aggregate byte-budget permit only AFTER signing has
         // consumed `canonical_content` (the preimage is no longer retained), so
         // the budget reflects bytes actually held in memory. Dropping the
         // permit returns its bytes to the shared
         // semaphore, unblocking a producer waiting on backpressure.
         drop(_aggregate_permit);
-        // A dropped receiver is not an error: the producer either timed
-        // out or was cancelled. Discard the signed receipt silently
-        // rather than poisoning the task; signing is a pure function so
-        // the cost is bounded.
+        // The permit has already been consumed. A producer that went
+        // away cannot cause another signing attempt.
         let _ = reply.send(result);
     }
     debug!("signing task exited (channel closed)");
 }
 
-/// Sign only under the Receipt slot frozen at request entry. The caller
-/// prepares the verified subject before handing off this immutable body.
+/// Without an admission, the signer can only sign a subjectless receipt.
 pub(crate) fn sign_one(
     snapshot: &KernelAuthoritySnapshot,
     body: ChioReceiptBody,
     canonical_content: Vec<u8>,
 ) -> Result<ChioReceipt, KernelError> {
+    sign_bound(snapshot, None, body, canonical_content)
+}
+
+/// Consume the host permit for an ordinary post-effect allow. The host
+/// projects the verified subject during assembly. The native signer binds
+/// the projection and request fields before creating a signature.
+pub(super) fn sign_one_admitted(
+    snapshot: &KernelAuthoritySnapshot,
+    permit: NativeAllowPermit,
+    body: ChioReceiptBody,
+    canonical_content: Vec<u8>,
+) -> Result<ChioReceipt, KernelError> {
+    sign_bound(snapshot, Some(permit), body, canonical_content)
+}
+
+fn sign_bound(
+    snapshot: &KernelAuthoritySnapshot,
+    permit: Option<NativeAllowPermit>,
+    body: ChioReceiptBody,
+    canonical_content: Vec<u8>,
+) -> Result<ChioReceipt, KernelError> {
     let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
     // Preserve the content refusal before the local key check. The handle
-    // already hashed the preimage. The portable signer consumes it once.
+    // already hashed the preimage. The selected signer consumes it once.
     handle.ensure_body_matches(&body).map_err(|mismatch| {
         signing_error(ReceiptSigningError::ContentHashMismatch {
             recomputed: mismatch.recomputed,
             claimed: mismatch.claimed,
         })
     })?;
+    if permit.is_some() != body.subject.is_some() {
+        return Err(signing_error(ReceiptSigningError::AdmissionMismatch));
+    }
     let authorities = snapshot.authorities();
     if authorities.key_id(AuthorityRole::Receipt) != Some(body.signer) {
         return Err(signing_error(ReceiptSigningError::SignerKeyMismatch));
+    }
+    if let Some(permit) = permit {
+        // A new snapshot may reuse the same Receipt key. Only the original
+        // request selection can consume this permit. Durable terminal and
+        // protocol outbox decisions require their own evidence.
+        if !permit.belongs_to(snapshot)
+            || !matches!(body.decision, Some(Decision::Allow))
+            || body.metadata.as_ref().is_some_and(|metadata| {
+                metadata.get("admission_operation").is_some()
+                    || metadata.get("protocol_admission").is_some()
+            })
+        {
+            return Err(signing_error(ReceiptSigningError::AdmissionMismatch));
+        }
+        return authorities
+            .native_receipt()
+            .map_err(signing_error)?
+            .sign_with_handle(permit, body, handle)
+            .map_err(signing_error);
     }
     let signer = authorities
         .receipt()
@@ -965,4 +1002,208 @@ fn signing_error(error: ReceiptSigningError) -> KernelError {
         ReceiptSigningError::SigningFailed(reason) => reason,
     };
     KernelError::ReceiptSigningFailed(message)
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::super::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use super::{
+        sign_one, AuthorityRole, ChioReceipt, ChioReceiptBody, Decision, KernelAuthoritySnapshot,
+        KernelError, SigningTaskHandle,
+    };
+    use chio_core_types::crypto::{
+        sha256_hex, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
+        SigningOutcome,
+    };
+    use chio_core_types::receipt::{decision::ToolCallAction, kinds::TrustLevel};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    const CONTENT: &[u8] = b"null";
+
+    struct ReceiptBackend {
+        key: Keypair,
+        calls: AtomicUsize,
+    }
+
+    impl Signer for ReceiptBackend {
+        fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+            Ok(self.key.public_key())
+        }
+
+        fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+            self.calls.fetch_add(1, SeqCst);
+            Signer::sign(&self.key, message)
+        }
+    }
+
+    fn install() -> TestResult<(Arc<KernelAuthoritySnapshot>, Arc<ReceiptBackend>)> {
+        let backend = Arc::new(ReceiptBackend {
+            key: Keypair::from_seed(&[41; 32]),
+            calls: AtomicUsize::new(0),
+        });
+        let slot = |role, seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: RoleSigner::new(AuthorityRole::Receipt, backend.clone()),
+                dispatch: slot(AuthorityRole::Dispatch, 42),
+                capability: slot(AuthorityRole::Capability, 43),
+                checkpoint: None,
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Local,
+        )?;
+        let snapshot = KernelAuthoritySnapshot::new(
+            Arc::new(authorities),
+            &BTreeMap::new(),
+            &KeySet::default(),
+        )?;
+        Ok((Arc::new(snapshot), backend))
+    }
+
+    fn body(
+        signer: KeyId,
+        subject: Option<KeyId>,
+        decision: Decision,
+    ) -> TestResult<ChioReceiptBody> {
+        Ok(ChioReceiptBody {
+            id: "test-signing-task".into(),
+            timestamp: 100,
+            capability_id: "request-capability".into(),
+            tool_server: "server".into(),
+            tool_name: "read".into(),
+            action: ToolCallAction::from_parameters(serde_json::json!({}))?,
+            decision: Some(decision),
+            receipt_kind: Default::default(),
+            boundary_class: Default::default(),
+            observation_outcome: None,
+            tool_origin: Default::default(),
+            redaction_mode: Default::default(),
+            actor_chain: vec![],
+            content_hash: sha256_hex(CONTENT),
+            policy_hash: sha256_hex(b"policy"),
+            evidence: vec![],
+            metadata: Some(serde_json::json!({"receipt_context":{"request_id":"request"}})),
+            trust_level: TrustLevel::Mediated,
+            tenant_id: None,
+            signer,
+            subject,
+        })
+    }
+
+    fn refused(result: Result<ChioReceipt, KernelError>) {
+        assert!(matches!(
+            result,
+            Err(KernelError::ReceiptSigningFailed(reason))
+                if reason == "receipt body does not match verified admission"
+        ));
+    }
+
+    #[test]
+    fn signing_requires_a_permit_for_a_supplied_subject_after_the_content_check() -> TestResult {
+        let (snapshot, backend) = install()?;
+        let signer = backend.key.public_key().id();
+        let subject = Keypair::from_seed(&[44; 32]).public_key().id();
+        let projection = body(signer, Some(subject), Decision::Allow)?;
+        assert!(matches!(
+            sign_one(&snapshot, projection.clone(), b"other".to_vec()),
+            Err(KernelError::ReceiptSigningFailed(reason))
+                if reason.starts_with("receipt content_hash mismatch:")
+        ));
+        refused(sign_one(&snapshot, projection, CONTENT.to_vec()));
+        let denial = || Decision::Deny {
+            guard: "kernel".into(),
+            reason: "refused".into(),
+        };
+        refused(sign_one(
+            &snapshot,
+            body(signer, Some(subject), denial())?,
+            CONTENT.to_vec(),
+        ));
+        assert_eq!(backend.calls.load(SeqCst), 0);
+
+        let receipt = sign_one(&snapshot, body(signer, None, denial())?, CONTENT.to_vec())?;
+        assert_eq!(receipt.subject, None);
+        assert_eq!(receipt.decision, Some(denial()));
+        assert!(receipt.verify_signature(&backend.key.public_key())?);
+        assert_eq!(backend.calls.load(SeqCst), 1);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn queued_and_inline_signing_refuse_a_subject_without_its_permit() -> TestResult {
+        let (snapshot, backend) = install()?;
+        let projection = body(
+            backend.key.public_key().id(),
+            Some(Keypair::from_seed(&[44; 32]).public_key().id()),
+            Decision::Allow,
+        )?;
+        // The worker cannot run before the first yield. Fill the byte budget
+        // or just the single channel slot, then force the inline fallback.
+        for budget in [CONTENT.len(), CONTENT.len() * 2] {
+            let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, budget);
+            let queued = task
+                .try_sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
+                .map_err(|_| "first signing request was not queued")?;
+            refused(
+                task.sign(Arc::clone(&snapshot), projection.clone(), CONTENT.to_vec())
+                    .await,
+            );
+            assert_eq!(
+                task.aggregate_byte_budget.available_permits(),
+                budget - CONTENT.len()
+            );
+            refused(queued.await?);
+            assert_eq!(task.aggregate_byte_budget.available_permits(), budget);
+            task.shutdown().await;
+        }
+        let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, 1);
+        refused(task.sign(snapshot, projection, CONTENT.to_vec()).await);
+        assert!(!task.is_spawned());
+        task.shutdown().await;
+        assert_eq!(backend.calls.load(SeqCst), 0);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn full_queue_and_dropped_reply_do_not_repeat_a_signing_attempt() -> TestResult {
+        let (snapshot, backend) = install()?;
+        let signer = backend.key.public_key().id();
+        let denied = |request: &str| -> TestResult<ChioReceiptBody> {
+            let mut receipt = body(
+                signer,
+                None,
+                Decision::Deny {
+                    guard: "kernel".into(),
+                    reason: "unverified request".into(),
+                },
+            )?;
+            receipt.metadata = Some(serde_json::json!({"receipt_context":{"request_id":request}}));
+            Ok(receipt)
+        };
+        let budget = CONTENT.len() * 2;
+        let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, budget);
+        let queued = task
+            .try_sign(Arc::clone(&snapshot), denied("queued")?, CONTENT.to_vec())
+            .map_err(|_| "first signing request was not queued")?;
+        drop(queued);
+        let inline = task
+            .sign(Arc::clone(&snapshot), denied("inline")?, CONTENT.to_vec())
+            .await?;
+        assert!(inline.verify_signature(&backend.key.public_key())?);
+        assert_eq!(backend.calls.load(SeqCst), 1);
+        task.shutdown().await;
+        assert_eq!(task.aggregate_byte_budget.available_permits(), budget);
+        assert_eq!(backend.calls.load(SeqCst), 2);
+        assert!(matches!(
+            task.sign(snapshot, denied("closed")?, CONTENT.to_vec())
+                .await,
+            Err(KernelError::Internal(_))
+        ));
+        assert_eq!(backend.calls.load(SeqCst), 2);
+        Ok(())
+    }
 }

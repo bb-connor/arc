@@ -10,7 +10,9 @@ use std::sync::Arc;
 use chio_core_types::crypto::{
     AuthorityRole, KeyId, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
-use chio_kernel_core::{CheckpointSigner, ReceiptSigner};
+use chio_kernel_core::{CheckpointSigner, NativeReceiptSigner, ReceiptSigner, ReceiptSigningError};
+
+use super::evaluation::receipt_permit::NativeAllowPermit;
 
 mod frozen;
 pub(crate) mod lease;
@@ -227,6 +229,14 @@ impl KernelAuthorities {
                 role: self.receipt.signer.role(),
             }
         })
+    }
+
+    /// The role backend stays private. Only the native grant owner can
+    /// supply the one-use permit for this signer.
+    pub(in crate::kernel) fn native_receipt(
+        &self,
+    ) -> Result<NativeReceiptSigner<'_, NativeAllowPermit>, ReceiptSigningError> {
+        NativeReceiptSigner::new(&self.receipt.signer, NativeAllowPermit::project)
     }
 
     /// Borrow the portable checkpoint signer when this slot is installed.
