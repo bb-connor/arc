@@ -1165,6 +1165,23 @@ buyer and payer consent independently. Neither the buyer identity nor
 a reservation selects the purchase authority. Hold acceptance until
 coordinator, profile, challenge and offline verification agree.
 
+**Finding purchase (S-3 design, on hold).** Before reserving funds,
+verify buyer acceptance and payer authorization to debit separately,
+even when the same party acts in both capacities. Require an explicit
+mandate for sponsorship. Bind both decisions to the buyer, payer,
+canonical request and goods identities, amount, currency, operation,
+validity and replay protection. A bearer credential, DPoP proof,
+receipt or matching identity cannot supply either decision. Settlement
+need not precede reservation.
+
+At admission, authenticate the reservation time against the independently
+pinned FindingPool authority and bind it to the reservation ID and
+operation. Check trusted time, both validity windows and applicable
+status evidence. Preserve the signed originals and authenticated
+bindings in the purchase context, retained standing and offline proof.
+Refuse incomplete evidence. The evidence schema remains under review.
+
+
 ### 9.20 QuorumMember
 
 - **Schema ids:** `chio.quorum.authorization.v1`;
@@ -1317,6 +1334,16 @@ entries. The number of example directories is not a registry count.
     30-second not-before allowance and no allowance on expiry. One key signs it;
     a quorum is owner question 22. Until that gate is built, destructive
     admission refuses with `DestructiveAdmissionGateUnavailable`.
+  - During migration, a destructive flag on either the admission bundle
+    or the verified ladder action vetoes routine admission. Keep treaty
+    admission closed
+    until trusted independent evidence binds the grant to the action.
+    A local routine decision requires verifier-controlled policy evidence
+    for the exact authorized operation, request, grant, capability, server
+    and tool. Verify the source's authority to write that evidence and
+    recheck the binding before effect, on replay and after reload. Refuse
+    missing or ambiguous classification at each step. A caller's false
+    flag and a grant ID copied from a capability ID prove no classification.
   - The cage policy trust root, and the pinned root policy key.
   - `chio.treaty-epoch.v1`: the authority key pinned for that verifier and
     treaty (table `runtime_treaty_epoch_pins`).

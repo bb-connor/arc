@@ -440,6 +440,20 @@ signature, audience and short-lived verifier challenge. Exercise two
 concurrent submissions and replay after restart. At most one may succeed.
 Missing durable nonce storage must block acceptance.
 
+### Finding purchases on hold
+
+Before reserve, omit buyer acceptance and payer debit authorization in
+turn, including when the parties coincide. Require refusal without a
+reservation in both cases. Repeat with a sponsor lacking a mandate.
+For admission, substitute a reservation ID, operation or timestamp,
+expire each authorization separately and withhold required status
+evidence. Require refusal for every variant. Check the independently
+pinned FindingPool time evidence separately from the Subject signature
+on the purchase. Verify that the original signed evidence survives
+reload and offline verification. Keep purchase disabled pending review
+of the evidence contract and these tests.
+
+
 ### Proof Room, broker and SDK checks
 
 Keep exact SHA-256 file commitments for the passport and trust roots.
