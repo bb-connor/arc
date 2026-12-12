@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use chio_core_types::crypto::verify_wrapped;
+use chio_core_types::crypto::{sign_wrapped, verify_wrapped};
 use chio_core_types::receipt::{
     body::{chio_receipt_id, ChioReceipt, ChioReceiptBody, ChioReceiptIdInput},
     decision::{Decision, ToolCallAction},
@@ -164,6 +164,39 @@ fn hedged_resigning_preserves_id_and_subject_swaps_fail_after_reload() -> Result
         stale_signature.id
     );
     assert!(!stale_signature.verify_signature_for_subject(&pin, &bob)?);
+    Ok(())
+}
+
+#[test]
+fn valid_wrapper_cannot_authorize_a_stale_id_after_subject_change() -> Result<()> {
+    let (signer, pin) = receipt_signer();
+    let alice = Keypair::from_seed(&[32; 32]).public_key().id();
+    let bob = Keypair::from_seed(&[33; 32]).public_key().id();
+    let mut receipt = ChioReceipt::sign(operation(&pin, Some(alice), "n", None)?, &signer)?;
+    assert!(receipt.verify_signature_for_subject(&pin, &alice)?);
+    let original_id = receipt.id.clone();
+
+    // Sign Bob's body with Alice's receipt ID. Normal issuance recomputes
+    // the ID, so use the wrapper primitive to isolate the verifier's ID check.
+    receipt.subject = Some(bob);
+    let stale = ChioReceiptSigningBody::from(&receipt.body());
+    let (outcome, _) = sign_wrapped(&signer, "chio.receipt.v1", &stale)?;
+    assert_eq!(outcome.public_key, pin);
+    receipt.signature = outcome.signature;
+
+    let restored = reload(&receipt)?;
+    let body = restored.body();
+    body.validate_signable_semantics()?;
+    assert_eq!(body.signer, pin.id());
+    assert_eq!(body.subject, Some(bob));
+    assert_eq!(body.id, original_id);
+    let signed = ChioReceiptSigningBody::from(&body);
+    verify_wrapped(&pin, "chio.receipt.v1", &signed, &restored.signature)?;
+    let recomputed = sha256_hex(&canonical_json_bytes(&signed.body)?);
+    assert_eq!(chio_receipt_id(&body)?, recomputed);
+    assert_ne!(restored.id, recomputed);
+    assert!(!restored.verify_signature(&pin)?);
+    assert!(!restored.verify_signature_for_subject(&pin, &bob)?);
     Ok(())
 }
 

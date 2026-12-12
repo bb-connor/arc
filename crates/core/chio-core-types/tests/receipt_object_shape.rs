@@ -2,10 +2,13 @@
 
 use std::{any::type_name, sync::Arc};
 
+use chio_core_types::canonical::{UntrustedJsonError, UntrustedJsonText};
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody, ChioReceiptIdInput},
     decision::{Decision, ToolCallAction},
-    kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
+    kinds::{
+        BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
+    },
     metadata::{ActorRef, GuardEvidence},
     signing::ChioReceiptSigningBody,
 };
@@ -16,11 +19,17 @@ use serde_json::{json, Value};
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn signed_receipt() -> TestResult<ChioReceipt> {
+    let receipt = signed_fixture(|_| {})?;
+    assert_eq!(receipt.metadata, Some(json!(["trace", 1])));
+    Ok(receipt)
+}
+
+fn signed_fixture(configure: impl FnOnce(&mut ChioReceiptBody)) -> TestResult<ChioReceipt> {
     let key = Keypair::from_seed(&[71; 32]);
     let pin = key.public_key();
     let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key));
-    let body = ChioReceiptBody {
-        // No caller nonce, so signing preserves the array-valued metadata.
+    let mut body = ChioReceiptBody {
+        // No caller nonce, so signing preserves the supplied metadata verbatim.
         id: String::new(),
         timestamp: 1_710_000_000,
         capability_id: "cap-1".into(),
@@ -50,10 +59,10 @@ fn signed_receipt() -> TestResult<ChioReceipt> {
         signer: pin.id(),
         subject: Some(Keypair::from_seed(&[72; 32]).public_key().id()),
     };
+    configure(&mut body);
     let receipt = ChioReceipt::sign(body, &signer)?;
     assert!(receipt.verify_signature(&pin)?);
     assert!(receipt.action.parameters.is_array());
-    assert_eq!(receipt.metadata, Some(json!(["trace", 1])));
     Ok(receipt)
 }
 
@@ -239,4 +248,72 @@ fn duplicate_identities_and_null_subjects_are_invalid_in_every_projection() -> T
     check_identities(&body, "")?;
     check_identities(&ChioReceiptIdInput::from(&body), "")?;
     check_identities(&ChioReceiptSigningBody::from(&body), "/body")
+}
+
+fn signed_control(receipt: &ChioReceipt) -> TestResult<Value> {
+    let object = control(receipt)?;
+    let raw = serde_json::to_string(&object)?;
+    let decoded = UntrustedJsonText::new(&raw).decode_signed::<ChioReceipt>()?;
+    assert_eq!(serde_json::to_value(&decoded)?, object);
+    assert!(decoded.verify_signature(&Keypair::from_seed(&[71; 32]).public_key())?);
+    Ok(object)
+}
+
+fn reject_signed_shape(candidate: &Value, field: &str, reason: &str) -> TestResult {
+    reject::<ChioReceipt>(candidate, field, reason)?;
+    let raw = serde_json::to_string(candidate)?;
+    assert!(
+        matches!(UntrustedJsonText::new(&raw).decode_signed::<ChioReceipt>(),
+            Err(UntrustedJsonError::Decode(error)) if error.is_data() && error.to_string().contains(reason)),
+        "signed decoder did not reject {field} for {reason}"
+    );
+    Ok(())
+}
+
+#[test]
+fn receipt_enum_values_require_strings_in_all_decoders() -> TestResult {
+    let mediated = signed_control(&signed_receipt()?)?;
+    let observed = signed_control(&signed_fixture(|body| {
+        body.receipt_kind = ReceiptKind::TraceObservation;
+        body.boundary_class = BoundaryClass::DetectOnly;
+        body.observation_outcome = Some(ObservationOutcome::Observed);
+        body.decision = None;
+        body.trust_level = TrustLevel::Verified;
+        body.tool_origin = ToolOrigin::HostExecutedProviderReported;
+        body.redaction_mode = RedactionMode::Summary;
+    })?)?;
+    for (record, field, spelling) in [
+        (&mediated, "trust_level", "mediated"),
+        (&mediated, "receipt_kind", "mediated_decision"),
+        (&mediated, "boundary_class", "prevent"),
+        (&mediated, "tool_origin", "caller_executed"),
+        (&mediated, "redaction_mode", "none"),
+        (&observed, "observation_outcome", "observed"),
+    ] {
+        assert_eq!(record[field], spelling);
+        let mut changed = record.clone();
+        changed[field] = json!({(spelling): null});
+        reject_signed_shape(&changed, field, "invalid type: map")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn omitted_strings_reject_null_while_opaque_null_metadata_round_trips() -> TestResult {
+    let receipt = signed_fixture(|body| {
+        body.actor_chain[0].actor_kind = None;
+        body.evidence[0].details = None;
+        body.metadata = Some(Value::Null);
+    })?;
+    assert_eq!(receipt.metadata, Some(Value::Null));
+    let object = signed_control(&receipt)?;
+    assert_eq!(object.get("metadata"), Some(&Value::Null));
+    for (path, field) in [("/actor_chain/0", "actor_kind"), ("/evidence/0", "details")] {
+        let mut changed = object.clone();
+        let member = changed.pointer_mut(path).ok_or("missing nested record")?;
+        assert!(member.get(field).is_none());
+        member[field] = Value::Null;
+        reject_signed_shape(&changed, field, "invalid type: null")?;
+    }
+    Ok(())
 }

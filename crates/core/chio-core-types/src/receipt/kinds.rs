@@ -1,12 +1,35 @@
 use serde::{Deserialize, Serialize};
 
+// Serde's derived unit enum decoder also accepts {"variant": null}. A signed
+// receipt must use the same string spelling that serialization commits to.
+macro_rules! receipt_string {
+    ($kind:ident, $($variant:ident),+ $(,)?) => {
+        impl<'de> Deserialize<'de> for $kind {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                crate::wire_text::deserialize(
+                    deserializer,
+                    concat!(stringify!($kind), " string"),
+                    |name| {
+                        [$(Self::$variant),+]
+                            .into_iter()
+                            .find(|value| value.as_str() == name)
+                            .ok_or_else(|| {
+                                crate::Error::CanonicalJson(concat!("unknown ", stringify!($kind)).into())
+                            })
+                    },
+                )
+            }
+        }
+    };
+}
+
 /// Trust level of a receipt's authorization, recording HOW the Kernel
 /// participated in the evaluation. Captured per-receipt so downstream
 /// consumers (audit, regulatory, dashboards) can reason about the strength
 /// of mediation that produced each authorization.
 ///
 /// See `docs/protocols/STRUCTURAL-SECURITY-FIXES.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustLevel {
     /// Tool invocation was synchronously mediated by the kernel (the
@@ -38,7 +61,7 @@ impl TrustLevel {
 }
 
 /// Semantic class of a signed receipt in the v1 receipt model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptKind {
     #[default]
@@ -59,7 +82,7 @@ impl ReceiptKind {
 }
 
 /// Runtime boundary class for what Chio can enforce on this receipt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BoundaryClass {
     #[default]
@@ -82,7 +105,7 @@ impl BoundaryClass {
 }
 
 /// Outcome for non-mediated observations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObservationOutcome {
     Observed,
@@ -102,7 +125,7 @@ impl ObservationOutcome {
 }
 
 /// Where the tool effect was executed relative to Chio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolOrigin {
     #[default]
@@ -125,7 +148,7 @@ impl ToolOrigin {
 }
 
 /// Redaction mode applied to signed or exported receipt details.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RedactionMode {
     #[default]
@@ -144,3 +167,21 @@ impl RedactionMode {
         }
     }
 }
+
+receipt_string!(TrustLevel, Mediated, Verified, Advisory);
+receipt_string!(
+    ReceiptKind,
+    MediatedDecision,
+    TraceObservation,
+    AdvisoryEvaluation
+);
+receipt_string!(BoundaryClass, Prevent, DetectOnly, AdvisoryOnly, CannotSee);
+receipt_string!(ObservationOutcome, Observed, Evaluated, Dropped);
+receipt_string!(
+    ToolOrigin,
+    CallerExecuted,
+    ChioInternal,
+    HostExecutedProviderReported,
+    HostExecutedUnmediated
+);
+receipt_string!(RedactionMode, None, Summary, Redacted);
