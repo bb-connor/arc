@@ -156,6 +156,9 @@ pub(crate) async fn proxy_handler(
     {
         return error.into_response();
     }
+    if carries_execution_nonce_header(request.headers()) {
+        return execution_nonce_header_refusal();
+    }
     let uri = request.uri().clone();
     let raw_headers = request.headers().clone();
     let method = match request.method().as_str() {
@@ -205,10 +208,6 @@ pub(crate) async fn proxy_handler(
     } else {
         Some(chio_core_types::sha256_hex(&body_bytes))
     };
-    let execution_nonce = match extract_execution_nonce_from_maps(&headers) {
-        Ok(nonce) => nonce,
-        Err(error) => return input::rejected(error),
-    };
 
     if let Some(response) =
         revoked_proxy_response(&state, method, &path, &query, &headers, body_hash.clone()).await
@@ -216,24 +215,20 @@ pub(crate) async fn proxy_handler(
         return response;
     }
 
-    let result = match state.evaluator.evaluate_with_execution_nonce(
-        method,
-        &path,
-        &query,
-        &headers,
-        body_hash,
-        body_length,
-        execution_nonce.as_ref(),
-    ) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!("evaluation error: {e}");
-            if state.stop.heads().is_stopped() {
-                return stopped_refusal();
+    let result =
+        match state
+            .evaluator
+            .evaluate(method, &path, &query, &headers, body_hash, body_length)
+        {
+            Ok(r) => r,
+            Err(e) => {
+                warn!("evaluation error: {e}");
+                if state.stop.heads().is_stopped() {
+                    return stopped_refusal();
+                }
+                return evaluation_error_response(&e);
             }
-            return evaluation_error_response(&e);
-        }
-    };
+        };
 
     if result.verdict.is_denied() {
         let denied_status = StatusCode::from_u16(verdict_http_status(&result.verdict))
@@ -363,6 +358,22 @@ pub(crate) async fn proxy_handler(
             finalize_bad_gateway(&state, &result.receipt, format!("upstream error: {e}")).await
         }
     }
+}
+
+/// Refuse a direct-proxy request that carries the execution nonce header.
+///
+/// The nonce travels only in the request body of `/chio/evaluate`. The header
+/// value is neither parsed nor logged; no evaluation runs, no receipt is signed
+/// and no upstream call is made.
+pub(crate) fn execution_nonce_header_refusal() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(serde_json::json!({
+            "error": "chio_execution_nonce_header_not_supported",
+            "message": "the execution nonce is not accepted in a request header",
+        })),
+    )
+        .into_response()
 }
 
 pub(crate) async fn find_revoked_capability_id(

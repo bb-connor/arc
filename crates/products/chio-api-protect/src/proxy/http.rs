@@ -137,22 +137,15 @@ pub(crate) fn should_forward_request_header(name: &str) -> bool {
         "host",
         "content-length",
         "x-chio-capability",
-        CHIO_EXECUTION_NONCE_HEADER,
     ];
     !LOCAL_HEADERS
         .iter()
         .any(|local| name.eq_ignore_ascii_case(local))
 }
 
-pub(crate) fn extract_execution_nonce_from_maps(
-    headers: &HashMap<String, String>,
-) -> Result<Option<chio_kernel::SignedExecutionNonce>, chio_core_types::canonical::UntrustedJsonError>
-{
-    let Some(raw_nonce) = crate::evaluator::header_value(headers, CHIO_EXECUTION_NONCE_HEADER)
-    else {
-        return Ok(None);
-    };
-    input::decode(raw_nonce.as_bytes(), input::MAX_HEADER_BYTES).map(Some)
+/// True when the request carries the removed nonce header, under any letter case.
+pub(crate) fn carries_execution_nonce_header(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(CHIO_EXECUTION_NONCE_HEADER)
 }
 
 pub(crate) fn extract_transport_capability(

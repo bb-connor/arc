@@ -473,6 +473,8 @@ impl NonceValidationMiddleware {
 }
 ```
 
+The direct proxy (`chio-api-protect`) does not accept the nonce in a header: it refuses a request that carries `x-chio-execution-nonce` with HTTP 400, and the nonce travels in the request body.
+
 ### 2.3 Recommendation
 
 Implement all three. They compose:
