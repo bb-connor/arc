@@ -198,7 +198,7 @@ def test_receipt_key_and_skew_bounds() -> None:
         source, multi, public, _ = copied_fixture(Path(raw))
         original = multi.read_text()
 
-        def reject(name: str, field: str, value: int | bool, message: str) -> None:
+        def reject(name: str, field: str, value: int | float | bool, message: str) -> None:
             document = tomllib.loads(original)
             row = next(
                 row for row in document["harness"]
@@ -216,6 +216,10 @@ def test_receipt_key_and_skew_bounds() -> None:
         ):
             for bound in (32, 66):
                 reject(name, "memcmp_unwind", bound, "complete 32-byte KeyId")
+            reject(name, "memcmp_unwind", 33.0, "memcmp_unwind must be a positive u32 integer")
+
+        for bound in (8.0, True, 0, -1, 2**32):
+            reject(skew, "default_unwind", bound, "default_unwind must be a positive u32 integer")
 
         reject(skew, "unwinding_checks", False, "proof must enable unwinding checks")
         reject(skew, "require_cover", False, "proof must require a reachable witness")

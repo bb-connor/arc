@@ -34,6 +34,8 @@ use chio_kernel_core::{
 };
 use serde_json::json;
 
+#[path = "support/charged.rs"]
+mod charged;
 #[path = "support/role_keys.rs"]
 mod role_keys;
 use role_keys::{capability_signer, PinnedRoleKeys};
@@ -1386,7 +1388,8 @@ fn receipt_admission_signs_exact_attribution_and_matching_financial_fallback() {
         (case.attributed_body(), true),
     ] {
         if financial {
-            body.metadata.as_mut().unwrap()["financial"] = json!({"grant_index": 0});
+            body.metadata.as_mut().unwrap()["financial"] =
+                charged::block(case.issuer.public_key().id(), 0, 0);
         }
         let direct = case
             .admit()
@@ -1402,6 +1405,16 @@ fn receipt_admission_signs_exact_attribution_and_matching_financial_fallback() {
             assert!(receipt
                 .verify_signature_for_subject(&pinned, &subject_id)
                 .unwrap());
+            if financial {
+                let stored = receipt.financial_metadata().unwrap();
+                assert_eq!(
+                    stored.root_budget_holder,
+                    case.issuer.public_key().id().to_hex()
+                );
+                assert_eq!((stored.grant_index, stored.delegation_depth), (0, 0));
+                assert_eq!(stored.cost_charged, 7);
+                assert_eq!(stored.currency, "USD");
+            }
             for key in ["attribution", "financial"] {
                 assert_eq!(
                     receipt.metadata.as_ref().unwrap().get(key),
@@ -1438,6 +1451,8 @@ fn receipt_admission_checks_financial_grant_with_and_without_attribution() {
     let case = ReceiptCase::new(&Keypair::generate());
     for base in [case.body(), case.attributed_body()] {
         for financial in [
+            charged::block(case.issuer.public_key().id(), 1, 0),
+            json!({"grant_index": 0}),
             json!({"grant_index": 1}),
             json!({"grant_index": "0"}),
             json!({"grant_index": 0.0}),
@@ -1445,6 +1460,37 @@ fn receipt_admission_checks_financial_grant_with_and_without_attribution() {
         ] {
             let mut body = base.clone();
             body.metadata.as_mut().unwrap()["financial"] = financial;
+            case.assert_refused(
+                body,
+                &case.receipt_key,
+                ReceiptSigningError::AdmissionMismatch,
+            );
+        }
+    }
+}
+
+#[test]
+fn receipt_admission_binds_the_complete_charge_to_the_signed_issuer_and_depth() {
+    let case = ReceiptCase::new(&Keypair::generate());
+    let issuer = case.issuer.public_key().id();
+    for base in [case.body(), case.attributed_body()] {
+        for (field, value) in [
+            (
+                "root_budget_holder",
+                json!(case.capability.subject.to_hex()),
+            ),
+            ("root_budget_holder", json!(format!("{} ", issuer.to_hex()))),
+            ("delegation_depth", json!(1)),
+            ("delegation_depth", json!("0")),
+            ("currency", json!("Usd")),
+            ("currency", json!("US")),
+            ("additional_field", json!(true)),
+            ("cost_charged", json!(null)),
+        ] {
+            let mut body = base.clone();
+            let mut block = charged::block(issuer, 0, 0);
+            block[field] = value;
+            body.metadata.as_mut().unwrap()["financial"] = block;
             case.assert_refused(
                 body,
                 &case.receipt_key,
