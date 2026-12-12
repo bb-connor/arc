@@ -2,12 +2,8 @@ use super::*;
 use crate::dpop_authority::ActivatedDpopAuthority;
 
 #[cfg(test)]
-mod authorization_projection {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/bindings/support/authorization_projection.rs"
-    ));
-}
+#[path = "../../../../../../tests/bindings/support/authorization_projection.rs"]
+mod authorization_projection;
 
 #[test]
 fn bridge_mcp_kernel_request_preserves_complete_authorization_context() {

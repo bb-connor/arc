@@ -548,11 +548,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "budget store surface assembled from include! fragments; capped until the fragments become modules",
         max_fragments=1,
     ),
-    "crates/protocol/chio-cross-protocol/src/tests.rs": allow(
-        "2026-10-31",
-        "cross-protocol test suite assembled from include! fragments; capped until the fragments become modules",
-        max_fragments=1,
-    ),
     "crates/trust/chio-reputation/src/lib.rs": allow(
         "2026-10-31",
         "reputation surface assembled from include! fragments; capped until the fragments become modules",
@@ -584,11 +579,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
     "crates/platform/chio-store-sqlite/src/budget_store/composite/caller_resume_tests.rs": allow(
         "2026-10-31",
         "composite budget caller-resume suite assembled from include! fragments; capped until the fragments become modules",
-        max_fragments=1,
-    ),
-    "crates/protocol/chio-mcp-edge/src/runtime/runtime_tests/authorization.rs": allow(
-        "2026-10-31",
-        "MCP edge runtime authorization suite assembled from include! fragments; capped until the fragments become modules",
         max_fragments=1,
     ),
     "crates/products/chio-cli/build.rs": allow(
