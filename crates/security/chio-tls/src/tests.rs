@@ -141,6 +141,64 @@ fn chio_server_refuses_stock_rustls_client() -> TestResult<()> {
 }
 
 #[test]
+fn chio_server_accepts_mixed_client_on_mlkem1024() -> TestResult<()> {
+    // The client's first key share is X25519. The server has only MLKEM1024,
+    // so it may answer with a HelloRetryRequest; either path is accepted, as
+    // long as the handshake ends on MLKEM1024.
+    let chain = ml_dsa_root_and_leaf(&[NAME])?;
+    let server = chio_server(
+        Identity::new(vec![chain.leaf], chain.key)?,
+        ClientAuth::None,
+        &[],
+    )?;
+    let client = hand_built_client(
+        CryptoProvider {
+            kx_groups: vec![kx_group::X25519, kx_group::MLKEM1024],
+            ..aws_lc_rs::default_provider()
+        },
+        &chain.root,
+    )?;
+    let (client, server) = handshake(client, server, NAME)?;
+    ensure_negotiated(&server, Profile::Chio)?;
+    assert_eq!(
+        client
+            .negotiated_key_exchange_group()
+            .map(|group| group.name()),
+        Some(NamedGroup::MLKEM1024)
+    );
+    assert_eq!(
+        server
+            .negotiated_key_exchange_group()
+            .map(|group| group.name()),
+        Some(NamedGroup::MLKEM1024)
+    );
+    Ok(())
+}
+
+#[test]
+fn chio_server_refuses_x25519_only_client() -> TestResult<()> {
+    let chain = ml_dsa_root_and_leaf(&[NAME])?;
+    let server = chio_server(
+        Identity::new(vec![chain.leaf], chain.key)?,
+        ClientAuth::None,
+        &[],
+    )?;
+    let client = hand_built_client(
+        CryptoProvider {
+            kx_groups: vec![kx_group::X25519],
+            ..aws_lc_rs::default_provider()
+        },
+        &chain.root,
+    )?;
+    let error = match handshake(client, server, NAME) {
+        Ok(_) => return Err("an X25519-only client reached a Chio server".into()),
+        Err(error) => error,
+    };
+    assert!(is_refusal(&error), "unexpected error: {error:?}");
+    Ok(())
+}
+
+#[test]
 fn chio_client_refuses_external_profile_server() -> TestResult<()> {
     let chain = p384_root_and_leaf(&[NAME])?;
     let server = public_server(
