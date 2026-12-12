@@ -1,6 +1,6 @@
 # W1x: retire the pheromone receiver and relay
 
-Wave 1 deletion, size M, proposed owner WS3. The map's XS estimate counts one cryptographic hit, excluding 61 removed files, direct dependents and the CI changes. Scope approved under Q-A, OQ 19 and the deletion order in `cutover-wave-items.md`. Static review against ARC `2949907fc5`, local w4i `cd7a9815a1` and local w1b `4a714068aa` and `9897f9d648`. The w4i and w1b stacks are separate inputs, with no assumption of integration.
+Wave 1 deletion, size M, W4D implementation owner. The map's XS estimate counts one cryptographic hit, excluding 61 removed files, direct dependents and the CI changes. Scope approved under Q-A, OQ 19 and the deletion order in `cutover-wave-items.md`. Static review against ARC `2949907fc5`, local w4i `cd7a9815a1` and local w1b `4a714068aa` and `9897f9d648`. The w4i and w1b stacks are separate inputs, with no assumption of integration.
 
 ## 1. Goal
 
@@ -8,7 +8,9 @@ Delete `chio-pheromone-runtime` and `chio-pheromone-relay` and their direct exec
 
 ## 2. Branch
 
-`pq/w1x` from the lead's `project/pq-cutover` integration tip with the w4i removal applied or in a lead-coordinated joint removal train. Use one integration unit for the two manifests, all direct callers and package removal. Do not cherry-pick a previously applied transport deletion. Before editing, record the exact base, dirty paths, w4i disposition and the lockfile owner.
+Under the 00:31 ET ruling W4D alone prepares the isolated change on `cd7a9815a1`, which already includes w4i. Coordinate the deletion cards as one integration unit. W4D owns root and both Docker lock regenerations on integration. W4C reviews inventory and behavior, W4E maps documentation. Preserve later registry and generated outputs. No merge approval.
+
+Independent static inventory covered 188 manifests including target, build and dev edges. Root and CLI Docker locks each retain 12 banned iroh names and both transit packages. Proof-room and fuzz locks have neither, though both Docker manifests still declare transit. Require zero banned dependencies, all eleven registry dispositions, clearance of `chio.federation.transport.peer-auth.v1` from both pending lists and catalog reconciliation on the integrated role stack. Run full checks there.
 
 ## 3. Files and crates
 
@@ -54,13 +56,13 @@ The same eight pending and three OperatorConfig rows persist at `9897f9d648`. Up
 
 ## 6. Must not change
 
-No weakening of destructive admission. Preserve the existing runtime gate until w4-kernel, which must return `DestructiveAdmissionGateUnavailable` when no replacement exists and enforce the approved durable nonce, action, audience, time and authority checks on the replacement. Keep `ci-gates/runtime.toml` and its runtime checks until their owner migrates the paths. Preserve shared `reqwest-egress` (other users include `chio-link` and `chio-siem`), ordinary CLI output, runtime ops, treaty and proof verification.
+No weakening of destructive admission. Keep both `admission/preparation.rs:177` and `admission_hook.rs:394` revalidation enforced until a reviewed replacement covers both. Exercise refusal at both boundaries. The w4-kernel replacement must return `DestructiveAdmissionGateUnavailable` when no replacement exists and enforce the approved durable nonce, action, audience, time and authority checks on the replacement. Keep `ci-gates/runtime.toml` and its runtime checks until their owner migrates the paths. Preserve shared `reqwest-egress` (other users include `chio-link` and `chio-siem`), ordinary CLI output, runtime ops, treaty and proof verification.
 
 ## 7. Tests
 
 - Add `xtask/tests/no_pheromone_transit.rs` with `transit_crates_are_absent`. Parse the root and both Docker locks and fuzz lock, require nonempty package tables and reject either exact package name as a package or dependency. Exercise both banned names, a malformed lock, an empty lock, a dependent with a stale edge and a positive lock containing only the plain crate. Do not use an unrestricted substring match.
 - In `crates/products/chio-cli/src/main_tests_parsing.rs` (#2054) change removed-command positives to `retired_pheromone_commands_are_unknown`. Use `parse_cli` to assert unknown subcommands for receive, query and relay, with a retained runtime command as a positive control. Update `src/main_tests_surfaces.rs` (#2054) preserving every unrelated assertion. Remove `cli/chio/dispatch/pheromone/tests/directory_fixtures.rs` and the relay-only `pheromone/io.rs` tests (#2054).
-- In `examples/chio-3vendor/src/commands.rs` add `retired_transit_flags_are_unknown` using complete argument lists with each removed flag and a successful `--report` parse. In `xtask/src/fixtures.rs` (#2054) replace removed facet tests with `removed_transit_facets_are_unknown`, checking all 15 formerly accepted names and a surviving runtime facet.
+- In `examples/chio-3vendor/src/commands.rs` (#2054) retain the authority-input and symlink controls at lines 1171 and 1203. Replace `command_parse_sign_transit_policy_preserves_paths` (1149–1167) with `retired_transit_flags_are_unknown` using complete argument lists with each removed flag and a successful `--report` parse. In `xtask/src/fixtures.rs` (#2054) replace removed facet tests with `removed_transit_facets_are_unknown`, checking all 15 formerly accepted names and a surviving runtime facet.
 - Delete `scripts/tests/check-pheromone-ci.test.py` (#2054) with its subject. Preserve other workflow and SRE regression controls.
 - Remove `crates/trust/chio-pheromone-runtime/tests/{public_surface,runtime_receiver}.rs` (#2054).
 - Remove `crates/trust/chio-pheromone-relay/tests/{operator_trace,reader_boundaries,relay}.rs` (#2054).
@@ -107,7 +109,7 @@ Require actual matching tests and zero failures. Record any pre-frontier depende
 
 ## 9. Unverified
 
-The integration tip, post-rebase dependency graph, generated locks and all lane results require fresh evidence. No build was run for this card. Before coding confirm that w4i removed the conformance relay dependency, that no owner has already cut the CLI or fixture paths and that the registry freeze records all eleven dispositions.
+The integration tip, post-rebase dependency graph, generated locks and all lane results require fresh evidence. No build was run for this card. Before integration recheck the conformance relay edge, concurrent CLI and fixture changes and all eleven dispositions against the integrated registry.
 
 ## Review bar
 

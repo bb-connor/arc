@@ -24,6 +24,14 @@ W4C verified the remote [#2093](https://github.com/bb-connor/arc/pull/2093) head
 - Removing only the added visibility, formatting the declarations and restoring the block in place reproduced the original root byte-for-byte, SHA-256 `cd9c336e0285331c21844d66e0f3c640ac5ad513385bbca6837ee15654a911f4`. Root and module pass the size checks at 976 and 184 lines. The separate `build.rs` exception remains.
 - The script loses only this root's October exception. Independent validator results are 88 to 87 entries and 41 to 40 expired. The combined tree `bc947891034ef5a1481fffcbbbfa32b4d993404f` is the exact union of both drafts. It has 86 entries and 39 expired. The full hygiene gate remains red. Require `cargo test --locked -p chio-proof-room` on the exact draft and integration evidence before acceptance.
 
+### Third split review, 00:35 ET
+
+W4C verified [draft #2094](https://github.com/bb-connor/arc/pull/2094) at `4f045ea7b2909c4a777078b5e7306c691028aab7` against its sole parent `2949907fc5`. Static review passed.
+
+- Reviewed `git diff --color-moved=dimmed-zebra 2949907fc5 4f045ea7b2`. The eight functions at old lines 468–700 moved to private `facility.rs`. Only `validate_risk_facility_state` and `validate_risk_coverage_binding` gained parent visibility. Their calls remain in order at root lines 296–297. Removing module imports and those visibility qualifiers and restoring the block reproduced all 1,222 original lines, SHA-256 `33701ba80adadb83251a801a16c78f613b0ac4abd07fd11c2e9c62b53f3a771b`.
+- Both files pass rustfmt and the size checks without exceptions at 993 and 239 lines. Only this root exemption was removed. Isolated expirations fall from 41 to 40. Applying the same removal to the #2091 + #2093 checker at `bc94789103` leaves 85 entries and exactly 38 expirations. W4C matched all 38 to the lead's combined archive log. **Hygiene still fails with exit 1.**
+- W4D queued `cargo test --locked -p chio-risk-comptroller`. Require the exact-head result and integrated evidence before acceptance.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -47,7 +55,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 |---|---|---|---|---|---|
 | `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | [Draft #2091](https://github.com/bb-connor/arc/pull/2091), move verified at `7ba01d6d98`, runtime pending |
 | `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | [Draft #2093](https://github.com/bb-connor/arc/pull/2093), move verified at `e151aa7d4a`, runtime pending |
-| `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | pending |
+| `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | [Draft #2094](https://github.com/bb-connor/arc/pull/2094), move verified at `4f045ea7b2`, runtime pending |
 | `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | pending |
 | `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | pending |
 | `crates/platform/chio-agent-web-interop/src/lib.rs` | 1425 / 1 | chio-agent-web-interop | 2026-10-31 | no | pending |

@@ -73,14 +73,17 @@ Use the buyer's shared durable replay authority. Bind the issued nonce to a shor
 
 The baseline `2949907fc5` and `dd35188932` recapture instructions have two errors. `scripts/recapture-process-worker-outcomes.sh:15` names an image missing the observer. Both campaigns invoke `/opt/chio/process-observe-worker.py` (`examples/reference-swarm/qualify-process-budget.py:62` and `qualify-process-clean-exit.py:46`). Use `QualificationWorker.Dockerfile` per `PROCESS.md:450` and the two retained build records. Verify the source-pinned image and actual observer inclusion before capture.
 
-The filename `outcomes_native.rs` is mounted as `mod native` in `src/cli/process_host/call_evidence/outcomes.rs:21-22`. Correct the script at lines 22 and 114 and the xtask manual entry. Check the two actual test names in the pinned revision and require both to execute successfully after recapture.
+The filename `outcomes_native.rs` is mounted as `mod native` in `src/cli/process_host/call_evidence/outcomes.rs:21-22`. Source `f047ae7239` corrects the script and xtask entry. The `chio` binary mounts `process_host` at `src/main.rs:184`. Run each name separately. Check the two actual test names in the pinned revision and require both to execute successfully after recapture.
 
 ```sh
-cargo test --locked -p chio-cli --lib process_host::call_evidence::outcomes::native::tests::
+for case_name in retained_crash_outcomes_bind_actual_launches_without_inventing_exits clean_exit_outcome_verifies_its_actual_launch_exit
+do
+  cargo test --locked -p chio-cli --bin chio --features real-linux-enforcement \
+    "process_host::call_evidence::outcomes::native::tests::$case_name" -- --exact --format pretty || exit 1
+done
 ```
 
-- `retained_crash_outcomes_bind_actual_launches_without_inventing_exits`
-- `clean_exit_outcome_verifies_its_actual_launch_exit`
+Require exactly one matching success line and one summary with one pass, zero failures and zero ignored per invocation.
 
 An exit zero with zero matches, ignored cases or either missing case fails. Preserve the original failures. Check the complete signed outcomes and independent launch and kernel pins. Never repair the captures by re-signing stored bodies. See [W8 native provenance](w8-regenerate.md) for the separate qualification gate.
 

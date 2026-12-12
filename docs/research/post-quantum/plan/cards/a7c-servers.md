@@ -14,6 +14,16 @@ The two server-side TLS builders outside the secret broker, `chio-http-serve` an
 
 `pq/a7c`, from arc `main` after `pq/a7a` and `pq/a7b` have merged. Not merged alone: it is one of the five branches of the joint merge (a7c, a7d, a7e, a7f, a7h). A sixth set of commits rides on the joint branch after this card's: `a8i-1b-mtls-listener-wiring.md` (ruled 2026-12-11), which adds a client CA option and a peer slot to the `from_pem` and `poll_stream` code this card rewrites. This card is unchanged by it; a8i-1b rebases on this card, never the reverse. The build lane integrates the five on `pq/a7-joint` and runs each card's section 8 there.
 
+### Isolated joint validation, 00:31 ET ruling
+
+W4D owns the stack and lockfiles. Apply `38dac448b7` to an isolated child of `359941e1b0` (common base `38d9125f71`). W4C compared all six shared paths at `58aca6fcef` plus lock reconciliation `ab644b4f7a`.
+
+- CLI `types.rs`, `dispatch/mod.rs`, `main.rs` and `docs/security/http-transport.md` match independent three-way merges. Preserve the global control root, explicit listener profiles and refusal of public-profile control HTTPS.
+- Removing only `control_tls_root_is_a_global_argument` from the joint parser reproduces the complete server parser file, including all six profile tests and helpers. The control test matches the other parent byte-for-byte.
+- The control-plane manifest matches `359941e1b0`. Retain one dev `chio-pki` fixtures entry, normal `chio-tls` and workspace `ureq`. A textual merge alone duplicates the fixtures key. Root and both Docker locks now each contain only `ureq` 3.6.0 and `rustls` 0.23.49 for those names.
+
+Static reconciliation passed. Require A8I-1a prerequisites and A8I-1b wiring, joint parser and listener tests, separate `control_tls`, `control_tls_external` and `control_tls_second_value` test processes and all joint gates before landing. No separate A7C merge.
+
 ## 3. Files and crates
 
 ### crates/protocol/chio-http-serve
