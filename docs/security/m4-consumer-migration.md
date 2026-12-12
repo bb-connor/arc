@@ -104,6 +104,12 @@ before the service is launched. Pass readiness credentials using the existing
 per-attempt deadline is unchanged. Explicit local/private addresses remain valid;
 this host-management probe grants no tool execution or native custody authority.
 
+For supervised `trust serve`, the proposed listener split narrows the
+HTTP probe to HTTPS on the web listener at `/health` without a query
+string. Migrate the plain HTTP unit probe with the listener configuration.
+See the [deployment checks](../operations/pq-deployment.md#trust-web-deployment-checks-a7i-draft)
+for certificate, routing and snapshot checks.
+
 ## Pending approval and receipt projection
 
 MCP tool results carry kernel receipt information under `_meta.chio`. Kernel

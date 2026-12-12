@@ -611,10 +611,15 @@ Database links and AWS SDK links are boundaries, not Chio listeners
 
 #### Trust web deployment checks (A7I draft)
 
-At `56ba39865e`, the Docker entry script still binds control on 8940
+At `50fc5f0c5b`, the Docker entry script still binds control on 8940
 and configures the internal listener on 8941. The image exposes 8940
 for this service. The reference unit still probes plain HTTP on 8940.
-These artifacts do not yet implement the three-listener deployment.
+The candidate Unix supervisor rejects that probe for `trust serve`
+before launch. Update the unit and the listener configuration together.
+For example, use `https://localhost:8942/health` only if the web
+certificate covers `localhost` and that address reaches the intended
+service. The URL check requires HTTPS, the exact path `/health` and
+no query string. It cannot establish which service answers the probe.
 
 | Deployment surface | Required change | Acceptance check |
 | --- | --- | --- |
@@ -656,6 +661,23 @@ or revocation store stops startup. Remove a test store after startup
 and require 503 from affected reads without recreating it. Check that
 status resolution can read while a separate writer holds a transaction.
 Keep these checks separate from the TLS readiness probe.
+
+#### Candidate test coverage
+
+These tests are present in source at `50fc5f0c5b`. Confirm their
+execution on the integrated build and test the deployed unit separately.
+CLI paths below start at `crates/products/chio-cli/src/cli/`. Service
+paths start at `crates/platform/chio-control-plane/src/trust_control/service_runtime/`.
+
+| Source | Test | Evidence to check |
+| --- | --- | --- |
+| CLI `security_supervise.rs` | `ready_probe_against_plain_http_is_refused` | Reject the unit's old HTTP URL and accept the example HTTPS URL in argument validation. This test opens no connection. |
+| CLI `dispatch/trust.rs` | `trust_serve_web_listen_needs_an_advertise_url`, `trust_serve_web_listen_without_a_certificate_is_refused` | Require a web origin and reject implicit plaintext. Explicit proxy mode does not relax the supervisor's HTTPS rule. |
+| Service `init/tests.rs` | `three_listeners_negotiate_their_profiles`, `no_web_listen_binds_two_listeners`, `web_bind_failure_is_a_startup_error` | Check TLS profile negotiation on all three listeners, the two-listener configuration and a failed web bind. |
+| Service `init/tests.rs` | `missing_web_store_configuration_refuses_startup` | Missing passport verifier configuration must stop startup. Check unavailable OID4VP and revocation stores separately. |
+| Service `router_tests/passport_revocation_feed.rs` | `web_get_routes_never_create_a_store`, `status_resolve_holds_no_write_lock` | Check 503 and no file recreation on five reads after removal. Check status resolution with a competing writer separately. |
+| Service `router_tests/listener_split_tests.rs` | `dashboard_is_served_on_web_only`, `every_route_not_marked_web_is_404_on_the_web_router` | Only web serves the dashboard. Excluded paths must return 404. |
+| Service `router_tests/receipt_query_snapshot_tests.rs` | `receipt_query_with_a_bearer_works_on_web` | Receipt query returns 200 with the fixture bearer and 401 without it on both routers. Check tenant isolation separately. |
 
 ### 4.4 Certificates
 
