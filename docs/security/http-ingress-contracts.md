@@ -29,17 +29,31 @@ route-specific authentication runs before body reads.
 
 A capability token does not fit in an HTTP header: a depth-3 capability is about
 25 KB ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The caller
-presents the token once, in the request body of `POST /v1/capabilities/present`.
+presents the token once, in the request body of `POST /v1/capabilities/present`,
+inside a two-member envelope,
+`{"capability": <token object>, "caller_proof": "<proof>"}`.
 The route returns a random 32-byte handle (`caph1.` followed by 64 lowercase
 hex characters), stores only its SHA-256 hash, and binds it to the verified
 source of the caller: the mTLS peer certificate, or a proof of possession under
 the capability's subject key, or both. A bearer token, API key, cookie or plain
-session never binds, and a caller with no verified source is refused. The handle
-expires at the smaller of the token's expiry and 900 seconds. Later requests
+session never binds, and a caller with no verified source is refused. There is
+no loopback or development exemption. A handle lives at most 900 seconds. It
+expires at the smaller of the token's expiry and the configured lifetime.
+Operators may lower the lifetime to as little as 30 seconds, but may not raise
+it. Later requests
 carry that handle in `X-Chio-Capability`. A handle presented by another caller
 is refused. A content hash, token id or token JSON is never accepted as a
-handle. The `chio_capability` query parameter is deleted. DPoP proofs travel in
-the request body and name the agent key by `agent_key_id`. The normative route
+handle. The `chio_capability` query parameter is deleted. DPoP and subject
+proofs never travel in an HTTP header. They name the agent key by
+`agent_key_id`. A per-request proof is presented in the body of
+`POST /v1/proofs/present` for a single-use `prfh1.` proof handle. The handle
+lives at most 60 seconds and is bound to the method, path, query and body
+digest. The next request carries it in `x-chio-proof-handle`.
+`GET /v1/proofs/authority` is unauthenticated. Handles are per process until
+the shared store lands (card a8n), so a replicated deployment needs sticky
+routing. `TODO(pq-code)`: add `/v1/proofs/present` and `/v1/proofs/authority`
+to the route table. Cards a8a-6 and a8i-2 specify these routes. They are
+specified and not yet shipped. The normative route
 text is [HTTP-SUBSTRATE.md](../../spec/HTTP-SUBSTRATE.md) section 6.1.
 `TODO(pq-code)`: add the presentation route to the method and matched-path
 table once card A8a lands.

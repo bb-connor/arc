@@ -27,8 +27,13 @@ let _service = ChioExtAuthzService::new(DenyAll);
 
 `Authorization::check` returns a denied HTTP 500 response on translation or evaluator errors. `check_request_to_tool_call` rejects missing request components and invalid method shape. The evaluator owns actual authorization.
 
-Envoy must enforce the CheckResponse. Identity precedence favors a capability
-header, then bearer presentation, then the Envoy peer principal.
+Envoy must enforce the CheckResponse. The capability header is
+`x-chio-capability-handle`. It carries a `caph1.` capability handle only,
+never a token (card a8a-5). The client gets the handle from
+`POST /v1/capabilities/present`. A bearer token is never read as a capability.
+The handle is bound to the caller's verified source: the Envoy peer principal
+from mTLS, or a subject proof. A subject proof never travels in a header.
+`TODO(pq-code)`: the handle-only header, from card a8a-5.
 
 ## Status
 

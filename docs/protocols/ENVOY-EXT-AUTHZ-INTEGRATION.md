@@ -108,7 +108,7 @@ http_filters:
       allowed_headers:
         patterns:
           - exact: authorization
-          - exact: x-chio-capability-token
+          - exact: x-chio-capability-handle
           - exact: x-chio-session-id
           - exact: x-request-id
           - prefix: x-chio-
@@ -149,7 +149,7 @@ Chio maps these to its `ChioHttpRequest` model:
 | `request.http.method` | `method` | Direct mapping via `HttpMethod` |
 | `request.http.path` | `path` | Raw path; route resolver normalizes to `route_pattern` |
 | `request.http.headers["authorization"]` | `caller.auth_method` | Bearer token extraction |
-| `request.http.headers["x-chio-capability-token"]` | `capability_id` | Chio capability token ID |
+| `request.http.headers["x-chio-capability-handle"]` | capability handle | A `caph1.` handle only, never a token (card a8a-5) |
 | `request.http.headers["x-chio-session-id"]` | `session_id` | Session binding |
 | `request.http.headers["x-request-id"]` | `request_id` | Envoy's request ID or generated |
 | `request.http.body` | `body_hash` (SHA-256) | Body hashed, never stored |
@@ -203,19 +203,32 @@ On deny, Chio sets headers and a JSON body on the response returned to the
 client. The receipt ID is always included so the client can reference it
 in appeals or debugging.
 
-### 3.4 Capability Token Extraction
+### 3.4 Capability Handle Extraction
 
-Chio capability tokens travel in the `x-chio-capability-token` header or as
-a Bearer token in the `Authorization` header. The ext_authz adapter
-extracts the token using the same `CallerIdentity` / `AuthMethod` logic
-as `chio-tower` and `chio-http-core`:
+A capability token never travels in a header. The client presents the token
+once in a request body to `POST /v1/capabilities/present` and receives a
+handle (HTTP-SUBSTRATE.md section 6.1). The `x-chio-capability-handle`
+header carries that handle and nothing else (card a8a-5):
 
-1. Check `x-chio-capability-token` header (preferred, explicit).
-2. Fall back to `Authorization: Bearer <token>` (standard OAuth2 flow).
-3. If neither is present, evaluate as `AuthMethod::Anonymous`.
+1. Read the `x-chio-capability-handle` header. It holds a `caph1.` handle.
+2. A token, token id or content hash in that header is denied.
+3. A bearer token in `Authorization` is never read as a capability, and it
+   never binds a handle.
 
-The adapter never forwards raw tokens upstream. It forwards the receipt ID
-and a hash of the token, consistent with Chio's never-store-secrets policy.
+The handle is valid only for the verified source that presented it: the mTLS
+peer certificate, or a proof of possession under the capability's subject
+key. There is no loopback or development exemption. A per-request subject
+proof never travels in a header. The client presents it in the body of
+`POST /v1/proofs/present` and gets a single-use `prfh1.` proof handle, bound
+to the method, path, query and body digest. The handle lives at most 60
+seconds. The next request carries it in the `x-chio-proof-handle` header,
+which the filter must forward to Chio. A proof is accepted only for a
+capability that the same subject key has already presented to that process.
+Handles are per process until the shared store lands (card a8n), so a
+replicated deployment needs sticky routing. `TODO(pq-code)`: cards a8a-6 and
+a8i-2 specify this flow. It is specified and not yet shipped.
+
+The adapter never forwards the handle upstream. It forwards the receipt ID.
 
 ## 4. gRPC Adapter
 
@@ -342,7 +355,7 @@ http_filters:
           allowed_headers:
             patterns:
               - exact: authorization
-              - exact: x-chio-capability-token
+              - exact: x-chio-capability-handle
               - exact: x-chio-session-id
               - prefix: x-chio-
         authorization_response:
@@ -428,7 +441,7 @@ spec:
           # Forward headers Chio needs for identity and capability extraction
           includeRequestHeadersInCheck:
             - authorization
-            - x-chio-capability-token
+            - x-chio-capability-handle
             - x-chio-session-id
             - x-request-id
 ```
@@ -894,7 +907,8 @@ pub fn check_request_to_chio_request(
         body_hash,
         body_length: http.body.len() as u64,
         session_id: http.headers.get("x-chio-session-id").cloned(),
-        capability_id: http.headers.get("x-chio-capability-token").cloned(),
+        // Handle only (card a8a-5). TODO(pq-code): the ChioHttpRequest member.
+        capability_handle: http.headers.get("x-chio-capability-handle").cloned(),
         timestamp: attrs.context_extensions
             .get("request.time")
             .and_then(|t| t.parse().ok())

@@ -4,6 +4,10 @@
 privacy profiles, leakage ledgers, and signed crypto-context reports. It exports
 artifact types and a verifier report consumed by selective-disclosure workflows.
 
+A leakage ledger is a declared budget of hand-assigned scores. The verifier
+checks it for arithmetic and policy only. Nothing in it is computed or
+measured from data.
+
 ## Usage
 
 Sign a local crypto-context report and verify its signature with a pinned key.
@@ -45,13 +49,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   digest checks hash supplied identifiers and statement strings.
 - The verifier requires a signed verified crypto-context report. It does not
   execute BBS verification, prove an amount bound, or fetch source receipts.
+  The report becomes a holder-signed statement over the capsule
+  (`TODO(pq-code)`, wave 6).
+- The verifier accepts exactly one hidden predicate, hard-coded as
+  `amount <= 100 USD` (`src/verifier.rs`). It takes the predicate on the
+  report's word. No range proof exists, and nothing proves that a hidden
+  value satisfies the predicate.
 
 ## Status
 
 Bundle and signature checks are implemented without storage or networking.
 Privacy coverage is limited to the supplied reveal set and ledger. Callers must
 establish report producer authority, source completeness, signer freshness, and
-any real checkpoint inclusion or hidden-predicate proof.
+any real checkpoint inclusion. Chio has no hidden-predicate proof.
 
 ## Related
 

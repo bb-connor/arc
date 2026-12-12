@@ -121,10 +121,19 @@ The generated JSON artifact contains:
 
 The artifact is portable: a verifier needs the body, the signature, and the
 signer's `pk1.` key (from its pinned configuration, the key directory, or the
-unsigned `keys` side table beside the artifact) to validate integrity. It must
-also trust that key id for the certification role.
-`TODO(pq-code)`: confirm the signer member name and the role that signs
-`chio.certify.check.v1`.
+unsigned `keys` side table beside the artifact) to validate integrity.
+`chio.certify.check.v1` is signed under the Subject role
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8).
+
+`TODO(pq-code)`: card a8o. Until a8o lands, a check is verified only against
+its own embedded key, so a valid check does not prove who certified it. a8o
+makes verification require a configured set of trusted certification keys
+(`--trusted-certification-key`) and fail closed when that set is empty. The
+consume route will also refuse to admit a check whose key is not in that set.
+The flag is repeatable and has no default. An empty set refuses with
+`certification_trusted_signers_unconfigured`. An unpinned key refuses with
+`certification_signer_untrusted`. This is specified and not shipped.
+`TODO(pq-code)`: confirm the signer member name.
 
 ## Registry Model
 
@@ -148,7 +157,8 @@ Publishing a new artifact for the same `toolServerId` automatically supersedes
 the previously active artifact. Revocation is explicit and does not silently
 reactivate older entries.
 
-`resolve` returns one operator-facing state for a tool server:
+`resolve` returns one operator-facing state for a tool server. An `active`
+state does not prove who certified the artifact (see the a8o TODO above).
 
 - `active`: a current published artifact exists
 - `revoked`: no active artifact exists and the latest relevant entry is revoked

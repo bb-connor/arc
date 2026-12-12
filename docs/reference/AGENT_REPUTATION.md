@@ -575,17 +575,12 @@ or more receipt-log URLs without changing the self-certifying base identity.
 ### 5.4 Selective Disclosure
 
 Agents may not want to reveal their full reputation history to every relying
-party. Selective disclosure allows an agent to prove specific claims without
-revealing the underlying data.
+party. The agent presents a subset of VCs from its passport. Each VC
+contains aggregated metrics for a time period, not individual receipts. The
+relying party sees every VC that the agent presents, whole.
 
-**Baseline (portable-credential stage):** The agent presents a subset of VCs
-from its passport. Each VC contains aggregated metrics for a time period, not
-individual receipts.
-
-**Advanced (cross-organizational stage):** Zero-knowledge proofs over the Merkle tree allow the
-agent to prove statements like "my deny ratio is below 5% over the last 90
-days" without revealing which tools were used or which policies were in effect.
-See Section 8.2.
+Chio has no zero-knowledge proof. An agent cannot prove a predicate over its
+receipts while hiding them. See Section 8.2.
 
 ---
 
@@ -886,32 +881,11 @@ This is sufficient for internal use (one organization managing its own
 agents) and basic cross-organizational queries ("is this agent at least
 Tier 2 somewhere?").
 
-### 8.2 Advanced: ZK Proofs over Receipt Merkle Tree
+### 8.2 No Hidden-Predicate Proofs
 
-In the cross-organizational stage, zero-knowledge proofs enable
-privacy-preserving reputation verification. The Merkle tree structure of the
-receipt log is the proof substrate.
-
-**Example provable statements:**
-
-- "My deny ratio is below 5% over the last 90 days" (without revealing
-  which tools or which policies)
-- "I have more than 10,000 receipts from at least 3 distinct Kernel
-  operators" (without revealing which operators)
-- "My composite score exceeds 0.70" (without revealing individual metrics)
-
-**Proof construction:**
-
-The agent constructs a ZK-SNARK or Bulletproof over:
-1. The Merkle root (publicly known, committed to the receipt log)
-2. The agent's receipts (private witness)
-3. The claimed predicate (public statement)
-
-The verifier checks the proof against the known Merkle root without learning
-the receipts. This requires the receipt log to publish periodic signed roots.
-Chio does not already have this via Spine; the roadmap requires adding
-kernel-signed checkpoints over the Merkle-committed receipt log first, with
-any witness layer remaining optional follow-on work.
+Chio has no zero-knowledge proof, range proof or hidden-predicate proof over
+receipts. A statement such as "my deny ratio is below 5%" is checked only
+over receipts or VCs that the verifier sees in full.
 
 ### 8.3 Data Sovereignty
 
@@ -1116,17 +1090,14 @@ distribution flows remain open.
 - Reputation Aggregator service (receives VCs from multiple Kernels)
 - Cross-org composite score computation
 - Sybil detection across delegation graphs
-- ZK proof generation and verification for privacy-preserving queries
 - Reputation query API for Capability Authorities
 
 **Deliverables:**
 - `chio-aggregator` service with API
-- ZK proof circuit for Merkle tree membership and predicate verification
 - Sybil detection module (delegation graph analysis)
 - Cross-org reputation query protocol specification
 - Compliance audit tooling
 
 **Dependencies:**
 - The portable-credential stage must be adopted by multiple organizations (need real cross-org data)
-- ZK proof toolchain selection (Groth16, Plonk, or Bulletproofs)
 - Legal framework for cross-organizational data sharing

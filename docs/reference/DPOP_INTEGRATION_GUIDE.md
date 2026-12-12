@@ -21,6 +21,23 @@ request body, never in an HTTP header. Over HTTP the capability itself is
 referenced by the 32-byte handle that `POST /v1/capabilities/present`
 returned, so the proof names the capability by `capability_id` and the agent
 key by `agent_key_id` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
+On a proxied HTTP request the client sends the proof to
+`POST /v1/proofs/present`, in the body
+`{"caller_proof": "<base64url of the canonical proof>"}`. The response is
+`201` with `{"proof_handle": "prfh1.<64 hex>", "expires_at": ...}`. The
+proof handle is single use, lives at most 60 seconds, and is bound to the
+method, path, query and body digest. The next request carries it in the
+`x-chio-proof-handle` header. A proof is accepted only for a capability that
+the same subject key has already presented to that process. The client
+configures `proof_replay_authority` itself, in a file. It compares that
+value with `GET /v1/proofs/authority`, which is unauthenticated, and refuses
+on any difference. In sidecar mode the routes are `/chio/proofs/present`
+and `/chio/proofs/authority`, and the proof is in the envelope body.
+Handles are per process until the shared store lands (card a8n), so a
+replicated deployment needs sticky routing. From a shell,
+`chio capability prove` presents one proof and prints the proof handle.
+`TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes and the
+command. They are specified and not yet shipped.
 Its body contains:
 
 | Field | Meaning |

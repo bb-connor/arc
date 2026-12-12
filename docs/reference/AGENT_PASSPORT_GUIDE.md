@@ -406,6 +406,12 @@ Verifier policy artifacts are now signed documents that bind:
 The same artifact format works for local file-backed verifier registries and
 remote trust-control admin APIs.
 
+A verifier policy is signed under the Subject role
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8).
+`TODO(pq-code)`: card a8q. Until a8q lands, the verifier policy registry checks
+a policy only against its own embedded key, so a stored policy does not prove
+who signed it. a8q makes the registry require configured trusted signer keys.
+
 ## Compare Against Live Local State
 
 ```text
@@ -572,7 +578,7 @@ The holder response:
 - reuses the original signed credentials
 - filters the passport according to the challenge disclosure hints
 - signs the embedded challenge plus presented passport with the passport
-  subject key
+  subject key, under the Subject role
 - lets the verifier check freshness, proof-of-possession, and policy
   acceptance without custom glue code
 
@@ -746,7 +752,6 @@ Not shipped yet:
 
 - `did:chio` issuance and resolution
 - `did:chio:update` rotation flows
-- zero-knowledge selective disclosure
 - generic OID4VP, DIDComm, or universal wallet qualification beyond the
   documented Chio verifier profile plus bounded public identity-profile and
   wallet-routing contract

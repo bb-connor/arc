@@ -704,8 +704,9 @@ policy.
 Existing controls:
 
 - provider binding is mediated by the kernel before tool execution
-- Chio already has a shared attestation verifier path for signed provenance
-  evidence
+- a model card carries an ML-DSA-87 publisher signature under the
+  OperatorConfig role, verified against the configured trusted publisher keys;
+  an empty set refuses
 - runtime provider bindings persist model-card identity fields and provider
   health fails closed for required model-card modes when signed-card material,
   separately supplied runtime-observed loaded-weight evidence, or a matching
@@ -1021,7 +1022,9 @@ in a request body, and receives a handle that later requests carry.
 
 Existing controls:
 
-- `POST /v1/capabilities/present` takes the token in the request body and
+- `POST /v1/capabilities/present` takes the token in the request body, in
+  an envelope with exactly two members,
+  `{"capability": <token object>, "caller_proof": "<proof>"}`, and
   returns a random 32-byte handle, sent as `caph1.` followed by 64
   lowercase hex characters
 - the server stores only the SHA-256 hash of the handle, and the handle is
@@ -1029,16 +1032,29 @@ Existing controls:
   peer certificate fingerprint, or a proof of possession under the
   capability's subject key (then required on every use), or both
 - a bearer token, API key, cookie or plain session never binds a handle, and
-  a caller with no verified source is refused at presentation
-- a handle expires at the smaller of the token's expiry and 900 seconds
-  after presentation, and expiry, revocation, issuer status and scope are
+  a caller with no verified source is refused at presentation, with no
+  loopback or development exemption
+- a handle lives at most 900 seconds: it expires at the smaller of the
+  token's expiry and the configured lifetime after presentation; operators
+  may lower the lifetime to as little as 30 seconds, but may not raise it;
+  expiry, revocation, issuer status and scope are
   checked again on every use
 - `X-Chio-Capability` carries only the handle; there is no query-parameter
   fallback
 - a content hash may identify a token; it never authorises one (negative
   vector 8)
-- DPoP proofs travel in the request body and name the sender key by
-  `agent_key_id`
+- DPoP and subject proofs never travel in an HTTP header; they name the
+  sender key by `agent_key_id`; a per-request proof is presented in the
+  body of `POST /v1/proofs/present` for a `prfh1.` proof handle that is
+  single use, lives at most 60 seconds and is bound to the method, path,
+  query and body digest; the next request carries only that handle, in
+  `x-chio-proof-handle`; a proof is accepted only for a capability the same
+  subject key has already presented to that process
+- a client compares the unauthenticated `GET /v1/proofs/authority` value
+  with its own configured value and refuses on any difference
+- handles are per process until the shared store lands (card a8n), so a
+  replicated deployment needs sticky routing (`TODO(pq-code)`: cards a8a-6
+  and a8i-2 specify these routes; they are specified and not yet shipped)
 
 Required mitigations:
 
@@ -1055,7 +1071,8 @@ Residual risk:
 
 - an attacker who controls the presenting connection or the subject key can
   use the handle, as it could use the token
-- a handle stays usable for up to 900 seconds unless the token expires or
+- a handle stays usable for up to the configured lifetime (at most 900
+  seconds) unless the token expires or
   the capability is revoked
 
 ### 2.26 Exempt-Format And Wrapper Key Confusion

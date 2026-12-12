@@ -57,6 +57,8 @@ The sidecar exposes these endpoints:
 | `/chio/verify` | POST | Verify a receipt signature |
 | `/chio/health` | GET | Sidecar health check |
 | `/chio/capabilities/present` | POST | Present a capability token for a caller and receive a handle (Section 6.1) |
+| `/chio/proofs/present` | POST | Present a subject proof and receive a proof handle (Section 6.1). `TODO(pq-code)`: card a8i-2, specified and not yet shipped |
+| `/chio/proofs/authority` | GET | Return the proof replay authority (Section 6.1). `TODO(pq-code)`: card a8i-2, specified and not yet shipped |
 
 ### 2.3 POST /chio/evaluate
 
@@ -495,7 +497,7 @@ request `content_hash`. It inserts the complete signed HTTP receipt under
 the core `content_hash` with that digest. Core receipt signing then binds the
 HTTP `id` as `metadata.chio_receipt_signing_nonce`, computes the core receipt's
 content-addressed `id`, and signs the core body with the matching kernel key.
-The projected `tenant_id` and `disclosure` commitment are absent.
+The projected `tenant_id` is absent.
 
 The top-level HTTP record and signing nonce use those exact values even when
 the source metadata contains the same keys. The complete source metadata
@@ -540,10 +542,16 @@ substrate.
 (the Chio middleware or the direct proxy). The path is reserved: the
 middleware answers it and never forwards it upstream.
 
-**Request.** The request body is the capability token JSON document, with no
-envelope. The unsigned `keys` side table travels with the token in the body.
-`TODO(pq-code)`: confirm how the `keys` side table is placed in the request
-body once tokens name keys by `KeyId`.
+**Request.** The request body is a JSON envelope with exactly two members:
+`{"capability": <token object>, "caller_proof": "<proof>"}`. `capability`
+holds the token object. `caller_proof` holds the subject proof for this
+request, as base64url of the canonical proof. The server **MUST** refuse an
+envelope with any other member. The envelope is capped at 128 KiB and the
+token inside it at 64 KiB.
+
+`TODO(pq-code)`: after the cutover, tokens carry key ids, and a cutover card
+adds `keys` as a further member of the same envelope (card A8a). That later
+shape is not current. Today the envelope has two members.
 
 **Caller binding.** The handle is valid only for the verified source of the
 caller that presented it. The binding is that verified source, and nothing
@@ -559,9 +567,57 @@ When both sources are present, the binding covers both. A bearer token, API
 key, cookie or plain session is not a verified source and never binds a
 handle. A caller
 with no verified source **MUST** be refused, so a deployment with neither
-mutual TLS nor proof of possession cannot present a capability.
-`TODO(pq-code)`: the verified-source type and the carrier of the proof of
-possession, which card A8a leaves to card A8i.
+mutual TLS nor proof of possession cannot present a capability. There is no
+loopback or development exemption.
+
+**Subject proofs.** A per-request subject proof **MUST NOT** travel in an
+HTTP header. The client presents it in a request body and receives a proof
+handle:
+
+- `POST /v1/proofs/present` takes the body
+  `{"caller_proof": "<base64url of the canonical proof>"}`.
+- On success it answers `201` with
+  `{"proof_handle": "prfh1.<64 lowercase hex>", "expires_at": <integer>}`.
+  The proof handle is 70 characters.
+- The proof handle is single use and lives at most 60 seconds. It is bound
+  to the method, path, query and body digest of the request it covers.
+- The next request carries that handle in the `x-chio-proof-handle` header.
+  The proof itself stays in the body of the present request.
+- A proof is accepted only for a capability that the same subject key has
+  already presented to that process.
+- `GET /v1/proofs/authority` is unauthenticated. It returns the
+  `proof_replay_authority` value. It is deployment configuration and is not
+  part of the present response. A client compares this value with its own
+  configured value and refuses on any difference. A client never takes the
+  value from this route.
+
+In sidecar mode the routes are `POST /chio/proofs/present` and
+`GET /chio/proofs/authority`, and the proof travels in the envelope body.
+
+**Replicated deployments.** Capability handles and proof handles are per
+process until the shared handle store lands (card a8n). Until then, a
+replicated deployment **MUST** use sticky routing, so that every request
+from a caller reaches the process that holds its handles.
+
+**Client commands.** Two CLI commands drive this flow. The group is
+`capability` because `chio proof` already names bundle verification.
+
+- `chio capability present --url <base> --token-file <path>
+  --subject-seed-file <path> --replay-authority-file <path>` presents the
+  token and prints the capability handle (`caph1.` plus 64 hex).
+- `chio capability prove --url <request url> --method <METHOD>
+  [--body-file <path>] --token-file <path> --subject-seed-file <path>
+  --replay-authority-file <path>` presents one proof and prints a proof
+  handle (`prfh1.` plus 64 hex, 70 characters).
+- The replay authority may come from `CHIO_DPOP_REPLAY_AUTHORITY_FILE`
+  instead of `--replay-authority-file`. It has no default, and the commands
+  never fetch it.
+- A script runs `prove` once, directly before each request. The request
+  then sends `X-Chio-Capability: <capability handle>` and
+  `x-chio-proof-handle: <proof handle>`.
+
+`TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes and commands.
+They are specified and not yet shipped.
 
 **Processing.** Before it stores anything, the server **MUST** validate the
 token as it validates a presented capability at evaluation: trusted issuer,
@@ -574,8 +630,15 @@ A token that fails is refused. On success the server:
    together with the binding and the verified token. The raw handle is never
    stored and never logged.
 3. Sets the handle's expiry to the smaller of the token's `expires_at` and
-   the presentation time plus 900 seconds. A token that has already expired
-   gets no handle.
+   the presentation time plus the configured handle lifetime. A token that
+   has already expired gets no handle.
+
+**Handle lifetime.** A handle lives at most 900 seconds. The configured
+lifetime defaults to 900 seconds. An operator may lower it to as little as
+30 seconds, but may not raise it. In `chio api protect` the configuration key
+is `capability_handle_ttl_secs` and the environment variable is
+`CHIO_CAPABILITY_HANDLE_TTL_SECS`. A value outside 30 to 900 stops the
+sidecar at startup.
 
 Presenting the same token twice yields two different handles. Presentation
 signs no receipt. It performs no protected effect, and every later use of the
@@ -603,8 +666,8 @@ in the body.
 | Condition | Status | Body |
 | --- | --- | --- |
 | Method is not `POST` | 405 | `{"error":"method_not_allowed"}` |
-| Body larger than the capability size limit | 413 | `{"error":"capability_presentation_too_large"}` |
-| Body empty or not UTF-8 | 400 | `{"error":"capability_presentation_malformed"}` |
+| Envelope larger than 128 KiB, or token larger than 64 KiB | 413 | `{"error":"capability_presentation_too_large"}` |
+| Body empty, not UTF-8, or not an envelope with exactly the `capability` and `caller_proof` members | 400 | `{"error":"capability_presentation_malformed"}` |
 | No verified source, or the proving key is not the capability's `subject` | 401 | `{"error":"capability_presentation_unauthenticated"}` |
 | Token refused (issuer, signature, time or revocation) | 403 | `{"error":"capability_presentation_rejected"}` |
 | Caller holds too many live handles | 429 | `{"error":"capability_presentation_quota"}` |

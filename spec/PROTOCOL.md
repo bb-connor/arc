@@ -169,8 +169,7 @@ Wire-format rules:
 - `ChioReceipt`, `ChioReceiptBody`, `ChildRequestReceipt` and
   `ChildRequestReceiptBody` also reject unknown members at decode time
 - `ChioReceipt` signs canonical JSON of
-  `ChioReceiptSigningBody { id, body }`, where `body` carries the
-  `disclosure` commitment when present; see the [receipt contract](#6-receipt-contract)
+  `ChioReceiptSigningBody { id, body }`; see the [receipt contract](#6-receipt-contract)
 - `ChildRequestReceipt` signs canonical JSON of `ChildRequestReceiptBody`
 - additive members are tolerated only where the type is not closed, such as
   unsigned JSON responses
@@ -316,11 +315,8 @@ Rules:
   verifies as another.
 - `canonical_body` is the RFC 8785 canonical JSON of the artifact's signing
   body. For receipts it is the canonical
-  `ChioReceiptSigningBody { id, body }`. A receipt that supports selective
-  disclosure carries a `disclosure { projection_version, message_count, root }`
-  commitment inside `body` (section 6), so the authoritative signature covers
-  it. `TODO(pq-code)`: confirm the signing body members at the wave-1 body
-  freeze.
+  `ChioReceiptSigningBody { id, body }`. `TODO(pq-code)`: confirm the signing
+  body members at the wave-1 body freeze.
 - The schema id is the only signature domain separation. No signing input
   carries a domain prefix of its own. A body that is signed together with its
   signer is the object `{"body": <body>, "signer": <KeyId>}`. A signature
@@ -518,7 +514,7 @@ Wrapper schema ids, one per signed artifact type:
 | `PassportPresentationResponse` | `chio.agent-passport-presentation-response.v1` |
 | `SignedPassportVerifierPolicy` | `chio.passport-verifier-policy.v1` |
 | `PasskeyCapability` | `chio.passkey-capability.v1` |
-| `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` (`TODO(pq-code)`: keep or delete once BBS is removed; WS4) |
+| `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` (`TODO(pq-code)`, wave 6: becomes a holder-signed statement over the capsule) |
 | `RelayAlertAssuranceArchivePackageManifest` | `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1` |
 | `RelayAlertAssuranceExportManifest` | `chio.pheromone.relay-alert-assurance-export-manifest.v1` |
 | `PeerDirectoryBundleDocument` | `chio.pheromone.peer-directory-bundle.v1` |
@@ -613,11 +609,43 @@ A capability token does not fit in an HTTP header, and it never travels in a
 header or a query string. An HTTP client presents a token once and then
 names it by handle:
 
-- `POST /v1/capabilities/present` carries the token and its `keys` side table
-  in the request body. The caller must have a verified source: the mTLS peer
-  certificate of the connection, or a proof of possession under the
-  capability's subject key, or both. A bearer token, API key, cookie or plain
-  session is not a verified source. A caller with neither source is refused.
+- `POST /v1/capabilities/present` carries the token in the request body,
+  inside an envelope with exactly two members: `{"capability": <token
+  object>, "caller_proof": "<proof>"}`. An envelope with any other member is
+  refused. The envelope is capped at 128 KiB and the token at 64 KiB.
+  `TODO(pq-code)`: after the cutover, tokens carry key ids, and a cutover
+  card adds `keys` as a further member of the same envelope (card A8a). That
+  later shape is not current.
+- The caller must have a verified source: the mTLS peer certificate of the
+  connection, or a proof of possession under the capability's subject key,
+  or both. A bearer token, API key, cookie or plain session is not a
+  verified source. A caller with neither source is refused. There is no
+  loopback or development exemption.
+- A per-request subject proof never travels in an HTTP header. The client
+  sends it to `POST /v1/proofs/present` in the body
+  `{"caller_proof": "<base64url of the canonical proof>"}`. The answer is
+  `201` with `{"proof_handle", "expires_at"}`. The proof handle is `prfh1.`
+  followed by 64 lowercase hex characters. It is single use, lives at most
+  60 seconds, and is bound to the request's method, path, query and body
+  digest. The next request carries the handle in the `x-chio-proof-handle`
+  header. A proof is accepted only for a capability that the same subject
+  key has already presented to that process.
+- `GET /v1/proofs/authority` is unauthenticated and returns the
+  `proof_replay_authority` value. A client compares it with its own
+  configured value and refuses on any difference. In sidecar mode the routes
+  are `/chio/proofs/present` and `/chio/proofs/authority`, and the proof
+  travels in the envelope body (HTTP-SUBSTRATE.md section 6.1).
+- Capability handles and proof handles are per process until the shared
+  store lands (card a8n). Until then, a replicated deployment needs sticky
+  routing.
+- A client uses two commands. `chio capability present` prints the
+  capability handle. `chio capability prove` prints a proof handle for one
+  request. A script runs `prove` once, directly before each request, and
+  sends both handles in `X-Chio-Capability` and `x-chio-proof-handle`. Each
+  command takes `--replay-authority-file`, or reads
+  `CHIO_DPOP_REPLAY_AUTHORITY_FILE`. The value has no default, and the
+  commands never fetch it. `TODO(pq-code)`: cards a8a-6 and a8i-2 specify
+  these routes and commands. They are specified and not yet shipped.
 - The server verifies the token, its delegation chain, issuer status and
   revocation before it stores anything. A token that fails is refused.
 - The response returns a capability handle: 32 random bytes from the
@@ -627,8 +655,11 @@ names it by handle:
   together with the binding and the verified token.
 - The handle is bound to the verified source that presented it. When the
   source is a proof of possession, every use of the handle needs a fresh
-  proof under the same subject key. The handle expires at the smaller of the
-  token's expiry and 900 seconds after presentation.
+  proof under the same subject key. A handle lives at most 900 seconds. Its
+  expiry is the smaller of the token's expiry and the configured lifetime
+  after presentation. The configured lifetime defaults to 900 seconds. An
+  operator may lower it to as little as 30 seconds, but may not raise it
+  (HTTP-SUBSTRATE.md section 6.1).
 - Later requests name the token by sending the handle in `X-Chio-Capability`.
   An unknown, expired or foreign-bound handle is denied, and the evaluator
   never treats the header value as a token. A content hash, token id or token
@@ -1667,7 +1698,6 @@ The current pre-release v1 receipt envelope is `ChioReceipt` from
 | `metadata` | Optional structured metadata |
 | `trust_level` | `mediated`, `verified`, or `advisory`, coherent with `receipt_kind` |
 | `tenant_id` | Optional authenticated tenant id |
-| `disclosure` | Optional selective-disclosure commitment `{ projection_version, message_count, root }`: a salted SHA-256 Merkle root over the receipt's disclosable messages. Inside the signed body and outside the receipt-id input |
 | `signer` | `KeyId` of the Receipt-role key that signed the receipt, 64 lowercase hex characters. The full key is never in the receipt |
 | `signature` | ML-DSA-87 signature, `sig1.` followed by 6,170 base64url characters (6,175 with the label; 4,627 bytes), over the signing wrapper under `chio.receipt.v1` of the canonical JSON of `ChioReceiptSigningBody { id, body }` |
 
@@ -1712,8 +1742,8 @@ trusted, rather than that trust being a silent default.
 `chio.receipt.v1` is content-addressed. The authoritative receipt identity is
 `id`.
 
-The receipt-id input contains every receipt body field except `id`,
-`disclosure` and `signature`. The receipt id is:
+The receipt-id input contains every receipt body field except `id` and
+`signature`. The receipt id is:
 
 ```text
 id = H(canonical_jcs(ChioReceiptIdInput))
@@ -1725,24 +1755,17 @@ The canonical signing body is the typed structure:
 ChioReceiptSigningBody { id, body }
 ```
 
-`body` is the receipt-id input plus the `disclosure` commitment when one is
-present. The authoritative signature therefore covers the commitment, while
-the receipt id does not depend on it. `TODO(pq-code)`: confirm the signing
-body members at the wave-1 body freeze.
+`body` is the receipt-id input. `TODO(pq-code)`: confirm the signing body
+members at the wave-1 body freeze.
 
-#### Selective-disclosure commitment
+#### Receipt presentations
 
-A receipt that supports selective disclosure carries
-`disclosure { projection_version, message_count, root }`. `root` is the root
-of a SHA-256 Merkle tree whose leaves are salted hashes of the receipt's
-disclosable messages, in the order the projection version fixes. Each salt is
-derived from a per-receipt random seed that the producer keeps. The seed does
-not depend on the receipt id. A disclosure presentation reveals chosen
-messages with their salts and Merkle paths, and it is signed by the key that
-the receipt names as its subject. A verifier recomputes the root from the
-revealed leaves and paths and checks it against the signed `disclosure`
-member. `TODO(pq-code)`: confirm the projection version string, the leaf and
-salt derivation, the presentation schema id and where the seed is stored.
+A receipt carries no selective-disclosure member. A holder presents receipts
+with a `chio.sd.presentation.v1` presentation
+([CHIO_SELECTIVE_DISCLOSURE.md](CHIO_SELECTIVE_DISCLOSURE.md)). The
+presentation carries the full signed receipts and a statement signed by the
+holder. The statement binds them to the verifier nonce and audience. The
+verifier sees every carried receipt, whole.
 
 Before the id is computed, the producer binds a signing nonce into the
 receipt body. The nonce is the pre-binding receipt `id` (the producer's
@@ -2414,7 +2437,8 @@ private order context.
 
 ### 6.4.5 Disclosure And Lineage Family
 
-The disclosure family is the launch proof lane for constrained reveal.
+The disclosure family records what a holder chose to show a verifier. It
+proves no hidden predicate and hides no receipt field.
 `chio.disclosure.capsule.v1` binds a disclosure policy, source artifact
 digests, reveal set, redaction or hidden-field commitments, verifier privacy
 profile, leakage ledger reference, issuer, subject, and signature.
@@ -2431,11 +2455,13 @@ report. The signed lineage subgraph preserves evidence class. `verified`,
 `observed`, `asserted`, `unverifiable`, and `rejected` edges are distinct, and
 an asserted edge MUST NOT satisfy a verifier requirement for verified lineage.
 
-Leakage ledgers and crypto-context reports are verifier inputs to privacy
-evaluation. They may record what was revealed, when, under which profile, and
-which disclosure commitment was used (section 6, selective-disclosure
-commitment). They do not authorize additional
-fields, silently repair an over-disclosure, or make absent signatures trusted.
+A leakage ledger is a declared budget of hand-assigned scores. The verifier
+checks it for arithmetic and policy only. Nothing in it is computed or
+measured from data. It may record what was revealed, when, and under which
+profile. The crypto-context report becomes a holder-signed statement over the
+capsule (`TODO(pq-code)`, wave 6). Neither artifact authorizes additional
+fields, silently repairs an over-disclosure, or makes absent signatures
+trusted.
 
 ### 6.4.6 Agent Web Envelope Family
 
@@ -5360,11 +5386,9 @@ for the sender's node id. Cluster peers connect over Chio-to-Chio TLS
 (`MLKEM1024`, ML-DSA-87 certificates). The signature covers the deployment, the recipient and sender
 node ids, the method, path and query, the SHA-256 of the body, a single-use
 32-byte nonce, the integer `issuedAt` (Unix seconds) and the sender's term.
-The signature (`sig1.`, 6,175 characters) and the signed fields travel in the
-request body, never in an HTTP header. `TODO(pq-code)`: the call site today
-carries the signature in a header; chio-research is tracing it and a card
-moves it to the body (plan steward ruling, 2026-12-11). Confirm the carrier
-member name from that card.
+`TODO(pq-code)`: card a8j-cluster-peer-signed-envelope rewrites this
+subsection. The signature moves from the `x-chio-cluster-auth-*` headers into
+a signed JSON request envelope, and the peer GET routes become POST.
 
 The receiver MUST refuse a peer request whose `issuedAt` is more than 60
 seconds behind or more than 5 seconds ahead of the highest receiver time it has
@@ -5401,7 +5425,15 @@ Every passport artifact above is an ML-DSA-87 signature over the signing
 wrapper under its own schema id (section 4.5). Issuer and subject are
 `did:chio:<KeyId>` identifiers (section 4.4), and the holder signs a
 presentation response with the subject key. Passport bodies carry key ids,
-never full public keys.
+never full public keys. The verifier policy and the presentation response are
+signed under the Subject role ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8).
+`chio.portable-agent-passport.v1` has no role, and a verifier refuses it.
+`TODO(pq-code)`: card a8q. A verifier policy will be checked against keys
+pinned with `--trusted-passport-verifier-policy-key`. The flag is repeatable
+and has no default. An empty set refuses. This is specified and not shipped.
+`TODO(pq-code)`: card a8q. Until a8q lands, the verifier policy registry
+checks a policy only against its own embedded key. a8q makes it require
+configured trusted signer keys.
 
 The current shipped semantics are:
 
@@ -5870,6 +5902,17 @@ The shipped cross-org artifact schemas now use Chio-primary identifiers:
 | Federated evidence share | `chio.federated-evidence-share.v1` |
 | Federated delegation policy | `chio.federated-delegation-policy.v1` |
 
+Federation policy and open-admission policy are signed under the
+FederationIdentity role ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8).
+`TODO(pq-code)`: card a8q. Until a8q lands, each of these policies is checked
+only against its own embedded key, so it does not prove who signed it. a8q
+makes their verifiers require configured trusted signer keys. This is specified
+and not shipped. Open admission pins keys with
+`--trusted-federation-admission-policy-key`. Export pins keys with
+`--trusted-federation-policy-key`. Offline import reads the verifier trust file
+member `federation_policy_keys`. Each flag is repeatable and has no default. An
+absent or empty set refuses.
+
 The supported contract includes:
 
 - signed bilateral evidence-export policy documents
@@ -5990,6 +6033,16 @@ The certification contract covers:
   malformed
 - public listing consumption that remains explicitly policy-controlled and
   does not widen runtime trust from visibility alone
+
+`TODO(pq-code)`: card a8o. Until a8o lands, a certification check is verified
+only against its own embedded key. A valid check, or a listing marked
+certified, does not prove who certified it. a8o makes verification require a
+configured set of trusted certification keys (`--trusted-certification-key`)
+and fail closed when that set is empty. The consume route will also refuse to
+admit a check whose key is not in that set. The flag is repeatable and has no
+default. An empty set refuses with `certification_trusted_signers_unconfigured`.
+An unpinned key refuses with `certification_signer_untrusted`. This is
+specified and not shipped.
 
 This is a governed public certification marketplace surface backed by signed
 operator evidence. Search and transparency are signed visibility feeds rather

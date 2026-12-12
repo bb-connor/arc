@@ -55,8 +55,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Default projections and optional BBS operations are implemented. The issuer
 registry is in memory. Crypto-context policy evaluates caller-supplied key,
 revocation, holder, replay, and timing state; it does not fetch or authenticate
-those inputs. BBS proofs reveal a stable subject digest, issuer identity, message
-count, and selected metadata. They provide no general hidden range predicates.
+those inputs. A BBS proof shows only that a message slot was signed. It does not
+show that a value satisfies any predicate, and there is no range proof. The only
+producer of these proofs is a fixture generator with a constant key.
+
+BBS is deleted under chio-pq-1. This crate becomes the `chio.sd.presentation.v1`
+verifier: full signed receipts plus a holder-signed statement bound to the
+verifier nonce and audience. A presentation reveals every carried receipt whole
+(`TODO(pq-code)`; see `spec/CHIO_SELECTIVE_DISCLOSURE.md`).
 
 ## Related
 

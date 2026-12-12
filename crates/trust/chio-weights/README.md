@@ -2,8 +2,8 @@
 
 Model-card schema and attestation helpers for Chio provider binding.
 A card declares a SHA-256 weights digest, permitted capability scopes,
-banned tools, training-data class, issuer, and validity window. Sigstore
-verification and local lineage digest helpers accompany the typed card.
+banned tools, training-data class, issuer, and validity window. Local lineage
+digest helpers accompany the typed card.
 
 ## Usage
 
@@ -24,8 +24,10 @@ assert!(card.allowed_capability_set.covers(&StringSet::new(["tool:read"])));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Authenticate signed card bytes through `verify_model_card_bundle` with a
-trusted verifier, explicit certificate identity expectation, and current time.
+A card carries an ML-DSA-87 signature from the publisher's key under the
+OperatorConfig role. In the pinned mode the operator is the publisher. The
+verifier checks it against the configured trusted publisher keys and refuses
+when that set is empty. `TODO(pq-code)`: the schema id.
 
 ## Features
 
@@ -40,8 +42,8 @@ trusted verifier, explicit certificate identity expectation, and current time.
 
 - `ModelCard::new` validates version, lowercase digest, set entries, required
   text, and ordered validity window. Canonical decoding is bounded to 1 MiB.
-- `verify_model_card_bundle` delegates bundle authentication, requires the
-  card issuer to equal the verified certificate identity, then checks expiry.
+- Card verification requires an ML-DSA-87 signature from a trusted publisher
+  key, then checks expiry. An empty trusted publisher set refuses.
 - `anchor_model_card` requires supplied bytes to decode to the verified card.
   It emits an unsigned digest anchor; `is_signed` always returns false.
 - `verify_model_card_anchor` checks its projection and metadata and rejects
@@ -51,13 +53,11 @@ trusted verifier, explicit certificate identity expectation, and current time.
 
 Implemented schema, verifier adapter, and local digest anchors. Provider
 weights/scope/tool refusal lives in `chio-kernel`'s binding consumer.
-Sigstore results retain the shared verifier's transparency limitations.
 Unsigned lineage anchors authenticate no registry publisher or deployment.
 
 ## Related
 
 - [Architecture](ARCHITECTURE.md)
 - [Protocol contract](../../../spec/PROTOCOL.md#41-canonical-json)
-- [chio-attest-verify](../chio-attest-verify/README.md)
 
 [License](../../../LICENSE)

@@ -461,14 +461,20 @@ All five platform SDKs share the same operational model:
    DELETE) require a presented capability. A capability token does not fit
    in an HTTP header: an ML-DSA-87 signature is 4,627 bytes and a depth-3
    token is about 25 KB. The client sends the token once in the body of
-   `POST /v1/capabilities/present` and receives a random 32-byte handle,
+   `POST /v1/capabilities/present`, in a two-member envelope,
+   `{"capability": <token object>, "caller_proof": "<proof>"}`, and
+   receives a random 32-byte handle,
    written `caph1.` followed by 64 lowercase hex characters. Only the
    handle's SHA-256 hash is stored. The handle is valid only for the verified
    source that presented it: the mTLS peer certificate, or a proof of
    possession under the capability's subject key, which is then required on
    every use. A bearer token, API key or cookie never binds a handle, and a
-   caller with no verified source is refused. The handle expires at the
-   smaller of the token's expiry and 900 seconds. Later requests carry the
+   caller with no verified source is refused. There is no loopback or
+   development exemption. A handle lives at most 900 seconds. It expires at
+   the smaller of the token's expiry and the configured lifetime. Operators
+   may lower the lifetime to as little as 30 seconds, but may not raise it.
+   A per-request subject proof never travels in a header. In sidecar mode
+   it is in the envelope body. Later requests carry the
    handle in the `X-Chio-Capability` header. A content hash may identify a
    token; it never authorises one
    ([HTTP-SUBSTRATE.md](../../spec/HTTP-SUBSTRATE.md) section 6.1). Safe methods (GET, HEAD, OPTIONS) are allowed with

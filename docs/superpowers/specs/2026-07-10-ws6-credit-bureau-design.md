@@ -114,8 +114,8 @@ activates them per issuer without inventing a synthetic cross-issuer score
 ## Out of scope (explicit cuts)
 
 - BBS or zero-knowledge selective disclosure over individual claim fields.
-  Field-level unlinkable proofs are named-future work
-  (`docs/reference/AGENT_REPUTATION.md:898-923`); v1 selective disclosure is
+  Chio provides no field-level hiding and no unlinkable proofs
+  (`docs/reference/AGENT_REPUTATION.md` section 8.2). Selective disclosure is
   credential-granularity only.
 - Any cross-organization trust claim. Cross-issuer exchange between two real
   organizations is external-evidence-gated on a partner pilot.
@@ -527,8 +527,7 @@ selection without extras. It also verifies every selected leaf against the
 signed source-manifest root and recomputes the exact presentation digest. The
 manifest exposes only the source root and count; an omitted credential body is
 not disclosed. A v1 issuer filter is not claimed as family-selective disclosure.
-Field-level unlinkable disclosure (BBS, ZK over the receipt Merkle tree) stays
-out of scope and is recorded above.
+Chio provides no field-level unlinkable disclosure (see Out of scope).
 
 ### Error handling (fail-closed)
 

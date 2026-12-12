@@ -29,7 +29,7 @@ This taxonomy defines how Chio talks about external Agent Web surfaces in public
 | OpenAPI | HTTP API description and operation evidence. | Launch support is limited to the versions and fixtures the verifier parses. Do not imply newer-version coverage without fixtures. |
 | AP2 | Payment mandate and authorization evidence. | AP2 evidence is commerce evidence and must be bound to the order context. |
 | x402 | Payment-required or payment-verification evidence. | x402 evidence is payment evidence and must be bound to the order context. |
-| VC, SD-JWT | Credential and selective-disclosure evidence. | Privacy or credential claims require the Chio disclosure verifier and profile gates. Chio's own selective disclosure is a salted SHA-256 Merkle commitment. |
+| VC, SD-JWT | Credential and selective-disclosure evidence. | Privacy or credential claims require the Chio disclosure verifier and profile gates. Chio hides no receipt field: a Chio receipt presentation reveals each carried receipt whole. |
 | Standard Webhooks | Signed webhook delivery evidence. | Webhook signatures prove delivery authenticity only. They do not prove Chio authorization. |
 | CloudEvents | Event identity and envelope evidence. | CloudEvents fields can be digest-bound, not treated as authorization. |
 | GraphQL and GraphQL over HTTP | Query, variables, schema, and response evidence. | Draft HTTP material stays draft-labeled. |

@@ -1,0 +1,66 @@
+# `chio capability present` and `chio capability prove`
+
+`TODO(pq-code)`: cards a8a-6 and a8i-2 specify these commands. They are
+specified and not yet shipped.
+
+These two commands let a shell script call a route that `chio api protect`
+or the sidecar guards. The group is `capability` because `chio proof`
+already names bundle verification (see `proof-verify.md`).
+
+## `chio capability present`
+
+```
+chio capability present --url <base> --token-file <path> \
+  --subject-seed-file <path> --replay-authority-file <path>
+```
+
+The command presents the token once to `POST <base>/v1/capabilities/present`.
+The body is `{"capability": <token>, "caller_proof": "<proof>"}`. The
+command prints the capability handle, `caph1.` followed by 64 lowercase hex
+characters.
+
+## `chio capability prove`
+
+```
+chio capability prove --url <request url> --method <METHOD> \
+  [--body-file <path>] --token-file <path> \
+  --subject-seed-file <path> --replay-authority-file <path>
+```
+
+The command signs one subject proof for the request and sends it to
+`POST /v1/proofs/present`. It prints a proof handle, `prfh1.` followed by 64
+lowercase hex characters, 70 characters in all. The proof handle is single
+use and lives at most 60 seconds. It is bound to the method, path, query and
+body digest, so `--url`, `--method` and `--body-file` must match the request
+exactly. A proof is accepted only for a capability that the same subject key
+has already presented to that process.
+
+## Replay authority
+
+Both commands need the deployment's proof replay authority. Pass it with
+`--replay-authority-file`, or set `CHIO_DPOP_REPLAY_AUTHORITY_FILE`. There is
+no default, and the commands never fetch it. A client compares its value
+with `GET /v1/proofs/authority` and refuses on any difference.
+
+## Use in a script
+
+Present once. Then run `prove` once, directly before each request.
+
+```sh
+HANDLE=$(chio capability present --url https://api.example.test \
+  --token-file capability.json --subject-seed-file subject.seed \
+  --replay-authority-file replay-authority.txt)
+
+PROOF=$(chio capability prove --url https://api.example.test/v1/quote \
+  --method POST --body-file quote.json --token-file capability.json \
+  --subject-seed-file subject.seed --replay-authority-file replay-authority.txt)
+curl -sS -X POST https://api.example.test/v1/quote \
+  -H "X-Chio-Capability: $HANDLE" \
+  -H "x-chio-proof-handle: $PROOF" \
+  -H 'Content-Type: application/json' --data-binary @quote.json
+```
+
+Handles are per process until the shared store lands (card a8n). Until then,
+a replicated deployment needs sticky routing.
+
+The normative route text is `spec/HTTP-SUBSTRATE.md` section 6.1.

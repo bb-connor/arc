@@ -570,32 +570,22 @@ spec; see `spec/errors/README.md`.
 
 ---
 
-## 11. Optional ZK Selective Disclosure (deferred to selective-disclosure spec)
+## 11. Presenting Deposits
 
-The selective-disclosure mechanism for chio receipts (including
-pheromone deposits) is normatively specified in
-`spec/CHIO_SELECTIVE_DISCLOSURE.md` (v1). The high-level
-direction:
+A signed deposit is presented like any chio receipt, with a
+`chio.sd.presentation.v1` presentation
+(`spec/CHIO_SELECTIVE_DISCLOSURE.md`).
 
-- Selective disclosure is a salted SHA-256 Merkle commitment
-  `disclosure { projection_version, message_count, root }` over the
-  disclosable messages of a signed body. The commitment sits inside the
-  signed body, so the ML-DSA-87 signature over the signing wrapper is the
-  only signature and covers the root.
-- A presentation reveals chosen messages with their salts and Merkle
-  paths. Undisclosed messages stay hidden behind their salted leaf
-  hashes.
-- The mechanism reveals values. It does not prove predicates over hidden
-  values, so proofs of the form "concentration in class C at anchored
-  epoch E exceeds threshold T" without revealing the deposits are not
-  part of v1.
+- The presentation carries the full signed deposit and a statement that
+  the holder signs. The statement binds the deposit to the verifier nonce
+  and audience.
+- The verifier sees the whole deposit. No deposit field is hidden.
+- No predicate over deposits is proved. A claim such as "concentration in
+  class C at anchored epoch E exceeds threshold T" is checked only over
+  deposits that the verifier sees in full.
 
-This pheromone spec does not freeze the disclosure projection of a deposit.
-The disclosure spec owns the projection ordering, the presentation schema
-and the verification algorithm. A deposit carries no other disclosure
-material: an unknown member fails strict decoding.
-`TODO(pq-code)`: decide whether `chio.pheromone-deposit.v1` gains a
-`disclosure` member, and fix its projection version.
+A deposit carries no disclosure member. An unknown member fails strict
+decoding.
 
 ---
 

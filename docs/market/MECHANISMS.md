@@ -46,11 +46,10 @@ local estimate of its outside option:
   The first facet proves only kernel-accounted metered exposure, and the
   second proves only kernel-accounted settled spend represented by the
   supplied evidence. Neither proves paid honest work, physical compute burn,
-  or truth of the finding. In projected-evidence mode (mode B), the projection authenticates
-  only disclosed statements; full receipt, checkpoint, hidden semantic, and
-  two cost facets remain unavailable until an audit supplies and verifies
-  the full authority inputs. A dedicated authenticated cost projection is
-  future engineering.
+  or truth of the finding. In mode B the seller shares no pre-purchase
+  receipts, so full receipt, checkpoint, and both cost facets remain
+  unavailable until an audit supplies and verifies the full authority
+  inputs.
 - Venue admission consumes a signed, registered
   `chio.finding.verifier-report.v1`, not an unsigned local rendering. The
   report authority is independently pinned by deployment governance and
@@ -606,11 +605,11 @@ singleton claims without re-execution remains an open research question
 - Side channel adopted into the threat model (X2): the ZKCP episode
   generalizes - metered cost, step counts, and timing in the EVIDENCE can
   leak the finding (a cheap run screams "failed early"). Mitigation:
-  seller-chosen `evidence_cost` bucketing for projected evidence and
-  leakage-ledger accounting for descriptor fields. Full receipts reveal
-  exact cost metadata; projected receipts hide it but leave the public cost
-  assertion unverifiable until audit. No mode claims content privacy beyond
-  its explicitly disclosed fields.
+  seller-chosen `evidence_cost` bucketing for mode-B listings and a declared
+  leakage budget of hand-assigned scores for descriptor fields, checked for
+  arithmetic and policy only. Full receipts reveal exact cost metadata;
+  mode B leaves the public cost assertion unverifiable until audit. No mode
+  hides receipt fields from a verifier that receives them.
 - Novelty check (stated plainly): after multiple query formulations, no
   existing system or paper combines the proposed verified-negative-result
   artifact, agent principals, cryptographic delivery receipts, and bonded
@@ -654,9 +653,8 @@ re-execution stays open as problem 7 below.
 7. Elicitation without re-execution, outside the Gao et al. model
    assumptions (8.3): open research; audits remain the settlement design
    regardless of its resolution.
-8. Verifiable cost proofs for projected-evidence listings (section 1's
-   mode-B gap): engineering, likely a dedicated cost slot in a future
-   receipt projection version.
+8. Verifiable cost for mode-B listings (section 1's mode-B gap): open.
+   Receipts carry no hidden cost slot.
 9. Whether an authenticated re-derivation quote producer is worth its trust
    and privacy cost. The launch mechanism can keep bid formation local; if
    a quote producer ever ships, it needs the context/recipe binding and normative

@@ -60,6 +60,19 @@ once attempts are exhausted the reconciler surfaces `ChioReceiptDropped`
 and allows the finalizer to be removed so that the Job is not wedged
 forever.
 
+### Token exposure
+
+The capability token is stored in a pod or Job annotation. Anyone with read
+access to pods or Jobs in the namespace can read the token there and copy it
+onto another workload. Admission verifies the token, but it does not check
+that the workload holds the subject key. RBAC on pod and Job read is therefore
+the only control against a copied token. Restrict `get`, `list` and `watch` on
+pods and Jobs in governed namespaces to the identities that need them.
+
+After the cutover, a minted token is about 14 KB and a receipt annotation
+about 12 KB (estimates). The Kubernetes limit for all annotations on one
+object is 256 KiB.
+
 ### Idempotency
 
 Every mutation is gated on the presence (or absence) of an annotation the

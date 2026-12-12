@@ -1,9 +1,9 @@
 # chio-guard-registry
 
 Distributes Chio guard artifacts through OCI registries and a digest-addressed
-local cache. It validates artifact packaging and coordinates local Sigstore
-verification through `chio-attest-verify`. Kernel guard execution belongs to
-`chio-wasm-guards`.
+local cache. It validates artifact packaging. After the cutover, a guard module
+is admitted only on an ML-DSA-87 publisher signature under the GuardModule role.
+Kernel guard execution belongs to `chio-wasm-guards`.
 
 ## Usage
 
@@ -24,8 +24,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The sample uses default features and the crate's public reference parser.
 For retrieval, call `GuardRegistryClient::pull_guard_to_cache` with a cache,
-credentials, and optional Sigstore verification dependencies. Then apply
-`load_guard_with_policy` before admitting a cached module.
+and credentials. Then apply `load_guard_with_policy` before admitting a cached
+module.
 
 ## Features
 
@@ -33,7 +33,6 @@ credentials, and optional Sigstore verification dependencies. Then apply
 | --- | --- | --- |
 | `default` | Yes | Empty; transport, cache, and verification APIs are available. |
 | `marketplace` | No | Adds marketplace price/reputation metadata and discovery helpers. |
-| `pq` | No | Enables the shared verifier's PQ feature for crypto-floor regression tests; cosign bundles remain classically signed. |
 
 ## Guarantees
 
@@ -41,18 +40,16 @@ credentials, and optional Sigstore verification dependencies. Then apply
   SHA-256 digest. Pull references reject tags accompanying a digest.
 - Artifact validation checks the pinned OCI manifest and descriptor bytes,
   sizes, media types, and WIT/module/guard-manifest layer order.
-- `GuardSigstoreVerifier::verify_bundle` requires independently verified Rekor
-  inclusion. Reporting APIs preserve unverified inclusion metadata.
-- `verify_dual_mode` invokes both supplied verifiers and requires matching
-  artifact digests, matching normalized identities, and verified Rekor inclusion.
+- On main, the strict admission path admits no module. It requires verified
+  Rekor inclusion, and the verifier hard-codes that to false. At the cutover it
+  is replaced by the GuardModule publisher signature check.
 - `load_guard_with_policy` checks cache completeness and integrity before calling
   the supplied signature verifier. Offline misses deny.
 
 ## Status
 
 OCI publication, pull, referrer discovery, cache validation, and offline load
-policy are implemented. Pulling without injected Sigstore dependencies can cache
-artifacts with `sigstore_verified = false`; callers must enforce load admission.
+policy are implemented. Callers must enforce load admission.
 Registry paths and signer annotations do not grant host-function capabilities.
 The ignored Zot integration test requires Docker and downloads a registry image.
 Marketplace metadata does not perform payment or runtime policy activation.
@@ -62,6 +59,5 @@ Marketplace metadata does not perform payment or runtime policy activation.
 - [Architecture](ARCHITECTURE.md)
 - [Protocol trust boundaries](../../../spec/PROTOCOL.md#3-components-and-trust-boundaries)
 - [WASM guards](../chio-wasm-guards/README.md)
-- [Attestation verifier](../../trust/chio-attest-verify/README.md)
 
 [License](../../../LICENSE)

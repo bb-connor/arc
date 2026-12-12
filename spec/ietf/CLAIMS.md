@@ -288,7 +288,7 @@ new text is stated here.
 | PQ-09 | `#did-chio` | `did:chio:<64-hex KeyId>` is the only DID method; `did:web`, `did:key`, and `did:jwk` are not accepted as inputs. | `spec/PROTOCOL.md` section 4.4; `TODO(pq-code)` | NEW, PENDING |
 | PQ-10 | `#security-transport` | Chio-to-Chio TLS is TLS 1.3 with the `MLKEM1024` group only and ML-DSA-87 certificates; listeners for third parties require `X25519MLKEM768` or `SECP384R1MLKEM1024`. | `spec/CHIO-PQ-1.md` section 13; `TODO(pq-code)` | NEW, PENDING |
 | PQ-11 | `#quorum-certificates` | A quorum certificate is exactly `t` independent ML-DSA-87 signatures from distinct members in ascending `member_id` order under `chio.quorum.authorization.v1`; nothing is aggregated. | `spec/CHIO-PQ-1.md` section 3.1; `TODO(pq-code)` | NEW, PENDING |
-| PQ-12 | `#receipt-identifier`, `#receipt-signing` | A receipt that supports selective disclosure carries `disclosure { projection_version, message_count, root }`, a salted SHA-256 Merkle commitment, inside the signing body and outside the receipt identifier input. | `spec/PROTOCOL.md` section 4.5; `TODO(pq-code)` | NEW, PENDING |
+| PQ-12 | `#receipt-identifier`, `#receipt-signing` | A receipt carries no selective-disclosure member. A presentation carries full signed receipts plus a holder-signed `chio.sd.presentation.v1` statement bound to the verifier nonce and audience, and reveals each receipt whole. | `spec/PROTOCOL.md` section 6; `spec/CHIO_SELECTIVE_DISCLOSURE.md`; `TODO(pq-code)` | NEW, PENDING |
 
 #### Retired rows
 
@@ -351,7 +351,7 @@ cutover those signatures are ML-DSA-87 (`TODO(pq-code)`: confirm).
 | Encoding ledger row 91 | Capability verification failures distinguish untrusted issuer, invalid signature, not-yet-valid, expired, attenuation violation, and budget split rejection; there is no floor failure. | REWRITTEN, PENDING |
 | Receipt ledger D3, N07, N08, R37, R45 | A child receipt verifies under the key its `signer` KeyId names; an evidence consumer resolves that KeyId for the receipt-signing role. The child body excludes only `signature`. Signature verification supplies receipt verification steps 1-4. | REWRITTEN, PENDING |
 | Receipt ledger R41, R42 | Receipt verification step 3 resolves `signer` for the receipt-signing role (pinned or key directory at the anchored position); step 4 verifies ML-DSA-87 over the wrapper and yields `signature-verified`. | REWRITTEN, PENDING |
-| Receipt ledger D2, N06, R22 | The identity projection excludes `id`, `disclosure`, and `signature`; `disclosure` is inside the signing body (PQ-12). The base-profile rule for `bbs_projection_version` and `bbs_signature` is removed. | REWRITTEN, PENDING |
+| Receipt ledger D2, N06, R22 | The identity projection excludes `id` and `signature`. Receipts carry no `disclosure` member (PQ-12). The base-profile rule for `bbs_projection_version` and `bbs_signature` is removed. | REWRITTEN, PENDING |
 | Budget ledger C22 | The aggregate budget root binding is `body` and `signature`; `root_issuer` and `root_subject` are KeyIds. | REWRITTEN, PENDING |
 | Budget ledger C35 | The execution nonce is signed with an ML-DSA-87 key of the role that owns `chio.execution_nonce.v1`. | REWRITTEN, PENDING |
 | Governed ledger G37, G38, G48 | Approval tokens and threshold proposals carry no `algorithm` member; `approver` and `policy_authority` are KeyIds; signatures cover the token or proposal without `signature`. | REWRITTEN, PENDING |

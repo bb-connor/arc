@@ -52,7 +52,10 @@ deployment starts clean:
 ## 3. Tokens and capabilities over HTTP
 
 - **Capability presentation.** A client sends a capability token once, in a
-  request body, to `POST /v1/capabilities/present`. It receives a random
+  request body, to `POST /v1/capabilities/present`. The body is an envelope
+  with two members, `{"capability": <token object>, "caller_proof": "<proof>"}`.
+  The envelope is capped
+  at 128 KiB and the token at 64 KiB. It receives a random
   32-byte handle, written `caph1.` followed by 64 lowercase hex characters,
   and sends that handle in `X-Chio-Capability` afterwards. The handle works
   only for the verified source that presented it: the mTLS peer certificate,
@@ -60,12 +63,41 @@ deployment starts clean:
   required on every request. A bearer token, API key, cookie or plain session
   does not count. A deployment with neither mutual TLS nor proof of
   possession cannot present a capability, so every unsafe request is denied.
-  A handle lasts until the token expires or for 900 seconds, whichever is
-  sooner. Tokens never travel in headers, and the `chio_capability` query
+  There is no loopback or development exemption.
+  A handle lives at most 900 seconds. It lasts until the token expires or
+  until the configured lifetime ends, whichever is sooner. The lifetime
+  defaults to 900 seconds. You may lower it to as little as 30 seconds, but
+  you may not raise it. In `chio api protect` set `capability_handle_ttl_secs`
+  or `CHIO_CAPABILITY_HANDLE_TTL_SECS`. A value outside 30 to 900 stops the
+  sidecar at startup. Tokens never travel in headers, and the `chio_capability` query
   parameter is gone.
   Update reverse proxies and gateways that inspected or forwarded the old
   header contents.
-- **DPoP proofs** travel in the request body, not in a header.
+- **DPoP and subject proofs** never travel in a header. A client sends a
+  per-request proof to `POST /v1/proofs/present`, in the body
+  `{"caller_proof": "<base64url of the canonical proof>"}`. It gets `201`
+  with `{"proof_handle", "expires_at"}`. The proof handle is `prfh1.`
+  followed by 64 lowercase hex characters. It is single use, lives at most
+  60 seconds, and is bound to the method, path, query and body digest. The
+  next request carries it in the `x-chio-proof-handle` header. In sidecar
+  mode the routes are `/chio/proofs/present` and `/chio/proofs/authority`,
+  and the proof is in the envelope body.
+  - A proof is accepted only for a capability that the same subject key has
+    already presented to that process.
+  - `GET /v1/proofs/authority` is unauthenticated. A client compares its
+    value with its own configured value and refuses on any difference.
+  - Configure the replay authority for each client in a file. Pass it with
+    `--replay-authority-file` or `CHIO_DPOP_REPLAY_AUTHORITY_FILE`. It has
+    no default, and the client commands never fetch it.
+  - Handles are per process until the shared store lands (card a8n). Until
+    then, a replicated deployment needs sticky routing.
+  - Scripts use two commands. `HANDLE=$(chio capability present ...)` runs
+    once. `PROOF=$(chio capability prove ...)` runs directly before each
+    request. The request sends `X-Chio-Capability: $HANDLE` and
+    `x-chio-proof-handle: $PROOF`. The group is `capability` because
+    `chio proof` already names bundle verification.
+  - `TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes and
+    commands. They are specified and not yet shipped.
 - **OAuth access tokens** from the local authorization server are opaque
   handles held in memory:
   - A restart invalidates every outstanding token. Clients must obtain a new

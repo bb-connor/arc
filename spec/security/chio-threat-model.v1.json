@@ -554,7 +554,7 @@
         },
         {
           "status": "implemented",
-          "control": "Model-card verification reuses the existing attestation verifier path instead of introducing a parallel signature root."
+          "control": "Model-card verification checks an ML-DSA-87 publisher signature under the OperatorConfig role against the configured trusted publisher keys, and refuses when that set is empty."
         },
         {
           "status": "implemented",

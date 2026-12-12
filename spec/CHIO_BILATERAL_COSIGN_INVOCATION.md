@@ -100,10 +100,11 @@ authority lifecycle, or disclosure policy. Those values are
 supplied by `chio.federation.verifier-trust-bundle.v1` plus the required
 `chio.federation.verification-context.v1`. A verifier MUST reject packages
 whose embedded hints disagree with the trust bundle or whose
-selective-disclosure presentation (a salted SHA-256 Merkle opening, see
-`CHIO_SELECTIVE_DISCLOSURE.md`) is not bound to the verifier context.
-`TODO(pq-code)`: confirm the member of the disclosure presentation that
-binds it to the verifier context.
+receipt presentation is not bound to the verifier context. A presentation
+(`chio.sd.presentation.v1`, see `CHIO_SELECTIVE_DISCLOSURE.md`) carries the
+full signed receipts and a holder-signed statement. The statement binds to
+the verifier context through `statement.verifier_nonce` and
+`statement.audience`. It reveals every carried receipt whole.
 
 ---
 
@@ -503,13 +504,13 @@ bilateral-cosign-invocation predicate. The composition rule:
 4. A verifier of the workflow receipt SHOULD verify each referenced
    bilateral-cosign-invocation predicate independently. Failure of any
    one step's predicate verification MUST be surfaced; the workflow
-   receipt itself MAY still verify its own signature, but the
+   receipt itself MAY still verify its own vendor co-signatures, but the
    composite assertion "every cross-org step jointly committed" is
    only true when every step-level predicate verifies.
 
 This separation lets verifiers walk the DAG bottom-up: confirm each
 joint commit at the leaves, then confirm the workflow receipt's roll-up
-signature at the root. The bilateral-cosign-invocation predicate is
+vendor co-signatures at the root. The bilateral-cosign-invocation predicate is
 the leaf primitive; the workflow-receipt predicate is the composition
 primitive.
 

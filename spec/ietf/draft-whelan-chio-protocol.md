@@ -950,7 +950,9 @@ of the handle, and the handle is valid only for the verified source of
 the caller that presented the token: the mutual-TLS peer certificate, or
 a proof of possession under the capability's subject key, or both. A
 bearer token, API key, cookie or plain session never binds a handle.
-The handle expires at the smaller of the token's expiry and 900 seconds.
+A handle lives at most 900 seconds. It expires at the smaller of the
+token's expiry and the configured lifetime. Operators may lower the lifetime
+to as little as 30 seconds, but may not raise it.
 A content hash of a token can identify the token, but it never
 authorizes a call. A Chio sender proof is carried in a request body,
 never in an HTTP header. The HTTP presentation surface is outside this
@@ -1342,7 +1344,6 @@ field to insert into the wire object. All names below are case-sensitive.
 | `trust_level` | Trust string | Always |
 | `metadata` | JSON value | When present |
 | `tenant_id` | String | When present |
-| `disclosure` | Disclosure commitment | When present |
 | `signer` | KeyId ({{key-id}}) | Always |
 | `signature` | `sig1.` signature ({{key-encoding}}) | Always |
 {: #tab-receipt-fields title="Receipt Fields"}
@@ -1424,8 +1425,8 @@ this check.
 
 Let `J(x)` be the canonical JSON UTF-8 encoding in {{canonical-json}} and
 let `H(x)` be lowercase hexadecimal SHA-256. Construct the identity
-projection `I` from all typed receipt fields except `id`, `disclosure`,
-and `signature`. Preserve the omission rules of {{receipt-structure}}.
+projection `I` from all typed receipt fields except `id` and
+`signature`. Preserve the omission rules of {{receipt-structure}}.
 The identifier is:
 
 ~~~
@@ -1439,19 +1440,12 @@ discarded by a typed parser are outside this projection; consumers cannot
 infer that such members were authenticated. Extensions that change the
 projection need a separately defined profile.
 
-A receipt that supports selective disclosure carries a `disclosure`
-object with the members `projection_version`, `message_count`, and
-`root`. `root` is the root of a salted SHA-256 Merkle commitment over
-the receipt's disclosable fields. The salts derive from a random seed
-chosen for each receipt, not from the receipt identifier. `disclosure`
-is outside the identity projection `I` and inside the signing body
-({{receipt-signing}}), so the receipt signature covers it. A
-presentation of disclosed fields is signed by the key that the receipt
-names as its subject. This document does not define the projection,
-the salt derivation, or the presentation format; selective disclosure
-is companion work ({{related-work}}). `TODO(pq-code)`:
-confirm the commitment members and the signing body at the
-implementation's body freeze.
+A receipt carries no selective-disclosure member. A holder may present
+full signed receipts together with a statement that the holder signs,
+bound to a verifier nonce and audience. Such a presentation reveals
+every carried receipt whole. This document does not define the
+presentation format ({{related-work}}). `TODO(pq-code)`: confirm the
+signing body at the implementation's body freeze.
 
 ## Signing {#receipt-signing}
 
@@ -1471,8 +1465,7 @@ The signing body is exactly the canonical UTF-8 encoding of:
 {"id": <computed identifier>, "body": <projection B>}
 ~~~
 
-`B` is the identity projection `I` plus the `disclosure` member when
-the receipt carries one. The angle-bracket notation describes a
+`B` is the identity projection `I`. The angle-bracket notation describes a
 projection, not a JSON example. The kernel MUST reject a signing
 operation whose actual key has a KeyId other than `signer`. The
 signature is an ML-DSA-87 signature ({{signature-suites}}) over the
@@ -5249,7 +5242,8 @@ not specify. Each could be specified in its own document:
 
 * mediation of arbitrary HTTP APIs through a local evaluation service;
 
-* selective disclosure of receipt fields.
+* holder-signed receipt presentations bound to a verifier nonce and
+  audience, which reveal each receipt whole.
 
 # Document History {#history}
 {:removeinrfc="true"}
@@ -5260,7 +5254,7 @@ draft-whelan-chio-protocol-01:
   encodings, and KeyIds in signed bodies. Adds trust modes and the key
   directory, SLH-DSA-SHA2-256s seals on three subject classes, key
   status and provisional revocation, quorum certificates, the two
-  verification results, the selective-disclosure commitment, and the
+  verification results, and the
   Chio-to-Chio TLS profile. Rewrites the security claim and the suite
   registry.
 

@@ -1528,8 +1528,8 @@ codes:
   - urn: "urn:chio:error:weights:bundle-rejected"
     domain: weights
     severity: error
-    summary: "Cosign bundle for the model card failed cryptographic verification."
-    help: "Treat the card as untrusted; do not rebind without a fresh, correctly-signed cosign bundle."
+    summary: "The model card's ML-DSA-87 publisher signature failed verification, or no trusted publisher key is configured."
+    help: "Treat the card as untrusted. Do not rebind without a card signed by a configured trusted publisher key."
     string_code: "CHIO-WEIGHTS-BUNDLE-REJECTED"
     since: "0.1.0"
     stability: unstable

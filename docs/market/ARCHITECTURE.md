@@ -145,7 +145,7 @@ named by `KeyId`):
 | `payload_media_type` | string | e.g. `application/json`, `text/x-diff` |
 | `evidence_receipt_ids` | [string] | unique producing-receipt ids (must verify fail-closed) |
 | `evidence_checkpoint_ref` | string | checkpoint containing the evidence receipts |
-| `evidence_cost` | {units, currency} | issuer-declared production-cost rollup; admission can establish only a semantically bound kernel-accounted floor in full-receipt mode or after audit. Projected mode remains a seller assertion (MECHANISMS 1) |
+| `evidence_cost` | {units, currency} | issuer-declared production-cost rollup; admission can establish only a semantically bound kernel-accounted floor in full-receipt mode or after audit. Otherwise it remains a seller assertion (MECHANISMS 1) |
 | `runtime_assurance_tier` | enum? | tier from appraisal if the producing runtime was attested; `basic`/`attested`/`verified`, with omission as the only encoding for no assurance |
 | `evidence_class` | enum | `asserted` / `observed` / `verified` linkage class of claim-to-evidence |
 | `replay_recipe_sha256` | hex64? | REQUIRED for `deterministic_replay`: digest of the strict canonical `chio.finding.replay-recipe-input.v1` verifier input. publication requires the preimage to be retrievable and hash-valid; challenges carry it inline and re-check the digest |
@@ -192,12 +192,11 @@ Negative-result profile differences: `outcome_class: null_result`,
 only when the experiment is re-runnable, and the descriptor topic is an
 experiment-space coordinate rather than a repo key.
 
-V1 has no hidden-predicate carrier. `descriptor.outcome_class` is public and
-the current receipt projection does not turn it into a hidden proof claim.
-`ChioProofClaims` support for other proof families is not evidence that a
-Finding can carry a hidden range or outcome predicate. Such a profile would
-need a versioned carrier and an explicit trusted-signer-to-claim mapping;
-admission rejects any attempted hidden-predicate upgrade.
+There is no hidden-predicate carrier. `descriptor.outcome_class` is public.
+Chio has no hidden-predicate proof and no range proof. `ChioProofClaims`
+support for other proof families is not evidence that a Finding can carry a
+hidden range or outcome predicate. Admission rejects any attempted
+hidden-predicate upgrade.
 
 #### 4.1.1 Offline evidence-verifier profile
 
@@ -229,23 +228,12 @@ resolved evidence bundle. Its order is normative:
    caller-supplied root. The recomputed receipt ids, their order, and their
    cardinality must equal `Finding.evidence_receipt_ids` exactly, with no
    extras or omissions, and every checkpoint identity/reference must equal
-   `Finding.evidence_checkpoint_ref`. A projected-disclosure mode instead authenticates
-   only the disclosed statements against the receipt's salted SHA-256 Merkle
-   disclosure commitment (`disclosure { projection_version, message_count,
-   root }` in the receipt signing body) and the presentation's ML-DSA-87
-   signature by the key named as subject in the receipt, under the profile's
-   externally pinned projection authority, including issuer `KeyId`, epoch,
-   validity, rotation, revocation/status source, and trusted registry. A key
-   carried beside the presentation never self-authorizes.
-   The verifier authenticates the disclosure root only through the signed
-   receipt (body, ML-DSA-87 signature and signer KeyId), so every projected
-   presentation carries the receipt signing body plus its 4,627-byte
-   signature. This is a known cost of the suite: there is no smaller proof of
-   the root. Projected mode reports full
-   receipt authenticity, checkpoint membership,
-   hidden metadata, and cost facets as unavailable unless their exact
-   required inputs are separately carried and verified. The deterministic
-   wedge requires full-receipt mode.
+   `Finding.evidence_checkpoint_ref`. There is no projected-disclosure mode.
+   A receipt presentation (`chio.sd.presentation.v1`) carries the full signed
+   receipts plus a holder-signed statement bound to the verifier nonce and
+   audience. It reveals every carried receipt whole, so it is full-receipt
+   evidence with a holder attestation added. The deterministic wedge requires
+   full-receipt mode.
 3. Verify issuer-to-evidence provenance: the Finding issuer must be the
    producing subject or be connected through a configured, authenticated
    delegation/lineage rule. A matching payload digest alone is not
@@ -280,8 +268,8 @@ resolved evidence bundle. Its order is normative:
    kernel-accounted settled spend. Add exact-currency amounts with checked
    arithmetic; do not use the advisory saturating cost rollup as authority.
    Neither facet proves paid honest work, physical compute burn, total effort,
-   or completeness. Projected mode leaves both unavailable until a later audit
-   supplies the full authority inputs.
+   or completeness. Without the full authority inputs, both stay unavailable
+   until a later audit supplies them.
 7. Resolve `bond_ref` to the live, exclusive allocation described in F1 and
    verify its seller/listing/finding, schedule, class, currency, amount,
    expiry, and remaining-exposure bindings against a fresh authority-signed
@@ -1116,15 +1104,11 @@ purchase authority.
    (A) full-receipt evidence - receipt, checkpoint, and exact-cost facets
    can be verified pre-purchase, and the exact cost profile leaks; the wedge
    default for org-internal contexts; or
-   (B) projected evidence - Merkle-disclosed statements revealing only
-   supported fixed receipt slots while hiding the `metadata` slot
-   (`chio-selective-disclosure` salted SHA-256 Merkle commitment;
-   `TODO(pq-code)`: confirm the slot count, `message_count`). That projection is not a
-   full receipt, checkpoint, or Finding semantic-evidence schema. Its profile
-   may claim only the authenticated disclosed statements; receipt
-   authenticity, checkpoint membership, hidden semantic inputs, and cost are
-   `unavailable` unless separately proven. A policy requiring those facets,
-   including the deterministic wedge policy, rejects projected mode. Cost
+   (B) no pre-purchase evidence - the seller shares no receipts before
+   purchase. No mode hides receipt fields: a receipt presentation reveals
+   each carried receipt whole. Receipt authenticity, checkpoint membership
+   and cost are `unavailable` pre-purchase in this mode. A policy requiring
+   those facets, including the deterministic wedge policy, rejects it. Cost
    claims verify only at audit or post-purchase. Correspondingly,
    `evidence_cost` granularity in the artifact is seller-chosen
    (bucketing is legitimate); no validator requires it to equal the

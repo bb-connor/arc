@@ -332,7 +332,7 @@ the three-organization flow, a concrete shape.
 | 3 | B submits. **Acceptance comes from the evaluator named in the contract**, never from a click by either side. Delivery is durable and bilateral. | W1 evaluator; W2 delivery | Planned |
 | 4 | A lost reply is resolved through the original operation, with no second dispatch. | W1.6 queries; R recovery | Planned; R is not qualified |
 | 5 | A verifies B's receipt chain, the co-signed agreement and the acceptance offline. | `chio evidence verify`, `chio-credentials` | Verification shipped |
-| 6 | Optional: A proves a subset of that evidence to a third party C, a customer or auditor, with selective disclosure. | T: `crates/trust/chio-selective-disclosure` (BBS) | One slice shipped |
+| 6 | Optional: A presents chosen receipts, whole, to a third party C, a customer or auditor, with a holder-signed `chio.sd.presentation.v1` statement. | T: `crates/trust/chio-selective-disclosure` | `TODO(pq-code)` |
 | 7 | Optional and experimental: funding through an F1 agreement and escrow. | #1161 and W, private chain | Experimental |
 
 ### What the user sees
@@ -476,7 +476,7 @@ the success test (roadmap section 11).
 - B runs the work in its own tree.
 - Acceptance comes only from the evaluator.
 - A lost reply is resolved without a second dispatch.
-- A verifies everything offline. Selective disclosure to C works.
+- A verifies everything offline. A's receipt presentation to C verifies.
 
 ### Testing
 

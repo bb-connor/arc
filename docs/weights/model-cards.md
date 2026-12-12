@@ -22,8 +22,8 @@ A model card is a signed declaration binding:
    issuer / issued_at / expires_at -> liveness and provenance fields
 ```
 
-Schema is locked at `spec/schemas/model-card.v1.json`. The card issuer
-signs the card with ML-DSA-87 over signing wrapper v2: the wrapper digests
+Schema is locked at `spec/schemas/model-card.v1.json`. The publisher
+signs the card with its own key under the OperatorConfig role, using ML-DSA-87 over signing wrapper v2: the wrapper digests
 the card's registered schema id and its canonical JSON (RFC 8785) body, and
 the card names its issuer by `KeyId` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 2, 3
 and 5). The card crate lives at `crates/trust/chio-weights/`.
@@ -50,13 +50,13 @@ ships.
 ## 2. Verification path
 
 The card verifier (`crates/trust/chio-weights/src/bundle.rs`) checks the
-card's ML-DSA-87 signature over the expected wrapper under a key trusted for
-the card-issuer role, and returns a `signature-verified` result
+card's ML-DSA-87 signature over the expected wrapper against the configured
+trusted publisher keys. It refuses when that set is empty. It returns a `signature-verified` result
 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 8 and 11). A model card is not a sealed
 subject class. A card shipped inside a Chio release is covered by the release
 manifest's ML-DSA-87 builder signature and SLH-DSA seal (section 9.3 of the
-suite). `TODO(pq-code)`: the card schema id, the authority role that signs
-cards, and the verifier module path.
+suite). In the pinned mode the operator is the publisher. `TODO(pq-code)`:
+the card schema id and the verifier module path.
 
 `policy.weights_card_required = required_with_pin` adds an issuer `KeyId`
 pin from the provider matrix. Invalid

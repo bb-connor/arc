@@ -1,5 +1,29 @@
 # Bilateral Receipt Admission (retired)
 
+> **Notice (2026-12-11)**
+>
+> These claims in the paper no longer hold:
+>
+> - **BBS selective disclosure and hiding of receipt fields.** BBS is deleted
+>   under chio-pq-1. A receipt presentation now reveals whole receipts to its
+>   verifier and hides no field. See `spec/CHIO_SELECTIVE_DISCLOSURE.md`
+>   ("Chio Receipt Presentations").
+> - **Hidden-predicate proofs.** The only predicate was hard-coded. Nothing
+>   proved it, and it is removed.
+> - **The authoritative-signature and presentation-only split** (abstract,
+>   sections 2 and 5). It assumed BBS for presentation beside Ed25519. Under
+>   chio-pq-1 there is one signature scheme, ML-DSA-87, and a presentation is
+>   a holder-signed statement over whole signed receipts. The same stance in
+>   "What the note still offers" below no longer holds.
+> - **"BBS stub-vs-real disambiguation" as an attack defeated** (abstract,
+>   section 1 contributions, section 7). There is no BBS proof left to
+>   disambiguate.
+> - **The selective-disclosure module that projects receipts into a BBS
+>   message vector** (section 5). It no longer exists.
+>
+> The paper's text below is unchanged. Whether to revise or withdraw it is
+> pending.
+
 Retired as of September 2026. This paper must not be circulated, submitted, or
 cited. Its sources are kept only as a design note.
 

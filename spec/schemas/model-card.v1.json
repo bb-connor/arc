@@ -50,7 +50,7 @@
       "minLength": 1
     },
     "issuer": {
-      "description": "Logical issuer identity (URI / OIDC subject / SAN). Cosign bundle verification pins this against the verified Fulcio certificate identity supplied by the caller.",
+      "description": "Logical publisher identity. The card carries an ML-DSA-87 signature from the publisher key under the OperatorConfig role. Verification checks it against the configured trusted publisher keys and refuses when that set is empty.",
       "type": "string",
       "minLength": 1
     },

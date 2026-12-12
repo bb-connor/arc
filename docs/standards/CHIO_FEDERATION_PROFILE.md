@@ -6,13 +6,29 @@ reputation surfaces.
 
 ## Artifact Family
 
+`TODO(pq-code)`: the activation-exchange, quorum-report,
+reputation-clearing and qualification-matrix exports in this section are
+deleted with their schemas and examples in the federation wave.
+
 - `chio.federation-activation-exchange.v1`
 - `chio.federation-quorum-report.v1`
 - `chio.federation-open-admission-policy.v1`
 - `chio.federation-reputation-clearing.v1`
 - `chio.federation-qualification-matrix.v1`
 
+`chio.federation-open-admission-policy.v1` is signed under the
+FederationIdentity role ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8).
+`TODO(pq-code)`: card a8q. Until a8q lands, an open-admission policy is
+checked only against its own embedded key, so it does not prove who signed
+it. a8q makes verifiers require keys pinned with
+`--trusted-federation-admission-policy-key`. The flag is repeatable and has no
+default. An empty set refuses. This is specified and not shipped.
+
 ## Bounded Claim
+
+`TODO(pq-code)`: the activation-exchange, quorum-report,
+reputation-clearing and qualification-matrix exports in this section are
+deleted with their schemas and examples in the federation wave.
 
 Chio may exchange trust-activation and reputation evidence across operators only
 when:
@@ -27,6 +43,10 @@ when:
   corroboration instead of becoming a universal oracle
 
 ## Validation Rules
+
+`TODO(pq-code)`: the activation-exchange, quorum-report,
+reputation-clearing and qualification-matrix exports in this section are
+deleted with their schemas and examples in the federation wave.
 
 - federation exchange contracts fail closed on missing local activation or
   manual-review requirements

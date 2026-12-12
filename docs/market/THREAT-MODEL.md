@@ -83,17 +83,14 @@ New trust roles the market introduces, stated explicitly:
   B; `crates/economy/chio-market/src/claim.rs:38-50`). Mechanical rules
   (digest mismatch, evidence re-verification, deterministic replay) minimize
   what this role decides.
-- T4. The crypto-context signer for any future hidden-predicate claim
-  (`crates/trust/chio-disclosure-lineage/src/types.rs:93`). The finding
-  profile does not currently define a canonical predicate carrier or bind a
-  capsule/report digest into `chio.finding.v1`, and the buyer proof boundary
-  rejects hidden range predicates. Therefore integrity and admission treat
+- T4. The crypto-context signer
+  (`crates/trust/chio-disclosure-lineage/src/types.rs:93`). Its report
+  becomes a holder-signed statement over the capsule (`TODO(pq-code)`, wave
+  6). Chio has no hidden-predicate proof and no range proof. The buyer proof
+  boundary rejects hidden range predicates. Therefore integrity and admission treat
   descriptor
   fields such as `outcome_class` as public assertions backed only by the
-  declared evidence class. No hidden-predicate claim is admissible until a
-  future version defines the canonical predicate and capsule digest, pins
-  the trusted signer and proof profile, and the buyer verifier resolves and
-  validates that exact proof without upgrading its guarantee.
+  declared evidence class. No hidden-predicate claim is admissible.
 - T5. The challenge settlement operator is trusted to derive and enforce
   the harmed-party destination allowlist from frozen purchase records. Its
   signed Finding enforcement authorization makes the decision attributable
@@ -152,14 +149,10 @@ exposure, matching signed nonce, and exact-currency checked sum.
 finalized settlement evidence. The first is a lower bound on kernel-accounted
 metered exposure; the second is a lower bound on kernel-accounted settled
 spend. Neither proves paid work, honest computation, or total effort.
-A projected disclosure may authenticate its projection and disclosed fields,
-but it cannot inherit the originals' receipt-authenticity,
-checkpoint-membership, or either cost-backing facet; projected-mode cost
-remains an assertion. A projection is authoritative only under the externally
-pinned projection authority `KeyId`, epoch, trusted registry, validity,
-rotation, and revocation policy in the reusable verifier profile, checked
-against the receipt's salted SHA-256 Merkle disclosure commitment; a key
-carried beside the presentation cannot self-authorize. An intent
+There is no projected disclosure. A receipt presentation carries the full
+signed receipts plus a holder-signed `chio.sd.presentation.v1` statement
+bound to the verifier nonce and audience. It reveals each receipt whole. A
+key carried beside the presentation cannot self-authorize. An intent
 reference earns its priced facet only after its atomic receipt/checkpoint
 proof pre-dates production through a pinned log sequence or admitted anchored
 cross-log relation, and its parameter hash commits to the versioned
@@ -220,9 +213,8 @@ upgraded.
   capture or finalized-settlement evidence also verifies. Realized tool cost
   can itself be server-reported, so neither facet is proof of paid work,
   honest computation, useful output, or total economic value burned.
-  Projected evidence cannot claim the originals' receipt-authenticity,
-  checkpoint, or cost facets and still asserts cost until an audit resolves
-  and verifies the originals. Neither mode proves semantic correctness. A
+  Listings without pre-purchase receipts still assert cost until an audit
+  resolves and verifies the originals. No mode proves semantic correctness. A
   verified pre-outcome
   intent receipt proves only that one protocol/context commitment pre-dated
   the cited run; it does not prove publication completeness, stop many
@@ -378,12 +370,8 @@ upgraded.
   `outcome_class` or a disclosure capsule as a hidden, verified predicate even
   though the Finding commits to no canonical predicate/capsule digest and the
   buyer proof boundary does not support the claim. Admission rejects every such
-  upgrade and reports only the facet it can verify. A future hidden-predicate
-  profile must version the Finding schema, bind the canonical predicate and
-  capsule/report digest, resolve the exact proof and signer policy, and reject
-  unknown predicates or missing preimages. Residual today: no hidden claim is
-  available, by design. Residual after an extension is trust in the pinned
-  crypto-context signer unless new cryptography replaces it.
+  upgrade and reports only the facet it can verify. Residual: none for
+  hidden claims, because no hidden claim is available.
 
 ### Buyer-side
 
@@ -449,8 +437,9 @@ upgraded.
 - **B3. Probing without purchase** (iterating descriptor searches or many
   cheap partial disclosures to reconstruct the finding). Mitigated: the
   descriptor is a deliberate, fixed leak (topic + context digest + outcome
-  class only); anything richer must go through disclosure capsules with
-  per-field leakage budgets and derived-inference ledger entries
+  class only); anything richer must go through disclosure capsules. A
+  capsule's leakage ledger is a declared budget of hand-assigned scores,
+  checked for arithmetic and policy only; nothing in it is measured
   (`crates/trust/chio-disclosure-lineage/src/types.rs:63,205`). Residual:
   descriptor metadata itself has signal (existence of a dead end is
   information); sellers choose topic granularity accordingly. Medium.
@@ -590,7 +579,7 @@ upgraded.
   self-referential lineage (same root budget holder,
   `delegation_depth`/`root_budget_holder` on financial metadata). Residual:
   a patient adversary can still buy reputation at the collected fee and trade
-  cost. Projected `evidence_cost` and uncollected fees provide no floor,
+  cost. Unbacked `evidence_cost` and uncollected fees provide no floor,
   and even a verified full-receipt profile proves only kernel-accounted spend,
   not paid work, economic burn, or useful output. Medium-high until collection,
   medium afterward.
@@ -780,7 +769,7 @@ upgraded.
 - **X1. Competitive intelligence from public market surfaces** (who is
   buying which dead ends). Mitigated: listings reveal only descriptors;
   receipts are tenant-scoped with redaction and disclosure controls
-  (`crates/observability/chio-log-redact`, leakage ledgers); cross-tenant
+  (`crates/observability/chio-log-redact`); cross-tenant
   reads fail closed (`--tenant`/`--admin-all` boundary, `README.md:113-118`).
   Residual: traffic analysis on public listings remains; sellers can list
   under coarse topics. Medium (low for wedge, where contexts are
@@ -792,14 +781,13 @@ upgraded.
   space died, and cost profiles across a seller's listings map its search
   frontier. Mitigated: bucketed `evidence_cost` in public descriptors
   (exact values only inside the paid reveal), coarse timestamps, and
-  leakage-ledger accounting for every descriptor field
+  a declared leakage budget for every descriptor field. The budget holds
+  hand-assigned scores, checked for arithmetic and policy only
   (`crates/trust/chio-disclosure-lineage/src/types.rs:205` vocabulary).
   Coupling caveat: full evidence receipts re-leak exact costs through
   their financial metadata, so sellers choose per listing between
-  full-receipt and Merkle-disclosed projected evidence modes (ARCHITECTURE F2 step 2);
-  bucketing without projection is self-defeating. Projection can authenticate
-  its own disclosed statement but cannot claim the concealed originals'
-  receipt-authenticity, checkpoint-membership, or cost-backing facets.
+  full-receipt evidence and no pre-purchase evidence (ARCHITECTURE F2 step 2).
+  No mode hides receipt fields: a presentation reveals each receipt whole.
   Residual: the existence of a listing is itself one bit that cannot be
   hidden; the existence tier (MECHANISMS section 3) prices that bit
   instead of denying it. Medium (higher for R&D).

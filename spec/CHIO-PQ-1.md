@@ -360,18 +360,43 @@ enforced in two places:
 SDK verifiers take the trusted issuers for each role as a required argument.
 There is no default trust set.
 
-The role set is closed. It has 28 roles (`AuthorityRole` in
-`chio-core-types`; the serialized names are the snake_case forms):
+The role set is closed. `AuthorityRole` in `chio-core-types` lists it; the
+serialized names are the snake_case forms. The roles are:
 
 Receipt, Dispatch, Capability, Checkpoint, ActiveResponse, FindingPool,
 Revocation, KeyLogOperator, KeyLogAuditor, KeyLogWitness, KeyLogTimeAnchor,
 Recovery, Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
 Subject, QuorumMember, EpochAnchor, SlotAnchor, TransportAuth,
-FederationIdentity, DirectoryIssuer, ReleaseBuilder, ExemptJws, ExemptDsse.
+FederationIdentity, DirectoryIssuer, ReleaseBuilder, GovernanceAuthority,
+OperatorConfig, ExemptJws, ExemptDsse.
 
 Rules beside the enum:
 
 - ReleaseBuilder signs only `chio.release-manifest.v1`.
+- GovernanceAuthority signs `chio.governance-receipt.v1`. It is separate from
+  Capability, so a lease-key holder cannot approve its own destructive step.
+- OperatorConfig signs operator-signed configuration:
+  `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.pheromone-policy.v1`,
+  `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1`,
+  `chio.mcp.cage-launch-policy.v1`, `chio.root-policy.v1` and
+  `chio.bedrock.iam-principals.v1`, plus model cards (signed by the publisher;
+  in the pinned mode the operator is the publisher; `TODO(pq-code)`: the model
+  card schema id). The key is held by the local operator and pinned by each
+  verifier; a verifier with no trusted signers configured refuses. A kernel's
+  own signing key never signs configuration.
+- FederationIdentity signs the federation policy and the federation
+  open-admission policy. Subject signs the two agent passport presentation
+  responses and the passport verifier policy. `TODO(pq-code)`: card a8q makes
+  verifiers of these three policies require configured trusted signer keys;
+  today each is checked only against the key it carries.
+- `chio.portable-agent-passport.v1` has no role, and a verifier refuses it.
+- Receipt also signs `chio.evidence_export_commitment.v1` and
+  `chio.compliance.certificate.v1`.
+- Subject signs the vendor co-signatures on `chio.workflow-receipt.v1` (a
+  workflow receipt carries no kernel signature) and `chio.certify.check.v1`.
+- Some schema ids are tags that are never signed: the six
+  `chio.finding.effect.*` ids, `chio.evidence_export_manifest.v1`, and the
+  `chio.certify.*` ids other than `chio.certify.check.v1`.
 - ExemptJws and ExemptDsse keys are the keys enrolled for an exempt format
   (section 4). They never sign a wrapper.
 - Key-log events (`chio.key-log.event.v1`) are signed by Recovery only. The
@@ -628,13 +653,31 @@ No lane admits a peer on its Ed25519 key alone.
 Capability tokens do not fit in an HTTP header. A token is presented once in
 a request body to `POST /v1/capabilities/present` and referenced afterwards
 by a random 32-byte handle, sent as `caph1.` followed by 64 lowercase hex
-characters. The server stores only the handle's SHA-256 hash. The handle is
-valid only for the verified source of the caller that presented it: the mTLS
+characters. The request body is an envelope with exactly two members,
+`{"capability": <token object>, "caller_proof": "<proof>"}`, capped at
+128 KiB, with the token capped at 64 KiB. `TODO(pq-code)`: after the cutover,
+tokens carry key ids, and a cutover card adds `keys` as a further member of
+the same envelope (card A8a).
+That later shape is not current. The server stores only the handle's
+SHA-256 hash. The handle is valid only for the verified source of the caller that presented it: the mTLS
 peer certificate, or a proof of possession under the capability's subject
-key, or both. A caller with neither is refused. The handle expires at the
-smaller of the token's expiry and 900 seconds. A content hash may identify a
-token; it never authorises one, and a bare 64-hex-character value never
-parses as a handle. DPoP proofs travel in the request body. The normative
+key, or both. A caller with neither is refused. A handle lives at most 900
+seconds. Its expiry is the smaller of the token's expiry and the configured
+lifetime. Operators may lower the lifetime to as little as 30 seconds, but
+may not raise it. A content hash may identify a token. It never authorises
+one, and a bare 64-hex-character value never parses as a handle. DPoP and
+subject proofs never travel in an HTTP header. A per-request proof is
+presented in the body of `POST /v1/proofs/present` for a single-use proof
+handle, `prfh1.` followed by 64 lowercase hex characters, that lives at most
+60 seconds. The next request carries it in `x-chio-proof-handle`. A proof is
+accepted only for a capability that the same subject key has already
+presented to that process. `GET /v1/proofs/authority` is unauthenticated.
+A client compares its value with its own configured value and refuses on
+any difference. The commands `chio capability present` and
+`chio capability prove` print the two handles. Handles are per process
+until the shared store lands (card a8n), so a replicated deployment needs
+sticky routing. `TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes
+and commands. They are specified and not yet shipped. The normative
 rules are [HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 6.1 and
 [PROTOCOL.md](PROTOCOL.md) section 5, "Capability Presentation".
 
@@ -650,8 +693,9 @@ they could appear, and MUST NOT contain code that reads them.
 - ML-DSA-44 and ML-DSA-65.
 - ECDSA P-256 and P-384 signatures by Chio keys (except boundary row 12).
 - FROST threshold signatures. Federation uses quorum certificates.
-- BBS signatures. Selective disclosure uses a salted SHA-256 Merkle
-  commitment.
+- BBS signatures. A receipt presentation carries the full signed receipts
+  plus a holder-signed `chio.sd.presentation.v1` statement, and reveals each
+  receipt whole.
 - X25519 sealing, HPKE and ML-KEM key types outside TLS.
 - The crypto-floor policies (`pq_required`, `allow_hybrid`,
   `allow_classical`) and the `crypto_floor` member.

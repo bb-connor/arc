@@ -33,12 +33,18 @@ async def search(request: Request, query: str) -> dict:
 The request must carry a capability handle in the `X-Chio-Capability`
 header. The handle comes from presenting a Chio capability token that grants
 the required `server_id` / `tool_name` / operations: the caller posts the
-token in the body of `POST /v1/capabilities/present` and receives a random
+token in the body of `POST /v1/capabilities/present`, in a two-member
+envelope, `{"capability": <token object>, "caller_proof": "<proof>"}`, and
+receives a random
 32-byte handle, written `caph1.` followed by 64 lowercase hex characters. The
 handle is bound to the caller's verified source: the mTLS peer certificate, or
 a proof of possession under the capability's subject key, which is then needed
-on every request. A caller with neither is refused. The handle expires at the
-smaller of the token's expiry and 900 seconds. A capability is never read from
+on every request. A caller with neither is refused. There is no loopback or
+development exemption. A handle lives at most 900 seconds. It expires at the
+smaller of the token's expiry and the configured lifetime. Operators may lower
+the lifetime to as little as 30 seconds, but may not raise it. A per-request
+subject proof never travels in a header. In sidecar mode it is in the envelope
+body. A capability is never read from
 a query parameter. Requests
 without a capability receive a `401`; denied requests receive a typed
 error response.

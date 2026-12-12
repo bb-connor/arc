@@ -150,7 +150,6 @@ signed artifact.
 | `steps` | StepRecord[] | Per-step execution records |
 | `total_cost` | MonetaryAmount | Total cost (nullable) |
 | `duration_ms` | u64 | Wall-clock duration in milliseconds |
-| `signer` | KeyId | `KeyId` of the kernel key that signs the receipt (64 lowercase hex characters). `TODO(pq-code)`: confirm the member name (`kernel_key` on `main`) at the wave-1 body freeze |
 
 ### 4.1.1 Schema Handling
 
@@ -163,21 +162,23 @@ fail-closed.
 | Field | Type | Description |
 |-------|------|-------------|
 | _(all WorkflowReceiptBody fields)_ | -- | Inlined from body |
-| `signature` | Signature | ML-DSA-87 signature over the signing wrapper v2 under `chio.workflow-receipt.v1`, `sig1.` encoding |
-| `vendor_signatures` | VendorWorkflowSignature[] | Optional detached vendor co-signatures over the same wrapper |
+| `vendor_signatures` | VendorWorkflowSignature[] | Detached vendor co-signatures over the signing wrapper v2 under `chio.workflow-receipt.v1`, `sig1.` encoding |
 
-The signature covers the 152-byte signing wrapper v2 (PROTOCOL.md section
+A workflow receipt carries no kernel signature. Its only signatures are the
+pinned vendor co-signatures. `TODO(pq-code)`: `main` still has a
+`kernel_key` member and a kernel `signature` member. Remove both.
+
+Each co-signature covers the 152-byte signing wrapper v2 (PROTOCOL.md section
 4.5, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 3) whose schema id is
 `chio.workflow-receipt.v1` and whose body digest is taken over the RFC 8785
 canonical JSON of `WorkflowReceiptBody`. No path signs the canonical body
 directly. The receipt carries no `algorithm` member.
 
-Each vendor co-signature is an ML-DSA-87 signature over the same wrapper
-bytes as the kernel signature, and names its key by `KeyId`. A verifier
-supplied with required vendor signers MUST reject missing vendor signatures,
-unknown vendor ids, duplicate vendor ids, key-id mismatches, and invalid
-signatures. `TODO(pq-code)`: confirm the authority role under which vendor
-co-signing keys are enrolled, since one schema id belongs to one role.
+Each vendor co-signature is an ML-DSA-87 signature over the wrapper bytes,
+and names its key by `KeyId`. Vendor co-signing keys sign under the Subject
+role ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8). A verifier MUST pin the
+required vendor signers. It MUST reject missing vendor signatures, unknown
+vendor ids, duplicate vendor ids, key-id mismatches, and invalid signatures.
 
 ### 4.3 WorkflowOutcome
 
@@ -226,10 +227,9 @@ receipt-backed.
 
 Verification reconstructs the `WorkflowReceiptBody` from the receipt fields,
 serializes it to RFC 8785 canonical JSON, and rebuilds the signing wrapper v2
-under `chio.workflow-receipt.v1`. The verifier resolves `signer` to a key it
-trusts for the expected role (a pinned key, or a key enrolled in the key
-directory at the receipt's anchored position) and verifies the ML-DSA-87
-signature over the wrapper under that key. A key carried only in an unsigned
+under `chio.workflow-receipt.v1`. For each pinned vendor signer, the verifier
+resolves the co-signature's `KeyId` to the pinned Subject key and verifies
+the ML-DSA-87 signature over the wrapper under that key. A key carried only in an unsigned
 `keys` side table grants no trust. The result is *signature-verified*
 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11).
 
@@ -239,8 +239,8 @@ A tampered receipt (any field modified after signing) MUST fail verification.
 
 ## 5. WorkflowAuthority Lifecycle
 
-The `WorkflowAuthority` manages the lifecycle of skill executions. It holds
-the kernel signing key and tracks execution counts for limit enforcement.
+The `WorkflowAuthority` manages the lifecycle of skill executions. It tracks
+execution counts for limit enforcement. It does not sign workflow receipts.
 
 ### 5.1 begin
 
@@ -322,12 +322,11 @@ Behavior:
      `BudgetExceeded`.
    - Otherwise the outcome is `Completed`.
 3. Construct `WorkflowReceiptBody` with all execution data.
-4. Sign the signing wrapper v2 over the canonical body under
-   `chio.workflow-receipt.v1` with the kernel's ML-DSA-87 role signer.
-   `TODO(pq-code)`: name the signing call once the role signer API lands
-   (`keypair.sign_wrapped(WORKFLOW_RECEIPT_SCHEMA, &canonical_body)` on `main`).
-5. Increment the authority's `execution_count`.
-6. Return the signed `WorkflowReceipt`.
+4. Increment the authority's `execution_count`.
+5. Return the `WorkflowReceipt`. Vendors then add their co-signatures over
+   the signing wrapper v2 under `chio.workflow-receipt.v1`.
+   `TODO(pq-code)`: `main` still signs the receipt with a kernel key
+   (`keypair.sign_wrapped(WORKFLOW_RECEIPT_SCHEMA, &canonical_body)`). Remove it.
 
 ---
 
@@ -405,4 +404,4 @@ Execution flow:
 6. Invoke `llm-srv:summarize`, collect result.
 7. `authority.record_step(execution, step_1, Success, 200ms, $1.00)` --
    records cost, checks budget.
-8. `authority.finalize(execution)` -- signs receipt, increments count.
+8. `authority.finalize(execution)` -- builds receipt, increments count.

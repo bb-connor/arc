@@ -14,12 +14,17 @@ regular expression over either
 | Artifact | Signature | Trusted signer |
 | --- | --- | --- |
 | Guard module | Publisher's ML-DSA-87 signature over the module manifest (wrapper v2) | A `GuardModule` role key, pinned or enrolled in the key directory |
-| Signed configuration file (for example the Bedrock adapter's IAM principals file) | ML-DSA-87 over wrapper v2 | A role key, pinned or enrolled. `TODO(pq-code)`: the role is assigned at the body freeze |
-| Model card | ML-DSA-87 over wrapper v2 | The role key named by the model-card profile |
+| Operator-signed configuration (verifier trust bundle, pheromone policy, peer weights, pheromone query report, MCP cage launch policy, root policy, Bedrock IAM principals file `chio.bedrock.iam-principals.v1`) | ML-DSA-87 over wrapper v2 | An `OperatorConfig` role key held by the local operator and pinned by each verifier. A kernel's own signing key never signs configuration |
+| Model card | Publisher's ML-DSA-87 signature over wrapper v2 | An `OperatorConfig` publisher key from the configured trusted set; refused when the set is empty. `TODO(pq-code)`: schema id |
 | Release manifest | ML-DSA-87 builder signature plus SLH-DSA seal | Release keys in the project key directory ([VERIFY.md](../install/VERIFY.md)) |
 
-`TODO(pq-code)`: confirm the role assigned to signed configuration files and
-model cards in `spec/schemas/registry.json`, and the schema id of each.
+The Bedrock adapter's IAM principals file is operator-written, so it is an
+`OperatorConfig` artifact: ML-DSA-87 over wrapper v2, verified against the
+configured trusted signer keys, and refused when that set is empty. The
+Sigstore bundle beside the file is removed with `sigstore-rs` and Rekor.
+Its schema id is `chio.bedrock.iam-principals.v1`, and the loader refuses to
+start with no trusted signers configured. `TODO(pq-code)`: the configuration
+key that names the trusted signers.
 
 ## Resolving the trusted key
 
@@ -42,11 +47,10 @@ names. It grants no trust (section 5.2).
 
 A deployment that needs different trusted signers per tenant configures one
 role-key set per tenant. The tenant configuration is operator-owned and is not
-itself a signed Chio artifact unless the deployment signs it under a role key
-(`TODO(pq-code)`: the role for signed configuration files is assigned at the
-body freeze). `TODO(pq-code)`: confirm whether `TenantPolicyResolver` survives as a
-resolver of per-tenant key-id sets or is deleted with `chio-attest-verify`'s
-Sigstore module.
+itself a signed Chio artifact unless the deployment signs it under the
+`OperatorConfig` role. The tenant policy file that lists Sigstore identities is
+deleted at the cutover with the rest of Sigstore. `TODO(pq-code)`: confirm
+whether per-tenant key-id sets keep a resolver type, and its name.
 
 ## Third-party identities that stay classical
 

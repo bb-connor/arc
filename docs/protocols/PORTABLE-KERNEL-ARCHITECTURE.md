@@ -399,7 +399,8 @@ pub fn verify_capability(
     clock: &dyn Clock,
 ) -> Result<VerifiedCapability, CapabilityError>;
 
-/// Verify a portable passport envelope offline.
+/// TODO(pq-code): removed at the cutover. `chio.portable-agent-passport.v1`
+/// has no role, and a verifier refuses it.
 pub fn verify_passport(
     envelope_bytes: &[u8],
     authority_keys: &[PublicKey],

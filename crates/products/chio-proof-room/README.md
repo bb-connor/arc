@@ -59,7 +59,9 @@ receipt-store flush or durable upload repository. Multipart uploads are verified
 in temporary directories removed when their owning object drops.
 
 There are no package-defined Cargo features. BBS support is enabled on the
-selective-disclosure dependency. Tests cover the checked-in bundle, negative
+selective-disclosure dependency. BBS is deleted under chio-pq-1, and the
+crypto-context check becomes a holder-signed statement over the capsule
+(`TODO(pq-code)`, wave 6). Tests cover the checked-in bundle, negative
 replay, source-report drift, receipt coverage, route assets, and CLI behavior.
 These tests exercise local evidence and server behavior.
 

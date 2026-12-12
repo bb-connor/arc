@@ -10,7 +10,7 @@
 - Decision owner: economy and settlement lane
 - Related: ADR-0015 (non-discretionary escrow posture), ADR-0016 (authoritative spend contract), `spec/PROTOCOL.md` 6.4.5 (disclosure and lineage family), `spec/PROTOCOL.md` 6.4.7 (finding artifact family)
 
-> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Projected authentication no longer uses a BBS issuer. Selective disclosure uses a salted SHA-256 Merkle commitment (`disclosure { projection_version, message_count, root }`) in the receipt signing body.
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Projected authentication and the BBS issuer are removed. A receipt presentation carries the full signed receipts plus a holder-signed `chio.sd.presentation.v1` statement and reveals each receipt whole.
 
 ## Context
 
@@ -192,12 +192,10 @@ the recipe's closed predicate. Unavailability, timeout, resource exhaustion,
 runner failure, and malformed output are indeterminate and cannot sanction a
 seller.
 
-Finding-specific hidden predicates are unsupported. The current
-disclosure-lineage registry structurally allowlists a predicate tuple, but
-its crypto-context report does not commit to canonical capsule or
-hidden-predicate bytes and does not resolve `proof_ref`. A future profile
-must add those digest and proof-resolution bindings, plus substitution tests,
-before any Finding listing may claim hidden-predicate verification.
+Finding-specific hidden predicates are unsupported. Chio has no
+hidden-predicate proof. The disclosure-lineage verifier hard-codes one
+predicate tuple, and nothing produces a proof for it outside a test fixture.
+No Finding listing may claim hidden-predicate verification.
 
 ### D4. Fabrication is a predeclared slash lane, and only where decidable
 
