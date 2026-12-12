@@ -72,7 +72,8 @@ impl SqliteReceiptStore {
                 ), 0)
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
-            WHERE json_type(r.raw_json, '$.metadata.governed_transaction') = 'object'
+            WHERE (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+                OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
@@ -129,7 +130,8 @@ impl SqliteReceiptStore {
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN receipt_lineage_statements rls ON r.receipt_id = rls.receipt_id
-            WHERE json_type(r.raw_json, '$.metadata.governed_transaction') = 'object'
+            WHERE (json_type(r.raw_json, '$.metadata.governed_transaction') IS NOT NULL
+                OR json_type(r.raw_json, '$.metadata.governed_transaction_diagnostics') IS NOT NULL)
               AND (?1 IS NULL OR r.capability_id = ?1)
               AND (?2 IS NULL OR r.tool_server = ?2)
               AND (?3 IS NULL OR r.tool_name = ?3)
@@ -196,13 +198,14 @@ impl SqliteReceiptStore {
                 "persisted tool receipt",
                 Some(u64::try_from(seq.max(0)).unwrap_or_default()),
             )?;
-            let governed = extract_governed_transaction_metadata(&receipt).ok_or_else(|| {
-                ReceiptStoreError::Canonical(format!(
-                    "receipt {} is missing governed transaction metadata",
-                    receipt.id
-                ))
-            })?;
-            let mut projection = sanitize_governed_transaction_projection(&receipt, &governed);
+            let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+                .ok_or_else(|| {
+                    ReceiptStoreError::Canonical(format!(
+                        "receipt {} is missing governed transaction metadata",
+                        receipt.id
+                    ))
+                })?;
+            let mut projection = sanitize_governed_transaction_projection(governed);
             apply_persisted_lineage_references(
                 &mut projection,
                 &PersistedLineageReferences {
@@ -402,15 +405,15 @@ impl SqliteReceiptStore {
                 "persisted tool receipt",
                 Some(u64::try_from(seq.max(0)).unwrap_or_default()),
             )?;
-            let governed_transaction = extract_governed_transaction_metadata(&signed_receipt)
-                .ok_or_else(|| {
-                    ReceiptStoreError::Canonical(format!(
-                        "receipt {} is missing governed transaction metadata",
-                        signed_receipt.id
-                    ))
-                })?;
-            let mut projection =
-                sanitize_governed_transaction_projection(&signed_receipt, &governed_transaction);
+            let governed_transaction =
+                extract_governed_transaction_metadata(signed_receipt.metadata.as_ref())?
+                    .ok_or_else(|| {
+                        ReceiptStoreError::Canonical(format!(
+                            "receipt {} is missing governed transaction metadata",
+                            signed_receipt.id
+                        ))
+                    })?;
+            let mut projection = sanitize_governed_transaction_projection(governed_transaction);
             if let Some(diagnostics) = row.governed_transaction_diagnostics.as_ref() {
                 apply_persisted_lineage_references(
                     &mut projection,

@@ -915,6 +915,27 @@ pub(crate) fn ensure_receipt_lineage_statement_for_receipt_id_tx(
     tx: &rusqlite::Transaction<'_>,
     receipt_id: &str,
 ) -> Result<(), ReceiptStoreError> {
+    // Check stored evidence even when a cached statement already exists.
+    let receipt = tx
+        .query_row(
+            "SELECT seq, raw_json FROM chio_tool_receipts WHERE receipt_id = ?1",
+            params![receipt_id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .map(|(seq, raw_json)| {
+            decode_verified_chio_receipt(
+                &raw_json,
+                "persisted tool receipt",
+                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
+            )
+        })
+        .transpose()?;
+    let governed = extract_governed_transaction_metadata(
+        receipt
+            .as_ref()
+            .and_then(|receipt| receipt.metadata.as_ref()),
+    )?;
     if tx
         .query_row(
             "SELECT 1 FROM receipt_lineage_statements WHERE receipt_id = ?1 LIMIT 1",
@@ -929,26 +950,13 @@ pub(crate) fn ensure_receipt_lineage_statement_for_receipt_id_tx(
         return Ok(());
     }
 
-    let row = tx
-        .query_row(
-            "SELECT seq, raw_json FROM chio_tool_receipts WHERE receipt_id = ?1",
-            params![receipt_id],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    let Some((seq, raw_json)) = row else {
+    let Some(receipt) = receipt else {
         return Ok(());
     };
-    let receipt = decode_verified_chio_receipt(
-        &raw_json,
-        "persisted tool receipt",
-        Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-    )?;
-    let Some(governed) = extract_governed_transaction_metadata(&receipt) else {
-        refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, receipt_id)?;
-        return Ok(());
-    };
-    let Some(call_chain) = governed.call_chain.as_ref() else {
+    let Some(call_chain) = governed
+        .as_ref()
+        .and_then(|stored| stored.transaction.call_chain.as_ref())
+    else {
         refresh_receipt_lineage_rows_for_parent_receipt_tx(tx, receipt_id)?;
         return Ok(());
     };

@@ -123,12 +123,13 @@ impl SqliteReceiptStore {
             "persisted tool receipt",
             Some(u64::try_from(seq.max(0)).unwrap_or_default()),
         )?;
-        let governed = extract_governed_transaction_metadata(&receipt).ok_or_else(|| {
-            ReceiptStoreError::Conflict(format!(
-                "receipt {receipt_id} does not carry governed transaction metadata"
-            ))
-        })?;
-        if governed.metered_billing.is_none() {
+        let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+            .ok_or_else(|| {
+                ReceiptStoreError::Conflict(format!(
+                    "receipt {receipt_id} does not carry governed transaction metadata"
+                ))
+            })?;
+        if governed.transaction.metered_billing.is_none() {
             return Err(ReceiptStoreError::Conflict(format!(
                 "receipt {receipt_id} does not carry metered billing context"
             )));
@@ -319,13 +320,14 @@ impl SqliteReceiptStore {
                 "persisted tool receipt",
                 Some(u64::try_from(seq.max(0)).unwrap_or_default()),
             )?;
-            let governed = extract_governed_transaction_metadata(&receipt).ok_or_else(|| {
-                ReceiptStoreError::Canonical(format!(
-                    "receipt {} is missing governed transaction metadata",
-                    receipt.id
-                ))
-            })?;
-            let metered = governed.metered_billing.ok_or_else(|| {
+            let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+                .ok_or_else(|| {
+                    ReceiptStoreError::Canonical(format!(
+                        "receipt {} is missing governed transaction metadata",
+                        receipt.id
+                    ))
+                })?;
+            let metered = governed.transaction.metered_billing.ok_or_else(|| {
                 ReceiptStoreError::Canonical(format!(
                     "receipt {} is missing metered billing metadata",
                     receipt.id

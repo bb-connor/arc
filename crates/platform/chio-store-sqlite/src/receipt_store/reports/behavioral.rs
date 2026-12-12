@@ -346,6 +346,8 @@ impl SqliteReceiptStore {
         &self,
         receipt: ChioReceipt,
     ) -> Result<BehavioralFeedReceiptRow, ReceiptStoreError> {
+        let governed_projection = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+            .map(sanitize_governed_transaction_projection);
         let attribution = extract_receipt_attribution(&receipt);
         let lineage = if attribution.subject_key.is_none() || attribution.issuer_key.is_none() {
             self.get_combined_lineage(&receipt.capability_id)?
@@ -353,13 +355,9 @@ impl SqliteReceiptStore {
             None
         };
         let financial = extract_financial_metadata(&receipt);
-        let governed = extract_governed_transaction_metadata(&receipt);
-        let governed_projection = governed
+        let metered_reconciliation = governed_projection
             .as_ref()
-            .map(|metadata| sanitize_governed_transaction_projection(&receipt, metadata));
-        let metered_reconciliation = governed
-            .as_ref()
-            .and_then(|metadata| metadata.metered_billing.as_ref())
+            .and_then(|projection| projection.strong.metered_billing.as_ref())
             .map(|metered| {
                 let evidence = self.load_metered_billing_evidence_record(&receipt.id)?;
                 let reconciliation_state = self

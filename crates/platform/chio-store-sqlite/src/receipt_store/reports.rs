@@ -57,26 +57,11 @@ struct PersistedLineageReferences {
     session_anchor_id: Option<String>,
 }
 
-fn extract_governed_transaction_diagnostics(
-    receipt: &ChioReceipt,
-) -> Option<GovernedTransactionDiagnostics> {
-    let diagnostics = receipt
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get("governed_transaction_diagnostics"))
-        .cloned()
-        .and_then(|value| serde_json::from_value::<GovernedTransactionDiagnostics>(value).ok())
-        .unwrap_or_default();
-
-    (!diagnostics.is_empty()).then_some(diagnostics)
-}
-
 fn sanitize_governed_transaction_projection(
-    receipt: &ChioReceipt,
-    governed: &GovernedTransactionReceiptMetadata,
+    stored: StoredGovernedTransaction,
 ) -> GovernedTransactionProjection {
-    let mut strong = governed.clone();
-    let mut diagnostics = extract_governed_transaction_diagnostics(receipt).unwrap_or_default();
+    let mut strong = stored.transaction;
+    let mut diagnostics = stored.diagnostics.unwrap_or_default();
 
     if let Some(call_chain) = strong
         .call_chain
@@ -221,5 +206,217 @@ fn require_admin_receipt_read_context(
         None => Err(ReceiptStoreError::ReadBoundary(format!(
             "{surface} requires an explicit receipt read context"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod governed_metadata_tests {
+    use super::{
+        authorization_transaction_context_from_projection, extract_governed_transaction_metadata,
+        sanitize_governed_transaction_projection, GovernedProvenanceEvidenceClass,
+        ReceiptStoreError,
+    };
+    use serde_json::{json, Value};
+
+    const INVALID_TRANSACTION: &str = "invalid stored governed transaction metadata";
+    const INVALID_DIAGNOSTICS: &str = "invalid stored governed transaction diagnostics";
+
+    fn transaction() -> Value {
+        json!({
+            "intent_id": "intent",
+            "intent_hash": "hash",
+            "purpose": "audit",
+            "server_id": "server",
+            "tool_name": "tool"
+        })
+    }
+
+    fn chain(class: &str, sources: &[&str]) -> Value {
+        json!({
+            "chainId": "chain",
+            "parentRequestId": "parent",
+            "originSubject": "origin",
+            "delegatorSubject": "delegator",
+            "evidenceClass": class,
+            "evidenceSources": sources
+        })
+    }
+
+    fn with_chain(chain: &Value) -> Value {
+        let mut transaction = transaction();
+        transaction["call_chain"] = chain.clone();
+        transaction
+    }
+
+    fn assert_refused(stored: Value, expected: &str) {
+        let original = stored.clone();
+        assert!(matches!(
+            extract_governed_transaction_metadata(Some(&stored)),
+            Err(ReceiptStoreError::Canonical(message)) if message == expected
+        ));
+        assert_eq!(stored, original);
+    }
+
+    #[test]
+    fn stored_governed_metadata_distinguishes_absence_from_corruption(
+    ) -> Result<(), ReceiptStoreError> {
+        assert!(extract_governed_transaction_metadata(None)?.is_none());
+        assert!(extract_governed_transaction_metadata(Some(&json!({"other": 1})))?.is_none());
+        let stored = json!({"governed_transaction": transaction()});
+        let governed = extract_governed_transaction_metadata(Some(&stored))?
+            .ok_or_else(|| ReceiptStoreError::Canonical("missing positive control".into()))?;
+        assert_eq!(governed.transaction.intent_id, "intent");
+        assert!(governed.diagnostics.is_none());
+
+        for value in [Value::Null, json!("private-value"), json!(42), json!([])] {
+            assert_refused(json!({"governed_transaction": value}), INVALID_TRANSACTION);
+            assert_refused(
+                json!({
+                    "governed_transaction": transaction(),
+                    "governed_transaction_diagnostics": value
+                }),
+                INVALID_DIAGNOSTICS,
+            );
+        }
+        assert_refused(json!({"governed_transaction": {}}), INVALID_TRANSACTION);
+        let mut wrong_field = transaction();
+        wrong_field["callChain"] = chain("asserted", &["upstream_delegator_proof"]);
+        assert_refused(
+            json!({"governed_transaction": wrong_field}),
+            INVALID_TRANSACTION,
+        );
+        assert_refused(
+            json!({"governed_transaction": with_chain(&Value::Null)}),
+            INVALID_TRANSACTION,
+        );
+        assert_refused(
+            json!({"governed_transaction_diagnostics": {}}),
+            INVALID_DIAGNOSTICS,
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stored_governed_lineage_keeps_local_and_asserted_evidence_separate(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let observed = chain("observed", &["session_parent_request_lineage"]);
+        let stored = json!({
+            "governed_transaction": with_chain(&observed),
+            "governed_transaction_diagnostics": {"lineageReferences": {"sessionAnchorId": "anchor"}}
+        });
+        let projected = sanitize_governed_transaction_projection(
+            extract_governed_transaction_metadata(Some(&stored))?.ok_or("missing transaction")?,
+        );
+        let local = projected
+            .strong
+            .call_chain
+            .as_ref()
+            .ok_or("missing observed chain")?;
+        assert_eq!(
+            local.evidence_class,
+            GovernedProvenanceEvidenceClass::Observed
+        );
+        assert_eq!(local.evidence_sources.len(), 1);
+        assert_eq!(
+            projected
+                .diagnostics
+                .ok_or("missing diagnostics")?
+                .lineage_references
+                .session_anchor_id
+                .as_deref(),
+            Some("anchor")
+        );
+
+        let asserted = chain("asserted", &[]);
+        let stored = json!({
+            "governed_transaction": with_chain(&asserted),
+            "governed_transaction_diagnostics": {"assertedCallChain": asserted}
+        });
+        let projected = sanitize_governed_transaction_projection(
+            extract_governed_transaction_metadata(Some(&stored))?.ok_or("missing transaction")?,
+        );
+        assert!(projected.strong.call_chain.is_none());
+        let context = authorization_transaction_context_from_projection(&projected);
+        assert_eq!(
+            context
+                .call_chain
+                .ok_or("missing assertion")?
+                .evidence_class,
+            GovernedProvenanceEvidenceClass::Asserted
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stored_governed_retired_and_unknown_evidence_fail_before_projection() {
+        let local = chain("observed", &["session_parent_request_lineage"]);
+        for bad in ["upstream_delegator_proof", "private-unknown-source"] {
+            for class in ["asserted", "observed", "verified"] {
+                let rejected = chain(class, &["session_parent_request_lineage", bad]);
+                assert_refused(
+                    json!({"governed_transaction": with_chain(&rejected)}),
+                    INVALID_TRANSACTION,
+                );
+                assert_refused(
+                    json!({
+                        "governed_transaction": with_chain(&local),
+                        "governed_transaction_diagnostics": {"assertedCallChain": rejected}
+                    }),
+                    INVALID_DIAGNOSTICS,
+                );
+            }
+        }
+        for (field, value) in [
+            ("upstreamProof", Value::Null),
+            ("upstreamProof", json!({"payload": "private-proof"})),
+            ("continuationTokenId", Value::Null),
+            ("continuationTokenId", json!("private-token")),
+        ] {
+            let mut rejected = chain("asserted", &[]);
+            rejected[field] = value;
+            assert_refused(
+                json!({"governed_transaction": with_chain(&rejected)}),
+                INVALID_TRANSACTION,
+            );
+            assert_refused(
+                json!({
+                    "governed_transaction": with_chain(&local),
+                    "governed_transaction_diagnostics": {"assertedCallChain": rejected}
+                }),
+                INVALID_DIAGNOSTICS,
+            );
+        }
+    }
+
+    #[test]
+    fn stored_governed_diagnostics_cannot_substitute_or_upgrade_assertions() {
+        for diagnostics in [
+            json!({"assertedCallChain": null}),
+            json!({"assertedCallChain": []}),
+            json!({"assertedCallChain": chain("observed", &["session_parent_request_lineage"])}),
+            json!({"assertedCallChain": chain("verified", &["capability_origin_subject"])}),
+            json!({"lineageReferences": []}),
+            json!({"lineageReferences": {"sessionAnchorId": " "}}),
+            json!({"lineageReferences": {"private-unknown-member": "private-value"}}),
+            json!({"private-unknown-member": "private-value"}),
+        ] {
+            assert_refused(
+                json!({
+                    "governed_transaction": transaction(),
+                    "governed_transaction_diagnostics": diagnostics
+                }),
+                INVALID_DIAGNOSTICS,
+            );
+        }
+
+        let mut changed = chain("asserted", &[]);
+        changed["parentRequestId"] = json!("private-substitution");
+        assert_refused(
+            json!({
+                "governed_transaction": with_chain(&chain("asserted", &[])),
+                "governed_transaction_diagnostics": {"assertedCallChain": changed}
+            }),
+            INVALID_DIAGNOSTICS,
+        );
     }
 }

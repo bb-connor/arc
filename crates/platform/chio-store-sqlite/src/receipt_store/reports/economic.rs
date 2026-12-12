@@ -167,22 +167,20 @@ impl SqliteReceiptStore {
                 "persisted tool receipt",
                 Some(u64::try_from(seq.max(0)).unwrap_or_default()),
             )?;
-            let governed = extract_governed_transaction_metadata(&receipt).ok_or_else(|| {
+            let governed = extract_governed_transaction_metadata(receipt.metadata.as_ref())?
+                .ok_or_else(|| {
+                    ReceiptStoreError::Canonical(format!(
+                        "receipt {} is missing governed transaction metadata",
+                        receipt.id
+                    ))
+                })?
+                .transaction;
+            let economic_authorization = governed.economic_authorization.ok_or_else(|| {
                 ReceiptStoreError::Canonical(format!(
-                    "receipt {} is missing governed transaction metadata",
+                    "receipt {} is missing economic authorization metadata",
                     receipt.id
                 ))
             })?;
-            let economic_authorization = governed
-                .economic_authorization
-                .clone()
-                .or_else(|| extract_economic_authorization_metadata(&receipt))
-                .ok_or_else(|| {
-                    ReceiptStoreError::Canonical(format!(
-                        "receipt {} is missing economic authorization metadata",
-                        receipt.id
-                    ))
-                })?;
             let financial = extract_financial_metadata(&receipt);
             let settlement_reconciliation_state =
                 parse_settlement_reconciliation_state(&settlement_reconciliation_state_text)?;
