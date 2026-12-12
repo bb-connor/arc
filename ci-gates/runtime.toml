@@ -46,7 +46,8 @@ kind = "spine"
 fixture_dir = "examples/chio-3vendor/fixtures/runtime-spine"
 # The spine schema-only block runs the spine-fixtures facet first, then validates
 # the two attest fixtures below (handled by the spine_fixtures recursion in the
-# handler). The full admission pipeline and its negative assertions are imperative.
+# handler). The signed-input pipeline is imperative; the admission refusals run
+# in the runtime-core and chio-kernel test suites.
 validate = [
   { schema = "spec/schemas/chio-attest/v1/proof-package.schema.json", doc = "examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json" },
   { schema = "spec/schemas/chio-attest/v1/verifier-report.schema.json", doc = "examples/chio-3vendor/fixtures/verifier-report.json" },
