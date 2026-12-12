@@ -628,25 +628,57 @@ pub(crate) fn validate_adopted_claim_log_delta(
     Ok(())
 }
 
+/// Which key a claim-log receipt's signature is verified under.
+#[derive(Clone, Copy)]
+enum ClaimRowSigner<'a> {
+    /// The receipt's own embedded key: integrity of an already-built range.
+    Embedded,
+    /// An enrolled key of the trusted kernel set: the range a new checkpoint
+    /// will sign over.
+    Trusted(&'a chio_kernel::TrustedKernelKeys),
+}
+
 fn verified_bytes_and_signer_from_claim_log_row(
     receipt_kind: &str,
     raw_json: &str,
     entry_seq: u64,
+    signer: ClaimRowSigner<'_>,
 ) -> Result<(Vec<u8>, chio_core::crypto::PublicKey), ReceiptStoreError> {
     match receipt_kind {
         "tool_receipt" => {
-            let receipt =
-                decode_verified_chio_receipt(raw_json, "claim-log tool receipt", Some(entry_seq))?;
+            let receipt = match signer {
+                ClaimRowSigner::Embedded => decode_verified_chio_receipt(
+                    raw_json,
+                    "claim-log tool receipt",
+                    Some(entry_seq),
+                )?,
+                ClaimRowSigner::Trusted(trusted) => decode_trusted_chio_receipt(
+                    raw_json,
+                    "claim-log tool receipt",
+                    Some(entry_seq),
+                    trusted,
+                )
+                .map_err(signed_artifact_refusal)?,
+            };
             let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
                 .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
             Ok((bytes, receipt.kernel_key))
         }
         "child_receipt" => {
-            let receipt = decode_verified_child_receipt(
-                raw_json,
-                "claim-log child receipt",
-                Some(entry_seq),
-            )?;
+            let receipt = match signer {
+                ClaimRowSigner::Embedded => decode_verified_child_receipt(
+                    raw_json,
+                    "claim-log child receipt",
+                    Some(entry_seq),
+                )?,
+                ClaimRowSigner::Trusted(trusted) => decode_trusted_child_receipt(
+                    raw_json,
+                    "claim-log child receipt",
+                    Some(entry_seq),
+                    trusted,
+                )
+                .map_err(signed_artifact_refusal)?,
+            };
             let bytes = chio_core::canonical::canonical_json_bytes(&receipt)
                 .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
             Ok((bytes, receipt.kernel_key))
@@ -667,6 +699,28 @@ pub(crate) fn load_claim_tree_canonical_bytes_range(
         start_entry_seq,
         end_entry_seq,
         "range",
+        ClaimRowSigner::Embedded,
+        |_, _, _| Ok(()),
+    )
+}
+
+/// The canonical bytes of a range a new checkpoint will sign over. Every
+/// receipt in the range must carry a key of `trusted` and verify in full under
+/// that enrolled key. One receipt that does not refuses the whole range with
+/// [`chio_kernel::ReceiptTrustError::UnverifiedReceiptInSignedArtifact`]: a
+/// contiguous Merkle range cannot skip a row, so it is never filtered.
+pub(crate) fn load_trusted_claim_tree_canonical_bytes_range(
+    connection: &Connection,
+    start_entry_seq: u64,
+    end_entry_seq: u64,
+    trusted: &chio_kernel::TrustedKernelKeys,
+) -> Result<Vec<(u64, Vec<u8>)>, ReceiptStoreError> {
+    load_verified_claim_tree_range(
+        connection,
+        start_entry_seq,
+        end_entry_seq,
+        "trusted checkpoint range",
+        ClaimRowSigner::Trusted(trusted),
         |_, _, _| Ok(()),
     )
 }
@@ -683,6 +737,7 @@ pub(crate) fn load_checkpoint_claim_tree_canonical_bytes_range(
         checkpoint.body.batch_start_seq,
         checkpoint.body.batch_end_seq,
         "checkpoint signer binding",
+        ClaimRowSigner::Embedded,
         |receipt_kind, entry_seq, key| {
             if let Some(expected_key) = range_signer.as_ref() {
                 if expected_key != key {
@@ -723,6 +778,7 @@ fn load_verified_claim_tree_range(
     start_entry_seq: u64,
     end_entry_seq: u64,
     context: &str,
+    signer: ClaimRowSigner<'_>,
     mut verify_signer: impl FnMut(
         &str,
         u64,
@@ -770,8 +826,12 @@ fn load_verified_claim_tree_range(
         if entry_seq != expected_seq {
             return Err(gap());
         }
-        let (bytes, signer) =
-            verified_bytes_and_signer_from_claim_log_row(&receipt_kind, &raw_json, entry_seq)?;
+        let (bytes, signer) = verified_bytes_and_signer_from_claim_log_row(
+            &receipt_kind,
+            &raw_json,
+            entry_seq,
+            signer,
+        )?;
         verify_signer(&receipt_kind, entry_seq, &signer)?;
         result.push((entry_seq, bytes));
         expected_seq += 1;

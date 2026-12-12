@@ -114,6 +114,11 @@ pub struct TrustServiceConfig {
     /// Trusted capital execution authority keys. `None` refuses every
     /// capital issuance that carries an authority chain.
     pub capital_authority: Option<TrustedCapitalAuthority>,
+    /// Enrolled kernel public keys (`--trusted-kernel-key`). Receipt append,
+    /// cluster replication and every stored-receipt consumer pin this set.
+    /// `None` is the empty set: startup refuses it when receipts are
+    /// admitted, and consumers report it as an explicit error.
+    pub trusted_kernel_keys: Option<chio_kernel::TrustedKernelKeys>,
     /// Process memory budget for the trust control service. Its
     /// `admission_key_cap` bounds the federation admission rate limiter, so
     /// lowering it here actually tightens that guard rather than being silently
@@ -224,6 +229,11 @@ impl TrustServiceConfig {
         {
             return Err(CliError::cli_other_error(
                 "authority keyring receipt anchors require --authority-keyring-config".to_string(),
+            ));
+        }
+        if self.admits_receipts() && self.trusted_kernel_keys.is_none() {
+            return Err(CliError::cli_other_error(
+                crate::trust_control::TRUSTED_KERNEL_KEYS_REQUIRED.to_string(),
             ));
         }
         if self.cluster_sync_interval.is_zero() {
@@ -374,9 +384,54 @@ mod service_config_tests {
             authority_replication_max_future_skew_seconds: 0,
             roster_policy: None,
             capital_authority: None,
+            trusted_kernel_keys: Some(chio_kernel::TrustedKernelKeys::single(
+                Keypair::from_seed(&[0x60; 32]).public_key(),
+            )),
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             finding_market: None,
         }
+    }
+
+    #[test]
+    fn append_route_and_replication_refuse_to_start_with_an_empty_kernel_set() {
+        let mut with_receipt_store = base_config();
+        with_receipt_store.trusted_kernel_keys = None;
+        with_receipt_store.receipt_db_path = Some(PathBuf::from("receipts.sqlite3"));
+        let error = with_receipt_store
+            .validate()
+            .test_expect_err("a receipt store with no enrolled kernel must not start");
+        assert!(error
+            .to_string()
+            .contains(crate::trust_control::TRUSTED_KERNEL_KEYS_REQUIRED));
+
+        with_receipt_store.trusted_kernel_keys = Some(chio_kernel::TrustedKernelKeys::single(
+            Keypair::from_seed(&[0x61; 32]).public_key(),
+        ));
+        with_receipt_store
+            .validate()
+            .test_expect("an enrolled kernel set admits the receipt store");
+
+        // Without a receipt store or peers nothing is admitted, so nothing
+        // needs enrolling.
+        let mut admits_nothing = base_config();
+        admits_nothing.trusted_kernel_keys = None;
+        admits_nothing
+            .validate()
+            .test_expect("a service that admits no receipts needs no kernel set");
+
+        let mut clustered = base_config();
+        clustered.trusted_kernel_keys = None;
+        set_test_peers(
+            &mut clustered,
+            "https://self.example",
+            &["https://peer.example"],
+        );
+        let error = clustered
+            .validate()
+            .test_expect_err("replication with no enrolled kernel must not start");
+        assert!(error
+            .to_string()
+            .contains(crate::trust_control::TRUSTED_KERNEL_KEYS_REQUIRED));
     }
 
     #[test]

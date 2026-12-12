@@ -338,6 +338,21 @@ pub(crate) fn apply_cluster_snapshot(
     recover_cluster_snapshot(state, peer_url, snapshot, context)?
 }
 
+/// A snapshot receipt outside the local enrolled kernel set refuses the
+/// snapshot's receipt streams. Revocations already applied stay applied.
+fn snapshot_admission_error(error: &ReceiptTrustError, seq: u64) -> CliError {
+    match error {
+        ReceiptTrustError::TrustedKernelSetEmpty => {
+            CliError::cli_other_error(crate::trust_control::TRUSTED_KERNEL_KEYS_REQUIRED)
+        }
+        ReceiptTrustError::UnenrolledKernelKey { .. }
+        | ReceiptTrustError::InvalidSignature { .. }
+        | ReceiptTrustError::UnverifiedReceiptInSignedArtifact { .. } => CliError::cli_other_error(
+            PeerProtocolError::UnenrolledKernelReceipt { seq }.to_string(),
+        ),
+    }
+}
+
 /// Recovers every replicated stream in a peer's full snapshot: revocations,
 /// receipts, lineage, budgets, the cluster fence and the peer cursors. The
 /// signed authority envelope is imported after the streams and its outcome is
@@ -383,13 +398,31 @@ pub(super) fn recover_cluster_snapshot(
     }
 
     if let Some(store) = state.receipt_store.as_deref() {
-        for record in &tool_receipts {
-            let receipt: ChioReceipt = serde_json::from_value(record.receipt.clone())?;
-            store.append_chio_receipt(&receipt)?;
+        // Admit every snapshot receipt under the local enrolled kernel set
+        // before storing any of them.
+        let tool_receipts = tool_receipts
+            .iter()
+            .map(|record| {
+                let receipt: ChioReceipt = serde_json::from_value(record.receipt.clone())?;
+                admit_tool_receipt(&state.config, &receipt)
+                    .map_err(|error| snapshot_admission_error(&error, record.seq))?;
+                Ok(receipt)
+            })
+            .collect::<Result<Vec<_>, CliError>>()?;
+        let child_receipts = child_receipts
+            .iter()
+            .map(|record| {
+                let receipt: ChildRequestReceipt = serde_json::from_value(record.receipt.clone())?;
+                admit_child_receipt(&state.config, &receipt)
+                    .map_err(|error| snapshot_admission_error(&error, record.seq))?;
+                Ok(receipt)
+            })
+            .collect::<Result<Vec<_>, CliError>>()?;
+        for receipt in &tool_receipts {
+            store.append_chio_receipt(receipt)?;
         }
-        for record in &child_receipts {
-            let receipt: ChildRequestReceipt = serde_json::from_value(record.receipt.clone())?;
-            store.append_child_receipt(&receipt)?;
+        for receipt in &child_receipts {
+            store.append_child_receipt(receipt)?;
         }
         for record in &lineage {
             store

@@ -135,6 +135,17 @@ pub(crate) struct Cli {
     #[arg(long, global = true)]
     pub(crate) authority_db: Option<PathBuf>,
 
+    /// Enrolled kernel public key (hex). Repeat for each key. `trust serve`
+    /// admits and counts only receipts signed by an enrolled key, and a local
+    /// command that reads stored receipts into a report or signed artifact
+    /// requires at least one. Nothing is enrolled implicitly.
+    #[arg(
+        long = "trusted-kernel-key",
+        value_name = "PUBLIC_KEY_HEX",
+        global = true
+    )]
+    pub(crate) trusted_kernel_keys: Vec<String>,
+
     /// Optional SQLite database path for durable shared capability budget state.
     #[arg(long, global = true)]
     pub(crate) budget_db: Option<PathBuf>,

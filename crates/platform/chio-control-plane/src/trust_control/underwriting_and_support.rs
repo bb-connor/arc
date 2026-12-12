@@ -985,19 +985,16 @@ pub fn build_signed_underwriting_policy_input(
     authority_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedUnderwritingPolicyInput, CliError> {
-    // Load the signing keypair up front so its public key can anchor the
-    // reputation scoring trust set; an empty set would silently filter every
-    // signed receipt out (see chio-reputation::receipt_integrity_valid).
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let report = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        &trusted_kernel_keys,
+        trusted,
     )
     .map_err(CliError::from)?;
     SignedUnderwritingPolicyInput::sign(report, &keypair).map_err(Into::into)
@@ -1008,7 +1005,7 @@ pub fn build_underwriting_decision_report(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<UnderwritingDecisionReport, CliError> {
     build_underwriting_decision_report_from_store(
         receipt_store,
@@ -1016,7 +1013,7 @@ pub fn build_underwriting_decision_report(
         certification_registry_file,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1027,7 +1024,7 @@ pub(crate) fn build_underwriting_decision_report_from_store(
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<UnderwritingDecisionReport, TrustHttpError> {
     let input = build_underwriting_policy_input(
         receipt_store,
@@ -1035,7 +1032,7 @@ pub(crate) fn build_underwriting_decision_report_from_store(
         certification_registry_file,
         query,
         read_context,
-        trusted_kernel_keys,
+        trusted,
     )?;
     let policy = UnderwritingDecisionPolicy::default();
     chio_kernel::evaluate_underwriting_policy_input(input, &policy)
@@ -1047,7 +1044,7 @@ pub fn build_underwriting_simulation_report(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     request: &UnderwritingSimulationRequest,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<UnderwritingSimulationReport, CliError> {
     build_underwriting_simulation_report_from_store(
         receipt_store,
@@ -1055,7 +1052,7 @@ pub fn build_underwriting_simulation_report(
         certification_registry_file,
         request,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1066,7 +1063,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
     certification_registry_file: Option<&Path>,
     request: &UnderwritingSimulationRequest,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<UnderwritingSimulationReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let input = build_underwriting_policy_input(
@@ -1075,7 +1072,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
         certification_registry_file,
         &request.query,
         read_context,
-        trusted_kernel_keys,
+        trusted,
     )?;
     let default_evaluation = chio_kernel::evaluate_underwriting_policy_input(
         input.clone(),
@@ -1104,6 +1101,7 @@ pub fn issue_signed_underwriting_decision(
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedUnderwritingDecision, CliError> {
     issue_signed_underwriting_decision_detailed(
         receipt_store,
@@ -1115,6 +1113,7 @@ pub fn issue_signed_underwriting_decision(
         supersedes_decision_id,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         None,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1129,23 +1128,21 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     supersedes_decision_id: Option<&str>,
     read_context: chio_kernel::ReceiptReadContext,
     fiscal_runtime: Option<&TrustFiscalRuntime>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedUnderwritingDecision, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
-    // Load the signing keypair first so its public key anchors the reputation
-    // scoring trust set (chio-reputation::receipt_integrity_valid fails closed
-    // on an empty set, which would zero out the reputation contribution).
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let report = build_underwriting_decision_report_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         query,
         read_context.clone(),
-        &trusted_kernel_keys,
+        trusted,
     )?;
-    let quoted_exposure = build_underwriting_quoted_exposure(receipt_store, query, read_context)?;
+    let quoted_exposure =
+        build_underwriting_quoted_exposure(receipt_store, query, read_context, trusted)?;
     let issued_at = clock_now;
     let mut artifact = if let Some(runtime) = fiscal_runtime {
         runtime
@@ -1361,6 +1358,7 @@ fn build_underwriting_quoted_exposure(
     receipt_store: &SqliteReceiptStore,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
+    trusted: &TrustedKernelKeys,
 ) -> Result<UnderwritingQuotedExposure, TrustHttpError> {
     let normalized_query = query.normalized();
     if let Err(message) = normalized_query.validate() {
@@ -1378,8 +1376,8 @@ fn build_underwriting_quoted_exposure(
         read_context: Some(read_context),
     };
     let (_, _, _, selection) = receipt_store
-        .query_behavioral_feed_receipts(&behavioral_query)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+        .query_behavioral_feed_receipts(&behavioral_query, trusted)
+        .map_err(receipt_consumer_http_error)?;
 
     let mut max_by_currency = BTreeMap::<String, MonetaryAmount>::new();
     for amount in selection
@@ -1488,17 +1486,8 @@ mod behavioral_signing_custody_tests;
 mod underwriting_and_support_tests {
     use super::*;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use chio_test_support::prelude::*;
-
-    fn unique_temp_path(prefix: &str, extension: &str) -> std::path::PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .test_unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("{prefix}-{nonce}.{extension}"))
-    }
 
     #[test]
     fn behavioral_feed_signer_uses_local_db_seed_after_replica_snapshot() {
@@ -1569,99 +1558,5 @@ mod underwriting_and_support_tests {
         )
         .test_unwrap_err();
         assert!(error.contains("compliance report subject mismatch"));
-    }
-
-    fn minimal_trust_service_config() -> TrustServiceConfig {
-        TrustServiceConfig {
-            transport: Default::default(),
-            listen: "127.0.0.1:0".parse().test_unwrap(),
-            access: crate::trust_control::caller_credentials::tests::test_access("token"),
-            receipt_db_path: None,
-            receipt_query_snapshot_quota_bytes: 2_147_483_648,
-            revocation_db_path: None,
-            authority_seed_path: None,
-            authority_db_path: None,
-            authority_keyring_config_path: None,
-            authority_keyring_receipt_anchor_root: None,
-            budget_db_path: None,
-            cluster_peer_replay_db_path: None,
-            joint_authority_db_path: None,
-            fiscal_runtime: None,
-            enterprise_providers_file: None,
-            federation_policies_file: None,
-            scim_lifecycle_file: None,
-            verifier_policies_file: None,
-            verifier_challenge_db_path: None,
-            passport_statuses_file: None,
-            revocation_partners_file: None,
-            passport_issuance_offers_file: None,
-            certification_registry_file: None,
-            certification_discovery_file: None,
-            issuance_policy: None,
-            runtime_assurance_policy: None,
-            advertise_url: None,
-            allow_local_peer_urls: false,
-            certification_public_metadata_ttl_seconds: 900,
-            cluster_sync_interval: Duration::from_millis(200),
-            authority_replication_max_future_skew_seconds: 0,
-            roster_policy: None,
-            capital_authority: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            finding_market: None,
-        }
-    }
-
-    #[test]
-    fn trusted_kernel_keys_none_without_authority_material() {
-        let keys =
-            trusted_kernel_keys_from_service_config(&minimal_trust_service_config()).test_unwrap();
-        assert_eq!(keys, None);
-    }
-
-    #[test]
-    fn trusted_kernel_keys_loads_configured_authority_seed() {
-        let seed_path = unique_temp_path("chio-trusted-kernel-seed", "yaml");
-        let keypair = load_or_create_authority_keypair(&seed_path).test_unwrap();
-        let mut config = minimal_trust_service_config();
-        config.authority_seed_path = Some(seed_path.clone());
-
-        let keys = trusted_kernel_keys_from_service_config(&config).test_unwrap();
-        assert_eq!(
-            keys,
-            Some(vec![keypair.public_key().to_hex()]),
-            "configured authority seed must surface the local kernel key"
-        );
-
-        let _ = fs::remove_file(seed_path);
-    }
-
-    #[test]
-    fn trusted_kernel_keys_propagates_malformed_authority_seed_failure() {
-        let seed_path = unique_temp_path("chio-trusted-kernel-bad-seed", "yaml");
-        fs::write(&seed_path, "not-a-valid-seed").test_unwrap();
-        let mut config = minimal_trust_service_config();
-        config.authority_seed_path = Some(seed_path.clone());
-
-        let error = trusted_kernel_keys_from_service_config(&config).test_unwrap_err();
-        let message = error.to_string();
-        assert!(
-            !message.is_empty(),
-            "malformed authority seed must fail at load time"
-        );
-
-        let _ = fs::remove_file(seed_path);
-    }
-
-    #[test]
-    fn trusted_kernel_keys_rejects_dual_authority_sources() {
-        let mut config = minimal_trust_service_config();
-        config.authority_seed_path = Some(unique_temp_path("chio-trusted-kernel-seed", "yaml"));
-        config.authority_db_path = Some(unique_temp_path("chio-trusted-kernel-db", "sqlite"));
-
-        let error = trusted_kernel_keys_from_service_config(&config).test_unwrap_err();
-        assert!(
-            error.to_string().contains("not both"),
-            "dual authority sources must fail closed"
-        );
     }
 }

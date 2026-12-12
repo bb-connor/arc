@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -29,7 +31,7 @@ use chio_kernel::{
     BudgetStore, CapabilityAuthority, FederatedEvidenceShareImport, LocalCapabilityAuthority,
     ReceiptStore, StoredToolReceipt,
 };
-use chio_store_sqlite::{SqliteBudgetStore, SqliteCapabilityAuthority, SqliteReceiptStore};
+use chio_store_sqlite::{SqliteBudgetStore, SqliteReceiptStore};
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use reqwest::blocking::Client;
 
@@ -94,6 +96,7 @@ fn spawn_trust_service(
             "--policy",
             policy_path.to_str().expect("policy path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -135,6 +138,7 @@ fn create_passport(
             "--signing-seed-file",
             signing_seed_path.to_str().expect("signing seed path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run passport create");
     assert!(
@@ -430,10 +434,8 @@ fn trust_service_exposes_local_reputation_scorecard() {
     let budget_db_path = dir.join("budgets.sqlite3");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    // Receipts count only under an enrolled kernel key.
+    let kernel_kp = kernel_trust::enrolled_kernel();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -505,10 +507,8 @@ fn trust_service_exposes_reputation_compare_over_http() {
     let signing_seed_path = dir.join("authority-seed.txt");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    // Receipts count only under an enrolled kernel key.
+    let kernel_kp = kernel_trust::enrolled_kernel();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -582,7 +582,7 @@ fn cli_reputation_local_reports_policy_backed_scorecard() {
     let budget_db_path = dir.join("budgets.sqlite3");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = Keypair::generate();
+    let kernel_kp = kernel_trust::enrolled_kernel();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -602,6 +602,7 @@ fn cli_reputation_local_reports_policy_backed_scorecard() {
             "--policy",
             policy_path.to_str().expect("policy path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run chio reputation local");
     assert!(
@@ -634,7 +635,7 @@ fn cli_reputation_local_surfaces_imported_trust_guardrails() {
     let budget_db_path = dir.join("budgets.sqlite3");
     let authority_seed_path = dir.join("authority-seed.txt");
 
-    let kernel_kp = Keypair::generate();
+    let kernel_kp = kernel_trust::enrolled_kernel();
     std::fs::write(&authority_seed_path, kernel_kp.seed_hex()).expect("write authority seed");
     let subject_kp = Keypair::generate();
     let subject_hex =
@@ -677,6 +678,7 @@ fn cli_reputation_local_surfaces_imported_trust_guardrails() {
             "--subject-public-key",
             &subject_hex,
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run chio reputation local");
     assert!(
@@ -745,7 +747,7 @@ fn cli_reputation_compare_reports_drift_against_fresh_passport() {
     // signing keypair, sign the seeded receipts with it, and feed the same seed
     // to `passport create` (--signing-seed-file) and `reputation compare`
     // (--authority-seed-file).
-    let kernel_kp = Keypair::generate();
+    let kernel_kp = kernel_trust::enrolled_kernel();
     std::fs::write(&signing_seed_path, kernel_kp.seed_hex()).expect("write signing seed");
     let subject_kp = Keypair::generate();
     let subject_hex =
@@ -798,6 +800,7 @@ fn cli_reputation_compare_reports_drift_against_fresh_passport() {
             "--verifier-policy",
             verifier_policy_path.to_str().expect("verifier policy path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run chio reputation compare");
     assert!(
@@ -840,10 +843,8 @@ fn cli_reputation_compare_supports_control_service_local_view() {
     let signing_seed_path = dir.join("authority-seed.txt");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    // Receipts count only under an enrolled kernel key.
+    let kernel_kp = kernel_trust::enrolled_kernel();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -926,10 +927,8 @@ fn trust_service_reputation_views_include_imported_trust_provenance() {
     let signing_seed_path = dir.join("authority-seed.txt");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    // Receipts count only under an enrolled kernel key.
+    let kernel_kp = kernel_trust::enrolled_kernel();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -1026,10 +1025,8 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
     let budget_db_path = dir.join("budgets.sqlite3");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    // Receipts count only under an enrolled kernel key.
+    let kernel_kp = kernel_trust::enrolled_kernel();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);

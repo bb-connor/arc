@@ -54,7 +54,6 @@ use chio_core::receipt::evidence::{CapabilitySnapshot, EvidenceExportQuery, Rece
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     economics::SettlementStatus, lineage::ChildRequestReceipt,
-    metadata::ReceiptAttributionMetadata,
 };
 use chio_core::session::{
     ChioIdentityAssertion, EnterpriseIdentityContext, OperationTerminalState,
@@ -359,6 +358,8 @@ pub mod finding_verified_fix;
 mod ingress_lanes;
 #[path = "trust_control/passport_handlers.rs"]
 mod passport_handlers;
+#[path = "trust_control/receipt_admission.rs"]
+mod receipt_admission;
 #[path = "trust_control/receipt_handlers.rs"]
 mod receipt_handlers;
 #[path = "trust_control/receipt_query_service.rs"]
@@ -430,6 +431,14 @@ pub use self::finding_handlers::{
 pub(crate) use self::fiscal_handlers::*;
 pub(crate) use self::fiscal_runtime::*;
 pub(crate) use self::passport_handlers::*;
+pub(crate) use self::receipt_admission::{
+    admission_refusal, admit_child_receipt, admit_tool_receipt, receipt_consumer_error,
+    receipt_consumer_http_error, receipt_trust_http_error, ReceiptTrustError, TrustedKernelKeys,
+};
+pub use self::receipt_admission::{
+    parse_trusted_kernel_keys, require_trusted_kernel_keys, LOCAL_READ_REQUIRES_KERNEL_KEYS,
+    TRUSTED_KERNEL_KEYS_REQUIRED, UNENROLLED_KERNEL_RECEIPT,
+};
 pub(crate) use self::receipt_handlers::*;
 pub(crate) use self::receipt_snapshot_admin::{
     handle_receipt_query_snapshot_recovery, RECEIPT_QUERY_SNAPSHOT_RECOVERY_PATH,

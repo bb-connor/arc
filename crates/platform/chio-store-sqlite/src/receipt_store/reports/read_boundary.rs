@@ -133,6 +133,7 @@ impl ReportReadBudget {
         &mut self,
         connection: &Connection,
         row: &rusqlite::Row<'_>,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<(u64, ChioReceipt), ReceiptStoreError> {
         self.receipt_row()?;
         let seq = sqlite_positive_u64(row.get(0)?, "report receipt sequence")?;
@@ -170,6 +171,9 @@ impl ReportReadBudget {
         };
         self.decoded_text(raw)?;
         let receipt = decode_verified_chio_receipt(raw, self.surface, Some(seq))?;
+        // The SQL filter selected this row by its stored kernel_key_id; the
+        // signed receipt itself must carry an enrolled key and verify under it.
+        trusted.verify_tool_receipt(&receipt)?;
         projection::verify(connection, row, &receipt, self)?;
         Ok((seq, receipt))
     }

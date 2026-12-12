@@ -24,10 +24,13 @@ fn attempted_cost_is_exact_across_unsigned_boundaries_and_dimensions() {
     for (index, expected) in values.into_iter().enumerate() {
         let report = fixture
             .store
-            .query_receipt_analytics(&ReceiptAnalyticsQuery {
-                capability_id: Some(format!("cap-{index}")),
-                ..admin_query()
-            })
+            .query_receipt_analytics(
+                &ReceiptAnalyticsQuery {
+                    capability_id: Some(format!("cap-{index}")),
+                    ..admin_query()
+                },
+                &fixture.store.trust_every_stored_kernel_for_test(),
+            )
             .test_expect("exact attempted cost");
         assert_eq!(report.summary.total_receipts, 1);
         assert_eq!(report.summary.total_attempted_cost, expected);
@@ -55,7 +58,10 @@ fn attempted_cost_total_overflow_is_a_named_refusal() {
     );
     let error = fixture
         .store
-        .query_receipt_analytics(&admin_query())
+        .query_receipt_analytics(
+            &admin_query(),
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_expect_err("attempted total exceeds u64");
     assert!(matches!(error,
         ReceiptStoreError::Sqlite(rusqlite::Error::UserFunctionError(error))
@@ -73,7 +79,10 @@ fn absent_attempted_cost_contributes_zero() {
     );
     let report = fixture
         .store
-        .query_receipt_analytics(&admin_query())
+        .query_receipt_analytics(
+            &admin_query(),
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_expect("absent financial totals");
     assert_eq!(report.summary.total_receipts, 2);
     assert_eq!(report.summary.total_attempted_cost, 0);

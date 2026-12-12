@@ -198,6 +198,7 @@ fn test_credit_backtest_report_surfaces_drift_and_failure_modes() {
             "--stale-after-seconds",
             "432000",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run credit backtest CLI");
     assert!(
@@ -436,6 +437,7 @@ fn test_credit_bond_issue_and_list_surfaces() {
             "--limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run credit bond list CLI");
     assert!(
@@ -963,6 +965,7 @@ fn test_credit_bonded_execution_simulation_report_surfaces() {
                 .to_str()
                 .expect("kill switch policy path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run bonded execution simulation CLI");
     assert!(

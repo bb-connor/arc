@@ -2229,10 +2229,16 @@ fn maybe_build_checkpoint(
             ReceiptStoreError::Conflict("checkpoint end sequence exhausted".to_owned())
         })?;
         ensure_claim_log_range_contiguous(connection, start_seq, end_seq, "checkpoint range")?;
-        let receipt_bytes = load_claim_tree_canonical_bytes_range(connection, start_seq, end_seq)?
-            .into_iter()
-            .map(|(_, bytes)| bytes)
-            .collect::<Vec<_>>();
+        // A background checkpoint signs only over receipts of its own kernel.
+        let receipt_bytes = load_trusted_claim_tree_canonical_bytes_range(
+            connection,
+            start_seq,
+            end_seq,
+            &chio_kernel::TrustedKernelKeys::single(signer.keypair.public_key()),
+        )?
+        .into_iter()
+        .map(|(_, bytes)| bytes)
+        .collect::<Vec<_>>();
         let checkpoint_seq = head
             .checkpoint_seq()
             .checked_add(1)
@@ -3150,6 +3156,7 @@ fn receipt_store_error_snapshot(error: &ReceiptStoreError) -> ReceiptStoreError 
         ReceiptStoreError::ReadBoundary(message) => {
             ReceiptStoreError::ReadBoundary(message.clone())
         }
+        ReceiptStoreError::ReceiptTrust(error) => ReceiptStoreError::ReceiptTrust(error.clone()),
         ReceiptStoreError::Conflict(message) => ReceiptStoreError::Conflict(message.clone()),
         ReceiptStoreError::NotFound(message) => ReceiptStoreError::NotFound(message.clone()),
         ReceiptStoreError::Unsupported(message) => ReceiptStoreError::Unsupported(message.clone()),
@@ -3312,6 +3319,31 @@ impl SqliteReceiptStore {
         &self,
     ) -> Result<SqliteStoreConnection, ReceiptStoreError> {
         self.connection()
+    }
+
+    /// Enrol every kernel key that signed a stored tool receipt, for tests
+    /// whose subject is not receipt trust. A store with no tool receipt gets
+    /// one fresh key, which no stored receipt carries.
+    #[cfg(test)]
+    pub(crate) fn trust_every_stored_kernel_for_test(&self) -> chio_kernel::TrustedKernelKeys {
+        let keys = self
+            .connection()
+            .and_then(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT DISTINCT json_extract(raw_json, '$.kernel_key') FROM chio_tool_receipts",
+                )?;
+                let keys = statement
+                    .query_map([], |row| row.get::<_, Option<String>>(0))?
+                    .filter_map(|key| key.transpose())
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(keys)
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|key| chio_core::crypto::PublicKey::from_hex(&key).ok());
+        chio_kernel::TrustedKernelKeys::new(keys).unwrap_or_else(|_| {
+            chio_kernel::TrustedKernelKeys::single(Keypair::generate().public_key())
+        })
     }
 
     pub(crate) fn writer_handle(&self) -> WriterHandle {
@@ -3857,16 +3889,31 @@ impl SqliteReceiptStore {
         }
     }
 
+    /// Sign the next checkpoint over the claim log.
+    ///
+    /// Every receipt in the range is re-verified in full under an enrolled key
+    /// of `trusted` before the checkpoint is signed. One receipt that does not
+    /// verify refuses the checkpoint with
+    /// [`chio_kernel::ReceiptTrustError::UnverifiedReceiptInSignedArtifact`].
     pub fn create_next_receipt_checkpoint(
         &self,
         max_batch: u64,
         keypair: &Keypair,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         let keypair = keypair.clone();
+        let trusted = trusted.clone();
         let clock = self.clock.clone();
         let anchor = self.rollback_anchor.clone();
         self.writer_handle().run_write(move |connection| {
-            create_checkpoint_anchored(connection, max_batch, &keypair, anchor.as_deref(), &clock)
+            create_checkpoint_anchored(
+                connection,
+                max_batch,
+                &keypair,
+                &trusted,
+                anchor.as_deref(),
+                &clock,
+            )
         })
     }
 

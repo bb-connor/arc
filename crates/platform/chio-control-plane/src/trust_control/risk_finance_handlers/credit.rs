@@ -31,14 +31,17 @@ pub(crate) async fn handle_credit_scorecard_report(
         }
     };
 
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
     match build_credit_scorecard_report_with_context(
         receipt_store,
         state.config.budget_db_path.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
         read_context,
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => match SignedCreditScorecardReport::sign(report, &keypair) {
             Ok(signed) => Json::<SignedCreditScorecardReport>(signed).into_response(),
@@ -69,16 +72,9 @@ pub(crate) async fn handle_credit_facility_report(
         }
     };
 
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     match build_credit_facility_report_from_store(
         receipt_store,
@@ -86,7 +82,7 @@ pub(crate) async fn handle_credit_facility_report(
         state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => Json::<CreditFacilityReport>(report).into_response(),
         Err(error) => error.into_response(),
@@ -111,6 +107,10 @@ pub(crate) async fn handle_issue_credit_facility(
             );
         }
     };
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
 
     match issue_signed_credit_facility_detailed(CreditIssuanceArgs {
         receipt_store,
@@ -121,6 +121,7 @@ pub(crate) async fn handle_issue_credit_facility(
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
         supersedes_artifact_id: request.supersedes_facility_id.as_deref(),
+        trusted: &trusted,
     }) {
         Ok(facility) => Json::<SignedCreditFacility>(facility).into_response(),
         Err(error) => error.into_response(),
@@ -170,16 +171,9 @@ pub(crate) async fn handle_credit_bond_report(
         }
     };
 
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     match build_credit_bond_report_from_store(
         receipt_store,
@@ -187,7 +181,7 @@ pub(crate) async fn handle_credit_bond_report(
         state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => Json::<CreditBondReport>(report).into_response(),
         Err(error) => error.into_response(),
@@ -212,6 +206,10 @@ pub(crate) async fn handle_issue_credit_bond(
             );
         }
     };
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
 
     match issue_signed_credit_bond_detailed(CreditIssuanceArgs {
         receipt_store,
@@ -222,6 +220,7 @@ pub(crate) async fn handle_issue_credit_bond(
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
         supersedes_artifact_id: request.supersedes_bond_id.as_deref(),
+        trusted: &trusted,
     }) {
         Ok(bond) => Json::<SignedCreditBond>(bond).into_response(),
         Err(error) => error.into_response(),
@@ -290,7 +289,11 @@ pub(crate) async fn handle_credit_loss_lifecycle_report(
         Err(response) => return response,
     };
 
-    match build_credit_loss_lifecycle_report_from_store(&receipt_store, &query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match build_credit_loss_lifecycle_report_from_store(&receipt_store, &query, &trusted) {
         Ok(report) => Json::<CreditLossLifecycleReport>(report).into_response(),
         Err(error) => error.into_response(),
     }
@@ -315,12 +318,17 @@ pub(crate) async fn handle_issue_credit_loss_lifecycle(
         }
     };
 
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
     match issue_signed_credit_loss_lifecycle_detailed(
         receipt_store,
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
         &request,
         state.config.capital_authority.as_ref(),
+        &trusted,
     ) {
         Ok(event) => Json::<SignedCreditLossLifecycle>(event).into_response(),
         Err(error) => error.into_response(),
@@ -370,16 +378,9 @@ pub(crate) async fn handle_credit_backtest_report(
         }
     };
 
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     match build_credit_backtest_report_from_store(
         receipt_store,
@@ -387,7 +388,7 @@ pub(crate) async fn handle_credit_backtest_report(
         state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => Json::<CreditBacktestReport>(report).into_response(),
         Err(error) => error.into_response(),
@@ -426,6 +427,10 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
 
     match build_credit_provider_risk_package_from_store(
         receipt_store,
@@ -435,6 +440,7 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
         &keypair,
         &query,
         read_context,
+        &trusted,
     ) {
         Ok(report) => match SignedCreditProviderRiskPackage::sign(report, &keypair) {
             Ok(signed) => Json::<SignedCreditProviderRiskPackage>(signed).into_response(),

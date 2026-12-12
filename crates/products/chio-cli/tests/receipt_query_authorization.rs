@@ -260,6 +260,7 @@ fn test_authorization_context_report_and_cli() {
             "--limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run authorization-context CLI");
     assert!(
@@ -651,6 +652,7 @@ fn test_authorization_metadata_and_review_pack_surfaces() {
             "authorization-context",
             "metadata",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run authorization metadata CLI");
     assert!(
@@ -684,6 +686,7 @@ fn test_authorization_metadata_and_review_pack_surfaces() {
             "--limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run authorization review-pack CLI");
     assert!(

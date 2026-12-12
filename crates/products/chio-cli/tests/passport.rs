@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -705,6 +707,7 @@ fn passport_create_verify_and_present_roundtrip() {
             "--receipt-log-url",
             "https://trust.example.com/v1/receipts",
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run passport create");
 
@@ -1049,6 +1052,7 @@ fn passport_create_and_verify_surface_enterprise_identity_provenance() {
                 .expect("enterprise identity path"),
             "--require-checkpoints",
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run passport create");
 
@@ -1519,6 +1523,7 @@ fn passport_create_require_checkpoints_fails_for_uncheckpointed_receipts() {
             signing_seed_path.to_str().expect("seed path"),
             "--require-checkpoints",
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run passport create");
 
@@ -1615,6 +1620,7 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
             "--receipt-log-url",
             "https://trust.example.com/v1/receipts",
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run passport create");
     assert!(

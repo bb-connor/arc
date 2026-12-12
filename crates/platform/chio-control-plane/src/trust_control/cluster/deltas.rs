@@ -742,6 +742,25 @@ fn apply_revocation_page(
     Ok(applied)
 }
 
+/// A replicated receipt outside the local enrolled kernel set is a peer
+/// protocol failure, handled like a non-advancing page. An empty local set is
+/// a local configuration fault, which startup already refuses.
+fn admit_replicated(admission: Result<(), ReceiptTrustError>, seq: u64) -> Result<(), PullError> {
+    match admission {
+        Ok(()) => Ok(()),
+        Err(ReceiptTrustError::TrustedKernelSetEmpty) => Err(PullError::Transient(
+            CliError::cli_other_error(crate::trust_control::TRUSTED_KERNEL_KEYS_REQUIRED),
+        )),
+        Err(
+            ReceiptTrustError::UnenrolledKernelKey { .. }
+            | ReceiptTrustError::InvalidSignature { .. }
+            | ReceiptTrustError::UnverifiedReceiptInSignedArtifact { .. },
+        ) => Err(PullError::Protocol(
+            PeerProtocolError::UnenrolledKernelReceipt { seq },
+        )),
+    }
+}
+
 fn sync_peer_tool_receipts(
     state: &TrustServiceState,
     client: &TrustControlClient,
@@ -784,14 +803,21 @@ fn sync_peer_tool_receipts(
             .map(|record| record.seq)
             .collect::<Vec<_>>();
         require_forward_progress(after_seq, &seqs)?;
-        let mut last_seq = after_seq;
+        // Admit the whole page under the local enrolled kernel set before
+        // storing any of it. A refused record stops this peer's page.
+        let mut admitted = Vec::with_capacity(response.records.len());
         for record in response.records {
             let receipt: ChioReceipt =
                 serde_json::from_value(record.receipt).map_err(CliError::from)?;
+            admit_replicated(admit_tool_receipt(&state.config, &receipt), record.seq)?;
+            admitted.push((record.seq, receipt));
+        }
+        let mut last_seq = after_seq;
+        for (seq, receipt) in admitted {
             store
                 .append_chio_receipt(&receipt)
                 .map_err(CliError::from)?;
-            last_seq = last_seq.max(record.seq);
+            last_seq = last_seq.max(seq);
             applied = applied.saturating_add(1);
         }
         update_peer_tool_seq(state, peer_url, last_seq);
@@ -839,14 +865,19 @@ fn sync_peer_child_receipts(
             .map(|record| record.seq)
             .collect::<Vec<_>>();
         require_forward_progress(after_seq, &seqs)?;
-        let mut last_seq = after_seq;
+        let mut admitted = Vec::with_capacity(response.records.len());
         for record in response.records {
             let receipt: ChildRequestReceipt =
                 serde_json::from_value(record.receipt).map_err(CliError::from)?;
+            admit_replicated(admit_child_receipt(&state.config, &receipt), record.seq)?;
+            admitted.push((record.seq, receipt));
+        }
+        let mut last_seq = after_seq;
+        for (seq, receipt) in admitted {
             store
                 .append_child_receipt(&receipt)
                 .map_err(CliError::from)?;
-            last_seq = last_seq.max(record.seq);
+            last_seq = last_seq.max(seq);
             applied = applied.saturating_add(1);
         }
         update_peer_child_seq(state, peer_url, last_seq);

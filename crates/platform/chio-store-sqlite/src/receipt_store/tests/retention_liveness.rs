@@ -17,7 +17,11 @@ fn retention_repair_revalidates_integrity_before_reopening_either_mode(
             let receipt = super::support::sample_receipt_with_keypair("repair-health", 1, &keypair);
             store.append_chio_receipt_returning_seq(&receipt)?;
             store.flush_receipt_writes()?;
-            store.create_next_receipt_checkpoint(1, &keypair)?;
+            store.create_next_receipt_checkpoint(
+                1,
+                &keypair,
+                &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+            )?;
         }
         let store = SqliteReceiptStore::open_existing_with_options(
             &path,

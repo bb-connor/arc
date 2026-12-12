@@ -194,6 +194,7 @@ pub(crate) fn run() {
     let revocation_db = cli.revocation_db.clone();
     let authority_seed_file = cli.authority_seed_file.clone();
     let authority_db = cli.authority_db.clone();
+    let trusted_kernel_keys = cli.trusted_kernel_keys.clone();
     let budget_db = cli.budget_db.clone();
     let session_db = cli.session_db.clone();
     let control_url = cli.control_url.clone();
@@ -302,10 +303,16 @@ pub(crate) fn run() {
             session_db,
             control_url,
             control_token,
+            trusted_kernel_keys,
         ),
-        Commands::Receipt { command } => {
-            dispatch_receipt(command, json_output, receipt_db, control_url, control_token)
-        }
+        Commands::Receipt { command } => dispatch_receipt(
+            command,
+            json_output,
+            receipt_db,
+            control_url,
+            control_token,
+            trusted_kernel_keys,
+        ),
         Commands::Evidence { command } => {
             dispatch_evidence(command, json_output, receipt_db, control_url, control_token)
         }
@@ -330,9 +337,9 @@ pub(crate) fn run() {
             json_output,
             receipt_db,
             budget_db,
-            authority_seed_file,
             control_url,
             control_token,
+            trusted_kernel_keys,
         ),
         Commands::Guard { command } => {
             dispatch_guard(command, json_output, control_url, control_token)

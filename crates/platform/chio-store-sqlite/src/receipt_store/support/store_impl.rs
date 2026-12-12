@@ -845,7 +845,13 @@ impl ReceiptStore for SqliteReceiptStore {
         max_batch: u64,
         keypair: &Keypair,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
-        SqliteReceiptStore::create_next_receipt_checkpoint(self, max_batch, keypair)
+        // A kernel checkpointing its own log trusts exactly its own key.
+        SqliteReceiptStore::create_next_receipt_checkpoint(
+            self,
+            max_batch,
+            keypair,
+            &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+        )
     }
 
     fn load_checkpoint_by_seq(

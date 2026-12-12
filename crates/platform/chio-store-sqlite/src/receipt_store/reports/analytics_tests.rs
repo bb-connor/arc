@@ -661,7 +661,7 @@ fn analytics_report_totals_the_typed_projection_for_every_filter_shape() {
     for (shape, query, matches) in filter_shapes() {
         let report = fixture
             .store
-            .query_receipt_analytics(&query)
+            .query_receipt_analytics(&query, &fixture.store.trust_every_stored_kernel_for_test())
             .test_expect(shape);
         let expected = expected_metrics(rows.iter().filter(|row| matches(row)));
         assert_eq!(report.summary, expected, "summary differs for {shape}");
@@ -678,7 +678,10 @@ fn analytics_report_groups_match_the_typed_projection() {
     let rows = stored_rows(&fixture);
     let report = fixture
         .store
-        .query_receipt_analytics(&admin_query())
+        .query_receipt_analytics(
+            &admin_query(),
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_expect("analytics report");
 
     for agent in &report.by_agent {
@@ -725,10 +728,13 @@ fn analytics_report_returns_the_exact_charge_at_each_unsigned_boundary() {
     for (capability_id, cost_charged) in RANGE_EDGE_COSTS {
         let report = fixture
             .store
-            .query_receipt_analytics(&ReceiptAnalyticsQuery {
-                capability_id: Some(capability_id.to_string()),
-                ..admin_query()
-            })
+            .query_receipt_analytics(
+                &ReceiptAnalyticsQuery {
+                    capability_id: Some(capability_id.to_string()),
+                    ..admin_query()
+                },
+                &fixture.store.trust_every_stored_kernel_for_test(),
+            )
             .test_expect(capability_id);
         assert_eq!(report.summary.total_receipts, 1, "{capability_id}");
         assert_eq!(
@@ -739,10 +745,13 @@ fn analytics_report_returns_the_exact_charge_at_each_unsigned_boundary() {
 
     let signed_overflow = fixture
         .store
-        .query_receipt_analytics(&ReceiptAnalyticsQuery {
-            capability_id: Some(SIGNED_TOTAL_OVERFLOW_CAPABILITY.to_string()),
-            ..admin_query()
-        })
+        .query_receipt_analytics(
+            &ReceiptAnalyticsQuery {
+                capability_id: Some(SIGNED_TOTAL_OVERFLOW_CAPABILITY.to_string()),
+                ..admin_query()
+            },
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_expect("charges beyond the signed total");
     assert_eq!(
         signed_overflow.summary.total_cost_charged,
@@ -755,7 +764,10 @@ fn analytics_report_refuses_a_charge_total_beyond_the_reportable_range() {
     let fixture = populate("chio-analytics-unreportable", range_edge_receipts());
     let refusal = fixture
         .store
-        .query_receipt_analytics(&admin_query())
+        .query_receipt_analytics(
+            &admin_query(),
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_unwrap_err();
     match refusal {
         ReceiptStoreError::Sqlite(rusqlite::Error::UserFunctionError(error)) => {
@@ -852,7 +864,10 @@ fn a_report_reads_one_snapshot_across_its_dimensions() {
 
     let report = fixture
         .store
-        .query_receipt_analytics(&admin_query())
+        .query_receipt_analytics(
+            &admin_query(),
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_expect("analytics report");
     assert_eq!(report.summary.total_receipts, summary.0 + 2);
     assert_eq!(report.summary.total_cost_charged, summary.1 + 22);
@@ -875,8 +890,9 @@ fn query_plan(
 fn dimension_plans(
     connection: &SqliteStoreConnection,
     query: &ReceiptAnalyticsQuery,
+    trusted: &chio_kernel::TrustedKernelKeys,
 ) -> Vec<(&'static str, Vec<String>)> {
-    let scope = AnalyticsScope::from_query(query).test_expect("bounded analytics query");
+    let scope = AnalyticsScope::from_query(query, trusted).test_expect("bounded analytics query");
     let group_limit = MAX_ANALYTICS_GROUP_LIMIT as i64;
     let bucket_width = DAY_SECS as i64;
     let summary = summary_query(&scope);
@@ -907,12 +923,13 @@ fn every_supported_analytics_filter_reaches_the_receipts_through_an_index() {
     let fixture = populate("chio-analytics-query-plan", json_domain_receipts());
     let connection = fixture.store.connection().test_expect("reader connection");
     register_cost_aggregates(&connection).test_expect("register cost aggregates");
+    let trusted = fixture.store.trust_every_stored_kernel_for_test();
 
     for (shape, query, _) in filter_shapes() {
         if shape == "unfiltered" {
             continue;
         }
-        for (dimension, plan) in dimension_plans(&connection, &query) {
+        for (dimension, plan) in dimension_plans(&connection, &query, &trusted) {
             assert!(
                 !plan.iter().any(|step| is_receipt_table_scan(step)),
                 "{shape}/{dimension} scans the receipt table: {plan:?}"
@@ -925,14 +942,16 @@ fn every_supported_analytics_filter_reaches_the_receipts_through_an_index() {
         }
     }
 
-    // The unfiltered report is the shape no index can narrow, which is why the
-    // receipt ceiling exists rather than an index.
-    let unfiltered = dimension_plans(&connection, &admin_query());
+    // The unfiltered report is narrowed only by the trusted kernel set, which
+    // every stored receipt here belongs to, so it still reads the whole corpus
+    // (by scan or through the kernel key index). That is why the receipt
+    // ceiling exists rather than an index.
+    let unfiltered = dimension_plans(&connection, &admin_query(), &trusted);
     assert!(
-        unfiltered
-            .iter()
-            .any(|(_, plan)| plan.iter().any(|step| is_receipt_table_scan(step))),
-        "the unfiltered report is expected to scan: {unfiltered:?}"
+        unfiltered.iter().any(|(_, plan)| plan.iter().any(|step| {
+            is_receipt_table_scan(step) || step.contains("idx_chio_tool_receipts_kernel_key")
+        })),
+        "the unfiltered report is expected to read every trusted receipt: {unfiltered:?}"
     );
 }
 
@@ -943,7 +962,11 @@ fn analytics_report_refuses_more_receipts_than_the_scan_ceiling() {
 
     let refusal = fixture
         .store
-        .receipt_analytics_within(&admin_query(), ceiling)
+        .receipt_analytics_within(
+            &admin_query(),
+            &fixture.store.trust_every_stored_kernel_for_test(),
+            ceiling,
+        )
         .test_unwrap_err();
     match refusal {
         ReceiptStoreError::ReadBoundary(message) => assert!(
@@ -962,6 +985,7 @@ fn analytics_report_refuses_more_receipts_than_the_scan_ceiling() {
                 until: Some(until),
                 ..admin_query()
             },
+            &fixture.store.trust_every_stored_kernel_for_test(),
             ceiling,
         )
         .test_expect("a bounded report is accepted");
@@ -979,7 +1003,10 @@ fn analytics_rejects_unrepresentable_timestamp_filters_before_querying() {
             ..admin_query()
         };
         assert!(matches!(
-            fixture.store.query_receipt_analytics(&query),
+            fixture.store.query_receipt_analytics(
+                &query,
+                &fixture.store.trust_every_stored_kernel_for_test()
+            ),
             Err(ReceiptStoreError::Sqlite(
                 rusqlite::Error::ToSqlConversionFailure(_)
             ))
@@ -987,9 +1014,12 @@ fn analytics_rejects_unrepresentable_timestamp_filters_before_querying() {
     }
     fixture
         .store
-        .query_receipt_analytics(&ReceiptAnalyticsQuery {
-            since: Some(i64::MAX.unsigned_abs()),
-            ..admin_query()
-        })
+        .query_receipt_analytics(
+            &ReceiptAnalyticsQuery {
+                since: Some(i64::MAX.unsigned_abs()),
+                ..admin_query()
+            },
+            &fixture.store.trust_every_stored_kernel_for_test(),
+        )
         .test_expect("largest representable timestamp remains valid");
 }

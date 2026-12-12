@@ -49,7 +49,11 @@ fn archive_indexed_receipt(
 ) -> TestResult<(OpaqueReceiptRef, ChioReceipt)> {
     let (id, receipt) = indexed_receipt()?;
     store.append_indexed_security_evidence(&id, &receipt)?;
-    store.create_next_receipt_checkpoint(1, &receipt_test_keypair())?;
+    store.create_next_receipt_checkpoint(
+        1,
+        &receipt_test_keypair(),
+        &chio_kernel::TrustedKernelKeys::single(receipt_test_keypair().public_key()),
+    )?;
     assert_eq!(
         store.archive_receipts_before(3_000, archive.to_str().ok_or("invalid archive path")?)?,
         1

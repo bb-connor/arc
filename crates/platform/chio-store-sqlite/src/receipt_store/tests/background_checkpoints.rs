@@ -276,7 +276,11 @@ fn identical_background_checkpoint_is_idempotent() -> Result<(), Box<dyn std::er
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let persisted = store
         .load_checkpoint_by_seq(1)?
         .ok_or("winner checkpoint 1 missing")?;
@@ -336,7 +340,11 @@ fn flush_report_reflects_externally_extended_checkpoint() -> Result<(), Box<dyn 
 
     // A second handle on the SAME DB extends the checkpoint chain.
     let store_b = SqliteReceiptStore::open_existing(&path)?;
-    store_b.create_next_receipt_checkpoint(3, &keypair)?;
+    store_b.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // store_a had no intervening write, so its head atomics are stale. The
     // flush report must still reflect the externally persisted checkpoint.
@@ -518,7 +526,11 @@ fn flush_report_ignores_unverified_checkpoint() -> Result<(), Box<dyn std::error
 
     // A VALID external checkpoint (built by a second handle) is still reflected.
     let store_b = SqliteReceiptStore::open_existing(&path)?;
-    store_b.create_next_receipt_checkpoint(3, &keypair)?;
+    store_b.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let good = store_a.flush_receipt_writes()?;
     assert_eq!(good.latest_checkpoint_seq, Some(1));
     assert_eq!(good.latest_checkpointed_entry_seq, 3);
@@ -572,8 +584,16 @@ fn flush_report_rejects_disconnected_checkpoint() -> Result<(), Box<dyn std::err
         good_store.append_chio_receipt_returning_seq(&receipt)?;
     }
     good_store.flush_receipt_writes()?;
-    good_store.create_next_receipt_checkpoint(3, &keypair)?; // cp1 (1..=3)
-    good_store.create_next_receipt_checkpoint(3, &keypair)?; // cp2 (4..=6), chain-connected
+    good_store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?; // cp1 (1..=3)
+    good_store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?; // cp2 (4..=6), chain-connected
     let good = good_store.flush_receipt_writes()?;
     assert_eq!(good.latest_checkpoint_seq, Some(2));
     assert_eq!(good.latest_checkpointed_entry_seq, 6);
@@ -594,7 +614,11 @@ fn flush_report_rejects_disconnected_checkpoint() -> Result<(), Box<dyn std::err
         bad_store.append_chio_receipt_returning_seq(&receipt)?;
     }
     bad_store.flush_receipt_writes()?;
-    bad_store.create_next_receipt_checkpoint(3, &keypair)?; // cp1 (1..=3), adopted by the head
+    bad_store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?; // cp1 (1..=3), adopted by the head
     let checkpoint_one = bad_store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -721,7 +745,11 @@ fn chain_connected_rejects_missing_earlier_checkpoint() -> Result<(), Box<dyn st
     }
     store.flush_receipt_writes()?;
     for _ in 0..4 {
-        store.create_next_receipt_checkpoint(1, &keypair)?;
+        store.create_next_receipt_checkpoint(
+            1,
+            &keypair,
+            &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+        )?;
     }
     let latest = store
         .load_checkpoint_by_seq(4)?
@@ -783,8 +811,16 @@ fn operator_checkpoint_append_reverifies_chain() -> Result<(), Box<dyn std::erro
     }
     store.flush_receipt_writes()?;
     // Two checkpoints: 1 (1..=2), 2 (3..=4).
-    store.create_next_receipt_checkpoint(2, &keypair)?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     // Two more uncheckpointed entries so a VALID checkpoint 3 (5..=6) exists.
     for i in 4..6 {
         let receipt =
@@ -870,7 +906,11 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
     store.flush_receipt_writes()?;
 
     // The WINNER: checkpoint 1 (batch 1..=3) persisted through the store.
-    store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        max_batch,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let winner = store
         .load_checkpoint_by_seq(1)?
         .ok_or("winner checkpoint 1 missing")?;
@@ -1004,7 +1044,11 @@ fn frontier_rebuild_adopts_concurrent_checkpoint_winner() -> Result<(), Box<dyn 
 
     // The peer wins checkpoint 1 after that refresh and before the loser's
     // cache-miss frontier scan.
-    store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        max_batch,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let winner = store
         .load_checkpoint_by_seq(1)?
         .ok_or("concurrent checkpoint winner missing")?;
@@ -1113,11 +1157,16 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
     )
     .err()
     .ok_or("the mismatched signer must fail after consuming the cached frontier")?;
+    // The signer's own key is the only trusted key for a background
+    // checkpoint, so receipts of another kernel refuse the build before it
+    // signs anything.
     assert!(
-        matches!(error, ReceiptStoreError::Conflict(_))
-            && error
-                .to_string()
-                .contains("does not match receipt signer key"),
+        matches!(
+            error,
+            ReceiptStoreError::ReceiptTrust(
+                chio_kernel::ReceiptTrustError::UnverifiedReceiptInSignedArtifact { .. }
+            )
+        ),
         "expected the mismatched signer to fail closed, got {error:?}"
     );
     assert_eq!(
@@ -1865,7 +1914,11 @@ fn manual_recovery_clears_stale_checkpoint_error() -> Result<(), Box<dyn std::er
     // Manual recovery: create the missing checkpoint. The Write resync adopts it
     // (advancing the head's checkpoint seq), so the follow-up due-check finds
     // nothing to build and returns Ok(false); the stale error must still clear.
-    store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        max_batch,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     assert!(
         store.load_checkpoint_by_seq(1)?.is_some(),
         "the manual recovery must persist the missing checkpoint"

@@ -134,8 +134,6 @@ pub struct ScimLifecycleUserRecord {
     pub tracked_capability_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revoked_capability_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deprovision_receipt_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,7 +254,6 @@ impl ScimLifecycleRegistry {
         user_id: &str,
         now: u64,
         revoked_capability_ids: &[String],
-        receipt_id: Option<&str>,
     ) -> Result<Option<ScimLifecycleUserRecord>, CliError> {
         let Some(record) = self.users.get_mut(user_id) else {
             return Ok(None);
@@ -276,9 +273,6 @@ impl ScimLifecycleRegistry {
             {
                 record.revoked_capability_ids.push(capability_id.clone());
             }
-        }
-        if let Some(receipt_id) = receipt_id {
-            record.deprovision_receipt_id = Some(receipt_id.to_string());
         }
         Ok(Some(record.clone()))
     }
@@ -338,7 +332,6 @@ pub fn build_scim_user_record(
         enterprise_identity,
         tracked_capability_ids: Vec::new(),
         revoked_capability_ids: Vec::new(),
-        deprovision_receipt_id: None,
     })
 }
 

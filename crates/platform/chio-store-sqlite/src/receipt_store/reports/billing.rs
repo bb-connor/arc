@@ -3,11 +3,15 @@
 use super::*;
 
 impl SqliteReceiptStore {
+    /// Metered billing totals over receipts under a currently trusted kernel
+    /// key, read on `connection` so a caller can share its read snapshot.
     pub(crate) fn query_metered_billing_summary(
-        &self,
+        connection: &Connection,
         query: &OperatorReportQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<BehavioralFeedMeteredBillingSummary, ReceiptStoreError> {
         require_admin_receipt_read_context(query.read_context.as_ref(), "metered billing summary")?;
+        let trusted_kernel_ids = trusted.id_json_array();
         let capability_id = query.capability_id.as_deref();
         let tool_server = query.tool_server.as_deref();
         let tool_name = query.tool_name.as_deref();
@@ -106,6 +110,7 @@ impl SqliteReceiptStore {
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?7))
         "#;
 
         let (
@@ -118,7 +123,7 @@ impl SqliteReceiptStore {
             financial_mismatch_receipts,
             reconciled_receipts,
             actionable_receipts,
-        ) = self.connection()?.query_row(
+        ) = connection.query_row(
             summary_sql,
             params![
                 capability_id,
@@ -126,7 +131,8 @@ impl SqliteReceiptStore {
                 tool_name,
                 since,
                 until,
-                agent_subject
+                agent_subject,
+                trusted_kernel_ids
             ],
             |row| {
                 Ok((

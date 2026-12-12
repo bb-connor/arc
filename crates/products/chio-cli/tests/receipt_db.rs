@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -79,6 +81,7 @@ fn spawn_trust_service(
             "--access-config",
             &trust_access::write_access_config_for(&listen.to_string(), service_token, &[]),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -190,6 +193,9 @@ fn check_runs_through_the_control_service_with_only_the_kernel_host_preset() {
     let authority_db_path = dir.join("authority.sqlite3");
     let joint_authority_db_path = dir.join("joint-authority.sqlite3");
     let session_db_path = dir.join("sessions.sqlite3");
+    // The kernel host signs under the enrolled identity, so the service
+    // admits its receipt.
+    kernel_trust::provision_enrolled_durable_admission_kernel(&session_db_path);
     let listen = reserve_listen_addr();
     let service_token = "control-secret";
     let _service = spawn_trust_service(

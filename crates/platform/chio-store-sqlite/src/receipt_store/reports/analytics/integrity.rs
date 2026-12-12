@@ -19,7 +19,7 @@ pub(super) fn verify_report_costs(
     let mut statement = snapshot.prepare(&sql)?;
     let mut rows = statement.query(scan.params())?;
     while let Some(row) = rows.next()? {
-        budget.receipt(snapshot, row)?;
+        budget.receipt(snapshot, row, scope.trusted())?;
     }
     Ok(())
 }

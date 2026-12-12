@@ -83,17 +83,22 @@ fn selected_reports_refuse_each_work_boundary_and_release_the_snapshot() {
             "SQL work budget",
         ),
     ] {
-        let analytics = fixture
-            .store
-            .receipt_analytics_with_read_limits(&query, limits, || Ok(()));
+        let analytics = fixture.store.receipt_analytics_with_read_limits(
+            &query,
+            &fixture.store.trust_every_stored_kernel_for_test(),
+            limits,
+            || Ok(()),
+        );
         assert!(
             matches!(&analytics, Err(ReceiptStoreError::ReadBoundary(message)) if message.contains(reason)),
             "analytics {reason}: {analytics:?}"
         );
-        let attribution =
-            fixture
-                .store
-                .cost_attribution_with_limits(&cost_query, limits, || Ok(()));
+        let attribution = fixture.store.cost_attribution_with_limits(
+            &cost_query,
+            &fixture.store.trust_every_stored_kernel_for_test(),
+            limits,
+            || Ok(()),
+        );
         assert!(
             matches!(&attribution, Err(ReceiptStoreError::ReadBoundary(message)) if message.contains(reason)),
             "attribution {reason}: {attribution:?}"
@@ -101,7 +106,10 @@ fn selected_reports_refuse_each_work_boundary_and_release_the_snapshot() {
         assert_eq!(
             fixture
                 .store
-                .query_receipt_analytics(&query)
+                .query_receipt_analytics(
+                    &query,
+                    &fixture.store.trust_every_stored_kernel_for_test()
+                )
                 .test_unwrap()
                 .summary
                 .total_receipts,
@@ -110,7 +118,10 @@ fn selected_reports_refuse_each_work_boundary_and_release_the_snapshot() {
         assert_eq!(
             fixture
                 .store
-                .query_cost_attribution_report(&cost_query)
+                .query_cost_attribution_report(
+                    &cost_query,
+                    &fixture.store.trust_every_stored_kernel_for_test()
+                )
                 .test_unwrap()
                 .summary
                 .total_cost_charged,
@@ -121,9 +132,12 @@ fn selected_reports_refuse_each_work_boundary_and_release_the_snapshot() {
         lineage_lookups: 0,
         ..ReportReadLimits::default()
     };
-    let result = fixture
-        .store
-        .cost_attribution_with_limits(&cost_query, limits, || Ok(()));
+    let result = fixture.store.cost_attribution_with_limits(
+        &cost_query,
+        &fixture.store.trust_every_stored_kernel_for_test(),
+        limits,
+        || Ok(()),
+    );
     assert!(
         matches!(result, Err(ReceiptStoreError::ReadBoundary(message)) if message.contains("lineage lookup limit"))
     );
@@ -135,7 +149,12 @@ fn selected_reports_refuse_each_work_boundary_and_release_the_snapshot() {
     assert_eq!(
         fixture
             .store
-            .receipt_analytics_with_read_limits(&query, exact, || Ok(()))
+            .receipt_analytics_with_read_limits(
+                &query,
+                &fixture.store.trust_every_stored_kernel_for_test(),
+                exact,
+                || Ok(())
+            )
             .test_unwrap()
             .summary
             .total_cost_charged,
@@ -144,7 +163,12 @@ fn selected_reports_refuse_each_work_boundary_and_release_the_snapshot() {
     assert_eq!(
         fixture
             .store
-            .cost_attribution_with_limits(&cost_query, exact, || Ok(()))
+            .cost_attribution_with_limits(
+                &cost_query,
+                &fixture.store.trust_every_stored_kernel_for_test(),
+                exact,
+                || Ok(())
+            )
             .test_unwrap()
             .summary
             .total_cost_charged,
@@ -210,6 +234,7 @@ fn report_count_totals_and_groups_share_the_production_snapshot(
         if analytics {
             let report = fixture.store.receipt_analytics_with_read_limits(
                 &admin_query(),
+                &fixture.store.trust_every_stored_kernel_for_test(),
                 ReportReadLimits::default(),
                 append,
             )?;
@@ -222,6 +247,7 @@ fn report_count_totals_and_groups_share_the_production_snapshot(
                     read_context: admin_query().read_context,
                     ..CostAttributionQuery::default()
                 },
+                &fixture.store.trust_every_stored_kernel_for_test(),
                 ReportReadLimits::default(),
                 append,
             )?;
@@ -232,7 +258,10 @@ fn report_count_totals_and_groups_share_the_production_snapshot(
         assert_eq!(
             fixture
                 .store
-                .query_receipt_analytics(&admin_query())?
+                .query_receipt_analytics(
+                    &admin_query(),
+                    &fixture.store.trust_every_stored_kernel_for_test()
+                )?
                 .summary
                 .total_receipts,
             4
@@ -299,12 +328,13 @@ fn selected_integrity_preserves_null_attribution_lineage_fallback(
     )?;
     fixture.store.record_capability_snapshot(&token, None)?;
     let subject_key = subject.public_key().to_hex();
-    let report = fixture
-        .store
-        .query_receipt_analytics(&ReceiptAnalyticsQuery {
+    let report = fixture.store.query_receipt_analytics(
+        &ReceiptAnalyticsQuery {
             agent_subject: Some(subject_key.clone()),
             ..admin_query()
-        })?;
+        },
+        &fixture.store.trust_every_stored_kernel_for_test(),
+    )?;
     assert_eq!(report.summary.total_receipts, 1);
     assert_eq!(report.by_agent[0].subject_key, subject_key);
     let limits = ReportReadLimits {
@@ -312,7 +342,7 @@ fn selected_integrity_preserves_null_attribution_lineage_fallback(
         ..ReportReadLimits::default()
     };
     assert!(
-        matches!(fixture.store.receipt_analytics_with_read_limits(&admin_query(), limits, || Ok(())), Err(ReceiptStoreError::ReadBoundary(message)) if message.contains("lineage lookup limit"))
+        matches!(fixture.store.receipt_analytics_with_read_limits(&admin_query(), &fixture.store.trust_every_stored_kernel_for_test(), limits, || Ok(())), Err(ReceiptStoreError::ReadBoundary(message)) if message.contains("lineage lookup limit"))
     );
     Ok(())
 }
@@ -328,13 +358,14 @@ fn output_limit_does_not_hide_late_selected_projection_corruption(
         [],
     )?;
     crate::receipt_store::support::ensure_transparency_projection_guards(&external)?;
-    let result = fixture
-        .store
-        .query_cost_attribution_report(&CostAttributionQuery {
+    let result = fixture.store.query_cost_attribution_report(
+        &CostAttributionQuery {
             limit: Some(1),
             read_context: admin_query().read_context,
             ..CostAttributionQuery::default()
-        });
+        },
+        &fixture.store.trust_every_stored_kernel_for_test(),
+    );
     assert!(
         matches!(result, Err(ReceiptStoreError::Conflict(_))),
         "{result:?}"
@@ -350,7 +381,7 @@ fn oversized_filters_refuse_before_scope_cloning() {
         ..admin_query()
     };
     assert!(
-        matches!(fixture.store.query_receipt_analytics(&query), Err(ReceiptStoreError::ReadBoundary(message)) if message == "report filter exceeds its raw byte limit")
+        matches!(fixture.store.query_receipt_analytics(&query, &fixture.store.trust_every_stored_kernel_for_test()), Err(ReceiptStoreError::ReadBoundary(message)) if message == "report filter exceeds its raw byte limit")
     );
     let query = CostAttributionQuery {
         tool_name: query.tool_name,
@@ -358,7 +389,7 @@ fn oversized_filters_refuse_before_scope_cloning() {
         ..CostAttributionQuery::default()
     };
     assert!(
-        matches!(fixture.store.query_cost_attribution_report(&query), Err(ReceiptStoreError::ReadBoundary(message)) if message == "report filter exceeds its raw byte limit")
+        matches!(fixture.store.query_cost_attribution_report(&query, &fixture.store.trust_every_stored_kernel_for_test()), Err(ReceiptStoreError::ReadBoundary(message)) if message == "report filter exceeds its raw byte limit")
     );
 }
 
@@ -377,7 +408,10 @@ fn signed_subject_grouping_does_not_multiply_receipts_through_unsigned_lineage(
         external.execute("INSERT INTO capability_lineage (capability_id, subject_key, issuer_key, issued_at, expires_at, grants_json, delegation_depth, provenance)
             VALUES ('cap-bounded-0', 'unsigned-subject', 'unsigned-issuer', 1, 100, '{}', 0, 'signed_token')", [])?;
     }
-    let report = fixture.store.query_receipt_analytics(&admin_query())?;
+    let report = fixture.store.query_receipt_analytics(
+        &admin_query(),
+        &fixture.store.trust_every_stored_kernel_for_test(),
+    )?;
     assert_eq!(report.summary.total_cost_charged, 33);
     assert_eq!(
         report

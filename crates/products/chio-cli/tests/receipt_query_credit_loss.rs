@@ -236,6 +236,7 @@ fn test_credit_loss_lifecycle_issue_and_list_surfaces() {
             "--limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run credit loss lifecycle list CLI");
     assert!(
@@ -1076,6 +1077,7 @@ fn test_provider_risk_package_export_surfaces() {
             "--recent-loss-limit",
             "5",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run provider risk package CLI");
     assert!(

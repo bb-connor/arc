@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::too_many_arguments, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -103,6 +105,7 @@ fn spawn_trust_service(
                 .to_str()
                 .expect("federation policies file path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

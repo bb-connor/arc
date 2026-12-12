@@ -183,6 +183,10 @@ pub(super) struct AnalyticsScope {
     since: Option<i64>,
     until: Option<i64>,
     agent_subject: Option<String>,
+    /// The trusted kernel set this report was read under, used for both the
+    /// row filter and the per-row re-verification.
+    trusted: chio_kernel::TrustedKernelKeys,
+    trusted_kernel_ids: String,
 }
 
 /// Whether a dimension resolves each receipt's subject through capability
@@ -216,7 +220,10 @@ impl<'bind> AnalyticsScan<'bind> {
 }
 
 impl AnalyticsScope {
-    pub(super) fn from_query(query: &ReceiptAnalyticsQuery) -> Result<Self, ReceiptStoreError> {
+    pub(super) fn from_query(
+        query: &ReceiptAnalyticsQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
+    ) -> Result<Self, ReceiptStoreError> {
         Self::from_filters(
             &query.capability_id,
             &query.tool_server,
@@ -224,10 +231,14 @@ impl AnalyticsScope {
             query.since,
             query.until,
             &query.agent_subject,
+            trusted,
         )
     }
 
-    pub(super) fn from_cost_query(query: &CostAttributionQuery) -> Result<Self, ReceiptStoreError> {
+    pub(super) fn from_cost_query(
+        query: &CostAttributionQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
+    ) -> Result<Self, ReceiptStoreError> {
         Self::from_filters(
             &query.capability_id,
             &query.tool_server,
@@ -235,7 +246,13 @@ impl AnalyticsScope {
             query.since,
             query.until,
             &query.agent_subject,
+            trusted,
         )
+    }
+
+    /// The trusted kernel set every selected row is re-verified under.
+    pub(super) fn trusted(&self) -> &chio_kernel::TrustedKernelKeys {
+        &self.trusted
     }
 
     fn from_filters(
@@ -245,6 +262,7 @@ impl AnalyticsScope {
         since: Option<u64>,
         until: Option<u64>,
         agent_subject: &Option<String>,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<Self, ReceiptStoreError> {
         for value in [capability_id, tool_server, tool_name, agent_subject]
             .into_iter()
@@ -263,6 +281,8 @@ impl AnalyticsScope {
             since: since.map(crate::integer::checked::<_, i64>).transpose()?,
             until: until.map(crate::integer::checked::<_, i64>).transpose()?,
             agent_subject: agent_subject.clone(),
+            trusted: trusted.clone(),
+            trusted_kernel_ids: trusted.id_json_array(),
         })
     }
 
@@ -273,8 +293,12 @@ impl AnalyticsScope {
     /// the six indexed columns, so a report was a full table scan whatever it
     /// filtered on.
     pub(super) fn scan(&self, subject: SubjectDimension) -> AnalyticsScan<'_> {
-        let mut bound: Vec<&dyn ToSql> = Vec::new();
-        let mut predicates: Vec<String> = Vec::new();
+        // Only receipts under a currently trusted kernel key are reported.
+        let mut bound: Vec<&dyn ToSql> = vec![&self.trusted_kernel_ids as &dyn ToSql];
+        let mut predicates: Vec<String> =
+            vec![crate::receipt_store::support::trusted_kernel_key_predicate(
+                1,
+            )];
 
         if self.capability_id.is_some() {
             bound.push(&self.capability_id);
@@ -323,10 +347,8 @@ impl AnalyticsScope {
                  ON r.subject_key IS NULL AND r.capability_id = cl.capability_id",
             );
         }
-        if !predicates.is_empty() {
-            from_where.push_str("\n            WHERE ");
-            from_where.push_str(&predicates.join("\n              AND "));
-        }
+        from_where.push_str("\n            WHERE ");
+        from_where.push_str(&predicates.join("\n              AND "));
 
         AnalyticsScan { from_where, bound }
     }
@@ -340,14 +362,9 @@ pub(super) fn selected_query<'bind>(
 ) -> (String, AnalyticsScan<'bind>) {
     let mut scan = scope.scan(SubjectDimension::Absent);
     if financial_only {
-        let conjunction = if scan.from_where.contains("WHERE") {
-            "AND"
-        } else {
-            "WHERE"
-        };
         // Financial selection is a stored projection, not authenticated exclusion.
         // Avoid parsing unbounded raw JSON inside the SQL predicate.
-        scan.from_where.push_str(&format!("\n {conjunction} (r.cost_currency IS NOT NULL OR r.cost_charged_be IS NOT NULL OR r.attempted_cost_be IS NOT NULL)"));
+        scan.from_where.push_str(&format!("\n AND (r.cost_currency IS NOT NULL OR r.cost_charged_be IS NOT NULL OR r.attempted_cost_be IS NOT NULL)"));
     }
     let byte_index = scan.bind(row_bytes);
     let ceiling_index = scan.bind(row_ceiling);
@@ -456,30 +473,35 @@ impl SqliteReceiptStore {
     /// the verified signed receipt and its validated local lineage fallback in
     /// the same read snapshot. A reportable total must fit in `u64`.
     ///
-    /// This proves selected-row consistency with embedded signers. Stored
-    /// selectors can exclude rows before verification; no exclusion completeness
-    /// or independently trusted kernel/history guarantee is supplied.
+    /// Only receipts whose kernel key is in `trusted` are selected, and every
+    /// selected receipt is re-verified under its enrolled key in the same read
+    /// snapshot. A selected row that fails refuses the report. Stored selectors
+    /// can still exclude rows before verification; no exclusion completeness or
+    /// history guarantee is supplied.
     ///
     /// A report matching more receipts than `MAX_ANALYTICS_RECEIPT_SCAN` is
     /// refused. `since` and `until` bound it.
     pub fn query_receipt_analytics(
         &self,
         query: &ReceiptAnalyticsQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<ReceiptAnalyticsResponse, ReceiptStoreError> {
-        self.receipt_analytics_within(query, MAX_ANALYTICS_RECEIPT_SCAN)
+        self.receipt_analytics_within(query, trusted, MAX_ANALYTICS_RECEIPT_SCAN)
     }
 
     fn receipt_analytics_within(
         &self,
         query: &ReceiptAnalyticsQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
         receipt_ceiling: i64,
     ) -> Result<ReceiptAnalyticsResponse, ReceiptStoreError> {
-        self.receipt_analytics_with_limits(query, receipt_ceiling, MAX_ANALYTICS_SQL_STEPS)
+        self.receipt_analytics_with_limits(query, trusted, receipt_ceiling, MAX_ANALYTICS_SQL_STEPS)
     }
 
     fn receipt_analytics_with_limits(
         &self,
         query: &ReceiptAnalyticsQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
         receipt_ceiling: i64,
         sql_steps: u64,
     ) -> Result<ReceiptAnalyticsResponse, ReceiptStoreError> {
@@ -490,12 +512,13 @@ impl SqliteReceiptStore {
             sql_steps,
             ..ReportReadLimits::default()
         };
-        self.receipt_analytics_with_read_limits(query, limits, || Ok(()))
+        self.receipt_analytics_with_read_limits(query, trusted, limits, || Ok(()))
     }
 
     fn receipt_analytics_with_read_limits(
         &self,
         query: &ReceiptAnalyticsQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
         limits: ReportReadLimits,
         after_snapshot: impl FnOnce() -> Result<(), ReceiptStoreError>,
     ) -> Result<ReceiptAnalyticsResponse, ReceiptStoreError> {
@@ -511,7 +534,7 @@ impl SqliteReceiptStore {
         )?;
         let time_bucket = query.time_bucket.unwrap_or(AnalyticsTimeBucket::Day);
         let bucket_width = crate::integer::checked::<_, i64>(time_bucket.width_secs())?;
-        let scope = AnalyticsScope::from_query(query)?;
+        let scope = AnalyticsScope::from_query(query, trusted)?;
 
         let connection = self.connection()?;
         register_cost_aggregates(&connection)?;

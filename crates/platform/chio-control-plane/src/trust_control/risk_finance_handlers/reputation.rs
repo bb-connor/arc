@@ -21,16 +21,9 @@ pub(crate) async fn handle_local_reputation(
     };
 
     let read_context = ReceiptReadContext::admin_service();
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     match issuance::inspect_local_reputation_with_store(
         &subject_key,
@@ -39,7 +32,7 @@ pub(crate) async fn handle_local_reputation(
         query.since,
         query.until,
         state.config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &trusted.to_hex_keys(),
         &read_context,
     ) {
         Ok(mut inspection) => {
@@ -83,16 +76,9 @@ pub(crate) async fn handle_reputation_compare(
     };
 
     let read_context = ReceiptReadContext::admin_service();
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     let local = match issuance::inspect_local_reputation_with_store(
         &subject_key,
@@ -101,7 +87,7 @@ pub(crate) async fn handle_reputation_compare(
         request.since,
         request.until,
         state.config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &trusted.to_hex_keys(),
         &read_context,
     ) {
         Ok(local) => local,
@@ -109,17 +95,18 @@ pub(crate) async fn handle_reputation_compare(
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
-    let shared_evidence = match receipt_store.query_shared_evidence_report(&SharedEvidenceQuery {
-        agent_subject: Some(local.subject_key.clone()),
-        since: request.since,
-        until: request.until,
-        read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
-        ..SharedEvidenceQuery::default()
-    }) {
+    let shared_evidence = match receipt_store.query_shared_evidence_report(
+        &SharedEvidenceQuery {
+            agent_subject: Some(local.subject_key.clone()),
+            since: request.since,
+            until: request.until,
+            read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
+            ..SharedEvidenceQuery::default()
+        },
+        &trusted,
+    ) {
         Ok(report) => report,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+        Err(error) => return receipt_consumer_error(error),
     };
     let imported_trust = match reputation::build_imported_trust_report(
         receipt_store,

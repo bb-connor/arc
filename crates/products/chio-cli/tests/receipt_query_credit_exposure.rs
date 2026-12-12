@@ -200,6 +200,7 @@ fn test_exposure_ledger_report_surfaces() {
             "--decision-limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run exposure ledger CLI");
     assert!(
@@ -507,6 +508,7 @@ fn test_credit_scorecard_report_surfaces() {
             "--decision-limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run credit scorecard CLI");
     assert!(
@@ -797,6 +799,7 @@ fn test_credit_facility_report_issue_and_list_surfaces() {
             "--limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run credit facility list CLI");
     assert!(

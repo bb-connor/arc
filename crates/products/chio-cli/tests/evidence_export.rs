@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -138,6 +140,7 @@ fn spawn_trust_service(
             "--access-config",
             &trust_access::write_access_config(service_token, &[]),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -741,6 +744,7 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
             "--input",
             output_dir.to_str().expect("evidence output path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run chio evidence import");
     assert!(
@@ -770,6 +774,7 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
             "--subject-public-key",
             &subject_hex,
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run imported reputation local");
     assert!(

@@ -373,6 +373,8 @@ pub enum ReceiptStoreError {
     #[error("receipt read boundary error: {0}")]
     ReadBoundary(String),
     #[error(transparent)]
+    ReceiptTrust(#[from] crate::receipt_trust::ReceiptTrustError),
+    #[error(transparent)]
     ReadAuthorization(#[from] crate::receipt_query::ReceiptReadError),
     #[error(transparent)]
     QuerySnapshot(#[from] crate::receipt_query::ReceiptQuerySnapshotError),

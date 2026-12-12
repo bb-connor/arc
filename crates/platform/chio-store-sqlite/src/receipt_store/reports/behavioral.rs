@@ -2,10 +2,33 @@
 
 use super::*;
 
+/// Every receipt the behavioral feed covers: the feed's filters plus the
+/// trusted kernel set, bound as `?1`..`?7`.
+const BEHAVIORAL_FEED_SCOPE: &str = r#"
+            FROM chio_tool_receipts r
+            LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
+            WHERE (?1 IS NULL OR r.capability_id = ?1)
+              AND (?2 IS NULL OR r.tool_server = ?2)
+              AND (?3 IS NULL OR r.tool_name = ?3)
+              AND (?4 IS NULL OR r.timestamp >= ?4)
+              AND (?5 IS NULL OR r.timestamp <= ?5)
+              AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?7))
+"#;
+
 impl SqliteReceiptStore {
+    /// The behavioral feed's receipt summaries and selection, over receipts
+    /// under a currently trusted kernel key.
+    ///
+    /// Before anything is aggregated, every receipt the feed covers is
+    /// re-verified under its enrolled key in the same read snapshot. One
+    /// receipt that fails refuses the whole feed with
+    /// [`chio_kernel::ReceiptTrustError::UnverifiedReceiptInSignedArtifact`]:
+    /// a signed feed never covers an unverified receipt.
     pub fn query_behavioral_feed_receipts(
         &self,
         query: &BehavioralFeedQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<
         (
             BehavioralFeedSettlementSummary,
@@ -29,6 +52,31 @@ impl SqliteReceiptStore {
             .map(crate::integer::checked::<_, i64>)
             .transpose()?;
         let agent_subject = operator_query.agent_subject.as_deref();
+        let trusted_kernel_ids = trusted.id_json_array();
+        let scope = params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            trusted_kernel_ids
+        ];
+        let connection = self.connection()?;
+        let snapshot = rusqlite::Transaction::new_unchecked(
+            &connection,
+            rusqlite::TransactionBehavior::Deferred,
+        )?;
+        let verify_sql =
+            format!("SELECT r.seq, r.kernel_key_id, r.raw_json {BEHAVIORAL_FEED_SCOPE}");
+        verify_trusted_tool_rows(
+            &snapshot,
+            &verify_sql,
+            scope,
+            "behavioral feed receipt",
+            trusted,
+        )
+        .map_err(signed_artifact_refusal)?;
 
         let summary_sql = r#"
             SELECT
@@ -109,94 +157,55 @@ impl SqliteReceiptStore {
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?7))
         "#;
 
-        let (settlements, governed_actions) = self.connection()?.query_row(
-            summary_sql,
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject
-            ],
-            |row| {
-                Ok((
-                    BehavioralFeedSettlementSummary {
-                        pending_receipts: u64::try_from(row.get::<_, i64>(0)?.max(0))
-                            .unwrap_or_default(),
-                        settled_receipts: u64::try_from(row.get::<_, i64>(1)?.max(0))
-                            .unwrap_or_default(),
-                        failed_receipts: u64::try_from(row.get::<_, i64>(2)?.max(0))
-                            .unwrap_or_default(),
-                        not_applicable_receipts: u64::try_from(row.get::<_, i64>(3)?.max(0))
-                            .unwrap_or_default(),
-                        actionable_receipts: u64::try_from(row.get::<_, i64>(4)?.max(0))
-                            .unwrap_or_default(),
-                        reconciled_receipts: u64::try_from(row.get::<_, i64>(5)?.max(0))
-                            .unwrap_or_default(),
-                    },
-                    BehavioralFeedGovernedActionSummary {
-                        governed_receipts: u64::try_from(row.get::<_, i64>(6)?.max(0))
-                            .unwrap_or_default(),
-                        approval_receipts: u64::try_from(row.get::<_, i64>(7)?.max(0))
-                            .unwrap_or_default(),
-                        approved_receipts: u64::try_from(row.get::<_, i64>(8)?.max(0))
-                            .unwrap_or_default(),
-                        commerce_receipts: u64::try_from(row.get::<_, i64>(9)?.max(0))
-                            .unwrap_or_default(),
-                        max_amount_receipts: u64::try_from(row.get::<_, i64>(10)?.max(0))
-                            .unwrap_or_default(),
-                    },
-                ))
-            },
-        )?;
-        let metered_billing = self.query_metered_billing_summary(&operator_query)?;
+        let (settlements, governed_actions) = snapshot.query_row(summary_sql, scope, |row| {
+            Ok((
+                BehavioralFeedSettlementSummary {
+                    pending_receipts: u64::try_from(row.get::<_, i64>(0)?.max(0))
+                        .unwrap_or_default(),
+                    settled_receipts: u64::try_from(row.get::<_, i64>(1)?.max(0))
+                        .unwrap_or_default(),
+                    failed_receipts: u64::try_from(row.get::<_, i64>(2)?.max(0))
+                        .unwrap_or_default(),
+                    not_applicable_receipts: u64::try_from(row.get::<_, i64>(3)?.max(0))
+                        .unwrap_or_default(),
+                    actionable_receipts: u64::try_from(row.get::<_, i64>(4)?.max(0))
+                        .unwrap_or_default(),
+                    reconciled_receipts: u64::try_from(row.get::<_, i64>(5)?.max(0))
+                        .unwrap_or_default(),
+                },
+                BehavioralFeedGovernedActionSummary {
+                    governed_receipts: u64::try_from(row.get::<_, i64>(6)?.max(0))
+                        .unwrap_or_default(),
+                    approval_receipts: u64::try_from(row.get::<_, i64>(7)?.max(0))
+                        .unwrap_or_default(),
+                    approved_receipts: u64::try_from(row.get::<_, i64>(8)?.max(0))
+                        .unwrap_or_default(),
+                    commerce_receipts: u64::try_from(row.get::<_, i64>(9)?.max(0))
+                        .unwrap_or_default(),
+                    max_amount_receipts: u64::try_from(row.get::<_, i64>(10)?.max(0))
+                        .unwrap_or_default(),
+                },
+            ))
+        })?;
+        let metered_billing =
+            Self::query_metered_billing_summary(&snapshot, &operator_query, trusted)?;
 
         let row_limit = query.receipt_limit_or_default();
-        let count_sql = r#"
-            SELECT COUNT(*)
-            FROM chio_tool_receipts r
-            LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
-            WHERE (?1 IS NULL OR r.capability_id = ?1)
-              AND (?2 IS NULL OR r.tool_server = ?2)
-              AND (?3 IS NULL OR r.tool_name = ?3)
-              AND (?4 IS NULL OR r.timestamp >= ?4)
-              AND (?5 IS NULL OR r.timestamp <= ?5)
-              AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
-        "#;
-        let matching_receipts = self
-            .connection()?
-            .query_row(
-                count_sql,
-                params![
-                    capability_id,
-                    tool_server,
-                    tool_name,
-                    since,
-                    until,
-                    agent_subject
-                ],
-                |row| row.get::<_, i64>(0),
-            )
+        let count_sql = format!("SELECT COUNT(*) {BEHAVIORAL_FEED_SCOPE}");
+        let matching_receipts = snapshot
+            .query_row(&count_sql, scope, |row| row.get::<_, i64>(0))
             .map(|value| u64::try_from(value.max(0)).unwrap_or_default())?;
 
-        let rows_sql = r#"
-            SELECT r.seq, r.raw_json
-            FROM chio_tool_receipts r
-            LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
-            WHERE (?1 IS NULL OR r.capability_id = ?1)
-              AND (?2 IS NULL OR r.tool_server = ?2)
-              AND (?3 IS NULL OR r.tool_name = ?3)
-              AND (?4 IS NULL OR r.timestamp >= ?4)
-              AND (?5 IS NULL OR r.timestamp <= ?5)
-              AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+        let rows_sql = format!(
+            "SELECT r.seq, r.kernel_key_id, r.raw_json {BEHAVIORAL_FEED_SCOPE}
             ORDER BY r.timestamp DESC, r.seq DESC
-            LIMIT ?7
-        "#;
-        let connection = self.connection()?;
-        let mut stmt = connection.prepare(rows_sql)?;
+            LIMIT ?8"
+        );
+        let row_limit_param = crate::integer::checked::<_, i64>(row_limit)?;
+        let mut stmt = snapshot.prepare(&rows_sql)?;
         let rows = stmt.query_map(
             params![
                 capability_id,
@@ -205,18 +214,31 @@ impl SqliteReceiptStore {
                 since,
                 until,
                 agent_subject,
-                crate::integer::checked::<_, i64>(row_limit)?,
+                trusted_kernel_ids,
+                row_limit_param,
             ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
         )?;
         let mut receipts = Vec::with_capacity(row_limit);
         for row in rows {
-            let (seq, raw_json) = row?;
-            let receipt = decode_verified_chio_receipt(
+            let (seq, kernel_key_id, raw_json) = row?;
+            let receipt = decode_trusted_indexed_chio_receipt(
                 &raw_json,
-                "persisted tool receipt",
-                Some(u64::try_from(seq.max(0)).unwrap_or_default()),
-            )?;
+                &kernel_key_id,
+                "behavioral feed receipt",
+                Some(sqlite_positive_u64(
+                    seq,
+                    "behavioral feed receipt sequence",
+                )?),
+                trusted,
+            )
+            .map_err(signed_artifact_refusal)?;
             receipts.push(self.behavioral_feed_receipt_row_from_receipt(receipt)?);
         }
 

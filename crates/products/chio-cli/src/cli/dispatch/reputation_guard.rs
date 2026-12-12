@@ -8,9 +8,9 @@ pub(crate) fn dispatch_reputation(
     json_output: bool,
     receipt_db: Option<PathBuf>,
     budget_db: Option<PathBuf>,
-    authority_seed_file: Option<PathBuf>,
     control_url: Option<String>,
     control_token: Option<String>,
+    trusted_kernel_keys: Vec<String>,
 ) -> Result<(), CliError> {
     match command {
         ReputationCommands::Local {
@@ -28,7 +28,7 @@ pub(crate) fn dispatch_reputation(
             budget_db_path: budget_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
-            authority_seed_file: authority_seed_file.as_deref(),
+            trusted_kernel_keys: &trusted_kernel_keys,
         }),
         ReputationCommands::Compare {
             subject_public_key,
@@ -49,7 +49,7 @@ pub(crate) fn dispatch_reputation(
             budget_db_path: budget_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
-            authority_seed_file: authority_seed_file.as_deref(),
+            trusted_kernel_keys: &trusted_kernel_keys,
         }),
     }
 }

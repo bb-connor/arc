@@ -712,8 +712,12 @@ impl Host {
     #[cfg(target_os = "linux")]
     pub fn checkpoint_receipts(&self) -> Result<(), CliError> {
         let key = self.authority.kernel_keypair();
+        // The host seals only receipts its own kernel key signed.
+        let trusted = chio_kernel::TrustedKernelKeys::single(key.public_key());
         loop {
-            let report = self.receipts.create_next_receipt_checkpoint(1024, &key)?;
+            let report = self
+                .receipts
+                .create_next_receipt_checkpoint(1024, &key, &trusted)?;
             if !report.created {
                 if report.latest_committed_entry_seq != report.latest_checkpointed_entry_seq {
                     return Err(error("receipt log tail is not checkpointed"));

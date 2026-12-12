@@ -74,7 +74,8 @@ async fn receipt_routes_share_the_service_store_and_never_open_the_configured_pa
     state.receipt_query_snapshots = Some(snapshots);
     let router = super::super::build_router(state);
 
-    let receipt = signed_receipt(&Keypair::generate())?;
+    let receipt =
+        signed_receipt(&crate::trust_control::receipt_admission::tests::test_kernel_keypair())?;
     let append = Request::builder()
         .method("POST")
         .uri(TOOL_RECEIPTS_PATH)
@@ -113,5 +114,99 @@ async fn receipt_routes_share_the_service_store_and_never_open_the_configured_pa
     }
     assert!(!unopenable.exists());
     assert!(!directory.path().join("absent").exists());
+    Ok(())
+}
+
+fn post_tool_receipt(receipt: &ChioReceipt) -> Result<Request<Body>, Box<dyn std::error::Error>> {
+    Ok(Request::builder()
+        .method("POST")
+        .uri(TOOL_RECEIPTS_PATH)
+        .header(CONTENT_TYPE, "application/json")
+        .header(AUTHORIZATION, "Bearer service-secret")
+        .body(Body::from(serde_json::to_vec(receipt)?))?)
+}
+
+fn state_with_store(
+    directory: &std::path::Path,
+) -> Result<(TrustServiceState, Arc<SqliteReceiptStore>), Box<dyn std::error::Error>> {
+    let path = directory.join("receipts.sqlite3");
+    let store = Arc::new(SqliteReceiptStore::open(&path)?);
+    let mut state = metrics_state("service-secret");
+    state.config.receipt_db_path = Some(path);
+    state.receipt_store = Some(Arc::clone(&store));
+    Ok((state, store))
+}
+
+#[tokio::test]
+async fn receipt_signed_by_an_unenrolled_key_is_refused_at_append(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let (state, store) = state_with_store(directory.path())?;
+    let router = super::super::build_router(state);
+
+    // Self-consistent: it verifies under its own embedded key, which is not
+    // enrolled.
+    let unenrolled = Keypair::from_seed(&[0x4d; 32]);
+    let receipt = signed_receipt(&unenrolled)?;
+    let response = router.clone().oneshot(post_tool_receipt(&receipt)?).await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = body_text(response).await?;
+    assert!(
+        body.contains(crate::trust_control::UNENROLLED_KERNEL_RECEIPT),
+        "{body}"
+    );
+    assert!(!body.contains(&unenrolled.public_key().to_hex()), "{body}");
+    assert!(store.load_chio_receipt(&receipt.id)?.is_none());
+
+    // Naming the enrolled key does not help a receipt it did not sign.
+    let enrolled = crate::trust_control::receipt_admission::tests::test_kernel_keypair();
+    let mut forged = signed_receipt(&unenrolled)?;
+    forged.kernel_key = enrolled.public_key();
+    let response = router.clone().oneshot(post_tool_receipt(&forged)?).await?;
+    assert_ne!(response.status(), StatusCode::OK);
+    assert!(store.load_chio_receipt(&forged.id)?.is_none());
+
+    let admitted = signed_receipt(&enrolled)?;
+    let response = router.oneshot(post_tool_receipt(&admitted)?).await?;
+    let status = response.status();
+    assert_eq!(status, StatusCode::OK, "{}", body_text(response).await?);
+    assert!(store.load_chio_receipt(&admitted.id)?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_trusted_set_gives_an_explicit_error_not_an_empty_report(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let (mut state, store) = state_with_store(directory.path())?;
+    store.append_chio_receipt(&signed_receipt(
+        &crate::trust_control::receipt_admission::tests::test_kernel_keypair(),
+    )?)?;
+    // Startup refuses this configuration; the state is built directly so each
+    // consumer's own refusal is exercised.
+    state.config.trusted_kernel_keys = None;
+    let router = super::super::build_router(state);
+
+    for uri in [
+        RECEIPT_ANALYTICS_PATH,
+        COST_ATTRIBUTION_PATH,
+        FEDERATION_EVIDENCE_SHARES_PATH,
+        METERED_BILLING_REPORT_PATH,
+        UNDERWRITING_INPUT_PATH,
+        EXPOSURE_LEDGER_PATH,
+    ] {
+        let request = Request::builder()
+            .uri(uri)
+            .header(AUTHORIZATION, "Bearer service-secret")
+            .body(Body::empty())?;
+        let response = router.clone().oneshot(request).await?;
+        let status = response.status();
+        let body = body_text(response).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {body}");
+        assert!(
+            body.contains(crate::trust_control::TRUSTED_KERNEL_KEYS_REQUIRED),
+            "{uri}: {body}"
+        );
+    }
     Ok(())
 }

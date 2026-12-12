@@ -28,7 +28,8 @@ fn test_shared_evidence_reporting_surfaces() {
     let local_issuer_kp = Keypair::generate();
     let local_root_kp = Keypair::generate();
     let local_leaf_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
+    // Local receipts must be signed by the enrolled test kernel to count.
+    let checkpoint_kp = test_kernel_keypair();
     let remote_root_hex = remote_root_kp.public_key().to_hex();
     let remote_delegate_hex = remote_delegate_kp.public_key().to_hex();
     let remote_issuer_hex = remote_issuer_kp.public_key().to_hex();
@@ -311,7 +312,8 @@ fn test_behavioral_feed_export_surfaces() {
     let issuer_kp = Keypair::generate();
     let root_kp = Keypair::generate();
     let leaf_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
+    // Local receipts must be signed by the enrolled test kernel to count.
+    let checkpoint_kp = test_kernel_keypair();
     let root_hex = root_kp.public_key().to_hex();
     let leaf_hex = leaf_kp.public_key().to_hex();
     let issuer_hex = issuer_kp.public_key().to_hex();
@@ -514,6 +516,7 @@ fn test_behavioral_feed_export_surfaces() {
             "--receipt-limit",
             "5000",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run behavioral feed CLI");
     assert!(

@@ -1511,6 +1511,7 @@ pub(crate) fn cmd_trust_serve(
     authority_replication_max_future_skew_seconds: u64,
     roster_policy_file: Option<&Path>,
     capital_authority_keys: &[String],
+    trusted_kernel_keys: &[String],
 ) -> Result<(), CliError> {
     // Validate identity before CLI-side key creation or policy/store work.
     chio_control_plane::server_transport::prepare(&transport, listen)?;
@@ -1524,6 +1525,9 @@ pub(crate) fn cmd_trust_serve(
         .unwrap_or((None, None));
     let roster_policy = roster_policy_file.map(load_roster_policy).transpose()?;
     let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
+    // Config validation refuses to start receipt admission or replication
+    // with an empty set.
+    let trusted_kernel_keys = trust_control::parse_trusted_kernel_keys(trusted_kernel_keys)?;
     let fiscal_runtime = match (
         fiscal_genesis_policy,
         fiscal_anchor_url,
@@ -1584,6 +1588,7 @@ pub(crate) fn cmd_trust_serve(
         authority_replication_max_future_skew_seconds,
         roster_policy,
         capital_authority,
+        trusted_kernel_keys,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         // The finding surfaces stay at 409 until an operator-supplied
         // authority roster is wired through; serving them from defaults

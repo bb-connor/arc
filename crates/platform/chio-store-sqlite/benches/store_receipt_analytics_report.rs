@@ -10,7 +10,9 @@ use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::economics::{FinancialReceiptMetadata, SettlementStatus};
 use chio_core::receipt::metadata::ReceiptAttributionMetadata;
-use chio_kernel::{AnalyticsTimeBucket, ReceiptAnalyticsQuery, ReceiptReadContext};
+use chio_kernel::{
+    AnalyticsTimeBucket, ReceiptAnalyticsQuery, ReceiptReadContext, TrustedKernelKeys,
+};
 use chio_store_sqlite::SqliteReceiptStore;
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 
@@ -121,7 +123,7 @@ fn receipt_for_index(index: u64, keypair: &Keypair) -> ChioReceipt {
     }
 }
 
-fn populated_store(path: &std::path::Path) -> SqliteReceiptStore {
+fn populated_store(path: &std::path::Path) -> (SqliteReceiptStore, TrustedKernelKeys) {
     let store = match SqliteReceiptStore::open(path) {
         Ok(store) => store,
         Err(error) => fail_bench(&format!("open sqlite receipt store: {error}")),
@@ -137,7 +139,7 @@ fn populated_store(path: &std::path::Path) -> SqliteReceiptStore {
     if let Err(error) = store.flush_receipt_writes() {
         fail_bench(&format!("flush populated receipts: {error}"));
     }
-    store
+    (store, TrustedKernelKeys::single(keypair.public_key()))
 }
 
 fn analytics_query() -> ReceiptAnalyticsQuery {
@@ -151,7 +153,7 @@ fn analytics_query() -> ReceiptAnalyticsQuery {
 
 fn bench_receipt_analytics_report(c: &mut Criterion) {
     let (_path_dir, path) = temp_sqlite_path("chio-bench-receipt-analytics");
-    let store = populated_store(&path);
+    let (store, trusted) = populated_store(&path);
 
     let window_start = FIRST_TIMESTAMP + POPULATED_RECEIPTS / 2;
     let shapes: [(&str, ReceiptAnalyticsQuery); 5] = [
@@ -191,7 +193,7 @@ fn bench_receipt_analytics_report(c: &mut Criterion) {
     let mut group = c.benchmark_group("receipt_analytics_report_populated");
     for (shape, query) in &shapes {
         group.bench_function(*shape, |b| {
-            b.iter(|| match store.query_receipt_analytics(query) {
+            b.iter(|| match store.query_receipt_analytics(query, &trusted) {
                 Ok(response) => {
                     black_box(response);
                 }

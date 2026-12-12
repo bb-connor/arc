@@ -175,6 +175,9 @@ fn behavioral_report_keeps_local_node_signer_after_replication_moves_head() -> T
             read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
             ..BehavioralFeedQuery::default()
         },
+        &chio_kernel::TrustedKernelKeys::single(
+            crate::trust_control::receipt_admission::tests::test_kernel_keypair().public_key(),
+        ),
     )?;
     assert_eq!(feed.signer_key, follower_key);
     assert!(feed.verify_signature(&follower_key)?);

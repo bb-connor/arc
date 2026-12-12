@@ -18,6 +18,10 @@ pub(crate) async fn handle_exposure_ledger_report(
         Ok(store) => store,
         Err(response) => return response,
     };
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
     let keypair = match load_behavioral_feed_signing_keypair(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
@@ -28,7 +32,8 @@ pub(crate) async fn handle_exposure_ledger_report(
         }
     };
 
-    match build_exposure_ledger_report_with_context(&receipt_store, &query, read_context) {
+    match build_exposure_ledger_report_with_context(&receipt_store, &query, read_context, &trusted)
+    {
         Ok(report) => match SignedExposureLedgerReport::sign(report, &keypair) {
             Ok(signed) => Json::<SignedExposureLedgerReport>(signed).into_response(),
             Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

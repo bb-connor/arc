@@ -407,10 +407,15 @@ fn receipt_cost_projection_columns_reject_invalid_pairs() -> Result<(), Box<dyn 
         let result = transaction.execute(
             "INSERT INTO chio_tool_receipts (
                  receipt_id, timestamp, capability_id, tool_server, tool_name,
-                 decision_kind, policy_hash, content_hash, raw_json,
+                 decision_kind, policy_hash, content_hash, raw_json, kernel_key_id,
                  cost_currency, cost_charged_be
-             ) VALUES (?1, 1, 'cap', 'server', 'tool', 'allow', 'policy', 'content', '{}', ?2, ?3)",
-            rusqlite::params![format!("invalid-{index}"), currency, cost],
+             ) VALUES (?1, 1, 'cap', 'server', 'tool', 'allow', 'policy', 'content', '{}', ?2, ?3, ?4)",
+            rusqlite::params![
+                format!("invalid-{index}"),
+                chio_kernel::KernelKeyId::of(&Keypair::generate().public_key()).to_hex(),
+                currency,
+                cost
+            ],
         );
         assert!(
             result.is_err(),

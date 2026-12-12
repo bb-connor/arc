@@ -19,26 +19,11 @@ use chio_store_sqlite::SqliteReceiptStore;
 use serde::{Deserialize, Serialize};
 
 use crate::issuance::{self, LocalReputationInspection, ReputationScoringSource};
-use crate::{load_or_create_authority_keypair, policy::load_policy, trust_control, CliError};
+use crate::{policy::load_policy, trust_control, CliError};
 
 fn unix_now() -> Result<u64, chio_security_types::clock::ClockError> {
     use chio_security_types::clock::{Clock, SystemClock};
     SystemClock.unix_millis().map(|now| now.as_secs())
-}
-
-/// Load the local authority public key from a seed file and return it as the
-/// single-element trusted-kernel-key set, or an empty vec when no seed file is
-/// configured. Plumbing this into reputation scoring keeps locally signed
-/// receipts from being silently filtered out as unsigned. See
-/// `chio_reputation::receipt_integrity_valid`.
-fn load_trusted_kernel_keys_from_authority(
-    authority_seed_file: Option<&Path>,
-) -> Result<Vec<String>, CliError> {
-    let Some(path) = authority_seed_file else {
-        return Ok(Vec::new());
-    };
-    let keypair = load_or_create_authority_keypair(path)?;
-    Ok(vec![keypair.public_key().to_hex()])
 }
 
 pub struct ReputationLocalCommand<'a> {
@@ -51,13 +36,9 @@ pub struct ReputationLocalCommand<'a> {
     pub budget_db_path: Option<&'a Path>,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
-    /// Optional authority seed file used to derive the trusted kernel
-    /// public key. When provided, the loaded keypair's public key is added
-    /// to the scoring config's `trusted_kernel_keys` so receipts signed by
-    /// this kernel pass integrity validation. Without it, an empty trust
-    /// set silently filters every receipt as unsigned and scores collapse
-    /// to zero / unknown.
-    pub authority_seed_file: Option<&'a Path>,
+    /// `--trusted-kernel-key` values. A local read requires at least one;
+    /// receipts signed by any other kernel are not scored.
+    pub trusted_kernel_keys: &'a [String],
 }
 
 #[allow(
@@ -76,7 +57,7 @@ pub fn cmd_reputation_local(command: ReputationLocalCommand<'_>) -> Result<(), C
         budget_db_path,
         control_url,
         control_token,
-        authority_seed_file,
+        trusted_kernel_keys,
     } = command;
 
     let mut inspection = if let Some(url) = control_url {
@@ -92,12 +73,12 @@ pub fn cmd_reputation_local(command: ReputationLocalCommand<'_>) -> Result<(), C
             &trust_control::LocalReputationQuery { since, until },
         )?
     } else {
+        let trusted = trust_control::require_trusted_kernel_keys(trusted_kernel_keys)?;
         let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
         let issuance_policy = policy_path
             .map(load_policy)
             .transpose()?
             .and_then(|loaded| loaded.issuance_policy);
-        let trusted_kernel_keys = load_trusted_kernel_keys_from_authority(authority_seed_file)?;
         issuance::inspect_local_reputation(
             subject_public_key,
             Some(receipt_db_path),
@@ -105,7 +86,7 @@ pub fn cmd_reputation_local(command: ReputationLocalCommand<'_>) -> Result<(), C
             since,
             until,
             issuance_policy.as_ref(),
-            &trusted_kernel_keys,
+            &trusted.to_hex_keys(),
         )?
     };
 
@@ -199,9 +180,9 @@ pub struct ReputationCompareCommand<'a> {
     pub budget_db_path: Option<&'a Path>,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
-    /// Optional authority seed file used to derive the trusted kernel
-    /// public key. See `ReputationLocalCommand::authority_seed_file`.
-    pub authority_seed_file: Option<&'a Path>,
+    /// `--trusted-kernel-key` values. See
+    /// `ReputationLocalCommand::trusted_kernel_keys`.
+    pub trusted_kernel_keys: &'a [String],
 }
 
 #[allow(
@@ -222,7 +203,7 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
         budget_db_path,
         control_url,
         control_token,
-        authority_seed_file,
+        trusted_kernel_keys,
     } = command;
 
     let passport: AgentPassport = crate::signed_input::read(passport_path)?;
@@ -247,13 +228,13 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
             },
         )?
     } else {
+        let trusted = trust_control::require_trusted_kernel_keys(trusted_kernel_keys)?;
         let local = {
             let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
             let issuance_policy = local_policy_path
                 .map(load_policy)
                 .transpose()?
                 .and_then(|loaded| loaded.issuance_policy);
-            let trusted_kernel_keys = load_trusted_kernel_keys_from_authority(authority_seed_file)?;
             issuance::inspect_local_reputation(
                 subject_public_key,
                 Some(receipt_db_path),
@@ -261,7 +242,7 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
                 since,
                 until,
                 issuance_policy.as_ref(),
-                &trusted_kernel_keys,
+                &trusted.to_hex_keys(),
             )?
         };
         let imported_trust = {
@@ -278,13 +259,16 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
         let shared_evidence = {
             let receipt_db_path = require_receipt_db_path(receipt_db_path)?;
             let store = SqliteReceiptStore::open(receipt_db_path)?;
-            store.query_shared_evidence_report(&SharedEvidenceQuery {
-                agent_subject: Some(local.subject_key.clone()),
-                since: local.since,
-                until: local.until,
-                read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
-                ..SharedEvidenceQuery::default()
-            })?
+            store.query_shared_evidence_report(
+                &SharedEvidenceQuery {
+                    agent_subject: Some(local.subject_key.clone()),
+                    since: local.since,
+                    until: local.until,
+                    read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
+                    ..SharedEvidenceQuery::default()
+                },
+                &trusted,
+            )?
         };
         build_reputation_comparison(
             local,

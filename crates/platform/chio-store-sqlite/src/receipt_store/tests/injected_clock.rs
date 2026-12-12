@@ -12,7 +12,11 @@ fn sqlite_injected_receipt_clock_reaches_writer_and_checkpoint_builders() -> Tes
     let keypair = receipt_test_keypair();
     let first = sample_receipt_with_keypair("injected-first", 1, &keypair);
     store.append_chio_receipt_returning_seq(&first)?;
-    store.create_next_receipt_checkpoint(1, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        1,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     assert_eq!(
         store
             .load_checkpoint_by_seq(1)?
@@ -105,7 +109,11 @@ fn sqlite_injected_retention_clock_stamps_tombstones() -> TestResult {
         1,
         &keypair,
     ))?;
-    store.create_next_receipt_checkpoint(1, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        1,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let archive = temp.path().join("archive.sqlite3");
     assert_eq!(
         store.archive_receipts_before(150, archive.to_str().ok_or("archive path UTF-8")?)?,

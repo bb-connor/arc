@@ -224,12 +224,15 @@ fn receipt_analytics_groups_by_agent_tool_and_time() {
         .test_unwrap();
 
     let analytics = store
-        .query_receipt_analytics(&ReceiptAnalyticsQuery {
-            group_limit: Some(10),
-            time_bucket: Some(AnalyticsTimeBucket::Day),
-            read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
-            ..ReceiptAnalyticsQuery::default()
-        })
+        .query_receipt_analytics(
+            &ReceiptAnalyticsQuery {
+                group_limit: Some(10),
+                time_bucket: Some(AnalyticsTimeBucket::Day),
+                read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
+                ..ReceiptAnalyticsQuery::default()
+            },
+            &store.trust_every_stored_kernel_for_test(),
+        )
         .test_unwrap();
 
     assert_eq!(analytics.summary.total_receipts, 3);
@@ -438,11 +441,14 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
         .test_unwrap();
 
     let report = store
-        .query_cost_attribution_report(&CostAttributionQuery {
-            limit: Some(1),
-            read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
-            ..CostAttributionQuery::default()
-        })
+        .query_cost_attribution_report(
+            &CostAttributionQuery {
+                limit: Some(1),
+                read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
+                ..CostAttributionQuery::default()
+            },
+            &store.trust_every_stored_kernel_for_test(),
+        )
         .test_unwrap();
 
     assert_eq!(report.summary.matching_receipts, 3);
@@ -1187,13 +1193,16 @@ fn compliance_report_counts_proof_and_lineage_coverage() {
     ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap();
 
     let report = store
-        .query_compliance_report(&OperatorReportQuery {
-            agent_subject: Some(subject_hex.clone()),
-            tool_server: Some("shell".to_string()),
-            tool_name: Some("bash".to_string()),
-            read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
-            ..OperatorReportQuery::default()
-        })
+        .query_compliance_report(
+            &OperatorReportQuery {
+                agent_subject: Some(subject_hex.clone()),
+                tool_server: Some("shell".to_string()),
+                tool_name: Some("bash".to_string()),
+                read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
+                ..OperatorReportQuery::default()
+            },
+            &store.trust_every_stored_kernel_for_test(),
+        )
         .test_unwrap();
 
     assert_eq!(report.matching_receipts, 2);

@@ -218,6 +218,7 @@ fn test_liability_provider_registry_issue_list_and_resolve_surfaces() {
             "--input-file",
             provider_file.to_str().expect("provider file path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run liability provider issue CLI");
     assert!(
@@ -248,6 +249,7 @@ fn test_liability_provider_registry_issue_list_and_resolve_surfaces() {
             "--currency",
             "USD",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run liability provider resolve CLI");
     assert!(

@@ -39,11 +39,15 @@ chio trust serve \
   --receipt-db /var/lib/chio/healthcare-pilot/receipts.sqlite \
   --revocation-db /var/lib/chio/healthcare-pilot/revocations.sqlite \
   --authority-db /var/lib/chio/healthcare-pilot/authority.sqlite \
-  --budget-db /var/lib/chio/healthcare-pilot/budgets.sqlite
+  --budget-db /var/lib/chio/healthcare-pilot/budgets.sqlite \
+  --trusted-kernel-key "$CHIO_SIDECAR_KERNEL_PUBLIC_KEY"
 ```
 
 The access configuration declares the trust-control credentials; see
 [Trust-Control Access Configuration](../reference/TRUST_CONTROL_ACCESS.md).
+`--trusted-kernel-key` enrolls the sidecar kernel. The service admits and
+counts only receipts that kernel signs, and refuses to start without one; see
+[Enrolled kernel keys](../reference/TRUST_CONTROL_ACCESS.md#enrolled-kernel-keys).
 
 `chio mcp serve-http` starts after trust-control readiness:
 

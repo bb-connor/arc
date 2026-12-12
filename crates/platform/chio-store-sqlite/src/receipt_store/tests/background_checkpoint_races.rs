@@ -81,7 +81,11 @@ fn rejected_checkpoint_commits_restored_guards_but_not_candidate(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -185,7 +189,11 @@ fn panicked_checkpoint_commits_restored_guards_but_not_candidate(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        max_batch,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -314,7 +322,11 @@ fn panicked_savepoint_write_rolls_back_candidate_and_resumes_payload(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -416,8 +428,16 @@ fn cache_miss_holds_insert_lock_across_interior_projection_audit(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     let mut connection = store.connection()?;
     let mut head = seed_verified_head(&connection)?;
@@ -582,7 +602,11 @@ fn cache_hit_adopts_valid_different_batch_winner_frontier() -> Result<(), Box<dy
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -654,7 +678,11 @@ fn cache_miss_adopts_valid_different_batch_winner_frontier(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -739,7 +767,11 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;

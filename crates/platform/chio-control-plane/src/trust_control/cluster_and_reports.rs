@@ -190,7 +190,8 @@ mod cluster_and_reports_tests {
     }
 
     fn sample_tool_receipt(id: &str, capability_id: &str) -> ChioReceipt {
-        let keypair = Keypair::generate();
+        // Replication admits only receipts from the enrolled test kernel.
+        let keypair = crate::trust_control::receipt_admission::tests::test_kernel_keypair();
         let parameters = json!({"message": "cluster"});
         ChioReceipt::sign(
             ChioReceiptBody {
@@ -222,7 +223,7 @@ mod cluster_and_reports_tests {
     }
 
     fn sample_child_receipt(id: &str, suffix: &str) -> ChildRequestReceipt {
-        let keypair = Keypair::generate();
+        let keypair = crate::trust_control::receipt_admission::tests::test_kernel_keypair();
         ChildRequestReceipt::sign(
             chio_core::receipt::lineage::ChildRequestReceiptBody {
                 id: id.to_string(),
@@ -2019,6 +2020,60 @@ mod cluster_and_reports_tests {
 
         let _ = std::fs::remove_file(&source_budget_db);
         let _ = std::fs::remove_file(&target_budget_db);
+    }
+
+    #[test]
+    fn replicated_receipt_from_an_unenrolled_kernel_is_refused() {
+        let source_receipt_db = unique_temp_path("cluster-source-receipts-unenrolled", "sqlite3");
+        let target_receipt_db = unique_temp_path("cluster-target-receipts-unenrolled", "sqlite3");
+        let source_state = state_with_cluster(
+            "https://node-a",
+            &["https://node-b"],
+            Some(source_receipt_db.clone()),
+            None,
+            None,
+        );
+        let target_state = state_with_cluster(
+            "https://node-b",
+            &["https://node-a"],
+            Some(target_receipt_db.clone()),
+            None,
+            None,
+        );
+        let unenrolled = Keypair::from_seed(&[0x4f; 32]);
+        let receipt = crate::trust_control::receipt_admission::tests::signed_tool_receipt(
+            "rcpt-replicated-unenrolled",
+            11,
+            &unenrolled,
+        );
+        // Stored on the peer directly. The receiver checks against its own
+        // enrolled set, never the peer's admission.
+        source_state
+            .receipt_store
+            .as_deref()
+            .test_unwrap()
+            .append_chio_receipt(&receipt)
+            .test_unwrap();
+
+        let snapshot = build_cluster_state_snapshot(&source_state).test_unwrap();
+        let error =
+            apply_cluster_snapshot(&target_state, "https://node-a", snapshot).test_unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("not signed by an enrolled kernel key"),
+            "{error}"
+        );
+        assert!(target_state
+            .receipt_store
+            .as_deref()
+            .test_unwrap()
+            .load_chio_receipt(&receipt.id)
+            .test_unwrap()
+            .is_none());
+
+        let _ = std::fs::remove_file(&source_receipt_db);
+        let _ = std::fs::remove_file(&target_receipt_db);
     }
 
     #[test]

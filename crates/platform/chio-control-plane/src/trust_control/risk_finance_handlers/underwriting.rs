@@ -19,6 +19,10 @@ pub(crate) async fn handle_underwriting_policy_input(
             );
         }
     };
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
     let keypair = match load_behavioral_feed_signing_keypair(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
@@ -29,14 +33,13 @@ pub(crate) async fn handle_underwriting_policy_input(
         }
     };
 
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     match build_underwriting_policy_input(
         receipt_store,
         state.config.budget_db_path.as_deref(),
         state.config.certification_registry_file.as_deref(),
         &query,
         chio_kernel::ReceiptReadContext::admin_service(),
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => match SignedUnderwritingPolicyInput::sign(report, &keypair) {
             Ok(signed) => Json::<SignedUnderwritingPolicyInput>(signed).into_response(),
@@ -70,16 +73,9 @@ pub(crate) async fn handle_underwriting_decision_report(
         }
     };
 
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     match build_underwriting_decision_report_from_store(
         receipt_store,
@@ -87,7 +83,7 @@ pub(crate) async fn handle_underwriting_decision_report(
         state.config.certification_registry_file.as_deref(),
         &query,
         read_context,
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => Json::<UnderwritingDecisionReport>(report).into_response(),
         Err(error) => error.into_response(),
@@ -118,16 +114,9 @@ pub(crate) async fn handle_underwriting_simulation_report(
         }
     };
 
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "trust service authority material is configured but could not be loaded: {error}"
-                ),
-            );
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     match build_underwriting_simulation_report_from_store(
         receipt_store,
@@ -135,7 +124,7 @@ pub(crate) async fn handle_underwriting_simulation_report(
         state.config.certification_registry_file.as_deref(),
         &request,
         read_context,
-        &trusted_kernel_keys,
+        &trusted,
     ) {
         Ok(report) => Json::<UnderwritingSimulationReport>(report).into_response(),
         Err(error) => error.into_response(),
@@ -194,6 +183,10 @@ pub(crate) async fn handle_issue_underwriting_decision(
         }
     };
 
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
     match issue_signed_underwriting_decision_detailed(
         receipt_store,
         state.config.budget_db_path.as_deref(),
@@ -204,6 +197,7 @@ pub(crate) async fn handle_issue_underwriting_decision(
         request.supersedes_decision_id.as_deref(),
         chio_kernel::ReceiptReadContext::admin_service(),
         state.fiscal_runtime.as_deref(),
+        &trusted,
     ) {
         Ok(decision) => Json::<SignedUnderwritingDecision>(decision).into_response(),
         Err(error) => error.into_response(),

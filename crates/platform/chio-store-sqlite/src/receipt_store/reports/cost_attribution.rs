@@ -4,18 +4,21 @@ use super::read_boundary::{ReportReadLimits, ReportSnapshot};
 use super::*;
 
 impl SqliteReceiptStore {
-    /// Complete totals for the selected stored rows, with embedded-signature
-    /// consistency only. This does not authenticate exclusion or corpus trust.
+    /// Complete totals for the selected stored rows under a currently trusted
+    /// kernel key, each re-verified under its enrolled key. This does not
+    /// authenticate exclusion completeness.
     pub fn query_cost_attribution_report(
         &self,
         query: &CostAttributionQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<CostAttributionReport, ReceiptStoreError> {
-        self.cost_attribution_with_limits(query, ReportReadLimits::default(), || Ok(()))
+        self.cost_attribution_with_limits(query, trusted, ReportReadLimits::default(), || Ok(()))
     }
 
     pub(super) fn cost_attribution_with_limits(
         &self,
         query: &CostAttributionQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
         limits: ReportReadLimits,
         after_snapshot: impl FnOnce() -> Result<(), ReceiptStoreError>,
     ) -> Result<CostAttributionReport, ReceiptStoreError> {
@@ -24,7 +27,7 @@ impl SqliteReceiptStore {
             .limit
             .unwrap_or(100)
             .clamp(1, MAX_COST_ATTRIBUTION_LIMIT);
-        let scope = AnalyticsScope::from_cost_query(query)?;
+        let scope = AnalyticsScope::from_cost_query(query, trusted)?;
         let connection = self.connection()?;
         let mut owner = ReportSnapshot::new(&connection, "cost attribution report", limits)?;
         after_snapshot()?;
@@ -54,7 +57,7 @@ impl SqliteReceiptStore {
             // The complete selected set is streamed. The output limit never trims
             // financial input or suppresses a later integrity/capacity failure.
             while let Some(row) = rows.next()? {
-                let (seq, receipt) = budget.receipt(snapshot, row)?;
+                let (seq, receipt) = budget.receipt(snapshot, row, scope.trusted())?;
                 let Some(financial) = extract_financial_metadata(&receipt) else {
                     continue;
                 };

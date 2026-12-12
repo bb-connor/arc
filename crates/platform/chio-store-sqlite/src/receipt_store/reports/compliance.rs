@@ -3,9 +3,13 @@
 use super::*;
 
 impl SqliteReceiptStore {
+    /// Compliance coverage over receipts under a currently trusted kernel key.
+    /// Every counted receipt is re-verified under its enrolled key in the same
+    /// read snapshot; one that fails refuses the report.
     pub fn query_compliance_report(
         &self,
         query: &OperatorReportQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<ComplianceReport, ReceiptStoreError> {
         require_admin_receipt_read_context(query.read_context.as_ref(), "compliance report")?;
         let capability_id = query.capability_id.as_deref();
@@ -20,6 +24,7 @@ impl SqliteReceiptStore {
             .map(crate::integer::checked::<_, i64>)
             .transpose()?;
         let agent_subject = query.agent_subject.as_deref();
+        let trusted_kernel_ids = trusted.id_json_array();
 
         let summary_sql = r#"
             SELECT
@@ -55,7 +60,35 @@ impl SqliteReceiptStore {
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?7))
         "#;
+        let verify_sql = r#"
+            SELECT r.seq, r.kernel_key_id, r.raw_json
+            FROM chio_tool_receipts r
+            LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
+            WHERE (?1 IS NULL OR r.capability_id = ?1)
+              AND (?2 IS NULL OR r.tool_server = ?2)
+              AND (?3 IS NULL OR r.tool_name = ?3)
+              AND (?4 IS NULL OR r.timestamp >= ?4)
+              AND (?5 IS NULL OR r.timestamp <= ?5)
+              AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?7))
+        "#;
+        let bound = params![
+            capability_id,
+            tool_server,
+            tool_name,
+            since,
+            until,
+            agent_subject,
+            trusted_kernel_ids
+        ];
+        let connection = self.connection()?;
+        let snapshot = rusqlite::Transaction::new_unchecked(
+            &connection,
+            rusqlite::TransactionBehavior::Deferred,
+        )?;
+        verify_trusted_tool_rows(&snapshot, verify_sql, bound, "compliance receipt", trusted)?;
 
         let (
             matching_receipts,
@@ -63,26 +96,15 @@ impl SqliteReceiptStore {
             lineage_covered_receipts,
             pending_settlement_receipts,
             failed_settlement_receipts,
-        ) = self.connection()?.query_row(
-            summary_sql,
-            params![
-                capability_id,
-                tool_server,
-                tool_name,
-                since,
-                until,
-                agent_subject
-            ],
-            |row| {
-                Ok((
-                    u64::try_from(row.get::<_, i64>(0)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(2)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(3)?.max(0)).unwrap_or_default(),
-                    u64::try_from(row.get::<_, i64>(4)?.max(0)).unwrap_or_default(),
-                ))
-            },
-        )?;
+        ) = snapshot.query_row(summary_sql, bound, |row| {
+            Ok((
+                u64::try_from(row.get::<_, i64>(0)?.max(0)).unwrap_or_default(),
+                u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or_default(),
+                u64::try_from(row.get::<_, i64>(2)?.max(0)).unwrap_or_default(),
+                u64::try_from(row.get::<_, i64>(3)?.max(0)).unwrap_or_default(),
+                u64::try_from(row.get::<_, i64>(4)?.max(0)).unwrap_or_default(),
+            ))
+        })?;
 
         // Both subtrahends count subsets of matching_receipts in the same SQL
         // aggregate, so neither subtraction can underflow.

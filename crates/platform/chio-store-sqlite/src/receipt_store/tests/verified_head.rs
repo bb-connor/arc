@@ -106,7 +106,11 @@ fn open_seeded_store(
 #[test]
 fn seed_verified_head_matches_persisted_state() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path, store, keypair) = open_seeded_store("chio-head-seed", 5)?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     let connection = store.connection()?;
     let head = seed_verified_head(&connection)?;
@@ -131,7 +135,11 @@ fn verify_head_accepts_matching_head_and_catches_up_forward(
 
     // A checkpoint created out of band (manual operator path) validly
     // extends the chain: the head catches up instead of false-Conflicting.
-    store.create_next_receipt_checkpoint(4, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        4,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     verify_head_against_latest_checkpoint(&connection, &mut head)?;
     assert_eq!(head.checkpoint_seq(), 1);
     assert_eq!(head.checkpointed_entry_seq(), 4);
@@ -144,7 +152,11 @@ fn verify_head_accepts_matching_head_and_catches_up_forward(
 fn verify_head_rejects_tampered_latest_checkpoint_with_conflict(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path, store, keypair) = open_seeded_store("chio-head-tamper", 3)?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection)?;
 
@@ -220,7 +232,11 @@ fn append_denies_when_head_diverges() -> Result<(), Box<dyn std::error::Error>> 
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     // Prime the head past the checkpoint (any append or flush suffices).
     store.flush_receipt_writes()?;
 
@@ -278,7 +294,11 @@ fn writer_routed_inserts_do_not_false_conflict_the_next_append(
     // checkpoint row. Both must be absorbed by the post-Write resync.
     let child = sample_child_receipt_with_keypair_and_timestamp("child-resync-1", 2, &keypair);
     store.append_child_receipt_record(&child)?;
-    store.create_next_receipt_checkpoint(2, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        2,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // The next appends must succeed (no projection-drift Conflict, no
     // predecessor Conflict).
@@ -349,7 +369,11 @@ fn reseed_clears_a_poisoned_head_after_repairing_the_database(
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // Poison: tamper the latest checkpoint, trigger the denial, then repair
     // the row back to its original bytes and reseed.
@@ -414,7 +438,11 @@ fn reseed_on_still_corrupt_store_stays_poisoned() -> Result<(), Box<dyn std::err
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // Same tamper mechanics as `reseed_clears_a_poisoned_head_after_repairing_the_database`:
     // drop the immutability trigger, then mutate a real body field so the
@@ -537,7 +565,11 @@ fn poisoned_head_reports_writer_serving_closed() -> Result<(), Box<dyn std::erro
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // A healthy writer with a verified head serves.
     assert!(
@@ -616,7 +648,11 @@ fn poisoned_head_reads_store_unhealthy() -> Result<(), Box<dyn std::error::Error
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // Baseline: a seeded, verified head with no write error reads green on both
     // surfaces.
@@ -676,7 +712,11 @@ fn reseed_clears_stale_flush_error() -> Result<(), Box<dyn std::error::Error>> {
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // Poison: tamper the latest checkpoint so the next append is denied. The
     // denied append records the actor loop's `pending_flush_error`.
@@ -745,7 +785,11 @@ fn retention_repair_clears_stale_flush_error() -> Result<(), Box<dyn std::error:
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
 
     // Poison: tamper the latest checkpoint so the next append is denied. The
     // denied append records the actor loop's `pending_flush_error`.
@@ -820,7 +864,11 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
     }
     store.flush_receipt_writes()?;
     // Checkpoint 1 (1..=3) with full, valid projections.
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -870,11 +918,19 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
         good_store.append_chio_receipt_returning_seq(&receipt)?;
     }
     good_store.flush_receipt_writes()?;
-    good_store.create_next_receipt_checkpoint(3, &keypair)?; // cp1 (1..=3)
+    good_store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?; // cp1 (1..=3)
     let good_connection = good_store.connection()?;
     let mut good_head = seed_verified_head(&good_connection)?;
     assert_eq!(good_head.checkpoint_seq(), 1);
-    good_store.create_next_receipt_checkpoint(3, &keypair)?; // cp2 (4..=6), valid projections
+    good_store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?; // cp2 (4..=6), valid projections
     verify_head_against_latest_checkpoint(&good_connection, &mut good_head)?;
     assert_eq!(
         good_head.checkpoint_seq(),
@@ -906,7 +962,11 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -1048,7 +1108,11 @@ fn tampered_checkpoint_signature_column_denies_append() -> Result<(), Box<dyn st
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     // Prime the actor head so its cached latest_checkpoint is checkpoint 1 with
     // the ORIGINAL signature (this append forces the head to catch up to seq 1,
     // so the tamper below lands on the same-seq body-digest branch).
@@ -1443,7 +1507,11 @@ fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::
         store.append_chio_receipt_returning_seq(&receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(3, &keypair)?; // cp1 (1..=3), adopted
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?; // cp1 (1..=3), adopted
 
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection)?;

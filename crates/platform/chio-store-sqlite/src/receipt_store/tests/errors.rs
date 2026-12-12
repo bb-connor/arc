@@ -228,12 +228,22 @@ fn behavioral_feed_report_rejects_tampered_persisted_tool_receipt() {
         ..BehavioralFeedQuery::default()
     };
     let error = store
-        .query_behavioral_feed_receipts(&query)
+        .query_behavioral_feed_receipts(
+            &query,
+            &chio_kernel::TrustedKernelKeys::single(receipt.kernel_key.clone()),
+        )
         .test_unwrap_err();
-    let message = error.to_string();
-    assert!(message.contains("persisted tool receipt seq"));
-    assert!(message.contains(&receipt.id));
-    assert!(message.contains("invalid signature"));
+    // The feed re-verifies every covered receipt under its enrolled key before
+    // anything is signed, so a tampered row refuses the whole feed.
+    assert!(
+        matches!(
+            &error,
+            ReceiptStoreError::ReceiptTrust(
+                chio_kernel::ReceiptTrustError::UnverifiedReceiptInSignedArtifact { receipt_id }
+            ) if receipt_id == &receipt.id
+        ),
+        "unexpected feed result: {error:?}"
+    );
 
     let _ = fs::remove_file(path);
 }

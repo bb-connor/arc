@@ -52,10 +52,12 @@ fn credit_loss_lifecycle_reserve_source_query(bond: &SignedCreditBond) -> Capita
 fn resolve_credit_loss_lifecycle_reserve_source(
     receipt_store: &SqliteReceiptStore,
     bond: &SignedCreditBond,
+    trusted: &TrustedKernelKeys,
 ) -> Result<CapitalBookSource, TrustHttpError> {
     let capital_book = build_capital_book_report_from_store(
         receipt_store,
         &credit_loss_lifecycle_reserve_source_query(bond),
+        trusted,
     )?;
     capital_book
         .sources
@@ -78,6 +80,7 @@ fn resolve_credit_loss_lifecycle_reserve_source(
 pub(crate) fn build_credit_loss_lifecycle_report_from_store(
     receipt_store: &SqliteReceiptStore,
     query: &CreditLossLifecycleQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditLossLifecycleReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     query.validate().map_err(TrustHttpError::bad_request)?;
@@ -137,7 +140,7 @@ pub(crate) fn build_credit_loss_lifecycle_report_from_store(
     let (current_outstanding_loss_units, current_loss_evidence_refs) =
         build_credit_loss_lifecycle_outstanding_loss_state(&recent_loss_receipts, &currency)?;
 
-    let exposure = build_exposure_ledger_report(receipt_store, &bond.body.report.filters)?;
+    let exposure = build_exposure_ledger_report(receipt_store, &bond.body.report.filters, trusted)?;
     if exposure.summary.mixed_currency_book {
         return Err(TrustHttpError::new(
             StatusCode::CONFLICT,
@@ -441,9 +444,11 @@ pub(crate) fn issue_signed_credit_loss_lifecycle_detailed(
     authority_db_path: Option<&Path>,
     request: &CreditLossLifecycleIssueRequest,
     capital_authority: Option<&TrustedCapitalAuthority>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCreditLossLifecycle, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
-    let mut report = build_credit_loss_lifecycle_report_from_store(receipt_store, &request.query)?;
+    let mut report =
+        build_credit_loss_lifecycle_report_from_store(receipt_store, &request.query, trusted)?;
     let issued_at = clock_now;
     let (
         reserve_control_source_id,
@@ -480,7 +485,7 @@ pub(crate) fn issue_signed_credit_loss_lifecycle_detailed(
                 )
             })?;
         let reserve_source =
-            resolve_credit_loss_lifecycle_reserve_source(receipt_store, &bond_row.bond)?;
+            resolve_credit_loss_lifecycle_reserve_source(receipt_store, &bond_row.bond, trusted)?;
         let owner_role = capital_execution_role_from_book_role(reserve_source.owner_role);
         ensure_capital_execution_owner_authority(&request.authority_chain, owner_role)?;
         let event_amount = report.summary.event_amount.as_ref().ok_or_else(|| {

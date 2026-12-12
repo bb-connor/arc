@@ -543,7 +543,11 @@ fn receipt_retention_preserves_active_settlement_attempts() -> Result<(), Box<dy
         &pending,
         std::time::Duration::from_secs(2),
     )?;
-    store.create_next_receipt_checkpoint(1, &receipt_test_keypair())?;
+    store.create_next_receipt_checkpoint(
+        1,
+        &receipt_test_keypair(),
+        &chio_kernel::TrustedKernelKeys::single(receipt_test_keypair().public_key()),
+    )?;
 
     assert_eq!(
         store.archive_receipts_before(2, archive_path.to_str().ok_or("invalid archive path")?)?,
@@ -589,7 +593,11 @@ fn receipt_retention_refuses_store_without_settlement_projection(
     let store = SqliteReceiptStore::open(&path)?;
     let receipt = sample_receipt_with_id_and_timestamp("rcpt-settlement-retention-missing", 1);
     store.append_chio_receipt_returning_seq(&receipt)?;
-    store.create_next_receipt_checkpoint(1, &receipt_test_keypair())?;
+    store.create_next_receipt_checkpoint(
+        1,
+        &receipt_test_keypair(),
+        &chio_kernel::TrustedKernelKeys::single(receipt_test_keypair().public_key()),
+    )?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch("DROP TABLE settle_attempts")?;
         Ok(())

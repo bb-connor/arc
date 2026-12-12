@@ -117,8 +117,8 @@ fn insert_orphan(fixture: &Fixture, id: &str) -> i64 {
     tamper
         .execute(
             "INSERT INTO chio_tool_receipts (receipt_id, timestamp, capability_id, tool_server, tool_name,
-                decision_kind, policy_hash, content_hash, raw_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'allow', ?6, ?7, ?8)",
+                decision_kind, policy_hash, content_hash, raw_json, kernel_key_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'allow', ?6, ?7, ?8, ?9)",
             params![
                 receipt.id,
                 i64::try_from(receipt.timestamp).unwrap(),
@@ -127,7 +127,8 @@ fn insert_orphan(fixture: &Fixture, id: &str) -> i64 {
                 receipt.tool_name,
                 receipt.policy_hash,
                 receipt.content_hash,
-                serde_json::to_string(&receipt).unwrap()
+                serde_json::to_string(&receipt).unwrap(),
+                chio_kernel::KernelKeyId::of(&receipt.kernel_key).to_hex()
             ],
         )
         .unwrap();

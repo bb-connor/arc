@@ -331,7 +331,11 @@ fn writer_job_validates_adopted_delta_before_commit() -> Result<(), Box<dyn std:
 #[test]
 fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path, store, keypair) = open_seeded_store("chio-head-allcols", 3)?;
-    store.create_next_receipt_checkpoint(3, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        3,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection)?;
 
