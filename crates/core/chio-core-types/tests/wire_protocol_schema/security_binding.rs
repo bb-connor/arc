@@ -208,6 +208,8 @@ fn mutated_predicate(
 ) -> String {
     let mut decoded: Value = serde_json::from_str(canonical).expect("canonical predicate decodes");
     mutate(decoded.as_object_mut().expect("predicate is an object"));
+    // Preserve sorted fixture keys even when preserve_order changes insert and remove.
+    decoded.sort_all_objects();
     serde_json::to_string(&decoded).expect("mutated predicate encodes")
 }
 
