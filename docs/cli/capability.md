@@ -22,14 +22,21 @@ characters.
 
 ### Transport authentication
 
-`--transport-bearer-file <path>` (both commands) sends
-`Authorization: Bearer <file contents>` and no other header. Use it when the
-Chio endpoint sits behind platform authentication, such as Cloud Run IAM. It
-authenticates the hop to the platform only. It proves nothing to Chio, and
-the subject proof does not cover it. The value is read from a file, never
-from an argument, so it stays out of process listings. There is no flag for
-arbitrary headers. `TODO(pq-code)`: specified in card a8a-6 and not built;
-the flag name is pending confirmation by the card author.
+`--transport-bearer-file <path>` is optional on both commands. When it is
+given, the command sends `Authorization: Bearer <file contents, trimmed>` on
+every request it makes; when it is absent, no such header is sent. Use it when
+the Chio listener sits behind platform authentication, such as a Cloud Run IAM
+invoker token. It authenticates the hop to the platform only, proves nothing
+to Chio, and is not part of what a proof binds.
+
+The value comes from a file only. There is no argument form and no
+environment variable for the value or the path. An empty file, or a file with
+more than one line, is refused before any request. Neither command has a
+general header option.
+
+The request you send afterwards with the two handles is your own (curl or an
+SDK), so it must carry the same platform bearer itself. `TODO(pq-code)`:
+specified in card a8a-6 and not built.
 
 ## `chio capability prove`
 
