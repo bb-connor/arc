@@ -240,6 +240,33 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &["tests/bindings/vectors/capability/security-binding-v1.json"],
     },
     Step {
+        name: "capability restriction vectors",
+        regenerate: Invocation::Program {
+            program: "uv",
+            args: &[
+                "run",
+                "--with-requirements",
+                "scripts/gen-signing-wrapper-vectors.requirements.txt",
+                "python3",
+                "-I",
+                "tests/bindings/vectors/capability/generate_restrictions_v1.py",
+            ],
+        },
+        check: Invocation::Program {
+            program: "uv",
+            args: &[
+                "run",
+                "--with-requirements",
+                "scripts/gen-signing-wrapper-vectors.requirements.txt",
+                "python3",
+                "-I",
+                "tests/bindings/vectors/capability/generate_restrictions_v1.py",
+                "--check",
+            ],
+        },
+        owns: &["tests/bindings/vectors/capability/restrictions-v1.json"],
+    },
+    Step {
         name: "protocol primitive receipt cases",
         regenerate: cargo(&[
             "test",

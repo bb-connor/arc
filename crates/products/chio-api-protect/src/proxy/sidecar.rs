@@ -651,14 +651,116 @@ impl<'de> Deserialize<'de> for SidecarValidateCapabilityRequest {
     }
 }
 
+/// One check `/v1/capabilities/validate` ran and passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ValidateCheck {
+    /// The token id is not revoked.
+    Revocation,
+    /// The issuer is a trusted capability issuer.
+    IssuerTrust,
+    /// The token signature and schema verify.
+    Signature,
+    /// The current time is inside the token's validity window.
+    Time,
+    /// Every delegation-link signature verifies, each delegator is the previous
+    /// delegatee, and the final delegatee is the subject.
+    DelegationLinks,
+    /// No delegation-chain ancestor is revoked.
+    AncestorRevocation,
+    /// The subject equals `expected_subject`.
+    Subject,
+    /// `expected_scope` is a subset of the token scope.
+    Scope,
+}
+
+/// The result of the checks `/v1/capabilities/validate` ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ValidateOutcome {
+    /// A check failed; `reason` names it.
+    Rejected,
+    /// Every check in `checked` passed. This is not an authorization.
+    ChecksPassed,
+}
+
+/// What a validate response says about authorization. The route has no
+/// request to authorize, so it never reports an authorization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) enum ValidateAuthorizes {
+    #[serde(rename = "not-evaluated")]
+    NotEvaluated,
+}
+
+/// `POST /v1/capabilities/validate` response. It reports which checks ran
+/// (`checked`) and which restriction members the token carries that the route
+/// cannot evaluate without a request (`not_evaluated`). It never carries a
+/// boolean that reads as authorization: `authorizes` is always
+/// `"not-evaluated"`, and only `/v1/evaluate` authorizes a tool call.
 #[derive(Debug, Serialize)]
 pub(crate) struct SidecarValidateCapabilityResponse {
-    valid: bool,
+    capability_id: String,
+    expires_at: u64,
+    outcome: ValidateOutcome,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_at: Option<u64>,
+    checked: Vec<ValidateCheck>,
+    not_evaluated: Vec<CapabilityRestriction>,
+    authorizes: ValidateAuthorizes,
+}
+
+/// Accumulates the checks that passed, then renders the response.
+struct ValidateReport {
     capability_id: String,
+    expires_at: u64,
+    checked: Vec<ValidateCheck>,
+    not_evaluated: Vec<CapabilityRestriction>,
+}
+
+impl ValidateReport {
+    fn new(token: &CapabilityToken) -> Self {
+        Self {
+            capability_id: token.id.clone(),
+            expires_at: token.expires_at,
+            checked: Vec::new(),
+            // Every restriction member the token carries. None of them can be
+            // evaluated without a request: caveats need the invocation
+            // context, attenuation needs the issuer trust root, budgets and
+            // grant limits need the admission state, and a delegation chain
+            // needs ancestor lineage and sibling-sum admission beyond the
+            // link checks this route runs.
+            not_evaluated: CapabilityRestriction::present_in_token(token),
+        }
+    }
+
+    fn passed(&mut self, check: ValidateCheck) {
+        self.checked.push(check);
+    }
+
+    fn respond(self, reason: Option<String>) -> Response {
+        let outcome = if reason.is_some() {
+            ValidateOutcome::Rejected
+        } else {
+            ValidateOutcome::ChecksPassed
+        };
+        (
+            StatusCode::OK,
+            axum::Json(SidecarValidateCapabilityResponse {
+                capability_id: self.capability_id,
+                expires_at: self.expires_at,
+                outcome,
+                reason,
+                checked: self.checked,
+                not_evaluated: self.not_evaluated,
+                authorizes: ValidateAuthorizes::NotEvaluated,
+            }),
+        )
+            .into_response()
+    }
+
+    fn reject(self, reason: impl Into<String>) -> Response {
+        self.respond(Some(reason.into()))
+    }
 }
 
 pub(crate) async fn sidecar_validate_capability_handler(
@@ -686,69 +788,46 @@ pub(crate) async fn sidecar_validate_capability_handler(
         };
 
     let token = validate_request.token;
-    let capability_id = token.id.clone();
-    let expires_at = Some(token.expires_at);
+    let mut report = ValidateReport::new(&token);
 
     // Fail-closed: revoked capabilities are invalid even if the signature
     // verifies and `expires_at` is in the future. Consult the durable store as
     // well so a revocation a sibling replica recorded is honored here too.
-    let revoked = state.capability_is_revoked(&capability_id).await;
-    if revoked {
-        return (
-            StatusCode::OK,
-            axum::Json(SidecarValidateCapabilityResponse {
-                valid: false,
-                reason: Some("capability has been revoked".to_string()),
-                expires_at,
-                capability_id,
-            }),
-        )
-            .into_response();
+    if state.capability_is_revoked(&token.id).await {
+        return report.reject("capability has been revoked");
     }
+    report.passed(ValidateCheck::Revocation);
 
     if !state.trusted_capability_issuers.contains(&token.issuer) {
-        return (
-            StatusCode::OK,
-            axum::Json(SidecarValidateCapabilityResponse {
-                valid: false,
-                reason: Some("capability issuer is not trusted".to_string()),
-                expires_at,
-                capability_id,
-            }),
-        )
-            .into_response();
+        return report.reject("capability issuer is not trusted");
     }
+    report.passed(ValidateCheck::IssuerTrust);
 
-    let signature_valid = token.verify_integrity_embedded_key().unwrap_or(false);
-    if !signature_valid {
-        return (
-            StatusCode::OK,
-            axum::Json(SidecarValidateCapabilityResponse {
-                valid: false,
-                reason: Some("capability signature did not verify".to_string()),
-                expires_at,
-                capability_id,
-            }),
-        )
-            .into_response();
+    if !token.verify_integrity_embedded_key().unwrap_or(false) {
+        return report.reject("capability signature did not verify");
     }
+    report.passed(ValidateCheck::Signature);
 
     let now = match state.clock.seconds() {
         Ok(now) => now,
         Err(error) => return clock::rejection(error),
     };
     if token.issued_at > now || token.expires_at <= token.issued_at || token.expires_at <= now {
-        return (
-            StatusCode::OK,
-            axum::Json(SidecarValidateCapabilityResponse {
-                valid: false,
-                reason: Some("capability is outside its validity window".to_string()),
-                expires_at,
-                capability_id,
-            }),
-        )
-            .into_response();
+        return report.reject("capability is outside its validity window");
     }
+    report.passed(ValidateCheck::Time);
+
+    // The token signature covers the chain, but not that each link was signed
+    // by its delegator. Verify every link through the kernel-core chain check
+    // before any link is trusted, including for the ancestor revocation walk.
+    match chio_kernel_core::verify_delegation_chain_shape(&token) {
+        Ok(()) => {}
+        Err(chio_kernel_core::CapabilityError::AttenuationViolation(reason)) => {
+            return report.reject(format!("delegation chain rejected: {reason}"));
+        }
+        Err(other) => return report.reject(format!("delegation chain rejected: {other:?}")),
+    }
+    report.passed(ValidateCheck::DelegationLinks);
 
     // A delegated token is only as live as its lineage: revoking a parent must
     // invalidate every attenuated child minted beneath it. Consult the durable
@@ -756,68 +835,34 @@ pub(crate) async fn sidecar_validate_capability_handler(
     // the mediated request path, which also rejects a token when any chain
     // ancestor is revoked.
     //
-    // This walk runs only after the issuer, signature, and expiry gates above,
-    // so an untrusted or unverified token cannot force one durable revocation
-    // lookup per fabricated ancestor: a caller must present a trusted, signed,
-    // unexpired token before its chain is weighed.
+    // This walk runs only after the issuer, signature, expiry and link gates
+    // above, so an untrusted or unverified token cannot force one durable
+    // revocation lookup per fabricated ancestor.
     for ancestor in &token.delegation_chain {
         if state.capability_is_revoked(&ancestor.capability_id).await {
-            return (
-                StatusCode::OK,
-                axum::Json(SidecarValidateCapabilityResponse {
-                    valid: false,
-                    reason: Some(
-                        "a delegated capability in the chain has been revoked".to_string(),
-                    ),
-                    expires_at,
-                    capability_id,
-                }),
-            )
-                .into_response();
+            return report.reject("a delegated capability in the chain has been revoked");
         }
     }
+    report.passed(ValidateCheck::AncestorRevocation);
 
     if let Some(expected_subject) = validate_request.expected_subject.as_deref() {
         let expected = expected_subject.trim();
-        if !expected.is_empty() && token.subject.to_hex() != expected {
-            return (
-                StatusCode::OK,
-                axum::Json(SidecarValidateCapabilityResponse {
-                    valid: false,
-                    reason: Some("capability subject does not match expected_subject".to_string()),
-                    expires_at,
-                    capability_id,
-                }),
-            )
-                .into_response();
+        if !expected.is_empty() {
+            if token.subject.to_hex() != expected {
+                return report.reject("capability subject does not match expected_subject");
+            }
+            report.passed(ValidateCheck::Subject);
         }
     }
 
     if let Some(expected_scope) = validate_request.expected_scope.as_ref() {
         if !is_scope_subset(expected_scope, &token.scope) {
-            return (
-                StatusCode::OK,
-                axum::Json(SidecarValidateCapabilityResponse {
-                    valid: false,
-                    reason: Some("expected_scope is not a subset of capability scope".to_string()),
-                    expires_at,
-                    capability_id,
-                }),
-            )
-                .into_response();
+            return report.reject("expected_scope is not a subset of capability scope");
         }
+        report.passed(ValidateCheck::Scope);
     }
 
-    (
-        StatusCode::OK,
-        axum::Json(SidecarValidateCapabilityResponse {
-            valid: true,
-            reason: None,
-            expires_at,
-            capability_id,
-        }),
-    )
-        .into_response()
+    report.respond(None)
 }
 
 // ---------------------------------------------------------------------------

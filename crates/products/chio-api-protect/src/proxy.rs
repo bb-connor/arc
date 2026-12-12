@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use chio_core_types::capability::{
+    restriction::CapabilityRestriction,
     scope::{ChioScope, Operation, PromptGrant, ResourceGrant, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };

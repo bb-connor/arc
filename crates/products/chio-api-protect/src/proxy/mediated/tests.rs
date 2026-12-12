@@ -19,6 +19,8 @@ mod authorization;
 mod boundary_tests;
 #[path = "tests/reconcile_numbers.rs"]
 mod reconcile_numbers;
+#[path = "tests/restrictions.rs"]
+mod restrictions;
 #[path = "../tests/subject_identity.rs"]
 mod subject_identity;
 

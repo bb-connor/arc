@@ -48,6 +48,7 @@ from chio_sdk.errors import (
 from chio_sdk.models import (
     CallerIdentity,
     CapabilityToken,
+    CapabilityValidation,
     ChioHttpRequest,
     ChioReceipt,
     ChioScope,
@@ -401,16 +402,24 @@ class ChioClient:
     async def validate_capability(
         self,
         token: CapabilityToken,
-    ) -> bool:
-        """Ask the sidecar to validate a capability token.
+    ) -> CapabilityValidation:
+        """Ask the sidecar which checks a capability token passes.
 
-        Returns True if the token is valid, False otherwise.
+        The result is never an authorization: ``authorizes`` is always
+        ``"not-evaluated"``, and ``not_evaluated`` names every restriction
+        member the sidecar cannot evaluate without a request. Use the
+        kernel-mediated ``/v1/evaluate`` route to authorize a tool call. A
+        response that does not match the report shape raises
+        ``ChioValidationError``.
         """
         data = await self._post(
             "/v1/capabilities/validate",
             token,
         )
-        return bool(data.get("valid", False))
+        try:
+            return CapabilityValidation.model_validate(data)
+        except ValueError as exc:
+            raise ChioValidationError("Invalid capability validation report") from exc
 
     async def attenuate_capability(
         self,

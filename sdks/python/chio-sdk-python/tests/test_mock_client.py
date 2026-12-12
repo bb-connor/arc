@@ -327,7 +327,10 @@ async def test_create_and_validate_capability_round_trip() -> None:
     )
     token = await chio.create_capability(subject="bb", scope=scope)
     assert token.id.startswith("mock-tok-")
-    assert await chio.validate_capability(token) is True
+    report = await chio.validate_capability(token)
+    assert report.checks_passed
+    assert report.authorizes == "not-evaluated"
+    assert report.not_evaluated == []
 
 
 async def test_attenuate_capability_rejects_superset() -> None:

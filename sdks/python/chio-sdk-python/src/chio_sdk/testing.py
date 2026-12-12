@@ -43,6 +43,7 @@ from chio_sdk.errors import ChioDeniedError, ChioValidationError
 from chio_sdk.models import (
     CallerIdentity,
     CapabilityToken,
+    CapabilityValidation,
     ChioReceipt,
     ChioScope,
     Decision,
@@ -155,6 +156,38 @@ def _hex_or_hash(value: str) -> str:
     if value.startswith(("p256:", "p384:", "hybrid:")):
         return value
     return _sha256_hex(value.encode("utf-8"))
+
+
+_TOKEN_RESTRICTIONS = (
+    "caveats",
+    "scope_attenuations",
+    "attenuation_proof",
+    "aggregate_invocation_budget",
+    "budget_share_bps",
+    "delegation_chain",
+)
+_GRANT_RESTRICTIONS = (
+    "constraints",
+    "dpop_required",
+    "max_invocations",
+    "max_cost_per_invocation",
+    "max_total_cost",
+)
+
+
+def _restrictions_present(token: CapabilityToken) -> list[str]:
+    """Restriction members the token carries, in the sidecar's order."""
+    wire = token.model_dump(by_alias=True, exclude_none=True, mode="json")
+    present = [name for name in _TOKEN_RESTRICTIONS if wire.get(name) not in (None, [])]
+    grants = wire.get("scope", {}).get("grants") or []
+    for name in _GRANT_RESTRICTIONS:
+        if name == "dpop_required":
+            carried = any(grant.get(name) is True for grant in grants)
+        else:
+            carried = any(grant.get(name) not in (None, []) for grant in grants)
+        if carried:
+            present.append(name)
+    return present
 
 
 def _normalize_verdict(result: MockVerdict | bool | None) -> MockVerdict:
@@ -292,18 +325,29 @@ class MockChioClient:
     async def validate_capability(
         self,
         token: CapabilityToken,
-    ) -> bool:
-        """Return True if the token is not expired at ``now``."""
+    ) -> CapabilityValidation:
+        """Report the validity-window check only. Like the sidecar, the mock
+        never reports an authorization, and it lists every restriction member
+        the token carries as not evaluated."""
         now = int(time.time())
-        is_valid = token.is_valid_at(now)
+        in_window = token.is_valid_at(now)
+        report = CapabilityValidation(
+            capability_id=token.id,
+            expires_at=token.expires_at,
+            outcome="checks_passed" if in_window else "rejected",
+            reason=None if in_window else "capability is outside its validity window",
+            checked=["time"] if in_window else [],
+            not_evaluated=_restrictions_present(token),
+            authorizes="not-evaluated",
+        )
         self.calls.append(
             RecordedCall(
                 method="validate_capability",
                 capability_id=token.id,
-                context={"valid": is_valid},
+                context={"outcome": report.outcome},
             )
         )
-        return is_valid
+        return report
 
     async def attenuate_capability(
         self,

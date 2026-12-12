@@ -13,10 +13,10 @@
 """Typed Python models mirroring Chio core Rust types.
 
 Re-exports from :mod:`chio_sdk._generated`, which is authoritative for wire
-shape. Ten names (AuthMethod, CallerIdentity, CapabilityTokenBody,
-ChioHttpRequest, ChioPassthrough, EvaluateResponse, GovernedAutonomyTier,
-HttpReceipt, Verdict, VerifyReceiptResponse) have no generated equivalent and
-are sourced from :mod:`chio_sdk.models_supplemental`.
+shape. Eleven names (AuthMethod, CallerIdentity, CapabilityTokenBody,
+CapabilityValidation, ChioHttpRequest, ChioPassthrough, EvaluateResponse,
+GovernedAutonomyTier, HttpReceipt, Verdict, VerifyReceiptResponse) have no
+generated equivalent and are sourced from :mod:`chio_sdk.models_supplemental`.
 """
 
 from __future__ import annotations
@@ -49,6 +49,7 @@ from chio_sdk.models_supplemental import (
     AuthMethod,
     CallerIdentity,
     CapabilityTokenBody,
+    CapabilityValidation,
     ChioHttpRequest,
     ChioPassthrough,
     EvaluateResponse,
@@ -319,6 +320,7 @@ __all__ = [
     "AuthMethod",
     "CallerIdentity",
     "CapabilityTokenBody",
+    "CapabilityValidation",
     "ChioHttpRequest",
     "ChioPassthrough",
     "EvaluateResponse",

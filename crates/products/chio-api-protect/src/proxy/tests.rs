@@ -33,6 +33,9 @@ mod control_containment;
 #[path = "tests/stop_routes.rs"]
 mod stop_routes;
 
+#[path = "tests/restriction_routes.rs"]
+mod restriction_routes;
+
 use control_auth::{with_authenticated_control_peer, with_peer_addr, TEST_CONTROL_TOKEN};
 
 const PETSTORE_YAML: &str = r#"
@@ -180,7 +183,17 @@ fn test_state_with_receipt_db(
     upstream: String,
     receipt_db: Option<&str>,
 ) -> Arc<ProxyState> {
-    let keypair = Keypair::generate();
+    test_state_with_signer(routes, upstream, receipt_db, Keypair::generate())
+}
+
+/// Proxy state whose receipt signer, and so trusted capability issuer, is
+/// `keypair`.
+fn test_state_with_signer(
+    routes: Vec<RouteEntry>,
+    upstream: String,
+    receipt_db: Option<&str>,
+    keypair: Keypair,
+) -> Arc<ProxyState> {
     let approval_store: Arc<dyn ApprovalStore> = if let Some(path) = receipt_db {
         chio_store_sqlite::initialize_receipt_approval_database(path).test_unwrap();
         Arc::new(SqliteApprovalStore::open_colocated_with_receipt_store(path).test_unwrap())
@@ -1642,7 +1655,9 @@ async fn sidecar_validate_capability_honors_a_durable_only_revocation() {
             .test_unwrap(),
     )
     .test_unwrap();
-    assert_eq!(json["valid"], false);
+    assert_eq!(json["outcome"], "rejected");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     assert!(json["reason"].as_str().test_unwrap().contains("revoked"));
 
     let _ = std::fs::remove_file(format!("{receipt_db}.revocations"));
@@ -2436,9 +2451,23 @@ async fn sidecar_validate_capability_returns_valid_for_freshly_minted_token() {
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], true);
+    assert_eq!(json["outcome"], "checks_passed");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     assert_eq!(json["capability_id"], token.id);
-    assert!(json.get("reason").is_none() || json["reason"].is_null());
+    assert!(json.get("reason").is_none());
+    assert_eq!(
+        json["checked"],
+        serde_json::json!([
+            "revocation",
+            "issuer_trust",
+            "signature",
+            "time",
+            "delegation_links",
+            "ancestor_revocation"
+        ])
+    );
+    assert_eq!(json["not_evaluated"], serde_json::json!([]));
 }
 
 #[tokio::test]
@@ -2528,7 +2557,9 @@ async fn sidecar_validate_capability_rejects_relaxed_expected_scope_constraints(
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], false);
+    assert_eq!(json["outcome"], "rejected");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     assert_eq!(
         json["reason"].as_str(),
         Some("expected_scope is not a subset of capability scope")
@@ -2620,7 +2651,9 @@ async fn sidecar_validate_capability_reports_revoked_capability() {
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], false);
+    assert_eq!(json["outcome"], "rejected");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     assert!(json["reason"].as_str().test_unwrap().contains("revoked"));
 }
 
@@ -2691,7 +2724,9 @@ async fn sidecar_validate_capability_rejects_revoked_delegation_chain_ancestor()
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], false);
+    assert_eq!(json["outcome"], "rejected");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     assert!(json["reason"].as_str().test_unwrap().contains("chain"));
 }
 
@@ -2711,8 +2746,19 @@ async fn sidecar_validate_capability_accepts_live_delegation_chain() {
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], true);
+    assert_eq!(json["outcome"], "checks_passed");
+    assert_eq!(json["authorizes"], "not-evaluated");
     assert_eq!(json["capability_id"], "cap-child-live");
+    assert!(json["checked"]
+        .as_array()
+        .test_unwrap()
+        .contains(&serde_json::json!("delegation_links")));
+    // The links verify, but ancestor lineage and sibling-sum admission are
+    // never evaluated here.
+    assert_eq!(
+        json["not_evaluated"],
+        serde_json::json!(["delegation_chain"])
+    );
 }
 
 /// An untrusted token must be rejected on issuer trust before its delegation
@@ -2778,7 +2824,9 @@ async fn sidecar_validate_capability_checks_issuer_trust_before_walking_chain() 
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], false);
+    assert_eq!(json["outcome"], "rejected");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     let reason = json["reason"].as_str().test_unwrap();
     assert!(
         reason.contains("issuer is not trusted"),
@@ -2807,7 +2855,9 @@ async fn sidecar_validate_capability_rejects_untrusted_issuer() {
         .await
         .test_unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
-    assert_eq!(json["valid"], false);
+    assert_eq!(json["outcome"], "rejected");
+    assert_eq!(json["authorizes"], "not-evaluated");
+    assert!(json.get("valid").is_none());
     assert!(json["reason"]
         .as_str()
         .test_unwrap()

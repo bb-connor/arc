@@ -90,8 +90,12 @@ async with ChioClient() as client:
         ttl_seconds=3600,
     )
 
-    # Validate a token
-    is_valid = await client.validate_capability(token)
+    # Ask which checks a token passes. This is never an authorization:
+    # report.authorizes is always "not-evaluated", and report.not_evaluated
+    # lists the restriction members the sidecar cannot evaluate without a
+    # request. Use /v1/evaluate to authorize a tool call.
+    report = await client.validate_capability(token)
+    assert report.checks_passed, report.reason
 
     # Sidecar attenuation fails closed because it requires the parent
     # subject signer. Mint delegated child tokens in a subject-signer flow.

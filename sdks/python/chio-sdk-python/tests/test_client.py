@@ -295,16 +295,71 @@ class TestCreateCapability:
         assert json.loads(route.calls[0].request.content)["subject"] == subject
 
 
+def _validation_report(**overrides: object) -> dict[str, object]:
+    report: dict[str, object] = {
+        "capability_id": "cap-001",
+        "expires_at": 2000000000,
+        "outcome": "checks_passed",
+        "checked": ["revocation", "issuer_trust", "signature", "time"],
+        "not_evaluated": ["max_invocations"],
+        "authorizes": "not-evaluated",
+    }
+    report.update(overrides)
+    return report
+
+
 class TestValidateCapability:
     @respx.mock
-    async def test_valid(self) -> None:
+    async def test_validate_never_reports_authorization(self) -> None:
         respx.post(f"{BASE}/v1/capabilities/validate").mock(
-            return_value=httpx.Response(200, json={"valid": True})
+            return_value=httpx.Response(200, json=_validation_report())
         )
         async with ChioClient(BASE) as client:
             token = CapabilityToken.model_validate(_make_token_dict())
             result = await client.validate_capability(token)
-            assert result is True
+        assert result.checks_passed
+        assert result.authorizes == "not-evaluated"
+        assert result.not_evaluated == ["max_invocations"]
+        assert not isinstance(result, bool)
+
+    @respx.mock
+    async def test_rejected_report_carries_its_reason(self) -> None:
+        respx.post(f"{BASE}/v1/capabilities/validate").mock(
+            return_value=httpx.Response(
+                200,
+                json=_validation_report(
+                    outcome="rejected",
+                    reason="capability has been revoked",
+                    checked=[],
+                ),
+            )
+        )
+        async with ChioClient(BASE) as client:
+            token = CapabilityToken.model_validate(_make_token_dict())
+            result = await client.validate_capability(token)
+        assert not result.checks_passed
+        assert result.reason == "capability has been revoked"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"valid": True},
+            _validation_report(authorizes="authorized"),
+            _validation_report(valid=True),
+            _validation_report(not_evaluated=["root_anchor"]),
+            _validation_report(outcome="rejected"),
+            _validation_report(reason="checks passed but reason set"),
+        ],
+    )
+    @respx.mock
+    async def test_bare_or_unknown_report_is_refused(self, body: dict[str, object]) -> None:
+        respx.post(f"{BASE}/v1/capabilities/validate").mock(
+            return_value=httpx.Response(200, json=body)
+        )
+        async with ChioClient(BASE) as client:
+            token = CapabilityToken.model_validate(_make_token_dict())
+            with pytest.raises(ChioValidationError):
+                await client.validate_capability(token)
 
 
 class TestAttenuateCapability:

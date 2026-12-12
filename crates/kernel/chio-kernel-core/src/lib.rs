@@ -108,8 +108,8 @@ pub use capability_verify::{
     verify_capability, verify_capability_full, verify_capability_full_with_evidence,
     verify_capability_full_with_root, verify_capability_with_floor,
     verify_capability_with_floor_and_resolver, verify_capability_with_floor_and_trust_root,
-    verify_capability_with_negotiated_floor, CapabilityError, CapabilityEvidenceContext,
-    CapabilityFeatureContext, TrustRootResolver, VerifiedCapability,
+    verify_capability_with_negotiated_floor, verify_delegation_chain_shape, CapabilityError,
+    CapabilityEvidenceContext, CapabilityFeatureContext, TrustRootResolver, VerifiedCapability,
 };
 pub use chio_core_types::receipt::metadata::{EvidenceDisclosure, GuardEvidenceDeclaration};
 pub use clock::{Clock, FixedClock};

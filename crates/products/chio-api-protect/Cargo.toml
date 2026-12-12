@@ -24,6 +24,7 @@ chio-guards = { workspace = true }
 chio-http-core = { workspace = true, features = ["reqwest-egress"] }
 chio-http-serve = { workspace = true }
 chio-kernel = { workspace = true }
+chio-kernel-core = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-openapi = { workspace = true }
 chio-store-sqlite = { workspace = true }
