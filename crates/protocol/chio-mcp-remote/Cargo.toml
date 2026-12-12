@@ -39,6 +39,7 @@ axum = "0.8"
 async-stream = "0.3"
 url = "2"
 base64 = "0.22"
+hkdf = "0.12"
 hmac = { workspace = true }
 reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }
 rusqlite = { workspace = true }

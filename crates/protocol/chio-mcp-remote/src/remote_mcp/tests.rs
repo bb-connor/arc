@@ -1692,6 +1692,142 @@ fn identity_federation_derives_stable_keypair_per_principal() {
     assert_ne!(first.public_key().to_hex(), other.public_key().to_hex());
 }
 
+const FEDERATION_TEST_PRINCIPAL: &str = "oidc:https://issuer.example#sub:user-123";
+
+fn write_federation_secret_file(path: &FsPath, contents: &str) {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).unwrap();
+    file.write_all(contents.as_bytes()).unwrap();
+}
+
+fn fixed_federation_secret_contents() -> String {
+    format!("{IDENTITY_FEDERATION_SECRET_PREFIX}{}\n", "0b".repeat(32))
+}
+
+#[test]
+fn federation_secret_file_is_typed_and_private() {
+    let directory = tempfile::tempdir().unwrap();
+    let secret_path = directory.path().join("identity-federation.secret");
+
+    derive_federated_agent_keypair(&secret_path, FEDERATION_TEST_PRINCIPAL).unwrap();
+
+    let contents = std::fs::read_to_string(&secret_path).unwrap();
+    let secret_hex = contents
+        .strip_prefix(IDENTITY_FEDERATION_SECRET_PREFIX)
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .unwrap();
+    assert_eq!(secret_hex.len(), 64);
+    assert!(secret_hex
+        .bytes()
+        .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f')));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mode = std::fs::metadata(&secret_path)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn federation_derivation_refuses_a_signing_seed_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let seed_path = directory.path().join("authority.seed");
+    load_or_create_authority_keypair(&seed_path).unwrap();
+
+    let Err(error) = derive_federated_agent_keypair(&seed_path, FEDERATION_TEST_PRINCIPAL) else {
+        panic!("a signing seed file must be refused as a federation secret");
+    };
+    assert!(
+        error.to_string().contains("signing seed must not be used"),
+        "unexpected refusal: {error}"
+    );
+}
+
+#[test]
+fn federation_derivation_refuses_a_short_or_non_hex_secret() {
+    let cases = [
+        ("short", "ab".repeat(31)),
+        ("non-hex", "zz".repeat(32)),
+        ("uppercase", "AB".repeat(32)),
+    ];
+    for (name, secret_hex) in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let secret_path = directory.path().join("identity-federation.secret");
+        write_federation_secret_file(
+            &secret_path,
+            &format!("{IDENTITY_FEDERATION_SECRET_PREFIX}{secret_hex}\n"),
+        );
+
+        match derive_federated_agent_keypair(&secret_path, FEDERATION_TEST_PRINCIPAL) {
+            Err(CliError::Chio(error)) => assert!(
+                error.to_string().contains("64 lowercase hex characters"),
+                "{name}: unexpected refusal: {error}"
+            ),
+            Err(other) => panic!("{name}: unexpected error variant: {other:?}"),
+            Ok(_) => panic!("{name}: a malformed federation secret must be refused"),
+        }
+    }
+}
+
+#[test]
+fn federation_derivation_matches_hkdf_sha256() {
+    let directory = tempfile::tempdir().unwrap();
+    let secret_path = directory.path().join("identity-federation.secret");
+    write_federation_secret_file(&secret_path, &fixed_federation_secret_contents());
+
+    let derived = derive_federated_agent_keypair(&secret_path, FEDERATION_TEST_PRINCIPAL).unwrap();
+
+    // RFC 5869 with a single output block: PRK = HMAC(salt, IKM), OKM = HMAC(PRK, info || 0x01).
+    let secret = [0x0b_u8; 32];
+    let mut extract = Hmac::<Sha256>::new_from_slice(IDENTITY_FEDERATION_HKDF_SALT).unwrap();
+    extract.update(&secret);
+    let prk = extract.finalize().into_bytes();
+    let mut expand = Hmac::<Sha256>::new_from_slice(&prk).unwrap();
+    expand.update(FEDERATION_TEST_PRINCIPAL.as_bytes());
+    expand.update(&[0x01]);
+    let mut okm = [0u8; 32];
+    okm.copy_from_slice(&expand.finalize().into_bytes());
+
+    assert_eq!(
+        derived.public_key().to_hex(),
+        Keypair::from_seed(&okm).public_key().to_hex()
+    );
+}
+
+#[test]
+fn federation_derivation_differs_from_the_old_hash() {
+    let directory = tempfile::tempdir().unwrap();
+    let secret_path = directory.path().join("identity-federation.secret");
+    write_federation_secret_file(&secret_path, &fixed_federation_secret_contents());
+
+    let derived = derive_federated_agent_keypair(&secret_path, FEDERATION_TEST_PRINCIPAL).unwrap();
+
+    let mut hasher = Sha256::new();
+    hasher.update(IDENTITY_FEDERATION_DERIVATION_LABEL);
+    hasher.update([0u8]);
+    hasher.update([0x0b_u8; 32]);
+    hasher.update([0u8]);
+    hasher.update(FEDERATION_TEST_PRINCIPAL.as_bytes());
+    let mut old_seed = [0u8; 32];
+    old_seed.copy_from_slice(&hasher.finalize());
+
+    assert_ne!(
+        derived.public_key().to_hex(),
+        Keypair::from_seed(&old_seed).public_key().to_hex()
+    );
+}
+
 #[test]
 fn jwt_remote_auth_requires_separate_admin_token() {
     let config = RemoteServeHttpConfig {

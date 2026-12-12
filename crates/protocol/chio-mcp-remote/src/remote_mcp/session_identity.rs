@@ -677,19 +677,130 @@ where
     })
 }
 
+/// The dedicated secret that stable federated agent ids are derived from.
+/// It is not a signing key and is never used as one.
+struct FederationSecret(Zeroizing<[u8; 32]>);
+
+const FEDERATION_SECRET_FILE_MAX_BYTES: usize = 256;
+const FEDERATION_SECRET_NOT_TYPED: &str = "identity federation secret file is not a chio-federation-secret-v1 file; a signing seed must not be used here";
+const FEDERATION_SECRET_MALFORMED: &str =
+    "identity federation secret file must hold exactly 64 lowercase hex characters after its prefix";
+
+/// Load the secret, creating the file when it does not exist.
+fn load_or_create_federation_secret(path: &FsPath) -> Result<FederationSecret, CliError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => load_federation_secret(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => create_federation_secret(path),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn load_federation_secret(path: &FsPath) -> Result<FederationSecret, CliError> {
+    let contents =
+        chio_control_plane::read_private_signing_custody(path, FEDERATION_SECRET_FILE_MAX_BYTES)?;
+    let text = std::str::from_utf8(&contents)
+        .map_err(|_| CliError::cli_other_error(FEDERATION_SECRET_NOT_TYPED))?;
+    let Some(secret_hex) = text.trim().strip_prefix(IDENTITY_FEDERATION_SECRET_PREFIX) else {
+        return Err(CliError::cli_other_error(FEDERATION_SECRET_NOT_TYPED));
+    };
+    decode_federation_secret_hex(secret_hex)
+        .map(FederationSecret)
+        .ok_or_else(|| CliError::cli_other_error(FEDERATION_SECRET_MALFORMED))
+}
+
+fn create_federation_secret(path: &FsPath) -> Result<FederationSecret, CliError> {
+    use chio_core::rng::Rng as _;
+
+    let mut secret = Zeroizing::new([0u8; 32]);
+    chio_kernel::rng::OsEntropyRng
+        .fill_bytes(&mut secret[..])
+        .map_err(|_| {
+            CliError::cli_other_error(
+                "operating system entropy is unavailable for the identity federation secret",
+            )
+        })?;
+
+    let mut contents = Zeroizing::new(String::with_capacity(
+        IDENTITY_FEDERATION_SECRET_PREFIX.len() + secret.len() * 2 + 1,
+    ));
+    contents.push_str(IDENTITY_FEDERATION_SECRET_PREFIX);
+    for byte in secret.iter() {
+        contents.push(char::from(LOWER_HEX_DIGITS[usize::from(byte >> 4)]));
+        contents.push(char::from(LOWER_HEX_DIGITS[usize::from(byte & 0x0f)]));
+    }
+    contents.push('\n');
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| FsPath::new("."));
+    std::fs::create_dir_all(parent)?;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        options.mode(0o600);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        // A concurrent creator won the race; use the file it wrote.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return load_federation_secret(path);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if let Err(error) = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error.into());
+    }
+    drop(file);
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(FederationSecret(secret))
+}
+
+const LOWER_HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+fn decode_federation_secret_hex(secret_hex: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let digits = secret_hex.as_bytes();
+    let mut secret = Zeroizing::new([0u8; 32]);
+    if digits.len() != secret.len() * 2 {
+        return None;
+    }
+    for (byte, pair) in secret.iter_mut().zip(digits.chunks_exact(2)) {
+        let [high, low] = pair else {
+            return None;
+        };
+        *byte = (lower_hex_value(*high)? << 4) | lower_hex_value(*low)?;
+    }
+    Some(secret)
+}
+
+const fn lower_hex_value(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    }
+}
+
 fn derive_federated_agent_keypair(
     seed_path: &FsPath,
     federated_principal: &str,
 ) -> Result<Keypair, CliError> {
-    let master_key = load_or_create_authority_keypair(seed_path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(IDENTITY_FEDERATION_DERIVATION_LABEL);
-    hasher.update([0u8]);
-    hasher.update(master_key.seed_bytes());
-    hasher.update([0u8]);
-    hasher.update(federated_principal.as_bytes());
-    let digest = hasher.finalize();
-    let mut seed = [0u8; 32];
-    seed.copy_from_slice(&digest);
-    Ok(Keypair::from_seed(&seed))
+    let secret = load_or_create_federation_secret(seed_path)?;
+    let derivation = hkdf::Hkdf::<Sha256>::new(Some(IDENTITY_FEDERATION_HKDF_SALT), &secret.0[..]);
+    let mut okm = Zeroizing::new([0u8; 32]);
+    derivation
+        .expand(federated_principal.as_bytes(), &mut okm[..])
+        .map_err(|_| {
+            CliError::cli_other_error("identity federation key derivation output length is invalid")
+        })?;
+    Ok(Keypair::from_seed(&okm))
 }

@@ -36,6 +36,28 @@ bearer admission via token introspection.
 This means repeated sessions for the same enterprise principal converge on the
 same Chio subject and therefore the same receipt attribution path.
 
+### The federation secret file
+
+`--identity-federation-seed-file` names a dedicated derivation secret. It is
+not a signing key, and a signing seed is refused there.
+
+- The file holds one line: `chio-federation-secret-v1:`, then 64 lowercase hex
+  characters (32 bytes), then a newline.
+- When the file does not exist, the edge creates it from operating-system
+  entropy with mode `0600`.
+- The edge reads the file only when it is a regular, singly linked file owned
+  by the running user with mode `0600` or stricter. A symlink is refused.
+- Any other content is refused. A signing seed file, such as the file given to
+  `--authority-seed-file`, holds bare hex without the prefix, so it cannot be
+  used here.
+- The subject key seed is HKDF-SHA256 (RFC 5869): the salt is
+  `chio.identity_federation.hkdf.v1`, the input key material is the 32-byte
+  secret, and the info is the canonical federated principal. The 32-byte
+  output is the seed of the subject keypair.
+- Replacing the file changes every derived subject key. To recover from a
+  refused file, delete it; the edge creates a new secret on the next derivation,
+  and every federated principal gets a new subject key.
+
 ## CLI
 
 Every launch below wraps the repository's mock MCP server and passes the
@@ -293,8 +315,8 @@ Health output now reports SCIM lifecycle storage availability and counts under
 
 ## Operational Behavior
 
-- Same federated principal + same seed file => same derived Chio subject key.
-- Different federated principal + same seed file => different derived Chio
+- Same federated principal + same secret file => same derived Chio subject key.
+- Different federated principal + same secret file => different derived Chio
   subject key.
 - OIDC discovery and discovered `jwks_uri` must use `https`, or localhost-only
   `http` during local testing.
