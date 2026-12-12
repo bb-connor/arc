@@ -16,7 +16,7 @@ def digest(body):
 
 
 A = "0x9d0edbafb2fd45fe4977d3a494294fd0ef63a1d8f87cfa09eb8d459f76cf9f1b"
-B = "0x98638c90ea857767e6cf8807bb40d2f34a42461b27f33706f6b046862e18bcaf"
+B = "0xd154067c3b2dd6b520cce97fa3b219374c530ccf6ff56086bafd56e11af9f925"
 BASE = dict(schema="chio.seal.key-delegation.v1", action="delegate", issued_at=1,
             seal_key="rpk1." + base64.urlsafe_b64encode(bytes(64)).decode().rstrip("="))
 GRANT = dict(BASE, key_class="checkpoint_seal", log_id=A, effective_position=1,
@@ -51,6 +51,30 @@ class DraftControls(unittest.TestCase):
         self.assertEqual(digest(RELEASE),
                          "0xe0dc78b79de3c4fdb32cc2c17e8fa11ebe789cb602be92b39a45ac4a7015c117")
         self.assertNotEqual(digest(GRANT), digest(dict(GRANT, log_id=B)))
+
+    def test_same_role_distinct_logs(self):
+        # Both use the same synthetic key, scopes and positions. Only the
+        # Genesis authority changes. A revoke always names the original grant.
+        leaf = bytes(2592)
+        for authority, log, original, revocation in [
+            ("a", A, "0x006a201c2a34cc146ea687c2bf46676d0c7e1dc8b23963577a7cefa24440e041",
+             "0x72872df798ce757fc909ac1413dea76d74ec24776d480ea55c5e6c132e4b963e"),
+            ("b", B, "0x3c62690f0eefcd504295ca6e5331bd38c1d99fd003a7a807193dd964d0e12c3c",
+             "0x21c3728174281a956514455a540377c9f752ac0d24a18418889f4d231b828733"),
+        ]:
+            genesis = dict(schema="chio.key-log.event.v1", sequence=0, event_id="g",
+                           authority_id=authority, operation=dict(type="genesis", role="receipt"),
+                           effective_at=1, issued_at=1,
+                           public_key="pk1." + base64.urlsafe_b64encode(leaf).decode(),
+                           key_id=hashlib.sha256(b"chio.key-id.v1\0pk1\0" + leaf).hexdigest())
+            body = json.dumps(genesis, sort_keys=True, separators=(",", ":")).encode()
+            self.assertEqual("0x" + hashlib.sha256(b"chio.key-log.log-id.v1\0" + body).hexdigest(), log)
+            grant = dict(GRANT, log_id=log)
+            self.assertEqual(digest(grant), original)
+            revoke = dict(grant, action="revoke", issued_at=2, effective_position=2,
+                          delegation_body_digest=original)
+            self.assertEqual(digest(revoke), revocation)
+            self.assertNotEqual(revocation, original)
 
     def test_log_and_history(self):
         self.assertTrue(valid_coordinate(HEAD, HEAD, GRANT, REVOKE, 2))
