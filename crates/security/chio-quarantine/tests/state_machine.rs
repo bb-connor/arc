@@ -1,3 +1,5 @@
+#[path = "state_machine/apply_failure_edges.rs"]
+mod apply_failure_edges;
 #[path = "state_machine/domain_compatibility.rs"]
 mod domain_compatibility;
 #[path = "state_machine/plan_authorization.rs"]
@@ -1180,8 +1182,6 @@ fn canonical_body_with_recomputed_hash_cannot_forge_a_transition_id() {
         matches!(expect_err(decode_response_record(&forged)), StateMachineError::InvalidRecord(RecordDefect::Lifecycle(chio_core_types::Error::CanonicalJson(ref message))) if message == "response mutation binding is invalid")
     );
 }
-
-include!("state_machine_parts/apply_failure_edges.inc");
 
 #[test]
 fn partial_apply_timeout_full_rollback_and_rollback_failure_remain_truthful() {

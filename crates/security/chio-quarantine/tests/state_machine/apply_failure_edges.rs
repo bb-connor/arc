@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn authoritative_apply_failure_without_applied_effect_can_terminally_fail() {
     let (machine, planned) = machine_with_plan(1);
