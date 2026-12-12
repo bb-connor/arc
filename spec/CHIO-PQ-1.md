@@ -308,6 +308,8 @@ A verifier uses exactly one of these modes. There is no third.
 | Operator key | ML-DSA-87 | Operator custody, may be in a KMS or HSM | Enrolment and rotation of leaf keys |
 | Leaf keys | ML-DSA-87 | Per role | Receipts, capabilities, checkpoints, TLS certificates, transport authentication, and every other role of section 8 |
 
+The cold root and the seal keys are SLH-DSA keys. They are not authority roles and never act as a role signer.
+
 - A seal key is delegated by the cold root with exactly one scope (a schema
   id). A verifier refuses a seal whose key is not delegated for the subject's
   schema id, is not yet delegated at the subject's log position, or is
@@ -358,12 +360,25 @@ enforced in two places:
 SDK verifiers take the trusted issuers for each role as a required argument.
 There is no default trust set.
 
-The role set is closed. `TODO(pq-code)`: the final list is fixed in
-`chio-core-types` (`AuthorityRole`) before wave 1. The working list from the
-plan is: Receipt, Dispatch, Capability, Checkpoint, CheckpointSeal,
-ReleaseSeal, ActiveResponse, FindingPool, Revocation, KeyLogOperator, KeyLogWitness,
-Recovery, Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
-Subject, FederationMember.
+The role set is closed. It has 24 roles (`AuthorityRole` in
+`chio-core-types`):
+
+Receipt, Dispatch, Capability, Checkpoint, ActiveResponse, FindingPool,
+Revocation, KeyLogOperator, KeyLogWitness, Recovery, Manifest, GuardModule,
+CaptureFrame, Swarm, StopRoot, ClusterPeer, Subject, QuorumMember,
+EpochAnchor, SlotAnchor, TransportPeer, JoseIssuer, DsseCosigner,
+ReleaseBuilder.
+
+Roles name ML-DSA-87 signing authorities only. Seal keys and the cold root are
+a separate key type (section 9) and have no role. X.509 certificates are
+signed outside the role signer and have no role either. JoseIssuer and
+DsseCosigner keys are the keys enrolled for an exempt format (section 4).
+
+`TODO(pq-code)`: two merges are still open (ReleaseBuilder into
+DsseCosigner, ClusterPeer with TransportPeer). The role of each registered
+schema id is fixed at the wave-1 body freeze, and about 60 ids get their role
+only then; the table of ids per role is published from
+`spec/schemas/registry.json` after the freeze, not here.
 
 The Dispatch role signs `chio.execution_nonce.v1`,
 `chio.operation_execution_nonce.v1` and `chio.caller-dispatch-authorization.v1`.
@@ -496,6 +511,14 @@ artifact of another suite.
 
 ## 13. Transport key exchange
 
+- Listeners use `Profile::Chio` by default. A listener that serves
+  browsers or other third parties opts in to the public profile explicitly.
+  `TODO(pq-code)`: the option name, from cards a7a and a7e.
+- `Profile::External` trusts the Mozilla root set plus any roots the operator
+  passes explicitly. It does not read the operating system's trust store. A
+  private or corporate root is added by flag or configuration, and the error
+  for an unknown root says how. `TODO(pq-code)`: option names, from cards a7a
+  and a7e.
 - Chio-to-Chio TLS (`Profile::Chio`): TLS 1.3 only, key-exchange group
   `MLKEM1024` only, ML-DSA-87 certificates from `chio-pki` (root and leaf,
   7-day leaves).
@@ -565,6 +588,7 @@ corrected.
 | 17 | `database-link` | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
 | 18 | `quic-initial-aes128` | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
 | 19 | `oid4vp-wallet-key-binding` | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
+| 20 | `TODO(pq-code)` (tag from the register) | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
