@@ -291,11 +291,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "shared HTTP session crate root; capped to current size until split",
         max_lines=1_103,
     ),
-    "crates/economy/chio-credit/src/obligation/credit_admission.rs": allow(
-        "2026-10-31",
-        "authoritative credit admission surface; capped to current size until split",
-        max_lines=2_042,
-    ),
     "crates/economy/chio-market/src/tests.rs": allow(
         "2026-11-30",
         "market admission and quote test suite; capped to current size until split",
