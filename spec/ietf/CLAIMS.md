@@ -266,7 +266,9 @@ new text is stated here.
   row it adds or rewrites: `TODO(pq-code)`: the cutover merge commit,
   per MASTER-PLAN section 10. Until that commit exists, every new and
   rewritten row below is a claim about the planned implementation, not a
-  verified one, and its evidence column is `TODO(pq-code)`.
+  verified one. The [test inventory](#test-inventory-for-the-cutover)
+  distinguishes the checks available for review from the missing evidence.
+  The status column applies to the entire claim.
 - **Draft source.** Reviewed draft: `draft-whelan-chio-protocol.md` at
   docname `draft-whelan-chio-protocol-01`. `TODO(pq-code)`: record the
   draft source SHA-256 when the -01 renderings are regenerated.
@@ -278,17 +280,51 @@ new text is stated here.
 | ID | Draft anchor | Claim | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | PQ-01 | `#security-suite` | Chio makes exactly one security-level claim: "ML-DSA-87 signatures over a 128-bit-collision hash layer." Every KeyId, Merkle root, content hash, and scope hash is SHA-256; SHA-512 appears only inside the signing wrapper. | `spec/CHIO-PQ-1.md` section 1.1; implementation `TODO(pq-code)` | NEW, PENDING |
-| PQ-02 | `#signature-suites`, `#signing-input`, `#iana-signature-suites` | One suite, `chio-pq-1`. Every signature is ML-DSA-87 (FIPS 204), pure, hedged, empty context. No artifact carries an `algorithm` member or any member that names a scheme; a strict decoder refuses one before verification. No feature or configuration selects a scheme. | `spec/CHIO-PQ-1.md` sections 1, 2, 18; `TODO(pq-code)` | NEW, PENDING |
-| PQ-03 | `#verification-results` | A verifier reports `signature-verified`: the ML-DSA-87 signature is valid over the expected wrapper under a key trusted for the expected role. No API returns a bare success. | `spec/CHIO-PQ-1.md` section 12; `TODO(pq-code)` | NEW, PENDING |
-| PQ-04 | `#verification-results` | A verifier reports `archive-verified` only in trust mode B: signature-verified, included under a checkpoint linked by a consistency proof to a sealed head whose seal verifies under a delegated checkpoint-seal key, with every signer key permitted at the anchored position. An offline evidence verifier requires it; a seal-stripped head yields at most `signature-verified`. | `spec/CHIO-PQ-1.md` sections 7.1, 12; `TODO(pq-code)` | NEW, PENDING |
+| PQ-02 | `#signature-suites`, `#signing-input`, `#iana-signature-suites` | One suite, `chio-pq-1`. Chio uses pure ML-DSA-87 (FIPS 204) with hedged signing and empty context for ordinary signatures. PQ-05 covers seals separately. No artifact carries an `algorithm` member or any member that names a scheme; a strict decoder refuses one before verification. No feature or configuration selects a scheme. | `spec/CHIO-PQ-1.md` sections 1, 2, 18; `TODO(pq-code)` | NEW, PENDING |
+| PQ-03 | `#verification-results` | For `signature-verified`, the verifier checks the ML-DSA-87 signature over the expected wrapper, the schema assignment to the expected role, trust in the key for that role and the key status at the anchored position. A provisional result identifies the position after which status is provisional. No API returns a bare success. | `spec/CHIO-PQ-1.md` section 12; `TODO(pq-code)` | NEW, PENDING |
+| PQ-04 | `#verification-results` | Mode B requires PQ-03 and two independent proofs for `archive-verified`. The artifact hash must appear in a sealed log at or before its anchored position, with inclusion and consistency proofs to the sealed head. A sealed key-log head at or after that position must cover the signer status, with no provisional event deciding the verdict. Each seal needs a delegation for its own scope. Offline evidence bundles require this result. A stripped seal yields at most `signature-verified`. | `spec/CHIO-PQ-1.md` sections 7.1, 12; `TODO(pq-code)` | NEW, PENDING |
 | PQ-05 | `#seals`, `#checkpoint-statement`, `#security-suite` | Sealed archive: an SLH-DSA-SHA2-256s seal over the subject's own 152-byte wrapper is made on exactly three subject classes (receipt-log and key-log checkpoint heads, release manifests, cold-root statements). Receipts under a sealed checkpoint head stay provable after a break of ML-DSA-87. The seal does not protect live authorization. | `spec/CHIO-PQ-1.md` sections 1.2, 10; `TODO(pq-code)` | NEW, PENDING |
 | PQ-06 | `#key-status` | Provisional revocation: an unsealed `Revoke` or `Retire` is provisional; the next sealed head confirms or drops it; until then it denies new artifacts under the key. Key status is evaluated at the artifact's anchored log position, and an artifact proven under an earlier sealed head stays valid. `Suspend`, signed by the recovery quorum, stops new signatures until a sealed `Recover`. | `spec/CHIO-PQ-1.md` section 11; `TODO(pq-code)` | NEW, PENDING |
 | PQ-07 | `#signing-wrapper` | Every signature over Chio-defined bytes covers the 152-byte wrapper `"chio.signing-wrapper.v2" \|\| 0x00 \|\| SHA-512(utf8(schema_id)) \|\| SHA-512(canonical_body)`. A message that is not 152 bytes with the v2 prefix is refused before any cryptographic check. | `spec/CHIO-PQ-1.md` section 3; `TODO(pq-code)` | NEW, PENDING |
 | PQ-08 | `#key-encoding`, `#key-id` | Encodings `pk1.` (3,460 characters), `sig1.` (6,175), `rpk1.` (91), `rsig1.` (39,729), decoded label first, then length, then canonical base64url. KeyId = SHA-256(`"chio.key-id.v1"` \|\| 0x00 \|\| kind \|\| key octets), 64 lowercase hex. Signed bodies carry KeyIds; an unsigned `keys` side table is re-hashed and refused whole on a collision. | `spec/CHIO-PQ-1.md` sections 5, 6; `TODO(pq-code)` | NEW, PENDING |
 | PQ-09 | `#did-chio` | `did:chio:<64-hex KeyId>` is the only DID method; `did:web`, `did:key`, and `did:jwk` are not accepted as inputs. | `spec/PROTOCOL.md` section 4.4; `TODO(pq-code)` | NEW, PENDING |
-| PQ-10 | `#security-transport` | Chio-to-Chio TLS is TLS 1.3 with the `MLKEM1024` group only and ML-DSA-87 certificates; listeners for third parties require `X25519MLKEM768` or `SECP384R1MLKEM1024`. | `spec/CHIO-PQ-1.md` section 14; `TODO(pq-code)` | NEW, PENDING |
-| PQ-11 | `#quorum-certificates` | A quorum certificate is exactly `t` independent ML-DSA-87 signatures from distinct members in ascending `member_id` order under `chio.quorum.authorization.v1`; nothing is aggregated. | `spec/CHIO-PQ-1.md` section 3.1; `TODO(pq-code)` | NEW, PENDING |
+| PQ-10 | `#security-transport` | Internal Rust-to-Rust links use TLS 1.3 with only `MLKEM1024` and ML-DSA-87 certificates. Public listeners, including browser and non-Rust SDK surfaces, require TLS 1.3 with `X25519MLKEM768` or `SECP384R1MLKEM1024`. | `spec/CHIO-PQ-1.md` section 14; `TODO(pq-code)` | NEW, PENDING |
+| PQ-11 | `#quorum-certificates` | A quorum certificate is exactly `t` independent ML-DSA-87 signatures from distinct roster members in ascending order by member name under `chio.quorum.authorization.v1`. The roster maps each name to its key. Nothing is aggregated. | `spec/CHIO-PQ-1.md` sections 3.1, 5.1 and 9.20; `TODO(pq-code)` | NEW, PENDING |
 | PQ-12 | `#receipt-identifier`, `#receipt-signing` | A receipt carries no selective-disclosure member. A presentation carries full signed receipts plus a holder-signed `chio.sd.presentation.v1` statement bound to the verifier nonce and audience, and reveals each receipt whole. | `spec/PROTOCOL.md` section 6; `spec/CHIO_SELECTIVE_DISCLOSURE.md`; `TODO(pq-code)` | NEW, PENDING |
+
+#### Test inventory for the cutover
+
+These are source checks at separate revisions. No test run or merged
+implementation is implied. Use `git show <revision>:<path>` in a checkout
+containing the named object. Paths in the table start at the directory
+in the corresponding row below.
+
+| Source | Revision | Directory |
+| --- | --- | --- |
+| Base | `2949907fc5c777906839d5e9eb70dc89437fa073` | `crates/` |
+| Core | `a8dbaf718b08dcf36bd6a00aa85cb6880bea7a0d` | `crates/core/chio-core-types/` |
+| Roles | `a27f84fea7405266ad3d34439652df21e7340311` (local candidate) | `crates/core/chio-core-types/` |
+| TLS | `491833054b31a870a434f6d42435bf7ca2e48a1d` | `crates/security/chio-tls/` |
+
+| Claim | Tests to inspect | Evidence still needed at the merge revision |
+| --- | --- | --- |
+| PQ-01 | Core `src/crypto.rs` / `key_id_matches_the_definition` checks the SHA-256 preimage. Base `core/chio-core-types/src/merkle.rs` / `standard_build_node_hash_uses_rfc6962_sha256` checks an internal node against fixed bytes. | Trace content and scope digests and the full Merkle construction. A matching vector cannot establish a security level. |
+| PQ-02 | Core `src/crypto.rs` / `hedged_signatures_differ_and_both_verify` signs one JWS input twice. Core `tests/signing_wrapper_negatives.rs` / `nonempty_context_signature_is_refused` uses an empty-context control. | Verify both signing backends, decoder rejection of a scheme selector before verification and absence of alternate suite switches. |
+| PQ-03 | Core `tests/signing_wrapper_negatives.rs` / `wrong_key_rejects` and `schema_id_substitution_rejects` isolate two verification failures. Roles `tests/role_signer.rs` / `capability_key_is_refused_for_chio_receipt_v1` and `capability_key_is_refused_for_trust_service_facts` check signer isolation. | Exercise the verifier with a valid signature from a key trusted only for another role. Check anchored status and typed results at each API boundary. Signer refusal alone cannot cover this. |
+| PQ-04 | Base `core/chio-core-types/src/merkle.rs` / `inclusion_proof_rejects_wrong_leaf` and `consistency_proof_rejects_tampered_roots_and_proofs` check the proof primitives. | Require both histories in one offline verification. Remove each proof or seal independently, swap delegation scopes and try a new artifact at an old anchored position. None may yield archive verification. |
+| PQ-05 | Roles `tests/seal.rs` / `seal_over_a_wrapper_verifies`, `seal_over_another_wrapper_fails`, `mutated_seal_fails` and `ml_dsa_signature_is_not_a_seal` check seal verification and type separation. | Exercise the production sealer and delegation policy for all three classes. Reject attempts to seal a live authorization. |
+| PQ-06 | Base `security/chio-keyring/tests/state.rs` / `historical_and_live_verification_share_a_half_open_window` checks time boundaries in the earlier implementation. | Test position-based status, confirmation and loss of provisional events, and suspension through sealed recovery. A time-window test cannot certify those transitions. |
+| PQ-07 | Core `src/crypto/wrapper.rs` / `wrapper_matches_the_reference_bytes` and `v1_wrapper_bytes_are_refused` cover the fixed vector and wrong prefix at both lengths. Core `tests/signing_wrapper_negatives.rs` / `signature_over_the_bare_body_is_refused` checks a direct body signature. | Verify refusal before cryptography at each entry point and replay the final vectors in each SDK. |
+| PQ-08 | Core `tests/crypto_wire_bounds.rs` / `nonzero_trailing_bits_are_refused` checks canonical text. Roles `tests/key_set.rs` / `keys_are_indexed_by_recomputed_id` and `one_id_with_two_keys_rejects_the_whole_set` check untrusted key lookup. Roles `tests/seal.rs` / `seal_text_round_trips_and_strict_decoding_holds` covers seal encodings. | Cross-check all four encodings against the reviewed schemas and SDK decoders, including the order of checks. |
+| PQ-09 | No matching post-cutover DID test identified in this review. | Round-trip a Chio DID and refuse each excluded method, malformed key IDs and a key that does not match the identifier. |
+| PQ-10 | TLS `src/tests.rs` / `chio_handshake_negotiates_mlkem1024_and_passes_ensure_negotiated`, `chio_server_refuses_x25519_only_client`, `external_provider_is_two_hybrid_groups_and_tls13_suites` and `public_server_refuses_classical_only_client` cover the provider and in-process handshakes. | Verify each listener selects the intended profile, including SDK and browser routes. |
+| PQ-11 | No matching post-cutover quorum certificate test identified in this review. | After roster review, test exactly the threshold, one too few, one too many, duplicate, unordered and unknown members, and a key belonging to another member. |
+| PQ-12 | No matching whole-receipt presentation test identified in this review. | Verify the holder and each full receipt. Reject a changed audience or nonce, a missing receipt, a changed receipt and an unexpected disclosure member. |
+
+Before changing a pending status, check the draft against the reviewed
+freeze, locate the tests again at the cutover merge commit and record the
+run, target, results and exclusions. A missing test or a filtered run with
+zero matching tests leaves the claim pending.
 
 #### Retired rows
 
