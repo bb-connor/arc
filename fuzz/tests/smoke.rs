@@ -309,7 +309,10 @@ fn openapi_ingest_smoke() {
 #[test]
 fn receipt_log_replay_smoke() {
     use chio_kernel_core::fuzz::fuzz_receipt_log_replay;
-    assert_seed_floor("receipt_log_replay", fuzz_receipt_log_replay);
+    let pinned = chio_core_types::crypto::Keypair::from_seed(&[0x5a; 32]).public_key();
+    assert_seed_floor("receipt_log_replay", |data| {
+        fuzz_receipt_log_replay(data, &pinned)
+    });
 }
 
 #[test]
