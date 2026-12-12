@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from chio_fastapi.decorators import chio_requires, chio_approval, chio_budget
+from chio_fastapi.decorators import chio_requires, chio_budget
 from chio_fastapi.dependencies import set_chio_client
 from chio_sdk.errors import ChioConnectionError, ChioDeniedError
 from chio_sdk.models import EvaluateResponse, HttpReceipt, Verdict, VerifyReceiptResponse
@@ -215,52 +215,34 @@ class TestChioRequires:
         set_chio_client(None)
 
 
-# ---------------------------------------------------------------------------
-# chio_approval
-# ---------------------------------------------------------------------------
+class TestChioApprovalRemoved:
+    def test_chio_approval_is_not_importable_from_the_package(self) -> None:
+        import chio_fastapi
 
+        assert not hasattr(chio_fastapi, "chio_approval")
+        assert "chio_approval" not in chio_fastapi.__all__
+        with pytest.raises(ImportError):
+            from chio_fastapi import chio_approval  # noqa: F401
 
-class TestChioApproval:
-    def test_missing_approval_returns_403(self) -> None:
+    def test_chio_approval_is_not_in_the_decorators_module(self) -> None:
+        import chio_fastapi.decorators as decorators
+
+        assert not hasattr(decorators, "chio_approval")
+
+    def test_approval_header_grants_nothing(self) -> None:
+        # A route with only chio_requires and no capability is refused
+        # whether or not the old header is sent.
         app = FastAPI()
 
         @app.post("/transfer")
-        @chio_approval(threshold_cents=1000, currency="USD")
+        @chio_requires("payments", "transfer")
         async def transfer(request: Request) -> dict:
             return {"transferred": True}
 
         client = TestClient(app)
-        resp = client.post("/transfer")
-        assert resp.status_code == 403
-        body = resp.json()
-        assert body["error"]["code"] == "CHIO_APPROVAL_REQUIRED"
-        assert body["error"]["details"]["threshold_cents"] == 1000
-
-    def test_with_approval_passes(self) -> None:
-        app = FastAPI()
-
-        @app.post("/transfer")
-        @chio_approval(threshold_cents=1000)
-        async def transfer(request: Request) -> dict:
-            return {"transferred": True}
-
-        client = TestClient(app)
-        resp = client.post(
-            "/transfer",
-            headers={"X-Chio-Approval": "approval-tok-abc"},
-        )
-        assert resp.status_code == 200
-        assert resp.json()["transferred"] is True
-
-    def test_metadata_attached(self) -> None:
-        @chio_approval(threshold_cents=5000, currency="EUR")
-        async def handler(request: Request) -> dict:
-            return {}
-
-        assert handler._chio_approval == {
-            "threshold_cents": 5000,
-            "currency": "EUR",
-        }
+        resp = client.post("/transfer", headers={"X-Chio-Approval": "approval-tok-abc"})
+        assert resp.status_code == 401
+        assert resp.json()["error"]["code"] == "CHIO_CAPABILITY_REQUIRED"
 
 
 # ---------------------------------------------------------------------------

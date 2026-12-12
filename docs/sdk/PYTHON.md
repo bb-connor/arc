@@ -457,18 +457,6 @@ async def deploy(request: Request):
 | `tool_name` | `str` | required | Tool name |
 | `operations` | `list[str] \| None` | `["Invoke"]` | Required operations |
 
-**`@chio_approval(threshold_cents=0, currency="USD")`**
-
-Requires human approval above a monetary threshold. Must be combined with `@chio_requires`. Checks for an `X-Chio-Approval` header.
-
-```python
-@app.post("/tools/transfer")
-@chio_approval(threshold_cents=10000)
-@chio_requires("payments", "transfer", ["Invoke"])
-async def transfer(request: Request):
-    ...
-```
-
 **`@chio_budget(max_cost_cents, currency="USD")`**
 
 Enforces a per-request budget limit. If the invocation cost would exceed the limit, the sidecar denies the request.
