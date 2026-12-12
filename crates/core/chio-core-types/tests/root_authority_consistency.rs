@@ -3,11 +3,16 @@
 //! Every refusal is pinned to its exact error.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::Arc;
+
 use chio_core_types::capability::anchor::{AnchorKind, RootAnchor};
-use chio_core_types::capability::attenuation::{Attenuation, DelegationLink, DelegationLinkBody};
+use chio_core_types::capability::attenuation::{
+    scope_hash, validate_delegation_chain_with_trust_root, Attenuation, DelegationLink,
+    DelegationLinkBody,
+};
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_core_types::root_authority::{
     check_root_consistency, DelegationContext, HolderClass, IdpKeySnapshot,
     IdpKeySnapshotSignatureError, KeySnapshotSource, LoadedRootPolicy, RootAuthorityShapeError,
@@ -40,6 +45,14 @@ fn exchange_keypair() -> Keypair {
 
 fn other_keypair() -> Keypair {
     Keypair::from_seed(&[3; 32])
+}
+
+fn sender_keypair() -> Keypair {
+    Keypair::from_seed(&[4; 32])
+}
+
+fn capability_signer(key: Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Arc::new(key))
 }
 
 fn grant(tool: &str) -> ToolGrant {
@@ -180,13 +193,22 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        Self::with(|_| {}, |_| {}, &exchange_keypair(), vec![grant("search")])
+        Self::with(|_| {}, |_| {}, exchange_keypair(), vec![grant("search")])
+    }
+
+    fn caller() -> Self {
+        Self::with(
+            |_| {},
+            |context| context["exchange"]["holder"] = json!("caller"),
+            exchange_keypair(),
+            vec![grant("search")],
+        )
     }
 
     fn with(
         edit_policy: impl FnOnce(&mut Value),
         edit_context: impl FnOnce(&mut Value),
-        signer: &Keypair,
+        signer: Keypair,
         root_grants: Vec<ToolGrant>,
     ) -> Self {
         let policy = load(signed_policy(edit_policy)).unwrap();
@@ -194,20 +216,22 @@ impl Fixture {
         let mut context = context_json(&root_scope);
         edit_context(&mut context);
         let context: DelegationContext = serde_json::from_value(context).unwrap();
+        let issuer = signer.public_key();
         let root = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-root".into(),
-                issuer: signer.public_key(),
-                subject: other_keypair().public_key(),
+                issuer: issuer.id(),
+                subject: sender_keypair().public_key().id(),
                 scope: root_scope,
                 issued_at: ISSUED_AT,
                 expires_at: EXPIRES_AT,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            signer,
+            &capability_signer(signer),
         )
         .unwrap();
+        assert!(root.verify_signature(&issuer).unwrap());
         let anchor = RootAnchor {
             kind: context.anchor.kind,
             context_digest: context.digest().unwrap(),
@@ -242,7 +266,7 @@ fn consistency_error(
     Fixture::with(
         edit_policy,
         edit_context,
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -435,35 +459,54 @@ fn root_agrees_with_its_anchor_context_and_policy() {
 
 #[test]
 fn caller_root_binds_to_the_presented_sender_key() {
-    let mut fixture = Fixture::with(
-        |_| {},
-        |context| context["exchange"]["holder"] = json!("caller"),
-        &exchange_keypair(),
-        vec![grant("search")],
-    );
-    fixture.sender_key = Some(other_keypair().public_key());
+    let mut fixture = Fixture::caller();
+    fixture.sender_key = Some(sender_keypair().public_key());
     assert_eq!(fixture.check(), Ok(()));
 }
 
 #[test]
 fn delegated_token_is_not_a_root() {
     let mut fixture = Fixture::new();
-    fixture.root.delegation_chain.push(
+    assert_eq!(fixture.check(), Ok(()));
+    let mut body = fixture.root.body();
+    let parent_hash = scope_hash(&body.scope).unwrap();
+    let delegator = Keypair::from_seed(&[5; 32]);
+    let delegator_key = delegator.public_key();
+    body.delegation_chain.push(
         DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: "cap-parent".into(),
-                delegator: exchange_keypair().public_key(),
-                delegatee: other_keypair().public_key(),
+                delegator: delegator_key.id(),
+                delegatee: body.subject,
                 attenuations: Vec::new(),
                 timestamp: ISSUED_AT,
-                scope_hash: None,
+                scope_hash: parent_hash.clone(),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            &exchange_keypair(),
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(delegator)),
         )
         .unwrap(),
     );
+    fixture.root = CapabilityToken::sign_with_keys(
+        body,
+        KeySet::from_untrusted_keys([delegator_key]).unwrap(),
+        &capability_signer(exchange_keypair()),
+    )
+    .unwrap();
+
+    // Both signatures are valid. The link alone disqualifies this token as a root.
+    let issuer = &fixture.context.exchange.exchange_key;
+    assert!(fixture.root.verify_signature(issuer).unwrap());
+    validate_delegation_chain_with_trust_root(
+        &fixture.root.delegation_chain,
+        None,
+        &parent_hash,
+        &issuer.id(),
+        fixture.root.keys.as_ref(),
+    )
+    .unwrap();
+    assert!(!fixture.root.requires_chain_binding());
     assert_eq!(fixture.check(), Err(RootConsistencyError::NotARoot));
 }
 
@@ -542,11 +585,40 @@ fn root_issuer_must_equal_the_context_exchange_key() {
 }
 
 #[test]
+fn root_signed_by_a_different_listed_exchange_key_denies() {
+    let alternate = other_keypair().public_key();
+    let mut fixture = Fixture::with(
+        |policy| policy["exchange_keys"] = json!([exchange_keypair().public_key(), alternate]),
+        |_| {},
+        exchange_keypair(),
+        vec![grant("search")],
+    );
+    assert!(fixture.policy.lists_exchange_key(&alternate));
+    assert_eq!(fixture.check(), Ok(()));
+
+    // Keep the context and policy fixed while another listed exchange signs.
+    let mut body = fixture.root.body();
+    body.issuer = alternate.id();
+    fixture.root = CapabilityToken::sign(body, &capability_signer(other_keypair())).unwrap();
+    assert!(fixture.root.verify_signature(&alternate).unwrap());
+    let exchange = &fixture.context.exchange.exchange_key;
+    assert_ne!(fixture.root.issuer, exchange.id());
+    assert!(matches!(
+        fixture.root.verify_signature(exchange),
+        Err(chio_core_types::Error::SignerKeyMismatch)
+    ));
+    assert_eq!(
+        fixture.check(),
+        Err(RootConsistencyError::ExchangeKeyMismatch)
+    );
+}
+
+#[test]
 fn root_signed_by_an_unlisted_exchange_key_denies() {
     let error = Fixture::with(
         |_| {},
         |context| context["exchange"]["exchange_key"] = json!(other_keypair().public_key()),
-        &other_keypair(),
+        other_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -608,13 +680,31 @@ fn caller_root_without_a_sender_key_denies() {
 
 #[test]
 fn caller_root_subject_must_be_the_sender_key() {
-    let mut fixture = Fixture::with(
-        |_| {},
-        |context| context["exchange"]["holder"] = json!("caller"),
-        &exchange_keypair(),
-        vec![grant("search")],
-    );
+    let mut fixture = Fixture::caller();
     fixture.sender_key = Some(policy_keypair().public_key());
+    assert_eq!(
+        fixture.check(),
+        Err(RootConsistencyError::SubjectNotSenderKey)
+    );
+}
+
+#[test]
+fn caller_root_signed_for_another_subject_denies() {
+    let mut fixture = Fixture::caller();
+    let sender = sender_keypair().public_key();
+    let sender_id = sender.id();
+    fixture.sender_key = Some(sender);
+    assert_eq!(fixture.check(), Ok(()));
+
+    // The presenter stays fixed while the exchange signs for another subject.
+    let mut body = fixture.root.body();
+    body.subject = other_keypair().public_key().id();
+    fixture.root = CapabilityToken::sign(body, &capability_signer(exchange_keypair())).unwrap();
+    assert!(fixture
+        .root
+        .verify_signature(&fixture.context.exchange.exchange_key)
+        .unwrap());
+    assert_ne!(fixture.root.subject, sender_id);
     assert_eq!(
         fixture.check(),
         Err(RootConsistencyError::SubjectNotSenderKey)
@@ -624,7 +714,7 @@ fn caller_root_subject_must_be_the_sender_key() {
 #[test]
 fn edge_session_root_presented_with_a_sender_key_denies() {
     let mut fixture = Fixture::new();
-    fixture.sender_key = Some(other_keypair().public_key());
+    fixture.sender_key = Some(sender_keypair().public_key());
     assert_eq!(
         fixture.check(),
         Err(RootConsistencyError::SenderKeyOnEdgeSession)
@@ -635,7 +725,7 @@ fn edge_session_root_presented_with_a_sender_key_denies() {
 fn edge_session_root_with_a_proof_required_grant_denies() {
     let mut proof_required = grant("search");
     proof_required.dpop_required = Some(true);
-    let error = Fixture::with(|_| {}, |_| {}, &exchange_keypair(), vec![proof_required])
+    let error = Fixture::with(|_| {}, |_| {}, exchange_keypair(), vec![proof_required])
         .check()
         .unwrap_err();
     assert_eq!(error, RootConsistencyError::ProofRequiredGrantOnEdgeSession);
@@ -652,7 +742,7 @@ fn edge_session_under_a_ceiling_with_a_proof_required_grant_denies() {
                 serde_json::to_value(scope_digest(&ceiling)).unwrap();
         },
         |_| {},
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -677,7 +767,7 @@ fn root_scope_beyond_the_ceiling_denies() {
     let error = Fixture::with(
         |_| {},
         |_| {},
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search"), grant("delete")],
     )
     .check()
@@ -808,7 +898,7 @@ fn static_bearer_root_scoped_to_its_ceiling_agrees() {
     let fixture = Fixture::with(
         static_bearer_policy(&["search"]),
         static_bearer_context(EXPIRES_AT),
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     );
     assert_eq!(fixture.check(), Ok(()));
@@ -819,7 +909,7 @@ fn static_bearer_assertion_exp_must_equal_the_root_expiry() {
     let error = Fixture::with(
         static_bearer_policy(&["search"]),
         static_bearer_context(EXPIRES_AT + 10),
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()
@@ -838,7 +928,7 @@ fn static_bearer_root_narrower_than_its_ceiling_denies() {
     let error = Fixture::with(
         static_bearer_policy(&["search", "get"]),
         static_bearer_context(EXPIRES_AT),
-        &exchange_keypair(),
+        exchange_keypair(),
         vec![grant("search")],
     )
     .check()

@@ -242,11 +242,11 @@ pub fn check_root_consistency(input: RootConsistencyInput<'_>) -> Result<(), Roo
         },
     )?;
     require(
-        root.issuer == context.exchange.exchange_key,
+        root.issuer == context.exchange.exchange_key.id(),
         RootConsistencyError::ExchangeKeyMismatch,
     )?;
     require(
-        policy.lists_exchange_key(&root.issuer),
+        policy.lists_exchange_key(&context.exchange.exchange_key),
         RootConsistencyError::ExchangeKeyNotListed,
     )?;
     let scope_digest = Sha256Digest::of_scope(&root.scope).map_err(canonicalization)?;
@@ -326,7 +326,7 @@ fn check_holder(
     )?;
     match (holder, sender_key) {
         (HolderClass::Caller, Some(key)) => require(
-            &root.subject == key,
+            root.subject == key.id(),
             RootConsistencyError::SubjectNotSenderKey,
         ),
         (HolderClass::Caller, None) => Err(RootConsistencyError::SenderKeyMissing),

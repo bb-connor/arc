@@ -19,9 +19,10 @@ use chio_core_types::capability::{
         FindingSettlementSelector, ModelMetadata, ModelSafetyTier, SqlOperationClass,
     },
 };
-use chio_core_types::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_security_types::strict_serde::DROPPED_INPUT;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 fn to_value(constraint: &Constraint) -> Value {
     serde_json::to_value(constraint).expect("constraint serializes")
@@ -339,10 +340,12 @@ fn require_finding_purchase_refuses_a_padded_local_selector() {
 #[test]
 fn signed_capability_refuses_a_padded_local_selector() {
     let issuer = Keypair::from_seed(&[3; 32]);
+    let pinned = issuer.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
     let body = CapabilityTokenBody {
         id: "cap-purchase".to_string(),
-        issuer: issuer.public_key(),
-        subject: Keypair::from_seed(&[4; 32]).public_key(),
+        issuer: pinned.id(),
+        subject: Keypair::from_seed(&[4; 32]).public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv".to_string(),
@@ -365,12 +368,11 @@ fn signed_capability_refuses_a_padded_local_selector() {
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    let token = CapabilityToken::sign(body, &issuer).expect("token signs");
+    let token = CapabilityToken::sign(body, &signer).expect("token signs");
     let mut value = serde_json::to_value(&token).expect("token serializes");
+    assert!(value.get("keys").is_none());
     let decoded: CapabilityToken = serde_json::from_value(value.clone()).expect("token decodes");
-    assert!(decoded
-        .verify_integrity_embedded_key()
-        .expect("signature checks"));
+    assert!(decoded.verify_signature(&pinned).expect("signature checks"));
     value["scope"]["grants"][0]["constraints"][0]["value"]["settlement"]["pad"] = json!(0);
     let refused =
         serde_json::from_value::<CapabilityToken>(value).map_err(|error| error.to_string());

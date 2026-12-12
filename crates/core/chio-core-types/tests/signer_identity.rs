@@ -2,15 +2,16 @@
 
 //! A [`Signer`] reports the key it signed with. Every helper checks that
 //! report against the signature, and the artifact signers also check it
-//! against the key the artifact embeds.
+//! against the issuer id carried by the capability.
 
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Arc;
 
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{
-    sign_wrapped, sign_wrapped_for_identity, Keypair, PublicKey, Signer, SigningMessage,
-    SigningOutcome,
+    sign_wrapped, sign_wrapped_for_identity, AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner,
+    Signer, SigningMessage, SigningOutcome,
 };
 use chio_core_types::{Error, Result};
 
@@ -75,11 +76,11 @@ fn faulty(fault: Fault) -> Faulty {
     }
 }
 
-fn capability_body(issuer: PublicKey) -> CapabilityTokenBody {
+fn capability_body(issuer: KeyId) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: "cap-signer-identity".to_string(),
         issuer,
-        subject: Keypair::from_seed(&[9u8; 32]).public_key(),
+        subject: Keypair::from_seed(&[9u8; 32]).public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv".to_string(),
@@ -103,15 +104,16 @@ fn capability_body(issuer: PublicKey) -> CapabilityTokenBody {
 
 #[test]
 fn artifact_signing_fails_before_signing_when_identity_is_unreadable() {
-    let signer = UnreadableIdentity {
+    let inner = Arc::new(UnreadableIdentity {
         signed: AtomicBool::new(false),
-    };
+    });
+    let signer = RoleSigner::new(AuthorityRole::Capability, inner.clone());
     let issuer = Keypair::from_seed(&[7u8; 32]).public_key();
     assert!(matches!(
-        CapabilityToken::sign(capability_body(issuer), &signer),
+        CapabilityToken::sign(capability_body(issuer.id()), &signer),
         Err(Error::InvalidPublicKey(ref m)) if m == "selector unreadable"
     ));
-    assert!(!signer.signed.load(SeqCst));
+    assert!(!inner.signed.load(SeqCst));
 }
 
 #[test]
@@ -132,10 +134,10 @@ fn outcome_from_another_key_is_refused_for_a_requested_identity() {
         sign_wrapped_for_identity(&signer, &expected, SCHEMA, &value()),
         Err(Error::InvalidPublicKey(_))
     ));
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(signer));
     assert!(matches!(
-        CapabilityToken::sign(capability_body(expected), &signer),
-        Err(Error::InvalidSignature(ref m))
-            if m == "signer returned an artifact from a different identity"
+        CapabilityToken::sign(capability_body(expected.id()), &signer),
+        Err(Error::SignerKeyMismatch)
     ));
 }
 
@@ -151,9 +153,37 @@ fn another_keys_signature_under_the_reported_key_is_refused() {
         sign_wrapped_for_identity(&signer, &expected, SCHEMA, &value()),
         Err(Error::SigningFailed(_))
     ));
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(signer));
     assert!(matches!(
-        CapabilityToken::sign(capability_body(expected), &signer),
-        Err(Error::InvalidSignature(ref m))
-            if m == "signer returned an artifact from a different identity"
+        CapabilityToken::sign(capability_body(expected.id()), &signer),
+        Err(Error::SigningFailed(_))
+    ));
+}
+
+#[test]
+fn capability_requires_both_the_issuer_identity_and_capability_role() {
+    let key = Arc::new(Keypair::from_seed(&[7u8; 32]));
+    let issuer = key.public_key();
+    let other = Keypair::from_seed(&[8u8; 32]).public_key();
+    let wrong_role = RoleSigner::new(AuthorityRole::Receipt, key.clone());
+    let signer = RoleSigner::new(AuthorityRole::Capability, key);
+
+    // Keep the key fixed so identity checks alone cannot explain the refusal.
+    assert!(matches!(
+        CapabilityToken::sign(capability_body(issuer.id()), &wrong_role),
+        Err(Error::RoleRefusedSchema {
+            role: AuthorityRole::Receipt
+        })
+    ));
+    assert!(matches!(
+        CapabilityToken::sign(capability_body(other.id()), &signer),
+        Err(Error::SignerKeyMismatch)
+    ));
+
+    let token = CapabilityToken::sign(capability_body(issuer.id()), &signer).unwrap();
+    assert!(token.verify_signature(&issuer).unwrap());
+    assert!(matches!(
+        token.verify_signature(&other),
+        Err(Error::SignerKeyMismatch)
     ));
 }

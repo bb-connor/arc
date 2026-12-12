@@ -14,8 +14,12 @@ use core::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{UntrustedJsonError, UntrustedJsonText};
-use crate::capability::{scope::ChioScope, token::CapabilityToken};
-use crate::crypto::{PublicKey, Signature};
+use crate::capability::{
+    attenuation::validate_delegation_chain,
+    scope::ChioScope,
+    token::{CapabilityToken, CHIO_CAPABILITY_SCHEMA},
+};
+use crate::crypto::{ensure_schema_role, AuthorityRole, PublicKey, RoleKeyResolver, Signature};
 use crate::receipt::body::ChioReceipt;
 use crate::receipt::checkpoint::{
     CheckpointTransparencySummary, KernelCheckpoint, ReceiptInclusionProof,
@@ -427,9 +431,9 @@ impl core::str::FromStr for CapabilitySnapshotProvenance {
 pub struct CapabilitySnapshot {
     /// The unique token ID (matches CapabilityToken.id).
     pub capability_id: String,
-    /// Hex-encoded subject public key (agent bound to this capability).
+    /// Signed token subject id in lowercase hex, or synthetic anchor public key text.
     pub subject_key: String,
-    /// Hex-encoded issuer public key (Capability Authority or delegating agent).
+    /// Signed token issuer id in lowercase hex, or synthetic anchor public key text.
     pub issuer_key: String,
     /// Unix timestamp (seconds) when the token was issued.
     pub issued_at: u64,
@@ -488,8 +492,14 @@ impl From<serde_json::Error> for CapabilitySnapshotError {
 
 impl CapabilitySnapshot {
     /// Validate a snapshot read from a store or crossing a replication or
-    /// evidence trust boundary.
-    pub fn validate(&self) -> Result<(), CapabilitySnapshotError> {
+    /// evidence trust boundary. Supply issuer policy independently of the
+    /// snapshot, its attached token and the token's delegator keys.
+    ///
+    /// Checks the signed projection, link signatures and continuity, and
+    /// recorded parent and depth. The caller separately checks the trust
+    /// root, attenuation, depth policy and freshness. Synthetic anchors
+    /// retain their structural checks and never resolve an issuer.
+    pub fn validate(&self, keys: &dyn RoleKeyResolver) -> Result<(), CapabilitySnapshotError> {
         if self
             .federated_parent_capability_id
             .as_deref()
@@ -499,12 +509,15 @@ impl CapabilitySnapshot {
         }
 
         match self.provenance {
-            CapabilitySnapshotProvenance::SignedToken => self.validate_signed_token(),
+            CapabilitySnapshotProvenance::SignedToken => self.validate_signed_token(keys),
             CapabilitySnapshotProvenance::SyntheticAnchor => self.validate_synthetic_anchor(),
         }
     }
 
-    fn validate_signed_token(&self) -> Result<(), CapabilitySnapshotError> {
+    fn validate_signed_token(
+        &self,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), CapabilitySnapshotError> {
         let Some(token) = self.signed_capability.as_ref() else {
             return Err(self.conflict("claims signed-token provenance without a signed token"));
         };
@@ -513,12 +526,36 @@ impl CapabilitySnapshot {
                 "contains a signed token with an invalid schema: {error}"
             ))
         })?;
-        if !token.verify_integrity_embedded_key().map_err(|error| {
+        let role = AuthorityRole::Capability;
+        ensure_schema_role(CHIO_CAPABILITY_SCHEMA, role)
+            .map_err(|_| self.conflict("capability issuer role refused the token schema"))?;
+        let issuer = keys
+            .resolve(role, &token.issuer)
+            .ok_or_else(|| self.conflict("has an unresolved capability issuer"))?;
+        if issuer.id() != token.issuer {
+            return Err(self.conflict("resolved capability issuer id does not match the token"));
+        }
+        if !token.verify_signature(&issuer).map_err(|error| {
             self.conflict(&format!(
                 "contains a signed token that could not be verified: {error}"
             ))
         })? {
             return Err(self.conflict("contains a signed token with an invalid signature"));
+        }
+
+        if let Some(last) = token.delegation_chain.last() {
+            // The carried table supplies link verification keys only. No
+            // independent root scope or depth limit is available here.
+            validate_delegation_chain(
+                &token.delegation_chain,
+                None,
+                &token.issuer,
+                token.keys.as_ref(),
+            )
+            .map_err(|error| self.conflict(&format!("has an invalid delegation chain: {error}")))?;
+            if last.delegatee != token.subject {
+                return Err(self.conflict("final delegatee does not match the signed subject"));
+            }
         }
 
         let persisted_scope: ChioScope =
@@ -527,8 +564,8 @@ impl CapabilitySnapshot {
         let scope_matches =
             serde_json::to_value(&persisted_scope)? == serde_json::to_value(&token.scope)?;
         let fields_match = self.capability_id == token.id
-            && self.subject_key == token.subject.to_text()
-            && self.issuer_key == token.issuer.to_text()
+            && self.subject_key == token.subject.to_hex()
+            && self.issuer_key == token.issuer.to_hex()
             && self.issued_at == token.issued_at
             && self.expires_at == token.expires_at
             && scope_matches;
@@ -828,4 +865,282 @@ pub struct EvidenceImportPackage {
     pub transparency: Option<CheckpointTransparencySummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub federation_policy: Option<FederationPolicyDocument>,
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::capability::attenuation::{scope_hash, DelegationLink, DelegationLinkBody};
+    use crate::capability::token::CapabilityTokenBody;
+    use crate::crypto::{DisjointRoleKeys, KeyId, KeySet, Keypair, RoleSigner};
+    use alloc::sync::Arc;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn signed_snapshot() -> TestResult<(CapabilitySnapshot, PublicKey, PublicKey)> {
+        let issuer = Arc::new(Keypair::from_seed(&[41; 32]));
+        let delegator = Arc::new(Keypair::from_seed(&[42; 32]));
+        let subject = Keypair::from_seed(&[43; 32]).public_key();
+        let pin = issuer.public_key();
+        let parent = delegator.public_key();
+        let scope = ChioScope::default();
+        let link = DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: "parent".into(),
+                delegator: parent.id(),
+                delegatee: subject.id(),
+                attenuations: Vec::new(),
+                timestamp: 10,
+                scope_hash: scope_hash(&scope)?,
+                aggregate_budget: None,
+                cumulative_approval: None,
+            },
+            &RoleSigner::new(AuthorityRole::Subject, delegator),
+        )?;
+        let token = CapabilityToken::sign_with_keys(
+            CapabilityTokenBody {
+                id: "leaf".into(),
+                issuer: pin.id(),
+                subject: subject.id(),
+                scope: scope.clone(),
+                issued_at: 10,
+                expires_at: 20,
+                delegation_chain: vec![link],
+                aggregate_invocation_budget: None,
+            },
+            KeySet::from_untrusted_keys([parent.clone()])?,
+            &RoleSigner::new(AuthorityRole::Capability, issuer),
+        )?;
+        let snapshot = CapabilitySnapshot {
+            capability_id: "leaf".into(),
+            subject_key: subject.id().to_hex(),
+            issuer_key: pin.id().to_hex(),
+            issued_at: 10,
+            expires_at: 20,
+            grants_json: serde_json::to_string(&scope)?,
+            delegation_depth: 1,
+            parent_capability_id: Some("parent".into()),
+            federated_parent_capability_id: None,
+            provenance: CapabilitySnapshotProvenance::SignedToken,
+            signed_capability: Some(token),
+        };
+        Ok((snapshot, pin, parent))
+    }
+
+    #[test]
+    fn signed_snapshot_requires_an_independent_capability_issuer() -> TestResult {
+        let (snapshot, pin, parent) = signed_snapshot()?;
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin.clone())])?;
+        snapshot.validate(&trusted)?;
+        for policy in [
+            DisjointRoleKeys::from_pins([])?,
+            DisjointRoleKeys::from_pins([(AuthorityRole::Subject, pin.clone())])?,
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, parent.clone())])?,
+        ] {
+            assert!(matches!(
+                snapshot.validate(&policy),
+                Err(CapabilitySnapshotError::Conflict(reason))
+                    if reason.ends_with("has an unresolved capability issuer")
+            ));
+        }
+
+        // A defective resolver returns a real delegator key for the issuer.
+        struct Misindexed(KeyId, PublicKey);
+        impl RoleKeyResolver for Misindexed {
+            fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+                assert_eq!(role, AuthorityRole::Capability);
+                assert_eq!(*id, self.0);
+                Some(self.1.clone())
+            }
+        }
+        assert!(matches!(
+            snapshot.validate(&Misindexed(pin.id(), parent)),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.ends_with("resolved capability issuer id does not match the token")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn signed_snapshot_checks_signature_even_when_projection_matches() -> TestResult {
+        let (mut snapshot, pin, _) = signed_snapshot()?;
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin)])?;
+        snapshot.validate(&trusted)?;
+        snapshot.expires_at += 1;
+        snapshot
+            .signed_capability
+            .as_mut()
+            .ok_or("missing token")?
+            .expires_at = snapshot.expires_at;
+        assert!(matches!(
+            snapshot.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.ends_with("contains a signed token with an invalid signature")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn signed_snapshot_checks_delegation_even_with_a_valid_issuer_signature() -> TestResult {
+        let (mut snapshot, pin, parent) = signed_snapshot()?;
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin.clone())])?;
+        let issuer = RoleSigner::new(
+            AuthorityRole::Capability,
+            Arc::new(Keypair::from_seed(&[41; 32])),
+        );
+        let token = snapshot.signed_capability.take().ok_or("missing token")?;
+        let mut body = token.body();
+        body.delegation_chain
+            .first_mut()
+            .ok_or("missing link")?
+            .timestamp -= 1;
+        let keys = token.keys.as_ref().ok_or("missing keys")?;
+        let changed = CapabilityToken::sign_with_keys(body, keys.clone(), &issuer)?;
+        assert!(changed.verify_signature(&pin)?);
+        snapshot.signed_capability = Some(changed);
+        assert!(matches!(
+            snapshot.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.contains("has an invalid delegation chain")
+        ));
+
+        let mut body = token.body();
+        body.subject = parent.id();
+        snapshot.subject_key = parent.id().to_hex();
+        let changed = CapabilityToken::sign_with_keys(body, keys.clone(), &issuer)?;
+        assert!(changed.verify_signature(&pin)?);
+        snapshot.signed_capability = Some(changed);
+        assert!(matches!(
+            snapshot.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.ends_with("final delegatee does not match the signed subject")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn signed_snapshot_refuses_substituted_projection_or_lineage() -> TestResult {
+        let (snapshot, pin, parent) = signed_snapshot()?;
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin.clone())])?;
+        let mutations: [fn(&mut CapabilitySnapshot); 6] = [
+            |s| s.signed_capability = None,
+            |s| s.parent_capability_id = None,
+            |s| s.delegation_depth = 0,
+            |s| s.federated_parent_capability_id = Some(s.capability_id.clone()),
+            |s| s.provenance = CapabilitySnapshotProvenance::SyntheticAnchor,
+            |s| s.issued_at += 1,
+        ];
+        for mutate in mutations {
+            let mut changed = snapshot.clone();
+            mutate(&mut changed);
+            assert!(matches!(
+                changed.validate(&trusted),
+                Err(CapabilitySnapshotError::Conflict(_))
+            ));
+        }
+        let mut changed = snapshot.clone();
+        changed.issuer_key = pin.to_text();
+        assert!(matches!(
+            changed.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(_))
+        ));
+        let mut changed = snapshot;
+        changed.subject_key = parent.id().to_hex();
+        assert!(matches!(
+            changed.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn signed_snapshot_refuses_swapped_issuer_and_subject_ids() -> TestResult {
+        let (snapshot, pin, _) = signed_snapshot()?;
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin)])?;
+        snapshot.validate(&trusted)?;
+        assert_ne!(snapshot.issuer_key, snapshot.subject_key);
+
+        // Each substitution must fail independently, even with the original
+        // envelope and resolver. Also exercise a full transposition.
+        let mut issuer = snapshot.clone();
+        issuer.issuer_key.clone_from(&snapshot.subject_key);
+        let mut subject = snapshot.clone();
+        subject.subject_key.clone_from(&snapshot.issuer_key);
+        let mut swapped = snapshot;
+        core::mem::swap(&mut swapped.subject_key, &mut swapped.issuer_key);
+        for changed in [issuer, subject, swapped] {
+            assert!(matches!(
+                changed.validate(&trusted),
+                Err(CapabilitySnapshotError::Conflict(reason))
+                    if reason.ends_with("does not match its signed token projection")
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_key_encodings_cannot_cross_provenance() -> TestResult {
+        let (signed, issuer, _) = signed_snapshot()?;
+        let subject = Keypair::from_seed(&[43; 32]).public_key();
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.clone())])?;
+        signed.validate(&trusted)?;
+        assert_eq!(signed.issuer_key, issuer.id().to_hex());
+        assert_eq!(signed.subject_key, subject.id().to_hex());
+
+        let synthetic = CapabilitySnapshot {
+            provenance: CapabilitySnapshotProvenance::SyntheticAnchor,
+            signed_capability: None,
+            capability_id: format!("fed-del-{}", "cd".repeat(32)),
+            delegation_depth: 0,
+            parent_capability_id: None,
+            issuer_key: issuer.to_text(),
+            subject_key: subject.to_text(),
+            ..signed.clone()
+        };
+        synthetic.validate(&trusted)?;
+
+        // Keep both identities fixed and exchange one representation at a time.
+        for (issuer_field, expected) in [
+            (true, "has an invalid issuer key:"),
+            (false, "has an invalid subject key:"),
+        ] {
+            let mut token = signed.clone();
+            let mut anchor = synthetic.clone();
+            if issuer_field {
+                core::mem::swap(&mut token.issuer_key, &mut anchor.issuer_key);
+            } else {
+                core::mem::swap(&mut token.subject_key, &mut anchor.subject_key);
+            }
+            assert!(matches!(
+                token.validate(&trusted),
+                Err(CapabilitySnapshotError::Conflict(reason))
+                    if reason.ends_with("does not match its signed token projection")
+            ));
+            assert!(matches!(
+                anchor.validate(&trusted),
+                Err(CapabilitySnapshotError::Conflict(reason)) if reason.contains(expected)
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn synthetic_anchor_retains_public_key_text_without_issuer_resolution() -> TestResult {
+        let (mut snapshot, pin, parent) = signed_snapshot()?;
+        snapshot.provenance = CapabilitySnapshotProvenance::SyntheticAnchor;
+        snapshot.signed_capability = None;
+        snapshot.capability_id = format!("fed-del-{}", "ab".repeat(32));
+        snapshot.delegation_depth = 0;
+        snapshot.parent_capability_id = None;
+        snapshot.subject_key = parent.to_text();
+        snapshot.issuer_key = pin.to_text();
+        let empty = DisjointRoleKeys::from_pins([])?;
+        snapshot.validate(&empty)?;
+        snapshot.issuer_key = pin.id().to_hex();
+        assert!(matches!(
+            snapshot.validate(&empty),
+            Err(CapabilitySnapshotError::Conflict(_))
+        ));
+        Ok(())
+    }
 }

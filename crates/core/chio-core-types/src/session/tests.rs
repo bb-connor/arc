@@ -1,3 +1,4 @@
+use alloc::sync::Arc;
 use std::collections::BTreeMap;
 
 use super::*;
@@ -10,14 +11,14 @@ use crate::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityTokenBody,
 };
-use crate::crypto::Keypair;
+use crate::crypto::{AuthorityRole, Keypair, RoleSigner};
 
-fn make_token(kp: &Keypair) -> CapabilityToken {
+fn make_token(issuer: Keypair, subject: &Keypair) -> CapabilityToken {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-session-001".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "srv-a".to_string(),
@@ -36,7 +37,7 @@ fn make_token(kp: &Keypair) -> CapabilityToken {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        kp,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )
     .unwrap()
 }
@@ -98,6 +99,8 @@ fn progress_token_accepts_integer_or_string() {
 #[test]
 fn session_operation_roundtrip_preserves_tool_call_payload() {
     let kp = Keypair::generate();
+    let issuer = Keypair::generate();
+    let issuer_pin = issuer.public_key();
     let approver_a = Keypair::generate();
     let approver_b = Keypair::generate();
     let intent_hash = "a".repeat(64);
@@ -143,7 +146,7 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
         .collect::<Vec<_>>();
     let op = SessionOperation::ToolCall(Box::new(ToolCallOperation {
         dpop_proof: None,
-        capability: make_token(&kp),
+        capability: make_token(issuer, &kp),
         server_id: "srv-a".to_string(),
         tool_name: "read_file".to_string(),
         arguments: serde_json::json!({"path": "/app/src/lib.rs"}),
@@ -171,6 +174,14 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
 
     match decoded {
         SessionOperation::ToolCall(payload) => {
+            assert_eq!(payload.capability.issuer, issuer_pin.id());
+            assert_eq!(payload.capability.subject, kp.public_key().id());
+            assert!(payload.capability.keys.is_none());
+            assert!(payload.capability.verify_signature(&issuer_pin).unwrap());
+            assert!(matches!(
+                payload.capability.verify_signature(&kp.public_key()),
+                Err(crate::Error::SignerKeyMismatch)
+            ));
             assert_eq!(payload.server_id, "srv-a");
             assert_eq!(payload.tool_name, "read_file");
             assert_eq!(payload.arguments["path"], "/app/src/lib.rs");
@@ -336,7 +347,7 @@ fn root_and_resource_normalization_cover_remaining_helper_edges() {
     ));
 
     let read = ReadResourceOperation {
-        capability: make_token(&Keypair::generate()),
+        capability: make_token(Keypair::generate(), &Keypair::generate()),
         uri: "file:///workspace/project/docs/../docs/spec.md".to_string(),
     };
     let classified = read.classify_uri_for_runtime();

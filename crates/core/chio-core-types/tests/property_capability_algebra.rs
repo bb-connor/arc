@@ -10,14 +10,8 @@
 //! - `delegate_chain_extension_monotone`
 //! - `delegate_revoked_parent_revokes_children`
 //!
-//! Live-API note for the recursive-delegation invariants: the
-//! `delegate` mint helper lives behind the `chio-core-types`
-//! `delegation` feature flag, which is OFF by default. The
-//! invariants here intentionally encode the algebraic properties using
-//! the always-on primitives (`validate_attenuation`,
-//! `validate_delegation_chain`, the `is_subset_of` algebra) plus a
-//! free-standing revocation-set predicate. That keeps the gate_check
-//! green without needing recursive delegation enabled by default.
+//! The chain properties verify signed links and their delegator tables.
+//! Revocation is modeled locally because the kernel owns the revocation set.
 //!
 //! Live-API notes:
 //! - `Scope` maps to `ChioScope` in the live crate. Method name `is_subset_of`
@@ -30,14 +24,16 @@
 
 use chio_core_types::capability::{
     attenuation::{
-        validate_attenuation, validate_delegation_chain, DelegationLink, DelegationLinkBody,
+        scope_hash, validate_attenuation, validate_delegation_chain, DelegationLink,
+        DelegationLinkBody,
     },
     scope::{ChioScope, Operation, ToolGrant},
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet, Keypair, RoleSigner};
 use proptest::collection::vec as prop_vec;
 use proptest::prelude::*;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// Build a `ProptestConfig` whose case count honours the `PROPTEST_CASES`
 /// environment variable used by the CI lanes (`256` for PR, `4096` for
@@ -226,6 +222,62 @@ fn parent_child_grant_strategy() -> BoxedStrategy<(ToolGrant, ToolGrant)> {
         .boxed()
 }
 
+struct SignedChain {
+    links: Vec<DelegationLink>,
+    issuer: KeyId,
+    keys: Option<KeySet>,
+}
+
+fn signed_chain(chain_len: u32) -> chio_core_types::Result<SignedChain> {
+    // The issuer is external to the chain. Only link signers supply table entries.
+    let issuer = Keypair::generate().public_key().id();
+    let authorized = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: SERVERS[0].to_string(),
+            tool_name: TOOLS[0].to_string(),
+            operations: vec![Operation::Invoke, Operation::Delegate],
+            constraints: Vec::new(),
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let hash = scope_hash(&authorized)?;
+    let mut links = Vec::with_capacity(chain_len as usize);
+    let mut delegators = Vec::with_capacity(chain_len as usize);
+    let mut current = Keypair::generate();
+    for i in 0..chain_len {
+        let next = Keypair::generate();
+        let key = current.public_key();
+        let body = DelegationLinkBody {
+            capability_id: format!("cap-{i}"),
+            delegator: key.id(),
+            delegatee: next.public_key().id(),
+            attenuations: Vec::new(),
+            timestamp: u64::from(i),
+            scope_hash: hash.clone(),
+            aggregate_budget: None,
+            cumulative_approval: None,
+        };
+        let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(current));
+        links.push(DelegationLink::sign(body, &signer)?);
+        delegators.push(key);
+        current = next;
+    }
+    let keys = if links.is_empty() {
+        None
+    } else {
+        Some(KeySet::from_untrusted_keys(delegators)?)
+    };
+    Ok(SignedChain {
+        links,
+        issuer,
+        keys,
+    })
+}
+
 // ----- Invariants -------------------------------------------------------
 
 proptest! {
@@ -308,59 +360,33 @@ proptest! {
     /// Invariant 5: for any delegation chain, `depth(chain)` is bounded above
     /// by the root-side bound.
     ///
-    /// NOTE (API gap): the doc references `root.max_delegation_depth()`. The
-    /// live crate does NOT expose such an accessor on any root type. The
-    /// equivalent root-side bound is the `max_depth: Option<u32>` parameter
-    /// passed to `validate_delegation_chain`. The invariant is encoded as:
-    /// if `validate_delegation_chain(chain, Some(M)).is_ok()` then
-    /// `chain.len() as u32 <= M`.
+    /// Every generated chain must verify within the bound. Beyond it the
+    /// depth refusal must report both the attempted length and the limit.
     #[test]
     fn delegation_depth_bounded_by_root(
         chain_len in 0u32..=4u32,
         max_depth in 0u32..=6u32,
     ) {
-        // Build a chain of `chain_len` valid links. Each link is signed by the
-        // delegator and chained so that link[i].delegatee == link[i+1].delegator.
-        let mut keypairs: Vec<Keypair> = Vec::with_capacity((chain_len + 1) as usize);
-        for _ in 0..=chain_len {
-            keypairs.push(Keypair::generate());
-        }
-
-        let mut chain: Vec<DelegationLink> = Vec::with_capacity(chain_len as usize);
-        for i in 0..chain_len as usize {
-            let body = DelegationLinkBody {
-                capability_id: format!("cap-{i}"),
-                delegator: keypairs[i].public_key(),
-                delegatee: keypairs[i + 1].public_key(),
-                attenuations: Vec::new(),
-                timestamp: i as u64,
-                scope_hash: None,
-                aggregate_budget: None,
-                cumulative_approval: None,
-            };
-            let link = match DelegationLink::sign(body, &keypairs[i]) {
-                Ok(link) => link,
-                Err(err) => {
-                    // Signing well-formed inputs should not fail; bubble the
-                    // error as a property-test failure rather than silently
-                    // discarding the case (which proptest treats as a pass
-                    // and would mask canonicalization/signing regressions).
-                    return Err(TestCaseError::fail(format!(
-                        "DelegationLink::sign failed on well-formed link {i}: {err:?}"
-                    )));
+        let SignedChain { links, issuer, keys } = signed_chain(chain_len)
+            .map_err(|err| TestCaseError::fail(format!("chain construction failed: {err:?}")))?;
+        prop_assert_eq!(links.len(), chain_len as usize);
+        let result = validate_delegation_chain(&links, Some(max_depth), &issuer, keys.as_ref());
+        if chain_len <= max_depth {
+            prop_assert!(result.is_ok(), "valid chain rejected: {:?}", result);
+        } else {
+            // Depth is checked before signatures. Verify the same links without
+            // the bound as a control so a broken fixture cannot pass this case.
+            validate_delegation_chain(&links, None, &issuer, keys.as_ref())
+                .map_err(|err| TestCaseError::fail(format!("invalid control chain: {err:?}")))?;
+            match result {
+                Err(chio_core_types::Error::DelegationDepthExceeded { depth, max }) => {
+                    prop_assert_eq!(depth, chain_len);
+                    prop_assert_eq!(max, max_depth);
                 }
-            };
-            chain.push(link);
-        }
-
-        let result = validate_delegation_chain(&chain, Some(max_depth));
-        if result.is_ok() {
-            prop_assert!(
-                chain_len <= max_depth,
-                "validate_delegation_chain accepted chain of length {} with max_depth {}",
-                chain_len,
-                max_depth
-            );
+                other => return Err(TestCaseError::fail(format!(
+                    "expected depth refusal for {chain_len} links at limit {max_depth}: {other:?}"
+                ))),
+            }
         }
     }
 }
@@ -466,32 +492,11 @@ proptest! {
         chain_len in 2u32..=4u32,
         revoke_index in 0usize..=3usize,
     ) {
-        let mut keypairs: Vec<Keypair> = Vec::with_capacity((chain_len + 1) as usize);
-        for _ in 0..=chain_len {
-            keypairs.push(Keypair::generate());
-        }
-        let mut chain: Vec<DelegationLink> = Vec::with_capacity(chain_len as usize);
-        for i in 0..chain_len as usize {
-            let body = DelegationLinkBody {
-                capability_id: format!("cap-{i}"),
-                delegator: keypairs[i].public_key(),
-                delegatee: keypairs[i + 1].public_key(),
-                attenuations: Vec::new(),
-                timestamp: i as u64,
-                scope_hash: None,
-                aggregate_budget: None,
-                cumulative_approval: None,
-            };
-            let link = match DelegationLink::sign(body, &keypairs[i]) {
-                Ok(link) => link,
-                Err(err) => {
-                    return Err(TestCaseError::fail(format!(
-                        "DelegationLink::sign failed on link {i}: {err:?}"
-                    )));
-                }
-            };
-            chain.push(link);
-        }
+        let SignedChain { links: chain, issuer, keys } = signed_chain(chain_len)
+            .map_err(|err| TestCaseError::fail(format!("chain construction failed: {err:?}")))?;
+        prop_assert_eq!(chain.len(), chain_len as usize);
+        validate_delegation_chain(&chain, None, &issuer, keys.as_ref())
+            .map_err(|err| TestCaseError::fail(format!("invalid revocation chain: {err:?}")))?;
 
         let chain_len_usize = chain.len();
         let target = revoke_index.min(chain_len_usize.saturating_sub(2));

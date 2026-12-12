@@ -210,13 +210,14 @@ mod tests {
     use super::*;
 
     use crate::capability::{
-        attenuation::{delegate, Attenuation},
+        attenuation::{delegate, Attenuation, DelegationParent},
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use crate::crypto::Keypair;
+    use crate::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use alloc::sync::Arc;
 
-    fn parent_token(parent_kp: &Keypair, subject_kp: &Keypair) -> CapabilityToken {
+    fn parent_token(parent_kp: &Arc<Keypair>, subject_kp: &Keypair) -> CapabilityToken {
         let scope = ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv-a".to_string(),
@@ -232,15 +233,16 @@ mod tests {
         };
         let body = CapabilityTokenBody {
             id: "cap-parent".to_string(),
-            issuer: parent_kp.public_key(),
-            subject: subject_kp.public_key(),
+            issuer: parent_kp.public_key().id(),
+            subject: subject_kp.public_key().id(),
             scope,
             issued_at: 1000,
             expires_at: 2000,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, parent_kp).unwrap()
+        let signer = RoleSigner::new(AuthorityRole::Capability, parent_kp.clone());
+        CapabilityToken::sign(body, &signer).unwrap()
     }
 
     fn child_scope() -> ChioScope {
@@ -260,20 +262,52 @@ mod tests {
     }
 
     fn mint(nonce: [u8; 16]) -> DelegationReceipt {
-        let issuer = Keypair::generate();
-        let subject = Keypair::generate();
-        let delegatee = Keypair::generate();
+        let issuer = Arc::new(Keypair::generate());
+        let subject = Arc::new(Keypair::generate());
+        let delegatee = Keypair::generate().public_key();
         let parent = parent_token(&issuer, &subject);
-        delegate(
-            &parent,
+        let subject_key = subject.public_key();
+        let receipt = delegate(
+            DelegationParent {
+                token: &parent,
+                issuer_key: &issuer.public_key(),
+            },
             &child_scope(),
-            &subject,
-            &delegatee.public_key(),
+            &RoleSigner::new(AuthorityRole::Subject, subject),
+            &delegatee,
             ScopeAttenuation::empty(),
             1500,
             nonce,
         )
-        .unwrap()
+        .unwrap();
+        assert_eq!(receipt.link.delegator, subject_key.id());
+        assert_eq!(receipt.link.delegatee, delegatee.id());
+        assert!(receipt.link.verify_signature(&subject_key).unwrap());
+        receipt
+    }
+
+    #[test]
+    fn receipt_mint_refuses_a_different_issuer_pin() {
+        let issuer = Arc::new(Keypair::generate());
+        let subject = Arc::new(Keypair::generate());
+        let parent = parent_token(&issuer, &subject);
+        let foreign_issuer = Keypair::generate().public_key();
+        let result = delegate(
+            DelegationParent {
+                token: &parent,
+                issuer_key: &foreign_issuer,
+            },
+            &child_scope(),
+            &RoleSigner::new(AuthorityRole::Subject, subject),
+            &Keypair::generate().public_key(),
+            ScopeAttenuation::empty(),
+            1500,
+            [0_u8; 16],
+        );
+        assert!(matches!(
+            result,
+            Err(crate::error::Error::SignerKeyMismatch)
+        ));
     }
 
     #[test]
@@ -301,7 +335,8 @@ mod tests {
             a.canonical_bytes().unwrap().as_bytes(),
             b.canonical_bytes().unwrap().as_bytes()
         );
-        let c = mint([2_u8; 16]);
+        let mut c = a.clone();
+        c.nonce = [2_u8; 16];
         assert_ne!(
             a.canonical_bytes().unwrap().as_bytes(),
             c.canonical_bytes().unwrap().as_bytes()
