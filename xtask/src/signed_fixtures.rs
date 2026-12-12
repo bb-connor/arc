@@ -268,7 +268,7 @@ pub(crate) const STEPS: &[Step] = &[
             "-p",
             "chio-manifest",
             "--test",
-            "manifest_admission",
+            "manifest_consumer_regeneration",
             "--",
             "--ignored",
             "--exact",

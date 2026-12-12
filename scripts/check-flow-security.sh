@@ -213,6 +213,7 @@ run_exact_target --label "strict manifest" --expected \
   json_boundary::signed_file_preserves_existing_numeric_schema_contract \
   json_boundary::signed_file_rejects_fractional_precision_aliases \
   json_boundary::signed_file_rejects_shadowed_nested_schema_keywords \
+  manifest_consumer_corpus_is_current \
   manifest_rejects_alternate_json_spellings_of_signed_fields \
   manifest_rejects_noncanonical_permission_spellings \
   manifest_schema_accepts_runtime_shape_and_rejects_unknown_nested_fields \
