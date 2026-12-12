@@ -90,10 +90,11 @@ for fragment, module in re.findall(
     )
 active_defense = rust_tests_with_exact_includes(
     "crates/tooling/chio-conformance/tests/active_defense.rs",
+    set(),
     {
-        "active_defense/deception_dispatch.rs",
+        "active_defense/deception_dispatch.rs": "deception_dispatch",
+        "active_defense/partial_rollback.rs": "partial_rollback",
     },
-    {"active_defense/partial_rollback.rs": "partial_rollback"},
 )
 
 expected = {
@@ -339,7 +340,7 @@ from pathlib import Path
 runner = Path(sys.argv[1])
 work = Path(sys.argv[2])
 source = runner.read_text(encoding="utf-8")
-inventory_line = "  honey_tool_pre_dispatch_denial \\\n"
+inventory_line = "  deception_dispatch::honey_tool_pre_dispatch_denial \\\n"
 missing_line = "  tripwire_content_digest_separates_identity_and_replays_exactly \\\n"
 if source.count(inventory_line) != 1:
     raise SystemExit("honey-tool inventory line is absent or ambiguous")
