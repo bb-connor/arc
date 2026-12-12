@@ -30,14 +30,19 @@ route-specific authentication runs before body reads.
 A capability token does not fit in an HTTP header: a depth-3 capability is about
 25 KB ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The caller
 presents the token once, in the request body of `POST /v1/capabilities/present`.
-The route returns a random 32-byte handle, stores it hashed, and binds it to the
-authenticated session or mTLS identity that presented it. Later requests carry
-that handle in `X-Chio-Capability`. A handle presented on another session is
-refused. A content hash of a token is never accepted as a handle. The
-`chio_capability` query parameter is deleted. DPoP proofs travel in the request
-body and name the agent key by `agent_key_id`. `TODO(pq-code)`: add the
-presentation route to the method and matched-path table and link the normative
-route text in `spec/HTTP-SUBSTRATE.md` once it lands.
+The route returns a random 32-byte handle (`caph1.` followed by 64 lowercase
+hex characters), stores only its SHA-256 hash, and binds it to the verified
+source of the caller: the mTLS peer certificate, or a proof of possession under
+the capability's subject key, or both. A bearer token, API key, cookie or plain
+session never binds, and a caller with no verified source is refused. The handle
+expires at the smaller of the token's expiry and 900 seconds. Later requests
+carry that handle in `X-Chio-Capability`. A handle presented by another caller
+is refused. A content hash, token id or token JSON is never accepted as a
+handle. The `chio_capability` query parameter is deleted. DPoP proofs travel in
+the request body and name the agent key by `agent_key_id`. The normative route
+text is [HTTP-SUBSTRATE.md](../../spec/HTTP-SUBSTRATE.md) section 6.1.
+`TODO(pq-code)`: add the presentation route to the method and matched-path
+table once card A8a lands.
 
 The explicit method and matched-path table covers every control-plane JSON
 request extractor. The gate compares that table with actual router bindings and

@@ -235,7 +235,7 @@ Each lane is a ladder of rungs. Each rung (and Lane REC as a whole) states one r
 **What exists on main.**
 
 - The passport, challenge and `trust federated-issue` chain is tested on one host.
-- `chio api protect` admits capabilities presented once to `POST /v1/capabilities/present` and then referenced by the session-bound 32-byte handle in `X-Chio-Capability`, with a pinned `CHIO_TRUSTED_ISSUER_KEY` (an issuer KeyId).
+- `chio api protect` admits capabilities presented once to `POST /v1/capabilities/present` and then referenced by the 32-byte `caph1.` handle, bound to the caller's verified source, in `X-Chio-Capability`, with a pinned `CHIO_TRUSTED_ISSUER_KEY` (an issuer KeyId).
 - `chio evidence export` and `chio evidence verify` work offline.
 
 **What does not hold up between two real operators.**

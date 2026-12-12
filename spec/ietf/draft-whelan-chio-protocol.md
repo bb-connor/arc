@@ -945,9 +945,12 @@ head is about 46 KB.
 
 A capability token does not fit in an HTTP header. An HTTP surface that
 presents tokens by reference takes the token once in a request body and
-returns a random 32-octet handle. The service stores only a hash of the
-handle, and the handle is valid only on the authenticated session or
-mutual-TLS identity that presented the token.
+returns a random 32-octet handle. The service stores only a SHA-256 hash
+of the handle, and the handle is valid only for the verified source of
+the caller that presented the token: the mutual-TLS peer certificate, or
+a proof of possession under the capability's subject key, or both. A
+bearer token, API key, cookie or plain session never binds a handle.
+The handle expires at the smaller of the token's expiry and 900 seconds.
 A content hash of a token can identify the token, but it never
 authorizes a call. A Chio sender proof is carried in a request body,
 never in an HTTP header. The HTTP presentation surface is outside this
@@ -4491,9 +4494,10 @@ it, and SHOULD revoke a token as soon as its holder is suspected of
 compromise ({{revocation}}).
 
 An HTTP surface that presents capability tokens by reference
-({{sizes}}) returns a random handle bound to the session or mutual-TLS
-identity that presented the token. A stolen handle is useless on
-another session. A content hash of a token identifies the token but
+({{sizes}}) returns a random handle bound to the verified source (the
+mutual-TLS peer certificate or a proof of possession under the subject
+key) that presented the token. A stolen handle is useless to any other
+caller. A content hash of a token identifies the token but
 never authorizes a call, so knowing a token's hash grants nothing.
 
 A kernel records the nonces of sender proofs it has accepted, and a

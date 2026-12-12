@@ -53,9 +53,16 @@ deployment starts clean:
 
 - **Capability presentation.** A client sends a capability token once, in a
   request body, to `POST /v1/capabilities/present`. It receives a random
-  32-byte handle and sends that handle in `X-Chio-Capability` afterwards. The
-  handle works only on the session or mTLS identity that presented it. Tokens
-  never travel in headers, and the `chio_capability` query parameter is gone.
+  32-byte handle, written `caph1.` followed by 64 lowercase hex characters,
+  and sends that handle in `X-Chio-Capability` afterwards. The handle works
+  only for the verified source that presented it: the mTLS peer certificate,
+  or a proof of possession under the capability's subject key, which is then
+  required on every request. A bearer token, API key, cookie or plain session
+  does not count. A deployment with neither mutual TLS nor proof of
+  possession cannot present a capability, so every unsafe request is denied.
+  A handle lasts until the token expires or for 900 seconds, whichever is
+  sooner. Tokens never travel in headers, and the `chio_capability` query
+  parameter is gone.
   Update reverse proxies and gateways that inspected or forwarded the old
   header contents.
 - **DPoP proofs** travel in the request body, not in a header.

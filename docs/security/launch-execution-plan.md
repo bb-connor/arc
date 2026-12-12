@@ -691,8 +691,9 @@ The review's "Before the next batch" list orders these after the pass 9 items.
 Closure paths set by the post-quantum suite ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)):
 
 - **AP5.** A capability is presented once in the body of
-  `POST /v1/capabilities/present`. Later requests carry a random 32-byte handle
-  bound to the presenting session or mTLS identity, and DPoP proofs travel in
+  `POST /v1/capabilities/present`. Later requests carry a random 32-byte
+  `caph1.` handle bound to the verified source that presented it (the mTLS
+  peer certificate or a proof of possession under the subject key), and DPoP proofs travel in
   the request body with `agent_key_id` (section 16). A content hash never
   authorises a token.
 - **AP7.** Every listener takes its TLS configuration from `chio-tls`:

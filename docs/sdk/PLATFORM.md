@@ -63,7 +63,7 @@ let layer = ChioLayer::from_evaluator(evaluator);
 - Evaluates each request against the Chio kernel policy
 - Safe methods (GET, HEAD, OPTIONS) are allowed with session-scoped receipts
 - Side-effect methods (POST, PUT, PATCH, DELETE) require a presented
-  capability: the `X-Chio-Capability` header carries the 32-byte handle that
+  capability: the `X-Chio-Capability` header carries the `caph1.` handle that
   `POST /v1/capabilities/present` returned for the token
 - Buffers and hashes raw request bytes for replayable body types before
   evaluation, preserving the original bytes for downstream handlers
@@ -461,13 +461,17 @@ All five platform SDKs share the same operational model:
    DELETE) require a presented capability. A capability token does not fit
    in an HTTP header: an ML-DSA-87 signature is 4,627 bytes and a depth-3
    token is about 25 KB. The client sends the token once in the body of
-   `POST /v1/capabilities/present` and receives a random 32-byte handle. The
-   handle is stored hashed and is valid only on the session or mTLS identity
-   that presented it. Later requests carry the handle in the
-   `X-Chio-Capability` header. A content hash may identify a token; it never
-   authorises one ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
-   `TODO(pq-code)`: link the route text in `spec/HTTP-SUBSTRATE.md` once it
-   lands. Safe methods (GET, HEAD, OPTIONS) are allowed with
+   `POST /v1/capabilities/present` and receives a random 32-byte handle,
+   written `caph1.` followed by 64 lowercase hex characters. Only the
+   handle's SHA-256 hash is stored. The handle is valid only for the verified
+   source that presented it: the mTLS peer certificate, or a proof of
+   possession under the capability's subject key, which is then required on
+   every use. A bearer token, API key or cookie never binds a handle, and a
+   caller with no verified source is refused. The handle expires at the
+   smaller of the token's expiry and 900 seconds. Later requests carry the
+   handle in the `X-Chio-Capability` header. A content hash may identify a
+   token; it never authorises one
+   ([HTTP-SUBSTRATE.md](../../spec/HTTP-SUBSTRATE.md) section 6.1). Safe methods (GET, HEAD, OPTIONS) are allowed with
    session-scoped audit receipts.
 
 For the normative sidecar evaluation protocol, see `spec/HTTP-SUBSTRATE.md`.

@@ -99,7 +99,7 @@ The required threats for the shipped Chio boundary are:
 | `key_id_substitution` | an attacker substitutes a key under a trusted `KeyId` through the unsigned `keys` side table, or relies on a `KeyId` collision | key resolution at every verifier |
 | `sealer_oracle` | an attacker makes a sealer seal a subject that came from the network instead of from an independent source | checkpoint sealer, release sealing |
 | `seal_key_scope_misuse` | a seal key or the cold root signs outside its delegated scope, or a seal is accepted outside its delegation window | key directory, seal verification |
-| `capability_handle_theft` | a capability handle is stolen and replayed on another session, or a content hash is presented as a handle | HTTP capability presentation, hosted edge |
+| `capability_handle_theft` | a capability handle is stolen and replayed from another caller, or a content hash is presented as a handle | HTTP capability presentation, hosted edge |
 | `exempt_format_key_confusion` | a signature over an exempt format (JWS, DSSE) is accepted as a wrapper signature, or the reverse | signing helpers, remote signers, JWT verification |
 | `ml_dsa_lattice_break` | a cryptanalytic break of ML-DSA-87 lets an attacker forge signatures under enrolled keys (accepted residual) | every ML-DSA-87 signature |
 
@@ -112,8 +112,8 @@ handle and attempts to reuse it from a different caller or at a later time.
 Existing controls:
 
 - capabilities are signed and time-bounded
-- over HTTP a capability is referenced by a session-bound handle, not carried
-  as a bearer token in a header (section 2.25)
+- over HTTP a capability is referenced by a handle bound to the caller's
+  verified source, not carried as a bearer token in a header (section 2.25)
 - the kernel can require Chio-native DPoP per grant
 - the hosted edge can enforce sender-constrained DPoP and mTLS thumbprint
   continuity
@@ -1012,7 +1012,7 @@ Residual risk:
 
 Attack:
 an attacker steals a capability handle (from logs, a proxy, or a shared
-client) and replays it on another session, guesses a handle, or presents a
+client) and replays it from another caller, guesses a handle, or presents a
 capability content hash as if it were a handle.
 
 ML-DSA-87 capability tokens are too large for an HTTP header
@@ -1022,9 +1022,17 @@ in a request body, and receives a handle that later requests carry.
 Existing controls:
 
 - `POST /v1/capabilities/present` takes the token in the request body and
-  returns a random 32-byte handle
-- the server stores the handle hashed, and the handle is valid only on the
-  authenticated session or mTLS identity that presented the token
+  returns a random 32-byte handle, sent as `caph1.` followed by 64
+  lowercase hex characters
+- the server stores only the SHA-256 hash of the handle, and the handle is
+  valid only for the verified source that presented the token: the mTLS
+  peer certificate fingerprint, or a proof of possession under the
+  capability's subject key (then required on every use), or both
+- a bearer token, API key, cookie or plain session never binds a handle, and
+  a caller with no verified source is refused at presentation
+- a handle expires at the smaller of the token's expiry and 900 seconds
+  after presentation, and expiry, revocation, issuer status and scope are
+  checked again on every use
 - `X-Chio-Capability` carries only the handle; there is no query-parameter
   fallback
 - a content hash may identify a token; it never authorises one (negative
@@ -1034,22 +1042,21 @@ Existing controls:
 
 Required mitigations:
 
-- servers **MUST** refuse a handle presented on any session or mTLS identity
-  other than the one that presented the token
-- servers **MUST** refuse a capability content hash presented as a handle
+- servers **MUST** refuse a handle presented by any caller whose verified
+  source differs from the one that presented the token
+- servers **MUST** refuse a capability content hash, token id or token JSON
+  in `X-Chio-Capability`; a bare 64-hex-character value is malformed
 - servers **MUST** draw handles from a cryptographic random source and
   **MUST NOT** derive them from the token
 - grants for sensitive operations **SHOULD** also require DPoP, so a handle
   alone is not enough
-- `TODO(pq-code)`: handle lifetime, and how revocation of the capability
-  reaches existing handles, from WS5
 
 Residual risk:
 
-- an attacker who controls the presenting session can use the handle within
-  that session, as it could use the token
-- a handle stays usable for its lifetime unless the session ends or the
-  capability is revoked
+- an attacker who controls the presenting connection or the subject key can
+  use the handle, as it could use the token
+- a handle stays usable for up to 900 seconds unless the token expires or
+  the capability is revoked
 
 ### 2.26 Exempt-Format And Wrapper Key Confusion
 
@@ -1215,8 +1222,9 @@ Additional rules:
   There is no default trust set.
 - Run the checkpoint sealer as its own process on its own key, and keep the
   cold root offline.
-- Present capabilities by handle over HTTP. Never log, forward, or reuse a
-  handle outside the session that obtained it.
+- Present capabilities by handle over HTTP. Never log or forward a handle,
+  and never use it from a caller other than the verified source that
+  obtained it.
 - Record a third-party artifact (a TEE quote, an attestation, a WebAuthn
   assertion) by its digest and its register tag, never by an algorithm
   member.

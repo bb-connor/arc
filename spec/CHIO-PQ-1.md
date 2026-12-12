@@ -627,11 +627,16 @@ No lane admits a peer on its Ed25519 key alone.
 
 Capability tokens do not fit in an HTTP header. A token is presented once in
 a request body to `POST /v1/capabilities/present` and referenced afterwards
-by a random 32-byte handle, stored hashed and valid only on the session or
-mTLS identity that presented it. A content hash may identify a token; it never
-authorises one. DPoP proofs travel in the request body.
-`TODO(pq-code)`: link the normative route text once it lands in
-`spec/HTTP-SUBSTRATE.md` and `spec/PROTOCOL.md` section 5.
+by a random 32-byte handle, sent as `caph1.` followed by 64 lowercase hex
+characters. The server stores only the handle's SHA-256 hash. The handle is
+valid only for the verified source of the caller that presented it: the mTLS
+peer certificate, or a proof of possession under the capability's subject
+key, or both. A caller with neither is refused. The handle expires at the
+smaller of the token's expiry and 900 seconds. A content hash may identify a
+token; it never authorises one, and a bare 64-hex-character value never
+parses as a handle. DPoP proofs travel in the request body. The normative
+rules are [HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 6.1 and
+[PROTOCOL.md](PROTOCOL.md) section 5, "Capability Presentation".
 
 ---
 

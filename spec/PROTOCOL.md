@@ -610,31 +610,40 @@ the wave-1 body freeze.
 ### Capability Presentation
 
 A capability token does not fit in an HTTP header, and it never travels in a
-header or a query string. An HTTP client presents a token once per session:
+header or a query string. An HTTP client presents a token once and then
+names it by handle:
 
 - `POST /v1/capabilities/present` carries the token and its `keys` side table
-  in the request body, inside an authenticated session or mTLS identity.
-- The kernel verifies the token, its delegation chain, issuer status and
+  in the request body. The caller must have a verified source: the mTLS peer
+  certificate of the connection, or a proof of possession under the
+  capability's subject key, or both. A bearer token, API key, cookie or plain
+  session is not a verified source. A caller with neither source is refused.
+- The server verifies the token, its delegation chain, issuer status and
   revocation before it stores anything. A token that fails is refused.
 - The response returns a capability handle: 32 random bytes from the
-  operating system's random source. The kernel stores only a hash of the
-  handle, together with the verified token.
-- The handle is valid only on the session or mTLS identity that presented
-  it. It expires no later than the token, the session, or the kernel's
-  maximum presentation lifetime.
+  operating system's random source, sent as `caph1.` followed by 64
+  lowercase hex characters (70 characters in all). A bare 64-hex-character
+  value is malformed. The server stores only the SHA-256 hash of the handle,
+  together with the binding and the verified token.
+- The handle is bound to the verified source that presented it. When the
+  source is a proof of possession, every use of the handle needs a fresh
+  proof under the same subject key. The handle expires at the smaller of the
+  token's expiry and 900 seconds after presentation.
 - Later requests name the token by sending the handle in `X-Chio-Capability`.
-  An unknown or expired handle is denied, and the evaluator never treats the
-  header value as a token.
-- Expiry, revocation and issuer status are checked again on every use. A
-  handle caches parsing and signature checks. It never caches authority.
+  An unknown, expired or foreign-bound handle is denied, and the evaluator
+  never treats the header value as a token. A content hash, token id or token
+  JSON in `X-Chio-Capability` is denied.
+- Expiry, revocation, issuer status and scope are checked again on every use.
+  A handle caches the token bytes and nothing else. It never caches
+  authority.
 - A content hash of a token may identify the token in evidence. It never
   authorises a request. There is no `chio_capability` query parameter.
 
 Native and framed transports carry the token in the request message itself.
 [spec/HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) defines the sidecar request
-fields. `TODO(pq-code)`: confirm the handle text encoding, the request and
-response member names, the presentation lifetime cap and the error code for
-an unknown handle.
+fields and the normative presentation rules (section 6.1).
+`TODO(pq-code)`: the deny reason code for an unknown handle, which card A8a
+does not name.
 
 ### Capability Negotiation
 
@@ -3502,14 +3511,15 @@ Every surface carries capability tokens and DPoP proofs in a message body,
 never in an HTTP header or query string. The native protocol and the process
 worker protocol carry them in the framed message. HTTP surfaces, including
 `chio api protect` and the hosted MCP edge, accept a token once through
-`POST /v1/capabilities/present` and afterwards accept only the session-bound
-capability handle in `X-Chio-Capability` (section 5, capability
-presentation). Chio-to-Chio TLS uses `MLKEM1024` key exchange with ML-DSA-87
+`POST /v1/capabilities/present` and afterwards accept only the capability
+handle, bound to the caller's verified source, in `X-Chio-Capability`
+(section 5, capability presentation). Chio-to-Chio TLS uses `MLKEM1024` key exchange with ML-DSA-87
 certificates; browser-facing listeners use WebPKI with P-384 leaf keys
 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 13). `chio cert generate` issues
 ML-DSA-87 certificates for Chio-to-Chio use.
-`TODO(pq-code)`: confirm which HTTP surfaces serve the presentation route and
-the `chio cert` flags.
+`chio-tower` and `chio api protect` serve the presentation route (cards A8a
+and A8a-2). `TODO(pq-code)`: confirm that the hosted MCP edge serves it,
+which cards A8a and A8a-2 do not cover, and the `chio cert` flags.
 
 `chio receipt explain <receipt-id>` loads the content-addressed receipt from
 the local receipt DB or control plane. It renders the signed decision, policy

@@ -27,7 +27,8 @@ The substrate defines:
   capability presentation endpoint, Section 6.1)
 - A typed request model (`ChioHttpRequest`) for policy evaluation
 - A typed receipt model (`HttpReceipt`) for signed proof of evaluation
-- Capability presentation by a session-bound handle (Section 6.1)
+- Capability presentation by a handle bound to the caller's verified source
+  (Section 6.1)
 - Supporting types for caller identity, authentication, sessions, and verdicts
 - A deterministic mapping from `HttpReceipt` to the core `ChioReceipt` type
 
@@ -544,9 +545,9 @@ envelope. The unsigned `keys` side table travels with the token in the body.
 `TODO(pq-code)`: confirm how the `keys` side table is placed in the request
 body once tokens name keys by `KeyId`.
 
-**Caller binding.** The handle is valid only on the session or mTLS identity
-that presented it. The binding is a verified source of the caller, and
-nothing else:
+**Caller binding.** The handle is valid only for the verified source of the
+caller that presented it. The binding is that verified source, and nothing
+else:
 
 - the mTLS peer certificate of the connection, or
 - a proof of possession under the capability's subject key, verified by the
@@ -555,11 +556,12 @@ nothing else:
   on every request that uses it.
 
 When both sources are present, the binding covers both. A bearer token, API
-key or cookie is not a verified source and never binds a handle. A caller
+key, cookie or plain session is not a verified source and never binds a
+handle. A caller
 with no verified source **MUST** be refused, so a deployment with neither
 mutual TLS nor proof of possession cannot present a capability.
-`TODO(pq-code)`: confirm the verified-source type and the carrier of the
-proof of possession (card A8i).
+`TODO(pq-code)`: the verified-source type and the carrier of the proof of
+possession, which card A8a leaves to card A8i.
 
 **Processing.** Before it stores anything, the server **MUST** validate the
 token as it validates a presented capability at evaluation: trusted issuer,
@@ -571,9 +573,9 @@ A token that fails is refused. On success the server:
 2. Stores only `SHA-256("chio.capability-handle.v1" || 0x00 || handle)`,
    together with the binding and the verified token. The raw handle is never
    stored and never logged.
-3. Sets the handle's expiry to the earliest of the token's `expires_at`, the
-   end of the presenting session, and the presentation lifetime cap (900
-   seconds by default). `TODO(pq-code)`: confirm the default cap.
+3. Sets the handle's expiry to the smaller of the token's `expires_at` and
+   the presentation time plus 900 seconds. A token that has already expired
+   gets no handle.
 
 Presenting the same token twice yields two different handles. Presentation
 signs no receipt. It performs no protected effect, and every later use of the
@@ -588,10 +590,11 @@ handle is receipted on the normal evaluation path.
 | `capability_id` | `string` | MUST | The `id` of the presented token |
 | `expires_at` | `integer` | MUST | Unix timestamp (seconds) when the handle expires |
 
-The handle's text form is the 32 handle bytes as 64 lowercase hex characters.
-`TODO(pq-code)`: card A8a prefixes the label `caph1.` (70 characters in
-total), so that a bare SHA-256 content hash never parses as a handle. Confirm
-the wire form and correct this sentence.
+The handle's text form is the label `caph1.` followed by the 32 handle bytes
+as 64 lowercase hex characters, 70 characters in all. For example:
+`caph1.3f9a6c0e2b7d41f8a5c3e9d0b6f2a4c87e1d5b9f3a0c6e2d8b4f7a1c5e9d3b60`. A
+server **MUST** treat any other value as malformed, including a bare
+64-hex-character value, so a SHA-256 content hash never parses as a handle.
 
 **Errors.** Every error answer has `content-type: application/json` and
 `cache-control: no-store`. The rejection reason is logged and is not echoed
