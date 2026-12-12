@@ -133,13 +133,27 @@ chio passport issuance credential \
 ### Remote wallet routing (proposed listener split)
 
 The preceding token-file example is local only. For remote wallet work,
-supply `--web-url` explicitly from the operator's advertised HTTPS web
-origin (`--web-advertise-url`). The dedicated External TLS wallet client
-must stay on that issuer. Check the offer issuer against the configured
-origin before sending the code. Never derive the destination from an
-offer. Disable redirects, proxies, retries and fallback to another host,
+use the operator's advertised HTTPS base (`--web-advertise-url`).
+Include any issuer path prefix. Two issuers on the same host can have
+different paths. The dedicated External TLS wallet client must match
+the offer to the configured issuer before sending the code. Never
+derive the destination from an offer. Disable redirects, proxies, retries and fallback to another host,
 profile or local execution.
-Check the installed CLI before using these proposed options.
+
+At candidate `5cf05b6e46`, place `--web-url` after the specific passport
+command. Only `verify`, `evaluate`, `status resolve`, `issuance metadata`
+and `issuance credential` accept it. Check the installed command's
+`--help` first. For example, with an operator-supplied issuer base in
+`WALLET_BASE` and a known artifact ID in `PASSPORT_ID`, the proposed
+read-only commands are
+
+```sh
+chio passport issuance metadata --web-url "$WALLET_BASE"
+chio passport status resolve --passport-id "$PASSPORT_ID" --web-url "$WALLET_BASE"
+```
+
+Use one HTTPS base, including for loopback. Omit user information,
+query strings and fragments. A comma-separated host list is invalid.
 
 | Operation | Destination and credentials |
 | --- | --- |
@@ -154,11 +168,19 @@ For remote redemption, use `passport issuance credential` with
 `--web-url` and `--offer` in one session. Keep the access token in memory.
 Do not export a remote token or supply a saved `--token`.
 
-Use separate wallet and control environments. A web request must fail
-before network I/O if `--control-url`, `--control-token` or an inherited
-`CHIO_CONTROL_TOKEN` makes the request ambiguous. Even an anonymous
-status lookup must reject that conflict. A failed authenticated control
-request must never retry anonymously. Keep offer creation, verifier
+Use a separate wallet environment. Keep control URLs, tokens, TLS
+roots and authority pins out of the command. Check for inherited
+`CHIO_CONTROL_TOKEN`, `CHIO_CONTROL_INTERNAL_URL`, `CHIO_CONTROL_TLS_ROOT`
+and `CHIO_CONTROL_AUTHORITY_PUBLIC_KEY` without printing their values.
+Do not change the running edge's environment to run a wallet command.
+Even an anonymous lookup must reject mixed settings before network I/O.
+Keep local registries, signing seeds and saved tokens out of web mode.
+The local passport, policy and offer inputs still belong to their
+respective commands.
+
+For authenticated status, supply `--control-url` and a nonblank
+control token without `--web-url` or a local status registry. A failed
+authenticated control request must never retry anonymously. Keep offer creation, verifier
 administration and authenticated challenge verification on control.
 
 For the service, configure the [web listener and dedicated stores](../operations/pq-deployment.md#trust-web-deployment-checks-a7i-draft)
@@ -281,6 +303,13 @@ Use `updatedAt` to distinguish current `active` state from fail-closed
 `stale` state. Choose the [public or authenticated lookup](#remote-wallet-routing-proposed-listener-split)
 explicitly. Omitting a control token cannot select the web listener.
 Administrative lifecycle operations stay on control.
+
+In the proposed wallet flow, validate the status response and match the
+requested passport ID even for `notFound`. When verifying or evaluating a
+presented passport, derive the ID from that artifact and compare the
+subject on every result except `notFound`. A valid response for another
+passport or subject must fail. A matching `notFound` response cannot
+satisfy `requireActiveLifecycle`.
 
 You can also advertise the lifecycle endpoint through the subject DID document:
 

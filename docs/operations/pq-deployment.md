@@ -702,6 +702,31 @@ paths start at `crates/platform/chio-control-plane/src/trust_control/service_run
 | Service `router_tests/listener_split_tests.rs` | `dashboard_is_served_on_web_only`, `every_route_not_marked_web_is_404_on_the_web_router` | Only web serves the dashboard. Excluded paths must return 404. |
 | Service `router_tests/receipt_query_snapshot_tests.rs` | `receipt_query_with_a_bearer_works_on_web` | Receipt query returns 200 with the fixture bearer and 401 without it on both routers. Check tenant isolation separately. |
 
+#### Passport wallet checks
+
+Before enabling the [wallet commands](../reference/AGENT_PASSPORT_GUIDE.md#remote-wallet-routing-proposed-listener-split),
+check the following test cases against the integrated CLI. These names
+come from candidate `5cf05b6e46` under `crates/products/chio-cli/`.
+They describe test coverage only.
+
+| Source | Test | Expected observation |
+| --- | --- | --- |
+| `tests/passport_wallet.rs` | `web_url_is_a_leaf_option`, `issuance_token_is_local_only` | Only the five documented commands accept the web option. Token export stays local. |
+| `tests/passport_wallet.rs` | `web_rejects_each_control_setting_before_io`, `web_rejects_local_registries_and_saved_tokens_before_io` | Mixed settings fail before opening missing inputs. |
+| `tests/passport_wallet.rs` | `web_rejects_ambient_token_before_opening_external_roots` | For metadata with both an inherited control token and a missing external root file, report the wallet conflict first. |
+| `tests/passport_wallet.rs` | `web_refuses_control_pins_and_inherited_control_configuration` | Reject explicit current or historical authority pins and inherited control settings. |
+| `tests/passport_wallet.rs` | `missing_external_roots_stop_help_parse_errors_and_ordinary_commands` | An unreadable configured `CHIO_TLS_EXTRA_ROOTS` file still stops help, parse errors and ordinary commands with exit 2. |
+| `tests/passport_wallet.rs` | `control_status_resolve_requires_authentication_before_connecting`, `web_requires_https_even_on_loopback_before_io` | Refuse unauthenticated control status and plaintext web URLs. |
+| `src/passport/wallet/tests.rs` | `rejects_metadata_substitutions_and_wrong_format_before_code`, `bearer_only_reaches_credential_once_and_requests_match_local_shapes` | Reject a substituted endpoint before disclosing the code. Check bearer placement and request counts in the accepted exchange. |
+| `src/passport/wallet/tests.rs` | `failures_never_redirect_replay_or_echo_secrets`, `public_status_encodes_one_segment_without_bearer` | Refuse redirects and replay, keep secrets out of errors and send no bearer on public status. |
+| `src/passport/wallet/tests.rs` | `web_status_binds_requested_id_and_validates_state_even_when_missing`, `required_lifecycle_accepts_only_the_presented_passport_and_subject` | Check the requested ID even on a missing record, reject subject swaps and deny missing status when active lifecycle is required. |
+
+The CLI tests use missing files to check ordering. The exchange tests use
+a loopback mock. Separately verify the External handshake, issuer path
+binding, credential redemption and authenticated Chio status against
+distinct listeners. Include a control refusal and check that no anonymous
+request follows. Keep deployment on hold until that evidence is reviewed.
+
 ### 4.4 Certificates
 
 All four commands are defined in card a7b section 3. Key files are created
