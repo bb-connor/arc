@@ -886,6 +886,9 @@ run_exact_target --label "frozen dispatch participant context" --allow-filtered 
   kernel::admission_coordinator::return_context::caller::tests::participants::frozen_participants_require_every_reference_and_reject_substitution \
   kernel::tests::durable_admission::return_context::capture_callback_panics_retain_uncertainty_without_poisoning_recovery \
   kernel::tests::durable_admission::return_context::changed_capture_participant_denies_before_tool_effect_and_retains_accounting \
+  kernel::tests::durable_admission::return_context::completed_in_session_replay_returns_the_session_anchor_and_the_witness \
+  kernel::tests::durable_admission::return_context::completed_replay_returns_the_retained_decision_model_witness \
+  kernel::tests::durable_admission::return_context::frozen_return_context_binds_the_decision_model_witness_into_the_terminal_receipt \
   kernel::tests::durable_admission::return_context::frozen_return_context_cannot_cross_operations_with_the_same_request_id \
   kernel::tests::durable_admission::return_context::frozen_return_context_keeps_limits_and_metadata_when_kernel_configuration_changes \
   kernel::tests::durable_admission::return_context::frozen_return_context_rejects_substituted_return_request_before_persistence \
