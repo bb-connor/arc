@@ -298,6 +298,7 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.pheromone.query-report.v1", OperatorConfig),
     ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
     ("chio.root-policy.v1", OperatorConfig),
+    ("chio.treaty-epoch.v1", OperatorConfig),
 ];
 
 /// Schema ids every wrapper role may sign, each only about the custody of

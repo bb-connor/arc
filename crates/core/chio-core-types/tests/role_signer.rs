@@ -18,15 +18,18 @@ const KEYRING_ARTIFACT_SIGNATURE: &str = "chio.keyring.artifact-signature.v1";
 const JWS: &[u8] = b"eyJhbGciOiJNTC1EU0EtODcifQ.aGVsbG8gY2hpbw";
 const PAE: &[u8] = b"DSSEv1 4 type 2 {}";
 
-/// `chio.bedrock.iam-principals.v1` joins this list, as a seventh row, in
-/// the change after main registers it.
-const OPERATOR_CONFIG_SCHEMAS: [&str; 6] = [
+const TREATY_EPOCH: &str = "chio.treaty-epoch.v1";
+
+/// `chio.bedrock.iam-principals.v1` joins this list in the change after
+/// main registers it, and `chio.weights.model-card.v1` at the body freeze.
+const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
     "chio.runtime.verifier-trust-bundle.v1",
     "chio.runtime.pheromone-policy.v1",
     "chio.runtime.peer-weights.v1",
     "chio.pheromone.query-report.v1",
     "chio.mcp.cage-launch-policy.v1",
     "chio.root-policy.v1",
+    TREATY_EPOCH,
 ];
 
 /// A signer that counts how often it is asked to sign.
@@ -585,6 +588,25 @@ fn capability_and_receipt_roles_refuse_each_operator_config_schema() {
     }
 }
 
+/// The treaty epoch lists the keys whose bilateral signatures a kernel
+/// accepts, so no kernel key may sign it.
+#[test]
+fn operator_config_signs_the_treaty_epoch() {
+    assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&TREATY_EPOCH));
+    assert_eq!(
+        registered_wrapper_schema_role(TREATY_EPOCH),
+        Some(AuthorityRole::OperatorConfig)
+    );
+    assert!(signs(AuthorityRole::OperatorConfig, TREATY_EPOCH));
+}
+
+#[test]
+fn receipt_and_capability_roles_refuse_the_treaty_epoch() {
+    for role in [AuthorityRole::Receipt, AuthorityRole::Capability] {
+        assert!(!signs(role, TREATY_EPOCH), "{role}");
+    }
+}
+
 #[test]
 fn operator_config_refuses_the_receipt_schema() {
     assert!(!signs(AuthorityRole::OperatorConfig, "chio.receipt.v1"));
@@ -763,7 +785,7 @@ fn role_table_matches_the_card() {
         (DirectoryIssuer, 1),
         (ReleaseBuilder, 1),
         (GovernanceAuthority, 1),
-        (OperatorConfig, 6),
+        (OperatorConfig, 7),
         (ExemptJws, 0),
         (ExemptDsse, 0),
     ]
@@ -778,7 +800,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 240);
+    assert_eq!(schema_role_rows().len(), 241);
 }
 
 #[test]
