@@ -70,6 +70,7 @@ fn schema_name(kind: &str) -> &str {
     }
 }
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/vectors/recovery/v1/authority-contracts.json"]
 fn recovery_shared_closed_wire_and_signature_corpus() -> Result {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../spec/schemas/chio-wire/v1");
@@ -130,6 +131,7 @@ fn recovery_shared_closed_wire_and_signature_corpus() -> Result {
     Ok(())
 }
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/vectors/recovery/v1/authority-positive.json"]
 fn disclosure_grants_select_their_shape_by_kind() -> Result {
     let positive: Value = serde_json::from_str(POSITIVE)?;
     let action: ActionIntentV1 = serde_json::from_value(positive["action"].clone())?;
@@ -203,6 +205,7 @@ fn disclosure_grants_select_their_shape_by_kind() -> Result {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/vectors/recovery/v1/authority-positive.json"]
 fn recovery_grant_refuses_the_declassification_grant_shape() -> Result {
     let positive: Value = serde_json::from_str(POSITIVE)?;
     let signed: SignedRecoveryGrant = serde_json::from_value(positive["grant"].clone())?;

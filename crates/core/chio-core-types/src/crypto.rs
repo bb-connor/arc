@@ -123,8 +123,8 @@ impl PublicKey {
     /// Proof harnesses cannot afford to hash 2,592 bytes. The link between
     /// a key's id and its bytes is established by this crate's tests, not
     /// by Kani (`formal/assumptions.toml`, `ASSUME-KEYID-FROM-BYTES`).
-    #[cfg(kani)]
     #[must_use]
+    #[cfg(kani)]
     pub fn from_bytes_with_id(bytes: [u8; PUBLIC_KEY_LEN], id: KeyId) -> Self {
         Self {
             bytes: Shared::new(bytes),

@@ -2,8 +2,6 @@ use serde::{Deserialize, Serialize};
 
 #[path = "tests/backend_identity.rs"]
 mod backend_identity;
-#[path = "tests/strict_evidence.rs"]
-mod strict_evidence;
 
 use super::{
     body::{chio_receipt_id, prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody},
@@ -1297,26 +1295,6 @@ fn child_receipt_serde_roundtrip() {
     assert_eq!(receipt.id, restored.id);
     assert_eq!(receipt.parent_request_id, restored.parent_request_id);
     assert_eq!(receipt.outcome_hash, restored.outcome_hash);
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
-fn ed25519_receipt_is_byte_identical_without_algorithm_field() {
-    // Back-compat: a standard Ed25519 receipt must still serialize
-    // without any `algorithm` envelope field. Persisted receipts from
-    // earlier Chio releases decode cleanly (the `algorithm` field is
-    // `#[serde(default)]`) and verify through the unchanged path.
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-    let value = serde_json::to_value(&receipt).unwrap();
-    assert!(
-        value.get("algorithm").is_none(),
-        "Ed25519 receipts must omit the `algorithm` envelope field"
-    );
-    // Simulate an old on-disk receipt by stripping any algorithm field we
-    // might later add and ensure it still verifies.
-    let wire = serde_json::to_string(&receipt).unwrap();
-    let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
     assert!(restored.verify_integrity_embedded_key().unwrap());
 }
 

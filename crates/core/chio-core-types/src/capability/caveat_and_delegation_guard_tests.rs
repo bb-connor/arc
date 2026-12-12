@@ -20,7 +20,7 @@ fn security_binding(issuer: &Keypair) -> CapabilitySecurityBinding {
         context_generation: 7,
         workload_id: "workload-1".to_string(),
         server_id: "server-1".to_string(),
-        workload_signer_public_key: issuer.public_key().to_hex(),
+        workload_signer_public_key: issuer.public_key().to_text(),
     }
 }
 
@@ -76,9 +76,17 @@ fn security_binding_is_canonical_signed_and_strict() {
 #[test]
 fn security_binding_requires_canonical_workload_key_spelling() {
     let issuer = Keypair::from_seed(&[0x0c; 32]);
-    let canonical = issuer.public_key().to_hex();
-    const REASON: &str = "capability security binding workload signer public key is not canonical";
-    for spelling in [canonical.to_uppercase(), format!("0x{canonical}")] {
+    let canonical = issuer.public_key().to_text();
+    // `PublicKey::from_text` accepts only the canonical spelling, so every
+    // other spelling is refused as an invalid key.
+    const REASON: &str = "capability security binding workload signer public key is invalid";
+    for spelling in [
+        canonical.to_uppercase(),
+        format!("0x{canonical}"),
+        format!("{canonical}="),
+        format!(" {canonical}"),
+        hex::encode(issuer.public_key().as_bytes()),
+    ] {
         let mut binding = security_binding(&issuer);
         binding.workload_signer_public_key = spelling.clone();
         assert!(

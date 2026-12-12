@@ -289,11 +289,14 @@ mod tests {
 
     #[test]
     fn v1_wrapper_bytes_are_refused() {
+        // The version-1 prefix: the v2 prefix with its version digit set to 1.
+        let mut v1_prefix = *SIGNING_WRAPPER_PREFIX;
+        v1_prefix[22] = b'1';
         let mut v1 = [0u8; 88];
-        v1[..24].copy_from_slice(b"chio.signing-wrapper.v1\0");
+        v1[..24].copy_from_slice(&v1_prefix);
         assert!(SigningWrapper::from_bytes(&v1).is_err());
         let mut v1_long = [0u8; SIGNING_WRAPPER_LEN];
-        v1_long[..24].copy_from_slice(b"chio.signing-wrapper.v1\0");
+        v1_long[..24].copy_from_slice(&v1_prefix);
         assert!(SigningWrapper::from_bytes(&v1_long).is_err());
         let v2 = SigningWrapper::new(CHIO_RECEIPT_SCHEMA, &empty_body()).unwrap();
         assert_eq!(SigningWrapper::from_bytes(v2.as_bytes()).unwrap(), v2);

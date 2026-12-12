@@ -14,7 +14,7 @@ use super::cumulative_approval::{
 use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
 use super::token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody};
 use crate::canonical::canonical_json_bytes;
-use crate::crypto::{Ed25519Backend, Keypair, PublicKey, SigningBackend};
+use crate::crypto::{Keypair, PublicKey};
 use crate::delegation_receipt::ScopeAttenuation;
 use crate::error::Error;
 
@@ -585,17 +585,17 @@ fn cumulative_approval_grafted_grant_binding_rejects() -> TestResult {
 }
 
 #[test]
-fn cumulative_approval_backend_root_round_trip() -> TestResult {
-    let backend = Ed25519Backend::generate();
+fn cumulative_approval_signer_root_round_trip() -> TestResult {
+    let signer = Keypair::generate();
     let subject = Keypair::generate();
-    let root = CapabilityToken::sign_cumulative_approval_family_root_with_backend(
+    let root = CapabilityToken::sign_cumulative_approval_family_root(
         token_body(
-            "cap-backend-root",
-            &backend.public_key()?,
+            "cap-signer-root",
+            &signer.public_key(),
             &subject.public_key(),
             tool_scope(true, Some(100)),
         ),
-        &backend,
+        &signer,
     )?;
     let wire = serde_json::to_vec(&root)?;
     let decoded: CapabilityToken = serde_json::from_slice(&wire)?;
@@ -606,7 +606,7 @@ fn cumulative_approval_backend_root_round_trip() -> TestResult {
         canonical_json_bytes(binding(&decoded)?)?
     );
     assert_eq!(
-        verify_cumulative_approval_constraints(&decoded, &[backend.public_key()?], None)?.len(),
+        verify_cumulative_approval_constraints(&decoded, &[signer.public_key()], None)?.len(),
         1
     );
     Ok(())

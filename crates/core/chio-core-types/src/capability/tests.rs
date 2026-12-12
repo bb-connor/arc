@@ -1,7 +1,7 @@
 use alloc::collections::BTreeMap;
 
 use crate::canonical::canonical_json_bytes;
-use crate::crypto::{Keypair, PublicKey, SigningBackend};
+use crate::crypto::{Keypair, PublicKey};
 use crate::error::{Error, Result};
 use crate::runtime_attestation::AttestationVerifierFamily;
 use crate::session::SessionAnchorReference;
@@ -71,7 +71,7 @@ fn capability_token_serde_roundtrip() {
     assert_eq!(token.subject, restored.subject);
     assert_eq!(token.issued_at, restored.issued_at);
     assert_eq!(token.expires_at, restored.expires_at);
-    assert_eq!(token.signature.to_hex(), restored.signature.to_hex());
+    assert_eq!(token.signature.to_text(), restored.signature.to_text());
 }
 
 #[test]
@@ -810,7 +810,7 @@ fn delegation_link_serde_roundtrip() {
     assert_eq!(link.delegator, restored.delegator);
     assert_eq!(link.delegatee, restored.delegatee);
     assert_eq!(link.timestamp, restored.timestamp);
-    assert_eq!(link.signature.to_hex(), restored.signature.to_hex());
+    assert_eq!(link.signature.to_text(), restored.signature.to_text());
 }
 
 #[test]
@@ -1014,7 +1014,7 @@ fn call_chain_continuation_token_roundtrip_and_matching_helpers() {
             parent_receipt_id: call_chain.parent_receipt_id.clone(),
             parent_receipt_hash: Some("receipt-hash-1".to_string()),
             parent_session_anchor: Some(session_anchor.clone()),
-            current_subject: subject.public_key().to_hex(),
+            current_subject: subject.public_key().to_text(),
             delegator_subject: call_chain.delegator_subject.clone(),
             origin_subject: call_chain.origin_subject.clone(),
             parent_capability_id: Some("cap-parent-1".to_string()),
@@ -1642,50 +1642,6 @@ fn attenuation_serde_roundtrip() {
     assert_eq!(attenuations, restored);
 }
 
-#[test]
-fn ed25519_capability_token_is_byte_identical_without_algorithm_field() {
-    // Pre-existing Ed25519 tokens must serialize without any `algorithm`
-    // envelope field, so captured on-disk receipts and capability
-    // artifacts continue to round-trip through the schema validators.
-    let kp = Keypair::generate();
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-compat".to_string(),
-        issuer: kp.public_key(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
-    let json = serde_json::to_value(&token).unwrap();
-    assert!(
-        json.get("algorithm").is_none(),
-        "Ed25519 tokens must omit the `algorithm` envelope field"
-    );
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
-fn capability_token_backend_signing_with_ed25519_verifies() {
-    let backend = crate::crypto::Ed25519Backend::generate();
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-backend".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
 // ----- `delegate` mint helper -----------------------------------
 
 #[cfg(feature = "delegation")]
@@ -2143,7 +2099,7 @@ fn bac573_continuation_token(
             parent_receipt_id: Some("rc-parent-1".to_string()),
             parent_receipt_hash: Some("receipt-hash-1".to_string()),
             parent_session_anchor: None,
-            current_subject: subject.public_key().to_hex(),
+            current_subject: subject.public_key().to_text(),
             delegator_subject: "delegator-subject".to_string(),
             origin_subject: "origin-subject".to_string(),
             parent_capability_id: Some("cap-parent-1".to_string()),

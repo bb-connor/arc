@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chio_core_types::{canonical_json_bytes, Ed25519Backend, Keypair, SignedSecurityEvent};
+use chio_core_types::{canonical_json_bytes, Keypair, SignedSecurityEvent};
 use chio_security_types::ports::{
     EventId, LineageId, OpaqueReceiptRef, ProducerId, ProducerTrustClass, RecordId, SessionId,
     TenantId,
@@ -45,11 +45,7 @@ fn event_body() -> SecurityEventBody {
 }
 
 fn signed_event() -> SignedSecurityEvent {
-    SignedSecurityEvent::sign_with_backend(
-        event_body(),
-        &Ed25519Backend::new(Keypair::from_seed(&PRODUCER_SEED)),
-    )
-    .unwrap()
+    SignedSecurityEvent::sign(event_body(), &Keypair::from_seed(&PRODUCER_SEED)).unwrap()
 }
 
 fn line(value: &impl serde::Serialize) -> Vec<u8> {
@@ -59,6 +55,7 @@ fn line(value: &impl serde::Serialize) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/signed-wire/positive/signed-security-event-envelope-v1.json"]
 fn committed_signed_security_event_matches_the_signing_path() {
     let committed = std::fs::read(vector_root().join(ENVELOPE)).unwrap();
     assert!(

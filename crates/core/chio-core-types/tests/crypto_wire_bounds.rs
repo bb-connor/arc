@@ -1,352 +1,242 @@
-//! Untrusted crypto wire input must not control parser depth or decode allocation.
+//! Untrusted key and signature text must have exactly one accepted spelling,
+//! and its size is checked before any decoding.
 
 use chio_core_types::crypto::ExemptFormat;
-use chio_core_types::crypto::{
-    HYBRID_ED25519_MLDSA65, HYBRID_P256_MLDSA65, HYBRID_P384_MLDSA65, ML_DSA_65_PUBLIC_KEY_LEN,
-    ML_DSA_65_SIGNATURE_LEN,
+use chio_core_types::{
+    Hash, Keypair, PublicKey, Signature, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SIGNATURE_LEN,
+    SIGNATURE_TEXT_LEN,
 };
-use chio_core_types::{Hash, Keypair, PublicKey, Signature};
 use serde::Deserialize;
-use std::process::Command;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-const CHILD_TEST: &str = "CHIO_CRYPTO_WIRE_BOUNDS_CHILD";
 
-const WIRE_SIZE_LIMIT: &str = "crypto wire input exceeds its encoded size limit";
-const HEX_SIZE_LIMIT: &str = "crypto hex input exceeds its encoded size limit";
-const HEX_LENGTH: &str = "crypto hex input has an incorrect encoded length";
-const HEX_NON_HEX: &str = "crypto hex input contains non-hex characters";
-const HYBRID_NESTED: &str = "hybrid keys and signatures cannot be nested";
-const HYBRID_MISSING: &str = "hybrid wire input is missing a component";
-const HYBRID_EMPTY: &str = "hybrid wire input contains an empty component";
-const HYBRID_ALG_SET: &str = "hybrid algorithm set does not match its classical half";
-const UNKNOWN_CLASSICAL: &str = "unknown classical crypto wire algorithm";
+const JWS: &[u8] = b"aGVhZGVy.cGF5bG9hZA";
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-#[derive(Clone, Copy)]
-enum Material {
-    Key,
-    Signature,
-}
-
-#[derive(Clone, Copy)]
-enum Rejection {
-    NonHex,
-    Wire(&'static str),
-}
-
-impl Rejection {
-    fn error(self, material: Material) -> chio_core_types::Error {
-        match (self, material) {
-            (Self::NonHex, _) => chio_core_types::Error::InvalidHex(HEX_NON_HEX.into()),
-            (Self::Wire(message), Material::Key) => {
-                chio_core_types::Error::InvalidPublicKey(message.into())
-            }
-            (Self::Wire(message), Material::Signature) => {
-                chio_core_types::Error::InvalidSignature(message.into())
-            }
-        }
-    }
-}
-
-fn assert_rejected<T>(
-    actual: chio_core_types::Result<T>,
-    expected: chio_core_types::Error,
-    context: &str,
-) {
-    match actual {
-        Err(error) => assert_eq!(format!("{error:?}"), format!("{expected:?}"), "{context}"),
-        Ok(_) => panic!("{context}: expected {expected:?}, input decoded"),
-    }
-}
-
-fn assert_key_rejected(wire: &str, rejection: Rejection) {
-    assert_rejected(
-        PublicKey::from_hex(wire),
-        rejection.error(Material::Key),
-        wire,
-    );
-}
-
-fn assert_signature_rejected(wire: &str, rejection: Rejection) {
-    assert_rejected(
-        Signature::from_hex(wire),
-        rejection.error(Material::Signature),
-        wire,
-    );
-}
-
-fn assert_deep_wire_rejected(
-    test_name: &str,
-    parse_error: impl FnOnce(&str) -> Option<String>,
-    expected: &str,
-) -> TestResult {
-    if std::env::var(CHILD_TEST).as_deref() == Ok(test_name) {
-        // Short invalid inner components keep this below ordinary HTTP body
-        // limits while exercising recursive parsing before semantic validation.
-        let mut wire = "hybrid:".repeat(20_000);
-        wire.push_str(&"00".repeat(64));
-        wire.push_str(&":00:ed25519+mldsa65".repeat(20_000));
-        let message = parse_error(&wire);
-        assert!(
-            message
-                .as_deref()
-                .is_some_and(|message| message.contains(expected)),
-            "expected {expected:?}, got {message:?}",
-        );
-        return Ok(());
-    }
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--exact", test_name, "--nocapture"])
-        .env(CHILD_TEST, test_name)
-        .output()?;
-    assert!(
-        output.status.success(),
-        "crypto parser child terminated with {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains("running 1 test\n")
-            && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
-        "crypto parser child must execute its exact regression: {stdout}",
-    );
-    Ok(())
-}
-
-#[test]
-fn deeply_nested_key_wire_returns_an_error_without_crashing() -> TestResult {
-    assert_deep_wire_rejected(
-        "deeply_nested_key_wire_returns_an_error_without_crashing",
-        |wire| {
-            PublicKey::from_hex(wire)
-                .err()
-                .map(|error| error.to_string())
-        },
-        &format!("invalid public key: {WIRE_SIZE_LIMIT}"),
-    )
-}
-
-#[test]
-fn deeply_nested_signature_wire_returns_an_error_without_crashing() -> TestResult {
-    assert_deep_wire_rejected(
-        "deeply_nested_signature_wire_returns_an_error_without_crashing",
-        |wire| {
-            Signature::from_hex(wire)
-                .err()
-                .map(|error| error.to_string())
-        },
-        &format!("invalid signature: {WIRE_SIZE_LIMIT}"),
-    )
-}
-
-#[test]
-fn deeply_nested_key_json_returns_an_error_without_crashing() -> TestResult {
-    assert_deep_wire_rejected(
-        "deeply_nested_key_json_returns_an_error_without_crashing",
-        |wire| {
-            serde_json::from_str::<PublicKey>(&format!("\"{wire}\""))
-                .err()
-                .map(|error| error.to_string())
-        },
-        &format!("invalid public key: {WIRE_SIZE_LIMIT}"),
-    )
-}
-
-#[test]
-fn deeply_nested_signature_json_returns_an_error_without_crashing() -> TestResult {
-    assert_deep_wire_rejected(
-        "deeply_nested_signature_json_returns_an_error_without_crashing",
-        |wire| {
-            serde_json::from_str::<Signature>(&format!("\"{wire}\""))
-                .err()
-                .map(|error| error.to_string())
-        },
-        &format!("invalid signature: {WIRE_SIZE_LIMIT}"),
-    )
-}
-
-#[test]
-fn nested_hybrids_reject_before_decoding_inner_material() {
-    let wire = "hybrid:hybrid:zz:00:ed25519+mldsa65:00:ed25519+mldsa65";
-    assert_key_rejected(wire, Rejection::Wire(HYBRID_NESTED));
-    assert_signature_rejected(wire, Rejection::Wire(HYBRID_NESTED));
-}
-
-#[test]
-fn oversized_ecdsa_wire_signatures_are_rejected() {
-    for (prefix, max_der_bytes) in [("p256:", 72), ("p384:", 104)] {
-        let at_limit = format!("{prefix}{}", "00".repeat(max_der_bytes));
-        assert!(Signature::from_hex(&at_limit).is_ok());
-        let too_long = format!("{at_limit}00");
-        assert_signature_rejected(&too_long, Rejection::Wire(HEX_SIZE_LIMIT));
-    }
-}
-
-#[test]
-fn malformed_hex_within_the_bound_classifies_as_invalid_hex() {
-    for error in [
-        Keypair::from_seed_hex("not-a-seed").err(),
-        PublicKey::from_hex("not-a-public-key").err(),
-        Signature::from_hex("not-a-signature").err(),
-        PublicKey::from_hex(&"zz".repeat(32)).err(),
-    ] {
-        assert!(
-            error.is_some_and(|error| matches!(error, chio_core_types::Error::InvalidHex(_))),
-            "bounded malformed hex keeps its hex classification",
-        );
-    }
-}
-
-#[test]
-fn oversized_hex_rejects_before_decoding_invalid_digits() {
-    let oversized = "g".repeat(100_000);
-    for error in [
-        Keypair::from_seed_hex(&oversized).err(),
-        PublicKey::from_hex(&oversized).err(),
-        Signature::from_hex(&oversized).err(),
-    ] {
-        assert!(
-            error.is_some_and(|error| !matches!(error, chio_core_types::Error::InvalidHex(_))),
-            "oversized inputs must fail their size check before hex decoding",
-        );
-    }
-}
-
-#[test]
-fn valid_ed25519_and_hybrid_transport_encodings_round_trip() -> TestResult {
+fn fixture() -> Result<(PublicKey, Signature), Box<dyn std::error::Error>> {
     let signer = Keypair::from_seed(&[7; 32]);
-    let key = signer.public_key();
-    let signature = signer.sign_exempt(ExemptFormat::JwsSigningInput, b"wire contract");
-    assert_eq!(PublicKey::from_hex(&key.to_hex())?, key);
-    assert_eq!(Signature::from_hex(&signature.to_hex())?, signature);
-    assert_eq!(PublicKey::from_hex(&key.to_hex().to_uppercase())?, key);
-    assert_eq!(
-        Signature::from_hex(&signature.to_hex().to_uppercase())?,
-        signature
-    );
-    assert_eq!(PublicKey::from_hex(&format!("0x{}", key.to_hex()))?, key);
-    assert_eq!(
-        Signature::from_hex(&format!("0x{}", signature.to_hex()))?,
-        signature
-    );
-    assert_eq!(
-        Keypair::from_seed_hex(&format!("0x{}", signer.seed_hex()))?.public_key(),
-        key,
-    );
+    let signature = signer.sign_exempt(ExemptFormat::JwsSigningInput, JWS)?;
+    Ok((signer.public_key(), signature))
+}
 
-    // These are transport fixtures, not a claim of ML-DSA signature validity.
-    let hybrid_key =
-        PublicKey::from_hybrid_parts(key, &[7; ML_DSA_65_PUBLIC_KEY_LEN], HYBRID_ED25519_MLDSA65)?;
-    let hybrid_signature = Signature::from_hybrid_parts(
-        signature,
-        &[7; ML_DSA_65_SIGNATURE_LEN],
-        HYBRID_ED25519_MLDSA65,
-    )?;
-    assert_eq!(PublicKey::from_hex(&hybrid_key.to_hex())?, hybrid_key);
-    assert_eq!(
-        Signature::from_hex(&hybrid_signature.to_hex())?,
-        hybrid_signature
-    );
-    assert_eq!(
-        serde_json::from_str::<PublicKey>(&serde_json::to_string(&hybrid_key)?)?,
-        hybrid_key,
-    );
-    assert_eq!(
-        serde_json::from_str::<Signature>(&serde_json::to_string(&hybrid_signature)?)?,
-        hybrid_signature,
-    );
-    Ok(())
+fn key_error(text: &str) -> String {
+    match PublicKey::from_text(text) {
+        Err(chio_core_types::Error::InvalidPublicKey(reason)) => reason,
+        Err(other) => panic!("{text:.40}: expected InvalidPublicKey, got {other:?}"),
+        Ok(_) => panic!("{text:.40}: expected a refusal, text decoded"),
+    }
+}
+
+fn signature_error(text: &str) -> String {
+    match Signature::from_text(text) {
+        Err(chio_core_types::Error::InvalidSignature(reason)) => reason,
+        Err(other) => panic!("{text:.40}: expected InvalidSignature, got {other:?}"),
+        Ok(_) => panic!("{text:.40}: expected a refusal, text decoded"),
+    }
+}
+
+/// Replace the character at `index` (ASCII text only).
+fn with_char_at(text: &str, index: usize, replacement: char) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    chars[index] = replacement;
+    chars.into_iter().collect()
 }
 
 #[test]
-fn p256_borrowed_hex_matches_wire_encoding_for_every_byte() -> TestResult {
-    // Transport-shape fixtures exercise every nibble without claiming curve membership.
-    for byte in u8::MIN..=u8::MAX {
-        let mut encoded_point = [byte; 65];
-        encoded_point[0] = 4;
-        let key = PublicKey::from_p256_sec1(&encoded_point)?;
-        let expected = format!("p256:{}", hex::encode(encoded_point));
-        assert_eq!(key.to_hex(), expected);
-        assert_eq!(key.with_hex_bytes(<[u8]>::to_vec), expected.as_bytes());
-    }
-    Ok(())
-}
-
-fn maximal_der_signature(scalar_bytes: u8) -> Vec<u8> {
-    // A SEQUENCE of two positive INTEGERs requiring leading sign octets.
-    let mut der = vec![0x30, 2 * (scalar_bytes + 3)];
-    for _ in 0..2 {
-        der.extend_from_slice(&[0x02, scalar_bytes + 1, 0]);
-        der.extend(std::iter::repeat_n(0x80, usize::from(scalar_bytes)));
-    }
-    der
-}
-
-#[test]
-fn ecdsa_and_hybrid_wire_bounds_preserve_maximal_encodings() -> TestResult {
-    // SEC1 transport fixtures exercise encoding shape, not curve membership.
-    for (prefix, key, signature, alg_set) in [
-        (
-            "p256:",
-            PublicKey::from_p256_sec1(&[4; 65])?,
-            Signature::from_p256_der(&maximal_der_signature(32)),
-            HYBRID_P256_MLDSA65,
-        ),
-        (
-            "p384:",
-            PublicKey::from_p384_sec1(&[4; 97])?,
-            Signature::from_p384_der(&maximal_der_signature(48)),
-            HYBRID_P384_MLDSA65,
-        ),
+fn oversized_text_is_refused_before_decoding() {
+    // Characters outside the alphabet would be an alphabet error if decoding
+    // ran; the length error proves the size check comes first.
+    let oversized = "\u{0}".repeat(100_000);
+    assert_eq!(
+        key_error(&oversized),
+        "public key text has the wrong length"
+    );
+    assert_eq!(
+        signature_error(&oversized),
+        "signature text has the wrong length"
+    );
+    for len in [
+        0,
+        PUBLIC_KEY_TEXT_LEN - 1,
+        PUBLIC_KEY_TEXT_LEN + 1,
+        SIGNATURE_TEXT_LEN,
     ] {
-        let key_wire = key.to_hex();
-        assert_eq!(key.with_hex_bytes(<[u8]>::to_vec), key_wire.as_bytes());
-        let signature_wire = signature.to_hex();
-        let key_alias = key_wire.replacen(prefix, &format!("{prefix}0x"), 1);
-        let signature_alias = signature_wire.replacen(prefix, &format!("{prefix}0x"), 1);
-        assert_eq!(PublicKey::from_hex(&key_alias)?, key);
-        assert_eq!(Signature::from_hex(&signature_alias)?, signature);
-        let pq_key = "ab".repeat(ML_DSA_65_PUBLIC_KEY_LEN);
-        let pq_signature = "ab".repeat(ML_DSA_65_SIGNATURE_LEN);
-        let hybrid_key_wire = format!("hybrid:{key_alias}:{pq_key}:{alg_set}");
-        let hybrid_signature_wire = format!("hybrid:{signature_alias}:{pq_signature}:{alg_set}");
-        let hybrid_key = PublicKey::from_hex(&hybrid_key_wire)?;
-        let hybrid_signature = Signature::from_hex(&hybrid_signature_wire)?;
-        assert_eq!(
-            hybrid_key.to_hex(),
-            format!("hybrid:{key_wire}:{pq_key}:{alg_set}"),
-        );
-        assert_eq!(
-            hybrid_signature.to_hex(),
-            format!("hybrid:{signature_wire}:{pq_signature}:{alg_set}"),
-        );
-        for (malformed, rejection) in [
-            (
-                format!("hybrid:{key_alias}:{pq_key}00:{alg_set}"),
-                Rejection::Wire(HEX_SIZE_LIMIT),
-            ),
-            (
-                format!("hybrid:{key_alias}:{}:{alg_set}", &pq_key[2..]),
-                Rejection::Wire(HEX_LENGTH),
-            ),
-            (
-                format!("hybrid:{key_alias}:{pq_key}:ed25519+mldsa65"),
-                Rejection::Wire(HYBRID_ALG_SET),
-            ),
-            (
-                format!("hybrid:{key_alias}:0x{pq_key}:{alg_set}"),
-                Rejection::Wire(HEX_SIZE_LIMIT),
-            ),
-        ] {
-            assert_key_rejected(&malformed, rejection);
+        let text = format!("pk1.{}", "!".repeat(len.saturating_sub(4)));
+        if text.len() != PUBLIC_KEY_TEXT_LEN {
+            assert_eq!(key_error(&text), "public key text has the wrong length");
         }
-        assert_signature_rejected(
-            &format!("hybrid:{signature_alias}00:{pq_signature}:{alg_set}"),
-            Rejection::Wire(HEX_SIZE_LIMIT),
+    }
+    for len in [
+        0,
+        SIGNATURE_TEXT_LEN - 1,
+        SIGNATURE_TEXT_LEN + 1,
+        PUBLIC_KEY_TEXT_LEN,
+    ] {
+        let text = format!("sig1.{}", "!".repeat(len.saturating_sub(5)));
+        if text.len() != SIGNATURE_TEXT_LEN {
+            assert_eq!(
+                signature_error(&text),
+                "signature text has the wrong length"
+            );
+        }
+    }
+    // A JSON string of the wrong size is refused the same way.
+    let json = format!("\"{oversized}\"");
+    assert!(serde_json::from_str::<PublicKey>(&json).is_err());
+    assert!(serde_json::from_str::<Signature>(&json).is_err());
+}
+
+#[test]
+fn wrong_label_padding_whitespace_and_case_are_refused() -> TestResult {
+    let (key, signature) = fixture()?;
+    let key_text = key.to_text();
+    let signature_text = signature.to_text();
+    assert_eq!(key_text.len(), PUBLIC_KEY_TEXT_LEN);
+    assert_eq!(signature_text.len(), SIGNATURE_TEXT_LEN);
+
+    let bad_label = "public key text must start with pk1.";
+    let bad_body = "public key text is not canonical base64url";
+    let wrong_length = "public key text has the wrong length";
+    for (text, expected) in [
+        (key_text.replacen("pk1.", "PK1.", 1), bad_label),
+        (key_text.replacen("pk1.", "pk2.", 1), bad_label),
+        (key_text.replacen("pk1.", "pk1:", 1), bad_label),
+        (key_text.to_uppercase(), bad_label),
+        (
+            with_char_at(&key_text, PUBLIC_KEY_TEXT_LEN - 1, '='),
+            bad_body,
+        ),
+        (with_char_at(&key_text, 100, ' '), bad_body),
+        (with_char_at(&key_text, 100, '\n'), bad_body),
+        (with_char_at(&key_text, 100, '+'), bad_body),
+        (with_char_at(&key_text, 100, '/'), bad_body),
+        (format!("{key_text}="), wrong_length),
+        (format!(" {key_text}"), wrong_length),
+        (format!("{key_text}\n"), wrong_length),
+        (key_text.replacen("pk1.", "", 1), wrong_length),
+    ] {
+        assert_eq!(key_error(&text), expected);
+    }
+
+    let bad_label = "signature text must start with sig1.";
+    let bad_body = "signature text is not canonical base64url";
+    let wrong_length = "signature text has the wrong length";
+    for (text, expected) in [
+        (signature_text.replacen("sig1.", "SIG1.", 1), bad_label),
+        (signature_text.replacen("sig1.", "sig2.", 1), bad_label),
+        (signature_text.to_uppercase(), bad_label),
+        (
+            with_char_at(&signature_text, SIGNATURE_TEXT_LEN - 1, '='),
+            bad_body,
+        ),
+        (with_char_at(&signature_text, 200, ' '), bad_body),
+        (with_char_at(&signature_text, 200, '+'), bad_body),
+        (format!("{signature_text}=="), wrong_length),
+        (format!("{signature_text} "), wrong_length),
+    ] {
+        assert_eq!(signature_error(&text), expected);
+    }
+
+    // A key's text is not a signature's text, and the other way round.
+    assert!(Signature::from_text(&key_text).is_err());
+    assert!(PublicKey::from_text(&signature_text).is_err());
+    Ok(())
+}
+
+#[test]
+fn nonzero_trailing_bits_are_refused() -> TestResult {
+    // 4,627 bytes leave one byte after the last full group: two characters,
+    // the second carrying four unused bits that must be zero.
+    assert_eq!(SIGNATURE_LEN % 3, 1);
+    let (_, signature) = fixture()?;
+    let text = signature.to_text();
+    let last = text.as_bytes()[SIGNATURE_TEXT_LEN - 1];
+    let value = ALPHABET
+        .iter()
+        .position(|candidate| *candidate == last)
+        .ok_or("last character is outside the alphabet")?;
+    assert_eq!(value & 0x0f, 0, "the encoder writes zero trailing bits");
+    for unused in 1..16 {
+        let tampered = with_char_at(
+            &text,
+            SIGNATURE_TEXT_LEN - 1,
+            char::from(ALPHABET[value | unused]),
+        );
+        assert_eq!(
+            signature_error(&tampered),
+            "signature text is not canonical base64url"
         );
     }
     Ok(())
+}
+
+#[test]
+fn hex_and_legacy_prefixed_forms_are_refused() -> TestResult {
+    let (key, signature) = fixture()?;
+    let key_hex = hex::encode(key.as_bytes());
+    let signature_hex = hex::encode(signature.as_bytes());
+    for text in [
+        "00".repeat(32),
+        format!("0x{}", "00".repeat(32)),
+        format!("ed25519:{}", "00".repeat(32)),
+        format!("p256:04{}", "00".repeat(64)),
+        format!("p384:04{}", "00".repeat(96)),
+        format!(
+            "hybrid:{}:{}:ed25519+mldsa65",
+            "00".repeat(32),
+            "00".repeat(1952)
+        ),
+        key_hex.clone(),
+        format!("0x{key_hex}"),
+    ] {
+        assert!(PublicKey::from_text(&text).is_err(), "{text:.40}");
+        assert!(serde_json::from_value::<PublicKey>(serde_json::json!(text)).is_err());
+    }
+    for text in [
+        "00".repeat(64),
+        format!("0x{}", "00".repeat(64)),
+        format!("p256:30{}", "00".repeat(70)),
+        format!("p384:30{}", "00".repeat(102)),
+        format!(
+            "hybrid:{}:{}:ed25519+mldsa65",
+            "00".repeat(64),
+            "00".repeat(3309)
+        ),
+        signature_hex.clone(),
+        format!("0x{signature_hex}"),
+    ] {
+        assert!(Signature::from_text(&text).is_err(), "{text:.40}");
+        assert!(serde_json::from_value::<Signature>(serde_json::json!(text)).is_err());
+    }
+    Ok(())
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn text_round_trips_for_keys_and_signatures(
+        key_bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), PUBLIC_KEY_LEN),
+        signature_bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), SIGNATURE_LEN),
+    ) {
+        let key = PublicKey::from_bytes(&key_bytes).map_err(|error| {
+            proptest::test_runner::TestCaseError::fail(error.to_string())
+        })?;
+        let key_text = key.to_text();
+        proptest::prop_assert_eq!(key_text.len(), PUBLIC_KEY_TEXT_LEN);
+        proptest::prop_assert!(key_text.starts_with("pk1."));
+        let decoded = PublicKey::from_text(&key_text).ok();
+        proptest::prop_assert_eq!(decoded.as_ref().map(PublicKey::as_bytes), Some(key.as_bytes()));
+        proptest::prop_assert_eq!(decoded.map(|decoded| decoded.id()), Some(key.id()));
+
+        let signature = Signature::from_bytes(&signature_bytes).map_err(|error| {
+            proptest::test_runner::TestCaseError::fail(error.to_string())
+        })?;
+        let signature_text = signature.to_text();
+        proptest::prop_assert_eq!(signature_text.len(), SIGNATURE_TEXT_LEN);
+        proptest::prop_assert!(signature_text.starts_with("sig1."));
+        proptest::prop_assert_eq!(Signature::from_text(&signature_text).ok(), Some(signature));
+    }
 }
 
 struct BorrowedStringOnly<'a>(&'a str);
@@ -417,29 +307,35 @@ fn hash_serde_borrows_input_and_preserves_prefixed_wire_format() -> TestResult {
 
 #[test]
 fn serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy() -> TestResult {
-    let signer = Keypair::from_seed(&[7; 32]);
-    let key = signer.public_key();
-    let signature = signer.sign_exempt(ExemptFormat::JwsSigningInput, b"borrowed wire");
+    let (key, signature) = fixture()?;
     assert_eq!(
-        PublicKey::deserialize(BorrowedStringOnly(&key.to_hex()))?,
+        PublicKey::deserialize(BorrowedStringOnly(&key.to_text()))?,
         key
     );
     assert_eq!(
-        Signature::deserialize(BorrowedStringOnly(&signature.to_hex()))?,
+        Signature::deserialize(BorrowedStringOnly(&signature.to_text()))?,
         signature
     );
     assert_eq!(
-        serde_json::from_value::<PublicKey>(serde_json::json!(key.to_hex()))?,
+        serde_json::from_value::<PublicKey>(serde_json::json!(key.to_text()))?,
         key
     );
     assert_eq!(
-        serde_json::from_value::<Signature>(serde_json::json!(signature.to_hex()))?,
+        serde_json::from_value::<Signature>(serde_json::json!(signature.to_text()))?,
         signature,
+    );
+    assert_eq!(
+        serde_json::to_string(&key)?,
+        format!("\"{}\"", key.to_text())
+    );
+    assert_eq!(
+        serde_json::to_string(&signature)?,
+        format!("\"{}\"", signature.to_text())
     );
     // Escaped JSON strings use the deserializer's scratch buffer rather than
     // borrowing the original input. They must retain the same key semantics.
     let escaped = key
-        .to_hex()
+        .to_text()
         .bytes()
         .map(|byte| format!("\\u{byte:04x}"))
         .collect::<String>();
@@ -457,11 +353,11 @@ fn serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy() -> TestR
         for (error, expected) in [
             (
                 serde_json::from_str::<PublicKey>(json).err(),
-                "expected an algorithm-aware public-key string",
+                "expected a pk1. public key",
             ),
             (
                 serde_json::from_str::<Signature>(json).err(),
-                "expected an algorithm-aware signature string",
+                "expected a sig1. signature",
             ),
         ] {
             let message = error.map(|error| error.to_string());
@@ -474,133 +370,4 @@ fn serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy() -> TestR
         }
     }
     Ok(())
-}
-
-#[test]
-fn malformed_unicode_and_prefixes_reject_without_panicking() {
-    for (wire, rejection) in [
-        ("hybrid:", Rejection::Wire(HYBRID_MISSING)),
-        ("hybrid:::", Rejection::Wire(HYBRID_EMPTY)),
-        (
-            "hybrid:ed25519:00:00:ed25519+mldsa65",
-            Rejection::Wire(UNKNOWN_CLASSICAL),
-        ),
-        (
-            "hybrid:p521:00:00:p521+mldsa65",
-            Rejection::Wire(UNKNOWN_CLASSICAL),
-        ),
-        ("p521:00", Rejection::Wire(UNKNOWN_CLASSICAL)),
-        ("HYBRID:00", Rejection::Wire(UNKNOWN_CLASSICAL)),
-        ("0X00", Rejection::NonHex),
-        ("💥", Rejection::NonHex),
-        ("hybrid:💥:💥:💥", Rejection::Wire(HYBRID_ALG_SET)),
-        ("p256:💥", Rejection::NonHex),
-        ("p384:💥", Rejection::NonHex),
-        ("00\u{0000}", Rejection::NonHex),
-    ] {
-        assert_key_rejected(wire, rejection);
-        assert_signature_rejected(wire, rejection);
-        assert_rejected(
-            Keypair::from_seed_hex(wire),
-            Rejection::NonHex.error(Material::Signature),
-            wire,
-        );
-    }
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn ecdsa_backend_signatures_verify_after_wire_and_json_round_trip() -> TestResult {
-    use chio_core_types::{P256Backend, P384Backend, SigningBackend};
-
-    for backend in [
-        Box::new(P256Backend::generate()?) as Box<dyn SigningBackend>,
-        Box::new(P384Backend::generate()?) as Box<dyn SigningBackend>,
-    ] {
-        assert_signed_round_trip(backend.as_ref())?;
-    }
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn hybrid_backend_signatures_verify_after_wire_and_json_round_trip() -> TestResult {
-    use chio_core_types::{Ed25519Backend, HybridBackend, MlDsa65Backend, SigningBackend};
-
-    let classical =
-        Box::new(Ed25519Backend::new(Keypair::from_seed(&[7; 32]))) as Box<dyn SigningBackend>;
-    assert_signed_round_trip(&HybridBackend::new(
-        classical,
-        MlDsa65Backend::from_seed(&[8; 32]),
-    )?)?;
-    #[cfg(feature = "fips")]
-    for classical in [
-        Box::new(chio_core_types::P256Backend::generate()?) as Box<dyn SigningBackend>,
-        Box::new(chio_core_types::P384Backend::generate()?) as Box<dyn SigningBackend>,
-    ] {
-        assert_signed_round_trip(&HybridBackend::new(
-            classical,
-            MlDsa65Backend::from_seed(&[8; 32]),
-        )?)?;
-    }
-    Ok(())
-}
-
-#[cfg(any(feature = "fips", feature = "pq"))]
-fn assert_signed_round_trip(backend: &dyn chio_core_types::SigningBackend) -> TestResult {
-    let message = b"bounded crypto wire verification";
-    let key = backend.public_key()?;
-    let signature = backend.sign_bytes(chio_core_types::crypto::SigningMessage::exempt(
-        ExemptFormat::JwsSigningInput,
-        message,
-    ))?;
-    let key_wire = key.to_hex();
-    let signature_wire = signature.to_hex();
-    let decoded_key = PublicKey::from_hex(&key_wire)?;
-    let decoded_signature = Signature::from_hex(&signature_wire)?;
-    assert!(chio_core_types::crypto::verify_exempt(
-        &decoded_key,
-        ExemptFormat::JwsSigningInput,
-        message,
-        &decoded_signature
-    )
-    .is_ok());
-    assert!(chio_core_types::crypto::verify_exempt(
-        &decoded_key,
-        ExemptFormat::JwsSigningInput,
-        b"changed message",
-        &decoded_signature
-    )
-    .is_err());
-    let key_json = serde_json::to_string(&key)?;
-    let signature_json = serde_json::to_string(&signature)?;
-    assert_eq!(serde_json::from_str::<PublicKey>(&key_json)?, key);
-    assert_eq!(
-        serde_json::from_str::<Signature>(&signature_json)?,
-        signature
-    );
-    assert_eq!(decoded_key.to_hex(), key_wire);
-    assert_eq!(decoded_signature.to_hex(), signature_wire);
-    assert_eq!(
-        chio_core_types::canonical_json_bytes(&(decoded_key, decoded_signature))?,
-        chio_core_types::canonical_json_bytes(&(key, signature))?,
-    );
-    Ok(())
-}
-
-proptest::proptest! {
-    #[test]
-    fn prefixed_hex_wire_round_trips_when_decoding_succeeds(
-        prefix in proptest::sample::select(vec!["", "0x", "p256:", "p256:0x", "p384:", "hybrid:", "p521:"]),
-        bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..220),
-        suffix in proptest::sample::select(vec!["", ":00:ed25519+mldsa65", ":00:p256+mldsa65", ":00:p384+mldsa65"]),
-    ) {
-        let wire = format!("{prefix}{}{suffix}", hex::encode(bytes));
-        if let Ok(key) = PublicKey::from_hex(&wire) {
-            proptest::prop_assert_eq!(PublicKey::from_hex(&key.to_hex()).ok(), Some(key));
-        }
-        if let Ok(signature) = Signature::from_hex(&wire) {
-            proptest::prop_assert_eq!(Signature::from_hex(&signature.to_hex()).ok(), Some(signature));
-        }
-    }
 }
