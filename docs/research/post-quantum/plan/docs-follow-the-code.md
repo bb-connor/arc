@@ -68,6 +68,17 @@ How to use it:
 | TUF root refresh job (`tuf-rebake.yml` and its script), and any doc that describes it | Delete the doc text with the job | Same wave as the chio-attest-verify Sigstore deletion |
 | chio-world `economy/anchoring`: the Rekor lane | Edit with the chio-anchor change | Cutover wave 4, the chio-anchor wave card |
 
+## 3b. Phase A cards that change docs on main (2026-12-12)
+
+| Card | Docs effect | Status on pq-spec / pq/docs |
+|---|---|---|
+| a8w (trust dashboard relay panels removed) | Any page describing the four relay observability and alert panels in the dashboard | None found in either tree (git grep, 2026-12-12). The `chio pheromone relay alert` CLI pages and the relay runbook stay; the reports are files written by the CLI |
+| a8u (anchor proof bundle pin) | Replaces the snippet in arc `docs/guides/ECONOMIC-LAYER.md` lines 158-171 | pq-spec does not touch those lines; the a8u PR carries the edit |
+
+## 3c. Escrow passages held for card c3's final revision (arc)
+
+`contracts/README.md` lines 34, 127, 166; `docs/standards/CHIO_SETTLE_PROFILE.md` 27, 69, 113, 120; `docs/release/CHIO_SETTLE_RUNBOOK.md` "Release" (61) and "Timeout, Refund, And Reorg Recovery" (104); `docs/guides/ECONOMIC-LAYER-OVERVIEW.md` 689, 698; `docs/guides/ECONOMIC-LAYER.md` 219; `spec/PROTOCOL.md` 5176-5177; `CHIO_WEB3_DEPLOYMENT_PROMOTION.md` 195-196; `CHIO_WEB3_MAINNET_CUTOVER_CHECKLIST.md` 23. Not yet owned: `docs/adr/ADR-0015`, `docs/market/ARCHITECTURE.md` and `MECHANISMS.md` (old function names), `CHIO_WEB3_PARTNER_PROOF.md`, the `CHIO_WEB3_READINESS_AUDIT.md` gas table, `PARTNER_PROOF.md:95`, `GAP-ANALYSIS.md:148,166`, and the standards JSON (card c6).
+
 ## 4. Markers by wave
 
 ### C: Release signing and mirror (Phase C) (46)

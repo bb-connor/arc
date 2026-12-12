@@ -4,7 +4,7 @@ Master plan: section 5.4, section 6 item A7 ("every client and server switched i
 
 Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5c777906839d5e9eb70dc89437fa073` on 2026-12-11; **[A0]** `a0-results.md` rows 6 to 8; **[D]** library docs, not compiled; **[U]** not verified (section 9).
 
-Third card of the TLS track. The split is in `a7a-chio-tls.md`. **This card, a7d, a7e, a7f and a7h land on main in one merge**: after this card a Chio listener speaks only `MLKEM1024` with an ML-DSA-87 certificate, and no unconverted client can reach it.
+Third card of the TLS track. The split is in `a7a-chio-tls.md`. **This card, a7d, a7e, a7f, a7h and a7i land on main in one merge**: after this card a Chio listener speaks only `MLKEM1024` with an ML-DSA-87 certificate, and no unconverted client can reach it.
 
 ## 1. Goal
 
@@ -129,9 +129,44 @@ A refusal to start must not break a sample in the tree, so the list was built by
 
 `.github` has no hit for any of the four names, and no workflow file names `api protect`, `serve-http` or `chio start` [V].
 
-**No file in those seven folders starts `chio api protect`, `chio mcp serve-http` or `chio start` with TLS.** The other hits are unrelated: `sdks/k8s/webhooks/server.go` (its own `TLS_CERT_FILE`), SDK type comments that name `mtls_certificate`, and three dated design notes under `docs/reviews` and `docs/superpowers`, which are history and are not edited. So nothing else needs the flag. Acceptance step 11 repeats the search on the branch.
+**No file in those seven folders starts `chio api protect`, `chio mcp serve-http` or `chio start` with TLS.** The other hits are unrelated: `sdks/k8s/webhooks/server.go` (its own `TLS_CERT_FILE`), SDK type comments that name `mtls_certificate`, and three dated design notes under `docs/reviews` and `docs/superpowers`, which are history and are not edited. So nothing else needs the flag. Acceptance step 12 repeats the search on the branch.
 
 Rust tests that pass `--tls-cert` to the CLI: only `src/main_tests_parsing.rs:661, 686` [V], covered above.
+
+### SDK READMEs: one sentence (lead ruling 2026-12-11)
+
+This card creates `--tls-profile`, so it owns the sentence that tells SDK users about it. Every SDK README that documents the sidecar URL gains this sentence, word for word, directly after the first place the README states the URL or its default:
+
+> An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).
+
+The 24 files, found by searching `sdks` on origin/main for README files that state the sidecar URL (`127.0.0.1:9090`, `localhost:9090`, `CHIO_SIDECAR_URL`, `sidecar_url`, `sidecarUrl`, `SidecarUrl`, `sidecar-url`) [V]:
+
+- `sdks/cpp/chio-drogon/README.md`
+- `sdks/dotnet/ChioMiddleware/README.md`
+- `sdks/go/chio-go-http/README.md`
+- `sdks/jvm/chio-sdk-jvm/README.md`
+- `sdks/jvm/chio-spring-boot/README.md`
+- `sdks/jvm/chio-streaming-flink/README.md`
+- `sdks/k8s/controller/README.md`
+- `sdks/lambda/chio-lambda-extension/README.md`
+- `sdks/lambda/chio-lambda-python/README.md`
+- `sdks/python/chio-asgi/README.md`
+- `sdks/python/chio-autogen/README.md`
+- `sdks/python/chio-code-agent/README.md`
+- `sdks/python/chio-crewai/README.md`
+- `sdks/python/chio-django/README.md`
+- `sdks/python/chio-langchain/README.md`
+- `sdks/python/chio-langgraph/README.md`
+- `sdks/python/chio-llamaindex/README.md`
+- `sdks/python/chio-observability/README.md`
+- `sdks/python/chio-ray/README.md`
+- `sdks/python/chio-sdk-python/README.md`
+- `sdks/python/chio-streaming/README.md`
+- `sdks/python/chio-temporal/README.md`
+- `sdks/typescript/packages/ai-sdk/README.md`
+- `sdks/typescript/packages/chio-ai-sdk-middleware/README.md`
+
+No other text in these files changes. READMEs that name the sidecar but state no URL are not edited (`sdks/python/chio-airflow`, `chio-dagster`, `chio-iac`, `chio-prefect`, `chio-fastapi`, `chio-hermes`, `chio-adapter-base`, `sdks/cpp/chio-cpp`, `sdks/README.md` [V]); the TypeScript packages `node-http`, `express`, `fastify` and `elysia` have no README text on the sidecar [V]. If one of them gains a sidecar URL before this card merges, it gets the sentence. `sdks/python/chio-py/README.md` and `sdks/typescript/chio-ts/README.md` document other URLs (the hosted MCP edge on 8931 and the trust service on 8940, lines 19 to 26 and 36 to 44 [V]), not the sidecar; `a7i-trust-web-listener.md` owns their sentence.
 
 ## 4. Plan corrections that apply
 
@@ -153,6 +188,7 @@ Rust tests that pass `--tls-cert` to the CLI: only `src/main_tests_parsing.rs:66
 | `crates/products/chio-cli/src/cli/types.rs` | a7b (`PkiCommands`), a7h (`control_tls_root`) | a7c owns `ServerTransportArgs`, `TlsProfileArg` and the `From` impl. |
 | `crates/products/chio-cli/src/main_tests_parsing.rs` | a7b, a7h add other tests | Different tests. |
 | `crates/platform/chio-control-plane/src/trust_control/service_runtime/init/tests.rs` | a7e lists this file's reqwest constructor as test code it does not touch | a7c. |
+| The 24 SDK READMEs in section 3 | `a8a-3a` to `a8a-3d` (pq-ws5-sdks) edit some of them for other text and merge before the joint merge | a7c owns only the one https sentence; apply it on top of their form. |
 | `scripts/tls-constructors-allowlist.tsv` | A5 | Not touched. In report mode the gate prints `stale` lines for the constructors this card removes; that is expected until wave 8. |
 
 ## 6. Must not change
@@ -227,7 +263,8 @@ Run from the arc repo root on the build host, on `pq/a7-joint` (this card with a
 8. `python3 -I scripts/check-tls-constructors.py --mode report` (from A5) must exit 0; any line it prints for the files above must be `stale`, never `new`.
 9. No em dash in the touched docs: `git grep -n $'\xe2\x80\x94' HEAD -- docs/security/http-transport.md deploy/docker/chio-trust-serve.sh` must print nothing.
 10. Proxy image check, on the build lane or any host with a container runtime: render the template as `scripts/check-cognition-market-deployment.sh` does (`--proxy-image docker.io/library/nginx`, lines 16 and 97 to 130 [V]), take the rendered nginx configuration and a throwaway certificate, and run `nginx -t` in the image tag the deployment docs name; it must print `syntax is ok` and `test is successful`. Also record the output of `nginx -V` (the `built with OpenSSL` line must be 3.5 or later) in the pull request. If the lane has no container runtime, this step is **not checked by this card**: say so in the pull request, and the owner is the cognition-market deployment owner named by the plan steward, who must run it before the template is used. `deploy/cognition-market/README.md` gets one line: the proxy image must be built against OpenSSL 3.5 or later.
-11. No sample starts the two commands (or `chio start`) with TLS and no profile. Run `for d in deploy examples sdks docs scripts tests .github; do git grep -n -e '--tls-cert' -e 'CHIO_TLS_CERT' HEAD -- "$d"; done`. Every line printed must be in a file named in "Our own samples" in section 3 or in one of the three dated notes under `docs/reviews` and `docs/superpowers`; any other file is a new sample and gets `--tls-profile` in this branch. Also `cargo test -p chio-cli --lib with_tls_and_no_profile_is_refused` must end with `test result: ok` and run three tests; `cargo test -p chio-cli --lib start_without_tls_flags_is_unaffected` must end with `test result: ok`.
+11. The README sentence is in every listed file exactly once: `git grep -c -F 'An https:// sidecar URL works only against a sidecar listener started with the public TLS profile (--tls-profile public).' HEAD -- sdks` must print 24 lines, each ending `:1`, and the 24 paths must be the list in section 3. Then repeat the search that built the list (`git grep -lI -e '127\.0\.0\.1:9090' -e 'localhost:9090' -e 'CHIO_SIDECAR_URL' -e 'sidecar_url' -e 'sidecarUrl' -e 'SidecarUrl' -e 'sidecar-url' HEAD -- sdks`, keeping paths that contain `README`): any README it prints that is not in the list is new since this card was written and gets the sentence.
+12. No sample starts the two commands (or `chio start`) with TLS and no profile. Run `for d in deploy examples sdks docs scripts tests .github; do git grep -n -e '--tls-cert' -e 'CHIO_TLS_CERT' HEAD -- "$d"; done`. Every line printed must be in a file named in "Our own samples" in section 3 or in one of the three dated notes under `docs/reviews` and `docs/superpowers`; any other file is a new sample and gets `--tls-profile` in this branch. Also `cargo test -p chio-cli --lib with_tls_and_no_profile_is_refused` must end with `test result: ok` and run three tests; `cargo test -p chio-cli --lib start_without_tls_flags_is_unaffected` must end with `test result: ok`.
 
 ## 9. Unverified
 
@@ -244,6 +281,8 @@ Run from the arc repo root on the build host, on `pq/a7-joint` (this card with a
   - **`sdks/k8s/webhooks/server.go:190-198` [V]** is a Go TLS server (`MinVersion: tls.VersionTLS12`) that the Kubernetes API server calls. It is not served by `chio-http-serve`, does not connect to a Chio listener, and is not changed or broken by this card. It is a classical TLS listener left in the tree; reported to the plan steward as outside the TLS track's cards.
   - **`deploy/cognition-market`**: the only TLS client is the kubelet probe above, against nginx (public profile), not against a Chio-profile listener.
   - **Python model-provider clients** (`sdks/python/chio-hermes/src/chio_hermes/model_relay.py:239-240`, `sdks/python/chio-mini-swe/src/chio_mini_swe/provider.py:59` [V]) connect to third-party hosts, not to Chio listeners. Not affected.
-  - **`examples/postgres-job-swarm` and `examples/mini-swe-recovery`** run Python TLS endpoints against the secret broker's listeners and clients, with RSA certificates made by `openssl`. Those are the broker's links, changed by `a7d-secret-broker.md`, not by this card; the finding is recorded in that card's section 9.
-  So nothing outside Rust in the tree connects over TLS to a `chio-http-serve` listener, and this card's merge breaks no non-Rust client in the tree.
+  - **`examples/postgres-job-swarm` and `examples/mini-swe-recovery`** run Python TLS endpoints against the secret broker's adapter listener and pinned adapter client, with RSA certificates made by `openssl`. Those are the broker's links, changed by `a7d-secret-broker.md`, not by this card; that card converts both harnesses (its section 3, "Example harnesses").
+  - **Caller-supplied URLs (from pq-ws5-sdks's read of the SDK side, agreed 2026-12-11).** The hosted-edge clients (`chio-ts` `ChioClient`, `chio-py`, `chio-go` `client.New`, `chio-cpp` `Client`) have no default URL and become TLS clients of `chio mcp serve-http` whenever it has a certificate. That case is covered by this card: `mcp serve-http`, `api protect` and `start` refuse TLS without an explicit `--tls-profile`, so an operator with such clients chooses `public`. The cognition market clients require https, but that TLS ends in nginx.
+  - **The trust service (lead ruling 2026-12-11, option (a)).** `chio trust serve --listen` and the internal listener are Chio profile, as this card makes them; `--tls-profile public` is refused on `trust serve`. The dashboard, wallets, finding buyers and sellers and the SDK receipt query clients use a third listener, `--web-listen`, which is always the public profile. That listener, its route table, the Docker script rules and the two SDK README sentences are in `a7i-trust-web-listener.md`, which lands in the same merge. This card adds nothing for them.
+  So, by default, nothing outside Rust in the tree connects over TLS to a sidecar listener, `mcp serve-http` cannot be started with TLS by accident in the wrong profile, and the trust service's non-Rust clients have their own listener in a7i.
 - **[U]** `HostedEdgeError` has no variant other than `Configuration` that fits a profile error; the card maps to `Configuration`.

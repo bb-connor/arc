@@ -162,3 +162,7 @@ The build lane runs these on the branch (not on the Mac).
 - Whether `PublicKey` implements `Ord` or `Hash`; the card uses a `Vec` and `==` so it does not matter.
 - The exact module paths accepted by the `cargo test` filters; the build lane adjusts the filter, not the tests.
 - The lines in `OPERATIONS_RUNBOOK.md` and `IDENTITY_FEDERATION_GUIDE.md` that need the flag.
+
+## Amendment by lead ruling (2026-12-12, raised by the a8o-2 worker)
+
+This card ruled that the eleven local `chio trust` report subcommands do not get `--trusted-certification-key`. That is reversed. Card a8o-2 threads the trusted certification keys into underwriting, and those subcommands (underwriting input, decision and simulation, credit facility and bond, capital allocation) reach the same code without `--control-url`. Without the flag they would pass the empty set and every local report would treat a passing certification as unavailable: wrong, not safe. So each of them takes the same repeatable `--trusted-certification-key`, parsed by `TrustedCertificationKeys::from_flag_values`, used only without `--control-url`; with `--control-url` the service's own set decides and the flag is not consulted, as for the five commands of this card. The flag lands in card a8o-2.

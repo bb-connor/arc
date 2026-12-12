@@ -201,3 +201,7 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 - **[U]** `transport_failure.rs` was not read; its signature is inferred from its one call at `ureq_helper.rs:631` [V].
 - **[U]** The remaining lines of `crates/protocol/chio-a2a-adapter/src/tests/support.rs` between 26 and 615 were not read; other test servers there may build rustls configs.
 - **[U]** Dropping ureq's `gzip` feature: no caller was found that depends on compressed responses, but callers were not read one by one.
+
+## Steward read (2026-12-12)
+
+Read by the plan steward: sections 1 to 3 in part, and section 9 in full. Accepted. Recorded for the joint set: under ureq 3 a SHA-256 leaf pin cannot be enforced, and `chio_provider_parts` refuses a pinned trust, so every ureq client on the Chio profile trusts a root CA set. I checked card a7h for a ureq client that relies on a leaf pin and found none; the control client takes `--control-tls-root`. The pinned self-signed leaf from `chio pki pinned-leaf` is served only on links whose clients use rustls directly (card a7d). A later card that points a ureq client at a pinned-leaf server would be refused at configuration, not accepted.

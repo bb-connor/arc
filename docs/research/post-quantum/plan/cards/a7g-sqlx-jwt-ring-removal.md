@@ -177,3 +177,7 @@ Run from the arc repo root on the build host, on `pq/a7g`.
 - **[U]** `hickory-proto` depends on `ring` [V, lock]; which crate brings it (iroh's resolver is likely) was not traced.
 - **[U]** "`ring` leaves the tree" is therefore not complete at the end of A7: the iroh family keeps it until wave 4 bumps iroh to 1.7 with `tls-aws-lc-rs` (A0 row 13 shows `ring` gone after that bump). The master plan sentence in 5.4 should be read with that timing; reported to the plan steward.
 - **[U]** The Postgres integration job needs a server whose TLS the aws-lc provider can talk to; any TLS 1.2 or 1.3 server qualifies, since sqlx keeps default groups.
+
+## Steward read (2026-12-12)
+
+Read by the plan steward: goal, branch, the workspace-root table and section 9. Accepted. The timing note is taken into master plan 5.4: `ring` leaves the lock at wave 4 (iroh 1.7 with `tls-aws-lc-rs`), not at the end of A7, and `hickory-proto` and `aws-sigv4` are named as the two places acceptance step 3 must show gone or traced. If acceptance step 3 still shows `ring` through anything other than the iroh family, the lane stops and reports the path.

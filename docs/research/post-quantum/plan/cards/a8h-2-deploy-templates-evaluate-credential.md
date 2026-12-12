@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-After `a8h-sidecar-evaluate-auth.md`, a sidecar with no evaluate credential refuses every evaluate-class route, so a template or sample that starts a sidecar next to an application must give both of them the credential. On this branch the sidecar can read each of its two credentials from a file, every deployment template under `deploy` mounts them as secret files, the one run script that a8h missed is fixed, and one sample is brought up end to end with an allowed call and two refused calls. No credential value is in an image layer, a command-line argument or a committed file, and no SDK reads a credential from the environment or from a file by itself.
+After `a8h-sidecar-evaluate-auth.md`, a sidecar with no evaluate credential refuses every evaluate-class route, so a template or sample that starts a sidecar next to an application must give both of them the credential. On this branch the sidecar can read each of its two credentials from a file, every deployment template under `deploy` mounts them as secret files, and one sample is brought up end to end with an allowed call and two refused calls. No credential value is in an image layer, a command-line argument or a committed file, and no SDK reads a credential from the environment or from a file by itself.
 
 ## 2. Branch
 
@@ -77,7 +77,11 @@ No new `.rs` file and no dependency change, so `Cargo.lock` and the proof-covera
 - `chio-sidecar` container: mount them at `/etc/chio/evaluate` and `/etc/chio/control`; append to `args` `--sidecar-evaluate-token-file`, `/etc/chio/evaluate/token`, `--sidecar-control-token-file`, `/etc/chio/control/token`.
 - `app` container: mount `chio-sidecar-evaluate-token` at `/etc/chio/evaluate`; add `env` `CHIO_SIDECAR_EVALUATE_TOKEN_FILE=/etc/chio/evaluate/token` with a comment that the application's own code reads the file and passes the value to the SDK option, and that no SDK reads this variable.
 - Header comment (placeholders, lines 9 onward): both secrets are created in Secret Manager first, with different values; the service account needs access to both.
-- Platform identity. In this manifest the sidecar is the only container with a `containerPort`, so it is the ingress container: every route on its listener is reachable through the platform front end. The application reaches it over `localhost`, which does not pass the front end. Add a comment block that says so, and that when the service requires IAM invocation the platform token takes `Authorization`, so a caller outside the instance that must also send a Chio credential (the metrics scraper with the control token is the one this file names) cannot use `Authorization` for both. The wording of the remedy waits for the ruling in section 10.
+- Platform identity (ruled 2026-12-12). In this manifest the sidecar is the only container with a `containerPort`, so it is the ingress container: every route on its listener is reachable through the platform front end. The application reaches it over `localhost`, which does not pass the front end. Add a comment block, and the same text in `deploy/README.md`, that says:
+  - When the service requires IAM invocation, a caller outside the instance that must also send a Chio credential (the metrics scraper with the control token is the one this file names) sends the platform identity token in `X-Serverless-Authorization: Bearer <ID token>` and the Chio credential in `Authorization`.
+  - The rule, quoted from the Cloud Run service-to-service authentication page: "If you provide both headers, only the `X-Serverless-Authorization` header is checked."
+  - The equivalents on Azure and AWS were not checked.
+  - A platform identity token sent in `Authorization` to a route that requires a Chio credential is refused like any other wrong bearer.
 - The existing `/metrics` comment (lines 41-52) keeps its meaning; change "the control token wired below" to name the file.
 
 **`deploy/azure/container-app.bicep`.** It wires neither credential today (a8h worker gap 5).
@@ -89,7 +93,7 @@ No new `.rs` file and no dependency change, so `Cargo.lock` and the proof-covera
 - `app` container: mount the evaluate volume at `/etc/chio/evaluate`; add `env` `CHIO_SIDECAR_EVALUATE_TOKEN_FILE`.
 - Header comment: the two Key Vault secrets and that the values must differ. The ingress block (`external: true`, `targetPort: 9090`, lines 69-74) gets the same "the sidecar is the ingress container" comment as Cloud Run, without any claim about Azure platform authentication.
 
-**`deploy/ecs/task-definition.json`.** After a8h both containers receive the credentials through the task-definition `secrets` list, which injects them as environment variables from Secrets Manager (app: line 26 onward; sidecar: after `environment`). This file stays in that form in this card: see section 10, question 2. JSON carries no comments, so the explanation goes in `deploy/README.md`.
+**`deploy/ecs/task-definition.json`.** After a8h both containers receive the credentials through the task-definition `secrets` list, which injects them as environment variables from Secrets Manager (app: line 26 onward; sidecar: after `environment`). This file stays in that form (ruled 2026-12-12): it is the one documented exception to the mounted-file rule, because the task definition's `secrets` list injects into the environment. That ECS has no way to mount a Secrets Manager secret as a file is unverified against AWS documentation, and `deploy/README.md` says so in those words. No EFS access point is added for the credentials. JSON carries no comments, so the explanation goes in `deploy/README.md`.
 
 **`deploy/README.md`.** "Required secrets" (line 36 onward) lists only the signing seed. Add the two sidecar credentials: how to generate them, that they are separate secrets with different values, which container mounts which, the two sidecar options, `CHIO_SIDECAR_EVALUATE_TOKEN_FILE` as a path for application code, the sentence "no Chio SDK reads the credential from the environment or from a file; the application passes it in", the ECS form, and the ingress note (the sidecar's `/chio` and `/v1` routes are reachable wherever its port is published; do not publish them more widely than the protected API needs). Add the two secrets to the placeholder table (line 26).
 
@@ -97,11 +101,7 @@ No new `.rs` file and no dependency change, so `Cargo.lock` and the proof-covera
 
 ### Samples and run scripts (`examples`)
 
-**`examples/internet-of-agents-incident-network/scenario/lib.sh`.** a8h fixed this example's `smoke.sh` (lines 33, 93-94, 113-114) and `services/coordinator.py` (line 55 reads `CHIO_SIDECAR_EVALUATE_TOKEN` in application code). It did not change `scenario/lib.sh`, which the six scenario scripts `01` to `06` source. There the coordinator service starts with no credential (lines 97-99) and both sidecars start with none (lines 109-124), so after a8h every governed coordinator call in the scenarios is denied.
-
-- In the function that starts the topology, generate four values (control and evaluate for each of the two sidecars), write each to a `0600` file under `${PRIVATE_STATE}`.
-- Start each sidecar with the two file options.
-- Start `coordinator.py` with `CHIO_SIDECAR_EVALUATE_TOKEN` exported for that one process from the coordinator's evaluate file (`coordinator.py` keeps the a8h form). `executor.py` does not configure an SDK client (no match for `ChioASGIConfig`, `ChioClient(` or `CHIO_SIDECAR` in it) and gets nothing.
+**`examples/internet-of-agents-incident-network/scenario/lib.sh`.** Not in this card. It starts two sidecars and the coordinator with no credential on `origin/pq/a8h` at `67edcfdd41`; the fix lands in a8h itself (PR #2069), so `main` never has the six scenario scripts denying every call. a8h owns the file.
 
 **`examples/hello-express`** (the end-to-end sample).
 
@@ -122,7 +122,7 @@ No new `.rs` file and no dependency change, so `Cargo.lock` and the proof-covera
 - `examples/agent-commerce-network` (`buyer/run-sidecar.sh:23-35`, `smoke.sh:78-81`)
 - `examples/internet-of-agents-web3-network` (`scenario/lib.sh:144-160`)
 
-The other nine `hello-*` samples were wired by a8h with per-run values exported to the two processes. They are not changed here (section 10, question 3).
+The other nine `hello-*` samples were wired by a8h with per-run values exported to the two processes. They are not changed here (section 10, ruling 3).
 
 ### SDK folders (`sdks`)
 
@@ -137,7 +137,9 @@ The other nine `hello-*` samples were wired by a8h with per-run values exported 
 ### Docs (`docs`)
 
 - `docs/security/sidecar-control-authority.md` (a8h added the credential table at line 13): add a column or a sentence for the file options and the one-source rule.
-- `docs/start-here/OVERVIEW.md` lines 305-308: the Hermes quick start exports `CHIO_SIDECAR_URL` and `CHIO_CAPABILITY_ID` only. After a8h the plugin's runtime needs the evaluate credential (`sdks/python/chio-hermes/src/chio_hermes/runtime.py:119`). Add the missing line, in the form that section 10 question 1 settles.
+- `docs/start-here/OVERVIEW.md` lines 305-308: the Hermes quick start exports `CHIO_SIDECAR_URL` and `CHIO_CAPABILITY_ID` only. After a8h the plugin's runtime needs the evaluate credential (`sdks/python/chio-hermes/src/chio_hermes/runtime.py:119`). Add `export CHIO_SIDECAR_EVALUATE_TOKEN="$(cat <path to the evaluate credential file>)"` with one sentence that the value is the sidecar's evaluate credential and never the control token.
+
+**The one place a Chio package reads the credential from the environment (ruled 2026-12-12).** `chio-hermes` is a Hermes plugin. Its entry point `build_runtime_handle()` (`sdks/python/chio-hermes/src/chio_hermes/runtime.py`, from line 86) takes no parameters and builds its whole configuration from the process environment: `CHIO_SIDECAR_URL`, `CHIO_CAPABILITY_ID`, `CHIO_WORKSPACE_ROOT`, `CHIO_POLICY_FILE` and, after a8h, `CHIO_SIDECAR_EVALUATE_TOKEN` (line 119). There is no host application code that could pass an option, so the environment is the application boundary here and the read stays. `sdks/python/chio-hermes/README.md` gains one sentence saying this is the only Chio package that reads the credential itself, and why. That README edit is the only file this card touches under `sdks/python/chio-hermes`.
 
 ## 4. Plan corrections that apply
 
@@ -150,13 +152,15 @@ The other nine `hello-*` samples were wired by a8h with per-run values exported 
 - `a8h-sidecar-evaluate-auth.md` must merge first. This card edits files a8h edited: `runtime.rs`, the Cloud Run manifest, `examples/hello-express/*`, `docs/security/sidecar-control-authority.md`.
 - `a8a-2-capability-by-reference-sidecar.md` and `a8a-6-cli-present.md` also edit `chio-cli` (`types.rs`, `dispatch/mod.rs`, `main_tests_parsing.rs`). This card merges before the `pq/a8a-joint` branch; that branch rebases.
 - `a8g-execution-nonce-by-reference.md` edits `chio-api-protect` only. No shared file.
-- No card owns `deploy/azure/container-app.bicep`, `deploy/README.md` or `scenario/lib.sh`.
+- `examples/internet-of-agents-incident-network/scenario/lib.sh` is a8h's (the fix was folded into PR #2069). This card does not edit it.
+- a8n (`a8n-shared-handle-store`, not yet written) edits `deploy/cloud-run/service.yaml` and `deploy/azure/container-app.bicep` to pin exactly one sidecar replica and declare it to the sidecar, which refuses more than one declared replica until the shared handle store exists. Both templates already pin one replica (`maxScale: "1"`, `maxReplicas: 1`); this card does not touch the scaling lines. Whichever of the two cards merges second rebases.
+- No other card owns `deploy/azure/container-app.bicep` or `deploy/README.md`.
 
 ## 6. Must not change
 
 - `chio-api-protect`: no edit. The route map, the gate, the validation and the error bodies are a8h's.
 - The environment variables `CHIO_SIDECAR_CONTROL_TOKEN`, `CHIO_API_PROTECT_CONTROL_TOKEN` and `CHIO_SIDECAR_EVALUATE_TOKEN` keep working as the other source.
-- No SDK source file under `sdks`. In particular no SDK gains a file or environment reader.
+- No SDK source file under `sdks`. In particular no SDK gains a file or environment reader. `chio-hermes` keeps its environment read (section 3).
 - `deploy/docker/Dockerfile.sidecar` and `deploy/sidecar/Dockerfile`: no credential, no `ENV` or `ARG` naming one. They name none today.
 - The seed delivery, the probes, the receipt-store arguments and the scaling settings in each template.
 - `/chio/live` and `/chio/health` stay uncredentialed, so the probes in every template keep working.
@@ -202,7 +206,6 @@ Exit 0; tests print `test result: ok` with 0 failed.
 ```
 python3 -c "import json,sys; json.load(open('deploy/ecs/task-definition.json'))"
 python3 -c "import yaml,sys; yaml.safe_load(open('deploy/cloud-run/service.yaml'))"
-bash -n examples/internet-of-agents-incident-network/scenario/lib.sh
 bash -n examples/hello-express/smoke.sh
 ```
 Each exits 0.
@@ -215,8 +218,8 @@ git grep -n -E 'CHIO_SIDECAR_EVALUATE_TOKEN(_FILE)?' -- sdks/typescript/packages
 Each prints nothing. The last one shows that no middleware SDK reads the variable; if it prints a line that a8h added, stop and report it.
 
 ```
-git grep -c 'sidecar-evaluate-token-file' -- deploy/cloud-run/service.yaml deploy/azure/container-app.bicep examples/internet-of-agents-incident-network/scenario/lib.sh examples/hello-express/smoke.sh
-git grep -c 'sidecar-control-token-file' -- deploy/cloud-run/service.yaml deploy/azure/container-app.bicep examples/internet-of-agents-incident-network/scenario/lib.sh examples/hello-express/smoke.sh
+git grep -c 'sidecar-evaluate-token-file' -- deploy/cloud-run/service.yaml deploy/azure/container-app.bicep examples/hello-express/smoke.sh
+git grep -c 'sidecar-control-token-file' -- deploy/cloud-run/service.yaml deploy/azure/container-app.bicep examples/hello-express/smoke.sh
 ```
 Each prints a count of at least 1 for every file named.
 
@@ -248,7 +251,7 @@ Not read:
 - The manifest excerpts in `docs/protocols/CLOUD-SIDECAR-INTEGRATION.md` (only the lines naming `CHIO_SIDECAR_URL` and section 6.2 were read).
 - `docs/protocols/K8S-JOBS-INTEGRATION.md` lines 246-266 show a mutated pod with a worker that has `CHIO_SIDECAR_URL` and an injected sidecar container. Whether the webhook in `sdks/k8s` injects such a sidecar, and how its worker would get an evaluate credential, was not read. Not in this card.
 - The other files under `docs` that mention the sidecar (about 45, mostly research notes, plans and reviews under `docs/research`, `docs/superpowers`, `docs/reviews`, `docs/architecture`) and the seven `docs/protocols/*-INTEGRATION.md` pages for Python adapters. They describe designs and were not opened.
-- `sdks/python/chio-autogen` and `sdks/python/chio-langgraph` take an injected `chio_client` and a `sidecar_url` and have no evaluate-credential option; neither is in a8h's list of adapters with a documented and tested way to supply the credential. Reported to the plan steward; not in this card.
+- `sdks/python/chio-autogen` and `sdks/python/chio-langgraph` take an injected `chio_client` and a `sidecar_url` and have no evaluate-credential option; neither is in a8h's list of adapters with a documented and tested way to supply the credential. Ruled fine as they are (the caller injects a client that already holds the credential); not in this card.
 - The SDK READMEs a8h edited were not re-read for the "no environment read" sentence.
 - `examples/EXAMPLE_SURFACE_MATRIX.md`, `examples/_shared/hello-http-common.sh`.
 
@@ -260,12 +263,14 @@ Not checked:
 - That ECS cannot mount a Secrets Manager secret as a file. This is the reason the ECS template keeps the environment form; it was not checked against AWS documentation.
 - Cloud Run's alternate header was checked against its documentation (the service-to-service authentication page): `X-Serverless-Authorization: Bearer ID_TOKEN` is accepted, and when both headers are present only that one is checked. The page does not state that `Authorization` then reaches the container unchanged.
 - The `CliError` constructor to use, and the exact shape of the `Commands::Start` and `ApiCommands::Protect` field lists beyond the lines quoted.
-- Whether the six scenario scripts run on the lane; they are not in the acceptance list.
 
-## 10. Questions for a ruling
+## 10. Rulings (2026-12-12)
 
-1. **Hermes reads the credential from the environment inside the library.** a8h worker gap 2 (accepted) has `chio-hermes` read `CHIO_SIDECAR_EVALUATE_TOKEN` in `runtime.py:119`, because a Hermes plugin has no host application code to pass an option. That is a library reading the credential from the environment on its own. Either it is the one named exception and the docs say so, or the plugin moves to a file path setting. This card only adds the missing quick-start line in `OVERVIEW.md` once that is settled.
-2. **ECS.** The template keeps Secrets Manager injection into the container environment for both credentials. The alternative is a second EFS access point holding the two files, like the seed. The environment form keeps the secret in the secret store; the file form matches the other two templates.
-3. **The other nine `hello-*` samples** keep a8h's form (values generated per run and exported to the two processes; the application code reads the environment variable and passes the option). Converting all of them to files is mechanical and can be added to this card if wanted.
-4. **Environment source for the sidecar.** This card keeps it next to the new file options and refuses both together. If the file should be the only source, the three environment variables are deleted from `runtime.rs` and every script and test that sets them changes; that is a larger card.
-5. **Cloud Run with IAM invocation required.** The sidecar is the ingress container, so a caller outside the instance that must send a Chio credential collides with the platform token in `Authorization`. Proposed wording for the manifest and `deploy/README.md`: such a caller sends the platform token in `X-Serverless-Authorization` and the Chio credential in `Authorization`. The alternative is a Chio-named header for both credentials, which changes a8h.
+Every question this card raised is ruled; none is open.
+
+1. **Hermes** keeps its environment read: its entry point takes its whole configuration from the environment, so it is an application boundary. Named in section 3 as the one place.
+2. **ECS** keeps Secrets Manager injection into the environment as a documented exception, marked unverified against AWS documentation. No EFS access point.
+3. **The other nine `hello-*` samples** keep a8h's form.
+4. **The sidecar's environment variables stay** beside the file options. Both sources for one credential refuses to start.
+5. **Cloud Run with IAM invocation required:** the platform token goes in `X-Serverless-Authorization`, the Chio credential in `Authorization`. Azure and AWS equivalents are a docs TODO, stated as not checked.
+6. **`scenario/lib.sh`** is fixed in a8h, not here.

@@ -277,3 +277,9 @@ Each exits 0.
 4. Spring binds the evaluate token only through the `chio.sidecar-evaluate-token` property, with no environment fallback in the library.
 5. `deploy/azure/container-app.bicep` wires no credential, so its evaluate routes refuse every request after this card. Not changed here; a follow-up card wires both credentials in the deploy templates.
 6. Line numbers in several SDK files were off by a few; the method and route mapping held.
+
+## Added by lead ruling (2026-12-12)
+
+`examples/internet-of-agents-incident-network/scenario/lib.sh` starts both sidecars and the coordinator with no credential. It is fixed in this card, not in a8h-2: otherwise six scenario scripts deny every governed call on main between the two merges. Evidence: one scenario script run end to end on the lane with a governed call allowed.
+
+`Authorization` and a platform identity token (plan steward, 2026-12-12). State in the card's docs page and test it: on a route that requires a Chio credential, an `Authorization` bearer that is not the configured credential is refused with the gate's `403`, whatever it is, including a platform identity token. On a proxied application route the sidecar does not consume `Authorization`; it inspects request headers there only to reject a request that carries a sidecar credential (`check_proxy_reserved_credentials`). On Cloud Run with IAM invocation required, the platform token travels in `X-Serverless-Authorization` and the Chio credential keeps `Authorization` (deploy text in card a8h-2).

@@ -1,6 +1,6 @@
 # Owner questions (chio-pq-1)
 
-For Connor. Collected 2026-12-12 by chio-docs for chio-lead. Each item gives the decision, the options, the default the work runs on until you answer, who raised it, and where it lives in the plan. Items 1 to 9 are product or design choices. Items 10 to 15 are housekeeping and access.
+For Connor. Collected 2026-12-12 by chio-docs for chio-lead. Each item gives the decision, the options, the default the work runs on until you answer, who raised it, and where it lives in the plan. Items 1 to 12 are product or design choices. Items 13 to 18 are housekeeping and access.
 
 ## Product and design
 
@@ -28,7 +28,7 @@ Raised by chio-docs under lead ruling. Plan: docs-follow-the-code.md section 5.
 Decision: accept two contract behaviour changes. A bond settles once, with one LM-OTS-signed settlement carrying the whole slash distribution (on main a bond can be impaired several times). Settling moves no tokens; each payee collects by a pull call, so one address that cannot receive cannot block settlement. Options: accept, or keep partial release (needs a Merkle verifier and stateful keys in Solidity). Default: accepted by chio-lead. Raised in review of card c3. Plan: MASTER-PLAN section 2 row 2; ASSUMPTIONS "Rulings of 2026-12-12 on contracts".
 
 **6. A hosted public finding venue?**
-Decision: is one planned? Control and finding endpoints speak the Chio TLS profile only, so a venue behind a public-certificate proxy is unreachable. Options: yes (a post-cutover card gives `chio finding` an External-profile client), or no. Default: no. Raised by chio-lead. Plan: ASSUMPTIONS owner question 8.
+Decision: is one planned? Control and finding endpoints speak the Chio TLS profile only, so a venue behind a public-certificate proxy is unreachable. Options: yes (a post-cutover card gives `chio finding` an External-profile client), or no. If yes, its home is the trust service's public-profile `--web-listen` listener (card a7i). Default: no. Raised by chio-lead. Plan: ASSUMPTIONS owner question 8.
 
 **7. Kubernetes admission: require proof of possession?**
 Decision: should admission check that a pod holds the subject key? Today anyone who can read a pod can copy its `chio.world/capability-token` annotation onto another workload; RBAC on pod read is the only control. Options: add a possession check (a card), or keep the stated limit. Default: limit stated in the k8s docs, no check. Raised by chio-research. Plan: ASSUMPTIONS owner question 3.
@@ -39,28 +39,37 @@ Decision: how does a host load the four runtime configuration artifacts (verifie
 **9. A `SettlementOperator` role.**
 Decision: split settlement signing out of the existing roles after the cutover? Options: add the role in a post-cutover change request, or keep the current mapping. Default: no split before the cutover. Raised by chio-lead under CR-4. Plan: MASTER-PLAN 3.1; ASSUMPTIONS CR-4.
 
-A tenth design item from the same list: **a redeeming approval decorator for the Python SDK.** The presence-only `chio_approval` decorator (a8l) and the LangGraph `chio_approval_node` (a8t) are deleted because they did not enforce approval. Default: no replacement; the sidecar `/approvals` flow is documented. Plan: ASSUMPTIONS owner question 4.
+**10. Multi-hop delegation across organisations?**
+Decision: should federated multi-hop delegation work between two organisations? On main it has only ever worked within one: issuance through an imported capability requires the delegation policy signer to equal the imported federation policy's signer and to be the local trust service's own authority key, and the only test uses one seed file for both organisations. Options: build cross-organisation delegation (a design card), or keep it same-organisation only. Default: docs say same organisation only, before and after the cutover. Raised by chio-research. Plan: ASSUMPTIONS CR-9 and "Delegation path".
+
+**11. Non-Rust clients on a pure post-quantum listener?**
+Decision: should SDKs in other languages ever connect directly to a Chio-profile (pure `MLKEM1024`, ML-DSA certificates) listener? Today no SDK uses TLS to a sidecar. Options: add PQ TLS support to the SDKs, or keep Chio-profile links Rust to Rust. Default: no. Chio-profile links are Rust to Rust; an `https` SDK URL works only against a listener started with the public (External) profile. Reason: at the runtime versions the SDKs pin, no non-Rust TLS stack completes a Chio-profile handshake. This scopes owner decision 1 (pure ML-KEM between Chio processes) and does not change it. Raised by chio-lead. Plan: MASTER-PLAN 5.4, "Scope of the Chio profile".
+
+**12. SCIM provisioning from an external identity provider.**
+Decision: should an external identity provider be able to provision users (SCIM create and delete) after the cutover? SCIM is an operator write, so it stays on the trust service's Chio-profile control listener, which an identity provider cannot reach. Options: a dedicated public-profile SCIM endpoint with its own credential (a card), or provision by operator tooling only. Default: control listener only; no external SCIM. Raised by chio-lead with card a7i. Plan: MASTER-PLAN 5.4, "Trust service listeners".
+
+A further design item from the same list: **a redeeming approval decorator for the Python SDK.** The presence-only `chio_approval` decorator (a8l) and the LangGraph `chio_approval_node` (a8t) are deleted because they did not enforce approval. Default: no replacement; the sidecar `/approvals` flow is documented. Plan: ASSUMPTIONS owner question 4.
 
 ## Housekeeping and access
 
-**10. cargo-vet justifications to be posted under delegated authority.**
+**13. cargo-vet justifications to be posted under delegated authority.**
 Decision: review and confirm, or replace, three `cargo-vet-exemption-justification:` comments. None is posted yet. chio-lead will post each one when the PR's cargo-vet CI job reports its delta, attributed to the lead agent under delegated authority and pending your review:
 - #2065 (a7a): 2 in-place version bumps.
 - #2061 (a8e): 59 new keys, including classical crates (p256, p384, p521, rsa 0.10.0, ecdsa, sha1, md5) reached only through WebAuthn verification, one pre-release, and syn 3.
 - #2067 (a6): 11 exemptions that replace 8 agent-written audits, removed under the rule that agents do not write audits.
 Plan: ASSUMPTIONS "Items for the owner to review after the fact".
 
-**11. Pre-existing advisories on main (78 distinct advisories).**
-Decision: what to do about the advisories already on arc main: 78 distinct advisories in 81 error diagnostics (71 vulnerability, 7 unmaintained, 2 unsound, 1 yanked crate). Source: `cargo deny --format json check advisories` with the repo's `deny.toml`, cargo-deny 0.19.4, on main `2949907fc5`, run by chio-workers on workstation2 on 2026-12-11 (log `~/data/chio-pq/lane-evidence/deny-advisories-main-2949907fc5.log.json`, a temp path). An earlier run during the a8e review agrees. Options: (a) keep the current rule, no new advisory compared with main, and leave them alone; (b) a triage card that upgrades or removes the affected crates before the cutover; (c) an explicit ignore list with a reason for each advisory. Default: (a) until the cutover, then re-count, because the cutover deletes many of the affected classical crates. Raised by chio-workers. Plan: MASTER-PLAN section 8 gate (`cargo deny check ... advisories`).
+**14. Pre-existing advisories on main (78 distinct advisories).**
+Decision: what to do about the advisories already on arc main: 78 distinct advisories in 81 error diagnostics (71 vulnerability, 7 unmaintained, 2 unsound, 1 yanked crate). Source: `cargo deny --format json check advisories` with the repo's `deny.toml`, cargo-deny 0.19.4, on main `2949907fc5`, run by chio-workers on workstation2 on 2026-12-11 (log `ws2:~/data/chio-pq/lane-evidence/deny-advisories-main-2949907fc5.log.json`, beside the earlier parsed list `adv-main.txt`). An earlier run during the a8e review agrees. Options: (a) keep the current rule, no new advisory compared with main, and leave them alone; (b) a triage card that upgrades or removes the affected crates before the cutover; (c) an explicit ignore list with a reason for each advisory. Default: (a) until the cutover, then re-count, because the cutover deletes many of the affected classical crates. Raised by chio-workers. Plan: MASTER-PLAN section 8 gate (`cargo deny check ... advisories`).
 
-**12. CI jobs failing on arc main itself.**
+**15. CI jobs failing on arc main itself.**
 Decision: fix them now or leave them? At least eight jobs fail on main before any PQ change: the Windows authority guard (`chio-store-sqlite` test compile errors); runtime policy, spine and orchestration; Cognition market PostgreSQL isolation; live-treaty-buyer-closure; SDKs and examples (missing `mcp` module); and probably the apalache response-lifecycle and nonce-fips inventory jobs. PQ PRs merge over them as pre-existing failures. Options: (a) a "main CI health" card set, separate from PQ, that fixes them; (b) leave them until the cutover rewrites those areas. Default: (b), and every merge comment names each pre-existing failure. Raised by chio-lead.
 
-**13. Branch protection on arc main.**
+**16. Branch protection on arc main.**
 Decision: turn it on? main has no protection and no rulesets, so no CI check is required to merge. Options: protect main with the named required checks, or keep merging by convention. Default: a PR merges only with the named checks green and the steward's review, by convention. Raised by chio-workers. Plan: ASSUMPTIONS 2026-12-11 entry.
 
-**14. KMS account and key holders.**
+**17. KMS account and key holders.**
 Decision: which KMS account holds the release-builder key, and who holds the cold project root and the release-seal key, with how many copies. No default. These block release signing, Phase C and `0.2.0-alpha.1`. External audit of `ml-dsa`, `slh-dsa` and the on-chain verifier comes before any long-lived key is generated. Plan: MASTER-PLAN section 2 rows 5 to 7.
 
-**15. Stray files in the workspace (not chio).**
+**18. Stray files in the workspace (not chio).**
 Decision: archive or delete `~/backbay/lor-merge-backup-20261126` (a directory, about 69 MB, dated 2026-11-26) and `~/backbay/cc401.txt` (1.4 KB, 2026-12-01). The workspace rules forbid backup copies in `~/backbay`; retiring means archiving to `~/backbay/archive/` with a `path-index.tsv` line. Default: left in place. Raised by chio-lead.

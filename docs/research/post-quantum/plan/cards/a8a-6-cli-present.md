@@ -267,7 +267,7 @@ a8a-2 edits `crates/products/chio-cli/src/cli/runtime.rs`; this card does not.
 | `present_prints_only_the_capability_handle` | Exit 0; stdout is exactly the handle and a newline; stderr has neither the seed, the token signature, nor the proof. |
 | `present_sends_one_request_with_the_proof_in_the_body` | Exactly one request: `POST /v1/capabilities/present` with body `{"capability": "<the token file text>", "caller_proof": ..}`, `capability` a JSON string; no request to `/v1/proofs/present`; no `x-chio-proof` and no `x-chio-proof-handle` header. |
 | `present_proof_is_bound_to_the_presentation_request` | The posted proof decodes; `capability_id` is the token id; `replay_authority` equals the file; `action_hash` equals `http_proof_action_hash` for `POST`, `/v1/capabilities/present`, no query and the SHA-256 of the UTF-8 bytes of the `capability` string in the posted body; the signature verifies under the subject key. |
-| `present_refused_presentation_is_not_retried` | Mock answers 401, then 403, then 503: exit non-zero, stdout empty, exactly one request each time. |
+| `present_refused_presentation_is_not_retried` | Mock answers 401, then 429, then 503: exit non-zero, stdout empty, exactly one request each time. |
 | `present_keeps_the_token_text_byte_for_byte` | A token file with unusual key order and inner spacing: the posted `capability` string equals the file text without its trailing newline. |
 | `present_refuses_a_seed_that_is_not_the_token_subject` | Exit non-zero; no request at all. |
 | `present_refuses_a_malformed_handle_in_the_answer` | Answers `{"handle":"x",..}`, upper case hex, and a `prfh1.` value: exit non-zero, stdout empty. |

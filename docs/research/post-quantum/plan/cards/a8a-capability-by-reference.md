@@ -4,7 +4,7 @@ Card 1 of 4 for master plan item A8 "capability-by-reference transport". Order: 
 
 ## 1. Goal
 
-`chio-http-core` owns one implementation of capability handles: a random 32-byte handle, stored only as a SHA-256 hash, bound to the verified source of the caller that presented the token: an mTLS peer certificate, or a proof of possession under the capability's subject key. A caller with neither cannot present and cannot use a handle. `chio-tower` serves `POST /v1/capabilities/present`, reads a handle (never a token) from `X-Chio-Capability`, and no longer reads the `chio_capability` query parameter. Nothing in this card depends on ML-DSA; it lands green on main with today's Ed25519 tokens.
+`chio-http-core` owns one implementation of capability handles: a random 32-byte handle, stored only as a SHA-256 hash, bound to the caller that presented the token. Every presentation proves possession of the capability's subject key. The handle then binds to the presenting connection's mTLS peer certificate when there is one, and otherwise to the subject key, which must be proven again on every use. A caller that cannot prove the subject key cannot present. `chio-tower` serves `POST /v1/capabilities/present`, reads a handle (never a token) from `X-Chio-Capability`, and no longer reads the `chio_capability` query parameter. Nothing in this card depends on ML-DSA; it lands green on main with today's Ed25519 tokens.
 
 ## 2. Branch
 
@@ -51,10 +51,9 @@ pub struct CapabilityPresentationRequest {
     /// The capability token JSON, as a string. The subject proof signs the
     /// SHA-256 of the UTF-8 bytes of this string (a8i-2).
     pub capability: String,
-    /// The subject proof (a8i-2 `caller_proof` string). Absent for a caller
-    /// whose only verified source is its mTLS peer certificate.
-    #[serde(default)]
-    pub caller_proof: Option<String>,
+    /// The subject proof (a8i-2 `caller_proof` string). Required: a body
+    /// without it does not decode.
+    pub caller_proof: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -75,12 +74,17 @@ pub enum CapabilityHandleError {
     Store(String),
 }
 
-/// SHA-256 over the domain tag and the caller's canonical verified source.
+/// SHA-256 over the domain tag and the binding input: the mTLS peer
+/// certificate fingerprint when there is one, else the proven subject key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CapabilityHandleBinding([u8; 32]);
 
 impl CapabilityHandleBinding {
-    pub fn for_caller(caller: &CallerIdentity) -> Result<Self, CapabilityHandleError>;
+    /// The binding for a presenting caller. Requires a subject proof.
+    pub fn for_presentation(caller: &CallerIdentity) -> Result<Self, CapabilityHandleError>;
+    /// The binding a later request can claim. `None` when the caller has
+    /// neither an mTLS peer nor a subject proof.
+    pub fn for_use(caller: &CallerIdentity) -> Option<Self>;
     pub fn as_bytes(&self) -> &[u8; 32];
 }
 
@@ -177,15 +181,30 @@ Rules the implementation must follow:
 - Handle bytes come from `Rng::fill_bytes` on a `[u8; 32]`. An entropy error is `CapabilityHandleError::Entropy`. No fallback source.
 - Wire form: `caph1.` plus `hex::encode(bytes)`. Parsing accepts exactly 70 bytes, the exact label, and 64 characters from `0-9a-f`. Anything else is `Malformed`. A bare 64-hex string (a content hash) is `Malformed`.
 - Stored key: `SHA-256(b"chio.capability-handle.v1\0" || handle_bytes)`. The raw handle is never stored and never logged. `PresentedCapabilityHandle` and `CapabilityHandleRecord` get hand-written `Debug` impls that print `handle: "<redacted>"` and omit `token_json`.
-- **Verified source (ruled 2026-12-11).** A handle binds to a verified source of the caller and to nothing else. The type is final and comes from `a8i-1a-verified-caller-type.md` and `a8i-2-subject-proof.md` (read "Interface for consumers" at the top of a8i-1): `caller.verified_source() -> Option<&VerifiedCallerSource>` with the cases `MtlsPeer { fingerprint }`, `SubjectProof { subject_key }` and `MtlsPeerAndSubjectProof { fingerprint, subject_key }`. No code outside `chio-http-core` can build one, and a deserialized `CallerIdentity` is always unverified. The adapter (tower service, proxy handler, sidecar handler) calls `HttpAuthority::authenticate_caller` once per request and passes the returned caller to `present_capability` and `resolve_capability_handle`; those two verify nothing themselves and never call `authenticate_caller`.
-- Binding: `SHA-256(b"chio.capability-handle-binding.v1\0" || canonical_json_bytes(caller.verified_source()?))`, using `chio_core_types::canonical::canonical_json_bytes` (re-exported at `src/lib.rs:95`). `subject`, `tenant`, `agent_id` and `auth_method` are not part of the binding. A bearer token, API key or cookie is not a source and never binds, whatever a custom extractor sets (confirmed 2026-12-11): a handle bound to a claim nobody verified would be a bearer token with extra steps.
-- `for_caller` returns `Unauthenticated` when `caller.verified` is `false` or the caller has no verified source. This is the first check in `present`, before any entropy is drawn. `present` refuses only when neither source is present. When both are present, the binding covers both (ruled 2026-12-11): the handle then resolves only for a request on the same mTLS peer that also carries a fresh proof under the same subject key. Binding one and ignoring the other would let a proof captured on one connection be used on another.
-- **Proof of possession source.** For `SubjectProof` and `MtlsPeerAndSubjectProof`, `present` also requires `subject_key.key() == &capability.subject`; otherwise it returns `Unauthenticated`. a8i-2 separately refuses a proof whose `capability_id` is not the presented token's id. Because the source exists only on a request whose proof a8i-2 verified, and a proof is single use, a handle bound this way needs a fresh proof on every use: a request with the handle and no proof has no such source, so `resolve` returns `Unknown`. On use, the proof's `capability_id` must be the id of the token the handle resolves to (the `capability_id` returned by `present`); pass the caller's proof to `validate_capability_token` the way `prepare` does after a8i-2. This card adds no proof parsing or verification of its own.
-- **mTLS source.** The handle is usable only on a connection whose peer certificate has the bound fingerprint.
-- Consequence that the README and the spec text must state: a deployment with neither mutual TLS nor proof of possession cannot present a capability, and every request that needs one is denied. The sources come only from `authenticate_caller` (a8i-1 for mTLS, a8i-2 for the proof). No default is changed in this card to make presentation easier.
+- **Verified source (ruled 2026-12-11).** A handle binds to a verified source of the caller and to nothing else; which part of the source is set by the binding rule below. The type is final and comes from `a8i-1a-verified-caller-type.md` and `a8i-2-subject-proof.md` (read "Interface for consumers" at the top of a8i-1): `caller.verified_source() -> Option<&VerifiedCallerSource>` with the cases `MtlsPeer { fingerprint }`, `SubjectProof { subject_key }` and `MtlsPeerAndSubjectProof { fingerprint, subject_key }`. No code outside `chio-http-core` can build one, and a deserialized `CallerIdentity` is always unverified. The adapter (tower service, proxy handler, sidecar handler) calls `HttpAuthority::authenticate_caller` once per request and passes the returned caller to `present_capability` and `resolve_capability_handle`; those two verify nothing themselves and never call `authenticate_caller`.
+- **Binding (lead ruling 2026-12-12, which replaces "both present binds both").** The binding input is a two-case value, private to `capability_handle.rs`:
+
+  ```rust
+  #[derive(serde::Serialize)]
+  #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+  enum BindingInput<'a> {
+      MtlsPeer(&'a /* the fingerprint type of VerifiedCallerSource::MtlsPeer */),
+      SubjectKey(&'a chio_core_types::crypto::PublicKey),
+  }
+  ```
+
+  Binding: `SHA-256(b"chio.capability-handle-binding.v2\0" || canonical_json_bytes(&input))`, using `chio_core_types::canonical::canonical_json_bytes` (re-exported at `src/lib.rs:95`). The tag makes a fingerprint and a key with the same bytes hash differently. `subject`, `tenant`, `agent_id` and `auth_method` are not part of the binding. A bearer token, API key or cookie never binds, whatever a custom extractor sets (confirmed 2026-12-11): a handle bound to a claim nobody verified would be a bearer token with extra steps.
+- **Every presentation proves the subject key.** `for_presentation` returns `Unauthenticated` unless `caller.verified` is `true` and the verified source carries a subject proof (`SubjectProof` or `MtlsPeerAndSubjectProof`). A caller whose only source is `MtlsPeer` cannot present. `present` also requires `subject_key.key() == &capability.subject`; otherwise it returns `Unauthenticated`. a8i-2 separately refuses a proof whose `capability_id` is not the presented token's id. These checks run before any entropy is drawn. This card adds no proof parsing or verification of its own.
+- **What the handle binds to.** `for_presentation` returns the binding of `MtlsPeer(fingerprint)` when the presenting caller's source is `MtlsPeerAndSubjectProof`, and of `SubjectKey(subject_key)` when it is `SubjectProof`. With an mTLS peer the subject key is not part of the binding: possession was proven once, at presentation, and mutual TLS carries the binding from then on.
+- **What a later request can claim.** `for_use` returns the binding of `MtlsPeer(fingerprint)` when the caller's source is `MtlsPeer` or `MtlsPeerAndSubjectProof` (a proof on that request is neither required nor part of the comparison), the binding of `SubjectKey(subject_key)` when it is `SubjectProof`, and `None` otherwise.
+- **Consequences, which the README and the spec text must state.**
+  - A handle presented over mutual TLS resolves on any request from the same peer certificate, with or without a proof. It does not resolve on a connection without that certificate, even with a valid proof under the subject key, and it does not resolve for another certificate.
+  - A handle presented without mutual TLS needs a fresh proof under the subject key on every use (a proof is single use, a8i-2). It does not resolve by certificate alone: a request from an mTLS peer with no proof claims the certificate binding, which is not the stored one. A request from an mTLS peer that also carries a proof claims the certificate binding as well, so such a handle is usable only from callers with no mTLS peer.
+  - On a use that resolves by subject key, the proof's `capability_id` must be the id of the token the handle resolves to (the `capability_id` returned by `present`); pass the caller's proof to `validate_capability_token` the way `prepare` does after a8i-2.
+  - A deployment whose callers cannot make a subject proof cannot present a capability, and every request that needs one is denied. Mutual TLS alone is not enough to present. The sources come only from `authenticate_caller` (a8i-1 for mTLS, a8i-2 for the proof). No default is changed in this card to make presentation easier.
 - **Lifetime (ruled 2026-12-11).** A handle lives for `min(token expiry, configured value)`. An operator can only lower the value: `CapabilityHandleRegistry::new` returns `CapabilityHandleError::InvalidTtl` unless `MIN_CAPABILITY_HANDLE_TTL_SECS <= ttl_secs <= MAX_CAPABILITY_HANDLE_TTL_SECS` (30 to 900). Add the variant `#[error("capability handle lifetime must be 30 to 900 seconds")] InvalidTtl` to `CapabilityHandleError`. `chio-tower` passes the value through its evaluator constructor; `chio-api-protect` takes it from configuration (card 2). There is no way to raise it and no per-request lifetime.
-- `present`: derive the binding, draw the handle, compute `expires_at = min(token_expires_at, now + ttl_secs)`. If `expires_at <= now` return `Unknown`. Insert, then return the wire handle.
-- `resolve`: parse the wire form, hash, `get`, then compare the stored binding with the caller's binding using `subtle::ConstantTimeEq`. A missing record, an expired record and a binding mismatch all return `Unknown`, so the error is not an oracle. A caller with no verified source gets `Unknown` on resolve.
+- `present`: derive the binding with `for_presentation`, draw the handle, compute `expires_at = min(token_expires_at, now + ttl_secs)`. If `expires_at <= now` return `Unknown`. Insert, then return the wire handle.
+- `resolve`: parse the wire form, hash, `get`, then compare the stored binding with `for_use(caller)` using `subtle::ConstantTimeEq`. A missing record, an expired record, a binding mismatch and a caller for which `for_use` is `None` all return `Unknown`, so the error is not an oracle.
 - **Replay authority (ruled 2026-12-11).** A proof names the deployment's replay authority. It is client configuration, required, with no default (a8i-2, `proof_replay_authority`); the server also publishes it at `GET /v1/proofs/authority`. The presentation answer does not carry it: `PresentedCapabilityHandle` has the three members shown above and no more.
 - A handle is reusable until it expires. Presenting the same token twice gives two different handles.
 - No `unwrap`, `expect` or `panic!` outside `#[cfg(test)]`. A poisoned mutex maps to `CapabilityHandleError::Store`.
@@ -217,12 +236,12 @@ pub enum CapabilityPresentError {
 
 /// A presentation body whose token passed step 1. Fields are private; no
 /// public constructor.
-pub struct CheckedCapabilityPresentation { /* token_json: String, token: CapabilityToken, caller_proof: Option<String>, now: u64 */ }
+pub struct CheckedCapabilityPresentation { /* token_json: String, token: CapabilityToken, caller_proof: String, now: u64 */ }
 
 impl CheckedCapabilityPresentation {
     pub fn capability_id(&self) -> &str;
     pub fn subject(&self) -> &chio_core_types::crypto::PublicKey;
-    pub fn caller_proof(&self) -> Option<&str>;
+    pub fn caller_proof(&self) -> &str;
     /// Lowercase hex SHA-256 of the UTF-8 bytes of the `capability` string:
     /// the `body_sha256` of the proof binding (a8i-2).
     pub fn capability_sha256(&self) -> String;
@@ -258,21 +277,21 @@ impl HttpAuthority {
 **Presentation is three steps, in this order (a8i-2, "A capability comes first").** Every handler (tower here, the two in card 2) does:
 
 1. `let checked = authority.check_capability_presentation(body)?`. Body: decode `CapabilityPresentationRequest` with `crate::input::decode(body, MAX_PRESENTED_CAPABILITY_BYTES)` (failure is `Malformed`), read `now` the way `prepare` does (`self.kernel.authority_clock_reading()?.unix_millis().as_secs()`), call the private `validate_capability_token(&request.capability, self.trusted_capability_issuers(), None, None, now)` (line 1359) and map its error to `Rejected(reason.to_string())`, call the private `presented_capability_revocation(&token, &|id| self.kernel.is_capability_revoked(id)...)` (line 1256) and map `Ok(Some(reason))` to `Rejected` and `Err(reason)` to `Revocation`.
-2. `let caller = authority.authenticate_caller(caller, CallerEvidence::new(tls_peer, carrier, ProofRequest { method: HttpMethod::Post, path: CAPABILITY_PRESENT_PATH, query: &empty, body_sha256: Some(&checked.capability_sha256()) }))`, where `carrier` is `checked.caller_proof().map(|proof| ProofCarrier::InlineWithCapability { proof, capability_id: checked.capability_id(), subject: checked.subject() })`. A failure is a8i-2's `401`. A presentation request with a query string is refused with `400` before step 1.
-3. `authority.present_capability(&registry, &caller, checked)`: reject a caller with no verified source (`Handle(Unauthenticated)`), then `registry.present(&caller, &token_json, &token.id, &token.subject, token.expires_at, now)`.
+2. `let caller = authority.authenticate_caller(caller, CallerEvidence::new(tls_peer, carrier, ProofRequest { method: HttpMethod::Post, path: CAPABILITY_PRESENT_PATH, query: &empty, body_sha256: Some(&checked.capability_sha256()) }))`, where `carrier` is `Some(ProofCarrier::InlineWithCapability { proof: checked.caller_proof(), capability_id: checked.capability_id(), subject: checked.subject() })`. The carrier is never `None` on this route: the proof is a required member, with or without a TLS peer. A failure is a8i-2's `401`. A presentation request with a query string is refused with `400` before step 1.
+3. `authority.present_capability(&registry, &caller, checked)`: reject a caller whose verified source carries no subject proof (`Handle(Unauthenticated)`; this includes an mTLS peer with no proof, which cannot occur after step 2 but is checked again here), then `registry.present(&caller, &token_json, &token.id, &token.subject, token.expires_at, now)`.
 
 Step 1 comes before step 2 so that no proof is verified and no nonce is stored for a token that no trusted issuer signed. An `x-chio-proof-handle` header on a presentation request is ignored: presenting a capability never uses a proof handle, because a proof handle can only be obtained for a capability that is already presented. `resolve_capability_handle` reads `now` the same way and calls `registry.resolve`.
 
 **Request shape and keys.**
 
 - On `origin/main` a capability reaches `validate_capability_token` (`authority.rs:1359`) as bare token JSON. The token is self-contained: it embeds the issuer key and the subject key, the issuer must be one of the pinned `trusted_issuers` (line 1369), and the signature is checked with the embedded key (`verify_integrity_embedded_key`, line 1373). There is no side table of keys anywhere on this path. A token with an `attenuation_proof` is refused (line 1379), and the delegation chain is read only for revocation by id (line 1261), so no delegation key is needed either.
-- This card makes the presentation body an envelope: `{"capability": "<token JSON string>", "caller_proof": "<proof>"}`. `capability` is a string, not an object, so that the bytes the subject proof signs are exactly the bytes the server validates, with no re-serialization on either side. `caller_proof` is absent for a caller verified by mTLS alone. `MAX_CAPABILITY_BYTES` applies to the `capability` string inside `validate_capability_token`; `MAX_PRESENTED_CAPABILITY_BYTES` (128 KiB) holds one token with JSON string escaping, one proof of at most 16 KiB before encoding (a8i-2 `MAX_HTTP_PROOF_BYTES`), and the later `keys` table.
-- Where the keys come from under this card: the issuer key and the subject key from the token itself, the issuer checked against the pinned list; the proof key from the caller's verified source, compared with the token's subject. Nothing else.
+- This card makes the presentation body an envelope: `{"capability": "<token JSON string>", "caller_proof": "<proof>"}`. `capability` is a string, not an object, so that the bytes the subject proof signs are exactly the bytes the server validates, with no re-serialization on either side. `caller_proof` is required for every caller, including one on mutual TLS; a body without it is `Malformed` (`400`). `MAX_CAPABILITY_BYTES` applies to the `capability` string inside `validate_capability_token`; `MAX_PRESENTED_CAPABILITY_BYTES` (128 KiB) holds one token with JSON string escaping, one proof of at most 16 KiB before encoding (a8i-2 `MAX_HTTP_PROOF_BYTES`), and the later `keys` table.
+- Where the keys come from under this card: the issuer key and the subject key from the token itself, the issuer checked against the pinned list; the proof key from the caller's verified source, compared with the token's subject; the certificate fingerprint, when there is one, from the connection. Nothing else.
 - Why an envelope now: after the cutover a token carries key ids, and the full subject key (and any delegation keys, if the HTTP path ever accepts them) must arrive beside it in the unsigned `keys` side table of master plan section 5 ("Key identity"), re-hashed on load. The cutover adds `keys` to this struct. No wave card names `CapabilityPresentationRequest` yet: `w1b-keyset-roles-seal.md` leaves the place of each `keys` table to the body freeze, and no card in `cards/` lists this struct (checked 2026-12-11). The plan steward assigns it to a wave 3 card; until a card names it, this is an open item, listed in section 9. With the envelope in place that is one new member, not a new body shape, and the proof binding (a digest of the `capability` string) is unaffected. Until then `deny_unknown_fields` refuses a body that carries `keys`: a spec sample that sends `{capability, keys}` before the cutover gets `400`.
 
 **`src/lib.rs`.** Add `mod capability_handle;` and re-export every public item listed above, plus `CapabilityPresentError` in the existing `pub use authority::{...}` block (line 44) and `CAPABILITY_PRESENT_PATH` in the existing `pub use routes::{...}` block (line 77).
 
-**`README.md`.** Add a "Capability handles" section under "Guarantees": the endpoint, the wire form, the binding rule, and that a content hash never authorises.
+**`README.md`.** Add a "Capability handles" section under "Guarantees": the endpoint, the wire form, the binding rule in these words ("possession of the subject key is proven once, at presentation; mutual TLS then carries the binding; without mutual TLS the subject key is proven again on every use"), the four consequences above, and that a content hash never authorises.
 
 ### `chio-tower` (`crates/protocol/chio-tower`)
 
@@ -327,7 +346,7 @@ Step 1 comes before step 2 so that no proof is verified and no nonce is stored f
 
   The three constructors also hand the registry to the authority: `HttpAuthority::new(..).with_presented_capabilities(registry.clone())` in `new`, the same in `new_ephemeral`, and `builder.presented_capabilities(registry.clone())` in `ChioEvaluatorBuilder::build` (line 400).
 
-  `ChioEvaluator::new` and `new_ephemeral` build an authority with no replay authority, and a8i-2 adds `dpop_replay_authority` to the evaluator builder only. So an evaluator made with `new` or `new_ephemeral` refuses every proof, and on those a capability can be presented only by an mTLS caller. The tower tests that present with a subject proof build their evaluator through `ChioEvaluator::builder()` with a replay authority. State this in the crate README beside the presentation text.
+  `ChioEvaluator::new` and `new_ephemeral` build an authority with no replay authority, and a8i-2 adds `dpop_replay_authority` to the evaluator builder only. So an evaluator made with `new` or `new_ephemeral` refuses every proof, and because every presentation needs a proof, no capability can be presented to it at all, with or without mutual TLS. The tower tests that present with a subject proof build their evaluator through `ChioEvaluator::builder()` with a replay authority. State this in the crate README beside the presentation text.
 
   ```rust
   ```
@@ -352,15 +371,13 @@ Step 1 comes before step 2 so that no proof is verified and no nonce is stored f
   |---|---|---|
   | Method is not `POST` | 405 | `{"error":"method_not_allowed"}` |
   | Body over `MAX_PRESENTED_CAPABILITY_BYTES` | 413 | `{"error":"capability_presentation_too_large"}` |
-  | `Malformed` (empty, not UTF-8, not the envelope, unknown member), or the request has a query string | 400 | `{"error":"capability_presentation_malformed"}` |
-  | a8i-2 proof failure in step 2 | 401 | `{"error":"chio_caller_proof_refused"}` |
-  | `Handle(Unauthenticated)` (no verified source, or proof key is not `capability.subject`) | 401 | `{"error":"capability_presentation_unauthenticated"}` |
-  | `Rejected(_)` | 403 | `{"error":"capability_presentation_rejected"}` |
+  | `Malformed` (empty, not UTF-8, not the envelope, unknown member, `caller_proof` missing), or the request has a query string | 400 | `{"error":"capability_presentation_malformed"}` |
+  | `Rejected(_)` in step 1 (issuer, signature, time or revocation), an a8i-2 proof failure in step 2, or `Handle(Unauthenticated)` in step 3 (no subject proof, including an mTLS peer without one, or proof key is not `capability.subject`) | 401 | `{"error":"capability_presentation_refused"}` |
   | `Handle(BindingQuotaExceeded)` | 429 | `{"error":"capability_presentation_quota"}` |
   | `Handle(StoreFull)`, `Handle(Entropy)`, `Handle(Store)`, `Clock`, `Revocation` | 503 | `{"error":"capability_presentation_unavailable"}` |
   | Success | 200 | the serialized `PresentedCapabilityHandle` |
 
-  The rejection reason is logged with `tracing::warn!` and is not echoed in the body. The handle is never logged. The request body is an envelope, `CapabilityPresentationRequest`: `{"capability": "<token JSON string>", "caller_proof": "<proof>"}`. The handler passes the unverified caller and the body to `evaluator.present_capability`; it does not use the caller that a8i-2's code in `call` authenticated for ordinary requests, because that authentication has no inline proof. See "Request shape and keys" below. Presentation signs no receipt: it performs no protected effect, and every later use of the handle is receipted by the existing path.
+  One answer for three causes (ruled 2026-12-12): a token that fails validation, a proof that fails and a caller with no verified source all get the same status, the same body and the same headers, so a holder of token bytes and no key cannot use this route to learn whether a token is valid and unrevoked. The handler does not pass through a8i-2's `chio_caller_proof_refused` body on this route. The order of the three steps is unchanged: the token is checked first, so a forged token spends no proof nonce. Which of the three causes it was is logged with `tracing::warn!` (cause and capability id only, never the token, the proof or a handle) and is not echoed in the body. The handle is never logged. The request body is an envelope, `CapabilityPresentationRequest`: `{"capability": "<token JSON string>", "caller_proof": "<proof>"}`. The handler passes the unverified caller and the body to `evaluator.present_capability`; it does not use the caller that a8i-2's code in `call` authenticated for ordinary requests, because that authentication has no inline proof. See "Request shape and keys" below. Presentation signs no receipt: it performs no protected effect, and every later use of the handle is receipted by the existing path.
 
 **`src/error.rs`.** Add `CapabilityPresent(String)` to `ChioTowerError` and `impl From<chio_http_core::CapabilityPresentError>`.
 
@@ -370,11 +387,11 @@ Step 1 comes before step 2 so that no proof is verified and no nonce is stored f
 
 ### Spec
 
-**`spec/HTTP-SUBSTRATE.md`.** Replace the unsafe-methods bullet at lines 482-484 and add a subsection "6.1 Capability presentation" that states, normatively: the endpoint and method; the request body is the envelope `{"capability": "<token JSON string>", "caller_proof": "<proof>"}`, `caller_proof` optional for an mTLS caller, with no other member before the cutover; the order token check, then proof, then handle; the size cap; response fields; the `caph1.` wire form; the handle is 32 random bytes and the server stores only its SHA-256 hash; the handle is valid only for the verified source that presented it (the mTLS peer certificate, or a proof of possession under the capability's subject key, which is then required on every use); a caller with neither MUST be refused; lifetime is the smaller of token expiry and 900 seconds; a content hash, token id or token JSON in `X-Chio-Capability` MUST be denied; a capability MUST NOT be read from a query parameter; the status table above.
+**`spec/HTTP-SUBSTRATE.md`.** Replace the unsafe-methods bullet at lines 482-484 and add a subsection "6.1 Capability presentation" that states, normatively: the endpoint and method; the request body is the envelope `{"capability": "<token JSON string>", "caller_proof": "<proof>"}`, both members required, with no other member before the cutover; the order token check, then proof, then handle; the size cap; response fields; the `caph1.` wire form; the handle is 32 random bytes and the server stores only its SHA-256 hash; every presentation MUST carry a proof of possession under the capability's subject key, and a presentation without one MUST be refused, with or without mutual TLS; possession of the subject key is proven once, at presentation, and mutual TLS then carries the binding: a handle presented over mutual TLS is bound to the peer certificate only, resolves for that certificate with or without a later proof, and MUST NOT resolve without that certificate even with a valid proof; a handle presented without mutual TLS is bound to the subject key, MUST be accompanied by a fresh proof on every use, and MUST NOT resolve by certificate alone; lifetime is the smaller of token expiry and 900 seconds; a content hash, token id or token JSON in `X-Chio-Capability` MUST be denied; a capability MUST NOT be read from a query parameter; a server MUST answer a rejected token, a failed proof and a caller with no verified source with the same status, body and headers (`401`, `{"error":"capability_presentation_refused"}`) and MUST NOT disclose which it was to the caller; the status table above.
 
 ## 4. Plan corrections that apply
 
-- Section 5.2, "Capability over HTTP": random 32-byte handle, stored hashed, valid only for the verified source that presented it. The master plan's words are "authenticated session or mTLS identity"; by ruling of 2026-12-11 that means a verified source from a8i (an mTLS peer certificate, a subject proof, or both) and nothing weaker, so a bearer session never binds (section 3); a content hash may identify a token and never authorises one; the query fallback at `chio-tower/src/evaluator.rs:331` is deleted.
+- Section 5.2, "Capability over HTTP": random 32-byte handle, stored hashed, valid only for the verified source that presented it. The master plan's words are "authenticated session or mTLS identity"; by rulings of 2026-12-11 and 2026-12-12 that means: the subject key is proven at every presentation, and the handle binds to the mTLS peer certificate when there is one, else to the subject key; nothing weaker, so a bearer session never binds (section 3); a content hash may identify a token and never authorises one; the query fallback at `chio-tower/src/evaluator.rs:331` is deleted.
 - Section 12, row `ws5-sdks-spec-vectors.md`: "`X-Chio-Capability` carries a bound random handle, not a content hash." The content-hash design in the workstream file is void.
 - Section 5 hash rule: SHA-256 for identifiers and digests outside the signing wrapper. Both hashes in this card are SHA-256.
 - Section 8 negative vectors: "a content hash presented as a capability handle" is covered by the tests below.
@@ -415,14 +432,18 @@ Add in `crates/platform/chio-http-core/src/capability_handle.rs` (`#[cfg(test)] 
 - `bearer_only_caller_cannot_present`
 - `caller_without_a_source_cannot_resolve_a_handle`
 - `subject_proof_handle_is_unknown_on_a_request_without_a_proof`
+- `mtls_peer_without_a_proof_cannot_present`
 - `subject_proof_key_other_than_capability_subject_cannot_present`
-- `both_sources_present_binds_both`
-- `handle_bound_to_both_sources_is_unknown_with_only_the_mtls_source`
-- `handle_bound_to_both_sources_is_unknown_with_only_the_subject_proof`
-- `handle_bound_to_both_sources_is_unknown_on_a_different_mtls_peer`
-- `handle_bound_to_one_source_is_unknown_when_presented_with_both`
+- `presentation_with_mtls_peer_binds_the_certificate_only`
+- `certificate_bound_handle_resolves_on_the_same_peer_without_a_proof`
+- `certificate_bound_handle_resolves_on_the_same_peer_with_a_proof`
+- `certificate_bound_handle_is_unknown_on_another_peer`
+- `certificate_bound_handle_is_unknown_with_a_proof_and_no_peer`
+- `subject_key_bound_handle_is_unknown_by_certificate_alone`
+- `subject_key_bound_handle_is_unknown_from_an_mtls_peer_even_with_a_proof`
+- `fingerprint_and_key_with_equal_bytes_have_different_bindings`
 - `subject_proof_caller_presents_and_resolves`
-- `verified_mtls_caller_presents_and_resolves`
+- `mtls_caller_with_a_proof_presents_and_resolves`
 - `unverified_present_draws_no_entropy_and_stores_nothing`
 - `content_hash_presented_as_handle_is_malformed`
 - `token_json_presented_as_handle_is_malformed`
@@ -433,8 +454,11 @@ Add in `crates/platform/chio-http-core/src/capability_handle.rs` (`#[cfg(test)] 
 - `registry_accepts_ttl_30_and_900`
 - `presentation_body_is_an_envelope_with_capability`
 - `capability_member_must_be_a_string` (an object value is `400`)
-- `token_is_checked_before_the_proof` (token from an untrusted issuer with a valid proof: `403`, and the same proof is then still accepted with a trusted token, so its nonce was not spent)
-- `presentation_with_inline_proof_binds_subject_proof`
+- `token_is_checked_before_the_proof` (token from an untrusted issuer with a valid proof is refused, and the same proof is then still accepted with a trusted token, so its nonce was not spent; the test asserts on the nonce, not on a status that names the cause)
+- `rejected_token_failed_proof_and_no_source_get_one_answer` (an untrusted-issuer token, a revoked token, an expired token, a valid token with a bad proof, and a valid token with no source: each is `401`, and the five responses have byte-identical bodies `{"error":"capability_presentation_refused"}` and the same header names and values)
+- `refusal_cause_is_logged_and_not_in_the_body` (capture the log: the cause is there; the body is the fixed one)
+- `presentation_with_inline_proof_and_no_peer_binds_the_subject_key`
+- `presentation_without_caller_proof_is_400` (with and without an mTLS peer)
 - `presentation_proof_over_another_capability_string_is_401`
 - `presentation_proof_by_a_key_that_is_not_the_subject_is_401`
 - `presentation_ignores_a_proof_handle_header`
@@ -468,7 +492,9 @@ Add in `crates/protocol/chio-tower/src/service.rs` tests:
 - `service_ignores_chio_capability_query_parameter`
 - `present_requires_authenticated_caller`
 - `present_refuses_caller_with_no_verified_source`
-- `present_succeeds_with_mtls_source`
+- `present_with_mtls_and_no_proof_is_refused` (the uniform `401` when the member is present and empty or invalid; `400` when it is missing)
+- `present_with_mtls_and_a_proof_succeeds_and_later_requests_need_no_proof`
+- `handle_bound_to_certificate_a_is_refused_on_certificate_b`
 - `present_succeeds_with_subject_proof_source`
 - `handle_use_is_denied_when_the_source_is_absent_on_a_later_request`
 - `present_rejects_oversized_body_with_413`
@@ -527,6 +553,10 @@ Prints nothing (the pattern is the UTF-8 em dash).
 
 ## 9. Unverified
 
+- **Binding ruling of 2026-12-12.** The fingerprint type inside `VerifiedCallerSource::MtlsPeer` is a8i-1a's and was not re-read; `BindingInput` borrows it and needs it to implement `Serialize`. The matching change in a8i-2 (a presentation with an mTLS peer still needs the inline proof) is with that card's author. A capability whose grant requires a proof on every call was not traced through a certificate-bound handle used with no proof; if `validate_capability_token` refuses such a call, that is the token's own rule and stands.
+
+- The single refusal answer hides the cause in status, body and headers. It does not equalise timing: a rejected token returns before any proof is verified. Whether that difference is measurable by a remote caller, and whether it matters, was not assessed.
+
 - `crate::input::decode` was assumed to apply its strict rules (duplicate keys, depth) to the envelope. Not compiled.
 - The names `PresentedCapabilities`, `PresentedCapabilityError`, `HttpAuthorityBuilder::presented_capabilities`, `ProofCarrier::InlineWithCapability` and `CallerEvidence::new` are as written in a8i-2 (section 3 and "What a8a must do when it merges after this card"), which was not on `origin/main` when this card was written. How the tower service obtains the connection's `chio_tls::PeerCertificate` is a8i-1b's; this card passes on whatever that card gives `call`.
 - **Replay authority.** Not part of this card's answer (a8i-2, replacement ruling).
@@ -534,7 +564,7 @@ Prints nothing (the pattern is the UTF-8 em dash).
 - **`keys` at the cutover.** No card owns adding `keys` to `CapabilityPresentationRequest` (see "Request shape and keys"). Open with the plan steward.
 - The constants (`caph1.`, 900 s, 65,536, 64 per caller) were confirmed by the plan steward on 2026-12-11.
 - The a8i cards were read at their consumer interface blocks and section 3 of a8i-2; they were not on `origin/main` when this card was written, so their names are as written in those cards, not as merged.
-- The per-caller limit of 64 live handles counts by binding. With the proof of possession source that is 64 per subject key.
+- The per-caller limit of 64 live handles counts by binding. That is 64 per peer certificate for handles presented over mutual TLS, and 64 per subject key otherwise.
 - Whether workspace lints deny `unwrap`/`expect` in non-test code was inferred from the style of the files read, not from `Cargo.toml` `[workspace.lints]`.
 - `chio_kernel::rng::OsEntropyRng` and `chio_core_types::rng::Rng` were read at `crates/kernel/chio-kernel/src/rng.rs` and `crates/core/chio-core-types/src/rng.rs:10-19`; that `Rng` is usable as `dyn Rng + Send + Sync` was not compiled.
 - `ClockError`'s path (`chio_security_types::clock::ClockError`) is copied from `HttpAuthorityError::Clock` at `authority.rs:163`; that `chio-tower` can name it was not compiled (it depends on `chio-security-types`).

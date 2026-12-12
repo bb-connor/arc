@@ -97,7 +97,7 @@ Identity rule, both handlers: a handle is bound only to a verified source of the
 
 - Proxy mode (`POST /v1/capabilities/present`): the body is card 1's envelope. Evidence in step 2 is the connection's TLS peer and the inline proof from the body. A request with a query string is `400`.
 - Sidecar mode (`POST /chio/capabilities/present`): step 1 runs on the bytes of `presentation`, which is the agent's whole body, so the sidecar reads `capability` and `caller_proof` out of the same bytes a direct listener would and computes the same digest (SHA-256 of the UTF-8 bytes of the `capability` string). The envelope `caller` is always unverified on input. Evidence in step 2 is no TLS peer and the inline proof. The SDK relay (cards 3a to 3d) refuses a presentation request that has a query string and passes the body through unchanged. `SubjectProof` is the only source in sidecar mode; a deployment whose callers use only mTLS at the application server cannot present through a sidecar.
-- With no verified source the answer is `401`. A proof that fails gets a8i-2's `401` `chio_caller_proof_refused`.
+- One refusal for three causes, in both handlers (ruled 2026-12-12, card 1's table): a token that fails validation, a proof that fails and a caller with no verified source all answer `401` with the one body `{"error":"capability_presentation_refused"}` and the same headers. Neither handler passes through a8i-2's `chio_caller_proof_refused` body or answers `403` for a rejected token. The cause goes to the log only.
 - `ChioHttpRequest.caller_proof` on `/chio/evaluate` is added and verified by a8i-2; this card does not touch it.
 
 Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode: `2 * MAX_PRESENTED_CAPABILITY_BYTES + 32 * 1024`, because JSON string escaping of the embedded body can nearly double it; the embedded `presentation` itself is still held to `MAX_PRESENTED_CAPABILITY_BYTES` by card 1's decode) with `axum::body::to_bytes`, decode with `input::decode_arguments`, and answer with the status table of card 1 section 3 (`405` is produced by axum's method routing). Response headers: `content-type: application/json`, `cache-control: no-store`. The handle and the token are never logged.
@@ -159,17 +159,20 @@ Add in `crates/products/chio-api-protect/src/proxy/tests.rs` (or a new `src/prox
 - `sidecar_present_accepts_evaluate_credential_with_verified_source`
 - `sidecar_present_binds_subject_proof_from_the_inline_proof`
 - `sidecar_present_ignores_a_proof_handle`
-- `sidecar_present_checks_the_token_before_the_proof` (untrusted issuer: `403`, proof nonce not spent)
+- `sidecar_present_checks_the_token_before_the_proof` (untrusted issuer: refused, proof nonce not spent)
+- `present_refusals_are_indistinguishable_in_both_handlers` (for `/v1/capabilities/present` and `/chio/capabilities/present`: rejected token, failed proof and no source each give `401` with byte-identical bodies and the same headers)
 - `sidecar_present_refuses_unknown_member_in_sidecar_body` (`caller_proof` or `caller_proof_handle` beside `presentation`: `400`)
 - `presented_capability_makes_its_subject_known_to_proof_presentation` (`POST /chio/proofs/present` for the capability id: refused before presentation, `201` after)
 - `sidecar_present_ignores_verified_fields_in_envelope_caller`
 - `sidecar_present_refuses_proof_bound_to_another_path`
 - `sidecar_present_refuses_proof_when_presentation_bytes_differ`
 - `sidecar_present_refuses_replayed_proof`
-- `proxy_present_with_mtls_and_proof_binds_both`
+- `proxy_present_with_mtls_and_proof_binds_the_certificate_only` (lead ruling 2026-12-12: the handle then resolves on a later request from the same peer with or without a proof, and is unknown on another peer and on a request with a proof and no peer)
+- `proxy_present_with_mtls_and_no_proof_is_refused` (the uniform `401`)
+- `proxy_present_with_a_proof_by_a_key_that_is_not_the_subject_is_refused`
+- `proxy_handle_bound_to_certificate_a_is_unknown_on_certificate_b`
 - `sidecar_present_refuses_envelope_caller_with_no_verified_source`
 - `proxy_present_refuses_caller_with_no_verified_source`
-- `proxy_present_succeeds_with_mtls_source`
 - `proxy_present_succeeds_with_subject_proof_source`
 - `sidecar_evaluate_with_handle_and_a_different_envelope_source_is_denied`
 - `sidecar_present_binds_handle_to_envelope_caller`
@@ -216,3 +219,7 @@ Prints two route lines.
 - Whether the crate's `README.md` or `ARCHITECTURE.md` mention the capability header (no hit for the header name in a search of `crates/products/chio-api-protect` other than source and tests).
 - The execution nonce header transport is deleted by `a8g-execution-nonce-by-reference.md`, not by this card.
 - `docs/protocols/AGENT-FRAMEWORK-INTEGRATION.md:253` uses `chio_capability` as a Python attribute name, not the query parameter; left alone.
+
+## Binding ruling applied (plan steward, 2026-12-12)
+
+Lead ruling, which replaces "both present binds both" (card 1, section 3, "Binding"): every presentation in both handlers carries a subject proof whose key equals `capability.subject`; a caller with only an mTLS peer cannot present. When the presenting request has an mTLS peer the handle binds to the certificate fingerprint only, otherwise to the subject key. The sidecar handlers call card 1's `for_presentation` and `for_use` and add no binding logic of their own. `proxy_present_succeeds_with_mtls_source` (mTLS with no proof) is deleted, because that presentation is now refused; `proxy_present_with_mtls_and_proof_binds_both` is replaced by the four proxy tests above. In sidecar mode the envelope caller's source is what a8i-2 verified for the agent; the same two rules apply to it.

@@ -155,3 +155,14 @@ The build lane runs these on the branch (not on the Mac).
 - Lines in `spec/PROTOCOL.md` and `CHIO_CERTIFY_GUIDE.md` that show an example response.
 - Whether `transparency` should take the set or the handler should compute the flag; either satisfies the tests.
 - The exact module paths accepted by the `cargo test` filters; the build lane adjusts the filter, not the tests.
+
+## Found by the worker before any code (2026-12-12), ruled by the plan steward
+
+The card said an unpinned current entry reports `Unavailable` to underwriting. Read downstream, that weakens a decision: `Active` with verdict fail and `Revoked` map to Deny today (`chio-underwriting/src/decision.rs:589-639`), while `Unavailable` maps to StepUp under the default policy and to no finding when `require_active_tool_certification` is false. Ruling, replacing that line:
+
+- An unpinned current entry loses only positive evidence. `Active` with verdict pass, and `Superseded`, become `Unavailable` with every optional field `None`.
+- `Revoked`, and `Active` with verdict fail, are reported as they are on main. Revocation is the local operator's act; a fail from an unknown key can only make a decision stricter.
+- No new `UnderwritingCertificationState` variant and no wire change.
+- Required test, table-driven over every (state, verdict, pinned or unpinned, policy flag) combination: the underwriting outcome for an unpinned entry is never less strict than the outcome main gives for the same entry, and never Approve on the strength of an unpinned pass.
+- Docs: one sentence in the certify guide that a stored failing check from a signer that is no longer pinned still denies, and that publishing a new check from a pinned certifier supersedes it. The worker confirms by reading `publish` that a pinned publish does supersede an unpinned current entry; if it does not, stop and report.
+- The credit facility caller (`credit_and_loss.rs:340-365`) counts only `Active`; it gets stricter and needs no change.

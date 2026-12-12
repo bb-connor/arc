@@ -83,8 +83,8 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `c2-lmots-solidity-verifier.md` | Contracts: Solidity verifier, `pq-contracts.yml`, gas script | Released 2026-12-12; starts after c1 merges |
 | `c3-escrow-bond-release.md` | Contracts: escrow and bond settle once on LM-OTS; payees claim separately | Released 2026-12-12 (pull-payment revision); starts after c2 merges |
 | `c4-release-authorization-crate.md` | Contracts: `chio-web3-release` crate; pins the exact operator key id | Final from author; steward read pending; after c3 |
-| `c7-registries-directory-anchor.md` | Contracts: operator directory and permissionless anchor registry; no `ecrecover`, ERC-1271 or EIP-712 left | Written; steward read pending; after c3 |
-| `c6-devnet-qualification-parity.md` | Contracts: devnet qualification rewrite, package hashes, gas budgets, contract half of the parity check | Written; steward read pending; after c7 |
+| `c7-registries-directory-anchor.md` | Contracts: both old registries deleted; a permissionless anchor registry remains; no operator directory (no off-chain reader found); no `ecrecover`, ERC-1271 or EIP-712 left | Written; steward read pending; after c3 |
+| `c6-devnet-qualification-parity.md` | Contracts: devnet qualification rewrite, package hashes, eleven gas budgets, contract half of the parity check | Written; steward read pending; after c7 |
 | c6, c7 | Contracts: devnet qualification and parity script; registries (`ecrecover` removal) | Commissioned |
 | `a8s-operator-files-off-sigstore.md` | Bedrock IAM principals file becomes a Chio-signed envelope with a pinned signer set; tenant policy surface deleted | Released 2026-12-12 (Phase A by lead ruling; normal priority) |
 | CR-2 | Workflow receipt kernel signature deletion: body freeze and cutover, no Phase A card | Paragraph with the kernel author |
@@ -94,3 +94,11 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a8o-2-certification-read-routes.md` | A8: certification read routes carry `signerPinned`; underwriting evidence ignores unpinned entries | Released 2026-12-12; stacked on a8o |
 | `a8p-1-refuse-zero-vendor-signers.md` | A8 security fix: buyer verifier refuses a workflow receipt with no required vendor co-signature | Released 2026-12-12 |
 | `a8t-langgraph-approval-node-removal.md` | A8: delete the LangGraph approval node (latent bypass) | Released 2026-12-12 |
+| `a8u-anchor-proof-bundle-signer-pin.md` | Anchor proof bundle verifies only under a pinned kernel key; report stops claiming a chain read | Released 2026-12-12 (normal priority; callers are tests only) |
+| `a8v-k8s-webhook-tls13.md` | Kubernetes admission webhook: TLS 1.3 only, refuses to start without a certificate (boundary row 21) | Released 2026-12-12 (FIPS API server finding goes to the lead, no fallback) |
+| `a8w-dashboard-dead-pheromone-calls.md` | Dashboard calls to routes the trust service does not have | Commissioned 2026-12-12 |
+| `a8n-shared-handle-store.md` | Handle store trait, SQLite store, single-replica enforcement | Final from author; steward read pending; after a8a, a8a-2, a8i-2 |
+| `a8n-2-postgres-handle-store.md` | PostgreSQL handle store; condition of the release after the alpha | Final from author; steward read pending; after a8n |
+| `a8h-2-deploy-templates-evaluate-credential.md` | Deploy templates and samples supply sidecar credentials from files | Final from author; released when a8h merges |
+| `a7i-trust-web-listener.md` | Trust service public-profile web listener (dashboard, third-party routes, bearer reads) | Commissioned 2026-12-12; TLS joint set |
+| `role-table-rediff.md` | Table, not a card: every registered signed id, its signer and its role or outcome | In progress; counts provisional until the compiled registry dump |

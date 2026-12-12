@@ -39,12 +39,13 @@ From `a8i-2-subject-proof.md` as revised on 2026-12-11 ("Present, then reference
 - **No SDK signs (ruled 2026-12-11).** Clients that act as an agent (examples, smoke scripts, conformance drivers) get their handles from the two commands of `a8a-6-cli-present.md`: `chio capability present --url <base> --token-file <path> --subject-seed-file <path> --replay-authority-file <path>` prints the capability handle; `chio capability prove --url <request url> --method <METHOD> [--body-file <path>] --token-file <path> --subject-seed-file <path> --replay-authority-file <path>` prints a proof handle for one request. Order (a8i-2, "A capability comes first"): `present` once, then `prove` directly before each request; a proof is refused for a capability that was not presented to the same process. The script sends the two values as `X-Chio-Capability` and `x-chio-proof-handle`. The replay authority file is deployment configuration the script is given; it has no default.
 - **Replicas.** Handles live in the memory of one sidecar process. Behind several replicas the capability presentation, each proof presentation and the request that uses them must reach the same replica, or the request is refused with `401`. The README states this; a shared store is the follow-up `a8n-shared-handle-store`, named in a8i-2 and not built.
 - **Docs.** Each package's README section on capabilities states the cost: a caller that uses subject proofs makes one extra round trip per request (present the proof, then send the request); a caller on a deployment that verifies mTLS at a direct listener makes none. In sidecar mode `SubjectProof` is the only verified source (a8i-2).
+- **Docs, TLS (lead ruling 2026-12-12).** This card adds no sentence about `https://` sidecar URLs. The ruled sentence (an https sidecar URL works only against a listener started with the public TLS profile) names the `--tls-profile` option, which `a7c` creates. This card's chain (a7a, a8i-1a, a8h, a8i-2, a8a, then `pq/a8a-joint`) does not include the TLS joint merge and can reach `main` first, so a7c carries the sentence for every SDK README, including the ones this card edits.
 
 ### Header hygiene (all middleware in this card)
 
 A handle is a bearer value for as long as it lives (30 to 900 seconds for a capability handle, 60 seconds for a proof handle). A copy in a log, a trace, an error body or a receipt is a leak. Every middleware in this card must meet this rule, with the tests named in section 7:
 
-- `x-chio-capability` (the handle), `x-chio-proof-handle`, `authorization`, `proxy-authorization`, `cookie` and `x-api-key` are never copied into `ChioHttpRequest.headers`, whatever the package's configuration says.
+- `x-chio-capability` (the handle), `x-chio-proof-handle`, `authorization`, `proxy-authorization`, `x-serverless-authorization` (the Cloud Run platform token header, ruled 2026-12-12), `cookie` and `x-api-key` are never copied into `ChioHttpRequest.headers`, whatever the package's configuration says.
 - None of those values is written to a log line, a trace or span attribute, a metric label, or an error or denial body. Error handling that logs an exception must not log the request's headers with it.
 - `x-chio-capability` and `x-chio-proof-handle` are removed from the request before the application handler runs. Where the framework's request object cannot be changed, the middleware hands the handler a wrapped request without them.
 - `authorization`, `cookie` and `x-api-key` are the application's own credentials. They stay visible to the application handler (it authenticates its users with them); the middleware reads them only to derive the caller label, as today, and never forwards them to the sidecar. A platform bearer (for example a Cloud Run IAM token) arrives as `authorization` and is covered by the same rule.
@@ -60,7 +61,7 @@ Capability-id helper sites (edit 5): `node-http/src/interceptor.ts` `capabilityI
 ### TypeScript (`sdks/typescript/packages`)
 
 - `node-http/src/interceptor.ts`: the relay goes at the top of `interceptNodeRequest` (line 285) and `interceptWebRequest` (line 386), which the express, fastify and elysia packages reach; delete the `chio_capability` handling at lines 98-116 and 405-407 (query scan, duplicate check, `RequestInputError`); header-only extraction; add the presentation relay; replace the suggestion strings at lines 357 and 462.
-- `node-http/src/interceptor.ts`, `CREDENTIAL_HEADER_DENYLIST` (lines 225-233): the set already keeps `x-chio-capability` and `x-chio-capability-token` out of the headers copied into `ChioHttpRequest.headers`. Keep both and add `"x-chio-proof-handle"` and `"x-chio-capability-handle"` (the Envoy header name of a8a-5), so no handle is copied into the evaluated header map or a receipt. Test: `handle_headers_are_not_copied_into_request_headers`.
+- `node-http/src/interceptor.ts`, `CREDENTIAL_HEADER_DENYLIST` (lines 225-233): the set already keeps `x-chio-capability` and `x-chio-capability-token` out of the headers copied into `ChioHttpRequest.headers`. Keep both and add `"x-chio-proof-handle"`, `"x-chio-capability-handle"` (the Envoy header name of a8a-5) and `"x-serverless-authorization"` (the header that carries the platform identity token on Cloud Run), so no handle is copied into the evaluated header map or a receipt. Test: `handle_headers_are_not_copied_into_request_headers`.
 - `node-http/src/sidecar-client.ts`: on `ChioSidecarClient` (line 55), `evaluate(request: ChioHttpRequest, capabilityToken?: string)` (line 68) renames its second parameter `capabilityHandle`; line 79 sends it. Add `async presentCapability(caller: CallerIdentity, tokenJson: string): Promise<PresentedCapabilityHandle>`, which throws `SidecarError` on a non-2xx answer with the sidecar's status in `statusCode`, and export `interface PresentedCapabilityHandle { handle: string; capability_id: string; expires_at: number }`.
 - `node-http/test/interceptor.test.ts`: tests below.
 - `fastify/src/plugin.ts`: line 172 becomes `rawHeaders["x-chio-capability"] ?? undefined`; suggestion at line 213; presentation relay registered as a route hook.
@@ -70,7 +71,9 @@ Capability-id helper sites (edit 5): `node-http/src/interceptor.ts` `capabilityI
 
 ### Examples
 
-Each smoke script that sends token JSON in the header or the query first posts the token to `/v1/capabilities/present` as the envelope `{"capability": <token object>}` with `curl --data-binary`, reads `handle` from the JSON reply, and sends it in the header. Each has exactly one line that names the header today.
+Each smoke script that sends token JSON in the header or the query gets its handles from the two a8a-6 commands instead ("No SDK signs" above): `chio capability present` once, then `chio capability prove` directly before each governed request, and it sends the two printed values as `X-Chio-Capability` and `x-chio-proof-handle`. No script builds the presentation envelope or a proof by hand. Each has exactly one line that names the header today.
+
+The scripts need a subject key they hold. Today the shared helper `issue_demo_capability` (`examples/_shared/hello-http-common.sh`, line 142) issues every demo capability to the subject `"00" * 32`, a public key nobody holds the private half of, so no proof can be made for it and, on a plaintext loopback listener, nothing can present it. Which card changes that helper to issue to a key the script generated, and how the script gets the public key for its seed file, is open (section 9); the scripts below do not work until it is settled.
 
 - `examples/hello-elysia/smoke.sh`
 - `examples/hello-elysia/ARCHITECTURE.md`
@@ -134,7 +137,7 @@ Add, per package, with these names in the language's test naming style (shown in
 - `second_use_of_a_proof_handle_is_relayed_as_401` (the sidecar double answers the first call `200` and the second `401` `chio_caller_proof_refused`; the middleware calls it both times and relays the `401`)
 - `present_route_refuses_query_string`
 - `middleware_never_sets_verified_on_the_caller`
-- `handles_and_credentials_are_never_in_the_evaluated_header_map` (send `x-chio-capability`, `x-chio-proof-handle`, `authorization`, `proxy-authorization`, `cookie`, `x-api-key`; assert none is a key of `headers` in the request the sidecar double received, also with each of them named in the package's header configuration where it has one)
+- `handles_and_credentials_are_never_in_the_evaluated_header_map` (send `x-chio-capability`, `x-chio-proof-handle`, `authorization`, `proxy-authorization`, `x-serverless-authorization`, `cookie`, `x-api-key`; assert none is a key of `headers` in the request the sidecar double received, also with each of them named in the package's header configuration where it has one)
 - `handle_headers_are_removed_before_the_application_handler` (the handler sees neither `x-chio-capability` nor `x-chio-proof-handle`, and still sees `authorization`)
 - `handles_do_not_appear_in_logs_or_error_bodies` (capture the package's logger and the response body on allow, deny, sidecar error and sidecar unreachable; assert the two handle values and the bearer value appear in none)
 
@@ -172,6 +175,8 @@ Prints a count of at least 1 for each file.
 Each exits 0.
 
 ## 9. Unverified
+
+- **Open, needs a ruling:** the shared example helper issues demo capabilities to an all-zero subject key (`examples/_shared/hello-http-common.sh:142`). The smoke scripts in this card can present nothing until the helper issues to a key the script holds. No a8a card owns that file, and no command that prints the public key for a subject seed file was found in `chio-cli` (not searched beyond `src/cli/types.rs`).
 
 - In each SDK file the lines returned by `git grep` for the header name, the query name and the capability-id helper were read, plus the class and function declarations and the client constructors. Function bodies were not read: where each framework lets a middleware answer a request itself, and how each client reports a non-2xx answer, are the worker's to confirm in the file.
 - **Where a script or driver gets a proof.** From the commands of `a8a-6-cli-present.md`. That card was written from the a8i-2 and a8a cards, not from merged code; if a command name or option differs on the joint branch, the joint branch wins.
