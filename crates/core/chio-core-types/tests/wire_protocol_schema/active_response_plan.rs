@@ -40,10 +40,8 @@ fn with(base: &Value, field: &str, value: Value) -> Value {
 #[test]
 fn active_response_schema_matches_native_plan_bounds() {
     let base = fixture("active-response-intent");
-    assert!(
-        native_accepts(&base),
-        "native validator rejected the base plan"
-    );
+    serde_json::from_value::<GovernedResponsePlanIntentBody>(base.clone())
+        .expect("native validator rejected the base plan");
     assert!(schema_accepts(&base), "schema rejected the base plan");
 
     // Match native Unicode White_Space, not ECMAScript's broader `\s` class.
@@ -155,5 +153,33 @@ fn active_response_schema_matches_native_plan_bounds() {
             "native validator accepted {label}"
         );
         assert!(!schema_accepts(&instance), "schema accepted {label}");
+    }
+}
+
+#[path = "../support/active_response_keys.rs"]
+mod active_response_keys;
+
+#[test]
+fn active_response_executor_subject_matches_public_key_wire() {
+    let base = fixture("active-response-intent");
+    let invalid_effect = fixture("active-response-intent-with-nonstring-effect");
+    assert_eq!(invalid_effect, with(&base, "ordered_effects", json!([7])));
+    assert!(!native_accepts(&invalid_effect));
+    assert!(!schema_accepts(&invalid_effect));
+    let text = base["executor_subject"].as_str().expect("executor key");
+    // Same ML-DSA-87 public key as tests/kat_signer.rs (seed 00 through 1f).
+    // Schema shape alone does not establish key identity.
+    let key = chio_core_types::PublicKey::from_text(text).expect("canonical fixture key");
+    assert_eq!(key.to_text(), text);
+    assert_eq!(
+        chio_core_types::sha256_hex(key.as_bytes()),
+        "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
+    );
+    assert!(native_accepts(&base));
+    assert!(schema_accepts(&base));
+    for (name, malformed) in active_response_keys::malformed_keys(text) {
+        let case = with(&base, "executor_subject", json!(malformed));
+        assert!(!native_accepts(&case), "native accepted {name}");
+        assert!(!schema_accepts(&case), "schema accepted {name}");
     }
 }

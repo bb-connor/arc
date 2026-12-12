@@ -460,3 +460,40 @@ fn placeholder_case_signatures_are_refused() {
     }
     assert!(refused > 0);
 }
+
+#[path = "support/active_response_keys.rs"]
+mod active_response_keys;
+
+#[test]
+fn active_response_generated_executor_matches_native() {
+    let corpus: Value =
+        serde_json::from_str(&fs::read_to_string(corpus_path()).expect("read protocol fixtures"))
+            .expect("parse protocol fixtures");
+    let cases = corpus["cases"].as_array().expect("cases");
+    let base = cases
+        .iter()
+        .find(|case| case["name"] == "active-response-intent")
+        .expect("active response positive")["instance"]
+        .clone();
+    let parse = |body: &Value| {
+        let wrapped = generated_instance(ACTIVE_RESPONSE_SCHEMA, body.clone());
+        parse_generated(ACTIVE_RESPONSE_SCHEMA, Wire::Value(&wrapped))
+    };
+    let roundtrip = parse(&base).expect("generated active response accepts canonical key");
+    assert_eq!(roundtrip["body"]["value"], base);
+    let text = base["executor_subject"].as_str().expect("executor key");
+    let native = chio_core_types::PublicKey::from_text(text).expect("native executor key");
+    assert_eq!(native.to_text(), text);
+    let mut nonstring = base.clone();
+    nonstring["ordered_effects"] = json!([7]);
+    assert!(parse(&nonstring).is_err());
+    for (name, malformed) in active_response_keys::malformed_keys(text) {
+        assert!(
+            chio_core_types::PublicKey::from_text(&malformed).is_err(),
+            "native accepted {name}"
+        );
+        let mut body = base.clone();
+        body["executor_subject"] = json!(malformed);
+        assert!(parse(&body).is_err(), "generated accepted {name}");
+    }
+}
