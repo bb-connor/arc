@@ -1,3 +1,7 @@
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner, Signature};
+use chio_core_types::receipt::lineage::SignedBodyRef;
+use chio_core_types::{Error, Result};
+
 use chio_core_types::capability::{
     attenuation::{DelegationLink, DelegationLinkBody},
     governance::{
@@ -390,31 +394,144 @@ fn session_anchor_sign_rejects_embedded_kernel_key_mismatch() -> chio_core_types
     Ok(())
 }
 
+fn export_signer(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Receipt,
+        std::sync::Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
+}
+
 #[test]
-fn export_envelope_carries_the_signer_key_and_verifies() -> chio_core_types::Result<()> {
-    let keypair = Keypair::from_seed(&[88_u8; 32]);
+fn body_ref_is_equal_for_two_signings_of_one_body_by_one_key() -> Result<()> {
+    let signer = export_signer(88);
+    let public = Keypair::from_seed(&[88; 32]).public_key();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, public.clone())])?;
     let body = ExportFixture { value: 9 };
-
-    // Signing is hedged: two envelopes over the same body carry different
-    // signatures, and both must verify under the same key.
-    let first = SignedExportEnvelope::sign(body.clone(), &keypair)?;
-    let second = SignedExportEnvelope::sign(body, &keypair)?;
-
-    assert_eq!(first.body, second.body);
-    assert_eq!(first.signer_key, keypair.public_key());
-    assert_eq!(second.signer_key, keypair.public_key());
-    for envelope in [&first, &second] {
-        assert!(envelope.verify_signature(&keypair.public_key())?);
-        assert!(!envelope.verify_signature(&Keypair::from_seed(&[89_u8; 32]).public_key())?);
+    let first = SignedExportEnvelope::sign(body.clone(), &signer)?;
+    let second = SignedExportEnvelope::sign(body, &signer)?;
+    let reference = first.body_ref()?;
+    for envelope in [first, second] {
+        assert_eq!(envelope.signer, public.id());
+        assert_eq!(envelope.body_ref()?, reference);
+        assert_eq!(envelope.verify(&keys)?.body_ref(), reference);
     }
     Ok(())
 }
 
 #[test]
-fn export_envelope_refuses_an_unregistered_payload_id() {
-    let keypair = Keypair::from_seed(&[88_u8; 32]);
+fn body_ref_differs_when_the_same_body_is_signed_by_another_key() -> Result<()> {
+    let body = ExportFixture { value: 9 };
+    let first = SignedExportEnvelope::sign(body.clone(), &export_signer(88))?;
+    let second = SignedExportEnvelope::sign(body, &export_signer(89))?;
+    assert_ne!(first.body_ref()?, second.body_ref()?);
+    Ok(())
+}
+
+#[test]
+fn no_identifier_depends_on_signature_bytes() -> Result<()> {
+    let mut envelope = SignedExportEnvelope::sign(ExportFixture { value: 9 }, &export_signer(88))?;
+    let reference = envelope.body_ref()?;
+    let mut bytes = *envelope.signature.as_bytes();
+    bytes[0] ^= 1;
+    envelope.signature = Signature::from_bytes(&bytes)?;
+    assert_eq!(envelope.body_ref()?, reference);
+    envelope.body.value += 1;
+    assert_ne!(envelope.body_ref()?, reference);
+    Ok(())
+}
+
+#[test]
+fn body_ref_binds_schema_raw_key_id_and_canonical_body() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let envelope = SignedExportEnvelope::sign(ExportFixture { value: 9 }, &export_signer(88))?;
+    let expected = Sha256::new()
+        .chain_update(b"chio.signed-body-ref.v1\0")
+        .chain_update(Sha256::digest(ExportFixture::SCHEMA_ID.as_bytes()))
+        .chain_update(envelope.signer.as_bytes())
+        .chain_update(Sha256::digest(br#"{"value":9}"#))
+        .finalize();
+    let reference = envelope.body_ref()?;
+    assert_eq!(serde_json::to_value(reference)?, hex::encode(expected));
+    assert_eq!(
+        serde_json::from_value::<SignedBodyRef>(serde_json::to_value(reference)?)?,
+        reference
+    );
+    for invalid in [
+        "A".repeat(64),
+        "a".repeat(63),
+        "g".repeat(64),
+        format!("0x{reference}"),
+    ] {
+        assert!(serde_json::from_value::<SignedBodyRef>(invalid.into()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn verify_as_requires_the_expected_party_and_side_key() -> Result<()> {
+    let body = ExportFixture { value: 9 };
+    let envelope = SignedExportEnvelope::sign(body.clone(), &export_signer(88))?;
+    let public = Keypair::from_seed(&[88; 32]).public_key();
+    let expected = public.id();
+    let other = Keypair::from_seed(&[89; 32]).public_key();
+    let side = KeySet::from_untrusted_keys([public, other.clone()])?;
     assert!(matches!(
-        SignedExportEnvelope::sign(UnregisteredExportFixture { value: 9 }, &keypair),
+        envelope.clone().verify_as(&other.id(), &side),
+        Err(Error::SignerKeyMismatch)
+    ));
+    assert!(matches!(
+        envelope.clone().verify_as(&expected, &KeySet::default()),
+        Err(Error::UnresolvedSigner {
+            role: AuthorityRole::Receipt
+        })
+    ));
+    let mut tampered = envelope.clone();
+    tampered.body.value += 1;
+    assert!(matches!(
+        tampered.verify_as(&expected, &side),
+        Err(Error::SignatureRejected)
+    ));
+    assert_eq!(envelope.verify_as(&expected, &side)?.into_body(), body);
+    Ok(())
+}
+
+#[test]
+fn side_key_that_hashes_to_another_id_is_refused() {
+    let claimed = Keypair::from_seed(&[88; 32]).public_key().id();
+    let other = Keypair::from_seed(&[89; 32]).public_key();
+    assert!(matches!(
+        KeySet::from_untrusted_entries([(claimed, other)]),
+        Err(Error::InvalidKeyId(_))
+    ));
+}
+
+#[test]
+fn duplicate_side_key_id_is_refused() {
+    let key = Keypair::from_seed(&[88; 32]).public_key();
+    assert!(matches!(
+        KeySet::from_untrusted_keys([key.clone(), key]),
+        Err(Error::InvalidKeyId(_))
+    ));
+}
+
+#[test]
+fn export_envelope_refuses_a_signer_outside_the_schema_role() {
+    let signer = RoleSigner::new(
+        AuthorityRole::Subject,
+        std::sync::Arc::new(Keypair::from_seed(&[88; 32])),
+    );
+    assert!(matches!(
+        SignedExportEnvelope::sign(ExportFixture { value: 9 }, &signer),
+        Err(Error::RoleRefusedSchema {
+            role: AuthorityRole::Subject
+        })
+    ));
+}
+
+#[test]
+fn export_envelope_refuses_an_unregistered_payload_id() {
+    assert!(matches!(
+        SignedExportEnvelope::sign(UnregisteredExportFixture { value: 9 }, &export_signer(88)),
         Err(chio_core_types::Error::UnregisteredSchemaId(ref id)) if id == "chio.unregistered-export-fixture.v1"
     ));
 }
@@ -425,7 +542,8 @@ struct ExportFixture {
 }
 
 impl SignedExportPayload for ExportFixture {
-    const SCHEMA_ID: &'static str = chio_core_types::CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA;
+    const SCHEMA_ID: &'static str =
+        chio_core_types::receipt::evidence::EVIDENCE_EXPORT_COMMITMENT_SCHEMA;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

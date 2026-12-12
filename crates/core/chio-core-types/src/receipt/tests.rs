@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 #[path = "tests/backend_identity.rs"]
 mod backend_identity;
 
@@ -34,7 +32,6 @@ use super::{
     lineage::{
         ChildRequestReceipt, ChildRequestReceiptBody, ReceiptLineageEndpoints,
         ReceiptLineageRelationKind, ReceiptLineageStatement, ReceiptLineageStatementBody,
-        SignedExportEnvelope,
     },
     metadata::{ActorRef, GuardEvidence, ReceiptAttributionMetadata, ReceiptSemanticFields},
     signing::{
@@ -456,26 +453,106 @@ fn mediated_receipt_requires_decision() {
     assert!(err.to_string().contains("mediated_decision"));
 }
 
-#[test]
-fn signed_export_envelope_roundtrip() {
+mod envelope_roles {
+    use serde::{Deserialize, Serialize};
+
+    use crate::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, VERIFY_CALLS,
+    };
+    use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload, VerifiedExport};
+    use crate::{Error, Result};
+
     #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
     struct ExampleExport {
-        schema: String,
         exported_at: u64,
     }
 
-    impl super::lineage::SignedExportPayload for ExampleExport {
-        const SCHEMA_ID: &'static str = crate::CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA;
+    impl SignedExportPayload for ExampleExport {
+        const SCHEMA_ID: &'static str = crate::receipt::evidence::EVIDENCE_EXPORT_COMMITMENT_SCHEMA;
     }
 
-    let kp = Keypair::generate();
-    let export = ExampleExport {
-        schema: "chio.example-export.v1".to_string(),
-        exported_at: 1_710_000_000,
-    };
-    let envelope = SignedExportEnvelope::sign(export.clone(), &kp).unwrap();
-    assert_eq!(envelope.body, export);
-    assert!(envelope.verify_signature(&kp.public_key()).unwrap());
+    fn fixture() -> Result<(SignedExportEnvelope<ExampleExport>, PublicKey)> {
+        let kp = Keypair::from_seed(&[82; 32]);
+        let public = kp.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Receipt, std::sync::Arc::new(kp));
+        let envelope = SignedExportEnvelope::sign(
+            ExampleExport {
+                exported_at: 1_710_000_000,
+            },
+            &signer,
+        )?;
+        Ok((envelope, public))
+    }
+
+    fn counted_verify(
+        envelope: SignedExportEnvelope<ExampleExport>,
+        keys: &DisjointRoleKeys,
+        expected: usize,
+    ) -> Result<VerifiedExport<ExampleExport>> {
+        // Exclude signing self-checks. The counter sits at backend::verify.
+        let before = VERIFY_CALLS.get();
+        let result = envelope.verify(keys);
+        assert_eq!(VERIFY_CALLS.get() - before, expected);
+        result
+    }
+
+    #[test]
+    fn signed_export_envelope_roundtrip() -> Result<()> {
+        let (envelope, public) = fixture()?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, public.clone())])?;
+        let mut wire = serde_json::to_value(&envelope)?;
+        assert_eq!(wire["signer"], public.id().to_hex());
+        let decoded = serde_json::from_value(wire.clone())?;
+        let verified = counted_verify(decoded, &keys, 1)?;
+        assert_eq!(verified.body(), &envelope.body);
+        assert_eq!(verified.body_ref(), envelope.body_ref()?);
+        wire["signerKey"] = serde_json::to_value(public)?;
+        assert!(serde_json::from_value::<SignedExportEnvelope<ExampleExport>>(wire).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn envelope_signed_by_an_unresolved_key_id_is_refused_before_verification() -> Result<()> {
+        let (envelope, _) = fixture()?;
+        let other = Keypair::from_seed(&[83; 32]).public_key();
+        for keys in [
+            DisjointRoleKeys::from_pins([])?,
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, other)])?,
+        ] {
+            assert!(matches!(
+                counted_verify(envelope.clone(), &keys, 0),
+                Err(Error::UnresolvedSigner {
+                    role: AuthorityRole::Receipt
+                })
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn envelope_role_mismatch_is_refused() -> Result<()> {
+        let (envelope, public) = fixture()?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, public)])?;
+        assert!(matches!(
+            counted_verify(envelope, &keys, 0),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::Receipt
+            })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn resolved_signer_with_invalid_signature_is_rejected() -> Result<()> {
+        let (mut envelope, public) = fixture()?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, public)])?;
+        envelope.body.exported_at += 1;
+        assert!(matches!(
+            counted_verify(envelope, &keys, 1),
+            Err(Error::SignatureRejected)
+        ));
+        Ok(())
+    }
 }
 
 #[test]

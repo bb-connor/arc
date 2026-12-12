@@ -83,11 +83,15 @@ fn signed_export_envelope_stamps_the_signing_identity() -> Result<()> {
     #[derive(Clone, serde::Serialize)]
     struct RotatedExport(&'static str);
     impl crate::receipt::lineage::SignedExportPayload for RotatedExport {
-        const SCHEMA_ID: &'static str = crate::CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA;
+        const SCHEMA_ID: &'static str = crate::receipt::evidence::EVIDENCE_EXPORT_COMMITMENT_SCHEMA;
     }
-    let envelope = SignedExportEnvelope::sign(RotatedExport("export-rotated"), &signer_key)?;
-    assert_eq!(envelope.signer_key, signer_key.public_key());
-    assert!(envelope.verify_signature(&signer_key.public_key())?);
+    use crate::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+    let public = signer_key.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Receipt, std::sync::Arc::new(signer_key));
+    let envelope = SignedExportEnvelope::sign(RotatedExport("export-rotated"), &signer)?;
+    assert_eq!(envelope.signer, public.id());
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, public.clone())])?;
+    assert_eq!(*envelope.verify(&keys)?.signer(), public.id());
     Ok(())
 }
 
