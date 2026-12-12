@@ -32,6 +32,11 @@ The returned invocation contains:
 
 - `response`: the Bedrock response object.
 - `receipt`: a Chio receipt-compatible dictionary.
+
+Pending card a8ad: receipts are issued only through an issuer backed by a
+Chio kernel, and verified only under a trusted kernel key set that the
+caller supplies. The client has no default signing or verifying key, and it
+raises before any check when the trusted set is empty.
 - `metering`: a Marketplace metering callback payload.
 
 The SDK currently supports only the `us-east-1` region.
