@@ -22,12 +22,14 @@
 //! checks over an in-memory capability token. Revocation stores, delegation
 //! lineage joins, and transport-bound subject proof remain excluded surfaces.
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 
 use chio_core_types::capability::{
     aggregate_invocation::verify_aggregate_invocation_budget,
     attenuation::{validate_delegation_chain, ScopeHash},
+    caveat::CapabilitySecurityBinding,
     cumulative_approval::verify_cumulative_approval_constraints,
     features::{CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET},
     scope::ChioScope,
@@ -83,8 +85,13 @@ pub struct VerifiedCapability {
     /// The sibling-sum admission the verified token requests, when it is
     /// delegated.
     delegated_budget: Option<DelegatedBudget>,
+    /// Signed link count, retained for receipt attribution.
+    delegation_depth: usize,
     /// The security-context binding state of the verified token.
     security_binding: SecurityBindingState,
+    /// Set only after checking the negotiated lineage against the issuer's
+    /// independent scope pin. A local verification cannot set this.
+    verified_body: Option<chio_core_types::Hash>,
     /// The verified token carries an aggregate invocation budget.
     aggregate_budget: bool,
     /// The verified token's scope carries a cumulative approval budget.
@@ -102,15 +109,26 @@ pub(crate) struct DelegatedBudget {
 }
 
 /// Security-context binding carried by the verified token's caveats.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum SecurityBindingState {
     /// No caveat binds a security context.
     Absent,
     /// Exactly one caveat binds a security context.
-    Bound,
+    Bound(Box<CapabilitySecurityBinding>),
     /// The caveats do not decode to at most one binding; the reason is kept
     /// for the deny text.
     Invalid(String),
+}
+
+// Diagnostics must not expose the signed session, principal or workload.
+impl core::fmt::Debug for SecurityBindingState {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Absent => "Absent",
+            Self::Bound(_) => "Bound",
+            Self::Invalid(_) => "Invalid",
+        })
+    }
 }
 
 impl VerifiedCapability {
@@ -146,6 +164,20 @@ impl VerifiedCapability {
     }
     pub(crate) fn delegated_budget(&self) -> Option<&DelegatedBudget> {
         self.delegated_budget.as_ref()
+    }
+    pub(crate) fn has_full_verification(&self) -> bool {
+        self.verified_body.is_some()
+    }
+
+    /// Compare two independently verified copies of the same signed input
+    /// across native admission and dispatch. Excludes the issuer's outer
+    /// signature and the evaluation clock. Two local checks are insufficient.
+    #[must_use]
+    pub fn same_verified_body(&self, other: &Self) -> bool {
+        self.verified_body.is_some() && self.verified_body == other.verified_body
+    }
+    pub(crate) fn delegation_depth(&self) -> usize {
+        self.delegation_depth
     }
     pub(crate) fn security_binding(&self) -> &SecurityBindingState {
         &self.security_binding
@@ -321,7 +353,7 @@ fn verify_capability_base(
 
     let security_binding = match token.security_binding() {
         Ok(None) => SecurityBindingState::Absent,
-        Ok(Some(_)) => SecurityBindingState::Bound,
+        Ok(Some(binding)) => SecurityBindingState::Bound(Box::new(binding)),
         Err(error) => SecurityBindingState::Invalid(error.to_string()),
     };
     let delegated_budget = token
@@ -344,7 +376,9 @@ fn verify_capability_base(
             expires_at: token.expires_at,
             evaluated_at: now,
             delegated_budget,
+            delegation_depth: token.delegation_chain.len(),
             security_binding,
+            verified_body: None,
             aggregate_budget: token.aggregate_invocation_budget.is_some(),
             cumulative_approval: token.scope.has_cumulative_approval(),
         },
@@ -566,7 +600,7 @@ pub fn verify_capability_full_with_evidence(
     let aggregate_budget_enabled = peer.supports(AGGREGATE_INVOCATION_BUDGET);
     let cumulative_approval_enabled = peer.supports(CUMULATIVE_APPROVAL_BUDGET);
     let BaseVerification {
-        verified,
+        mut verified,
         issuer_key,
     } = verify_capability_base(
         token,
@@ -608,6 +642,12 @@ pub fn verify_capability_full_with_evidence(
         verify_delegation_chain_shape(token)?;
         lineage::verify_signed_lineage(token, lineage, keys, clock, features, trust_root)?;
     }
+    // A capability id and grant projection do not identify the signed
+    // caveats, delegation prefix or share. Capture the full signing input
+    // before mutating budgets. This comparison is local to the two checks.
+    let canonical = chio_core_types::crypto::canonical_json_bytes(&token.signing_body())
+        .map_err(map_optional_feature_error)?;
+    verified.verified_body = Some(chio_core_types::sha256(&canonical));
     admit_delegated_budget(&verified, budgets)?;
     Ok(verified)
 }

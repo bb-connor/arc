@@ -418,7 +418,7 @@ fn finish_verified_evaluation(
     // evaluation has no such context and must refuse before guards or budgets.
     // Every value read from here on comes from the verified capability.
     match verified.security_binding() {
-        SecurityBindingState::Bound => {
+        SecurityBindingState::Bound(_) => {
             return deny(
                 KernelCoreError::UnsupportedCapabilityFeature {
                     feature: "authenticated security context".to_string(),
@@ -1222,7 +1222,13 @@ mod tests {
 
         // The verifier records the binding of the token it verified.
         let verified = crate::verify_capability(&bound, &keys, &clock).unwrap();
-        assert_eq!(verified.security_binding(), &SecurityBindingState::Bound);
+        let SecurityBindingState::Bound(signed) = verified.security_binding() else {
+            panic!("expected a verified security binding");
+        };
+        assert_eq!(
+            Some(signed.as_ref()),
+            bound.security_binding().unwrap().as_ref()
+        );
         let unbound = direct_capability(&issuer, &subject);
         let verified_unbound = crate::verify_capability(&unbound, &keys, &clock).unwrap();
         assert_eq!(
@@ -1248,7 +1254,7 @@ mod tests {
             finish_verified_evaluation(input(), verified_unbound.clone(), &mut budgets).is_allow()
         );
         let mut flagged = verified_unbound;
-        flagged.set_security_binding_for_test(SecurityBindingState::Bound);
+        flagged.set_security_binding_for_test(verified.security_binding().clone());
         let verdict = finish_verified_evaluation(input(), flagged, &mut budgets);
         assert!(verdict.is_deny());
         assert!(verdict.verified.is_none());

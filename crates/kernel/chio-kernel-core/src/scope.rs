@@ -152,7 +152,7 @@ pub fn resolve_capability_grants<'a>(
     Ok(matches)
 }
 
-fn grant_covers(
+pub(crate) fn grant_covers(
     grant: &ToolGrant,
     tool_name: &str,
     server_id: &str,

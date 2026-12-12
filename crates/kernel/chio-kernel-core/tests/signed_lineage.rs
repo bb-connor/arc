@@ -885,3 +885,129 @@ fn signed_ancestor_identity_and_window_are_checked_after_issuer_authentication()
     }
     Ok(())
 }
+
+#[test]
+fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
+    use chio_core_types::receipt::{
+        body::ChioReceiptBody,
+        decision::{Decision, ToolCallAction},
+        kinds::TrustLevel,
+    };
+    use chio_kernel_core::{
+        evaluate_for_receipt, EvaluateInput, PortableToolCallRequest, ReceiptOperation,
+        ReceiptSigner, ReceiptSigningError,
+    };
+    use serde_json::json;
+
+    let f = fixture()?;
+    let issuer = f.issuer.public_key().id();
+    let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
+    let authorized = scope_hash(&scope(&["read", "write"]))?;
+    let resolver = |id: &KeyId| (*id == issuer).then(|| authorized.clone());
+    let holder = f.leaf.subject;
+    let root_subject = f.root_key.public_key().id();
+    assert_ne!(holder, root_subject);
+    let ancestors = [f.root, f.child];
+    let request = PortableToolCallRequest {
+        request_id: "delegated-read".into(),
+        tool_name: "read".into(),
+        server_id: "server".into(),
+        agent_id: holder.to_hex(),
+        arguments: json!({}),
+    };
+    let key = Keypair::generate();
+    let pinned = key.public_key();
+    let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key));
+    let signer = ReceiptSigner::new(&role).map_err(|e| format!("receipt signer: {e:?}"))?;
+    let admit = || -> Result<chio_kernel_core::ReceiptAdmission> {
+        let (verdict, admission) = evaluate_for_receipt(
+            EvaluateInput {
+                request: &request,
+                capability: &f.leaf,
+                keys: &keys,
+                clock: &FixedClock::new(150),
+                guards: &[],
+                session_filesystem_roots: None,
+            },
+            CapabilityEvidenceContext {
+                features: CapabilityFeatureContext {
+                    peer: &CapabilityNegotiation::v1_default(),
+                    direct_root: None,
+                },
+                ancestors: &ancestors,
+            },
+            &resolver,
+            &mut NoopBudgetRegistry,
+            ReceiptOperation {
+                request_id: &request.request_id,
+                tenant_id: Some("tenant-a"),
+                operation_id: None,
+                signer: pinned.id(),
+            },
+        )
+        .map_err(|e| format!("delegated receipt evaluation: {e:?}"))?;
+        assert!(verdict.is_allow(), "{:?}", verdict.reason);
+        assert_eq!(verdict.matched_grant_index, Some(0));
+        assert_eq!(
+            verdict.verified.as_ref().map(VerifiedCapability::subject),
+            Some(holder)
+        );
+        Ok(admission.ok_or("missing receipt admission")?)
+    };
+
+    let output = br#"{"read":true}"#;
+    let metadata = json!({
+        "receipt_context": {"request_id": request.request_id},
+        "attribution": {
+            "issuer_key": issuer.to_hex(),
+            "subject_key": holder.to_hex(),
+            "grant_index": 0,
+            "delegation_depth": 2
+        }
+    });
+    let body = ChioReceiptBody {
+        id: "delegated-read-nonce".into(),
+        timestamp: 150,
+        capability_id: f.leaf.id.clone(),
+        tool_server: request.server_id.clone(),
+        tool_name: request.tool_name.clone(),
+        action: ToolCallAction::from_parameters(request.arguments.clone())?,
+        decision: Some(Decision::Allow),
+        receipt_kind: Default::default(),
+        boundary_class: Default::default(),
+        observation_outcome: None,
+        tool_origin: Default::default(),
+        redaction_mode: Default::default(),
+        actor_chain: Vec::new(),
+        content_hash: chio_core_types::crypto::sha256_hex(output),
+        policy_hash: "0".repeat(64),
+        evidence: Vec::new(),
+        metadata: Some(metadata.clone()),
+        trust_level: TrustLevel::Mediated,
+        tenant_id: Some("tenant-a".into()),
+        signer: pinned.id(),
+        subject: None,
+    };
+    let receipt = admit()?
+        .sign(body.clone(), &signer, output)
+        .map_err(|e| format!("delegated receipt signing: {e:?}"))?;
+    assert!(receipt.verify_signature_for_subject(&pinned, &holder)?);
+    let signed = receipt.metadata.as_ref().ok_or("missing signed metadata")?;
+    for field in ["attribution", "receipt_context"] {
+        assert_eq!(signed.get(field), metadata.get(field));
+    }
+
+    for (field, value) in [
+        ("subject_key", json!(root_subject.to_hex())),
+        ("delegation_depth", json!(0)),
+    ] {
+        let mut wrong = body.clone();
+        wrong.metadata.as_mut().ok_or("missing metadata")?["attribution"][field] = value;
+        assert_eq!(
+            admit()?.sign(wrong, &signer, output).err(),
+            Some(ReceiptSigningError::AdmissionMismatch),
+            "{field}"
+        );
+    }
+    Ok(())
+}

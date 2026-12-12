@@ -17,7 +17,10 @@ use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_core_types::receipt::{body::ChioReceipt, body::ChioReceiptBody};
 
 mod admission;
-pub use admission::{evaluate_for_receipt, ReceiptAdmission, ReceiptOperation};
+pub use admission::{
+    evaluate_for_receipt, NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission,
+    ReceiptOperation,
+};
 
 /// A signer bound to the `Receipt` role.
 ///

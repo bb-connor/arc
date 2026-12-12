@@ -157,8 +157,8 @@ pub use normalized::{
 };
 pub use receipts::{
     evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
-    sign_receipt_with_handle, ReceiptAdmission, ReceiptOperation, ReceiptSigner,
-    ReceiptSigningError,
+    sign_receipt_with_handle, NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission,
+    ReceiptOperation, ReceiptSigner, ReceiptSigningError,
 };
 #[cfg(feature = "revocation-view")]
 pub use revocation_view::{

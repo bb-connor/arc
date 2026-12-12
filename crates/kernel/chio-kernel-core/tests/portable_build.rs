@@ -1294,6 +1294,17 @@ impl ReceiptCase {
         }
     }
 
+    fn attributed_body(&self) -> ChioReceiptBody {
+        let mut body = self.body();
+        body.metadata.as_mut().unwrap()["attribution"] = json!({
+            "subject_key": self.request.agent_id,
+            "issuer_key": self.issuer.public_key().id().to_hex(),
+            "delegation_depth": 0,
+            "grant_index": 0
+        });
+        body
+    }
+
     fn assert_refused(&self, body: ChioReceiptBody, key: &Keypair, expected: ReceiptSigningError) {
         let counting = CountingSigner::new(key.clone());
         let role = RoleSigner::new(AuthorityRole::Receipt, counting.clone());
@@ -1359,6 +1370,88 @@ fn receipt_admission_binds_subject_before_id_and_agrees_across_signing_paths() {
         direct.metadata.as_ref().unwrap()["chio_receipt_signing_nonce"],
         "fixed-receipt-nonce"
     );
+}
+
+#[test]
+fn receipt_admission_signs_exact_attribution_and_matching_financial_fallback() {
+    let subject = Keypair::generate();
+    let case = ReceiptCase::new(&subject);
+    let subject_id = subject.public_key().id();
+    let pinned = case.receipt_key.public_key();
+    let role = receipt_role_signer(&case.receipt_key);
+    let signer = ReceiptSigner::new(&role).unwrap();
+    for (mut body, financial) in [
+        (case.attributed_body(), false),
+        (case.body(), true),
+        (case.attributed_body(), true),
+    ] {
+        if financial {
+            body.metadata.as_mut().unwrap()["financial"] = json!({"grant_index": 0});
+        }
+        let direct = case
+            .admit()
+            .sign(body.clone(), &signer, RECEIPT_OUTPUT)
+            .unwrap();
+        let handle = ReceiptSigningHandle::from_content_preimage(RECEIPT_OUTPUT.to_vec());
+        let handled = case
+            .admit()
+            .sign_with_handle(body.clone(), &signer, handle)
+            .unwrap();
+        assert_eq!(direct.id, handled.id);
+        for receipt in [&direct, &handled] {
+            assert!(receipt
+                .verify_signature_for_subject(&pinned, &subject_id)
+                .unwrap());
+            for key in ["attribution", "financial"] {
+                assert_eq!(
+                    receipt.metadata.as_ref().unwrap().get(key),
+                    body.metadata.as_ref().unwrap().get(key)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn receipt_admission_rejects_each_contradictory_attribution_field_before_key_lookup() {
+    let case = ReceiptCase::new(&Keypair::generate());
+    let other = case.receipt_key.public_key().id().to_hex();
+    for (field, value) in [
+        ("subject_key", json!(other)),
+        ("issuer_key", json!(other)),
+        ("delegation_depth", json!(1)),
+        ("grant_index", json!(1)),
+        ("principal_id", json!(other)),
+    ] {
+        let mut body = case.attributed_body();
+        body.metadata.as_mut().unwrap()["attribution"][field] = value;
+        case.assert_refused(
+            body,
+            &case.receipt_key,
+            ReceiptSigningError::AdmissionMismatch,
+        );
+    }
+}
+
+#[test]
+fn receipt_admission_checks_financial_grant_with_and_without_attribution() {
+    let case = ReceiptCase::new(&Keypair::generate());
+    for base in [case.body(), case.attributed_body()] {
+        for financial in [
+            json!({"grant_index": 1}),
+            json!({"grant_index": "0"}),
+            json!({"grant_index": 0.0}),
+            json!({}),
+        ] {
+            let mut body = base.clone();
+            body.metadata.as_mut().unwrap()["financial"] = financial;
+            case.assert_refused(
+                body,
+                &case.receipt_key,
+                ReceiptSigningError::AdmissionMismatch,
+            );
+        }
+    }
 }
 
 #[test]

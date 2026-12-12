@@ -379,6 +379,22 @@ fn relay_refuses_an_unqualified_protocol_outbox_even_with_a_matching_operation()
 }
 
 #[test]
+fn portable_relay_cannot_claim_native_evaluation_metadata() -> TestResult {
+    let relay = Relay::new()?;
+    for (field, value) in [
+        ("evaluation_id", "other-evaluation".into()),
+        ("request_namespace_digest", sha256_hex(b"other-namespace")),
+    ] {
+        let mut body = relay.body()?;
+        let metadata = body.metadata.as_mut().ok_or("missing metadata")?;
+        metadata["receipt_context"][field] = json!(value);
+        let id = prepare_receipt_body_for_signing(body.clone())?.id;
+        relay.assert_refused(relay.operation(), body, &id)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_receipt_operation_is_refused_before_guards() -> TestResult {
     let relay = Relay::new()?;
     let valid = relay.operation();
@@ -421,5 +437,108 @@ fn invalid_receipt_operation_is_refused_before_guards() -> TestResult {
     }
     relay.assert_signed(valid, relay.body()?)?;
     assert_eq!(relay.guard.0.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+fn attributed_body(relay: &Relay) -> TestResult<ChioReceiptBody> {
+    let mut body = relay.body()?;
+    // The pinned issuer signed the direct capability with one matching grant.
+    body.metadata.as_mut().ok_or("missing relay metadata")?["attribution"] = json!({
+        "subject_key": relay.subject.to_hex(),
+        "issuer_key": relay.issuer.to_hex(),
+        "delegation_depth": 0,
+        "grant_index": 0,
+    });
+    Ok(body)
+}
+
+fn assert_projection_refused(relay: &Relay, body: ChioReceiptBody) -> TestResult {
+    // Use the ID of this exact proposal. An ID mismatch must not explain the refusal.
+    let id = prepare_receipt_body_for_signing(body.clone())?.id;
+    relay.assert_refused(relay.operation(), body, &id)
+}
+
+#[test]
+fn trusted_relay_checks_each_attribution_field_even_with_a_recomputed_id() -> TestResult {
+    let relay = Relay::new()?;
+    assert_ne!(relay.subject, relay.issuer);
+    let original = attributed_body(&relay)?;
+    relay.assert_signed(relay.operation(), original.clone())?;
+
+    for (field, replacement) in [
+        ("subject_key", json!(relay.issuer.to_hex())),
+        ("issuer_key", json!(relay.subject.to_hex())),
+        ("delegation_depth", json!(1)),
+        ("grant_index", json!(1)),
+    ] {
+        let mut changed = original.clone();
+        changed.metadata.as_mut().ok_or("missing relay metadata")?["attribution"][field] =
+            replacement;
+        assert_projection_refused(&relay, changed)?;
+
+        let mut partial = original.clone();
+        partial.metadata.as_mut().ok_or("missing relay metadata")?["attribution"]
+            .as_object_mut()
+            .ok_or("missing attribution object")?
+            .remove(field)
+            .ok_or("missing original field")?;
+        assert_projection_refused(&relay, partial)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn trusted_relay_refuses_invalid_attribution_despite_valid_financial_grant() -> TestResult {
+    let relay = Relay::new()?;
+    let mut original = attributed_body(&relay)?;
+    original.metadata.as_mut().ok_or("missing relay metadata")?["financial"] =
+        json!({"grant_index": 0});
+    relay.assert_signed(relay.operation(), original.clone())?;
+
+    for malformed in [
+        json!(null),
+        json!({}),
+        json!([relay.subject.to_hex(), relay.issuer.to_hex(), 0, 0]),
+    ] {
+        let mut changed = original.clone();
+        changed.metadata.as_mut().ok_or("missing relay metadata")?["attribution"] = malformed;
+        assert_projection_refused(&relay, changed)?;
+    }
+    for (field, value) in [
+        ("principal_id", json!("unverified-principal")),
+        ("delegation_depth", json!("0")),
+        ("delegation_depth", json!(u64::from(u32::MAX) + 1)),
+        ("grant_index", json!(null)),
+        ("grant_index", json!(1)),
+    ] {
+        let mut changed = original.clone();
+        changed.metadata.as_mut().ok_or("missing relay metadata")?["attribution"][field] = value;
+        assert_projection_refused(&relay, changed)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn trusted_relay_binds_financial_grant_with_and_without_attribution() -> TestResult {
+    let relay = Relay::new()?;
+    for mut original in [relay.body()?, attributed_body(&relay)?] {
+        original.metadata.as_mut().ok_or("missing relay metadata")?["financial"] =
+            json!({"grant_index": 0, "cost_charged": 7});
+        relay.assert_signed(relay.operation(), original.clone())?;
+
+        for financial in [
+            json!({"grant_index": 1, "cost_charged": 7}),
+            json!({"grant_index": u64::from(u32::MAX) + 1}),
+            json!({"grant_index": "0"}),
+            json!({"grant_index": null}),
+            json!({"cost_charged": 7}),
+            json!([0]),
+            json!(null),
+        ] {
+            let mut changed = original.clone();
+            changed.metadata.as_mut().ok_or("missing relay metadata")?["financial"] = financial;
+            assert_projection_refused(&relay, changed)?;
+        }
+    }
     Ok(())
 }

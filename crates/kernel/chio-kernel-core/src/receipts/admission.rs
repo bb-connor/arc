@@ -8,13 +8,18 @@ use chio_core_types::receipt::body::{
 };
 use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::kinds::ReceiptKind;
+use chio_core_types::receipt::metadata::FINANCIAL_METADATA_KEY;
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
+use serde_json::Value;
 
 use super::{check_content, sign_checked_body, ReceiptSigner, ReceiptSigningError};
 use crate::{
     evaluate_full_with_evidence, BudgetRegistry, CapabilityEvidenceContext, EvaluateInput,
     EvaluationVerdict, TrustRootResolver,
 };
+
+mod native;
+pub use native::{NativeReceiptBinding, NativeReceiptSigner};
 
 /// Trusted inputs frozen by the host for this invocation. The host authenticates
 /// the session, proves subject possession and selects the Receipt role key.
@@ -40,6 +45,13 @@ fn valid_text(value: &str, limit: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 impl ReceiptOperation<'_> {
     fn validate(&self, request_id: &str) -> Result<(), ReceiptSigningError> {
         if self.request_id != request_id
@@ -47,12 +59,7 @@ impl ReceiptOperation<'_> {
             || self
                 .tenant_id
                 .is_some_and(|tenant| !valid_text(tenant, 256))
-            || self.operation_id.is_some_and(|id| {
-                id.len() != 64
-                    || !id
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
+            || self.operation_id.is_some_and(|id| !valid_digest(id))
         {
             return Err(ReceiptSigningError::AdmissionMismatch);
         }
@@ -70,9 +77,18 @@ pub struct ReceiptAdmission {
     signer: KeyId,
     capability_id: String,
     subject: KeyId,
+    issuer: KeyId,
+    grant_index: usize,
+    delegation_depth: usize,
+    host_evaluation: Option<HostEvaluation>,
     server_id: String,
     tool_name: String,
     parameter_hash: String,
+}
+
+struct HostEvaluation {
+    namespace: String,
+    evaluation_id: String,
 }
 
 impl core::fmt::Debug for ReceiptAdmission {
@@ -105,7 +121,8 @@ pub fn evaluate_for_receipt(
     if !verdict.is_allow() {
         return Ok((verdict, None));
     }
-    let (Some(verified), Some(_)) = (&verdict.verified, verdict.matched_grant_index) else {
+    let (Some(verified), Some(grant_index)) = (&verdict.verified, verdict.matched_grant_index)
+    else {
         return Err(ReceiptSigningError::AdmissionMismatch);
     };
     let admission = ReceiptAdmission {
@@ -115,6 +132,10 @@ pub fn evaluate_for_receipt(
         signer: operation.signer,
         capability_id: verified.id().to_string(),
         subject: verified.subject(),
+        issuer: verified.issuer(),
+        grant_index,
+        delegation_depth: verified.delegation_depth(),
+        host_evaluation: None,
         server_id: request.server_id.clone(),
         tool_name: request.tool_name.clone(),
         parameter_hash,
@@ -123,6 +144,53 @@ pub fn evaluate_for_receipt(
 }
 
 impl ReceiptAdmission {
+    // The claim log reads both projections. Neither may contradict the
+    // effective capability, even if the other one is absent or correct.
+    fn matches_attribution(&self, metadata: &Value) -> bool {
+        let (Ok(index), Ok(depth)) = (
+            u32::try_from(self.grant_index),
+            u32::try_from(self.delegation_depth),
+        ) else {
+            return false;
+        };
+        let index_matches = |block: &Value| {
+            block.get("grant_index").and_then(Value::as_u64) == Some(u64::from(index))
+        };
+        if metadata
+            .get(FINANCIAL_METADATA_KEY)
+            .is_some_and(|block| !index_matches(block))
+        {
+            return false;
+        }
+        let Some(attribution) = metadata.get("attribution") else {
+            return self.host_evaluation.is_none();
+        };
+        attribution
+            .as_object()
+            .is_some_and(|fields| fields.len() == 4)
+            && index_matches(attribution)
+            && attribution.get("delegation_depth").and_then(Value::as_u64) == Some(u64::from(depth))
+            && attribution.get("subject_key").and_then(Value::as_str)
+                == Some(self.subject.to_hex().as_str())
+            && attribution.get("issuer_key").and_then(Value::as_str)
+                == Some(self.issuer.to_hex().as_str())
+    }
+
+    fn matches_context(&self, context: &Value) -> bool {
+        if context.get("request_id").and_then(Value::as_str) != Some(self.request_id.as_str()) {
+            return false;
+        }
+        let namespace = context.get("request_namespace_digest");
+        let evaluation = context.get("evaluation_id");
+        match &self.host_evaluation {
+            None => namespace.is_none() && evaluation.is_none(),
+            Some(host) => {
+                namespace.and_then(Value::as_str) == Some(host.namespace.as_str())
+                    && evaluation.and_then(Value::as_str) == Some(host.evaluation_id.as_str())
+            }
+        }
+    }
+
     // Metadata is only checked against the independent admission. It can
     // neither identify the subject nor upgrade a portable request to durable.
     fn matches_operation(&self, body: &ChioReceiptBody) -> bool {
@@ -133,15 +201,18 @@ impl ReceiptAdmission {
         // The protocol outbox has a different nested operation format and
         // needs its own original evidence. Never treat it as a plain request.
         if metadata.get("protocol_admission").is_some()
-            || metadata["receipt_context"]["request_id"].as_str() != request_id
+            || !metadata
+                .get("receipt_context")
+                .is_some_and(|context| self.matches_context(context))
+            || !self.matches_attribution(metadata)
         {
             return false;
         }
         match (&self.operation_id, metadata.get("admission_operation")) {
             (None, None) => true,
             (Some(id), Some(record)) => {
-                record["operation_id"].as_str() == Some(id.as_str())
-                    && record["request_id"].as_str() == request_id
+                record.get("operation_id").and_then(Value::as_str) == Some(id.as_str())
+                    && record.get("request_id").and_then(Value::as_str) == request_id
             }
             _ => false,
         }
