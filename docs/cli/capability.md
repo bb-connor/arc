@@ -11,7 +11,8 @@ already names bundle verification (see `proof-verify.md`).
 
 ```
 chio capability present --url <base> --token-file <path> \
-  --subject-seed-file <path> --replay-authority-file <path>
+  --subject-seed-file <path> --replay-authority-file <path> \
+  [--transport-bearer-file <path>]
 ```
 
 The command presents the token once to `POST <base>/v1/capabilities/present`.
@@ -19,12 +20,24 @@ The body is `{"capability": <token>, "caller_proof": "<proof>"}`. The
 command prints the capability handle, `caph1.` followed by 64 lowercase hex
 characters.
 
+### Transport authentication
+
+`--transport-bearer-file <path>` (both commands) sends
+`Authorization: Bearer <file contents>` and no other header. Use it when the
+Chio endpoint sits behind platform authentication, such as Cloud Run IAM. It
+authenticates the hop to the platform only. It proves nothing to Chio, and
+the subject proof does not cover it. The value is read from a file, never
+from an argument, so it stays out of process listings. There is no flag for
+arbitrary headers. `TODO(pq-code)`: specified in card a8a-6 and not built;
+the flag name is pending confirmation by the card author.
+
 ## `chio capability prove`
 
 ```
 chio capability prove --url <request url> --method <METHOD> \
   [--body-file <path>] --token-file <path> \
-  --subject-seed-file <path> --replay-authority-file <path>
+  --subject-seed-file <path> --replay-authority-file <path> \
+  [--transport-bearer-file <path>]
 ```
 
 The command signs one subject proof for the request and sends it to

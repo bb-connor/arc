@@ -189,10 +189,6 @@ The primary live release documents. Auditors and operators start here.
 - [Arena](cli/arena.md) - the `chio arena` subcommand
 - [Replay](cli/replay.md) - the `chio replay` subcommand
 
-## Migrations
-
-- [Attest-verify migration](coordination/attest-verify-migration.md)
-
 ## Custody and weights
 
 - [Passkey issuer](custody/passkey-issuer.md) - hardware-backed passkey issuance for custody

@@ -1,61 +1,73 @@
 # chio-attest-verify
 
-Shared Sigstore verification for Chio artifacts. `AttestVerifier` accepts
-artifact bytes, detached signatures/certificates, or Sigstore bundles and
-returns certificate identity, digest, time, and transparency metadata.
-Tenant policy loading and optional quote backends share this boundary.
+Verification of third-party TEE quotes for Chio. The crate checks a SEV-SNP,
+TDX or Nitro quote against vendor collateral. It then checks that the quote
+binds a Chio kernel key and a receipt root.
+
+Vendors sign these quotes with classical keys. The crate is a boundary crate:
+it reads third-party evidence and is never a Chio signing authority.
+
+## What this crate does not do
+
+- Guard modules. `chio-guard-registry` verifies the publisher's ML-DSA-87
+  signature under the `GuardModule` role.
+- Operator configuration. A file that the operator writes is a Chio-signed
+  artifact under the `OperatorConfig` role. The crate that reads the file
+  verifies it against its configured trusted signer keys. An empty trusted set
+  refuses every file. The Bedrock adapter does this for its IAM principals
+  file (card a8s).
+- Tenant policy. The tenant policy surface is deleted (card a8s).
 
 ## Usage
 
-Check the offline rejection path with explicit operator identity expectations:
-
 ```rust
-use chio_attest_verify::{AttestVerifier, ExpectedIdentity, SigstoreVerifier};
-let verifier = SigstoreVerifier::with_embedded_root()?;
-let expected = ExpectedIdentity::doc_hidden_inline(
-    r"https://example\.com/release", "https://issuer.example.com"
-);
-assert!(verifier.verify_bundle(b"artifact bytes", b"{}", &expected).is_err());
-# Ok::<(), Box<dyn std::error::Error>>(())
+use chio_attest_verify::{expect_report_data, QuoteVerificationContext};
+let context = QuoteVerificationContext::new(&kernel_pk, &receipt_root);
+let report_data: [u8; 64] = context.expected_report_data();
+assert_eq!(report_data, expect_report_data(&kernel_pk, &receipt_root));
 ```
 
-An empty bundle supplies no verification material. Real calls require a
-matching signed bundle and trusted identity. Tenant-aware callers resolve
-identity from policies authenticated by `TenantPolicyLoader::load_signed`.
+The quote backends compare all 64 bytes of the quote's report data with
+this value.
 
 ## Features
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `default` | Yes | Empty; Sigstore and tenant policy APIs remain available. |
-| `pq` | No | Enables ML-DSA dependency and core hybrid signature support. |
-| `tee-quotes` | No | Enables TDX, SEV-SNP, Nitro, and ECDSA quote dependencies. |
-| `kani` | No | Selects software SHA-256 and core Kani support; harnesses require `cfg(kani)`. |
-| `kani-research` | No | Includes `kani` and opt-in unproved crypto research harnesses. |
+| `default` | Yes | Empty. Report-data binding and quote types only. |
+| `tee-quotes` | No | Enables the TDX, SEV-SNP and Nitro backends and their ECDSA dependencies. |
+| `kani` | No | Selects software SHA-256 and core Kani support. Harnesses require `cfg(kani)`. |
+| `kani-research` | No | Includes `kani` and opt-in unproved research harnesses. |
 
 ## Guarantees
 
-- `SigstoreVerifier::verify_bytes` validates Fulcio anchoring, current
-  certificate validity, exact OIDC issuer, anchored SAN regex, and signature.
-- `verify_bundle` hashes artifact bytes and delegates bundle verification,
-  then applies certificate identity checks. JSON is bounded to 16 MiB.
-- Every Sigstore result currently sets `rekor_inclusion_verified = false`.
-  Chio does not independently verify Rekor Merkle inclusion and SET here.
-- `TenantPolicyLoader::load_signed` verifies canonical policy bytes, then
-  checks the declared signing time against its configured age horizon.
+- `expect_report_data` hashes the kernel key and the 32-byte receipt root,
+  then zero-pads the result to 64 bytes.
+- SEV-SNP also pins a 48-byte launch digest. Nitro also checks PCR0 and a
+  five-minute timestamp skew. TDX checks the header vendor, the key type and
+  the TCB recovery id.
+- A quote is freshness-bounded evidence. It never gates loading a key.
 
 ## Status
 
-Implemented Sigstore boundary. Optional quote backends verify signatures,
-report bindings, and selected measurements against supplied collateral.
-Their chain helpers check byte shape/root equality without verifying X.509
-chain signatures; real vendor collateral and hardware acceptance require
-additional validation. TDX has no explicit measurement expectation.
+The quote backends verify signatures, report bindings and selected
+measurements against collateral that the caller supplies. The chain helpers
+compare root bytes only. They do not verify the certificate signatures in the
+chain. Real vendor collateral needs more checks. TDX has no explicit
+measurement expectation.
+
+Planned work (plan WS6):
+
+- Real chain validation for SEV-SNP, TDX and Nitro.
+- Report data that binds the kernel's `KeyId`.
+  `TODO(pq-code)`: the new binding function name is open (card a8s leaves it open).
+- An ML-DSA-87 verification receipt for each verified quote.
+  `TODO(pq-code)`: the receipt type and schema id in code are open (card a8s leaves them open).
 
 ## Related
 
 - [Architecture](ARCHITECTURE.md)
 - [Protocol contract](../../../spec/PROTOCOL.md#41-canonical-json)
-- [chio-weights](../chio-weights/README.md)
+- [chio-guard-registry](../../guards/chio-guard-registry/README.md)
 
 [License](../../../LICENSE)

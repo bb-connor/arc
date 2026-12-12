@@ -2,9 +2,7 @@
 
 LangGraph integration for the [Chio protocol](../../../spec/PROTOCOL.md).
 Plugs into LangGraph's state-graph model so every node transition is
-capability-checked via the Chio sidecar kernel, and HITL approval nodes
-bridge LangGraph's `interrupt()` pause/resume cycle to Chio's
-`Verdict::PendingApproval` path.
+capability-checked via the Chio sidecar kernel.
 
 ## Install
 
@@ -98,8 +96,8 @@ tools, or interpret tool output as LangGraph `Command` objects. Keep planning
 nodes local and install effectful tools in the kernel's existing tool-server
 adapters. OS isolation remains a host responsibility.
 
-The existing `chio_node` and approval wrappers remain available for sidecar
-authorization around local node bodies. Their local effects do not acquire
+The existing `chio_node` wrapper remains available for sidecar
+authorization around local node bodies. Its local effects do not acquire
 the process runtime's operation journal or recovery behavior.
 
 ### Reproduce the failure comparison
@@ -209,69 +207,6 @@ At runtime:
   standard error path.
 * Per-node receipts are signed by the kernel and chained.
 
-## HITL approval node
-
-`chio_approval_node` wraps a node that must wait for a human decision.
-It posts an approval request (optionally to the sidecar's `/approvals`
-surface via a dispatcher hook), pauses the graph with
-`langgraph.types.interrupt`, and resumes when the caller hands back a
-decision through `Command(resume=...)`.
-
-```python
-from langgraph.graph import StateGraph, START, END
-from langgraph.types import Command
-from langgraph.checkpoint.memory import MemorySaver
-
-from chio_langgraph import chio_approval_node
-
-
-async def run_dangerous(state: AgentState) -> dict:
-    # Only reached after a human approves.
-    return {"value": f"executed:{state['value']}"}
-
-
-async def main() -> None:
-    cfg = ChioGraphConfig(chio_client=chio, node_scopes={"danger": _scope("danger")})
-    await cfg.provision()
-
-    wrapped = chio_approval_node(
-        run_dangerous,
-        scope=_scope("danger"),
-        config=cfg,
-        name="danger",
-        summary="Please approve deletion of the production bucket",
-    )
-
-    graph = StateGraph(AgentState)
-    graph.add_node("danger", wrapped)
-    graph.add_edge(START, "danger")
-    graph.add_edge("danger", END)
-    app = graph.compile(checkpointer=MemorySaver())
-
-    config = {"configurable": {"thread_id": "wf-1"}}
-
-    # First invocation pauses at the approval node.
-    first = await app.ainvoke({"value": "x"}, config=config)
-    pending = first["__interrupt__"][0].value
-    # Human reviews `pending` and decides.
-    resumed = await app.ainvoke(
-        Command(resume={"outcome": "approved", "approver": "ops@acme"}),
-        config=config,
-    )
-    print(resumed)
-```
-
-The resume payload is normalised into an `ApprovalResolution`. The
-wrapper accepts any of these shapes:
-
-* `{"outcome": "approved" | "denied" | "rejected", "reason": "...", "approver": "..."}`
-* `ApprovalResolution(outcome="approved", ...)`
-* `True` / `False`
-* `"approved"` / `"denied"` / `"rejected"` (plain string)
-
-A denied or rejected decision raises `ChioLangGraphError` carrying the
-`approval_id` so the graph can branch on it.
-
 ## Subgraph scope ceiling
 
 A subgraph inherits a scope ceiling from its parent graph. Nodes
@@ -315,13 +250,11 @@ refuses to widen scope, so delegation is strictly attenuating end-to-end.
 ## Error types
 
 * `ChioLangGraphError` -- raised when the Chio kernel denies a node
-  dispatch or when an approval node receives a denial from the human
-  reviewer. Carries `node_name`, `tool_server`, `tool_name`, `guard`,
-  `reason`, `receipt_id`, and (for approval nodes) `approval_id`.
+  dispatch. Carries `node_name`, `tool_server`, `tool_name`, `guard`,
+  `reason` and `receipt_id`.
 * `ChioLangGraphConfigError` -- raised on invalid configuration: a
-  subgraph scope that exceeds the parent ceiling, a node wrapped
-  without a provisioned capability, or an `chio_approval_node` wired
-  without the required graph config.
+  subgraph scope that exceeds the parent ceiling, or a node wrapped
+  without a provisioned capability.
 
 ## Reference
 
