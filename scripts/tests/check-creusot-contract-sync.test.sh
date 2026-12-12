@@ -80,46 +80,46 @@ assert_fails \
   "creusot-body-sync: BODY DRIFT" \
   bash "$body_drift/scripts/check-creusot-body-sync.sh" --root "$body_drift"
 
-alternate_include="$work/alternate-include"
-copy_fixture "$alternate_include"
-python3 - "$alternate_include/formal/rust-verification/creusot-core/src/lib.rs" <<'PY'
+alternate_path="$work/alternate-include"
+copy_fixture "$alternate_path"
+python3 - "$alternate_path/formal/rust-verification/creusot-core/src/lib.rs" <<'PY'
 import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
 source = path.read_text(encoding="utf-8")
-expected = '    include!("../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs");'
+expected = '#[path = "../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs"]'
 replacement = (
-    '    // include!("../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs");\n'
-    '    include!("alternate.rs");'
+    '// #[path = "../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs"]\n'
+    '#[path = "alternate.rs"]'
 )
 if expected not in source:
-    raise SystemExit("expected include is missing from fixture")
+    raise SystemExit("expected path is missing from fixture")
 path.write_text(source.replace(expected, replacement, 1), encoding="utf-8")
 PY
 assert_fails \
-  "commented production include cannot hide an alternate include" \
-  "contract crate must include the production source in aeneas_body" \
-  bash "$alternate_include/scripts/check-creusot-body-sync.sh" --root "$alternate_include"
+  "commented production path cannot hide an alternate path" \
+  "aeneas_body must unconditionally load the exact production path" \
+  bash "$alternate_path/scripts/check-creusot-body-sync.sh" --root "$alternate_path"
 
-disabled_include="$work/disabled-include"
-copy_fixture "$disabled_include"
-python3 - "$disabled_include/formal/rust-verification/creusot-core/src/lib.rs" <<'PY'
+disabled_path="$work/disabled-include"
+copy_fixture "$disabled_path"
+python3 - "$disabled_path/formal/rust-verification/creusot-core/src/lib.rs" <<'PY'
 import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
 source = path.read_text(encoding="utf-8")
-expected = '    include!("../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs");'
+expected = '#[path = "../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs"]'
 replacement = '    #[cfg(any())]\n' + expected
 if expected not in source:
-    raise SystemExit("expected include is missing from fixture")
+    raise SystemExit("expected path is missing from fixture")
 path.write_text(source.replace(expected, replacement, 1), encoding="utf-8")
 PY
 assert_fails \
-  "conditional production include fails" \
+  "conditional production path fails" \
   "conditional compilation is not allowed in the contract crate" \
-  bash "$disabled_include/scripts/check-creusot-body-sync.sh" --root "$disabled_include"
+  bash "$disabled_path/scripts/check-creusot-body-sync.sh" --root "$disabled_path"
 
 disabled_module="$work/disabled-module"
 copy_fixture "$disabled_module"
@@ -129,11 +129,11 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 source = path.read_text(encoding="utf-8")
-declaration = "mod aeneas_body {"
+declaration = "mod aeneas_body;"
 if declaration not in source:
     raise SystemExit("expected module declaration is missing from fixture")
 path.write_text(
-    source.replace(declaration, "#[cfg(any())]\nmod aeneas_body {", 1),
+    source.replace(declaration, "#[cfg(any())]\nmod aeneas_body;", 1),
     encoding="utf-8",
 )
 PY
@@ -141,6 +141,20 @@ assert_fails \
   "conditional production module fails" \
   "conditional compilation is not allowed in the contract crate" \
   bash "$disabled_module/scripts/check-creusot-body-sync.sh" --root "$disabled_module"
+
+extra_include="$work/extra-include"
+copy_fixture "$extra_include"
+echo 'include!("alternate.rs");' >>"$extra_include/formal/rust-verification/creusot-core/src/lib.rs"
+assert_fails "extra include fails" "additional includes are not allowed" \
+  bash "$extra_include/scripts/check-creusot-body-sync.sh" --root "$extra_include"
+
+redirect="$work/redirect"
+copy_fixture "$redirect"
+source_path="$redirect/crates/kernel/chio-kernel-core/src/formal_aeneas.rs"
+mv "$source_path" "$source_path.other"
+ln -s formal_aeneas.rs.other "$source_path"
+assert_fails "redirected production source fails" "source paths may not be redirected" \
+  bash "$redirect/scripts/check-creusot-body-sync.sh" --root "$redirect"
 
 disabled_crate="$work/disabled-crate"
 copy_fixture "$disabled_crate"

@@ -231,7 +231,7 @@ def extract_functions(source: str) -> list[Function]:
     return functions
 
 
-root = Path(sys.argv[1])
+root = Path(sys.argv[1]).resolve()
 manifest_path = root / "formal/rust-verification/creusot-contracts.toml"
 contract_path = root / "formal/rust-verification/creusot-core/src/lib.rs"
 production_path = root / "crates/kernel/chio-kernel-core/src/formal_aeneas.rs"
@@ -278,54 +278,22 @@ if all_modules != ["aeneas_body"]:
     raise SystemExit(
         "creusot-body-sync: aeneas_body must be the contract crate's only module"
     )
-module_matches = list(re.finditer(r"\bmod\s+aeneas_body\s*\{", masked_contract))
-if len(module_matches) != 1:
-    raise SystemExit("creusot-body-sync: contract crate must define one aeneas_body module")
-expected_prefix_tokens = tokens(
-    "use creusot_std::prelude::*; #[allow(dead_code)]"
-)
-if tokens(masked_contract[: module_matches[0].start()]) != expected_prefix_tokens:
+# Match the literal path as well as the declaration. Masking string contents
+# before this check would make an alternate source indistinguishable.
+expected_prefix = """use creusot_std::prelude::*;
+
+#[allow(dead_code)]
+#[path = "../../../../crates/kernel/chio-kernel-core/src/formal_aeneas.rs"]
+mod aeneas_body;
+"""
+if not contract_source.startswith(expected_prefix):
     raise SystemExit(
-        "creusot-body-sync: aeneas_body must be an unconditional top-level module"
+        "creusot-body-sync: aeneas_body must unconditionally load the exact production path"
     )
-module_open = masked_contract.find("{", module_matches[0].start())
-module_close = matching(masked_contract, module_open, "{", "}")
-module_source = contract_source[module_open + 1 : module_close]
-masked_module = mask_non_code(module_source)
-include_matches = list(re.finditer(r"\binclude\s*!", masked_module))
-if len(include_matches) != 1:
-    raise SystemExit(
-        "creusot-body-sync: aeneas_body must contain exactly one real include invocation"
-    )
-include_pattern = re.compile(
-    r"\binclude!\s*\(\s*"
-    r'"\.\./\.\./\.\./\.\./crates/kernel/chio-kernel-core/src/formal_aeneas\.rs"'
-    r"\s*\)\s*;",
-    re.DOTALL,
-)
-include_match = include_pattern.match(module_source, include_matches[0].start())
-if include_match is None:
-    raise SystemExit(
-        "creusot-body-sync: contract crate must include the production source in aeneas_body"
-    )
-expected_module_tokens = tokens(
-    mask_non_code(
-        """
-        use creusot_std::{
-            prelude::*,
-            std::{clone::Clone, cmp::PartialEq, default::Default},
-        };
-        include!("production.rs");
-        """
-    )
-)
-if tokens(masked_module) != expected_module_tokens:
-    raise SystemExit(
-        "creusot-body-sync: aeneas_body must contain only the allowlisted "
-        "Creusot imports and unconditional production include"
-    )
-if len(re.findall(r"\binclude\s*!", masked_contract)) != 1:
-    raise SystemExit("creusot-body-sync: contract crate must contain exactly one real include")
+if re.search(r"\binclude\s*!", masked_contract):
+    raise SystemExit("creusot-body-sync: additional includes are not allowed")
+if contract_path.resolve() != contract_path.absolute() or production_path.resolve() != production_path.absolute():
+    raise SystemExit("creusot-body-sync: source paths may not be redirected")
 
 contract_functions = extract_functions(contract_source)
 nested = sorted(function.name for function in contract_functions if function.depth != 0)

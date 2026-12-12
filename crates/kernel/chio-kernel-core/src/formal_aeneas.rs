@@ -4,6 +4,12 @@
 // depend on strings, vectors, or runtime structs are projected to booleans or
 // bounded integers before crossing this boundary.
 
+#[cfg(chio_creusot_contracts)]
+use creusot_std::{
+    prelude::*,
+    std::{clone::Clone, cmp::PartialEq, default::Default},
+};
+
 pub struct BudgetCommitResult {
     pub accepted: bool,
     pub remaining_invocations: u64,
