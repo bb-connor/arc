@@ -8,6 +8,8 @@ Every path and line number below was read on `origin/pq/a8e` at `ce9a6a5382`. Ea
 
 After a8e no Rust crate in any lockfile links OpenSSL, but seven Dockerfiles, two Windows jobs and the macOS release job still install, build, locate or scan an OpenSSL that nothing links. This card removes that plumbing and the release assets that described the bundled macOS OpenSSL, so a build image or release that works proves the tree really is free of it.
 
+This card does not remove OpenSSL from the repo. After it merges, OpenSSL is still installed in one image, the security evidence runner (`deploy/docker/Dockerfile.security-evidence-runner`, `openssl-dev=3.5.9-r0`), and is still used by the C++ SDK lanes; section 3.5 lists what stays and why.
+
 ## 2. Branch
 
 `pq/a8e-2`, started from `main` after a8e (PR #2061) has merged.
@@ -176,14 +178,16 @@ docker build -f .clusterfuzzlite/Dockerfile .
 ```
 Expected: each exits 0. A failure that names `openssl-sys`, `pkg-config` or a missing `libssl` means some crate still links OpenSSL and a8e's claim is false for that graph; stop and report it, do not put the package back. If the build root is short of space, run them one at a time; a disk-guard refusal is not to be worked around.
 
-On GitHub, after the pull request is open: dispatch `windows-secure-scaffold.yml` and `chio-chaos-nightly.yml` on the branch (both have `workflow_dispatch`) and expect green. The macOS release rows cannot be run before a tag; see section 9.
+On GitHub, after the pull request is open: dispatch `windows-secure-scaffold.yml` and `chio-chaos-nightly.yml` on the branch (both have `workflow_dispatch`) and expect green. The macOS release rows cannot be run before a tag.
+
+Release-candidate step, run by the release owner under Phase C, before the first release candidate (`0.2.0-alpha.1`) is tagged: run `release-binaries.yml` once as a dry run, either from a throwaway tag on a fork or by `workflow_dispatch` with a tag input, and record the run link in the Phase C release checklist. Expected: both macOS rows build without `cargo-env.sh`, `check-macos-release-linkage.py` passes on each binary, and the draft asset list contains no OpenSSL asset. The release candidate is not tagged until this run is green. A failure is fixed in the release workflow; the OpenSSL plumbing is not put back.
 
 ## 9. Unverified
 
 - Nothing was built or run.
 - That nothing in the seven images needs OpenSSL headers after a8e. a8e's lockfile diff shows `openssl` and `openssl-sys` gone from `Cargo.lock`, `fuzz/Cargo.lock` and the two Docker workspace lockfiles; whether a C dependency built by a `build.rs` (for example through `cmake` or `pkg-config`) looks for system OpenSSL was not checked. The `docker build` commands in section 8 decide it.
 - That removing `PKG_CONFIG_ALL_STATIC=1` with the OpenSSL environment is safe, that is, that no other pkg-config library is linked statically in the musl images.
-- The macOS release rows of `release-binaries.yml` run only on a tag push or dispatch with release permissions. That the native build succeeds without `cargo-env.sh`, and that `check-macos-release-linkage.py` passes on the result, is first proven by the next release candidate tag. Recommend a dry-run tag on a fork or a `workflow_dispatch` run before `0.2.0-alpha.1`.
+- The macOS release rows of `release-binaries.yml` run only on a tag push or dispatch with release permissions. That the native build succeeds without `cargo-env.sh`, and that `check-macos-release-linkage.py` passes on the result, is not proven by this card's pull request. The dry run in section 8, owned by the release owner under Phase C, is the first proof.
 - Whether `scripts/check-release-draft-assets.py` or a document outside `docs/install` and `docs/fuzzing` lists the five removed asset names for consumers (for example a published verification guide under `docs/reference`). Searched: `.github`, `scripts`, `docs/install`, `docs/fuzzing`, `docs/release`, `docs/security`, `Makefile`, `packaging`, `releases.toml`. Only `docs/install/PUBLISHING.md:434` mentions them, in prose.
 - Whether the Homebrew formula written by the release (`release/chio.rb`) or `packaging/` depends on OpenSSL at install time. `packaging` has no `openssl` string.
 - Helper functions in `scripts/tests/macos-release-portability.test.py` between lines 101 and 123 were not read; delete only those that the kept tests do not call.

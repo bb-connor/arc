@@ -1,6 +1,6 @@
 # A8a-3b: capability by reference, Python
 
-One of four cards that replace the former single SDK card; `a8a-3-capability-by-reference-sdks.md` is the index. Must merge first: `a8h-sidecar-evaluate-auth.md`, `a8i-verified-caller-identity`, `a8a-capability-by-reference.md`, `a8a-2-capability-by-reference-sidecar.md`. The four cards are independent of each other and land in one joint merge with `a8a-2`.
+One of four cards that replace the former single SDK card; `a8a-3-capability-by-reference-sdks.md` is the index. Must merge first: `a8h-sidecar-evaluate-auth.md`, `a8i-1-verified-caller-mtls.md` and `a8i-2-subject-proof.md`, `a8a-capability-by-reference.md`, `a8a-2-capability-by-reference-sidecar.md`. The four cards are independent of each other and land in one joint merge with `a8a-2`.
 
 ## 1. Goal
 
@@ -16,13 +16,23 @@ All paths and line numbers checked on arc `origin/main` at `2949907fc5` with `gi
 
 ### The uniform change
 
-Each middleware package gets the same five edits. Names follow each language's conventions; behaviour is identical.
+Each middleware package gets the same five edits, plus the caller proof forwarding described after them. Names follow each language's conventions; behaviour is identical.
 
 1. **Header only.** The capability value is the `X-Chio-Capability` request header. Delete the `chio_capability` query lookup, any duplicate-query-parameter check that exists only for it, and any code that strips `chio_capability` from the query forwarded in `ChioHttpRequest.query`. The parameter becomes an ordinary query parameter.
 2. **Opaque handle.** The middleware does not parse, validate or log the value. It passes it to the sidecar in the `X-Chio-Capability` header of the `/chio/evaluate` call, as it passes the token today. Variables and option names called `capabilityToken` on this path are renamed `capabilityHandle`. No alias for the old name is kept.
 3. **Presentation relay.** A request with method `POST` and path exactly `/v1/capabilities/present` is handled by the middleware and never reaches the application. The middleware reads at most 65,536 bytes of body (larger is `413` with `{"error":"capability_presentation_too_large"}`), extracts the caller identity with the same function it uses for evaluation, and calls the sidecar client's presentation method. It relays the sidecar's status code and JSON body unchanged and adds `cache-control: no-store`. If the sidecar cannot be reached the response is `503` with `{"error":"capability_presentation_unavailable"}`. Fail-open settings do not apply to this path. Any other method on the path is `405`.
-4. **Client method.** The sidecar client gains one method. It posts `{"caller": <CallerIdentity JSON>, "capability": "<token JSON string>"}` to `/chio/capabilities/present` with `Authorization: Bearer <sidecar evaluate credential>` and the timeout the client uses for `/chio/evaluate`, and returns `{handle, capability_id, expires_at}`. The sidecar refuses this call without the evaluate credential (card 2). The client's evaluate-credential option is added by `a8h-sidecar-evaluate-auth.md`, which must merge first; this card reuses it and adds none. With no token configured the method fails before any network call. The middleware passes on the caller identity and the verified source that `a8i-verified-caller-identity` defines for sidecar mode; it does not decide on its own that a caller is verified. A caller with no verified source gets the sidecar's `401`, relayed. The denial suggestion string becomes `"present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"`.
+4. **Client method.** The sidecar client gains one method. It posts `{"caller": <CallerIdentity JSON>, "capability": "<token JSON string>", "caller_proof": "<x-chio-proof value or absent>"}` to `/chio/capabilities/present` with `Authorization: Bearer <sidecar evaluate credential>` and the timeout the client uses for `/chio/evaluate`, and returns `{handle, capability_id, expires_at}`. The sidecar refuses this call without the evaluate credential (card 2). The client's evaluate-credential option is added by `a8h-sidecar-evaluate-auth.md`, which must merge first; this card reuses it and adds none. With no token configured the method fails before any network call. The middleware passes on the caller identity and the caller's proof (see "The caller proof" below); it does not decide on its own that a caller is verified. A caller with no verified source gets the sidecar's `401`, relayed. The denial suggestion string becomes `"present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"`.
 5. **No capability id from the middleware.** Every middleware parses the token today to fill `ChioHttpRequest.capability_id`. A handle cannot be parsed, so the helper is deleted and the field is left unset; the sidecar takes the id from the token the handle resolves to (card 2). The sites in this card are listed below.
+
+### The caller proof (all middleware in this card)
+
+From `a8i-2-subject-proof.md`. The middleware verifies nothing and builds nothing; it forwards.
+
+- On every request it evaluates, the middleware copies the value of the single `x-chio-proof` request header, byte for byte, into `ChioHttpRequest.caller_proof` (a new optional string field; omit it when the header is absent). Two `x-chio-proof` headers: answer `401` without calling the sidecar. The header is removed before the request reaches the application.
+- On the presentation relay (edit 3) it sends the same value as `caller_proof` in the body: `{"caller": ..., "capability": "<the request body, unchanged bytes>", "caller_proof": "<x-chio-proof value>"}`. The relay refuses a presentation request that has a query string with `400` `{"error":"capability_presentation_query_not_allowed"}`, because the sidecar verifies the proof against an empty query. It must not re-encode, trim or reformat the token body.
+- The middleware never sets `verified` or a verified source on the caller; the sidecar ignores them on input.
+- The code that reads the header and fills `caller_proof` lives in one function per package, used by both the evaluate path and the relay: the carrier is still with the plan steward and may change.
+- Clients that act as an agent (examples, smoke scripts, conformance drivers) must send a fresh, single-use proof on the presentation request and on every request that uses the handle. Field values and the `action_hash` rule are in a8i-2 section 3. See section 9 for how a script obtains one.
 
 Capability-id helper sites (edit 5): `sdks/python/chio-django/src/chio_django/middleware.py` `_capability_id_from_token` (line 40; call at 157); `sdks/python/chio-sdk-python/src/chio_sdk/client.py` `_capability_id_from_token` (line 134; call at 802, where an explicit `capability_id` argument still wins).
 
@@ -58,7 +68,7 @@ The three Python example programs present the token through `ChioClient.present_
 ## 5. Dependencies and overlaps
 
 - **Joint merge (ruled 2026-12-11).** `a8a-2` and the four `a8a-3` cards land in one merge. Each is written and reviewed on its own branch (`pq/a8a-2`, `pq/a8a-3a` to `pq/a8a-3d`), stacked on the joint branch `pq/a8a-joint`, which branches from `main` after `pq/a8h`, the a8i branch and `pq/a8a` have merged. Only the joint branch merges to `main`, and only when every language suite named in the five cards is green on it. The reason: once `a8a-2` lands the sidecar and the direct proxy accept only handles, so every SDK, driver and example that still sends a token fails until its `a8a-3` card lands.
-- Must merge first: `a8h-sidecar-evaluate-auth.md`, `a8i-verified-caller-identity`, `a8a-capability-by-reference.md`, `a8a-2-capability-by-reference-sidecar.md`. a8h adds the evaluate-credential option to every sidecar client; a8i defines the verified source a handle binds to and how sidecar mode carries it; a8a-2 adds `/chio/capabilities/present`.
+- Must merge first: `a8h-sidecar-evaluate-auth.md`, `a8i-1-verified-caller-mtls.md` and `a8i-2-subject-proof.md`, `a8a-capability-by-reference.md`, `a8a-2-capability-by-reference-sidecar.md`. a8h adds the evaluate-credential option to every sidecar client; a8i defines the verified source a handle binds to and how sidecar mode carries it; a8a-2 adds `/chio/capabilities/present`.
 - Sibling cards: `a8a-3a-capability-by-reference-typescript.md`, `a8a-3c-capability-by-reference-go-drivers.md`, `a8a-3d-capability-by-reference-jvm-dotnet-cpp.md`. No file is shared with them.
 - Every SDK file here is edited again by the wave 3 SDK cards (signing, key types, encodings). Those cards own signing and types; this card owns the capability transport lines only. Merge this card first.
 - Generated files belong to A3 and the codegen lane and are not edited.
@@ -87,6 +97,12 @@ Add, per package, with these names in the language's test naming style (shown in
 - `client_present_capability_fails_without_evaluate_token_before_any_request`
 - `present_route_relays_sidecar_401_for_caller_with_no_verified_source`
 - `capability_id_is_not_derived_from_the_header_value`
+- `proof_header_is_forwarded_as_caller_proof_byte_for_byte`
+- `two_proof_headers_are_refused_without_calling_sidecar`
+- `proof_header_is_not_passed_to_the_application`
+- `present_route_forwards_caller_proof_and_unchanged_body`
+- `present_route_refuses_query_string`
+- `middleware_never_sets_verified_on_the_caller`
 
 Files:
 
@@ -126,7 +142,9 @@ Each exits 0.
 ## 9. Unverified
 
 - In each SDK file the lines returned by `git grep` for the header name, the query name and the capability-id helper were read, plus the class and function declarations and the client constructors. Function bodies were not read: where each framework lets a middleware answer a request itself, and how each client reports a non-2xx answer, are the worker's to confirm in the file.
-- **The a8i interface.** How sidecar mode carries the caller's verified source (in particular a proof of possession the middleware received) was not defined when this card was written. Edit 4 passes on whatever a8i defines. If a8i has not defined it for the sidecar envelope, stop and ask the plan steward.
+- **Where a script or driver gets a proof.** a8i-2 gives a Rust helper (`chio_http_core::caller_proof::sign_http_proof`). No SDK in this card can sign one before the wave 3 signing cards, and no command-line way to produce one was found in the a8i cards. Until the plan steward rules, the examples, smoke scripts and drivers in this card cannot complete a presentation. Stop and ask before writing them; the middleware and client edits do not depend on the answer.
+- How a client learns the deployment's `DpopReplayAuthority` value is not settled (open with the plan steward).
+- The carrier (`x-chio-proof` header, about 700 bytes today and about 13 KiB after the cutover) is with the plan steward for a ruling.
 - Each example file in section 3 has exactly one line naming the header. The scripts were not read beyond those lines.
 - `uv run pytest` was not checked against the manifests; each of the four packages read has a `pyproject.toml`, a `uv.lock` and a `tests` folder. `sdks/python/chio-langchain` was not listed.
 - `sdks/python/chio-django/tests/test_middleware.py` exists and does not name the header or the query parameter today; the shared tests are added there.

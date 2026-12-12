@@ -93,10 +93,12 @@ on:
   push:
     branches:
       - 'project/pq-cutover'
+      - 'project/pq-contracts'
       - 'pq/w*'
   pull_request:
     branches:
       - 'project/pq-cutover'
+      - 'project/pq-contracts'
 
 permissions:
   contents: read
@@ -204,31 +206,33 @@ The Kani steps mirror the `kani-public-pr` job in `.github/workflows/formal-pr-s
 Facts on main (all 83 workflow files were read for their `on:` block):
 
 - `ci.yml` runs only on pull requests to `main` and pushes to `main`. It does not run on the cutover branch at all, so the structural gates and contract checks first see the cutover in the wave 9 pull request to main.
-- 34 workflows have a `pull_request` trigger with no branch filter, and `chio-tee-fips.yml` has `branches-ignore: [main]`. These run on any pull request into `project/pq-cutover` that touches their paths.
+- 34 workflows have a `pull_request` trigger with no branch filter, and `chio-tee-fips.yml` has `branches-ignore: [main]`. These run on any pull request into `project/pq-cutover` or `project/pq-contracts` that touches their paths.
 - Four workflows run on pushes to `project/**`: `chio-arena-determinism.yml`, `chio-replay-gate.yml`, `chio-tee-image.yml`, `chio-tee-fips.yml`.
 - No workflow runs on pushes to `pq/w*` (the `push` triggers without a branch list are tag triggers).
 - `pq-gates.yml` (card A5) runs on `project/**` in report mode and stays on.
 
-Mechanism: GitHub reads a workflow from the branch the event is on, so an edit made only on `project/pq-cutover` changes nothing on main. In this card, on the cutover branch, each workflow below gets a branch filter for the cutover branch, marked with the comment `# pq-cutover: removed in wave 9`. Nothing else in those files changes.
+Mechanism: GitHub reads a workflow from the branch the event is on, so an edit made only on `project/pq-cutover` changes nothing on main. In this card, on the cutover branch, each workflow below gets a branch filter that names both `project/pq-cutover` and `project/pq-contracts`, one entry per line, each line marked with the comment `# pq-cutover: removed in wave 9`. Nothing else in those files changes. `project/pq-contracts` forks from the cutover branch after wave 1, so it inherits these lines and the frontier workflow already naming it; the contracts author edits no workflow file, and the merge of contracts back into the cutover before wave 8 brings no workflow conflict.
 
 For a `pull_request` trigger, add under `pull_request:`:
 
 ```yaml
     branches-ignore:
       - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
 ```
 
 Apply to these 31 files in `.github/workflows/`: `audit-log-schema-lint.yml`, `cflite_pr.yml`, `chio-arena-determinism.yml`, `chio-chaos-nightly.yml`, `chio-cpp.yml`, `chio-live-treaty-buyer-closure.yml`, `chio-pheromone-composite.yml`, `chio-pheromone-pinned.yml`, `chio-proof-package.yml`, `chio-replay-gate.yml`, `chio-runtime.yml`, `chio-tee-image.yml`, `chio-treaty-bound-provenance.yml`, `conformance-matrix.yml`, `eval-receipt-bundle.yml`, `formal-pr-smoke.yml`, `jvm.yml`, `mutants.yml`, `paper-artifact-check.yml`, `postgres-job-swarm.yml`, `process-workers.yml`, `proof-mutants.yml`, `release-identity-check.yml`, `research-workspaces.yml`, `schema-breaking-change.yml`, `sdk-parity.yml`, `swift-sdk.yml`, `transitive-surface.yml`, `ttfrh.yml`, `verdict-matrix.yml`, `web-sdk.yml`.
 
-In `chio-tee-fips.yml` the existing line becomes `branches-ignore: [main, 'project/pq-cutover']  # pq-cutover: removed in wave 9`.
+In `chio-tee-fips.yml` the existing line becomes `branches-ignore: [main, 'project/pq-cutover', 'project/pq-contracts']  # pq-cutover: removed in wave 9`.
 
-For a `push` trigger, add one entry after `- 'project/**'` in `chio-arena-determinism.yml`, `chio-replay-gate.yml`, `chio-tee-image.yml` and `chio-tee-fips.yml`:
+For a `push` trigger, add two entries after `- 'project/**'` in `chio-arena-determinism.yml`, `chio-replay-gate.yml`, `chio-tee-image.yml` and `chio-tee-fips.yml`:
 
 ```yaml
       - '!project/pq-cutover'  # pq-cutover: removed in wave 9
+      - '!project/pq-contracts'  # pq-cutover: removed in wave 9
 ```
 
-Left running on the cutover branch, on purpose: `pq-cutover-frontier.yml`, `pq-gates.yml`, `cargo-vet.yml` and `cve-monitor.yml` (they judge dependencies, which the cutover changes and must keep audited), and `admin-override-audit.yml` (it has no path filter, compiles nothing, and is pinned by the security CI contract).
+Left running on both branches, on purpose: `pq-cutover-frontier.yml`, `pq-gates.yml`, `cargo-vet.yml` and `cve-monitor.yml` (they judge dependencies, which the cutover changes and must keep audited), and `admin-override-audit.yml` (it has no path filter, compiles nothing, and is pinned by the security CI contract).
 
 Wave 9 removes every line carrying the comment, deletes `pq-cutover-frontier.yml`, `ci-gates/pq-cutover-frontier.toml`, `scripts/check-pq-cutover-frontier.py`, its self-test and `scripts/pq-cutover-ignore-baseline.tsv`, and proves it with `git grep -n 'pq-cutover' -- .github scripts ci-gates crates` printing nothing. That removal is a wave 9 card, not this one.
 
@@ -238,7 +242,7 @@ Wave 9 removes every line carrying the comment, deletes `pq-cutover-frontier.yml
 
 ## 4. Plan corrections that apply
 
-- Master plan section 6 says the workflow runs on `project/**`. By lead instruction it runs on `project/pq-cutover` and `pq/w*` only; `project/pq-contracts` is not covered by this card.
+- Master plan section 6 says the workflow runs on `project/**`. By lead instruction it runs on `project/pq-cutover`, `project/pq-contracts` and `pq/w*` only, and the switch-off filters in 3.6 name the same two `project/` branches. The Solidity verifier and the escrow and bond contracts get no check from the frontier, which runs cargo commands only; a job for those belongs to the contracts card, not this one.
 - Master plan section 6 says "runs `cargo test -p` for every crate below it". Rows may carry extra commands (a wasm check, a no-default-features build), because W1a's acceptance needs them.
 - W1a section 3 says it adds `chio-core-types` and `chio-test-support` to "the cutover frontier file [U path]". The path is `ci-gates/pq-cutover-frontier.toml`. W1a and W1b acceptance line "the cutover frontier workflow is green" means the `frontier` and `kani` jobs of `pq-cutover-frontier.yml`.
 - W1a section 8 checks its ignore count by `git grep -c`. `markers` prints the same number per crate and adds the baseline rule.
@@ -318,9 +322,9 @@ git diff --stat project/pq-cutover...HEAD -- .github/workflows | tail -1
 git diff --name-only project/pq-cutover...HEAD -- crates sdks Cargo.toml Cargo.lock deny.toml .github/workflows/ci.yml
 git grep -n $'\xe2\x80\x94' -- scripts/check-pq-cutover-frontier.py scripts/tests/check-pq-cutover-frontier.test.py .github/workflows/pq-cutover-frontier.yml ci-gates/pq-cutover-frontier.toml
 ```
-Expected: the three scripts exit 0 with the arguments `ci.yml` gives them (if a contract check pins one of the 32 edited files and fails, record which; see section 9); `32`; `36` (31 pull-request filters, the `chio-tee-fips.yml` line, four push entries); a diff of 33 files with only insertions except one changed line in `chio-tee-fips.yml`; nothing; nothing.
+Expected: the three scripts exit 0 with the arguments `ci.yml` gives them (if a contract check pins one of the 32 edited files and fails, record which; see section 9); `32`; `71` (62 pull-request filter entries in 31 files, the `chio-tee-fips.yml` line, eight push entries in four files); a diff of 33 files with only insertions except one changed line in `chio-tee-fips.yml`; nothing; nothing.
 
-After the merge, on GitHub: a push to `project/pq-cutover` starts `pq-cutover-frontier` and `pq-gates` and none of the four `project/**` workflows; a draft pull request from a `pq/w*` branch that touches `crates/**` starts none of the 32.
+After the merge, on GitHub: a push to `project/pq-cutover` (and, once it exists, to `project/pq-contracts`) starts `pq-cutover-frontier` and `pq-gates` and none of the four `project/**` workflows; a draft pull request from a `pq/w*` branch that touches `crates/**` starts none of the 32.
 
 ## 9. Unverified
 
@@ -331,4 +335,5 @@ After the merge, on GitHub: a push to `project/pq-cutover` starts `pq-cutover-fr
 - That hosted `ubuntu-latest` runners finish `cargo test -p` for the largest crates (`chio-kernel`, `chio-cli`, `chio-control-plane`) inside 120 minutes once they are on the frontier. If not, the `frontier` job needs a matrix over rows and the script a `run --crate <name>` option; neither is in this card.
 - `scripts/install-kani-toolchain.sh` and Kani 0.68.0 are taken from `formal-pr-smoke.yml`; whether that workflow's cache step is needed for acceptable run time was not measured (this card omits the cache).
 - Whether a required-status rule exists for `project/**` branches. This card assumes none; chio-lead decides whether to require `frontier (must pass)` and `kani (frontier crates)` on `project/pq-cutover`.
+- Work branches for `project/pq-contracts` get a push run only if they are named `pq/w*`; a pull request into `project/pq-contracts` runs the workflow whatever the head branch is called. The naming of contracts work branches is not set by this card.
 - The `pq/w*` push trigger and the pull-request trigger both fire for a wave branch with an open pull request, so each push runs the workflow twice under different refs.

@@ -37,11 +37,11 @@ python3 scripts/check-pq-cutover-frontier.py complete
 
 ### 3.3 Re-enable workflows
 
-Remove every line that carries the comment `# pq-cutover: removed in wave 9` in `.github/workflows/`. W0 section 3.6 added 36 of them in 32 files:
+Remove every line that carries the comment `# pq-cutover: removed in wave 9` in `.github/workflows/`. W0 section 3.6 added 71 of them in 32 files:
 
-- 31 `branches-ignore` blocks of two lines each under `pull_request:` (delete both the `branches-ignore:` line and its list entry);
+- 31 `branches-ignore` blocks of three lines each under `pull_request:`: the unmarked `branches-ignore:` line and two marked entries, `project/pq-cutover` and `project/pq-contracts` (delete all three lines);
 - in `chio-tee-fips.yml`, the pull-request line goes back to whatever main has at that time (on main today `branches-ignore: [main]`; A1a may have changed the file, so take main's line, do not retype it);
-- four `- '!project/pq-cutover'` entries under `push: branches:` in `chio-arena-determinism.yml`, `chio-replay-gate.yml`, `chio-tee-image.yml`, `chio-tee-fips.yml`.
+- eight entries, `- '!project/pq-cutover'` and `- '!project/pq-contracts'` in each of four files, under `push: branches:` in `chio-arena-determinism.yml`, `chio-replay-gate.yml`, `chio-tee-image.yml`, `chio-tee-fips.yml`.
 
 After the edit, each of the 32 files must differ from main only by changes that some other cutover card made on purpose. For a file no cutover card touched, `git diff origin/main -- <file>` prints nothing.
 

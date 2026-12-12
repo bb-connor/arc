@@ -116,6 +116,7 @@ Cluster peers use the same factory (`build_cluster_peer_client`, line 23 [V]), s
 
 ## 4. Plan corrections that apply
 
+- Operator roots (ruled 2026-12-11): wherever this card builds `BlockingContractTls::external(..)` with an empty extra-root list, pass `&chio_egress_contract::operator_extra_root_pems()?` instead (defined by a7e; `CHIO_TLS_EXTRA_ROOTS`), and append `chio_egress_contract::unknown_root_hint(..)` to the operator-facing message when a request fails. Tests that need an empty list pass one explicitly.
 - Section 5.4: "`ring` and `ureq` 2 leave the tree."
 - Section 2, decision 1: links between Chio processes are pure `MLKEM1024` with ML-DSA-87 certificates. The control client and its service are both the operator's.
 - Section 12, `ws4-transport-identity.md` row: no `classical_exceptions`; two-tier PKI (the root given here is the `chio pki init-root` root).
@@ -191,7 +192,6 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 
 ## 9. Unverified
 
-- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[D]** The ureq 3 names in the mapping were read on docs.rs or in the 3.6.0 source, not compiled: `Agent::new_with_config`, `config_builder` and its setters, `max_redirects_will_error`, `RequestBuilder<typestate::WithBody | WithoutBody>`, `Body::read_to_string`, `Body::into_reader`, `Error::StatusCode`, and `Body::builder().data(..)`.
 - **[U]** `Body::read_to_string` is callable on an owned body (`into_body()` then a `mut` binding). ureq 3 caps it at a default size; the control client's own caps are lower.
 - **[U]** `bollard-buildkit-proto` is listed in the lock as a dependent of a `ureq` [V]; it is assumed to be the ureq 3 line (3.3.0 [V]). If it holds ureq 2, step 3 fails and the build lane reports which crate keeps it.

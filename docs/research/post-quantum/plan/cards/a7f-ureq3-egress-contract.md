@@ -124,6 +124,7 @@ let agent = ureq::Agent::with_parts(
 
 ## 4. Plan corrections that apply
 
+- Operator roots (ruled 2026-12-11): wherever this card builds `BlockingContractTls::external(..)` with an empty extra-root list, pass `&chio_egress_contract::operator_extra_root_pems()?` instead (defined by a7e; `CHIO_TLS_EXTRA_ROOTS`), and append `chio_egress_contract::unknown_root_hint(..)` to the operator-facing message when a request fails. Tests that need an empty list pass one explicitly.
 - Section 5.4: "`ring` and `ureq` 2 leave the tree." `Profile::External` groups are the two hybrids.
 - Section 12, `ws4-transport-identity.md` row: no `classical_exceptions`; pins are SHA-256 (and are not available on this path at all).
 - Section 2a D3: the provider is passed explicitly at every agent; the process default from a7e is the second line.
@@ -188,7 +189,6 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 
 ## 9. Unverified
 
-- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[D]** Every ureq 3 name in this card (`Agent::config_builder`, the six timeout setters, `max_redirects_will_error`, `http_status_as_error`, `proxy(None)`, `Agent::with_parts`, `unversioned::transport::DefaultConnector`, `unversioned::resolver::{Resolver, ResolvedSocketAddrs}`, `tls::{TlsConfig, TlsProvider, RootCerts, Certificate, PrivateKey, KeyKind, ClientCert}`, `unversioned_rustls_crypto_provider`, `Agent::run`, `Body::into_reader`, `Body::builder().data`) was read on docs.rs or in the 3.6.0 source and not compiled. The `unversioned` module has no semver promise; pin the lock to the 3.6 line.
 - **[U]** `max_redirects_will_error(false)` exists and makes a 3xx come back as a response when `max_redirects` is 0. If it does not exist, a 3xx surfaces as a ureq error and `a_redirect_status_is_returned_unfollowed_over_tls` fails; the build lane reports it.
 - **[U]** ureq builds its rustls config with `with_protocol_versions(ALL_VERSIONS)` and `expect`s success [D]. With a provider that holds only TLS 1.3 suites, rustls is expected to accept this (A0 ran ureq 3.6 with the restricted provider and got `200 OK`, but A0 does not state which suites that provider held). If rustls refuses, the process panics on the first HTTPS request; step 2 would show it.
