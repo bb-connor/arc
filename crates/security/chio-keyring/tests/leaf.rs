@@ -9,6 +9,7 @@ use chio_keyring::{verify_key_log_leaf_inclusion, KeyLogLeafKind, KeyringError};
 
 #[path = "support/log.rs"]
 mod log_fixture;
+#[path = "support/keys.rs"]
 mod support;
 
 use log_fixture::LogFixture;

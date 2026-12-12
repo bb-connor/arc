@@ -9,6 +9,7 @@ use chio_keyring::{
     WitnessSignature, KEY_LOG_CHECKPOINT_SCHEMA, MAX_WITNESS_SIGNATURES,
 };
 
+#[path = "support/keys.rs"]
 mod support;
 
 fn operator(seed: u8) -> RoleSigner {

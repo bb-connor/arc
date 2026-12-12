@@ -739,10 +739,12 @@ fn stored_external_time_anchor_is_refused_by_the_production_verifier() {
         .sign_wrapped_with_identity(ARTIFACT_SCHEMA, &canonical)
         .test_unwrap();
     let old_public_key = ready.old.public_key();
-    ready
+    let verification = ready
         .store
         .verify_artifact_with_trusted_time(artifact, &old_public_key, &signed.signature)
         .test_unwrap();
+    assert_eq!(verification.key().record().public_key, old_public_key);
+    assert!(!verification.is_key_status_archive_verified());
 
     // The same anchor with only its kind changed to `external`, re-signed
     // by the trusted time-anchor key.

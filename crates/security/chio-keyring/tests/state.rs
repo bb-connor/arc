@@ -820,7 +820,7 @@ fn trusted_artifact_time_evidence_blocks_post_deactivation_and_preactivation_use
         &rotation,
         &genesis.body.public_key,
         KeyLogOperation::Revoke,
-        &*fixture.new,
+        &fixture.new,
         4_000,
     );
     let events = [&genesis, &rotation, &revoke];
@@ -966,7 +966,7 @@ fn revocation_at_the_anchor_boundary_is_judged_by_tree_size() {
         &rotation,
         &genesis.body.public_key,
         KeyLogOperation::Revoke,
-        &*fixture.new,
+        &fixture.new,
         4_000,
     );
     let events = [&genesis, &rotation, &revoke];
@@ -1025,7 +1025,7 @@ fn abort_retire_and_revoke_are_immutable_events() {
         &rotation,
         &genesis.body.public_key,
         KeyLogOperation::Revoke,
-        &*fixture.new,
+        &fixture.new,
         4_000,
     );
     let revoke_history = fixture.history(&[&genesis, &rotation, &revoke], Some(1));

@@ -12,6 +12,7 @@ use chio_keyring::{
     MAX_RECOVERY_AUTHORIZATIONS,
 };
 
+#[path = "support/keys.rs"]
 mod support;
 
 use support::{keypair, role_signer};
@@ -21,7 +22,7 @@ fn canonical_key_event_reader_rejects_alternate_encodings_of_a_signed_envelope()
     let event = genesis(&keypair(1), &keypair(2));
     let canonical = event.canonical_envelope_bytes().test_unwrap();
     let text = String::from_utf8(canonical.clone()).test_unwrap();
-    let escaped = text.replacen("event.genesis", r"event.genesis", 1);
+    let escaped = text.replacen("event.genesis", r"event\u002egenesis", 1);
     let reordered = serde_json::to_string(&event).test_unwrap();
     assert_ne!(escaped, text);
     assert_ne!(reordered, text);

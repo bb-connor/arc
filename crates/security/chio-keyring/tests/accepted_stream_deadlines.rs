@@ -17,6 +17,7 @@ use chio_keyring::{
 };
 use chio_test_support::prelude::*;
 
+#[path = "support/filesystem.rs"]
 mod support;
 
 const ACCEPT_LIMIT: Duration = Duration::from_secs(10);

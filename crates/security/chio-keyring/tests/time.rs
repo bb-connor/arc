@@ -10,6 +10,7 @@ use chio_keyring::{
     SignedArtifactTimeAnchor, WitnessId, WitnessRosterId, ARTIFACT_TIME_ANCHOR_SCHEMA,
 };
 
+#[path = "support/keys.rs"]
 mod support;
 
 fn time_signer(seed: u8) -> RoleSigner {

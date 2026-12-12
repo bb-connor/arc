@@ -190,14 +190,11 @@ fn fence_for_another_key_is_refused() {
     let signed = router
         .sign_canonical(0, LOG_ROLE_SCHEMA, &serde_json::json!({"fence": "own key"}))
         .test_unwrap();
-    signed
-        .evidence
-        .verify(&fixture.old.public_key())
-        .test_unwrap();
+    signed.verify(&fixture.old.public_key()).test_unwrap();
 
     // The fence names the new key: the old key's signature is not a
     // statement about its own custody, and the new key never signed it.
-    let mut other = signed.evidence.clone();
+    let mut other = signed;
     other.key_id = fixture.new.public_key().id();
     assert!(matches!(
         other.verify(&fixture.old.public_key()),
@@ -230,7 +227,7 @@ fn verifier_refuses_an_artifact_schema_outside_the_logs_role() {
         .test_unwrap();
     // Anchored after the genesis checkpoint the store issued at 3,000.
     let anchor = fixture.anchor(
-        signed.evidence.artifact_hash,
+        signed.artifact_hash,
         3_020,
         &store.load_checkpoints().test_unwrap()[0].checkpoint,
     );
@@ -255,7 +252,7 @@ fn verifier_refuses_an_artifact_schema_outside_the_logs_role() {
         verifier.verify_artifact_signing_evidence(
             OTHER_ROLE_SCHEMA,
             other_wrapper.as_bytes(),
-            &signed.evidence,
+            &signed,
             &anchor,
         ),
         Err(KeyringError::RoleRefused)
@@ -273,7 +270,7 @@ fn verifier_refuses_an_artifact_schema_outside_the_logs_role() {
         verifier.verify_artifact_signing_evidence(
             OTHER_ROLE_SCHEMA,
             routed_wrapper.as_bytes(),
-            &signed.evidence,
+            &signed,
             &anchor,
         ),
         Err(KeyringError::InvalidSignature)
@@ -282,7 +279,7 @@ fn verifier_refuses_an_artifact_schema_outside_the_logs_role() {
         .verify_artifact_signing_evidence(
             LOG_ROLE_SCHEMA,
             routed_wrapper.as_bytes(),
-            &signed.evidence,
+            &signed,
             &anchor,
         )
         .test_unwrap()

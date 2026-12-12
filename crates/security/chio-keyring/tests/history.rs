@@ -12,6 +12,7 @@ use chio_keyring::{
     KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_EVENT_SCHEMA,
 };
 
+#[path = "support/keys.rs"]
 mod support;
 
 fn operator(seed: u8) -> RoleSigner {
