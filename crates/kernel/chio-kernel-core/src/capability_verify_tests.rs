@@ -1258,6 +1258,92 @@ fn direct_token(id: &str, issuer: &Keypair, subject: &Keypair) -> CapabilityToke
 }
 
 #[test]
+fn signed_capability_skew_and_expiry_match_across_public_verifiers() {
+    let issuer = Keypair::generate();
+    let token = direct_token("cap-time-boundaries", &issuer, &Keypair::generate());
+    let keys = capability_keys([issuer.public_key()]);
+    let issuer_id = issuer.public_key().id();
+    let peer = CapabilityNegotiation::v1_default();
+    let features = CapabilityFeatureContext {
+        peer: &peer,
+        direct_root: None,
+    };
+    let evidence = CapabilityEvidenceContext {
+        features,
+        ancestors: &[],
+    };
+    let root = scope_hash(&ChioScope::default()).expect("trust root hash");
+    let resolver = counting_resolver_for(&issuer);
+
+    // Keep these boundaries independent of the production skew constant.
+    for (now, expected) in [
+        (token.issued_at - 31, Err(CapabilityError::NotYetValid)),
+        (token.issued_at - 30, Ok(issuer_id)),
+        (token.expires_at - 1, Ok(issuer_id)),
+        (token.expires_at, Err(CapabilityError::Expired)),
+    ] {
+        let clock = crate::FixedClock::new(now);
+        let check = |path: &str, result: Result<VerifiedCapability, CapabilityError>| {
+            assert_eq!(
+                result.map(|verified| verified.issuer()),
+                expected,
+                "{path} at {now}"
+            );
+        };
+        check("direct", crate::verify_capability(&token, &keys, &clock));
+        check(
+            "budgets",
+            crate::verify_capability_with_budgets(&token, &keys, &clock, &mut NoopBudgetRegistry),
+        );
+        check(
+            "negotiation",
+            crate::verify_capability_with_negotiation(&token, &keys, &clock, &peer),
+        );
+        check(
+            "trust root",
+            crate::verify_capability_with_trust_root(&token, &keys, &clock, &root),
+        );
+        check(
+            "resolver",
+            crate::verify_capability_with_resolver(&token, &keys, &clock, &resolver),
+        );
+        check(
+            "full",
+            crate::verify_capability_full(
+                &token,
+                &keys,
+                &clock,
+                &peer,
+                &resolver,
+                &mut NoopBudgetRegistry,
+            ),
+        );
+        check(
+            "full with root",
+            crate::verify_capability_full_with_root(
+                &token,
+                &keys,
+                &clock,
+                features,
+                &resolver,
+                &mut NoopBudgetRegistry,
+            ),
+        );
+        check(
+            "full with evidence",
+            crate::verify_capability_full_with_evidence(
+                &token,
+                &keys,
+                &clock,
+                evidence,
+                &resolver,
+                &mut NoopBudgetRegistry,
+            ),
+        );
+    }
+}
+
+#[test]
 fn capability_issuer_resolved_under_another_role_is_untrusted() {
     let issuer = Keypair::generate();
     let token = direct_token("cap-wrong-role", &issuer, &Keypair::generate());
