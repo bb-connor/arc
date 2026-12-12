@@ -189,9 +189,8 @@ The primary live release documents. Auditors and operators start here.
 - [Arena](cli/arena.md) - the `chio arena` subcommand
 - [Replay](cli/replay.md) - the `chio replay` subcommand
 
-## Custody and weights
+## Weights
 
-- [Passkey issuer](custody/passkey-issuer.md) - hardware-backed passkey issuance for custody
 - [Model cards](weights/model-cards.md) - model card records for governed weights
 
 ## Trust boundary

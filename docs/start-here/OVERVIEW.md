@@ -555,7 +555,7 @@ Each adapter follows a lift to kernel-verdict to lower pipeline over a real HTTP
 | Elysia (Bun) | `@chio-protocol/elysia` | Shipping |
 | Spring Boot / ASP.NET / Drogon | `chio-spring-boot`, `Backbay.Chio.Middleware`, `chio-drogon` | Shipping |
 | Cloudflare Workers / Vercel Edge / Deno | `@chio-protocol/workers`, `@chio-protocol/edge`, `@chio-protocol/deno` | Capability and receipt verify/sign; never returns allow (no guards, revocation, or durable budgets at the edge) |
-| Browser / Passkey | `@chio-protocol/browser`, `@chio-protocol/passkey` | Receipt verify and passkey capability requests; no authorization |
+| Browser | `@chio-protocol/browser` | Receipt verify; no authorization |
 | Scaffolder | `create-chio-app` | Shipping |
 
 #### Data, orchestration, and infrastructure

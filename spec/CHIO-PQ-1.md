@@ -1221,6 +1221,16 @@ every role signer refuses them.
 `chio.federation.verifier-trust-bundle.v1` is an unsigned operator input file.
 It gets no role row.
 
+**Unsigned bodies.** These ids have registry kind `unsigned-body`. They tag
+live bodies that nothing signs, and every signing entry point refuses them.
+`chio.lineage.signed-subgraph.v1`, `chio.disclosure.crypto-context-report.v1`,
+`chio.disclosure.capsule.v1`, `chio.disclosure.leakage-ledger.v1`,
+`chio.disclosure.lineage-verifier-report.v1` and
+`chio.disclosure.verifier-privacy-profile.v1` tag the disclosure and lineage
+evidence that `chio proof`, the proof room, selective disclosure, the
+transaction passport and agent web interop read. `chio.lineage.signed-subgraph.v1`
+keeps its name; its body carries no signature member.
+
 ### 9.34 Deleted ids
 
 The role table deletes these ids. They have no role. Until the wave that
@@ -1343,11 +1353,7 @@ refused (section 9.12).
 - **Disclosure, lineage, BBS and transparency proofs.**
   `chio.attest.selective-disclosure-proof.v1`,
   `chio.bbs-projection.manifest.v1`, `chio.crypto.verification-context.v1`,
-  `chio.disclosure.capsule.v1`, `chio.disclosure.crypto-context-report.v1`,
-  `chio.disclosure.leakage-ledger.v1`,
-  `chio.disclosure.lineage-verifier-report.v1`,
-  `chio.disclosure.verifier-privacy-profile.v1`,
-  `chio.lineage.frontier-signature.v1`, `chio.lineage.signed-subgraph.v1`,
+  `chio.lineage.frontier-signature.v1`,
   `chio.transparency.inclusion-proof.v1`,
   `chio.transparency.receipt-inclusion-proof.v1`, `chio.trust.key-state.v1`.
   Their replacement is the live id `chio.sd.presentation.v1`, signed under
@@ -1922,7 +1928,7 @@ The machine-readable register,
 of the tag strings and of each row's algorithm classes. This table copies the
 tags from it. Where they differ, the JSON file wins and this table is
 corrected. Row numbers are stable identifiers that other documents cite.
-Number 11 is not assigned.
+Numbers 6 and 11 are not assigned.
 
 | # | Tag | Classical dependency | Controlled by |
 |---|---|---|---|
@@ -1931,7 +1937,6 @@ Number 11 is not assigned.
 | 3 | `erc20-token` | ERC-20 token contracts | Token issuers |
 | 4 | `oracle-price-feed` | Price-feed signatures in `chio-link` | Oracle networks |
 | 5 | `tee-quote-chain` | TEE quote chains | AMD, Intel, AWS, Azure, Google |
-| 6 | `webauthn-es256` | WebAuthn authenticators and passkeys (ES256): a login factor only, a user-authentication layer outside the signing suite. A passkey is never a Chio role key and never signs a Chio artifact; a capability minted after a passkey login is signed by the Capability role under ML-DSA-87. Gate: `no_role_key_is_a_webauthn_credential`. Pending OWNER-QUESTIONS item 21 | Authenticator vendors |
 | 7 | `mobile-app-attest` | App Attest, Play Integrity | Apple, Google |
 | 8 | `github-oidc` | GitHub Actions OIDC to the builder KMS; trusted publishing | GitHub, registries |
 | 9 | `registry-provenance` | Registry signatures and provenance | Registries, Sigstore |
