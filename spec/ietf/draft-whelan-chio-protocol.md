@@ -614,10 +614,12 @@ Section 5).
 A decoder applies these checks in order and refuses the value at the
 first check that fails:
 
-1. The label is the label expected at that position. A `pk1.` value
-   where an `rpk1.` value is expected, or the reverse, is refused.
+1. Check the total encoded byte length, including the label and dot,
+   against the table. Do not trim or normalize the input.
 
-2. The total length equals the length in {{tab-encodings}}.
+2. Require the exact label expected at this position. For example,
+   when expecting `pk1.`, reject `rpk1.`. If both length and label
+   are wrong, the length check fails first.
 
 3. The base64url text is canonical: it has no padding, no character
    outside the base64url alphabet, and zero trailing bits.

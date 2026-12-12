@@ -316,9 +316,11 @@ followed by 64 lowercase hexadecimal characters (section 11).
 
 Decoding rule, applied in this order, each step fail-closed:
 
-1. The label matches the label expected at that position. A `pk1.` value
-   where `rpk1.` is expected, or the reverse, is refused.
-2. The total length equals the length in the table.
+1. Check the total encoded byte length, including the label and dot,
+   against the table. Do not trim or normalize the input.
+2. Require the exact label expected at this position. For example,
+   when expecting `pk1.`, reject `rpk1.`. If both length and label
+   are wrong, the length check fails first.
 3. The base64url text is canonical: no padding, no characters outside the
    base64url alphabet, and zero trailing bits.
 4. The decoded length equals the raw length in the table.

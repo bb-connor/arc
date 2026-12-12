@@ -387,7 +387,9 @@ Rules:
 - Signature encoding: `sig1.` followed by base64url without padding, 6,175
   characters including the label (4,627 bytes). Key encoding: `pk1.`, 3,460
   characters including the label. Decoders
-  check the label, then the exact length, then canonical base64url
+  check total encoded byte length before the exact label, then canonical
+  unpadded base64url including trailing bits, decoded length and public-key
+  validity. Never normalize the input
   ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6). SQLite stores raw BLOBs.
 - Hash strength: the wrapper digests are SHA-512. Every identifier and digest
   outside the wrapper (key ids, Merkle roots, content ids, roster digests,
