@@ -8,8 +8,7 @@ import http.client
 import json
 import os
 import secrets
-import socket
-import ssl
+import select
 from pathlib import Path
 
 import host
@@ -20,6 +19,8 @@ from resources import ResourceGateway, SERVER_NAME
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chio", type=Path, required=True)
+    parser.add_argument("--tls-bridge", type=Path, required=True)
     parser.add_argument("--database-state", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -32,11 +33,33 @@ def main():
                  env=postgres.database_env(state, "runtime"),
                  input=b'{"job_id":"one","task":{"p95":12.5}}\n')
     observations = []
-    with ResourceGateway(gateway, tenant, directory, postgres.database_env(state, "worker")) as resource:
+    chio = args.chio.resolve(strict=True)
+    with ResourceGateway(chio, gateway, tenant, directory, postgres.database_env(state, "worker")) as resource:
         routes = {route["tool"]: route for route in resource.routes}
-        context = ssl.create_default_context(cafile=str(resource.root / "cert.pem"))
+        def originate(operation, pin):
+            port = routes[operation]["adapter"]["port"]
+            bridge = resource._spawn([
+                args.tls_bridge.resolve(strict=True), "originate", "--listen", "127.0.0.1:0",
+                "--connect", f"127.0.0.1:{port}", "--server-name", SERVER_NAME,
+                "--pin-cert", pin,
+            ], "bridge-" + operation, environment={})
+            if not select.select([bridge.stdout], [], [], 10)[0]:
+                raise TimeoutError("bridge readiness expired")
+            ready = json.loads(bridge.stdout.readline(1024))
+            address, bound = ready["listen"].rsplit(":", 1)
+            if ready["ready"] is not True or address != "127.0.0.1" or not 0 < int(bound) <= 65535:
+                raise RuntimeError("invalid bridge readiness")
+            return bridge, int(bound)
 
-        def call(operation, arguments, caller="ab" * 32, *, mutate=None, bearer=None):
+        bridges = {op: originate(op, resource.root / "cert.der") for op in routes}
+        other = resource.root / "other.der"
+        host.command([chio, "pki", "pinned-leaf", "--dns", SERVER_NAME, "--validity-days", "1",
+                      "--out-cert", other, "--out-key", resource.root / "other.key"], directory)
+        if other.read_bytes() == (resource.root / "cert.der").read_bytes():
+            raise RuntimeError("wrong-pin control needs a distinct leaf")
+        wrong_bridge = originate("inspect", other)
+
+        def call(operation, arguments, caller="ab" * 32, *, mutate=None, bearer=None, via=None):
             route = routes[operation]
             envelope = {"schema": "chio.host-resource-invocation.v1",
                         "route": {"resource": "postgres-jobs", "tenant": tenant,
@@ -45,15 +68,13 @@ def main():
             if mutate is not None:
                 mutate(envelope)
             credential = bearer or Path(route["credential_file"]).read_text()
-            port = route["adapter"]["port"]
-            connection = http.client.HTTPSConnection(SERVER_NAME, port, timeout=5, context=context)
-            # Keep certificate and hostname verification while dialing loopback.
-            connection.sock = context.wrap_socket(
-                socket.create_connection(("127.0.0.1", port), timeout=5),
-                server_hostname=SERVER_NAME,
-            )
+            bridge, port = via or bridges[operation]
+            if bridge.poll() is not None:
+                raise RuntimeError("bridge exited before request")
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             try:
                 connection.request("POST", "/execute", json.dumps(envelope), {
+                    "Host": f"{SERVER_NAME}:{route['adapter']['port']}",
                     "Authorization": "Bearer " + credential, "Content-Type": "application/json",
                 })
                 response = connection.getresponse()
@@ -67,10 +88,16 @@ def main():
         def refused(operation, arguments, **options):
             try:
                 call(operation, arguments, **options)
-            except (http.client.RemoteDisconnected, ssl.SSLError, ConnectionError):
+            except ConnectionRefusedError:
+                raise
+            except (http.client.RemoteDisconnected, ConnectionError):
+                bridge, _ = options.get("via", bridges[operation])
+                if bridge.poll() is not None:
+                    raise RuntimeError("bridge exited during refusal")
                 return
             raise AssertionError("unauthenticated or cross-route request was accepted")
 
+        refused("inspect", {"job_id": "one"}, via=wrong_bridge)
         refused("inspect", {"job_id": "one"}, bearer="00" * 32)
         refused("inspect", {"job_id": "one"}, mutate=lambda value: value["route"].update(tenant="other"))
         refused("inspect", {"job_id": "one"}, mutate=lambda value: value["route"].update(operation="assign"))
@@ -93,10 +120,10 @@ def main():
         assert final["state"] == "completed" and final["result"] == result["result"]
     host.write(directory / "component.json", {
         "schema": "chio.postgres-resource-component.v1", "passed": True,
-        "refused_controls": 4, "observations": observations,
+        "refused_controls": 5, "observations": observations,
         "native_broker_or_cage_qualified": False,
     })
-    print(json.dumps({"component_passed": True, "refused_controls": 4,
+    print(json.dumps({"component_passed": True, "refused_controls": 5,
                       "native_composition_qualified": False}))
 
 

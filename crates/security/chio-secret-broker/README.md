@@ -49,6 +49,35 @@ and execution IPC to join that admission flow. `BrokerDaemonConfig::load` and
 must contain distinct read-only, fully sealed, owner-checked 32-byte keys.
 See [architecture](ARCHITECTURE.md) for startup and recovery requirements.
 
+## Adapter certificate
+
+Third-party HTTPS uses the `External` profile with two hybrid groups, Mozilla
+roots and optional operator roots from `CHIO_TLS_EXTRA_ROOTS`. Local adapters
+use the `Chio` profile with one pinned self-signed ML-DSA-87 certificate.
+They never consult the External trust store.
+
+The broker requires a DNS server name even when dialing a fixed loopback IP.
+For `serverName` set to `adapter.example`, generate the identity on the host
+with the matching DNS name.
+
+```sh
+chio pki pinned-leaf --dns adapter.example --validity-days 30 --out-cert adapter.der --out-key adapter.key
+```
+
+For an IP-only verifier the equivalent command is
+`chio pki pinned-leaf --ip 127.0.0.1 --validity-days 30 --out-cert adapter.der --out-key adapter.key`.
+An IP-only certificate will fail the broker's DNS check.
+
+Install the bytes of `adapter.der` as `certificate_der` on the listener and
+independently provision those bytes in the broker's adapter configuration.
+Check the printed SHA-256 pin against the configured certificate. Set
+`private_key_file` on the listener to the absolute path of `adapter.key`
+(raw PKCS#8 DER, mode 0600). Keep the key on the listener host. Before
+`not_after`, run the command with fresh paths and switch both configurations
+to the new identity. The default validity is 30 days, with a 90-day maximum.
+
+A stolen adapter key works until the pin is changed. The certificate is trusted by its SHA-256 pin, not by a root, so there is no expiry-based revocation shorter than its validity. To revoke, generate a new certificate and replace `certificate_der` in the broker configuration; the old one is refused at once.
+
 ## Features
 
 No feature is enabled by default. The daemon and generic HTTPS executor are

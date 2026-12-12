@@ -892,7 +892,200 @@ pub fn response_header_digest(headers: &[HeaderField]) -> Result<String> {
 }
 
 #[cfg(test)]
+mod adapter_tls_tests {
+    use super::tests::{pin_and_prepare, request_and_constraints};
+    use super::*;
+
+    pub(super) type AdapterTest = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    pub(super) fn adapter_server(
+        fixture: chio_pki::fixtures::Fixture,
+    ) -> std::result::Result<rustls::ServerConfig, chio_tls::TlsError> {
+        let identity =
+            chio_tls::Identity::new(vec![fixture.leaf_der], fixture.leaf_key_der.into())?;
+        chio_tls::chio_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])
+    }
+
+    #[test]
+    fn local_adapter_transport_negotiates_mlkem1024_and_enforces_the_pin() -> AdapterTest {
+        // Keep the trust anchor fixed so a second valid same-CA leaf can
+        // only be rejected by the pin. Exercise the verifier before HTTP.
+        let (trusted, other) = chio_pki::fixtures::chio_fixture_pair(&["adapter.example"])?;
+        let trust = chio_tls::ChioTrust::from_roots(vec![trusted.root_der.clone()])?
+            .with_leaf_pin(chio_tls::leaf_sha256(&trusted.leaf_der));
+        for (fixture, accepted) in [(trusted, true), (other, false)] {
+            let config = chio_tls::chio_client(&trust, None, &[b"http/1.1"])?;
+            let transport = RustlsPinnedHttpsTransport::with_tls_config(
+                Arc::new(config),
+                chio_tls::Profile::Chio,
+            );
+            run_adapter(
+                fixture.leaf_der.to_vec(),
+                adapter_server(fixture)?,
+                accepted,
+                Some(transport),
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_adapter_refuses_a_p384_certificate() -> AdapterTest {
+        let fixture = chio_pki::fixtures::external_fixture(&["adapter.example"])?;
+        let pin = fixture.leaf_der.to_vec();
+        let identity = chio_tls::Identity::new(
+            vec![fixture.leaf_der, fixture.root_der],
+            fixture.leaf_key_der.into(),
+        )?;
+        let server = chio_tls::public_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])?;
+        exercise_adapter(pin, server, false)
+    }
+
+    fn pinned_lifetime(age_days: u64, accepted: bool) -> AdapterTest {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let leaf = chio_pki::self_signed_leaf(
+            &chio_pki::LeafRequest {
+                dns_names: vec!["adapter.example".into()],
+                ip_addresses: vec![],
+                usage: chio_pki::LeafUsage::Server,
+                validity_secs: chio_pki::PINNED_LEAF_VALIDITY_DEFAULT_SECS,
+            },
+            now - age_days * 86_400,
+        )?;
+        let pin = leaf.certificate_der.to_vec();
+        let identity =
+            chio_tls::Identity::new(vec![leaf.certificate_der], leaf.private_key_der.into())?;
+        let server = chio_tls::chio_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])?;
+        exercise_adapter(pin, server, accepted)
+    }
+
+    #[test]
+    fn local_adapter_accepts_a_thirty_day_pinned_certificate() -> AdapterTest {
+        pinned_lifetime(0, true)
+    }
+
+    #[test]
+    fn local_adapter_refuses_an_expired_pinned_certificate() -> AdapterTest {
+        pinned_lifetime(91, false)
+    }
+
+    pub(super) fn exercise_adapter(
+        certificate_der: Vec<u8>,
+        tls: rustls::ServerConfig,
+        accepted: bool,
+    ) -> AdapterTest {
+        run_adapter(certificate_der, tls, accepted, None)
+    }
+
+    fn run_adapter(
+        certificate_der: Vec<u8>,
+        tls: rustls::ServerConfig,
+        correct_certificate: bool,
+        override_transport: Option<RustlsPinnedHttpsTransport>,
+    ) -> AdapterTest {
+        use rustls::{ServerConnection, StreamOwned};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            thread,
+            time::Duration,
+        };
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let configured = LocalHttpsAdapterConfig {
+            server_name: "adapter.example".into(),
+            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            certificate_der,
+        };
+        let mut executor = GenericHttpsExecutor::for_local_adapter(&configured)?;
+        if let Some(transport) = override_transport {
+            executor.transport = Arc::new(transport);
+        }
+        let (mut request, mut constraints) = request_and_constraints();
+        request.destination = crate::protocol::BrokerDestination::parse(
+            &format!("https://adapter.example:{port}/execute"),
+            "POST",
+            false,
+        )?;
+        request.options.timeout_ms = 2000;
+        constraints.maximum_timeout_ms = 2000;
+        for change in 0..3 {
+            let mut other = request.clone();
+            match change {
+                0 => other.destination.normalized_host = "different.example".into(),
+                1 => other.destination.explicit_port = if port == 443 { 444 } else { 443 },
+                _ => other.destination.normalized_host = "127.0.0.1".into(),
+            }
+            assert!(matches!(
+                executor.pin_destination(&other),
+                Err(BrokerError::AuthorizationDenied(_))
+            ));
+        }
+        let mut public = configured.clone();
+        public.address = "93.184.216.34".parse()?;
+        assert!(matches!(
+            GenericHttpsExecutor::for_local_adapter(&public),
+            Err(BrokerError::InvalidRequest(_))
+        ));
+        let server = thread::spawn(
+            move || -> std::result::Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+                let (socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+                socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+                let mut stream = StreamOwned::new(ServerConnection::new(Arc::new(tls))?, socket);
+                let mut received = Vec::new();
+                loop {
+                    let mut byte = [0];
+                    if stream.read_exact(&mut byte).is_err() {
+                        return Ok(received);
+                    }
+                    received.push(byte[0]);
+                    if received.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                    if received.len() > 16_384 {
+                        return Err("oversized fixture request".into());
+                    }
+                }
+                chio_tls::ensure_negotiated(&stream.conn, chio_tls::Profile::Chio)?;
+                let mut body = [0; 4];
+                stream.read_exact(&mut body)?;
+                received.extend(body);
+                stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                )?;
+                stream.conn.send_close_notify();
+                stream.flush()?;
+                Ok(received)
+            },
+        );
+        let credential = SecretMaterial::new(b"local-adapter-canary".to_vec());
+        let prepared = pin_and_prepare(&executor, &request, &constraints, &credential)?;
+        let response = executor.dispatch(prepared, &constraints, &credential);
+        let received = server
+            .join()
+            .map_err(|_| "TLS fixture panicked")?
+            .map_err(|error| error.to_string())?;
+        if correct_certificate {
+            assert_eq!(response?.2, b"{}");
+            assert!(String::from_utf8(received)?
+                .contains("authorization: Bearer local-adapter-canary\r\n"));
+        } else {
+            assert!(matches!(response, Err(BrokerError::Upstream(_))));
+            assert!(
+                received.is_empty(),
+                "credential bytes preceded TLS authentication"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::adapter_tls_tests::{adapter_server, exercise_adapter, AdapterTest};
     use chio_test_support::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -993,7 +1186,7 @@ mod tests {
         }
     }
 
-    fn request_and_constraints() -> (BrokerRequest, RequestConstraints) {
+    pub(super) fn request_and_constraints() -> (BrokerRequest, RequestConstraints) {
         let request = BrokerRequest {
             destination: BrokerDestination::parse("https://example.com/v1", "POST", false)
                 .test_expect("destination"),
@@ -1048,106 +1241,12 @@ mod tests {
     }
 
     #[test]
-    fn local_adapter_pins_endpoint_and_tls_before_credential_delivery(
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig, ServerConnection, StreamOwned};
-        use std::{
-            io::{Read, Write},
-            net::TcpListener,
-            thread,
-            time::Duration,
-        };
-        for correct_certificate in [true, false] {
-            let trusted = rcgen::generate_simple_self_signed(vec!["adapter.example".into()])?;
-            let other = rcgen::generate_simple_self_signed(vec!["adapter.example".into()])?;
-            let selected = if correct_certificate {
-                &trusted
-            } else {
-                &other
-            };
-            let tls = ServerConfig::builder_with_provider(
-                rustls::crypto::ring::default_provider().into(),
-            )
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![selected.cert.der().clone()],
-                PrivatePkcs8KeyDer::from(selected.key_pair.serialize_der()).into(),
-            )?;
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-            let port = listener.local_addr()?.port();
-            let configured = LocalHttpsAdapterConfig {
-                server_name: "adapter.example".into(),
-                address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-                port,
-                certificate_der: trusted.cert.der().to_vec(),
-            };
-            let executor = GenericHttpsExecutor::for_local_adapter(&configured)?;
-            let (mut request, mut constraints) = request_and_constraints();
-            request.destination = crate::protocol::BrokerDestination::parse(
-                &format!("https://adapter.example:{port}/execute"),
-                "POST",
-                false,
-            )?;
-            request.options.timeout_ms = 2000;
-            constraints.maximum_timeout_ms = 2000;
-            for change in 0..3 {
-                let mut other = request.clone();
-                match change {
-                    0 => other.destination.normalized_host = "different.example".into(),
-                    1 => other.destination.explicit_port = if port == 443 { 444 } else { 443 },
-                    _ => other.destination.normalized_host = "127.0.0.1".into(),
-                }
-                assert!(matches!(
-                    executor.pin_destination(&other),
-                    Err(BrokerError::AuthorizationDenied(_))
-                ));
-            }
-            let mut public = configured.clone();
-            public.address = "93.184.216.34".parse()?;
-            assert!(matches!(
-                GenericHttpsExecutor::for_local_adapter(&public),
-                Err(BrokerError::InvalidRequest(_))
-            ));
-            let server = thread::spawn(move || -> std::result::Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-                let (socket, _) = listener.accept()?;
-                socket.set_read_timeout(Some(Duration::from_secs(3)))?;
-                socket.set_write_timeout(Some(Duration::from_secs(3)))?;
-                let mut stream = StreamOwned::new(ServerConnection::new(Arc::new(tls))?, socket);
-                let mut received = Vec::new();
-                loop {
-                    let mut byte = [0];
-                    if stream.read_exact(&mut byte).is_err() { return Ok(received); }
-                    received.push(byte[0]);
-                    if received.ends_with(b"\r\n\r\n") { break; }
-                    if received.len() > 16_384 { return Err("oversized fixture request".into()); }
-                }
-                let mut body = [0; 4]; stream.read_exact(&mut body)?;
-                received.extend(body);
-                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")?;
-                stream.conn.send_close_notify(); stream.flush()?;
-                Ok(received)
-            });
-            let credential = SecretMaterial::new(b"local-adapter-canary".to_vec());
-            let prepared = pin_and_prepare(&executor, &request, &constraints, &credential)?;
-            let response = executor.dispatch(prepared, &constraints, &credential);
-            let received = server
-                .join()
-                .map_err(|_| "TLS fixture panicked")?
-                .map_err(|error| error.to_string())?;
-            if correct_certificate {
-                assert_eq!(response?.2, b"{}");
-                assert!(String::from_utf8(received)?
-                    .contains("authorization: Bearer local-adapter-canary\r\n"));
-            } else {
-                assert!(matches!(response, Err(BrokerError::Upstream(_))));
-                assert!(
-                    received.is_empty(),
-                    "credential bytes preceded TLS authentication"
-                );
-            }
-        }
-        Ok(())
+    fn local_adapter_pins_endpoint_and_tls_before_credential_delivery() -> AdapterTest {
+        let trusted = chio_pki::fixtures::chio_self_signed_fixture(&["adapter.example"])?;
+        let pin = trusted.leaf_der.to_vec();
+        exercise_adapter(pin.clone(), adapter_server(trusted)?, true)?;
+        let other = chio_pki::fixtures::chio_self_signed_fixture(&["adapter.example"])?;
+        exercise_adapter(pin, adapter_server(other)?, false)
     }
 
     #[test]

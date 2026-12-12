@@ -300,13 +300,15 @@ pub(super) fn boundary_fixture(
     authority_identity: chio_core_types::PublicKey,
     service_uid: u32,
 ) -> BoundaryFixture {
-    let CertifiedKey { cert, key_pair } =
-        generate_simple_self_signed(vec![UPSTREAM_HOST.to_string()])
-            .test_expect("process-boundary certificate");
+    let tls = external_fixture(&[UPSTREAM_HOST]).test_expect("process-boundary certificate");
     let certificate_path = directory.join("upstream-cert.der");
     let private_key_path = directory.join("upstream-key.der");
-    write_private(&certificate_path, cert.der().as_ref());
-    write_private(&private_key_path, &key_pair.serialize_der());
+    write_private(
+        &certificate_path.with_extension("root.der"),
+        tls.root_der.as_ref(),
+    );
+    write_private(&certificate_path, tls.leaf_der.as_ref());
+    write_private(&private_key_path, tls.leaf_key_der.secret_pkcs8_der());
     let approver = Keypair::from_seed(&[205; 32]);
     let admin_subject = Keypair::from_seed(&[206; 32]).public_key();
     let broker_socket = directory.join("broker.sock");

@@ -188,11 +188,11 @@ fn native_upstream_owner_drop_reaps_a_started_real_helper(
 
     let directory = crate::private_tempdir()?;
     let root = fs::canonicalize(directory.path())?;
-    let CertifiedKey { cert, key_pair } = generate_simple_self_signed(vec![UPSTREAM_HOST.into()])?;
+    let tls = external_fixture(&[UPSTREAM_HOST])?;
     let certificate = root.join("peer.der");
     let key = root.join("peer-key.der");
-    write_private(&certificate, cert.der().as_ref());
-    write_private(&key, &key_pair.serialize_der());
+    write_private(&certificate, tls.leaf_der.as_ref());
+    write_private(&key, tls.leaf_key_der.secret_pkcs8_der());
     let canary = random_canary();
     let probe = CanaryProbe::from_bytes(&canary);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;

@@ -16,6 +16,7 @@ use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
 };
 use chio_core_types::{canonical_json_bytes, Ed25519Backend, Keypair, PublicKey};
+use chio_pki::fixtures::external_fixture;
 use chio_security_types::ports::{Digest32, RecordId};
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationKey, EnterpriseMigrationScopeKind,
@@ -27,11 +28,10 @@ use chio_store_sqlite::{
 };
 use chio_test_support::prelude::*;
 use rand_core::{OsRng, RngCore};
-use rcgen::{generate_simple_self_signed, CertifiedKey};
 use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags, SealFlags};
 use rustix::io::{fcntl_getfd, FdFlags};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
-use rustls::{ClientConfig, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+use rustls::{ServerConnection, StreamOwned};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
