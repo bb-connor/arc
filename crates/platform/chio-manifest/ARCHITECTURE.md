@@ -16,9 +16,9 @@ or dispatch tools.
 
 ## Structure
 
-`lib.rs` defines verification and includes `lib_parts/part_01.inc`, which
-contains manifest, permissions, normalized host/environment-name types,
-provider-native tool classification, signing, and unit tests.
+`lib.rs` defines manifests, permissions, normalized host and environment
+variable names, provider-native tool classification, signing and verification.
+`tests.rs` contains the crate's unit tests.
 `validation.rs` checks identities, annotations, schemas, pricing, and
 permissions. `input_schema.rs` compiles Draft 2020-12 schemas and owns the
 pinned provider-native tool catalog. `admission.rs` handles registry
