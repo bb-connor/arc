@@ -16,7 +16,6 @@ use chio_core_types::receipt::checkpoint::{
     is_supported_checkpoint_schema, CheckpointTransparencySummary, KernelCheckpoint,
     ReceiptInclusionProof,
 };
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core_types::receipt::evidence::{
     CapabilitySnapshot, EvidenceChildReceiptRecord, EvidenceChildReceiptScope,
     EvidenceDisclosureNotice, EvidenceExportBundle, EvidenceExportManifest, EvidenceExportQuery,
@@ -511,13 +510,9 @@ pub fn verify_tool_receipts<'a>(
                 record.seq
             )));
         }
-        // Offline evidence accepts classical and hybrid receipt signatures.
         let signed = record
             .receipt
-            .verify_signature_with_floor(
-                &record.receipt.kernel_key,
-                ReceiptCryptoFloor::AllowHybrid,
-            )
+            .verify_signature(&record.receipt.kernel_key)
             .map_err(|error| {
                 BundleVerifyError::signature(format!(
                     "tool receipt signature verification failed: {}: {error}",
@@ -600,14 +595,9 @@ pub fn verify_child_receipts(
                 record.seq
             )));
         }
-        // Packages carry no policy crypto floor; classical and hybrid
-        // signatures both verify.
         let signed = record
             .receipt
-            .verify_signature_with_floor(
-                &record.receipt.kernel_key,
-                ReceiptCryptoFloor::AllowHybrid,
-            )
+            .verify_signature(&record.receipt.kernel_key)
             .map_err(|error| {
                 BundleVerifyError::signature(format!(
                     "child receipt signature verification failed: {}: {error}",
@@ -816,10 +806,7 @@ pub fn receipt_semantic_summary(
             && record.receipt.is_allowed()
             && record
                 .receipt
-                .verify_signature_with_floor(
-                    &record.receipt.kernel_key,
-                    ReceiptCryptoFloor::AllowHybrid,
-                )
+                .verify_signature(&record.receipt.kernel_key)
                 .unwrap_or(false)
             && record.receipt.action.verify_hash().unwrap_or(false)
         {

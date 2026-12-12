@@ -133,27 +133,6 @@ fn bounded_page_count_rejects_cap_below_existing_database() {
     let _ = fs::remove_file(path);
 }
 
-#[cfg(feature = "pq")]
-#[test]
-fn receipt_verify_accepts_hybrid_receipts_for_persistence() {
-    let (_path_dir, path) = temp_sqlite_path("chio-receipts-hybrid");
-    let store = SqliteReceiptStore::open(&path).test_unwrap();
-
-    let tool_seq = store
-        .append_chio_receipt_returning_seq(&sample_hybrid_receipt())
-        .test_unwrap();
-    let child_seq = store
-        .append_child_receipt_record(&sample_hybrid_child_receipt())
-        .test_unwrap();
-
-    assert_eq!(tool_seq, 1);
-    assert_eq!(child_seq, 2);
-    assert_eq!(store.tool_receipt_count().test_unwrap(), 1);
-    assert_eq!(store.child_receipt_count().test_unwrap(), 1);
-
-    let _ = fs::remove_file(path);
-}
-
 #[test]
 fn request_lineage_record_persistence_rejects_unsupported_schema() {
     let (_path_dir, path) = temp_sqlite_path("chio-request-lineage-schema");

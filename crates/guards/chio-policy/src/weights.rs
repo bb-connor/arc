@@ -35,7 +35,7 @@
 //! # Wire format
 //!
 //! The enum is serialized as a snake_case string in YAML / JSON for parity
-//! with `policy.crypto_floor`. Stable textual form:
+//! with the other policy enums. Stable textual form:
 //!
 //! - `"disabled"` -- [`WeightsCardRequired::Disabled`]
 //! - `"required"` -- [`WeightsCardRequired::Required`]

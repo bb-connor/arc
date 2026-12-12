@@ -10,7 +10,6 @@ pub(super) fn verify_signed_lineage(
     ancestors: &[CapabilityToken],
     trusted: &[PublicKey],
     clock: &dyn Clock,
-    floor: CapabilityCryptoFloor,
     features: CapabilityFeatureContext<'_>,
     resolver: &dyn TrustRootResolver,
 ) -> Result<(), CapabilityError> {
@@ -50,7 +49,7 @@ pub(super) fn verify_signed_lineage(
         if !identifiers.insert(parent.id.as_str()) {
             return Err(invalid("signed lineage repeats a capability identity"));
         }
-        verify_capability_base(parent, trusted, clock, floor, aggregate, cumulative)?;
+        verify_capability_base(parent, trusted, clock, aggregate, cumulative)?;
         verify_delegation_chain_shape(parent)?;
         let child = ancestors.get(index + 1).unwrap_or(token);
         let link = token

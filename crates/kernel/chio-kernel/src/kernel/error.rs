@@ -325,7 +325,7 @@ pub enum KernelError {
     ReceiptSigningFailed(String),
 
     #[error("receipt verification failed")]
-    ReceiptVerificationFailed(#[source] chio_core::receipt::crypto_floor::ReceiptFloorVerifyError),
+    ReceiptVerificationFailed(#[source] chio_core::Error),
 
     #[error("receipt persistence failed: {0}")]
     ReceiptPersistence(#[from] ReceiptStoreError),

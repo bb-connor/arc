@@ -1,6 +1,6 @@
 [package]
 name = "chio-custody-hw"
-description = "Chio hardware custody surface (HybridBackend-signed capabilities, replay-resistant nonce store, revocation cascade)"
+description = "Chio hardware custody surface (backend-signed capabilities, replay-resistant nonce store, revocation cascade)"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.93"
@@ -24,13 +24,6 @@ default = ["passkey", "sqlite-store"]
 # features to avoid pulling the OpenSSL-backed webauthn-rs graph into iOS
 # staticlib builds.
 passkey = ["dep:webauthn-rs", "dep:webauthn-rs-proto"]
-# Enable post-quantum HybridBackend signing for issuer mint paths. The
-# `pq` feature pulls in `chio-core-types/pq` (ML-DSA-65 via FIPS 204).
-# Classical-only deployments leave this disabled and use the Ed25519 /
-# P-256 / P-384 backends directly; the signed capability bytes are
-# byte-identical between classical and hybrid mode at the unsigned
-# canonical envelope (the `signature` field is the only differing slot).
-pq = ["chio-core-types/pq"]
 
 # Synthetic mobile-attestation fixtures (the App Attest compact-map shape
 # and caller-supplied Play Integrity JWKS). These bypasses exist only for

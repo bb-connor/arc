@@ -14,9 +14,8 @@
 //!   request_id, parameter_hash)` tuple. Substituting a nonce between unrelated tool
 //!   calls therefore fails the binding check.
 //! * The kernel signs the full body (nonce id + binding + expires_at)
-//!   with its boot-selected receipt signing backend, so a nonce meets the
-//!   same classical, hybrid or post-quantum floor as the receipts it links
-//!   and downstream tool servers can verify it without a round trip.
+//!   with its receipt signing backend, the same signer as the receipts it
+//!   links, so downstream tool servers can verify it without a round trip.
 //! * Replay is prevented by an `ExecutionNonceStore`: the first
 //!   `reserve_until(nonce_id, signed_expiry)` returns true and consumes the nonce; any
 //!   subsequent reservation returns false and the verify path rejects.

@@ -17,10 +17,9 @@ use chio_core::receipt::evidence::{
 };
 use chio_core::receipt::security::ActiveDefenseReceiptBody;
 use chio_core::receipt::{
-    body::ChioReceipt, crypto_floor::ReceiptCryptoFloor, decision::Decision,
-    economics::FinancialReceiptMetadata, economics::SettlementStatus,
-    governance::GovernedTransactionReceiptMetadata, lineage::ChildRequestReceipt,
-    metadata::ReceiptAttributionMetadata,
+    body::ChioReceipt, decision::Decision, economics::FinancialReceiptMetadata,
+    economics::SettlementStatus, governance::GovernedTransactionReceiptMetadata,
+    lineage::ChildRequestReceipt, metadata::ReceiptAttributionMetadata,
 };
 use chio_core::session::{
     OperationTerminalState, RequestLineageMode, RequestLineageRecord, SessionAnchorReference,

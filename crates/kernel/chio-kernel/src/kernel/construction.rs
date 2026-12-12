@@ -382,7 +382,6 @@ impl ChioKernel {
             runtime_trace_observer: None,
             runtime_trace_sequence: Arc::new(AtomicU64::new(0)),
             attestation_trust_policy: None,
-            capability_crypto_floor: KernelCryptoFloor::AllowClassical,
             checkpoint_batch_size,
             checkpoint_seq_counter: AtomicU64::new(0),
             last_checkpoint_seq: AtomicU64::new(0),

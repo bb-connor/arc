@@ -321,78 +321,6 @@ impl KernelConfig {
     }
 }
 
-/// Boot-time configuration for the kernel-side hybrid signing path.
-///
-/// Mirrors the wire form of `chio_policy::CryptoFloor` (`allow_classical`,
-/// `allow_hybrid`, `pq_required`) and pairs the floor with the operator's
-/// 32-byte ML-DSA-65 keygen seed. Construct one of these from a parsed
-/// HushSpec policy plus the boot-loaded PQ seed and pass it to
-/// [`ChioKernel::with_hybrid_signing_backend`] with a verified self-quote
-/// port to install proposal and ordinary receipt signing. The returned boxed
-/// handle shares that authority; it does not expose seed material.
-///
-/// A separate input from [`KernelConfig`]: the hybrid fields are not folded
-/// into `KernelConfig`, so its wire form is unaffected.
-#[derive(Clone, Default)]
-pub struct HybridSigningConfig {
-    /// Floor installed for capability admission, threshold verification and
-    /// ordinary receipt signing. Other artifact authorities remain separate;
-    /// this configuration alone does not establish an all-artifact PQ runtime.
-    /// Default [`KernelCryptoFloor::AllowClassical`].
-    pub crypto_floor: KernelCryptoFloor,
-
-    /// Optional 32-byte ML-DSA-65 keygen seed. Required when
-    /// `crypto_floor` is [`KernelCryptoFloor::AllowHybrid`] or
-    /// [`KernelCryptoFloor::PqRequired`]; ignored under
-    /// [`KernelCryptoFloor::AllowClassical`].
-    pub pq_signing_seed: Option<[u8; 32]>,
-}
-
-impl std::fmt::Debug for HybridSigningConfig {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("HybridSigningConfig")
-            .field("crypto_floor", &self.crypto_floor)
-            .field(
-                "pq_signing_seed",
-                &self.pq_signing_seed.as_ref().map(|_| "[REDACTED]"),
-            )
-            .finish()
-    }
-}
-
-pub(crate) fn capability_crypto_floor(
-    floor: KernelCryptoFloor,
-) -> chio_core::capability::crypto_floor::CapabilityCryptoFloor {
-    match floor {
-        KernelCryptoFloor::AllowClassical => {
-            chio_core::capability::crypto_floor::CapabilityCryptoFloor::AllowClassical
-        }
-        KernelCryptoFloor::AllowHybrid => {
-            chio_core::capability::crypto_floor::CapabilityCryptoFloor::AllowHybrid
-        }
-        KernelCryptoFloor::PqRequired => {
-            chio_core::capability::crypto_floor::CapabilityCryptoFloor::PqRequired
-        }
-    }
-}
-
-pub(crate) fn receipt_crypto_floor(
-    floor: KernelCryptoFloor,
-) -> chio_core::receipt::crypto_floor::ReceiptCryptoFloor {
-    match floor {
-        KernelCryptoFloor::AllowClassical => {
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical
-        }
-        KernelCryptoFloor::AllowHybrid => {
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowHybrid
-        }
-        KernelCryptoFloor::PqRequired => {
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::PqRequired
-        }
-    }
-}
-
 pub const DEFAULT_MAX_STREAM_DURATION_SECS: u64 = 300;
 pub const DEFAULT_MAX_STREAM_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// Default cap on the number of chunks RETAINED from one streamed tool result.
@@ -674,7 +602,6 @@ pub struct ChioKernel {
     pub(super) runtime_trace_observer: Option<Arc<dyn RuntimeTraceObserver>>,
     pub(super) runtime_trace_sequence: Arc<AtomicU64>,
     pub(super) attestation_trust_policy: Option<AttestationTrustPolicy>,
-    pub(super) capability_crypto_floor: KernelCryptoFloor,
     /// How many receipts per Merkle checkpoint batch. Default: 100.
     pub(super) checkpoint_batch_size: u64,
     /// Monotonic counter for checkpoint_seq values.

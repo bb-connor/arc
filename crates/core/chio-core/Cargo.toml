@@ -34,24 +34,17 @@ chio-web3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
 url = "2"
 
 [features]
 default = []
-pq = ["chio-core-types/pq"]
-pq-kat = ["pq", "chio-core-types/pq-kat"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }
-
-[[test]]
-name = "pq_kats"
-required-features = ["pq-kat"]
 
 [lints]
 workspace = true

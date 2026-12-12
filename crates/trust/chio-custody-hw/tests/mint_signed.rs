@@ -1,4 +1,4 @@
-//! Integration coverage for the `HybridBackend`-style signing path
+//! Integration coverage for the backend signing path
 //! wired into [`IssuerService::mint_capability`].
 //!
 //! These tests exercise three properties:
@@ -12,10 +12,7 @@
 //! 3. Tampering with any envelope field invalidates the signature
 //!    fail-closed.
 //!
-//! The classical-only path uses `Ed25519Backend` so the test runs without
-//! the optional `pq` feature. Hybrid coverage is gated behind `#[cfg(feature
-//! = "pq")]` and reuses the same call site, demonstrating the
-//! `crypto_floor=allow_classical` byte-identity invariant.
+//! The signer is an `Ed25519Backend`.
 
 use std::sync::Arc;
 
@@ -75,8 +72,7 @@ fn signing_envelope_is_byte_identical_across_signers() {
     // canonical-JSON encoding of the envelope with the signature slot
     // cleared (`signing_body`) must match byte-for-byte regardless of
     // which key signed it: only the `signature` field differs across
-    // backends. This is the observable form of the byte-identity
-    // invariant that `crypto_floor=allow_classical` relies on.
+    // signers.
     let svc_a = IssuerService::with_signer(AUDIENCE, Arc::new(ed25519_backend(11)));
     let svc_b = IssuerService::with_signer(AUDIENCE, Arc::new(ed25519_backend(99)));
     let req = fixture_request(AUDIENCE, "n2");
@@ -222,60 +218,4 @@ fn tampering_with_scope_set_breaks_signature() {
         .is_err(),
         "tampering with scope set MUST invalidate the signature"
     );
-}
-
-#[cfg(feature = "pq")]
-mod hybrid {
-    //! Hybrid (Ed25519 + ML-DSA-65) coverage gated on the `pq` feature.
-    //!
-    //! Demonstrates the byte-identity invariant: the same call site that
-    //! signs with `Ed25519Backend` also signs with `HybridBackend`, and
-    //! the unsigned canonical envelope is byte-identical between the
-    //! two modes (only the `signature` slot differs).
-    use super::*;
-    use chio_core_types::crypto::Ed25519Backend;
-    use chio_core_types::pq::{HybridBackend, MlDsa65Backend};
-
-    #[test]
-    fn hybrid_backend_signs_capability_round_trip() {
-        let classical = Box::new(Ed25519Backend::new(Keypair::from_seed(&[23u8; 32])));
-        let pq = match MlDsa65Backend::generate() {
-            Ok(b) => b,
-            Err(e) => panic!("ML-DSA-65 keygen must succeed: {e}"),
-        };
-        let hybrid = match HybridBackend::new(classical, pq) {
-            Ok(h) => h,
-            Err(e) => panic!("HybridBackend ctor must succeed: {e}"),
-        };
-        let public = match hybrid.public_key() {
-            Ok(key) => key,
-            Err(e) => panic!("backend public key must read: {e}"),
-        };
-        let backend_arc: Arc<dyn SigningBackend> = Arc::new(hybrid);
-        let svc = IssuerService::with_signer(AUDIENCE, backend_arc);
-        let req = fixture_request(AUDIENCE, "n-hybrid");
-        let resp = match svc.mint_capability(&fixture_assertion(), &req, fixed_now()) {
-            Ok(r) => r,
-            Err(e) => panic!("hybrid signed mint must succeed: {e}"),
-        };
-        assert!(!resp.capability.signature.is_empty());
-        let message = match signing_body(&resp.capability) {
-            Ok(b) => b,
-            Err(e) => panic!("signing_body must encode: {e}"),
-        };
-        let signature = match Signature::from_hex(&resp.capability.signature) {
-            Ok(s) => s,
-            Err(e) => panic!("hybrid signature hex must decode: {e}"),
-        };
-        assert!(
-            chio_core_types::crypto::verify_wrapped_bytes(
-                &public,
-                chio_custody_hw::PASSKEY_CAPABILITY_SCHEMA,
-                &message,
-                &signature
-            )
-            .is_ok(),
-            "hybrid signature must verify against hybrid public key"
-        );
-    }
 }

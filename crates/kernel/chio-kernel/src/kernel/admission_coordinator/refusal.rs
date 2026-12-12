@@ -518,13 +518,11 @@ impl ChioKernel {
         {
             return Err(mismatch());
         }
-        for floor in [identity.crypto_floor(), self.receipt_signing_crypto_floor()] {
-            if !receipt
-                .verify_signature_with_floor(identity.public_key(), floor)
-                .map_err(KernelError::ReceiptVerificationFailed)?
-            {
-                return Err(mismatch());
-            }
+        if !receipt
+            .verify_signature(identity.public_key())
+            .map_err(KernelError::ReceiptVerificationFailed)?
+        {
+            return Err(mismatch());
         }
         let signed_code = receipt
             .metadata

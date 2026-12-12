@@ -320,16 +320,6 @@ impl ChioKernel {
         self.config.keypair.public_key()
     }
 
-    /// Set the configured capability-token crypto floor.
-    ///
-    /// Boot paths that load `policy.crypto_floor` must call this before
-    /// accepting traffic when they do not use [`Self::with_hybrid_signing_backend`].
-    /// This capability-only setter neither installs a receipt signer nor changes
-    /// its boot floor. Use the boot method to configure hybrid receipt signing.
-    pub fn set_capability_crypto_floor(&mut self, floor: KernelCryptoFloor) {
-        self.capability_crypto_floor = floor;
-    }
-
     /// Spec: PROTOCOL.md requires production kernels to route every
     /// capability admission through `verify_capability_full`; this wrapper
     /// is the kernel-side enforcement of that MUST.

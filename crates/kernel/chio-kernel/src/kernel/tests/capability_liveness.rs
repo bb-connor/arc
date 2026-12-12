@@ -69,11 +69,6 @@ fn retained_capability_liveness_revalidates_signed_subject_time_and_current_auth
         .verify_retained_capability_liveness(&token.id, &subject)
         .is_err());
     store.record_capability_snapshot(&token, None)?;
-    kernel.set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    assert!(kernel
-        .verify_retained_capability_liveness(&token.id, &subject)
-        .is_err());
-    kernel.set_capability_crypto_floor(KernelCryptoFloor::AllowClassical);
     assert_eq!(
         canonical_json_bytes(&kernel.verify_retained_capability_liveness(&token.id, &subject)?)?,
         canonical_json_bytes(&token)?

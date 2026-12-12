@@ -54,8 +54,7 @@ The witness constructor is private outside serializer-backed constructors.
 Signature validity and authority selection are separate caller concerns.
 A valid signature does not establish revocation status or enforce invocation
 budgets without runtime state.
-Backends gated by `fips` and `pq` provide concrete algorithm implementations.
-Feature selection alone supplies no certification or operational acceptance.
+Only Ed25519 signs and verifies; other key and signature encodings fail closed.
 
 ## Dependencies
 
@@ -64,7 +63,6 @@ Ed25519-Dalek supplies default signatures, and SHA-2 supplies digest operations.
 Ryu supports canonical number formatting; hex supplies wire digest encoding.
 Zeroize supports secret-buffer handling.
 `chio-security-types` supplies shared security contract types.
-AWS-LC is optional behind `fips`; fips204 is optional behind `pq`.
 The `kani` feature selects software SHA-256 for verification work.
 The delegation feature names remain compatibility switches with no gating effect.
 
@@ -78,6 +76,5 @@ boundaries, including tampering cases.
 `tests/_generated_check.rs` checks generated artifact consistency.
 Run `cargo test -p chio-core-types` for default coverage.
 Run `cargo check -p chio-core-types --no-default-features` for portable source.
-Run feature-specific tests for `pq` and `fips` when validating those backends.
 These tests exercise the substrate's encoding, signing, and scope rules.
 Complete kernel deployments require their own integration evidence.

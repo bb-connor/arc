@@ -1,8 +1,6 @@
 use std::sync::Mutex;
 
-use chio_core::capability::{
-    attenuation::ScopeHash, crypto_floor::CapabilityCryptoFloor, token::CapabilityToken,
-};
+use chio_core::capability::{attenuation::ScopeHash, token::CapabilityToken};
 use chio_core::crypto::{Keypair, PublicKey};
 use chio_kernel_core::scope::{resolve_capability_grants, ScopeMatchError};
 use chio_kernel_core::{
@@ -208,7 +206,6 @@ impl AgUiProxy {
             capability,
             &self.config.trusted_issuers,
             &clock,
-            CapabilityCryptoFloor::AllowClassical,
             CapabilityFeatureContext {
                 peer: &self.config.peer_capabilities,
                 direct_root,

@@ -61,7 +61,7 @@ time, scope, amount, and issuer key.
 `verify_credit_facility_bind` checks configured authority, debtor, and creditor
 keys and epochs, all three signatures, the lifetime ceiling, and current time.
 `SignedReceivableIou::from_canonical_bytes` performs bounded canonical decoding
-and body validation. `verify_receivable_iou` adds signatures, crypto floors,
+and body validation. `verify_receivable_iou` adds signatures,
 role separation, exact source bindings, and committed store evidence.
 
 `CreditAdmissionStoreAdapter::lookup_committed_by_operation` validates operation
@@ -91,7 +91,7 @@ boundary-specific failures.
 `cargo test -p chio-credit` exercises local minting, original-byte readers,
 credit admission, facility binds, receivable IOUs, factoring, clearing, and
 capital contracts. `tests/receivable_iou.rs` covers exact committed admission, source
-request binding, role-key reuse, payee substitution, and crypto-floor rejection.
+request binding, role-key reuse, and payee substitution.
 `tests/credit_facility_bind.rs` checks role signatures and lifetime boundaries.
 `tests/clearing_lifecycle.rs` checks finalization/abort competition, effect
 fencing, unknown outcomes, retries, and reservation release.

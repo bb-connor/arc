@@ -87,11 +87,8 @@ pub struct MintResponse {
 /// The signing backend is MANDATORY: it turns the canonical envelope into
 /// a signed capability and is the reason the issuer never emits an
 /// unsigned artifact. The constructor accepts any
-/// [`chio_core_types::crypto::SigningBackend`] (Ed25519, P-256/P-384 via
-/// the `fips` feature, or `HybridBackend` via the `pq` feature) so a
-/// deployment running with `crypto_floor=allow_classical` and one running
-/// hybrid produce byte-identical envelopes apart from the `signature`
-/// slot itself.
+/// [`chio_core_types::crypto::SigningBackend`]; two signers produce
+/// byte-identical envelopes apart from the `signature` slot itself.
 ///
 /// The rate limiter, nonce store, and revocation oracle are injectable so
 /// a single-process deployment can use the in-crate in-memory
@@ -156,9 +153,7 @@ fn validate_base64url_transport_field(label: &str, value: &str) -> Result<(), Cu
 }
 
 impl IssuerService {
-    /// Build an issuer pinned to an audience URI and a signing backend.
-    /// The signing backend is typically the hybrid `HybridBackend` (or any
-    /// [`SigningBackend`] when `crypto_floor=allow_classical`).
+    /// Build an issuer pinned to an audience URI and a [`SigningBackend`].
     ///
     /// A default [`RateLimiter`](crate::rate_limit::RateLimiter) (the
     /// conservative module defaults) is wired automatically so a

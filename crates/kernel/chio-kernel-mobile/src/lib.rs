@@ -87,8 +87,8 @@ use serde::{Deserialize, Serialize};
 
 use chio_core_types::canonical::UntrustedJsonText;
 use chio_core_types::capability::{
-    attenuation::ScopeHash, crypto_floor::CapabilityCryptoFloor, features::CapabilityNegotiation,
-    scope::ToolGrant, token::CapabilityToken,
+    attenuation::ScopeHash, features::CapabilityNegotiation, scope::ToolGrant,
+    token::CapabilityToken,
 };
 use chio_core_types::crypto::{Ed25519Backend, Keypair, PublicKey};
 use chio_core_types::receipt::body::ChioReceiptBody;
@@ -98,7 +98,7 @@ use chio_custody_hw::{
 };
 use chio_kernel_core::passport_verify::{verify_passport as core_verify_passport, VerifyError};
 use chio_kernel_core::{
-    evaluate_with_full_floor_and_root, sign_receipt as core_sign_receipt,
+    evaluate_full_with_root, sign_receipt as core_sign_receipt,
     sign_receipt_relaying_trusted_body as core_relay_trusted_body,
     verify_capability_full_with_root, BudgetRegistry, BudgetSplitError, CapabilityError,
     CapabilityFeatureContext, Clock, EvaluateInput, FixedClock, Guard, InMemoryBudgetRegistry,
@@ -414,7 +414,7 @@ pub fn evaluate(request_json: String) -> Result<String, ChioMobileError> {
     // subject binding, scope) with an empty guard slice.
     let guards: &[&dyn Guard] = &[];
 
-    // Route through `evaluate_with_full_floor` so attenuated or delegated
+    // Route through `evaluate_full_with_root` so attenuated or delegated
     // tokens are bound to a registered trust-root scope hash before dispatch.
     let peer_profile = parsed
         .peer_capabilities
@@ -430,7 +430,7 @@ pub fn evaluate(request_json: String) -> Result<String, ChioMobileError> {
     // parent shares.
     let mut budgets = InMemoryBudgetRegistry::new();
     seed_budget_registry(&mut budgets, &parsed.parent_budget_snapshots)?;
-    let verdict = evaluate_with_full_floor_and_root(
+    let verdict = evaluate_full_with_root(
         EvaluateInput {
             request: &portable_request,
             capability: &capability,
@@ -439,7 +439,6 @@ pub fn evaluate(request_json: String) -> Result<String, ChioMobileError> {
             guards,
             session_filesystem_roots: None,
         },
-        CapabilityCryptoFloor::AllowClassical,
         &peer_profile,
         direct_root_capability.as_ref(),
         &trust_resolver,
@@ -687,7 +686,6 @@ fn verify_capability_with_parts(
         &token,
         &trusted,
         clock,
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityFeatureContext {
             peer: &peer_profile,
             direct_root: direct_root_capability.as_ref(),
@@ -707,9 +705,6 @@ fn verify_capability_with_parts(
         },
         CapabilityError::Expired => ChioMobileError::InvalidCapability {
             message: "capability has expired".to_string(),
-        },
-        CapabilityError::CryptoFloorRejected(message) => ChioMobileError::InvalidCapability {
-            message: format!("capability crypto floor rejected: {message}"),
         },
         CapabilityError::AttenuationViolation(message) => ChioMobileError::InvalidCapability {
             message: format!("capability rejected by chain binding: {message}"),

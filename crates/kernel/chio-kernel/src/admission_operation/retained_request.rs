@@ -146,9 +146,6 @@ pub(crate) fn immutable_tool_request_hash(
     if let Some(security_binding) = security_binding {
         security_binding.validate()?;
     }
-    frozen_receipt_signing_identity
-        .validate()
-        .map_err(|_| invalid("retained request receipt signing identity is invalid"))?;
     let identity_metadata = identity_receipt_metadata(admitted_receipt_metadata);
     let immutable = ImmutableToolAdmissionRequest {
         schema: "chio.tool-admission-request.v1",
@@ -267,9 +264,6 @@ impl RetainedToolAdmissionRequestV1 {
                 "retained request contains unsupported authority material",
             ));
         }
-        wire.frozen_receipt_signing_identity
-            .validate()
-            .map_err(|_| invalid("retained request receipt signing identity is invalid"))?;
         if wire
             .admitted_receipt_metadata
             .as_ref()

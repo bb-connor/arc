@@ -624,9 +624,6 @@ impl ChioKernel {
                 proposal,
                 approval_tokens: &request.approval_tokens,
                 trusted_policy_authorities: &self.trusted_threshold_proposal_authorities()?,
-                allowed_signing_algorithms: self
-                    .capability_crypto_floor
-                    .allowed_signing_algorithms(),
                 now,
             },
             &requirement,
@@ -966,10 +963,7 @@ impl ChioKernel {
                     Some(parent_receipt) => {
                         let mut trusted = self.trusted_issuer_keys();
                         trusted.push(self.receipt_signing_public_key()?);
-                        let signature_valid = parent_receipt.verify_signature_with_floor(
-                            &trusted,
-                            receipt_crypto_floor(self.capability_crypto_floor),
-                        )?;
+                        let signature_valid = parent_receipt.verify_signature(&trusted)?;
                         if !signature_valid {
                             return Err(KernelError::GovernedTransactionDenied(
                                 "governed call_chain parent receipt failed signature verification"

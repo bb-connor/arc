@@ -446,6 +446,8 @@ impl SigningTaskHandle {
 
     /// Reconfigure under exclusive kernel access, retaining limits and terminal
     /// shutdown state. No queued request can borrow the kernel during this call.
+    /// Only test code reconfigures the backend, so the lib build sees it as dead.
+    #[allow(dead_code)]
     pub(crate) fn reconfigured_with_backend(&self, backend: Arc<dyn SigningBackend>) -> Self {
         let next = Self::with_backend_and_limits(
             backend,

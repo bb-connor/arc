@@ -134,10 +134,10 @@ frost-ed25519 = { workspace = true }
 rand_chacha = { workspace = true }
 rand_core = { workspace = true }
 # Attenuation chain-binding conformance test exercises
-# verify_capability_with_floor_and_trust_root via chio-kernel-core directly.
+# verify_capability_with_trust_root via chio-kernel-core directly.
 # Sibling-sum budget conformance tests exercise
-# evaluate_with_crypto_floor_and_budgets via chio-kernel-core directly.
-# Portable verifier surface for negotiated-floor capability tests.
+# verify_capability_with_budgets via chio-kernel-core directly.
+# Portable verifier surface for negotiated capability tests.
 chio-kernel-core = { workspace = true }
 chio-swarm-authority = { workspace = true }
 # `dev-fixtures` exposes the synthetic App Attest compact-map shape and the

@@ -4,7 +4,6 @@ use chio_core_types::capability::{
         compute_attenuation_witness, scope_hash, AttenuationProof, DelegationLink,
         DelegationLinkBody,
     },
-    crypto_floor::CapabilityCryptoFloor,
     features::CapabilityNegotiation,
     scope::{ChioScope, Operation, ToolGrant},
     token::{
@@ -166,7 +165,6 @@ fn accepted(
         leaf,
         &[f.issuer.public_key()],
         &FixedClock::new(150),
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityEvidenceContext {
             features: CapabilityFeatureContext {
                 peer,
@@ -193,7 +191,6 @@ fn lineage_refusal(
         leaf,
         &[f.issuer.public_key()],
         &FixedClock::new(150),
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityEvidenceContext {
             features: CapabilityFeatureContext {
                 peer: &peer,

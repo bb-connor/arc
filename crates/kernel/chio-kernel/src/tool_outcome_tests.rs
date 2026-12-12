@@ -251,9 +251,7 @@ fn raw_context(request: &ToolCallRequest) -> RawInvocationContext<'_> {
         security_release_required: false,
         receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
             Keypair::from_seed(&[0x72; 32]).public_key(),
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-        )
-        .unwrap(),
+        ),
         caller_delivery_evidence: None,
         original_security_dispatch_binding: None,
     }
@@ -518,7 +516,7 @@ fn raw_outcome_has_one_canonical_bounded_encoding() {
             "\"pre_invocation_guard_output\":{{\"evidence\":[],\"witness\":null}},\"provider_attempt\":{{\"attempt_id\":\"attempt\",",
             "\"operation_id\":\"{operation_id}\",\"transport_id\":\"transport\",\"transport_key_epoch\":1}},",
             "\"receipt_metadata_snapshot\":null,\"receipt_signing_identity\":{{",
-            "\"crypto_floor\":\"allow_classical\",\"public_key\":\"{receipt_key}\"}},",
+            "\"public_key\":\"{receipt_key}\"}},",
             "\"reported_cost\":null,\"request_canonical_json\":{request_json},\"request_id\":\"req\",",
             "\"schema\":\"chio.raw-invocation-outcome.v1\",\"security_invocation_context\":null,",
             "\"security_release_required\":false,\"stream_limits\":{{\"max_chunks\":16,",

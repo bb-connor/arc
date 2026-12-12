@@ -14,8 +14,7 @@
 //! - `action_hash`:   SHA-256 hash of the serialized tool arguments
 //! - `nonce`:         caller-chosen random string (replay prevention)
 //! - `issued_at`:     Unix seconds when the proof was created
-//! - `agent_key`:     hex-encoded public key of the signer (Ed25519 by default;
-//!   `p256:` / `p384:` prefix under the FIPS crypto path)
+//! - `agent_key`:     hex-encoded Ed25519 public key of the signer
 //!
 //! Verification checks:
 //! 0. Resource bounds -- replay identity parts fit the shipped byte limit
@@ -138,8 +137,8 @@ impl DpopProof {
     /// Sign a proof body with an arbitrary [`SigningBackend`].
     ///
     /// The backend's public key must equal `body.agent_key`. Use this entry
-    /// point when the agent's signing identity is served by a FIPS backend
-    /// (P-256 / P-384) rather than a direct Ed25519 keypair.
+    /// point when the agent's signing identity is served by a backend rather
+    /// than a direct keypair.
     pub fn sign_with_backend(
         body: DpopProofBody,
         backend: &dyn SigningBackend,
@@ -725,11 +724,6 @@ mod backend_tests {
         assert!(expired_store.check_and_insert_until("approval-b", "intent", now + 60)?);
         Ok(())
     }
-
-    // The P-256 / P-384 DPoP signing round-trip is exercised in
-    // `chio-core-types` where the `fips` feature is directly in scope
-    // (see `capability.rs` tests). The DPoP verifier path ultimately calls
-    // `PublicKey::verify`, so algorithm dispatch is fully covered there.
 }
 
 #[cfg(test)]

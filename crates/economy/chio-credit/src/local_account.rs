@@ -26,7 +26,6 @@ use crate::hook::{
     CreditEvaluatorError, CreditEvaluatorHook, IouEnvelope, IouEnvelopeBody, IOU_ENVELOPE_SCHEMA,
 };
 use crate::obligation::{CreditAdmissionStore, CreditAdmissionStoreAdapter};
-use crate::receipt::crypto_floor::ReceiptCryptoFloor;
 use crate::receipt::{body::chio_receipt_id, body::ChioReceipt};
 use crate::receivable_iou::{
     mint_receivable_iou, ReceivableIouError, ReceivableIouMintContext, ReceivableIouReceiptTrust,
@@ -60,10 +59,9 @@ impl<B: SigningBackend> LocalCreditAccount<B> {
     pub fn new(backend: B) -> Self {
         Self {
             backend,
-            receipt_trust: ReceivableIouReceiptTrust::new(
-                std::iter::empty::<crate::crypto::PublicKey>(),
-                ReceiptCryptoFloor::AllowClassical,
-            ),
+            receipt_trust: ReceivableIouReceiptTrust::new(std::iter::empty::<
+                crate::crypto::PublicKey,
+            >()),
         }
     }
 
@@ -76,10 +74,7 @@ impl<B: SigningBackend> LocalCreditAccount<B> {
     {
         Self {
             backend,
-            receipt_trust: ReceivableIouReceiptTrust::new(
-                trusted_kernel_keys,
-                ReceiptCryptoFloor::AllowClassical,
-            ),
+            receipt_trust: ReceivableIouReceiptTrust::new(trusted_kernel_keys),
         }
     }
 

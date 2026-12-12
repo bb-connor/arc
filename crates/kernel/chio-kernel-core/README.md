@@ -20,8 +20,8 @@ assert!(matches!(result, Err(VerifyError::InvalidEnvelope(_))));
 ```
 
 For tool calls, supply `EvaluateInput` to `evaluate` and inspect its returned
-`EvaluationVerdict`. Configure a crypto floor, trust-root resolver, and budget
-registry through the corresponding `evaluate_with_full_floor*` APIs when needed.
+`EvaluationVerdict`. Configure a trust-root resolver and budget registry through
+the corresponding `evaluate_full*` APIs when needed.
 
 ## Features
 

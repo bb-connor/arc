@@ -48,7 +48,7 @@ use the system clock. The basic capability entrypoint supplies one trusted
 issuer, the default peer profile, no direct root, no trust roots, and no snapshots.
 Delegation requiring those inputs needs the context entrypoint.
 
-`evaluate_with_full_floor_and_root` receives `AllowClassical`, the peer profile
+`evaluate_full_with_root` receives the peer profile
 (default `t1_default`), root resolver, and seeded registry. Kernel-core checks
 capability validity and bindings, then subject, portable scope, and sibling
 admission. The bridge passes zero guards and no session filesystem roots.

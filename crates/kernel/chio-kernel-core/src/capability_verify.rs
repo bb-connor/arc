@@ -29,7 +29,6 @@ use chio_core_types::capability::{
     attenuation::{
         validate_delegation_chain, validate_delegation_chain_with_trust_root, ScopeHash,
     },
-    crypto_floor::{CapabilityCryptoFloor, CapabilityFloorVerifyError},
     cumulative_approval::verify_cumulative_approval_constraints,
     features::{CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET},
     scope::ChioScope,
@@ -121,8 +120,6 @@ pub enum CapabilityError {
     UntrustedIssuer,
     /// Canonical-JSON signature did not verify against the issuer key.
     InvalidSignature,
-    /// Signature material violates the configured crypto floor.
-    CryptoFloorRejected(String),
     /// Token is not yet valid (clock is before `issued_at`).
     NotYetValid,
     /// Token has expired.
@@ -151,7 +148,7 @@ impl From<BudgetSplitError> for CapabilityError {
 /// caller's responsibility (see module docs).
 ///
 /// This wrapper uses a [`NoopBudgetRegistry`] internally; callers that need
-/// sibling-sum budget enforcement must use [`verify_capability_with_floor`]
+/// sibling-sum budget enforcement must use [`verify_capability_with_budgets`]
 /// directly with their own [`BudgetRegistry`] instance.
 pub fn verify_capability(
     token: &CapabilityToken,
@@ -159,21 +156,12 @@ pub fn verify_capability(
     clock: &dyn Clock,
 ) -> Result<VerifiedCapability, CapabilityError> {
     let mut budgets = NoopBudgetRegistry;
-    verify_capability_with_floor(
-        token,
-        trusted_issuers,
-        clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
+    verify_capability_with_budgets(token, trusted_issuers, clock, &mut budgets)
 }
 
-/// Verify a capability token while enforcing the configured crypto floor and
-/// sibling-sum budget split.
+/// Verify a capability token while enforcing the sibling-sum budget split.
 ///
-/// This is the floor-aware entry point for kernels that load
-/// `policy.crypto_floor`. The default [`verify_capability`] wrapper uses
-/// [`CapabilityCryptoFloor::AllowClassical`] and a [`NoopBudgetRegistry`].
+/// The default [`verify_capability`] wrapper uses a [`NoopBudgetRegistry`].
 ///
 /// Sibling-sum enforcement: when the token carries a non-empty
 /// `delegation_chain`, the verifier asks `budgets` to admit the new child
@@ -184,15 +172,13 @@ pub fn verify_capability(
 /// verifier-owned lineage or a parent snapshot. Unknown parents fail closed.
 /// Per-token validation has already enforced the `<= 10_000` cap by the time
 /// the token reaches this function.
-pub fn verify_capability_with_floor(
+pub fn verify_capability_with_budgets(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     budgets: &mut dyn BudgetRegistry,
 ) -> Result<VerifiedCapability, CapabilityError> {
-    let verified =
-        verify_capability_base(token, trusted_issuers, clock, crypto_floor, false, false)?;
+    let verified = verify_capability_base(token, trusted_issuers, clock, false, false)?;
     admit_delegated_budget(token, budgets)?;
     Ok(verified)
 }
@@ -201,7 +187,6 @@ fn verify_capability_base(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     aggregate_budget_enabled: bool,
     cumulative_approval_enabled: bool,
 ) -> Result<VerifiedCapability, CapabilityError> {
@@ -223,18 +208,13 @@ fn verify_capability_base(
     }
 
     // Signature check.
-    match token.verify_integrity_embedded_key_with_floor(crypto_floor) {
+    match token.verify_integrity_embedded_key() {
         Ok(true) => {}
         Ok(false) => return Err(CapabilityError::InvalidSignature),
-        Err(error @ CapabilityFloorVerifyError::RejectedByCryptoFloor { .. }) => {
-            return Err(CapabilityError::CryptoFloorRejected(error.to_string()));
+        Err(CoreError::SignatureAlgorithmMismatch { .. }) => {
+            return Err(CapabilityError::InvalidSignature)
         }
-        Err(CapabilityFloorVerifyError::Crypto(CoreError::SignatureAlgorithmMismatch {
-            ..
-        })) => return Err(CapabilityError::InvalidSignature),
-        Err(CapabilityFloorVerifyError::Crypto(error)) => {
-            return Err(CapabilityError::Internal(error.to_string()));
-        }
+        Err(error) => return Err(CapabilityError::Internal(error.to_string())),
     }
 
     // Time-bound check.
@@ -294,15 +274,14 @@ pub(crate) fn admit_delegated_budget(
     Ok(())
 }
 
-/// Verify a capability token while enforcing the configured crypto floor.
-/// The peer profile is still accepted so federation callers can keep one
-/// call surface, but Chio-owned capability schemas are single-version until
-/// first release.
-pub fn verify_capability_with_negotiated_floor(
+/// Verify a capability token under a negotiated optional-feature profile.
+/// The peer profile is accepted so federation callers can keep one call
+/// surface, but Chio-owned capability schemas are single-version until first
+/// release.
+pub fn verify_capability_with_negotiation(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     peer: &CapabilityNegotiation,
 ) -> Result<VerifiedCapability, CapabilityError> {
     validate_peer_capabilities(peer)?;
@@ -312,7 +291,6 @@ pub fn verify_capability_with_negotiated_floor(
         token,
         trusted_issuers,
         clock,
-        crypto_floor,
         aggregate_budget_enabled,
         cumulative_approval_enabled,
     )?;
@@ -340,24 +318,6 @@ where
 {
     let trusted: Vec<PublicKey> = trusted_issuers.into_iter().collect();
     verify_capability(token, &trusted, clock)
-}
-
-/// Convenience wrapper around [`verify_capability_with_floor`] for callers that
-/// build the trusted issuer set lazily. Uses a [`NoopBudgetRegistry`]; new
-/// callers that care about sibling-sum enforcement should call
-/// [`verify_capability_with_floor`] with their own registry.
-pub fn verify_capability_with_trusted_and_floor<I>(
-    token: &CapabilityToken,
-    trusted_issuers: I,
-    clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
-) -> Result<VerifiedCapability, CapabilityError>
-where
-    I: IntoIterator<Item = PublicKey>,
-{
-    let trusted: Vec<PublicKey> = trusted_issuers.into_iter().collect();
-    let mut budgets = NoopBudgetRegistry;
-    verify_capability_with_floor(token, &trusted, clock, crypto_floor, &mut budgets)
 }
 
 /// Resolver returning the trust-root scope hash bound to a given issuer
@@ -400,7 +360,7 @@ pub struct CapabilityEvidenceContext<'a> {
 /// Chain-binding entry point. Verify a capability token while also
 /// enforcing the chain-binding rule required for delegation soundness.
 ///
-/// In addition to the checks in [`verify_capability_with_floor`], this
+/// In addition to the checks in [`verify_capability_with_budgets`], this
 /// entry point checks tokens that carry an `attenuation_proof`
 /// whose `parent_scope_hash` matches either:
 ///
@@ -411,35 +371,31 @@ pub struct CapabilityEvidenceContext<'a> {
 ///   the witness binds to the predecessor's signed scope_hash).
 ///
 /// Non-attenuated tokens are accepted unchanged.
-pub fn verify_capability_with_floor_and_trust_root(
+pub fn verify_capability_with_trust_root(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     trust_root_scope_hash: &ScopeHash,
 ) -> Result<VerifiedCapability, CapabilityError> {
-    let verified =
-        verify_capability_base(token, trusted_issuers, clock, crypto_floor, false, false)?;
+    let verified = verify_capability_base(token, trusted_issuers, clock, false, false)?;
     verify_delegation_chain_shape(token)?;
     verify_chain_binding_with_trust_root(token, trust_root_scope_hash)?;
 
     Ok(verified)
 }
 
-/// Resolver-driven variant of [`verify_capability_with_floor_and_trust_root`].
+/// Resolver-driven variant of [`verify_capability_with_trust_root`].
 ///
 /// Kernels that maintain a per-issuer trust-root registry pass a
 /// [`TrustRootResolver`] so the verifier can pick the correct authority
 /// hash without leaking the registry shape into the verifier surface.
-pub fn verify_capability_with_floor_and_resolver(
+pub fn verify_capability_with_resolver(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     trust_root: &dyn TrustRootResolver,
 ) -> Result<VerifiedCapability, CapabilityError> {
-    let verified =
-        verify_capability_base(token, trusted_issuers, clock, crypto_floor, false, false)?;
+    let verified = verify_capability_base(token, trusted_issuers, clock, false, false)?;
     verify_delegation_chain_shape(token)?;
     verify_chain_binding_with_resolver(token, trust_root)?;
 
@@ -452,7 +408,6 @@ pub fn verify_capability_full(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     peer: &CapabilityNegotiation,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
@@ -461,7 +416,6 @@ pub fn verify_capability_full(
         token,
         trusted_issuers,
         clock,
-        crypto_floor,
         CapabilityFeatureContext {
             peer,
             direct_root: None,
@@ -477,7 +431,6 @@ pub fn verify_capability_full_with_root(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     features: CapabilityFeatureContext<'_>,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
@@ -486,7 +439,6 @@ pub fn verify_capability_full_with_root(
         token,
         trusted_issuers,
         clock,
-        crypto_floor,
         CapabilityEvidenceContext {
             features,
             ancestors: &[],
@@ -503,7 +455,6 @@ pub fn verify_capability_full_with_evidence(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
-    crypto_floor: CapabilityCryptoFloor,
     evidence: CapabilityEvidenceContext<'_>,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
@@ -520,7 +471,6 @@ pub fn verify_capability_full_with_evidence(
         token,
         trusted_issuers,
         clock,
-        crypto_floor,
         aggregate_budget_enabled,
         cumulative_approval_enabled,
     )?;
@@ -529,7 +479,6 @@ pub fn verify_capability_full_with_evidence(
             root,
             trusted_issuers,
             clock,
-            crypto_floor,
             aggregate_budget_enabled,
             cumulative_approval_enabled,
         )?;
@@ -555,7 +504,6 @@ pub fn verify_capability_full_with_evidence(
             ancestors,
             trusted_issuers,
             clock,
-            crypto_floor,
             features,
             trust_root,
         )?;

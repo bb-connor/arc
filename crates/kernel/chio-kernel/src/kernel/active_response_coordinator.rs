@@ -908,9 +908,6 @@ impl ChioKernel {
                 proposal,
                 approval_tokens: request.approval_tokens(),
                 trusted_policy_authorities: &self.threshold_approval_policy_authorities,
-                allowed_signing_algorithms: self
-                    .capability_crypto_floor
-                    .allowed_signing_algorithms(),
                 now,
             },
             resolver,

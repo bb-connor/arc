@@ -79,10 +79,6 @@ fn caller_report_retains_typed_private_context_with_capture_and_exact_restart_re
             payload["receipt_signing_identity"]["public_key"],
             serde_json::to_value(&completed.receipt.kernel_key)?
         );
-        assert_eq!(
-            payload["receipt_signing_identity"]["crypto_floor"],
-            "allow_classical"
-        );
         assert_eq!(payload["request_id"], execution.request_id);
         assert_eq!(payload["matched_grant_index"], 0);
         let guard_output = payload["pre_invocation_guard_output"]

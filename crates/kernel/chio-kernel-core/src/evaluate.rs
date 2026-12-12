@@ -34,14 +34,13 @@
 use alloc::string::{String, ToString};
 
 use chio_core_types::capability::{
-    crypto_floor::CapabilityCryptoFloor, features::CapabilityNegotiation, scope::ChioScope,
-    token::CapabilityToken,
+    features::CapabilityNegotiation, scope::ChioScope, token::CapabilityToken,
 };
 use chio_core_types::crypto::PublicKey;
 
 use crate::budget_split::{BudgetRegistry, NoopBudgetRegistry};
 use crate::capability_verify::{
-    admit_delegated_budget, verify_capability_with_floor, CapabilityError, TrustRootResolver,
+    admit_delegated_budget, verify_capability_with_budgets, CapabilityError, TrustRootResolver,
     VerifiedCapability,
 };
 use crate::clock::Clock;
@@ -146,11 +145,6 @@ impl KernelCoreError {
                     "capability issuer is not a trusted CA".to_string()
                 }
                 CapabilityError::InvalidSignature => "capability signature is invalid".to_string(),
-                CapabilityError::CryptoFloorRejected(msg) => {
-                    let mut out = String::from("capability rejected by crypto floor: ");
-                    out.push_str(msg);
-                    out
-                }
                 CapabilityError::NotYetValid => "capability not yet valid".to_string(),
                 CapabilityError::Expired => "capability has expired".to_string(),
                 CapabilityError::AttenuationViolation(msg) => {
@@ -257,39 +251,25 @@ fn resolve_matched_grant_index(
 /// internal failure that is not a clean verify-false; semantically this
 /// is still a deny at the caller's level and chio-kernel maps it onto
 /// `KernelError::Internal`.
-pub fn evaluate(input: EvaluateInput<'_>) -> EvaluationVerdict {
-    evaluate_with_crypto_floor(input, CapabilityCryptoFloor::AllowClassical)
-}
-
-/// Evaluate with a configured capability crypto floor.
 ///
-/// [`evaluate`] defaults to the allow-classical posture. Kernels that load
-/// `policy.crypto_floor` must call this entry point so capability tokens cannot
-/// bypass the PQ floor.
-///
-/// This entry point uses a [`NoopBudgetRegistry`]; the full
-/// [`evaluate_with_crypto_floor_and_budgets`] entry point lets a hosted
-/// kernel inject its own [`BudgetRegistry`] so sibling-sum oversubscription
-/// is rejected at evaluation time.
+/// This entry point uses a [`NoopBudgetRegistry`]; the
+/// [`evaluate_with_budgets`] entry point lets a hosted kernel inject its own
+/// [`BudgetRegistry`] so sibling-sum oversubscription is rejected at
+/// evaluation time.
 ///
 /// This entry point does not enforce chain binding for attenuated delegated
 /// tokens because it has no trust-root resolver. Production kernels that
-/// accept attenuation should call [`evaluate_with_full_floor`].
-pub fn evaluate_with_crypto_floor(
-    input: EvaluateInput<'_>,
-    crypto_floor: CapabilityCryptoFloor,
-) -> EvaluationVerdict {
+/// accept attenuation should call [`evaluate_full`].
+pub fn evaluate(input: EvaluateInput<'_>) -> EvaluationVerdict {
     let mut budgets = NoopBudgetRegistry;
-    evaluate_with_crypto_floor_and_budgets(input, crypto_floor, &mut budgets)
+    evaluate_with_budgets(input, &mut budgets)
 }
 
-/// Evaluate with both a configured crypto floor and a sibling-sum budget
-/// registry. Hosted kernels that track delegated children should call this
-/// so an oversubscribed sibling fails closed after the request is otherwise
-/// allowed.
-pub fn evaluate_with_crypto_floor_and_budgets(
+/// Evaluate with a sibling-sum budget registry. Hosted kernels that track
+/// delegated children should call this so an oversubscribed sibling fails
+/// closed after the request is otherwise allowed.
+pub fn evaluate_with_budgets(
     input: EvaluateInput<'_>,
-    crypto_floor: CapabilityCryptoFloor,
     budgets: &mut dyn BudgetRegistry,
 ) -> EvaluationVerdict {
     // Step 1: capability verification.
@@ -301,11 +281,10 @@ pub fn evaluate_with_crypto_floor_and_budgets(
     }
 
     let mut verify_only_budgets = NoopBudgetRegistry;
-    let verified = match verify_capability_with_floor(
+    let verified = match verify_capability_with_budgets(
         input.capability,
         input.trusted_issuers,
         input.clock,
-        crypto_floor,
         &mut verify_only_budgets,
     ) {
         Ok(verified) => verified,
@@ -320,39 +299,36 @@ pub fn evaluate_with_crypto_floor_and_budgets(
 
 /// Full current-semantics evaluation entry point.
 ///
-/// Same five steps as [`evaluate_with_crypto_floor`] but uses
+/// Same five steps as [`evaluate`] but uses
 /// [`crate::capability_verify::verify_capability_full`] for capability
 /// verification, which threads:
 ///
 /// - the peer-negotiated feature profile, and
 /// - the per-issuer trust-root resolver
 ///
-/// in addition to the crypto floor. Production kernels (`chio-kernel`,
+/// in addition to the signature, issuer and time checks. Production kernels (`chio-kernel`,
 /// `chio-kernel-browser`, `chio-kernel-mobile`, `chio-cpp-kernel-ffi`,
 /// `chio-ag-ui-proxy`) call this path so chain-binding and feature validation
 /// are exercised on the hot path.
-pub fn evaluate_with_full_floor(
+pub fn evaluate_full(
     input: EvaluateInput<'_>,
-    crypto_floor: CapabilityCryptoFloor,
     peer: &CapabilityNegotiation,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
 ) -> EvaluationVerdict {
-    evaluate_with_full_floor_and_root(input, crypto_floor, peer, None, trust_root, budgets)
+    evaluate_full_with_root(input, peer, None, trust_root, budgets)
 }
 
 /// Full evaluation with authenticated optional-family root evidence.
-pub fn evaluate_with_full_floor_and_root(
+pub fn evaluate_full_with_root(
     input: EvaluateInput<'_>,
-    crypto_floor: CapabilityCryptoFloor,
     peer: &CapabilityNegotiation,
     direct_root: Option<&CapabilityToken>,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
 ) -> EvaluationVerdict {
-    evaluate_with_full_floor_and_evidence(
+    evaluate_full_with_evidence(
         input,
-        crypto_floor,
         crate::capability_verify::CapabilityEvidenceContext {
             features: crate::capability_verify::CapabilityFeatureContext { peer, direct_root },
             ancestors: &[],
@@ -363,9 +339,8 @@ pub fn evaluate_with_full_floor_and_root(
 }
 
 /// Evaluate with signed intermediate capability evidence for recursive chains.
-pub fn evaluate_with_full_floor_and_evidence(
+pub fn evaluate_full_with_evidence(
     input: EvaluateInput<'_>,
-    crypto_floor: CapabilityCryptoFloor,
     evidence: crate::capability_verify::CapabilityEvidenceContext<'_>,
     trust_root: &dyn TrustRootResolver,
     budgets: &mut dyn BudgetRegistry,
@@ -380,7 +355,6 @@ pub fn evaluate_with_full_floor_and_evidence(
         input.capability,
         input.trusted_issuers,
         input.clock,
-        crypto_floor,
         evidence,
         trust_root,
         &mut verify_only_budgets,
@@ -759,7 +733,7 @@ mod tests {
             panic!("failed to register parent budget split: {error:?}");
         }
 
-        let verdict = evaluate_with_crypto_floor_and_budgets(
+        let verdict = evaluate_with_budgets(
             EvaluateInput {
                 request: &request,
                 capability: &capability,
@@ -768,7 +742,6 @@ mod tests {
                 guards: &guards,
                 session_filesystem_roots: None,
             },
-            CapabilityCryptoFloor::AllowClassical,
             &mut budgets,
         );
 
@@ -782,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn full_floor_budget_admission_waits_until_subject_scope_and_guards_allow() {
+    fn full_budget_admission_waits_until_subject_scope_and_guards_allow() {
         let issuer = Keypair::generate();
         let subject = Keypair::generate();
         let wrong_agent = Keypair::generate();
@@ -802,7 +775,7 @@ mod tests {
             panic!("failed to register parent budget split: {error:?}");
         }
 
-        let verdict = evaluate_with_full_floor(
+        let verdict = evaluate_full(
             EvaluateInput {
                 request: &request,
                 capability: &capability,
@@ -811,7 +784,6 @@ mod tests {
                 guards: &guards,
                 session_filesystem_roots: None,
             },
-            CapabilityCryptoFloor::AllowClassical,
             &peer,
             &trust_roots,
             &mut budgets,
@@ -827,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn full_floor_denies_aggregate_budget_until_enforcement_is_available() {
+    fn full_denies_aggregate_budget_until_enforcement_is_available() {
         let issuer = Keypair::generate();
         let subject = Keypair::generate();
         let capability = match CapabilityToken::sign(
@@ -864,7 +836,7 @@ mod tests {
         let trust_roots = |_issuer: &chio_core_types::crypto::PublicKey| None;
         let mut budgets = InMemoryBudgetRegistry::new();
 
-        let verdict = evaluate_with_full_floor(
+        let verdict = evaluate_full(
             EvaluateInput {
                 request: &request,
                 capability: &capability,
@@ -873,7 +845,6 @@ mod tests {
                 guards: &guards,
                 session_filesystem_roots: None,
             },
-            CapabilityCryptoFloor::AllowClassical,
             &peer,
             &trust_roots,
             &mut budgets,

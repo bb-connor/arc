@@ -31,7 +31,7 @@ own target and runtime requirements.
 
 `evaluate_pure` checks authorization extensions, decodes issuers, builds a trust
 resolver, and seeds an in-memory registry from caller snapshots. It evaluates
-with an allow-classical floor, negotiation context, optional direct root, and
+with negotiation context, optional direct root, and
 empty guards. A supplied clock override uses `FixedClock`; otherwise evaluation
 reads the injected clock. Core denial is serialized as a verdict.
 

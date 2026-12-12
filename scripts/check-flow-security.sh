@@ -895,12 +895,11 @@ run_exact_target --label "frozen dispatch participant context" --allow-filtered 
   kernel::tests::durable_admission::return_context::signing::callbacks::signer_can_reenter_without_holding_the_mutation_sequencer \
   kernel::tests::durable_admission::return_context::signing::callbacks::signer_identity_substitution_cannot_publish_a_terminal \
   kernel::tests::durable_admission::return_context::signing::callbacks::signer_panic_preserves_finalizing_without_poisoning_the_sequencer \
-  kernel::tests::durable_admission::return_context::signing::completed_replay_does_not_weaken_the_current_crypto_floor \
   kernel::tests::durable_admission::return_context::signing::completed_replay_uses_original_signer_without_reinvocation \
   kernel::tests::durable_admission::return_context::signing::nested_completed_replay_uses_original_signer_without_reinvocation \
-  kernel::tests::durable_admission::return_context::signing::raw_signing_identity_codec_rejects_missing_identity_wrong_schema_and_invalid_floor \
+  kernel::tests::durable_admission::return_context::signing::raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema \
   kernel::tests::durable_admission::return_context::signing::unfinished_return_cannot_be_signed_by_a_replacement_authority \
-  kernel::tests::durable_admission::return_context::signing::recovery_classification::malformed_retained_identity_stays_global_before_signer_comparison \
+  kernel::tests::durable_admission::return_context::signing::recovery_classification::replaced_retained_identity_stays_global_before_signer_comparison \
   kernel::tests::durable_admission::return_context::signing::recovery_classification::unreadable_backend_key_stays_global \
   kernel::tests::durable_admission::return_context::signing::recovery_classification::panicking_backend_key_selection_stays_global \
   kernel::tests::durable_admission::return_context::signing::recovery_classification::replaced_signer_defers_until_the_original_authority_returns \
@@ -947,12 +946,11 @@ run_exact_target --label "frozen durable receipt signing" --allow-filtered --exp
   kernel::tests::durable_admission::return_context::signing::callbacks::signer_callback_cannot_extend_the_original_finalization_lease \
   kernel::tests::durable_admission::return_context::signing::callbacks::signer_identity_substitution_cannot_publish_a_terminal \
   kernel::tests::durable_admission::return_context::signing::callbacks::signer_panic_preserves_finalizing_without_poisoning_the_sequencer \
-  kernel::tests::durable_admission::return_context::signing::completed_replay_does_not_weaken_the_current_crypto_floor \
   kernel::tests::durable_admission::return_context::signing::completed_replay_uses_original_signer_without_reinvocation \
   kernel::tests::durable_admission::return_context::signing::nested_completed_replay_uses_original_signer_without_reinvocation \
-  kernel::tests::durable_admission::return_context::signing::raw_signing_identity_codec_rejects_missing_identity_wrong_schema_and_invalid_floor \
+  kernel::tests::durable_admission::return_context::signing::raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema \
   kernel::tests::durable_admission::return_context::signing::unfinished_return_cannot_be_signed_by_a_replacement_authority \
-  kernel::tests::durable_admission::return_context::signing::recovery_classification::malformed_retained_identity_stays_global_before_signer_comparison \
+  kernel::tests::durable_admission::return_context::signing::recovery_classification::replaced_retained_identity_stays_global_before_signer_comparison \
   kernel::tests::durable_admission::return_context::signing::recovery_classification::unreadable_backend_key_stays_global \
   kernel::tests::durable_admission::return_context::signing::recovery_classification::panicking_backend_key_selection_stays_global \
   kernel::tests::durable_admission::return_context::signing::recovery_classification::replaced_signer_defers_until_the_original_authority_returns \

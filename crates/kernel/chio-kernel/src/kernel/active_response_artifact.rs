@@ -383,15 +383,6 @@ impl ChioKernel {
                 "trusted submission-authority attestation does not exactly match the active-response admission artifact",
             ));
         }
-        if !self
-            .capability_crypto_floor
-            .allowed_signing_algorithms()
-            .contains(&attestation.signature.algorithm())
-        {
-            return Err(denied(
-                "submission-authority attestation algorithm is below the kernel crypto floor",
-            ));
-        }
         if !attestation
             .verify_integrity_embedded_key()
             .map_err(|error| denied(&error.to_string()))?

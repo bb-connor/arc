@@ -89,8 +89,8 @@ impl ChioKernel {
         Ok(Some(Box::new(signed)))
     }
 
-    /// Sign an execution nonce with the receipt signing backend, so the nonce
-    /// meets the same boot floor as the receipt that links it.
+    /// Sign an execution nonce with the receipt signing backend, the same
+    /// signer as the receipt that links it.
     pub(crate) fn sign_execution_nonce(
         &self,
         binding: crate::execution_nonce::NonceBinding,

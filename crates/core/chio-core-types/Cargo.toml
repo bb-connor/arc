@@ -40,10 +40,6 @@ chio-security-types = { workspace = true }
 # available on the `std` feature path. Under `no_std`, we provide manual
 # `core::fmt::Display` + `core::error::Error` impls for every error type.
 thiserror = { workspace = true, optional = true }
-# FIPS-capable ECDSA (P-256 / P-384) signing via aws-lc-rs. Gated behind the
-# `fips` feature so non-FIPS builds pull no extra dependencies.
-aws-lc-rs = { version = "1.16", default-features = false, features = ["aws-lc-sys"], optional = true }
-fips204 = { workspace = true, optional = true }
 
 # Ensure `getrandom` has the `js` feature enabled whenever the crate is built
 # for a wasm32 target. `rand_core/getrandom` pulls in `getrandom` transitively;
@@ -85,13 +81,6 @@ std = [
     "hmac?/std",
     "subtle/std",
 ]
-# Enables the P-256 and P-384 SigningBackend implementations backed by
-# aws-lc-rs. See `crate::crypto` for details. Requires `std` today because
-# `aws-lc-rs` itself is std-only.
-fips = ["dep:aws-lc-rs", "std"]
-pq = ["dep:fips204"]
-# Deterministic ML-DSA-65 KAT signer; only the chio-core pq_kats test target enables it.
-pq-kat = ["pq"]
 # Records wrapped bodies under $CHIO_WRAPPER_CAPTURE_DIR during test runs for schema example
 # generation. Never enabled by a default or production build.
 wrapper-capture = ["std"]

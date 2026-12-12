@@ -232,10 +232,10 @@ mod session_reports;
 
 #[path = "tests/protocol_refusal.rs"]
 mod protocol_refusal;
-#[path = "tests/threshold_crypto_floor.rs"]
-mod threshold_crypto_floor;
 #[path = "tests/threshold_issuance.rs"]
 mod threshold_issuance;
+#[path = "tests/threshold_verifiers.rs"]
+mod threshold_verifiers;
 use execution_nonce_support::{binding_for_request, kernel_with_nonce, mint_nonce_for_request};
 #[path = "tests/execution_nonce.rs"]
 mod execution_nonce;

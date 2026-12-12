@@ -469,9 +469,6 @@ impl EvidenceRecoveryResources {
             PendingPostEffectEvidence::Signed { receipt } => receipt.clone(),
             PendingPostEffectEvidence::Unsigned { fault }
             | PendingPostEffectEvidence::Unknown { fault, .. } => {
-                self.signing_identity
-                    .validate()
-                    .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
                 if &fault.body.kernel_key != self.signing_identity.public_key() {
                     return Err(KernelError::ReceiptSigningFailed(
                         "fault receipt does not name the retained signing identity".into(),
@@ -489,10 +486,7 @@ impl EvidenceRecoveryResources {
         };
         if receipt.kernel_key != *self.signing_identity.public_key()
             || !receipt
-                .verify_signature_with_floor(
-                    self.signing_identity.public_key(),
-                    self.signing_identity.crypto_floor(),
-                )
+                .verify_signature(self.signing_identity.public_key())
                 .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
         {
             return Err(KernelError::ReceiptSigningFailed(

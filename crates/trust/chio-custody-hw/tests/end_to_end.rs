@@ -2,8 +2,7 @@
 //!
 //! Walks the entire custody trust boundary in one fixture:
 //!
-//! 1. Issuer is configured with a HybridBackend-style signer
-//!    (Ed25519 under the classical-floor configuration), an
+//! 1. Issuer is configured with an Ed25519 signer, an
 //!    InMemoryPasskeyNonceStore, and an
 //!    InMemoryCredentialRevocationOracle.
 //! 2. A verified WebAuthn assertion arrives; the issuer mints a signed,

@@ -5,7 +5,6 @@ use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::crypto::{sha256_hex, sign_wrapped, Ed25519Backend, Keypair, SigningBackend};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::economics::{
     EconomicAmountBoundsReceiptMetadata, EconomicAuthorizationMode,
@@ -25,10 +24,9 @@ use chio_credit::obligation::{
 };
 use chio_credit::CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA;
 use chio_credit::{
-    verify_receivable_iou, CreditEvaluatorHook, LocalCreditAccount, ReceivableIouCryptoFloor,
-    ReceivableIouError, ReceivableIouIssuerTrust, ReceivableIouMintContext,
-    ReceivableIouReceiptTrust, ReceivableIouVerificationContext, SignedReceivableIou,
-    RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+    verify_receivable_iou, CreditEvaluatorHook, LocalCreditAccount, ReceivableIouError,
+    ReceivableIouIssuerTrust, ReceivableIouMintContext, ReceivableIouReceiptTrust,
+    ReceivableIouVerificationContext, SignedReceivableIou, RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
 };
 use credit_admission_support::{
     CreditAdmissionInput, PreparedCreditAdmission, TestCreditAdmissionStore,
@@ -348,7 +346,7 @@ fn fixture_with_receipt_authority(
     let issuer_key = issuer.public_key();
     let account = LocalCreditAccount::new_with_receipt_trust(
         Ed25519Backend::new(issuer),
-        ReceivableIouReceiptTrust::new([kernel.public_key()], ReceiptCryptoFloor::AllowClassical),
+        ReceivableIouReceiptTrust::new([kernel.public_key()]),
     );
     Ok(Fixture {
         account,
@@ -470,7 +468,6 @@ fn obligation_led_receivable_iou_mints_and_verifies_exact_evidence() -> TestResu
         "economy.credit.issuer".to_owned(),
         7,
         fixture.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let verified = verify_receivable_iou(
         &canonical,
@@ -506,7 +503,6 @@ fn v2_requires_the_exact_committed_credit_admission() -> TestResult {
         "economy.credit.issuer".to_owned(),
         7,
         missing.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     missing.credit_admission_store.clear()?;
     assert_eq!(
@@ -605,7 +601,6 @@ fn v2_rejects_unknown_noncanonical_legacy_and_untrusted_envelopes() -> TestResul
         "economy.credit.issuer".to_owned(),
         7,
         Keypair::generate().public_key(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     assert_eq!(
         verify_receivable_iou(
@@ -629,7 +624,6 @@ fn v2_rejects_unknown_noncanonical_legacy_and_untrusted_envelopes() -> TestResul
         "economy.credit.issuer".to_owned(),
         7,
         fixture.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let wrong_bind_trust = CreditFacilityBindTrustV1::new(CreditFacilityBindTrustInputV1 {
         authority_id: AUTHORITY_ID.to_owned(),
@@ -684,7 +678,7 @@ fn v2_rejects_unknown_noncanonical_legacy_and_untrusted_envelopes() -> TestResul
 }
 
 #[test]
-fn v2_rejects_payee_substitution_paid_receipts_and_floor_downgrades() -> TestResult {
+fn v2_rejects_payee_substitution_and_paid_receipts() -> TestResult {
     let missing_authority = fixture_with_authority(CREDITOR_ID, SettlementStatus::Pending, false)?;
     assert_eq!(
         mint(&missing_authority),
@@ -782,55 +776,7 @@ fn v2_rejects_payee_substitution_paid_receipts_and_floor_downgrades() -> TestRes
         Err(ReceivableIouError::NotEligible("settlement_status"))
     );
 
-    let strict_receipt_account = LocalCreditAccount::new_with_receipt_trust(
-        Ed25519Backend::new(Keypair::generate()),
-        ReceivableIouReceiptTrust::new(
-            [fixture.receipt.kernel_key.clone()],
-            ReceiptCryptoFloor::PqRequired,
-        ),
-    );
-    assert_eq!(
-        strict_receipt_account.mint_receivable_iou(
-            &fixture.credit_admission_store.adapter(),
-            &ReceivableIouMintContext {
-                atom: &fixture.atom,
-                disposition: &fixture.disposition,
-                settlement_lifecycle: &fixture.settlement_lifecycle,
-                receipt: &fixture.receipt,
-                credit_facility_bind: &fixture.credit_facility_bind,
-                issuer_id: "economy.credit.issuer",
-                issuer_key_epoch: 7,
-                trusted_issued_at_unix_ms: IOU_ISSUED_AT_MS,
-            },
-        ),
-        Err(ReceivableIouError::ReceiptVerification)
-    );
-
     let canonical = mint(&fixture)?.canonical_bytes()?;
-    let pq_issuer_trust = ReceivableIouIssuerTrust::new(
-        "economy.credit.issuer".to_owned(),
-        7,
-        fixture.issuer_key.clone(),
-        ReceivableIouCryptoFloor::PqRequired,
-    )?;
-    assert_eq!(
-        verify_receivable_iou(
-            &canonical,
-            &fixture.credit_admission_store.adapter(),
-            &ReceivableIouVerificationContext {
-                atom: &fixture.atom,
-                disposition: &fixture.disposition,
-                settlement_lifecycle: &fixture.settlement_lifecycle,
-                receipt: &fixture.receipt,
-                receipt_trust: fixture.account.receipt_trust(),
-                credit_facility_bind_trust: &fixture.credit_facility_bind_trust,
-                issuer_trust: &pq_issuer_trust,
-                trusted_now_unix_ms: IOU_ISSUED_AT_MS,
-            },
-        ),
-        Err(ReceivableIouError::IssuerVerification)
-    );
-
     assert_eq!(
         fixture.account.mint_receivable_iou(
             &fixture.credit_admission_store.adapter(),
@@ -852,7 +798,6 @@ fn v2_rejects_payee_substitution_paid_receipts_and_floor_downgrades() -> TestRes
         "economy.credit.issuer".to_owned(),
         7,
         fixture.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     assert_eq!(
         verify_receivable_iou(
@@ -919,7 +864,6 @@ fn v2_verifier_rejects_source_receipt_key_reused_by_valid_iou_signature() -> Tes
         "economy.credit.issuer".to_owned(),
         7,
         fixture.receipt.kernel_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
 
     assert_eq!(
@@ -982,7 +926,6 @@ fn v2_rejects_creditor_key_reused_under_an_issuer_alias() -> TestResult {
         "economy.credit.issuer".to_owned(),
         7,
         backend.public_key()?,
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     assert_eq!(
         verify_receivable_iou(
@@ -1012,7 +955,6 @@ fn v2_rejects_missing_or_mismatched_receipt_request_id() -> TestResult {
         "economy.credit.issuer".to_owned(),
         7,
         fixture.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
 
     for request_id in [None, Some("request-credit-replay")] {

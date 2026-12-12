@@ -76,10 +76,6 @@ const VALIDATOR_EVIDENCE_FILES: &[(&str, Option<&str>)] = &[
         "crates/trust/chio-attest-verify/tests/nitro_root_rotation.rs",
         Some("root_rotation_rejects_fixtures_anchored_at_old_root"),
     ),
-    (
-        "crates/kernel/chio-kernel/tests/pq_key_load_after_self_quote.rs",
-        Some("allow_hybrid_loads_pq_only_after_verified_self_quote"),
-    ),
 ];
 
 fn repo_path(relative: &str) -> PathBuf {

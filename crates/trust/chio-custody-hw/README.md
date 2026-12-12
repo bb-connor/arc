@@ -48,7 +48,6 @@ replay/revocation must survive restart and operator revocations share the cache.
 | `default` | Yes | Enables `passkey` and `sqlite-store`. |
 | `passkey` | Yes | Adds WebAuthn relying-party verification and its dependencies. |
 | `sqlite-store` | Yes | Adds durable nonce, revocation, mobile challenge, and counter stores. |
-| `pq` | No | Enables core hybrid ML-DSA signing support. |
 | `dev-fixtures` | No | Enables synthetic App Attest and caller-JWKS test paths; exclude from deployment builds. |
 
 ## Guarantees

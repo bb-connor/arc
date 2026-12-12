@@ -13,14 +13,13 @@ use std::ptr;
 
 use chio_core_types::canonical::UntrustedJsonText;
 use chio_core_types::capability::{
-    attenuation::ScopeHash, crypto_floor::CapabilityCryptoFloor, features::CapabilityNegotiation,
-    token::CapabilityToken,
+    attenuation::ScopeHash, features::CapabilityNegotiation, token::CapabilityToken,
 };
 use chio_core_types::crypto::{Ed25519Backend, Keypair, PublicKey};
 use chio_core_types::receipt::body::ChioReceiptBody;
 use chio_kernel_core::passport_verify::{verify_passport as core_verify_passport, VerifyError};
 use chio_kernel_core::{
-    evaluate_with_full_floor_and_root, sign_receipt as core_sign_receipt,
+    evaluate_full_with_root, sign_receipt as core_sign_receipt,
     sign_receipt_relaying_trusted_body as core_relay_trusted_body,
     verify_capability_full_with_root, BudgetRegistry, BudgetSplitError, CapabilityError,
     CapabilityFeatureContext, Clock, EvaluateInput, FixedClock, Guard, InMemoryBudgetRegistry,
@@ -417,9 +416,9 @@ fn evaluate_json_str(request_json: &str) -> Result<String, KernelFfiError> {
     };
     let guards: &[&dyn Guard] = &[];
 
-    // Route through `evaluate_with_full_floor` so feature validation and
+    // Route through `evaluate_full_with_root` so feature validation and
     // chain-binding checks are exercised on the same hot path that already
-    // enforces the crypto floor and time bounds.
+    // enforces signature and time bounds.
     let peer_profile = parsed
         .peer_capabilities
         .clone()
@@ -433,7 +432,7 @@ fn evaluate_json_str(request_json: &str) -> Result<String, KernelFfiError> {
     // parent shares.
     let mut budgets = InMemoryBudgetRegistry::new();
     seed_budget_registry(&mut budgets, &parsed.parent_budget_snapshots)?;
-    let verdict = evaluate_with_full_floor_and_root(
+    let verdict = evaluate_full_with_root(
         EvaluateInput {
             request: &portable_request,
             capability: &capability,
@@ -442,7 +441,6 @@ fn evaluate_json_str(request_json: &str) -> Result<String, KernelFfiError> {
             guards,
             session_filesystem_roots: None,
         },
-        CapabilityCryptoFloor::AllowClassical,
         &peer_profile,
         direct_root_capability.as_ref(),
         &trust_resolver,
@@ -623,7 +621,6 @@ fn verify_capability_with_parts(
         &token,
         &trusted,
         clock,
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityFeatureContext {
             peer: &peer_profile,
             direct_root: direct_root_capability.as_ref(),
@@ -638,9 +635,6 @@ fn verify_capability_with_parts(
         CapabilityError::InvalidSignature => {
             KernelFfiError::InvalidCapability("capability signature failed to verify".to_string())
         }
-        CapabilityError::CryptoFloorRejected(message) => KernelFfiError::InvalidCapability(
-            format!("capability crypto floor rejected: {message}"),
-        ),
         CapabilityError::NotYetValid => {
             KernelFfiError::InvalidCapability("capability is not yet valid".to_string())
         }

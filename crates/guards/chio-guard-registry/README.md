@@ -33,7 +33,6 @@ credentials, and optional Sigstore verification dependencies. Then apply
 | --- | --- | --- |
 | `default` | Yes | Empty; transport, cache, and verification APIs are available. |
 | `marketplace` | No | Adds marketplace price/reputation metadata and discovery helpers. |
-| `pq` | No | Enables the shared verifier's PQ feature for crypto-floor regression tests; cosign bundles remain classically signed. |
 
 ## Guarantees
 

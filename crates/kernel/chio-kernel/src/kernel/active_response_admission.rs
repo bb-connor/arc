@@ -17,7 +17,7 @@ use chio_security_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ChioKernel, KernelCryptoFloor, KernelError};
+use super::{ChioKernel, KernelError};
 
 pub const ACTIVE_RESPONSE_SUBMISSION_SCHEMA: &str = "chio.active-response-submission.v1";
 
@@ -614,7 +614,6 @@ impl ChioKernel {
             &plan_body_hash,
             &governed_intent_hash,
             now_unix_ms,
-            self.capability_crypto_floor,
         )?;
 
         Ok(VerifiedActiveResponseBindings {
@@ -688,7 +687,6 @@ fn validate_active_response_submission(
     plan_body_hash: &str,
     governed_intent_hash: &str,
     now_unix_ms: u64,
-    crypto_floor: KernelCryptoFloor,
 ) -> Result<(), KernelError> {
     let body = &proof.body;
     let plan_submitter = parse_canonical_public_key(plan.submitter.as_str(), "submitter")?;
@@ -709,14 +707,6 @@ fn validate_active_response_submission(
     {
         return Err(denied(
             "signed submission proof is outside the plan or current validity window",
-        ));
-    }
-    if !crypto_floor
-        .allowed_signing_algorithms()
-        .contains(&proof.signature.algorithm())
-    {
-        return Err(denied(
-            "signed submission proof algorithm is below the kernel crypto floor",
         ));
     }
     if !proof

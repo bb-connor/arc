@@ -5,7 +5,6 @@ use chio_core_types::{
     capability::{
         attenuation::scope_hash,
         caveat::{CapabilitySecurityBinding, CAPABILITY_SECURITY_BINDING_SCHEMA},
-        crypto_floor::CapabilityCryptoFloor,
         features::CapabilityNegotiation,
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
@@ -13,12 +12,10 @@ use chio_core_types::{
     Keypair, PublicKey,
 };
 use chio_kernel_core::{
-    evaluate, evaluate_with_crypto_floor, evaluate_with_crypto_floor_and_budgets,
-    evaluate_with_full_floor, evaluate_with_full_floor_and_evidence,
-    evaluate_with_full_floor_and_root, verify_capability_full_with_evidence,
-    CapabilityEvidenceContext, CapabilityFeatureContext, EvaluateInput, EvaluationVerdict,
-    FixedClock, Guard, GuardContext, KernelCoreError, NoopBudgetRegistry, PortableToolCallRequest,
-    Verdict,
+    evaluate, evaluate_full, evaluate_full_with_evidence, evaluate_full_with_root,
+    evaluate_with_budgets, verify_capability_full_with_evidence, CapabilityEvidenceContext,
+    CapabilityFeatureContext, EvaluateInput, EvaluationVerdict, FixedClock, Guard, GuardContext,
+    KernelCoreError, NoopBudgetRegistry, PortableToolCallRequest, Verdict,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -112,28 +109,22 @@ fn evaluate_public_entries(
     let peer = CapabilityNegotiation::default();
     let root_hash = scope_hash(&token.scope)?;
     let resolver = |_: &PublicKey| Some(root_hash.clone());
-    let floor = CapabilityCryptoFloor::AllowClassical;
     let mut budgets = NoopBudgetRegistry;
     Ok(vec![
         ("evaluate", evaluate(input())),
-        ("crypto_floor", evaluate_with_crypto_floor(input(), floor)),
+        ("budgets", evaluate_with_budgets(input(), &mut budgets)),
         (
-            "crypto_floor_and_budgets",
-            evaluate_with_crypto_floor_and_budgets(input(), floor, &mut budgets),
+            "full",
+            evaluate_full(input(), &peer, &resolver, &mut budgets),
         ),
         (
-            "full_floor",
-            evaluate_with_full_floor(input(), floor, &peer, &resolver, &mut budgets),
+            "full_with_root",
+            evaluate_full_with_root(input(), &peer, None, &resolver, &mut budgets),
         ),
         (
-            "full_floor_and_root",
-            evaluate_with_full_floor_and_root(input(), floor, &peer, None, &resolver, &mut budgets),
-        ),
-        (
-            "full_floor_and_evidence",
-            evaluate_with_full_floor_and_evidence(
+            "full_with_evidence",
+            evaluate_full_with_evidence(
                 input(),
-                floor,
                 CapabilityEvidenceContext {
                     features: CapabilityFeatureContext {
                         peer: &peer,
@@ -185,7 +176,7 @@ fn security_binding_projection_preserves_unbound_portable_evaluation() -> Result
         assert_eq!(result.matched_grant_index, Some(0));
         assert!(result.verified.is_some());
     }
-    assert_eq!(guard.0.load(Ordering::SeqCst), 6);
+    assert_eq!(guard.0.load(Ordering::SeqCst), 5);
     Ok(())
 }
 
@@ -203,7 +194,6 @@ fn security_binding_projection_preserves_verification_for_context_aware_native_a
         &token,
         &[issuer.public_key()],
         &FixedClock::new(100),
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityEvidenceContext {
             features: CapabilityFeatureContext {
                 peer: &peer,

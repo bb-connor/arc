@@ -14,9 +14,6 @@ use crate::signer_binding::{
     ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
 };
 
-use super::crypto_floor::{
-    ensure_receipt_signature_algorithm_allowed, ReceiptCryptoFloor, ReceiptFloorVerifyError,
-};
 use super::decision::{Decision, ToolCallAction};
 use super::economics::{
     ChannelReceiptMetadataV1, FinancialBudgetAuthorityReceiptMetadata, FinancialReceiptMetadata,
@@ -519,48 +516,6 @@ impl ChioReceipt {
             &signing_body,
             &self.signature,
         ))
-    }
-
-    /// Verify the receipt signature against `pinned` and enforce the
-    /// configured crypto floor.
-    ///
-    /// `pinned` is the kernel key the caller trusts; its algorithm alone
-    /// drives the floor:
-    ///
-    /// - `SigningAlgorithm::Hybrid` keys are accepted under
-    ///   [`ReceiptCryptoFloor::AllowHybrid`] and
-    ///   [`ReceiptCryptoFloor::PqRequired`] and rejected under
-    ///   [`ReceiptCryptoFloor::AllowClassical`].
-    /// - Classical keys (Ed25519 / P-256 / P-384) are accepted under
-    ///   [`ReceiptCryptoFloor::AllowClassical`] and
-    ///   [`ReceiptCryptoFloor::AllowHybrid`] and rejected under
-    ///   [`ReceiptCryptoFloor::PqRequired`].
-    ///
-    /// The floor check runs before the cryptographic verification step so
-    /// policy-bearing verifiers can record downgrade attempts distinctly from
-    /// malformed or forged signatures.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReceiptFloorVerifyError::RejectedByCryptoFloor`] when the
-    /// pinned key's algorithm violates the floor, and
-    /// [`ReceiptFloorVerifyError::Crypto`] when the signature algorithm
-    /// differs from the pinned key's ([`Error::SignatureAlgorithmMismatch`])
-    /// or canonical re-serialization fails.
-    pub fn verify_signature_with_floor(
-        &self,
-        pinned: &PublicKey,
-        floor: ReceiptCryptoFloor,
-    ) -> core::result::Result<bool, ReceiptFloorVerifyError> {
-        crate::crypto::ensure_pinned_signer(&self.kernel_key, pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)?;
-        ensure_receipt_signature_algorithm_allowed(
-            pinned.algorithm(),
-            self.signature.algorithm(),
-            floor,
-        )?;
-        self.verify_signature_against(pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)
     }
 
     /// Derive v1 receipt semantics for display, SIEM, and bridge gates.

@@ -99,7 +99,7 @@ pub use error::{
 };
 pub use evaluation::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
 pub use kernel_struct::{
-    ChioKernel, HotPathDeadlineConfig, HybridSigningConfig, KernelConfig, MemoryBudgetConfig,
+    ChioKernel, HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig,
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_SIZE_BYTES, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES, DEFAULT_RECEIPT_APPEND_BUDGET_MS,
     DEFAULT_RECEIPT_WRITER_POLL_MS, DEFAULT_RECEIPT_WRITER_STALL_MS, DEFAULT_RETENTION_DAYS,
@@ -142,9 +142,7 @@ pub(crate) use kernel_scopes::{
     ReceiptFederationAdmission, ScopedKernelReceiptFederationAdmission,
     ScopedKernelReceiptSessionAnchor, ScopedKernelReceiptTenantId,
 };
-pub(crate) use kernel_struct::{
-    capability_crypto_floor, receipt_crypto_floor, ReservedSiblingShare, RestartReservedHoldGate,
-};
+pub(crate) use kernel_struct::{ReservedSiblingShare, RestartReservedHoldGate};
 
 pub type AgentId = String;
 
@@ -820,11 +818,7 @@ impl LocalReceiptArtifact {
     /// `trusted` holds this kernel's receipt signer and its trusted issuer
     /// keys; a parent signed under any other key is refused before its
     /// signature is checked.
-    fn verify_signature_with_floor(
-        &self,
-        trusted: &[chio_core::PublicKey],
-        floor: chio_core::receipt::crypto_floor::ReceiptCryptoFloor,
-    ) -> Result<bool, KernelError> {
+    fn verify_signature(&self, trusted: &[chio_core::PublicKey]) -> Result<bool, KernelError> {
         let signer = match self {
             Self::Tool(receipt) => &receipt.kernel_key,
             Self::Child(receipt) => &receipt.kernel_key,
@@ -835,20 +829,16 @@ impl LocalReceiptArtifact {
             ));
         };
         match self {
-            Self::Tool(receipt) => receipt
-                .verify_signature_with_floor(trusted_signer, floor)
-                .map_err(|error| {
-                    KernelError::GovernedTransactionDenied(format!(
-                        "governed call_chain parent receipt failed signature verification: {error}"
-                    ))
-                }),
-            Self::Child(receipt) => receipt
-                .verify_signature_with_floor(trusted_signer, floor)
-                .map_err(|error| {
-                    KernelError::GovernedTransactionDenied(format!(
-                        "governed call_chain parent receipt failed signature verification: {error}"
-                    ))
-                }),
+            Self::Tool(receipt) => receipt.verify_signature(trusted_signer).map_err(|error| {
+                KernelError::GovernedTransactionDenied(format!(
+                    "governed call_chain parent receipt failed signature verification: {error}"
+                ))
+            }),
+            Self::Child(receipt) => receipt.verify_signature(trusted_signer).map_err(|error| {
+                KernelError::GovernedTransactionDenied(format!(
+                    "governed call_chain parent receipt failed signature verification: {error}"
+                ))
+            }),
         }
     }
 

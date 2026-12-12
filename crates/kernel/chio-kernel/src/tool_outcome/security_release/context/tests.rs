@@ -70,10 +70,7 @@ impl Fixture {
                     .as_ref()
                     .ok_or("security context")?,
             )?;
-        raw.receipt_signing_identity = FrozenReceiptSigningIdentityV1::new(
-            signer.public_key(),
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-        )?;
+        raw.receipt_signing_identity = FrozenReceiptSigningIdentityV1::new(signer.public_key());
         raw.original_security_dispatch_binding =
             Some(Box::new(OriginalSecurityDispatchBindingV1::new(&original)?));
         let raw = RawInvocationOutcomeV1::from_persisted(raw)?;

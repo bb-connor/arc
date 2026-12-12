@@ -28,7 +28,6 @@ identity from policies authenticated by `TenantPolicyLoader::load_signed`.
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `default` | Yes | Empty; Sigstore and tenant policy APIs remain available. |
-| `pq` | No | Enables ML-DSA dependency and core hybrid signature support. |
 | `tee-quotes` | No | Enables TDX, SEV-SNP, Nitro, and ECDSA quote dependencies. |
 | `kani` | No | Selects software SHA-256 and core Kani support; harnesses require `cfg(kani)`. |
 | `kani-research` | No | Includes `kani` and opt-in unproved crypto research harnesses. |

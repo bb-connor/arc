@@ -7,8 +7,7 @@ use chio_core_types::capability::{attenuation::ScopeHash, features::CapabilityNe
 use chio_core_types::crypto::{Ed25519Backend, Keypair, PublicKey};
 use chio_core_types::receipt::{body::chio_receipt_id, body::ChioReceipt, decision::Decision};
 use chio_kernel_core::{
-    evaluate_with_full_floor_and_root as core_evaluate_with_full_floor,
-    sign_receipt as core_sign_receipt,
+    evaluate_full_with_root as core_evaluate_full_with_root, sign_receipt as core_sign_receipt,
     sign_receipt_relaying_trusted_body as core_relay_trusted_body,
     verify_capability_full_with_root, BudgetRegistry, BudgetSplitError, CapabilityFeatureContext,
     EvaluateInput, InMemoryBudgetRegistry, PortableToolCallRequest,
@@ -89,7 +88,7 @@ pub fn evaluate_pure(
     let verdict = match input.clock_override_unix_secs {
         Some(pinned) => {
             let fixed = chio_kernel_core::FixedClock::new(pinned);
-            core_evaluate_with_full_floor(
+            core_evaluate_full_with_root(
                 EvaluateInput {
                     request: &portable_request,
                     capability: &input.capability,
@@ -98,14 +97,13 @@ pub fn evaluate_pure(
                     guards: &[],
                     session_filesystem_roots: input.session_filesystem_roots.as_deref(),
                 },
-                chio_core_types::capability::crypto_floor::CapabilityCryptoFloor::AllowClassical,
                 &peer_profile,
                 input.direct_root_capability.as_ref(),
                 &trust_resolver,
                 &mut budgets,
             )
         }
-        None => core_evaluate_with_full_floor(
+        None => core_evaluate_full_with_root(
             EvaluateInput {
                 request: &portable_request,
                 capability: &input.capability,
@@ -114,7 +112,6 @@ pub fn evaluate_pure(
                 guards: &[],
                 session_filesystem_roots: input.session_filesystem_roots.as_deref(),
             },
-            chio_core_types::capability::crypto_floor::CapabilityCryptoFloor::AllowClassical,
             &peer_profile,
             input.direct_root_capability.as_ref(),
             &trust_resolver,
@@ -211,7 +208,7 @@ pub fn sign_receipt_relaying_trusted_body_pure(
 ///
 /// Hot-path wiring routes through [`verify_capability_full`] so negotiated
 /// feature validation and chain-binding checks are enforced alongside
-/// signature, floor, and time-bound checks. Callers that omit the peer profile
+/// signature and time-bound checks. Callers that omit the peer profile
 /// inherit `CapabilityNegotiation::t1_default()`; callers that omit
 /// `capability_trust_roots` fail closed for attenuated or delegated tokens
 /// because no issuer has a registered authority hash.
@@ -220,8 +217,6 @@ pub fn verify_capability_pure(
     clock: &dyn chio_kernel_core::Clock,
 ) -> Result<CapabilityVerificationJson, BindingError> {
     let trusted = decode_trusted_issuers(&input.trusted_issuers_hex)?;
-    let crypto_floor =
-        chio_core_types::capability::crypto_floor::CapabilityCryptoFloor::AllowClassical;
     let peer_profile = input
         .peer_capabilities
         .clone()
@@ -240,7 +235,6 @@ pub fn verify_capability_pure(
                 &input.token,
                 &trusted,
                 &fixed,
-                crypto_floor,
                 CapabilityFeatureContext {
                     peer: &peer_profile,
                     direct_root: input.direct_root_capability.as_ref(),
@@ -253,7 +247,6 @@ pub fn verify_capability_pure(
             &input.token,
             &trusted,
             clock,
-            crypto_floor,
             CapabilityFeatureContext {
                 peer: &peer_profile,
                 direct_root: input.direct_root_capability.as_ref(),
@@ -375,11 +368,6 @@ fn capability_error_message(error: &chio_kernel_core::CapabilityError) -> String
         }
         chio_kernel_core::CapabilityError::InvalidSignature => {
             "capability signature did not verify".to_string()
-        }
-        chio_kernel_core::CapabilityError::CryptoFloorRejected(msg) => {
-            let mut out = String::from("capability rejected by crypto floor: ");
-            out.push_str(msg);
-            out
         }
         chio_kernel_core::CapabilityError::NotYetValid => {
             "capability is not yet valid (clock is before issued_at)".to_string()
