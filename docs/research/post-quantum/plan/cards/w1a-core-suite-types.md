@@ -364,3 +364,53 @@ Section 7 gains `malformed_text_is_refused_without_panicking` in `tests/crypto_w
   - a reconstruction from a stored set with a duplicate approver: refused.
 - Finding on main, read 2026-12-12: no live bypass. `threshold_approval/verification.rs` and the collector (`collector_validation.rs:161`) already refuse a duplicate signer, so this change makes that invariant structural.
 - `Signature` has no `Hash`/`Ord` (pinned by `assert_not_impl_any!`).
+
+### Placement and frontier for quorum counting (steward, 2026-12-12, after the worker's read-only audit)
+
+- **Placement (carrier superseded by the Amendment below):** the verifier moves into `chio-core-types`.** `VerifiedApproval` and `EligibleApproverSet` live next to `ApprovalSetBody`, with private fields.
+  - `EligibleApproverSet::new(keys)` computes its own digest.
+  - `VerifiedApproval::verify(token, proposal, eligible)` is the only constructor. It refuses unless `eligible.digest() == proposal.body.eligible_set_digest`, the approver key is in the set, the token's signature verifies under that key, and the token is bound to the proposal hash.
+  - `ApprovalSetBody::new(approvals: &[VerifiedApproval], proposal, eligible)` counts distinct approver `KeyId`s and refuses a duplicate.
+  - The kernel keeps its policy checks (route, timeouts, submitter separation) and calls this API for everything that counts.
+- **Frontier: w1a carries the core API, the v2 body-only digest and the six negative tests in `chio-core-types`, nothing else.** The callers move in their own waves and are listed in `cutover-wave-items.md`.
+
+### Amendment after the worker's second stop (steward, 2026-12-12)
+
+- **Carrier:** `ThresholdApprovalRequirement`, the existing type, replaces the proposed `EligibleApproverSet`. The API is `verify_approvals(tokens, proposal, requirement) -> Result<VerifiedApprovals>`, with private fields (token, `KeyId`, digest).
+  - The verifier computes the requirement's digest itself, from the requirement's content, and compares it with the signed proposal's. It never trusts a digest field carried by the requirement.
+  - Then eligibility by `KeyId`, the signature under the eligible key, the full token binding, token times inside the proposal window, distinct `KeyId`s and token ids, and the threshold.
+  - Checks against `now` stay in the kernel wrapper, because reloads replay past sets.
+- **Reload:** the retained proposal persists its eligible requirement (option (a)). On load the verifier recomputes the requirement digest and refuses unless it equals the signed proposal's `eligible_set_digest`, so the stored list authenticates itself against the signature. This adds a reservation field (wave 3) and an SQLite column (wave 5), recorded in `cutover-wave-items.md`. Re-resolving the live policy at load is rejected because it breaks replay after rotation, and so is skipping eligibility.
+- Tests: a reload with a tampered stored requirement is refused, and a reload after the live policy rotated still verifies against the stored requirement.
+
+### ApprovalSetBody has no raw constructor (steward, 2026-12-12)
+
+- `ApprovalSetBody` gets private fields with accessors, in w1a.
+- `ApprovalSetBody::new` over verified approvals is the only way to build the type the kernel trusts.
+- The wire form stays decodable, as a separate `ApprovalSetBodyWire` (or an equivalent unverified type) with no path into `ApprovalSetBody` except back through `verify_approvals`.
+- A compile-fail doctest proves a struct literal from another crate does not build.
+- Accepted as the worker built it (stack bf722b3067):
+  - the approver identities (identifier plus key) taken from `ThresholdApprovalRequirement`, whose `eligible_set()` refuses unless the list reproduces the signed digest (the Amendment carrier stands; any `EligibleApproverSet` is only an internal helper of the requirement);
+  - the extra binding checks;
+  - duplicate `KeyId` and duplicate token id refusals;
+  - the domain `chio.governed-approval-token-digest.v2\0`;
+  - `Error::ThresholdApprovalRefused`.
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder.
+
+- `failed_entropy_draw_returns_entropy_unavailable_and_never_signs_deterministically` (`src/crypto.rs` tests): on the `ml-dsa` backend, `sign_wrapped` and `sign_exempt` driven with an RNG that fails return `Error::EntropyUnavailable` and produce no signature; no code path then calls a deterministic signing entry point. Whether a failure can be injected into the aws-lc backend is [U]; if it cannot, the test runs on the `ml-dsa` backend only and the PR says so (property row 1).
+- `signature_wrapped_for_one_schema_fails_under_every_other_schema_id` (`tests/signing_wrapper_negatives.rs`): a signature made with `sign_wrapped` under one registered schema id fails `verify_wrapped` and `verify_wrapped_bytes` under every other registered id, over the same body and key. The verifier's schema id is its call-site argument; nothing in the artifact selects it (property row 2).
+- `no_byte_string_is_both_a_wrapper_and_an_exempt_message` (`tests/signing_wrapper_negatives.rs`, proptest): for arbitrary bytes and for every valid 152-byte wrapper, at most one of `SigningWrapper::from_bytes` and `SigningMessage::exempt` (each format) accepts the input. This is the unit form of the disjointness obligation; the Kani layout harness is w2c's `verify_signing_wrapper_layout` (property row 3).
+- `keypair_exposes_and_persists_only_its_32_byte_seed` (`src/crypto.rs` tests): `seed_bytes` and `seed_hex` are the only private-key exports of `Keypair`; their output is 32 bytes (64 hex characters) and `from_seed` of it gives the same public key. A compile-fail doctest shows no expanded-key or PKCS#8 getter exists (property row 7).
+- `evidence_body_with_an_algorithm_member_is_refused` (`tests/signing_wrapper_negatives.rs`, beside the capability and receipt cases): an evidence body that records a third-party artifact with an `algorithm` member fails decoding. The digest-and-register-tag form is fixed at the body freeze; until then this test covers the refusal half only (property row 45).
+- `key_id_and_merkle_root_are_32_byte_sha256_outputs` (`src/crypto.rs` and `src/merkle.rs` tests): the `KeyId` and a Merkle root over two leaves equal SHA-256 values recomputed in the test with `sha2`, 32 bytes each. Pins the 128-bit collision layer the residual names (property row 50).
+- **Also accepted (stack 0189a56312, e5f8383728):**
+  - the requirement's `threshold` and `policy_hash` must equal the signed proposal's, because the proposal's digest covers only the approver list;
+  - the count uses the signed proposal's threshold;
+  - `ApprovalSetBody` is Serialize-only;
+  - `ApprovalSetBodyWire` has `deny_unknown_fields` and no `From` into the body;
+  - a reload re-verifies, rebuilds, and compares `to_wire`;
+  - two compile-fail doctests.
+  - Test: `requirement_with_a_lower_threshold_than_the_signed_proposal_is_refused`.

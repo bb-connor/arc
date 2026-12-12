@@ -20,7 +20,7 @@ Fourth card of the TLS track. The split is in `a7a-chio-tls.md`. **Lands in one 
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Line 50 [V]: `rustls = { workspace = true }` (drops `ring` and `tls12`). Delete `webpki-roots = "1"` (line 59 [V]). Add `chio-tls = { workspace = true }`. Under `[dev-dependencies]` delete `rcgen = "0.13"` (line 77 [V]) and add `chio-pki = { workspace = true, features = ["test-fixtures"] }`. |
+| `Cargo.toml` | Line 50 [V]: `rustls = { workspace = true }` (drops `ring` and `tls12`). Delete `webpki-roots = "1"` (line 59 [V]). Add `chio-tls = { workspace = true }`. Under `[dev-dependencies]` delete `rcgen = "0.13"` (line 77 [V]) and add `chio-pki = { workspace = true, features = ["fixtures"] }`. |
 | `src/generic_https/rustls_transport.rs` | See "Client" below. |
 | `src/host_https.rs` | See "Listener" below. |
 | `src/generic_https/local_adapter.rs` | No logic change. The 16,384-byte bound on `certificate_der` (lines 31 to 32 [V]) stays: an ML-DSA-87 self-signed certificate is about 7.5 KB [A0]. Update the doc comment on `certificate_der` (line 16 [V]) to say "one self-signed ML-DSA-87 certificate, trusted by SHA-256 pin". |

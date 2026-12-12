@@ -142,3 +142,8 @@ Then the pull request from `project/pq-cutover` to main is opened, and the defin
 - Whether `cargo xtask gen proof-coverage` has inputs other than the lockfile and the `.rs` file list that the cutover changes (for example harness names in `.kani/harnesses.toml`), which would need their own review rather than a mechanical regeneration.
 - The exact arguments of the three Kani check scripts were not read; take them from `formal-pr-smoke.yml`.
 - The gate-promotion card named in section 4 is not written.
+
+## Hard gates on the cutover PR to main (steward, 2026-12-12)
+
+- **Owner's second review.** The owner's second review of the body-freeze baseline and the gate allowlists is complete, and every format change it required has gone through the waves (MASTER-PLAN §8, the chio-lead interpretation of 2026-12-12; OWNER-QUESTIONS item 20).
+- **Pending removals.** `IDS_DELETED_PENDING_REMOVAL` is empty (`role-table-ruled.md`, "How the table is applied").

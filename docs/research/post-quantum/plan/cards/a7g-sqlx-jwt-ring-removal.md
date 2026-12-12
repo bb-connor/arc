@@ -181,3 +181,9 @@ Run from the arc repo root on the build host, on `pq/a7g`.
 ## Steward read (2026-12-12)
 
 Read by the plan steward: goal, branch, the workspace-root table and section 9. Accepted. The timing note is taken into master plan 5.4: `ring` leaves the lock at wave 4 (iroh 1.7 with `tls-aws-lc-rs`), not at the end of A7, and `hickory-proto` and `aws-sigv4` are named as the two places acceptance step 3 must show gone or traced. If acceptance step 3 still shows `ring` through anything other than the iroh family, the lane stops and reports the path.
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder.
+
+- `aws_sdk_clients_are_constructed_only_in_register_row_20_paths` (the classical-crypto gate self-test, `scripts/tests/check-classical-crypto.test.py`): a fixture that builds an `aws_sdk_*::Client` outside the paths listed under `aws-sdk-link` fails the gate. With the ignored `aws_sdk_tls_negotiation_report` (acceptance step 9, a measured record, not a pin), this bounds the stated limit that Chio does not choose the AWS SDK groups (property row 51).

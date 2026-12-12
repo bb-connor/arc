@@ -353,3 +353,9 @@ In the pull request description: the retagged allowlist rows, the wrapper list p
 - The outcome of the two-version experiment named in 3.4.
 - The paths of the relay and federation HTTP clients that must not be `external` in the TLS allowlist were not read; card a7e lists them.
 - The line numbers quoted from main (`deny.toml` 309, 509, 585 to 597; `ci.yml` 265 and 1009 to 1010; `check-security-ci-contract.py` 1414 and 9213).
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder.
+
+- `test_enforce_fails_when_sigstore_or_tough_is_in_the_graph` (`scripts/tests/check-pq-bans.test.py`): with `sigstore` or `tough` in the fixture graph, `enforce` exits non-zero. This needs `sigstore` and `tough` entries in the bans block (MASTER-PLAN section 8 does not list them today), and it turns the one-time acceptance commands of `cutover-wave-items.md` Sigstore item (e) into a standing gate (property row 44).

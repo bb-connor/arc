@@ -467,3 +467,14 @@ Points met as written:
 - store calls off the runtime worker;
 - a `Debug` that prints no key, owner or payload;
 - a negative test for each property.
+
+## Split (steward, 2026-12-12)
+
+The card's base (the a8a joint merge, a8i-2) is not on any branch yet. The card splits:
+- **a8n-1: the store layer, now, `pq/a8n` from main.**
+  - The handle-store trait and `InMemoryHandleStore` in `chio-kernel/src/handle_store.rs`, with their 12 tests.
+  - `SqliteHandleStore` in `chio-store-sqlite`, with its 22 tests: the database plus its WAL and SHM files created 0600, and a refusal to start if others can read them.
+  - It depends on no a8a or a8i code. It adds no caller.
+- **a8n-2: the rest, later.** The http-core, tower, api-protect, CLI, deploy and docs parts, stacked on a8a and a8i-2 once they exist. The joint merge rule applies to it. a8n-1 may merge alone, since it adds an unused store.
+- `cards/a8n-2-postgres-handle-store.md` is a different card and keeps its name. The two parts here are called a8n-1 and a8n-rest in commits.
+- **Amendment to acceptance step 7 (steward, 2026-12-12).** Step 7 allows exactly the two content-free WAL-checkpoint `warn!` lines in `handle_store.rs`. They carry frame counts or an error code only, never a key, handle or SQLite message text. Every other log line stays forbidden, and section 3.2's "nothing logs" applies to everything else.

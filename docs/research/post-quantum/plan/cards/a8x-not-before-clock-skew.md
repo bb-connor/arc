@@ -99,3 +99,17 @@ a8x (this card) then lands on top. Its kernel test `capability_from_an_issuer_25
 **Finding 7:** the docs sentence goes after `docs/reference/BINDINGS_API.md:121`.
 
 Lane set: `chio-core-types`, `chio-kernel-core`, `chio-kernel`, `chio-adversarial-suite`, with clippy on each. The proof lanes run with a8x-0.
+
+## Scope additions (steward and lead, 2026-12-12, from the a8x-0 worker's findings)
+
+1. **The second zero-skew check is in scope.** `chio-kernel` `request_matching.rs:180-187` (`check_time_bounds`) is called from `async_evaluation_core.rs:251`, `evaluation_entry.rs:434` and `nested_flow_evaluation.rs:267`. It is routed through the core skew constant, with one test per evaluation path:
+   - `async_evaluation_accepts_token_25s_ahead`
+   - `entry_evaluation_accepts_token_25s_ahead`
+   - `nested_flow_evaluation_accepts_token_25s_ahead`
+   - and the matching `_refuses_token_31s_ahead` tests.
+2. **Spec text moves in the same PR.** `spec/PROTOCOL.md:1208`, and the IETF draft at lines 1266, 2949, 3165, 3607, 3701 and 5790, state the 30 s not-before allowance, with no allowance on expiry. chio-docs drafts the text and the worker commits it in the a8x PR.
+3. **The constant lives in two places.** `chio-core-types` keeps its own `NOT_BEFORE_SKEW_SECS`, with an equality test against `chio_kernel_core::NOT_BEFORE_SKEW_SECS`, because core-types is upstream of kernel-core.
+4. **Formal mirror.** a8x runs `cargo xtask check formal-mirrors --bless` for `token.rs`, so the Lean `CapabilityToken.isValidAt` mirror agrees with the new predicate. The diff of the blessed mirror is in the PR.
+5. **Audit of other time checks.** The worker greps capability and approval admission for every other not-before, `nbf` or `issued_at` comparison, in `crates/kernel`, `crates/core` and `crates/platform` one directory at a time. The PR lists each one as either routed through the constant or justified at zero skew. Runtime attestations stay at zero.
+6. **SDK and conformance vectors.** Any vector in another language that encodes the time window (look in `spec/vectors`, `sdks/*/tests` and the conformance crate) is updated in the same PR, or listed in the PR as having no window.
+7. **Left untouched on purpose (accepted):** `formal/aeneas/verified_core.rs` (a pilot fixture), the error text at `chio-kernel-browser` `pure.rs:385`, and `docs/papers` `derived-macros.tex`.

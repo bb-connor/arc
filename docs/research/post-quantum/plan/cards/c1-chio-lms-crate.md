@@ -306,3 +306,20 @@ git grep -nE 'OsRng|thread_rng|getrandom' HEAD -- crates/economy/chio-lms/src
 
 - **Cross-check oracle:** `lms-signature = "=0.1.0-rc.2"` as a dev-dependency only, with a cargo-vet exemption at safe-to-run. A guard (a check in the card's acceptance) fails if it ever appears as a normal or build dependency.
 - **Durable use before release, unconditional.** The one-time-key store marks a key used and makes that durable before the signature leaves the signing function. The file is synced (`File::sync_all`, accepted in place of rustix fsync), and if a rename is involved the parent directory is fsynced too. Crash-injection test: a crash injected between the durable mark and the return never lets that key sign again after restart, and a crash before the mark never yields a signature.
+
+## Steward rulings on the worker's second design gap (2026-12-12)
+
+- **Generated vectors go through the real path.** No raw-seed signer exists, public or `doc(hidden)`. The eight cases in `vectors/lmots_sha256_n32_w4.json` are made as follows:
+  - master `SHA-256("chio-lms vector master")`, a per-case `ReleaseKeyContext` from `SHA-256("chio-lms vector <field> " || i)`, purposes alternating Escrow and Bond, message `SHA-256("chio-lms message " || i)`, signed by `OneTimeSigner` over a `MemoryStateStore`;
+  - each case carries identifier, `q`, `k`, message, signature and `context_info` hex;
+  - section 3.6's raw-seed definition is replaced by this;
+  - the dev-only RustCrypto oracle verifies every vector in a test, and RFC 8554 Test Case 2 stays as the primitive check.
+- **Key state is one column, not two booleans.** `lmots_keys` holds `state TEXT NOT NULL CHECK (state IN ('issued','used','abandoned'))` in place of separate used and abandoned flags, so "used and abandoned" cannot be stored. Transitions are issued to used and issued to abandoned only, enforced in one `UPDATE ... WHERE state = 'issued'` whose affected-row count is checked. Test: each illegal transition is refused.
+- **`instance_id` comes from the OS, at exactly one allowlisted site.** It does not come from SQLite `randomblob`, whose generator depends on the SQLite build. The store's create function calls `getrandom` once, and the acceptance grep allowlists that one line by file and function. Every other site stays forbidden.
+- **`checksum` and `digits` stay `pub(crate)`.** Their hand checks move into a unit test inside the crate. The public API does not widen.
+- Accepted as proposed:
+  - `derive_release_key` returns `Result`;
+  - `MasterSecret::from_bytes` returns `Result` and caches the id;
+  - a database missing beside an existing marker is `RolledBack`;
+  - `issue()` returns `KeyAbandoned` for a key already abandoned;
+  - STRICT tables with CHECKs, `user_version = 1`, and an unknown version refused.

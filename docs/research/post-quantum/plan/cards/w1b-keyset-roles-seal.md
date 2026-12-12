@@ -179,7 +179,7 @@ Deleted by ruling: the four federation export ids `chio.federation-activation-ex
 Not roles, by ruling:
 
 - **PKI.** `chio-pki` signs X.509 `TBSCertificate` bytes through rcgen and aws-lc with its own key type. That is neither a wrapper nor an exempt format and never goes through `Signer`.
-- **Seals.** Checkpoint heads, release manifests, and the roster-chain and suite-succession statements of the cold root are sealed with a `SealPublicKey` key. A seal key is never a `Signer`, so no role exists for it and none may be added.
+- **Seals.** Checkpoint heads and key-log heads (by the delegated checkpoint-seal key), release manifests (by the delegated release-seal key), and the cold root's own statements (seal-key delegations, operator-key enrolments and suite succession only, MASTER-PLAN 5.1 item 1; the cold root seals no roster-chain statement) are sealed with a `SealPublicKey` key. A seal key is never a `Signer`, so no role exists for it and none may be added.
 
 The five `chio.quorum.*` and `chio.federation.transport.*` ids, `chio.release-manifest.v1` and `chio.key-log.key-authorization.v1` are not registered on main; `chio.frost.*` is [R]. This card adds the seven ids to the registry with no generated-schema entry (`(id, None)` rows in a new `src/signed_artifact/schema_specs/pq_cutover.rs`, wired into `SCHEMA_GROUPS`), so the role rows pass `role_rows_name_registered_schema_ids_only`. Removing `chio.frost.*` is WS3's wave.
 
@@ -396,3 +396,9 @@ Recorded by the plan steward. No row was added for either; both are change reque
 - The economy prefixes under `Subject` expand to 138 registered ids, not about 110.
 - **Ruled 2026-12-12 (chio-lead).** CR-6: the mutation receipt gets its own schema id under `FindingPool`; the key separation stays. CR-7: `Recover` gets its own schema id under `Recovery`, signed by the pinned recovery root, with a test that a `Capability` key can never sign it. Both ids are named at the body freeze; this card leaves both refused.
 - **Card correction (2026-12-12, steward ruling).** `ensure_own_custody_statement` has no role parameter, so it does not return `RoleRefusedSchema`. It returns a dedicated variant (for example `Error::NotOwnCustodySchema { schema_id }`) for every schema id outside `ANY_ROLE_SCHEMAS`, whether or not the id has a row or is registered.
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder.
+
+- `revocation_role_signs_the_passport_revocation_root_and_capability_role_refuses_it` (`tests/role_signer.rs`): a `Revocation` `RoleSigner` signs `chio.trust.passport-revocation-root.v1`; a `Capability` `RoleSigner` refuses it without calling the inner signer. The dedicated-key half is a wave test in `cutover-wave-items.md` (property row 10).

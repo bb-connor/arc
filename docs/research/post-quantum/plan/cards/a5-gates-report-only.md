@@ -559,3 +559,9 @@ Expected: the four scripts exit 0 with the arguments `ci.yml` gives them (copy t
 - The feature name `kat` and where it is declared come from `ws1-core-suite.md`; no such feature exists on main.
 - The seed-tag paths in 3.3 are crate directories that exist on main; that every hit of the listed class inside them belongs to that register row was not checked. The owner's review of the allowlist settles it.
 - The SDK deny and review lists are from general knowledge of each ecosystem, not from a survey of what the 86 manifests declare beyond the four hits listed.
+
+## Added ban: the `sigstore` and `tough` crates (lead ruling 2026-12-12, security-properties row 44)
+
+- `ci-gates/pq-bans.toml` and `deny.toml` ban the crates `sigstore` and `tough`. The ban covers the crates only: release workflows keep the cosign tool, as boundary rows 8 and 9.
+- The ban is report-only until the last user is gone, meaning card a8s and the deletion of the Sigstore module. It switches to enforce in the same PR that removes the last user, and not before.
+- The row 44 test passes once enforce is on.

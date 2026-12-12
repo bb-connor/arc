@@ -50,6 +50,34 @@ Decision: should an external identity provider be able to provision users (SCIM 
 
 A further design item from the same list: **a redeeming approval decorator for the Python SDK.** The presence-only `chio_approval` decorator (a8l) and the LangGraph `chio_approval_node` (a8t) are deleted because they did not enforce approval. Default: no replacement; the sidecar `/approvals` flow is documented. Plan: ASSUMPTIONS owner question 4.
 
+**19. Product cuts made by the cutover (summary; lead rulings 2026-12-12; for your information).**
+In short, three features are removed whole because nothing in production reaches them, plus several flows that no production code signs. Nothing needs a decision unless you want one kept.
+
+| Cut | Why | Restore by |
+|---|---|---|
+| Pheromone transit (`chio pheromone receive`, the relay setup, 5 ids) | Production verifies the inputs, but nothing produces them | Signing commands plus ids, after the cutover |
+| iroh P2P transport (all lanes, gossip, blobs, both endorsements; iroh leaves the lock) | Its only production mount was pheromone | The PeerAuthV1 design kept in card `w4i` |
+| Vault Transit remote-signing backend | Its ML-DSA mode is unverified and it has no named user | A new card proving pure, hedged ML-DSA-87 |
+| Active-response request and response flow | No production signer | A production client and ids |
+| Runtime-security signature checks (8 ids plus the terminal receipt) | Only fixture signers | A production attester |
+| Financial passport presentation flow | Library code nothing reaches | A production producer |
+| Signed nodes of the minimal governed action graph, except trust roots | No production producer of `chio.capability.proof.v1` | A production proof producer |
+
+Each deletion PR lists the CLI commands and routes it removes. The full id list is in `cards/role-table-ruled.md`.
+
+**20. Pending review (not a question): your second review of the body freeze and the gate allowlists.**
+MASTER-PLAN §8 names you as second reviewer. While you are away, chio-lead reviews each freeze tranche and the waves build against it on the cutover branch. Your review is a hard gate on the cutover PR to main (w9 checklist). Any format change you require goes through the waves before that merge. The steward lists the tranches for review here as each is frozen.
+
+**21. Release-signing questions raised by the Phase C cards (c8 to c11; they go with item 17).**
+- Is a deliberate downgrade to an older release supported?
+- What are the starting sequence numbers for each release line?
+- Does the builder job need a human reviewer in addition to the seal?
+- Who may run the publish workflow?
+- Keep or delete the SLSA generator?
+- Should the KVM qualification evidence be signed?
+
+Phase C waits until after the cutover, so none of these blocks current work.
+
 ## Housekeeping and access
 
 **13. cargo-vet justifications to be posted under delegated authority.**

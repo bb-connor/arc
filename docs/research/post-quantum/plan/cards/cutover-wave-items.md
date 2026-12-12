@@ -213,3 +213,44 @@ ML-DSA-87 signing is hedged, so signing one body twice gives two different signa
 `crates/core/chio-core-types/src/_generated/chio_wire_v1.rs` has about 40 typify `String` newtypes over signature text (`ChioCapabilityTokenSignature`, `DelegationLinkSignature`, `SignatureHex`, ...) that derive `Hash`, `Ord` and `PartialOrd`. They are regenerated only and not compiled into the library; only `tests/protocol_primitives_generated.rs` includes them by `#[path]`. Two items:
 - **Now (w1a):** a check that no crate outside tests includes `_generated/chio_wire_v1.rs` (a grep gate over `crates/*/src` for the path), so the types stay out of production code.
 - **Body freeze and the wave 3 generator:** the codegen settings stop deriving `Hash`/`Ord`/`PartialOrd` on any generated type whose schema is signature text (by schema `format` or name), or the signature-text types are emitted as one shared type that does not derive them. The wave that regenerates the wire module adds the same `assert_not_impl_any!` for those types.
+
+## Callers of the new quorum API (from w1a, 2026-12-12)
+
+w1a changes `ApprovalSetBody::new` to take `VerifiedApproval`s built by `VerifiedApproval::verify` in `chio-core-types`. The callers move in their waves:
+- **Wave 3 (`chio-kernel`):**
+  - `threshold_approval/verification.rs:228` and `approval/collector.rs:826` call the core verifier.
+  - `receipt_store.rs:1241` re-verifies stored tokens on load.
+  - `runtime.rs:169-207` (`ToolCallRequest::approval_artifact_digest`) today hashes raw request tokens with no dedup, eligibility or signature check, and that value lands in the receipt (`receipt_metadata.rs:318, 538, 549`). Wave 3 computes the receipt's approval digest only from the verified set, after verification, so the digest a receipt binds is the set that was counted. Test: a request with one approver signed twice produces no receipt approval digest and is refused.
+- **Wave 5 (`chio-store-sqlite`):** `admission_operation_store/threshold_approval/nonce_capture.rs:126-131` re-verifies through the core verifier. The four SQLite tests move with it. The `UNIQUE(proposal_id, approver_fingerprint)` constraint stays as a second line of defence.
+- **Wave 7 (conformance):** `protocol_primitives_authority_bindings.rs:392`.
+- **Reload carries the eligible requirement (amendment, 2026-12-12).** Wave 3: `ThresholdApprovalReplayReservationV1` stores the `ThresholdApprovalRequirement` with the retained proposal. Wave 5: a column in `admission_operation_store.sql` (beside `eligible_set_digest`, line 295 on main) stores it. Both reload paths call `verify_approvals` with the stored requirement, whose recomputed digest must equal the signed proposal's.
+
+## From w2c (kernel-core), 2026-12-12
+
+- **Subject possession in the adapters.** `chio-kernel-browser`, `chio-kernel-mobile` and `chio-cpp-kernel-ffi` must prove that the caller holds the capability subject key before `evaluate`, unless w2c's `EvaluateInput` takes a verified-caller type. Each adapter's wave adds `evaluate_without_subject_proof_is_refused`. Which wave owns these three crates is still open; the steward assigns it with the wave 3 cards.
+- **Revocation root identity.** `RevocationSnapshot.root_hash` (`chio-kernel-core` `revocation_view.rs:87-90`) is produced outside kernel-core. If its producer hashes a signed root including the signature, wave 3 moves it to a body-only digest under a new domain.
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder. Each name below belongs to the item named in brackets and moves with it into its wave card.
+
+- [Passport revocation leaves, wave holding `chio-control-plane` and `chio-revocation-oracle`] `capability_key_cannot_sign_the_passport_revocation_root`; `revocation_page_whose_leaves_do_not_rebuild_the_signed_root_is_refused` (property row 10).
+- [Sigstore (a), model cards] `model_card_signed_by_a_trusted_key_is_accepted_and_binds`; `model_card_with_no_trusted_key_refuses_before_the_file_is_read`; `model_card_signed_outside_the_trusted_set_is_refused`; `model_card_with_one_changed_body_byte_is_refused`; `model_card_signed_under_another_role_is_refused`; `model_card_whose_weights_hash_differs_from_the_presented_weights_is_refused`; `weights_policy_required_with_an_empty_key_list_fails_to_load`; `leftover_cosign_bundle_never_makes_an_unsigned_model_card_acceptable` (property row 11).
+- [CR-9] `federated_delegation_policy_signed_by_an_own_federation_identity_key_is_accepted`; `federated_delegation_policy_signed_by_a_partner_pinned_federation_key_is_refused`; `federated_delegation_policy_with_an_empty_own_key_set_is_refused`; `federated_delegation_policy_signer_differing_from_the_share_signer_is_refused`. The second also pins the stated limit that multi-hop delegation works within one organization only (property rows 34 and 48).
+- [Body freeze: dedicated `ExemptDsse` key] `bilateral_dsse_statement_signed_by_the_kernel_receipt_key_is_refused`; `receipt_role_key_cannot_sign_the_bilateral_dsse_statement` (property row 35).
+- [CR-6] `finding_pool_role_signs_the_mutation_receipt_and_receipt_role_refuses_it`; `finding_pool_mutation_receipt_signed_as_chio_receipt_v1_is_refused` (property row 37).
+- [Binding certificates are pinned; one set per crate: `chio-web3`, `chio-settle`, `chio-anchor`] `binding_signed_by_an_unpinned_key_is_refused`; `empty_trusted_operator_key_set_is_refused`; `operator_key_id_mismatch_is_refused_before_any_signature_is_verified` (the last with a counting verifier that records no call) (property row 38).
+- [Wave 6, CR-8] `deployment_approval_with_no_trusted_key_refuses_before_opening_the_file`; `deployment_approval_signer_outside_the_set_is_refused`; `deployment_approval_for_another_chain_is_refused`; `deployment_approval_with_a_changed_manifest_is_refused`, `..._changed_contract_package_...`, `..._changed_assurance_artifact_...` (one each); `expired_deployment_approval_is_refused`, `deployment_approval_expiring_at_the_check_time_is_refused`; `deployment_approval_under_another_id_does_not_verify`; `valid_deployment_approval_is_accepted`; script test `promote_script_refuses_without_a_verified_approval` (binary absent, non-zero exit, no key flag). The role refusal is w1b's `capability_and_operator_config_roles_refuse_the_deployment_promotion_approval` (property row 39).
+- [Kubernetes admission webhook, proposed card `w7-k8s-webhook-mldsa-verifier`] `copied_capability_annotation_is_admitted_so_pod_read_rbac_is_the_only_control`: a token copied into another pod's annotation is admitted, pinning the stated limit so that a change in the webhook's behaviour shows up as a test change, and the docs line stating the limit names this test (property row 47).
+
+## DID resolution goes through the status-aware resolver (from w2b, 2026-12-12)
+
+`chio-did` resolves through any `KeyResolver`, and the w1b `KeyResolver` carries no key status. Wave 3 wires every production DID resolution through w2a's status-aware resolver, so a revoked or suspended key resolves to nothing. Test in the wiring wave: `did_of_a_revoked_key_does_not_resolve_in_production_wiring`.
+
+## Keys generated when a seed is missing (from w3a F9, 2026-12-12)
+
+`chio-control-plane` `lib.rs:479-490` (`load_or_create_authority_keypair`, used by `durable_admission.rs:89, 215`) writes a new seed when the file is absent, and `chio mcp wrap` makes a fresh kernel key on every run. Card `w8k-operator-key-cli.md` replaces both with an explicit `chio key generate` and a `MissingSeed` refusal at start. Tests: `control_plane_without_seed_refuses_to_start`, `mcp_wrap_without_seed_refuses`.
+
+## Per-caller receipt binding (from a8ab, 2026-12-12)
+
+On main a `ReceiptsAppend` credential carries no key (`caller_credentials.rs:627-633, 782-812`; `credential_roles.rs:25-38`), so a8ab admits receipts against the enrolled kernel set alone. In the cutover, the trust service's caller credential binds each kernel host to its Receipt-role `KeyId`, and the append route accepts only receipts signed under the caller's own key (owners: w3a for the resolver, the wave 5 control-plane card for the credential). Test: `caller_cannot_append_a_receipt_for_another_enrolled_kernel`.

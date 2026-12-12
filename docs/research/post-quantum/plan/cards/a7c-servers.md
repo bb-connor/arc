@@ -20,7 +20,7 @@ The two server-side TLS builders outside the secret broker, `chio-http-serve` an
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Add `chio-tls = { workspace = true }` under `[dependencies]`. Under `[dev-dependencies]` delete `rcgen = "0.13.2"` (line 27 [V]) and add `chio-pki = { workspace = true, features = ["test-fixtures"] }`. Keep `rustls` and `tokio-rustls`. |
+| `Cargo.toml` | Add `chio-tls = { workspace = true }` under `[dependencies]`. Under `[dev-dependencies]` delete `rcgen = "0.13.2"` (line 27 [V]) and add `chio-pki = { workspace = true, features = ["fixtures"] }`. Keep `rustls` and `tokio-rustls`. |
 | `src/transport.rs` | See below. |
 | `src/lib.rs` | Add `ListenerProfile` to the `transport` re-export list (lines 37 to 59 [V]). |
 | `src/private_pem.rs` | Test `accepted_der_has_wiping_ownership_and_every_extra_block_is_refused` (line 96 [V]): take the key PEM from `chio_pki::fixtures::chio_fixture(&["localhost"])?.leaf_key_pem` in place of `rcgen::generate_simple_self_signed` (line 98 [V]). The parser itself does not change; it still accepts the three PEM labels, and the profile's key provider refuses a key of the wrong type. |
@@ -68,7 +68,7 @@ pub struct ServerTransportConfig {
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Under `[dev-dependencies]` add `chio-tls = { workspace = true }` and `chio-pki = { workspace = true, features = ["test-fixtures"] }`. **Do not delete `rcgen = "0.13"` (line 134 [V]) here**: `src/attestation/tests.rs:11` still uses it [V]; a7g owns that line. |
+| `Cargo.toml` | Under `[dev-dependencies]` add `chio-tls = { workspace = true }` and `chio-pki = { workspace = true, features = ["fixtures"] }`. **Do not delete `rcgen = "0.13"` (line 134 [V]) here**: `src/attestation/tests.rs:11` still uses it [V]; a7g owns that line. |
 | `src/server_transport.rs` | `prepare` (lines 7 to 21 [V]): pass `config.tls_profile` as the first argument of `PreparedServerTransport::from_pem`. Tests at lines 84 and 122 [V]: build the identity with `chio_pki::fixtures::chio_fixture(&["localhost"])`, write `leaf_pem` followed by `root_pem` as the certificate file and `leaf_key_pem` as the key; add `tls_profile: Default::default()` to the two struct literals (lines 90 and 129 [V]; line 143 uses `..config.clone()` and needs nothing). |
 | `src/trust_control/service_runtime/init/tests.rs` | Test `trust_transport_serves_authenticated_requests_over_tls` (line 30 [V]): fixture as above; struct literal at line 50 gains `tls_profile: Default::default()`; the client at lines 58 to 63 becomes `reqwest::Client::builder().no_proxy().tls_backend_preconfigured(chio_tls::chio_client(&chio_tls::ChioTrust::from_roots(vec![fixture.root_der.clone()])?, None, &[b"http/1.1"])?).build()?`. |
 
@@ -78,14 +78,14 @@ Every other construction of `ServerTransportConfig` in this crate is `transport:
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Under `[dev-dependencies]` delete `rcgen = "0.13.2"` (line 47 [V]); add `chio-tls = { workspace = true }` and `chio-pki = { workspace = true, features = ["test-fixtures"] }`. |
+| `Cargo.toml` | Under `[dev-dependencies]` delete `rcgen = "0.13.2"` (line 47 [V]); add `chio-tls = { workspace = true }` and `chio-pki = { workspace = true, features = ["fixtures"] }`. |
 | `src/proxy/state/tests/proxy_builder.rs` | Test `protect_transport_serves_over_tls` (line 29 [V]): same three edits as the control-plane test (fixture, `tls_profile` in the literal at line 44, preconfigured client at lines 54 to 59). |
 
 ### crates/protocol/chio-mcp-remote
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Under `[dev-dependencies]` delete `rcgen = "0.13.2"` (line 61 [V]); add `chio-tls` and `chio-pki` with `test-fixtures` as above. |
+| `Cargo.toml` | Under `[dev-dependencies]` delete `rcgen = "0.13.2"` (line 61 [V]); add `chio-tls` and `chio-pki` with `fixtures` as above. |
 | `src/remote_mcp/tests/revocation_transport.rs` | Test `mcp_transport_serves_admin_over_tls` (line 201 [V]): same three edits (literal at line 220, client at lines 226 to 231). |
 
 ### crates/products/chio-cli

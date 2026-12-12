@@ -319,3 +319,59 @@ Read in full: sections 1 to 3.1 with every rule, the role tables, and section 9.
 4. **Suspend cannot be replayed into a later epoch (point 9, replay).** Show that the `Suspend` body binds the key log id, the event sequence and the previous event hash, as the other events do; if it does not, add them. Test: `suspend_from_another_log_or_sequence_is_refused`.
 
 Points met as written: domain separation by schema id and `ensure_schema_role` per verifier; key ids over key bytes (w1a); no secret handled here; fail-closed seal refusal until B1; one key log per role bound into the configuration; no re-use of key ids.
+
+## Federation leaves on the key log (lead ruling B1 for w2d, 2026-12-12)
+
+The key log also carries three federation leaf kinds (card w2d): roster links, epoch checkpoints and completed slots.
+- **Hashing.** w2a hashes its own events as leaves under `chio.key-log.leaf.key-event.v1\0`: SHA-256(`0x00` || domain || canonical body), with node hash SHA-256(`0x01` || left || right).
+- **The log stays kind-agnostic.** It hashes and seals leaves by kind, interprets only key-event leaves, and exposes inclusion verification by kind for w2d's `SealedLogRoots`. w2d adds no file to `chio-keyring`.
+- **Positions.** A federation leaf takes a position in the same sequence as key events. Every position rule in this card (tree size that first includes the leaf) applies to it unchanged.
+- **Test** (in w2a): `key_event_leaf_presented_as_a_federation_leaf_fails_inclusion`.
+
+## Ruling on the prerequisite stop (steward, 2026-12-12; option (ii))
+
+The body freeze has not delivered the key-log schemas. w2a goes ahead on w1a types now. The bodies below are fixed by this ruling, and the freeze adopts them as written. A freeze schema that differs is a freeze bug to raise with the steward, not a change for w2a.
+
+- **`chio.key-log.key-authorization.v1` body:** `{ schema, log_id, event_body_hash, authorizer_key_id, slot }`.
+  - `slot` is one of `bootstrap`, `old_key`, `new_key`, `active_key`.
+  - `event_body_hash` = SHA-256(`"chio.key-log.event-body-digest.v1\0"` || canonical unsigned event body). The event body carries `log_id`, sequence and the previous head, so the authorization is bound to one position. No signature byte is an input.
+  - The verifier refuses unless `authorizer_key_id` equals the key that the event names for that slot, and the signature verifies under that key (own custody, `ensure_own_custody_statement`).
+  - Tests:
+    - `key_authorization_for_another_event_is_refused`;
+    - `key_authorization_in_the_wrong_slot_is_refused`;
+    - `key_authorization_by_a_key_other_than_the_slot_key_is_refused`;
+    - `two_signings_of_one_authorization_have_one_identity` (hedged).
+- **Key-log event body:** `algorithm` is deleted, `suspend` is added, and the leaf domain is `chio.key-log.leaf.key-event.v1\0` (as ruled with w2d).
+- **Time anchor:** the `external` AND `receipt_checkpoint` variants are deleted. Neither gives a key-log position, and no production code builds either (finding at line 104). The only time-anchor kind is the key-log checkpoint.
+- **Envelopes:** they move to w1a encodings (`pk1.`, `sig1.`).
+- **Sync response:** `sealed_heads` waits for the seal half.
+- **Items a to g proceed:**
+  - `LogPosition`;
+  - `KeyStatus::Suspended`;
+  - the position rule and its boundary tests;
+  - `KeyStatusVerification` and `KeyStatusArchiveVerified`;
+  - role and `cold_root` in the binding;
+  - `RoleSigner` on the bodies as ruled here;
+  - External and ReceiptCheckpoint anchors refused;
+  - the seal refusal tests.
+- **The seal half stays held.** w2a's own B1 (seal-delegation statement id) and B2 (operator-key enrolment id) are seal-schema registrations from the freeze (lead, 2026-12-12). Until then `SealDelegationUnavailable` refuses every seal, and the sealed-path tests are `#[ignore = "held on w2a B1"]`. Each refusal test still runs.
+- **The keyring compiles on the base.** Replacing the removed `SigningBackend` and `Ed25519Backend` with w1a's `Signer` and `RoleSigner` is w2a's scope.
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder. Tests that need a seal-delegation, enrolment or succession id carry `#[ignore = "pq-cutover-freeze: seal delegation id"]` until B1 and B2 land, as the other held seal tests do.
+
+- `cold_root_signature_over_a_statement_other_than_delegation_enrolment_or_succession_is_refused` (`tests/seal.rs`, held): a cold-root signature over any other subject, a checkpoint head included, is refused. Verifier half of the cold-root rule; the sealer half belongs to the sealer card (property row 15).
+- `seal_delegation_not_signed_by_the_pinned_cold_root_is_refused` (`tests/seal.rs`, held): a delegation signed by another SLH-DSA key is refused (property row 16).
+- `operator_enrolment_not_signed_by_the_pinned_cold_root_is_refused` (`tests/seal.rs`, held on B2) (property row 16).
+- `suite_succession_not_signed_by_the_pinned_cold_root_is_refused` (`tests/seal.rs`, held): no succession id exists yet; the test is written against the id the freeze assigns (property row 16).
+- `seal_by_a_key_revoked_before_the_subjects_position_is_refused` (`tests/seal.rs`, held): the seal key's revocation is at a position before the sealed head's position (property row 17).
+- `seal_by_a_key_delegated_after_the_subjects_position_is_refused` (`tests/seal.rs`, held): the delegation lands at a position after the head it seals (property row 17).
+- `provisional_revocation_refuses_artifacts_anchored_after_it_before_any_sealed_head` (`tests/revocation.rs`): with an unsealed `Revoke` and no later sealed head, an artifact anchored after the revocation is refused and reported provisional (property row 18).
+- `abort_rotation_signed_by_the_active_key_alone_is_refused` (`tests/state.rs`) (property row 19).
+- `abort_rotation_signed_by_the_pending_key_alone_is_refused` (`tests/state.rs`) (property row 19).
+- `abort_rotation_with_both_keys_or_the_recovery_quorum_is_accepted` (`tests/state.rs`): both accepted forms, and the quorum one at threshold minus one is refused (property row 19).
+
+## Consistency check for the sealer (from w3s B-N2-3, steward, 2026-12-12)
+
+w2a adds `SqliteKeyLogStore::verify_extends(older, newer)`, an RFC 6962 consistency proof between two key-log checkpoints, refusing any history rewrite. The sealer (card w3s) calls it before sealing a key-log head. Test: `newer_key_log_head_that_rewrites_history_fails_verify_extends`.

@@ -152,7 +152,7 @@ No test is deleted.
 |---|---|
 | `contract_client_tls_is_the_external_profile` | `chio_tls::ensure_client_profile(&external_tls()?, chio_tls::Profile::External)` is `Ok`, and `alpn_protocols == [b"http/1.1"]`. |
 | `contract_client_build_fails_when_tls_is_unavailable` | A builder given `TlsUnavailable` through the same private path returns `Err` from `.build()`, and the error's `is_builder()` is true. |
-| `contract_client_refuses_a_classical_only_https_server` | A local tokio-rustls server (the dev-dependencies already include tokio; build the server config by hand on a provider with `kx_groups = [X25519]`, certificate from `chio_pki::fixtures::external_fixture`) is refused: `send_with_contract` returns an error and the server observes no HTTP request. Needs `chio-pki = { workspace = true, features = ["test-fixtures"] }` and `tokio-rustls = { workspace = true }` as dev-dependencies; add them. |
+| `contract_client_refuses_a_classical_only_https_server` | A local tokio-rustls server (the dev-dependencies already include tokio; build the server config by hand on a provider with `kx_groups = [X25519]`, certificate from `chio_pki::fixtures::external_fixture`) is refused: `send_with_contract` returns an error and the server observes no HTTP request. Needs `chio-pki = { workspace = true, features = ["fixtures"] }` and `tokio-rustls = { workspace = true }` as dev-dependencies; add them. |
 
 `crates/protocol/chio-provider-adapter-core/src/http.rs` (test module):
 

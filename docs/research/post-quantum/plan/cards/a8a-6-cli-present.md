@@ -403,3 +403,9 @@ Read: sections 1 to 3 (the command line), 7 in full, and both amendments. Accept
 - **Zeroized seed.** The seed bytes and the derived signing key are held in `zeroize::Zeroizing` (or the w1a key type's own zeroizing drop) for their whole life in the command, and no `Debug` of a type holding them prints the bytes. Test: the existing `stderr` checks cover output; add `seed_holder_debug_redacts` for the holder type.
 
 Points met as written: the proof is bound to method, path, query and body; one request with no retry; no redirect follow; the replay authority is required and never fetched; the handle shape is validated, so a malformed one is refused; bearer values never appear in output; and a negative test exists for each property. The `PublicKey::to_hex` output of `subject-key` is main's form; the cutover moves it to `pk1.` text with w1a.
+
+## Tests added for the security-properties page (steward, 2026-12-12)
+
+Row numbers are those of `security-properties-tests.md` in this folder.
+
+- `capability_present_never_requests_the_served_authority_and_signs_the_configured_one` (`crates/products/chio-cli/tests/capability_present.rs`): the `wiremock` server serves a `GET /v1/proofs/authority` value that differs from the file. The command makes no request to that path, and the posted proof's `replay_authority` equals the file. The CLI is the only signing client (no SDK signs), so the property "a client refuses a served authority that differs from its configured value" holds by never using a served value; the server-side refusal of a proof for another authority is a8i-2's `proof_for_another_authority_is_refused` (property row 27).

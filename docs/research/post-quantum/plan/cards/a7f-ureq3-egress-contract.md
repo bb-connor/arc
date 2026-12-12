@@ -33,7 +33,7 @@ ureq 3 cannot take a whole `rustls::ClientConfig`. It takes a provider, root cer
 
 | Path | Change |
 |---|---|
-| `Cargo.toml` | Line 23 [V]: `ureq = { workspace = true, optional = true }`. Delete `webpki-roots = { version = "0.26", optional = true }` (line 24 [V]). Add `chio-tls = { workspace = true, optional = true }` (one line shared with a7e). Feature line 35 [V] becomes `ureq-egress = ["dep:ureq", "dep:chio-tls"]`. Dev-dependencies: replace `rcgen = "0.13"` (line 42 [V]) with `chio-pki = { workspace = true, features = ["test-fixtures"] }`. |
+| `Cargo.toml` | Line 23 [V]: `ureq = { workspace = true, optional = true }`. Delete `webpki-roots = { version = "0.26", optional = true }` (line 24 [V]). Add `chio-tls = { workspace = true, optional = true }` (one line shared with a7e). Feature line 35 [V] becomes `ureq-egress = ["dep:ureq", "dep:chio-tls"]`. Dev-dependencies: replace `rcgen = "0.13"` (line 42 [V]) with `chio-pki = { workspace = true, features = ["fixtures"] }`. |
 | `src/ureq_helper.rs` | See below. |
 | `src/transport_failure.rs` | `contract_refusal` takes a `&ureq::Error` (ureq 3 has no `Transport` type [D]) and still walks the `source()` chain for an `HttpEgressError`. Keep its other callers working (the reqwest path uses the same function [U]); if it is generic over `&(dyn std::error::Error + 'static)` already, only the ureq call site changes. |
 | `src/lib.rs` | Re-export the new public names below next to `BlockingContractTls`. |
