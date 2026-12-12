@@ -46,7 +46,7 @@ impl CompiledTargetStdio {
         Ok(())
     }
 
-    fn entries(&self) -> Result<[FdTableEntry; 3], CageError> {
+    pub(super) fn entries(&self) -> Result<[FdTableEntry; 3], CageError> {
         let entry = |slot, purpose, file: &std::fs::File| -> Result<FdTableEntry, CageError> {
             Ok(FdTableEntry {
                 slot,
