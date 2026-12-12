@@ -57,8 +57,6 @@ pub mod merkle_steps;
 pub mod message;
 pub mod oracle;
 pub mod plan;
-#[cfg(feature = "pq")]
-pub mod pq;
 pub mod provider_attempt;
 pub mod receipt;
 pub mod recovery;
@@ -89,15 +87,12 @@ pub use canonical::{
     canonical_json_string_from_str, canonicalize, CanonicalBytes, CanonicalJsonWitness,
 };
 pub use crypto::{
-    sha256_hex, sha256_hex_bytes, sign_shared_wrapped, sign_wrapped, sign_wrapped_for_identity,
-    verify_exempt, verify_wrapped, verify_wrapped_bytes, verify_wrapper, Ed25519Backend,
-    ExemptFormat, Keypair, PublicKey, Signature, SigningAlgorithm, SigningBackend, SigningMessage,
-    SigningOutcome, SigningWrapper, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
+    sha256_hex, sha256_hex_bytes, sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes,
+    sign_wrapped_for_identity, verify_exempt, verify_wrapped, verify_wrapped_bytes,
+    verify_wrapper, ExemptFormat, KeyId, Keypair, PublicKey, Signature, Signer, SigningMessage,
+    SigningOutcome, SigningWrapper, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEED_LEN, SIGNATURE_LEN,
+    SIGNATURE_TEXT_LEN, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
 };
-#[cfg(feature = "pq")]
-pub use crypto::{HybridBackend, MlDsa65Backend};
-#[cfg(feature = "fips")]
-pub use crypto::{P256Backend, P384Backend};
 pub use declassification::{SignedDeclassificationGrant, CHIO_DECLASSIFICATION_GRANT_SCHEMA};
 pub use delegation_receipt::{DelegationReceipt, ScopeAttenuation};
 pub use economic_continuity::{
@@ -175,7 +170,7 @@ pub use signed_artifact::{
 };
 pub use store_fence::StoreMutationFence;
 
-/// Opaque agent identifier: hex-encoded Ed25519 public key or SPIFFE URI
+/// Opaque agent identifier: a `pk1.` public key or a SPIFFE URI is
 /// accepted; the core performs no structural validation.
 pub type AgentId = alloc::string::String;
 

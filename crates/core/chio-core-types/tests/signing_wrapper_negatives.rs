@@ -2,22 +2,26 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
+use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{
-    verify_wrapped, verify_wrapped_bytes, Ed25519Backend, ExemptFormat, Keypair, PublicKey,
-    Signature, SigningBackend, SigningMessage, SigningWrapper, SIGNING_WRAPPER_LEN,
-    SIGNING_WRAPPER_PREFIX,
+    sign_wrapped_bytes, sign_wrapped_for_identity, verify_wrapped, verify_wrapped_bytes,
+    verify_wrapper, ExemptFormat, Keypair, PublicKey, Signature, Signer, SigningMessage,
+    SigningOutcome, SigningWrapper,
 };
-use chio_core_types::{CanonicalBytes, Error, Result, SigningAlgorithm};
+use chio_core_types::{CanonicalBytes, Error, Result};
+use chio_test_support::stack::on_big_stack;
+use ml_dsa::{ExpandedSigningKey, MlDsa87, B32};
 
-struct CountingBackend {
-    inner: Ed25519Backend,
+struct CountingSigner {
+    inner: Keypair,
     calls: AtomicUsize,
 }
 
-impl CountingBackend {
+impl CountingSigner {
     fn new(keypair: Keypair) -> Self {
         Self {
-            inner: Ed25519Backend::new(keypair),
+            inner: keypair,
             calls: AtomicUsize::new(0),
         }
     }
@@ -27,14 +31,14 @@ impl CountingBackend {
     }
 }
 
-impl SigningBackend for CountingBackend {
+impl Signer for CountingSigner {
     fn public_key(&self) -> Result<PublicKey> {
-        self.inner.public_key()
+        Ok(self.inner.public_key())
     }
 
-    fn sign_bytes(&self, message: SigningMessage<'_>) -> Result<Signature> {
+    fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome> {
         self.calls.fetch_add(1, SeqCst);
-        self.inner.sign_bytes(message)
+        Signer::sign(&self.inner, message)
     }
 }
 
@@ -42,12 +46,12 @@ struct UnreadableIdentity {
     signed: AtomicBool,
 }
 
-impl SigningBackend for UnreadableIdentity {
+impl Signer for UnreadableIdentity {
     fn public_key(&self) -> Result<PublicKey> {
         Err(Error::InvalidPublicKey("selector unreadable".into()))
     }
 
-    fn sign_bytes(&self, _message: SigningMessage<'_>) -> Result<Signature> {
+    fn sign(&self, _message: SigningMessage<'_>) -> Result<SigningOutcome> {
         self.signed.store(true, SeqCst);
         Err(Error::InvalidSignature("unreachable".into()))
     }
@@ -57,35 +61,70 @@ fn body() -> CanonicalBytes {
     CanonicalBytes::from_serializable(&serde_json::json!({"a": 1})).unwrap()
 }
 
-#[test]
-fn wrapper_is_88_bytes_with_nul_at_23() {
-    let w = SigningWrapper::new("chio.receipt.v1", &body()).unwrap();
-    assert_eq!(w.as_bytes().len(), SIGNING_WRAPPER_LEN);
-    assert_eq!(SIGNING_WRAPPER_LEN, 88);
-    assert_eq!(&w.as_bytes()[..24], SIGNING_WRAPPER_PREFIX);
-    assert_eq!(w.as_bytes()[23], 0);
+fn capability_body(issuer: PublicKey) -> CapabilityTokenBody {
+    CapabilityTokenBody {
+        id: "cap-algorithm-member".to_string(),
+        issuer,
+        subject: Keypair::from_seed(&[12; 32]).public_key(),
+        scope: ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "srv".to_string(),
+                tool_name: "echo".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: Vec::new(),
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: Vec::new(),
+            prompt_grants: Vec::new(),
+        },
+        issued_at: 1_792_234_800,
+        expires_at: 1_792_238_400,
+        delegation_chain: Vec::new(),
+        aggregate_invocation_budget: None,
+    }
+}
+
+/// The ml-dsa expanded key for the same FIPS 204 seed a [`Keypair`] uses,
+/// so a test can sign inputs the production signer never would.
+fn ml_dsa_key(seed: [u8; 32]) -> Box<ExpandedSigningKey<MlDsa87>> {
+    Box::new(ExpandedSigningKey::<MlDsa87>::from_seed(&B32::from(seed)))
+}
+
+fn deterministic_signature(
+    key: &ExpandedSigningKey<MlDsa87>,
+    message: &[u8],
+    context: &[u8],
+) -> Signature {
+    let signature = key.sign_deterministic(message, context).unwrap();
+    Signature::from_bytes(signature.encode().as_slice()).unwrap()
 }
 
 #[test]
 fn unregistered_schema_id_refuses_before_signing() {
-    let backend = CountingBackend::new(Keypair::from_seed(&[1; 32]));
-    let err = backend
-        .sign_wrapped("chio.unregistered-fixture.v1", &body())
-        .unwrap_err();
+    let signer = CountingSigner::new(Keypair::from_seed(&[1; 32]));
+    let err = sign_wrapped_bytes(&signer, "chio.unregistered-fixture.v1", &body()).unwrap_err();
     assert!(
         matches!(err, Error::UnregisteredSchemaId(ref id) if id == "chio.unregistered-fixture.v1")
     );
-    assert_eq!(backend.sign_calls(), 0);
-    let key = backend.public_key().unwrap();
+    assert_eq!(signer.sign_calls(), 0);
+    let key = signer.public_key().unwrap();
     assert!(matches!(
-        backend.sign_wrapped_for_identity(&key, "chio.unregistered-fixture.v1", &body()),
+        sign_wrapped_for_identity(
+            &signer,
+            &key,
+            "chio.unregistered-fixture.v1",
+            &serde_json::json!({"a": 1})
+        ),
         Err(Error::UnregisteredSchemaId(_))
     ));
     assert!(matches!(
         Keypair::from_seed(&[1; 32]).sign_wrapped("chio.unregistered-fixture.v1", &body()),
         Err(Error::UnregisteredSchemaId(_))
     ));
-    assert_eq!(backend.sign_calls(), 0);
+    assert_eq!(signer.sign_calls(), 0);
 }
 
 #[test]
@@ -108,28 +147,29 @@ fn unregistered_schema_id_refuses_verification() {
 }
 
 #[test]
-fn unreadable_identity_refuses_wrapped_signing() {
-    let backend = UnreadableIdentity {
+fn unreadable_identity_refuses_artifact_signing() {
+    let signer = UnreadableIdentity {
         signed: AtomicBool::new(false),
     };
+    let issuer = Keypair::from_seed(&[7u8; 32]).public_key();
     assert!(matches!(
-        backend.sign_wrapped("chio.receipt.v1", &body()),
+        CapabilityToken::sign(capability_body(issuer), &signer),
         Err(Error::InvalidPublicKey(ref m)) if m == "selector unreadable"
     ));
-    let key = Keypair::from_seed(&[7u8; 32]).public_key();
-    assert!(matches!(
-        backend.sign_wrapped_for_identity(&key, "chio.receipt.v1", &body()),
-        Err(Error::InvalidPublicKey(ref m)) if m == "selector unreadable"
-    ));
-    assert!(!backend.signed.load(SeqCst));
+    assert!(!signer.signed.load(SeqCst));
 }
 
 #[test]
 fn wrapped_signing_for_another_identity_refuses() {
-    let backend = CountingBackend::new(Keypair::from_seed(&[1; 32]));
+    let signer = CountingSigner::new(Keypair::from_seed(&[1; 32]));
     let other = Keypair::from_seed(&[2; 32]).public_key();
     assert!(matches!(
-        backend.sign_wrapped_for_identity(&other, "chio.receipt.v1", &body()),
+        sign_wrapped_for_identity(
+            &signer,
+            &other,
+            "chio.receipt.v1",
+            &serde_json::json!({"a": 1})
+        ),
         Err(Error::InvalidPublicKey(_))
     ));
 }
@@ -157,141 +197,54 @@ fn wrong_key_rejects() {
 }
 
 #[test]
-fn algorithm_prefix_mismatch_rejects_before_crypto() {
-    let kp = Keypair::from_seed(&[5; 32]);
-    let p256_sig = Signature::from_p256_der(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]);
-    assert!(matches!(
-        verify_wrapped_bytes(&kp.public_key(), "chio.receipt.v1", &body(), &p256_sig),
-        Err(Error::SignatureAlgorithmMismatch {
-            key: SigningAlgorithm::Ed25519,
-            signature: SigningAlgorithm::P256,
-        })
-    ));
+fn nonempty_context_signature_is_refused() {
+    on_big_stack(|| {
+        let seed = [5; 32];
+        let public_key = Keypair::from_seed(&seed).public_key();
+        let wrapper = SigningWrapper::new("chio.receipt.v1", &body()).unwrap();
+        let key = ml_dsa_key(seed);
+        // Control: the same key, message and an empty context verify, so the
+        // refusal below is about the context alone.
+        let control = deterministic_signature(&key, wrapper.as_bytes(), &[]);
+        verify_wrapper(&public_key, &wrapper, &control).unwrap();
+        let with_context = deterministic_signature(&key, wrapper.as_bytes(), b"ctx");
+        assert!(matches!(
+            verify_wrapper(&public_key, &wrapper, &with_context),
+            Err(Error::SignatureRejected)
+        ));
+        assert!(matches!(
+            verify_wrapped_bytes(&public_key, "chio.receipt.v1", &body(), &with_context),
+            Err(Error::SignatureRejected)
+        ));
+    });
 }
 
 #[test]
-fn raw_body_signature_rejects() {
-    let kp = Keypair::from_seed(&[6; 32]);
-    let sig = kp.sign_exempt(ExemptFormat::JwsSigningInput, body().as_bytes());
-    assert!(matches!(
-        verify_wrapped_bytes(&kp.public_key(), "chio.receipt.v1", &body(), &sig),
-        Err(Error::SignatureRejected)
-    ));
-}
-
-#[cfg(feature = "pq")]
-mod pq {
-    use super::*;
-    use chio_core_types::crypto::{HybridBackend, MlDsa65Backend};
-
-    fn hybrid() -> HybridBackend {
-        HybridBackend::new(
-            Box::new(Ed25519Backend::new(Keypair::from_seed(&[8; 32]))),
-            MlDsa65Backend::from_seed(&[9; 32]),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn hybrid_wrapped_signature_verifies() {
-        let backend = hybrid();
-        let outcome = backend.sign_wrapped("chio.receipt.v1", &body()).unwrap();
-        verify_wrapped_bytes(
-            &backend.public_key().unwrap(),
-            "chio.receipt.v1",
-            &body(),
-            &outcome.signature,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn stripped_hybrid_rejects() {
-        let backend = hybrid();
-        let classical = Keypair::from_seed(&[8; 32])
-            .sign_wrapped("chio.receipt.v1", &body())
-            .unwrap();
+fn signature_over_the_bare_body_is_refused() {
+    on_big_stack(|| {
+        let seed = [6; 32];
+        let kp = Keypair::from_seed(&seed);
+        let bare = deterministic_signature(&ml_dsa_key(seed), body().as_bytes(), &[]);
         assert!(matches!(
-            verify_wrapped_bytes(
-                &backend.public_key().unwrap(),
-                "chio.receipt.v1",
-                &body(),
-                &classical
-            ),
-            Err(Error::SignatureAlgorithmMismatch {
-                key: SigningAlgorithm::Hybrid,
-                signature: SigningAlgorithm::Ed25519,
-            })
-        ));
-    }
-
-    #[test]
-    fn mldsa_nonempty_context_rejects() {
-        use fips204::ml_dsa_65;
-        use fips204::traits::{SerDes, Signer};
-        use rand_core::OsRng;
-
-        let backend = hybrid();
-        let wrapper = SigningWrapper::new("chio.receipt.v1", &body()).unwrap();
-        let pq = MlDsa65Backend::from_seed(&[9; 32]);
-        let private = ml_dsa_65::PrivateKey::try_from_bytes(pq.secret_key_bytes()).unwrap();
-        let pq_sig = private
-            .try_sign_with_rng(&mut OsRng, wrapper.as_bytes(), b"chio-context")
-            .unwrap();
-        let classical = Keypair::from_seed(&[8; 32])
-            .sign_wrapped("chio.receipt.v1", &body())
-            .unwrap();
-        let sig = Signature::from_hybrid_parts(
-            classical,
-            &pq_sig,
-            chio_core_types::crypto::HYBRID_ED25519_MLDSA65,
-        )
-        .unwrap();
-        assert!(matches!(
-            verify_wrapped_bytes(
-                &backend.public_key().unwrap(),
-                "chio.receipt.v1",
-                &body(),
-                &sig
-            ),
+            verify_wrapped_bytes(&kp.public_key(), "chio.receipt.v1", &body(), &bare),
             Err(Error::SignatureRejected)
         ));
-    }
+        // The production signer refuses the bare body as an exempt input too.
+        assert!(matches!(
+            kp.sign_exempt(ExemptFormat::JwsSigningInput, body().as_bytes()),
+            Err(Error::ExemptFormatRejected(_))
+        ));
+    });
 }
 
 mod algorithm_member {
     use super::*;
-    use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
-    use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
     use chio_core_types::receipt::body::{chio_receipt_id, ChioReceipt, ChioReceiptBody};
     use chio_core_types::receipt::decision::{Decision, ToolCallAction};
     use chio_core_types::receipt::kinds::TrustLevel;
 
     fn capability(key: &Keypair) -> CapabilityToken {
-        let body = CapabilityTokenBody {
-            id: "cap-algorithm-member".to_string(),
-            issuer: key.public_key(),
-            subject: Keypair::from_seed(&[12; 32]).public_key(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "srv".to_string(),
-                    tool_name: "echo".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: Vec::new(),
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: Vec::new(),
-                prompt_grants: Vec::new(),
-            },
-            issued_at: 1_792_234_800,
-            expires_at: 1_792_238_400,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        };
-        CapabilityToken::sign(body, key).unwrap()
+        CapabilityToken::sign(capability_body(key.public_key()), key).unwrap()
     }
 
     fn receipt_body(key: &Keypair, metadata: Option<serde_json::Value>) -> ChioReceiptBody {
@@ -330,7 +283,7 @@ mod algorithm_member {
     fn capability_with_algorithm_member_fails_decoding() {
         let token = capability(&Keypair::from_seed(&[11; 32]));
         assert!(token.verify_integrity_embedded_key().unwrap());
-        for algorithm in ["ed25519", "p256"] {
+        for algorithm in ["ed25519", "ml-dsa-87"] {
             assert!(
                 serde_json::from_value::<CapabilityToken>(with_member(&token, algorithm)).is_err()
             );
@@ -342,7 +295,7 @@ mod algorithm_member {
         let key = Keypair::from_seed(&[11; 32]);
         let receipt = ChioReceipt::sign(receipt_body(&key, None), &key).unwrap();
         assert!(receipt.verify_integrity_embedded_key().unwrap());
-        for algorithm in ["ed25519", "p256"] {
+        for algorithm in ["ed25519", "ml-dsa-87"] {
             assert!(
                 serde_json::from_value::<ChioReceipt>(with_member(&receipt, algorithm)).is_err()
             );
@@ -350,31 +303,13 @@ mod algorithm_member {
     }
 
     #[test]
-    fn verifier_choice_ignores_algorithm_member() {
-        let ed25519 = Keypair::from_seed(&[11; 32]);
-        let mut token = capability(&ed25519);
-        let p256 = PublicKey::from_hex(
-            "p256:046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-        )
-        .unwrap();
-        token.issuer = p256;
-        assert!(serde_json::from_value::<CapabilityToken>(with_member(&token, "ed25519")).is_err());
-        assert!(matches!(
-            token.verify_integrity_embedded_key(),
-            Err(Error::SignatureAlgorithmMismatch {
-                key: SigningAlgorithm::P256,
-                signature: SigningAlgorithm::Ed25519,
-            })
-        ));
-    }
-
-    #[test]
     fn receipt_id_survives_outer_signature_change() {
         let key = Keypair::from_seed(&[11; 32]);
         let mut receipt = ChioReceipt::sign(receipt_body(&key, None), &key).unwrap();
         let id = receipt.id.clone();
-        receipt.signature =
-            Keypair::from_seed(&[13; 32]).sign_exempt(ExemptFormat::JwsSigningInput, b"other");
+        receipt.signature = Keypair::from_seed(&[13; 32])
+            .sign_exempt(ExemptFormat::JwsSigningInput, b"aGVhZGVy.b3RoZXI")
+            .unwrap();
         assert_eq!(chio_receipt_id(&receipt.body()).unwrap(), id);
     }
 

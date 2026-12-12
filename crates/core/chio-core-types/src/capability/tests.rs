@@ -1,14 +1,13 @@
 use alloc::collections::BTreeMap;
 
 use crate::canonical::canonical_json_bytes;
-use crate::crypto::{Keypair, PublicKey, SigningBackend};
+use crate::crypto::{Keypair, PublicKey};
 use crate::error::{Error, Result};
 use crate::runtime_attestation::AttestationVerifierFamily;
 use crate::session::SessionAnchorReference;
 
 use super::attenuation::*;
 use super::caveat::GrantSubsetRelation;
-use super::crypto_floor::*;
 use super::features;
 use super::features::*;
 use super::governance::*;
@@ -72,7 +71,7 @@ fn capability_token_serde_roundtrip() {
     assert_eq!(token.subject, restored.subject);
     assert_eq!(token.issued_at, restored.issued_at);
     assert_eq!(token.expires_at, restored.expires_at);
-    assert_eq!(token.signature.to_hex(), restored.signature.to_hex());
+    assert_eq!(token.signature.to_text(), restored.signature.to_text());
 }
 
 #[test]
@@ -811,7 +810,7 @@ fn delegation_link_serde_roundtrip() {
     assert_eq!(link.delegator, restored.delegator);
     assert_eq!(link.delegatee, restored.delegatee);
     assert_eq!(link.timestamp, restored.timestamp);
-    assert_eq!(link.signature.to_hex(), restored.signature.to_hex());
+    assert_eq!(link.signature.to_text(), restored.signature.to_text());
 }
 
 #[test]
@@ -1015,7 +1014,7 @@ fn call_chain_continuation_token_roundtrip_and_matching_helpers() {
             parent_receipt_id: call_chain.parent_receipt_id.clone(),
             parent_receipt_hash: Some("receipt-hash-1".to_string()),
             parent_session_anchor: Some(session_anchor.clone()),
-            current_subject: subject.public_key().to_hex(),
+            current_subject: subject.public_key().to_text(),
             delegator_subject: call_chain.delegator_subject.clone(),
             origin_subject: call_chain.origin_subject.clone(),
             parent_capability_id: Some("cap-parent-1".to_string()),
@@ -1643,138 +1642,6 @@ fn attenuation_serde_roundtrip() {
     assert_eq!(attenuations, restored);
 }
 
-#[test]
-fn ed25519_capability_token_is_byte_identical_without_algorithm_field() {
-    // Pre-existing Ed25519 tokens must serialize without any `algorithm`
-    // envelope field, so captured on-disk receipts and capability
-    // artifacts continue to round-trip through the schema validators.
-    let kp = Keypair::generate();
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-compat".to_string(),
-        issuer: kp.public_key(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign(body, &kp).unwrap();
-    let json = serde_json::to_value(&token).unwrap();
-    assert!(
-        json.get("algorithm").is_none(),
-        "Ed25519 tokens must omit the `algorithm` envelope field"
-    );
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
-fn capability_token_backend_signing_with_ed25519_verifies() {
-    let backend = crate::crypto::Ed25519Backend::generate();
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-backend".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn capability_token_p256_round_trip() {
-    // A capability token signed with P-256 verifies when reconstructed
-    // through the exact same API path the kernel uses
-    // (`verify_signature` -> `verify_wrapped`).
-    let backend = crate::crypto::P256Backend::generate().expect("p256 backend");
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-p256".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-
-    // Round-trip through JSON (the wire format the kernel receives).
-    let wire = serde_json::to_string(&token).unwrap();
-    assert!(wire.contains("\"p256:"));
-    assert!(!wire.contains("\"algorithm\""));
-    let restored: CapabilityToken = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn capability_token_p384_round_trip() {
-    let backend = crate::crypto::P384Backend::generate().expect("p384 backend");
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-p384".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn capability_token_p256_tampered_body_fails() {
-    let backend = crate::crypto::P256Backend::generate().expect("p256 backend");
-    let subject = Keypair::generate();
-    let body = CapabilityTokenBody {
-        id: "cap-tamper".to_string(),
-        issuer: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1000,
-        expires_at: 2000,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    let mut token = CapabilityToken::sign_with_backend(body, &backend).unwrap();
-    token.id = "cap-tampered".to_string();
-    assert!(!token.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn governed_approval_token_p256_verifies() {
-    let backend = crate::crypto::P256Backend::generate().expect("p256 backend");
-    let subject = Keypair::generate();
-    let body = GovernedApprovalTokenBody {
-        id: "approval-p256".to_string(),
-        approver: backend.public_key().unwrap(),
-        subject: subject.public_key(),
-        governed_intent_hash: "hash-xyz".to_string(),
-        request_id: "req-1".to_string(),
-        threshold_proposal_hash: None,
-        issued_at: 1000,
-        expires_at: 2000,
-        decision: GovernedApprovalDecision::Approved,
-    };
-    let token = GovernedApprovalToken::sign_with_backend(body, &backend).unwrap();
-    assert!(token.verify_integrity_embedded_key().unwrap());
-}
-
 // ----- `delegate` mint helper -----------------------------------
 
 #[cfg(feature = "delegation")]
@@ -2132,60 +1999,6 @@ fn bac573_capability_token_verify_at_bad_signature_fails_before_time_check() {
     assert!(!token.verify_integrity_embedded_key_at(1500).unwrap());
 }
 
-#[test]
-fn bac573_capability_token_verify_with_floor_at_folds_time_and_floor() {
-    let (_kp, token) = bac573_capability_token(1000, 2000);
-    // In-window + allowed floor verifies.
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            1500
-        ),
-        Ok(true)
-    ));
-    // In-window but floor rejects classical: floor error, not a time error.
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(CapabilityCryptoFloor::PqRequired, 1500),
-        Err(CapabilityFloorVerifyError::RejectedByCryptoFloor { .. })
-    ));
-    // Floor + signature pass but expired: surfaced as Crypto(CapabilityExpired).
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            2000
-        ),
-        Err(CapabilityFloorVerifyError::Crypto(
-            Error::CapabilityExpired { expires_at: 2000 }
-        ))
-    ));
-    // Not yet valid: surfaced as Crypto(CapabilityNotYetValid).
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            999
-        ),
-        Err(CapabilityFloorVerifyError::Crypto(
-            Error::CapabilityNotYetValid { not_before: 1000 }
-        ))
-    ));
-}
-
-#[test]
-fn bac573_capability_token_verify_with_floor_at_bad_signature_fails_first() {
-    let (_kp, mut token) = bac573_capability_token(1000, 2000);
-    // Break the signature, then verify an expired window.
-    token.subject = Keypair::generate().public_key();
-    // Expired AND broken signature: floor ok, signature fails -> Ok(false),
-    // never the time error.
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor_at(
-            CapabilityCryptoFloor::AllowClassical,
-            9999
-        ),
-        Ok(false)
-    ));
-}
-
 fn bac573_approval_token(issued_at: u64, expires_at: u64) -> (Keypair, GovernedApprovalToken) {
     let approver = Keypair::generate();
     let body = GovernedApprovalTokenBody {
@@ -2286,7 +2099,7 @@ fn bac573_continuation_token(
             parent_receipt_id: Some("rc-parent-1".to_string()),
             parent_receipt_hash: Some("receipt-hash-1".to_string()),
             parent_session_anchor: None,
-            current_subject: subject.public_key().to_hex(),
+            current_subject: subject.public_key().to_text(),
             delegator_subject: "delegator-subject".to_string(),
             origin_subject: "origin-subject".to_string(),
             parent_capability_id: Some("cap-parent-1".to_string()),
@@ -3074,7 +2887,6 @@ mod authority_readers;
 fn capability_token_pinned_verify_refuses_another_issuer_key() {
     let (kp, token) = bac573_capability_token(1000, 2000);
     let other = Keypair::from_seed(&[0x5a; 32]).public_key();
-    let floor = CapabilityCryptoFloor::AllowClassical;
 
     assert!(matches!(
         token.verify_signature(&other),
@@ -3084,20 +2896,8 @@ fn capability_token_pinned_verify_refuses_another_issuer_key() {
         token.verify_signature_at(&other, 1500),
         Err(Error::SignerKeyMismatch)
     ));
-    assert!(matches!(
-        token.verify_signature_with_floor(&other, floor),
-        Err(CapabilityFloorVerifyError::Crypto(Error::SignerKeyMismatch))
-    ));
-    assert!(matches!(
-        token.verify_signature_with_floor_at(&other, floor, 1500),
-        Err(CapabilityFloorVerifyError::Crypto(Error::SignerKeyMismatch))
-    ));
 
     let issuer = kp.public_key();
     assert!(token.verify_signature(&issuer).unwrap());
     assert!(token.verify_signature_at(&issuer, 1500).unwrap());
-    assert!(token.verify_signature_with_floor(&issuer, floor).unwrap());
-    assert!(token
-        .verify_signature_with_floor_at(&issuer, floor, 1500)
-        .unwrap());
 }

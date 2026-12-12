@@ -5,7 +5,7 @@ use chio_security_types::recovery::{
 use chio_security_types::DeclassificationGrantBody;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Keypair, PublicKey, Result, Signature, SigningBackend};
+use crate::{Error, PublicKey, Result, Signature};
 
 /// Signing-wrapper schema id of a recovery grant.
 pub const CHIO_RECOVERY_GRANT_SCHEMA: &str = "chio.recovery.grant.v1";
@@ -60,13 +60,13 @@ macro_rules! signed_authority {
             signature: Signature,
         }
         impl $name {
-            pub fn sign(body: $body, key: &Keypair) -> Result<Self> {
-                Self::sign_with_backend(body, &$crate::crypto::Ed25519Backend::new(key.clone()))
-            }
-            pub fn sign_with_backend(body: $body, backend: &dyn SigningBackend) -> Result<Self> {
+            pub fn sign(body: $body, signer: &dyn $crate::crypto::Signer) -> Result<Self> {
                 ($validate)(&body)?;
-                let signed = backend
-                    .sign_wrapped($schema, &$crate::CanonicalBytes::from_serializable(&body)?)?;
+                let signed = $crate::crypto::sign_wrapped_bytes(
+                    signer,
+                    $schema,
+                    &$crate::CanonicalBytes::from_serializable(&body)?,
+                )?;
                 Ok(Self {
                     body,
                     authority_key: signed.public_key,

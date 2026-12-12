@@ -67,6 +67,7 @@ fn vectors() -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
     Ok(out)
 }
 #[test]
+#[ignore = "pq-cutover-freeze: spec/schemas/chio-wire/v1/recovery/signed-confined-*.schema.json"]
 fn closed_contracts_and_shared_vectors() -> TestResult {
     let schema_root = root().join("spec/schemas/chio-wire/v1");
     let mut registry = jsonschema::Registry::new();

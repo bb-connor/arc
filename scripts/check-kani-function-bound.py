@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve a PublicKey function or the checked P256 encoding/SHA loop profile."""
+"""Resolve a PublicKey or KeyId function or the checked encoding/SHA loop profile."""
 
 from __future__ import annotations
 
@@ -11,12 +11,13 @@ from pathlib import Path
 
 FUNCTIONS = {
     "public-key-eq": "<chio_core_types::PublicKey as core::cmp::PartialEq>::eq",
-    "public-key-to-hex": "chio_core_types::PublicKey::to_hex",
+    "public-key-to-hex": "chio_core_types::KeyId::to_hex",
 }
 MAX_DIAGNOSTIC_BYTES = 16 * 1024 * 1024
-ENCODER = "chio_core_types::crypto::encoding::fill_prefixed_hex"
+ENCODER = "chio_core_types::crypto::encoding::lower_hex"
 ENCODER_SOURCE = ("crates", "core", "chio-core-types", "src", "crypto", "encoding.rs")
-ENCODER_BOUNDS = {53: 6, 54: 66}
+# The one loop of `lower_hex` visits each of the 32 key-id bytes once.
+ENCODER_BOUNDS = {8: 33}
 SHA256 = "sha2::sha256::soft::compress"
 SHA256_SOURCE = ("sha2-0.10.9", "src", "sha256", "soft.rs")
 # Each 135-byte P256 key update passes at most two 64-byte blocks;
@@ -34,7 +35,7 @@ SHA256_PADDING = (
     "VariableOutputCore>::finalize_variable_core::{closure#0}}>"
 )
 P256_LOOP_PROFILES = {
-    ENCODER: ("fill_prefixed_hex", ENCODER_SOURCE, ENCODER_BOUNDS),
+    ENCODER: ("9lower_hex", ENCODER_SOURCE, ENCODER_BOUNDS),
     SHA256: ("sha2564soft8compress", SHA256_SOURCE, SHA256_BOUNDS),
     # A successful delimiter write into U64 leaves at most 63 bytes to zero.
     SHA256_PADDING: (

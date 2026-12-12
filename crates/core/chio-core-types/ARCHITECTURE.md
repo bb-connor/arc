@@ -4,7 +4,7 @@
 
 This crate owns shared protocol representations and their data/crypto helpers.
 Its public surface includes capability tokens, scopes, receipts, manifests,
-session messages, canonical JSON, signing backends, hashes, and Merkle proofs.
+session messages, canonical JSON, ML-DSA-87 signing, hashes, and Merkle proofs.
 It also exports shared evidence families consumed by runtime and domain crates.
 The implementation is `no_std + alloc` when default features are disabled.
 The default `std` feature enables hosted dependency features and error derives.
@@ -15,7 +15,8 @@ The substrate does not own a runtime, durable database, or trusted issuer set.
 `canonical.rs` implements serialization and immutable canonical-byte witnesses.
 Its `signed_json.rs`, `untrusted.rs`, and `secret.rs` support distinct parsing
 and secret-buffer paths.
-`crypto.rs` and `crypto/` implement backends, encoding, and verification helpers.
+`crypto.rs` and `crypto/` implement the `Signer` trait, the two ML-DSA-87
+backends, the `pk1.`/`sig1.` text forms, `KeyId`, and verification helpers.
 `capability/` splits scope, token, attenuation, validation, approval, identity,
 and trust-policy concerns into separate modules.
 `receipt/` splits bodies, decisions, signing, validation, metadata, lineage,
@@ -31,9 +32,11 @@ Typed values pass through `serde_json::to_value` into canonical serialization.
 Raw signing text instead enters `canonical_json_bytes_from_str`, which validates
 input constraints before canonicalization.
 `CanonicalBytes` wraps the resulting immutable buffer with a witness.
-`Keypair::sign_wrapped` and `SigningBackend::sign_wrapped` sign the 88-byte
-signing wrapper over that buffer under a registered schema id; an unregistered
-id refuses before any signing call. `verify_wrapped` and `verify_wrapped_bytes`
+`Keypair::sign_wrapped` and the `&dyn Signer` helpers sign the 152-byte
+signing wrapper v2 (prefix, SHA-512 of the schema id, SHA-512 of the body)
+over that buffer under a registered schema id; an unregistered id refuses
+before any signing call. Every signer outcome is verified under the key it
+reports before it is returned. `verify_wrapped` and `verify_wrapped_bytes`
 take the pinned key and the expected schema id from the caller. JWS signing
 inputs and DSSE pre-authentication encoding are the only bytes signed without
 the wrapper, through `SigningMessage::exempt` and `verify_exempt` with a named
@@ -54,17 +57,20 @@ The witness constructor is private outside serializer-backed constructors.
 Signature validity and authority selection are separate caller concerns.
 A valid signature does not establish revocation status or enforce invocation
 budgets without runtime state.
-Backends gated by `fips` and `pq` provide concrete algorithm implementations.
+There is one signature suite, ML-DSA-87, and no algorithm field on the wire.
+`PublicKey` equality, hashing and ordering compare its SHA-256 `KeyId`, which
+only this crate computes from the key bytes.
 Feature selection alone supplies no certification or operational acceptance.
 
 ## Dependencies
 
 Serde represents typed wire data; serde_json parses and constructs JSON values.
-Ed25519-Dalek supplies default signatures, and SHA-2 supplies digest operations.
+aws-lc-rs signs and verifies ML-DSA-87 on hosted `std` builds; RustCrypto
+`ml-dsa` does so without `std` and on wasm32. SHA-2 supplies digest operations.
 Ryu supports canonical number formatting; hex supplies wire digest encoding.
 Zeroize supports secret-buffer handling.
 `chio-security-types` supplies shared security contract types.
-AWS-LC is optional behind `fips`; fips204 is optional behind `pq`.
+The `kat` feature adds a deterministic known-answer signer.
 The `kani` feature selects software SHA-256 for verification work.
 The delegation feature names remain compatibility switches with no gating effect.
 
@@ -78,6 +84,6 @@ boundaries, including tampering cases.
 `tests/_generated_check.rs` checks generated artifact consistency.
 Run `cargo test -p chio-core-types` for default coverage.
 Run `cargo check -p chio-core-types --no-default-features` for portable source.
-Run feature-specific tests for `pq` and `fips` when validating those backends.
+Run `cargo test -p chio-core-types --features kat` for the known-answer tests.
 These tests exercise the substrate's encoding, signing, and scope rules.
 Complete kernel deployments require their own integration evidence.

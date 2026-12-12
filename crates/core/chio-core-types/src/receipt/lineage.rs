@@ -6,22 +6,15 @@ use serde::{Deserialize, Serialize};
 use crate::canonical::CanonicalBytes;
 use crate::capability::governance::ProvenanceEvidenceClass;
 use crate::crypto::{
-    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey,
-    Signature, SigningBackend,
+    canonical_json_bytes, sha256_hex, sign_wrapped_bytes, verify_wrapped, wrapped_verdict,
+    PublicKey, Signature, Signer,
 };
 use crate::error::Result;
 use crate::schema_binding::ensure_schema_matches;
 use crate::session::{
     OperationKind, OperationTerminalState, RequestId, SessionAnchorReference, SessionId,
 };
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
-
-use super::crypto_floor::{
-    ensure_receipt_signature_algorithm_allowed, ReceiptCryptoFloor, ReceiptFloorVerifyError,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 /// Signing-wrapper schema id of a child-request receipt.
 pub const CHIO_CHILD_REQUEST_RECEIPT_SCHEMA: &str = "chio.child-request-receipt.v1";
@@ -122,47 +115,17 @@ fn parent_set_hash_for_normalized(parent_receipt_ids: &[String]) -> Result<Strin
 }
 
 impl ChildRequestReceipt {
-    pub fn sign(body: ChildRequestReceiptBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
+    /// Sign a child-request receipt body.
+    pub fn sign(body: ChildRequestReceiptBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.kernel_key,
-            keypair,
-            "child request receipt",
-            "kernel_key",
-        )?;
-        let signature = keypair.sign_wrapped(
-            CHIO_CHILD_REQUEST_RECEIPT_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self {
-            id: body.id,
-            timestamp: body.timestamp,
-            session_id: body.session_id,
-            parent_request_id: body.parent_request_id,
-            request_id: body.request_id,
-            operation_kind: body.operation_kind,
-            terminal_state: body.terminal_state,
-            outcome_hash: body.outcome_hash,
-            policy_hash: body.policy_hash,
-            metadata: body.metadata,
-            kernel_key: body.kernel_key,
-            signature,
-        })
-    }
-
-    /// Sign a child-request receipt body with an arbitrary [`SigningBackend`].
-    pub fn sign_with_backend(
-        body: ChildRequestReceiptBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(
-            &body.kernel_key,
-            backend,
             "child request receipt",
             "kernel_key",
         )?;
         let outcome = sign_wrapped_for_embedded_key(
             &body.kernel_key,
-            backend,
+            signer,
             CHIO_CHILD_REQUEST_RECEIPT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?;
@@ -219,24 +182,6 @@ impl ChildRequestReceipt {
             &self.body(),
             &self.signature,
         ))
-    }
-
-    /// Verify the child-request receipt signature against `pinned` and
-    /// enforce the configured crypto floor over the pinned key's algorithm.
-    pub fn verify_signature_with_floor(
-        &self,
-        pinned: &PublicKey,
-        floor: ReceiptCryptoFloor,
-    ) -> core::result::Result<bool, ReceiptFloorVerifyError> {
-        crate::crypto::ensure_pinned_signer(&self.kernel_key, pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)?;
-        ensure_receipt_signature_algorithm_allowed(
-            pinned.algorithm(),
-            self.signature.algorithm(),
-            floor,
-        )?;
-        self.verify_signature_against(pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)
     }
 }
 
@@ -371,22 +316,25 @@ pub struct ReceiptLineageStatement {
 }
 
 impl ReceiptLineageStatement {
-    pub fn sign(body: ReceiptLineageStatementBody, keypair: &Keypair) -> Result<Self> {
+    pub fn sign(body: ReceiptLineageStatementBody, signer: &dyn Signer) -> Result<Self> {
         ensure_schema_matches(
             &body.schema,
             CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
             "receipt lineage statement",
         )?;
-        ensure_keypair_matches_embedded_key(
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.kernel_key,
-            keypair,
             "receipt lineage statement",
             "kernel_key",
         )?;
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.kernel_key,
+            signer,
             CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self {
             schema: body.schema,
             id: body.id,
@@ -477,21 +425,13 @@ impl<T> SignedExportEnvelope<T>
 where
     T: SignedExportPayload + Clone,
 {
-    /// Sign an export payload with the provided keypair.
-    pub fn sign(body: T, keypair: &Keypair) -> Result<Self> {
-        let signature =
-            keypair.sign_wrapped(T::SCHEMA_ID, &CanonicalBytes::from_serializable(&body)?)?;
-        Ok(Self {
-            body,
-            signer_key: keypair.public_key(),
-            signature,
-        })
-    }
-
-    /// Sign an export payload through an external or platform signing backend.
-    pub fn sign_with_backend(body: T, backend: &dyn SigningBackend) -> Result<Self> {
-        let outcome =
-            backend.sign_wrapped(T::SCHEMA_ID, &CanonicalBytes::from_serializable(&body)?)?;
+    /// Sign an export payload; the envelope carries the key that signed it.
+    pub fn sign(body: T, signer: &dyn Signer) -> Result<Self> {
+        let outcome = sign_wrapped_bytes(
+            signer,
+            T::SCHEMA_ID,
+            &CanonicalBytes::from_serializable(&body)?,
+        )?;
         Ok(Self {
             body,
             signer_key: outcome.public_key,

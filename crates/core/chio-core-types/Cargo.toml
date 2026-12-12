@@ -25,7 +25,9 @@ zeroize = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 # float_roundtrip: exact f64 parse for canonical-signature stability (see workspace dep).
 serde_json = { version = "1", default-features = false, features = ["alloc", "float_roundtrip"] }
-ed25519-dalek = { version = "2", default-features = false, features = ["rand_core", "zeroize", "alloc"] }
+# ML-DSA-87 for no_std and wasm32 builds, and the deterministic KAT signer.
+# Exact pin: `sign_randomized` is the hedged entry point this crate calls.
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 rand_core = { version = "0.6", default-features = false, features = ["getrandom"] }
 hex = { version = "0.4", default-features = false, features = ["alloc"] }
 ryu = { version = "1", default-features = false }
@@ -40,10 +42,6 @@ chio-security-types = { workspace = true }
 # available on the `std` feature path. Under `no_std`, we provide manual
 # `core::fmt::Display` + `core::error::Error` impls for every error type.
 thiserror = { workspace = true, optional = true }
-# FIPS-capable ECDSA (P-256 / P-384) signing via aws-lc-rs. Gated behind the
-# `fips` feature so non-FIPS builds pull no extra dependencies.
-aws-lc-rs = { version = "1.16", default-features = false, features = ["aws-lc-sys"], optional = true }
-fips204 = { workspace = true, optional = true }
 
 # Ensure `getrandom` has the `js` feature enabled whenever the crate is built
 # for a wasm32 target. `rand_core/getrandom` pulls in `getrandom` transitively;
@@ -54,6 +52,11 @@ fips204 = { workspace = true, optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies.getrandom]
 version = "0.2"
 features = ["js"]
+
+# ML-DSA-87 signing and verification for hosted builds. Hedged signing,
+# seed-only key import. Enabled by `std`; never built for wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+aws-lc-rs = { version = "=1.18.1", default-features = false, features = ["aws-lc-sys"], optional = true }
 
 # Tenant index key files open without following symlinks, and their owner is
 # compared against the effective uid.
@@ -73,7 +76,6 @@ kani = ["sha2/force-soft"]
 std = [
     "serde/std",
     "serde_json/std",
-    "ed25519-dalek/std",
     "rand_core/std",
     "sha2/std",
     "hex/std",
@@ -84,14 +86,11 @@ std = [
     "hkdf?/std",
     "hmac?/std",
     "subtle/std",
+    "dep:aws-lc-rs",
 ]
-# Enables the P-256 and P-384 SigningBackend implementations backed by
-# aws-lc-rs. See `crate::crypto` for details. Requires `std` today because
-# `aws-lc-rs` itself is std-only.
-fips = ["dep:aws-lc-rs", "std"]
-pq = ["dep:fips204"]
-# Deterministic ML-DSA-65 KAT signer; only the chio-core pq_kats test target enables it.
-pq-kat = ["pq"]
+# Exposes `crypto::kat::KatSigner`, the deterministic signer for known-answer
+# vectors. Test and vector-generation builds only.
+kat = []
 # Records wrapped bodies under $CHIO_WRAPPER_CAPTURE_DIR during test runs for schema example
 # generation. Never enabled by a default or production build.
 wrapper-capture = ["std"]
@@ -107,6 +106,10 @@ required-features = ["tenant-index"]
 [[test]]
 name = "enterprise_subject"
 required-features = ["tenant-index"]
+
+[[test]]
+name = "kat_signer"
+required-features = ["kat"]
 
 [dev-dependencies]
 chio-semantic-contracts = { path = "../../security/chio-semantic-contracts" }

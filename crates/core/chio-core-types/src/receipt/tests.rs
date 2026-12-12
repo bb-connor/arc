@@ -2,8 +2,6 @@ use serde::{Deserialize, Serialize};
 
 #[path = "tests/backend_identity.rs"]
 mod backend_identity;
-#[path = "tests/strict_evidence.rs"]
-mod strict_evidence;
 
 use super::{
     body::{chio_receipt_id, prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody},
@@ -12,7 +10,6 @@ use super::{
         CheckpointPublicationTrustAnchorBinding, CheckpointTrustAnchorIdentity,
         CheckpointTrustAnchorIdentityKind,
     },
-    crypto_floor::ReceiptCryptoFloor,
     decision::{Decision, ToolCallAction},
     economics::{
         EconomicAmountBoundsReceiptMetadata, EconomicAuthorizationMode,
@@ -236,71 +233,6 @@ fn receipt_sign_and_verify() {
             .and_then(serde_json::Value::as_str),
         Some("rcpt-001")
     );
-}
-
-#[test]
-fn receipt_floor_rejects_ed25519_under_pq_required() {
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-
-    let err = receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::PqRequired)
-        .expect_err("ed25519 receipt must reject under pq_required");
-
-    assert!(err.to_string().contains("crypto_floor=pq_required"));
-    assert!(err.to_string().contains("ed25519"));
-}
-
-#[test]
-fn receipt_floor_accepts_ed25519_under_allow_classical() {
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-
-    assert!(receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::AllowClassical)
-        .unwrap());
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn receipt_floor_accepts_hybrid_under_pq_required() {
-    use crate::crypto::{
-        Ed25519Backend, HybridBackend, MlDsa65Backend, SigningAlgorithm, SigningBackend,
-    };
-
-    let kp = Keypair::generate();
-    let seed = [7u8; 32];
-    let pq = MlDsa65Backend::from_seed(&seed);
-    let backend = HybridBackend::new(Box::new(Ed25519Backend::new(kp.clone())), pq).unwrap();
-    let mut body = make_receipt_body(&kp);
-    body.kernel_key = backend.public_key().unwrap();
-    let receipt = ChioReceipt::sign_with_backend(body, &backend).unwrap();
-
-    assert_eq!(receipt.signature.algorithm(), SigningAlgorithm::Hybrid);
-    assert!(receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::PqRequired)
-        .unwrap());
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn receipt_floor_rejects_hybrid_under_allow_classical() {
-    use crate::crypto::{Ed25519Backend, HybridBackend, MlDsa65Backend, SigningBackend};
-
-    let kp = Keypair::generate();
-    let seed = [7u8; 32];
-    let pq = MlDsa65Backend::from_seed(&seed);
-    let backend = HybridBackend::new(Box::new(Ed25519Backend::new(kp.clone())), pq).unwrap();
-    let mut body = make_receipt_body(&kp);
-    body.kernel_key = backend.public_key().unwrap();
-    let receipt = ChioReceipt::sign_with_backend(body, &backend).unwrap();
-
-    let err = receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::AllowClassical)
-        .expect_err("hybrid receipt must reject under allow_classical");
-
-    assert!(err.to_string().contains("crypto_floor=allow_classical"));
-    assert!(err.to_string().contains("hybrid"));
 }
 
 #[test]
@@ -1367,48 +1299,11 @@ fn child_receipt_serde_roundtrip() {
 }
 
 #[test]
-fn ed25519_receipt_is_byte_identical_without_algorithm_field() {
-    // Back-compat: a standard Ed25519 receipt must still serialize
-    // without any `algorithm` envelope field. Persisted receipts from
-    // earlier Chio releases decode cleanly (the `algorithm` field is
-    // `#[serde(default)]`) and verify through the unchanged path.
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
-    let value = serde_json::to_value(&receipt).unwrap();
-    assert!(
-        value.get("algorithm").is_none(),
-        "Ed25519 receipts must omit the `algorithm` envelope field"
-    );
-    // Simulate an old on-disk receipt by stripping any algorithm field we
-    // might later add and ensure it still verifies.
-    let wire = serde_json::to_string(&receipt).unwrap();
-    let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
 fn receipt_wire_carries_no_algorithm_member() {
     let kp = Keypair::generate();
     let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
     let wire = serde_json::to_string(&receipt).unwrap();
     assert!(!wire.contains("\"algorithm\""));
-    let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[cfg(feature = "fips")]
-#[test]
-fn receipt_signs_and_verifies_under_p256_backend() {
-    use crate::crypto::{P256Backend, SigningAlgorithm, SigningBackend};
-    let backend = P256Backend::generate().expect("p256 backend");
-    let mut body = make_receipt_body(&Keypair::generate());
-    body.kernel_key = backend.public_key().unwrap();
-    let receipt = ChioReceipt::sign_with_backend(body, &backend).unwrap();
-    assert_eq!(receipt.signature.algorithm(), SigningAlgorithm::P256);
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
-    // And through the wire.
-    let wire = serde_json::to_string(&receipt).unwrap();
-    assert!(wire.contains("\"p256:"));
     let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
     assert!(restored.verify_integrity_embedded_key().unwrap());
 }
@@ -1422,12 +1317,6 @@ fn receipt_pinned_verify_refuses_another_kernel_key() {
     assert!(matches!(
         receipt.verify_signature(&other),
         Err(crate::Error::SignerKeyMismatch)
-    ));
-    assert!(matches!(
-        receipt.verify_signature_with_floor(&other, ReceiptCryptoFloor::AllowClassical),
-        Err(super::crypto_floor::ReceiptFloorVerifyError::Crypto(
-            crate::Error::SignerKeyMismatch
-        ))
     ));
     assert!(receipt.verify_signature(&kp.public_key()).unwrap());
 }

@@ -23,6 +23,13 @@ const RULE_ID: &str = "okta-crm-agents";
 const PROVIDER_DIGEST: &str =
     "sha256:eba2bdd1bff4ffd93cdd19b349c62676c3580522201a061d8635d894c36195d1";
 
+/// A well-formed `sig1.` text over 4,627 zero bytes, replaced by `resign`.
+fn placeholder_signature() -> String {
+    let text = format!("sig1.{}", "A".repeat(6170));
+    assert_eq!(text.len(), chio_core_types::SIGNATURE_TEXT_LEN);
+    text
+}
+
 fn policy_keypair() -> Keypair {
     Keypair::from_seed(&[1; 32])
 }
@@ -105,7 +112,7 @@ fn policy_json() -> Value {
         "disclosure": { "default": "committed" },
         "valid_from": NOW - 1_000,
         "valid_until": NOW + 100_000,
-        "signature": "00".repeat(64)
+        "signature": placeholder_signature()
     })
 }
 
@@ -755,7 +762,7 @@ fn snapshot_signed_by(exchange_key: &PublicKey, signer: &Keypair) -> IdpKeySnaps
         "keys": [{ "kid": "k-okta-1", "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }],
         "observed_at": NOW,
         "exchange_key": exchange_key,
-        "signature": "00".repeat(64)
+        "signature": placeholder_signature()
     }))
     .unwrap();
     let signature = signer
@@ -875,16 +882,6 @@ fn scope_attenuation_marker_is_not_a_root() {
         tool_name: "get".into(),
     }]);
     assert_eq!(fixture.check(), Err(RootConsistencyError::NotARoot));
-}
-
-#[test]
-fn policy_load_refuses_a_weak_exchange_key() {
-    let weak = "0100000000000000000000000000000000000000000000000000000000000000";
-    let error = load(signed_policy(|policy| {
-        policy["exchange_keys"] = json!([exchange_keypair().public_key(), weak]);
-    }))
-    .unwrap_err();
-    assert_eq!(error, RootPolicyLoadError::WeakExchangeKey);
 }
 
 #[test]

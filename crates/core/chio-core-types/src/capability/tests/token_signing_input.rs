@@ -67,9 +67,5 @@ fn plain_body_signature_is_refused() -> Result<()> {
     };
 
     assert!(!token.verify_integrity_embedded_key()?);
-    assert!(matches!(
-        token.verify_integrity_embedded_key_with_floor(CapabilityCryptoFloor::AllowClassical),
-        Ok(false)
-    ));
     Ok(())
 }

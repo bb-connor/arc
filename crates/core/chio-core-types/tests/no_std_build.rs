@@ -27,7 +27,6 @@ use chio_core_types::crypto::{verify_exempt, ExemptFormat};
 use chio_core_types::{
     canonical_json_bytes, canonical_json_string, canonicalize, sha256, sha256_hex, CapabilityId,
     Error, Hash, Keypair, MerkleTree, PublicKey, Result as ChioResult, ServerId, Signature,
-    SigningAlgorithm,
 };
 
 /// Touches the canonical-JSON path, which must remain the byte-identical RFC
@@ -54,12 +53,11 @@ fn canonical_json_roundtrip() -> std::result::Result<(), Box<dyn std::error::Err
 #[test]
 fn keypair_sign_verify() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let kp = Keypair::generate();
-    let msg = b"portable-kernel";
-    let sig: Signature = kp.sign_exempt(ExemptFormat::JwsSigningInput, msg);
+    let msg = b"cG9ydGFibGU.a2VybmVs";
+    let sig: Signature = kp.sign_exempt(ExemptFormat::JwsSigningInput, msg)?;
     assert!(verify_exempt(&kp.public_key(), ExemptFormat::JwsSigningInput, msg, &sig).is_ok());
-    assert_eq!(sig.algorithm(), SigningAlgorithm::Ed25519);
-    let pk_hex = kp.public_key().to_hex();
-    let restored = PublicKey::from_hex(&pk_hex)?;
+    let pk_text = kp.public_key().to_text();
+    let restored = PublicKey::from_text(&pk_text)?;
     assert_eq!(kp.public_key(), restored);
     Ok(())
 }

@@ -47,7 +47,7 @@ pub struct BbsReceiptSignature {
 }
 
 impl BbsReceiptSignature {
-    /// Validate shape-level BBS material before binding it into an Ed25519
+    /// Validate shape-level BBS material before binding it into the
     /// receipt signature. Cryptographic BBS verification remains in
     /// `chio-selective-disclosure`.
     pub fn validate(&self) -> Result<()> {
@@ -114,10 +114,9 @@ pub const CHIO_RECEIPT_ORIGINAL_METADATA_KEY: &str = "original_metadata";
 /// Every receipt-signing entrypoint MUST call this after
 /// `ChioReceiptBody::validate_signable_semantics` and before `chio_receipt_id`
 /// so the nonce (the caller-supplied `body.id`) is folded into the id input,
-/// and therefore into the signed bytes. The classical `ChioReceipt::sign` /
-/// `ChioReceipt::sign_with_backend` paths call it inline; the kernel's hybrid
-/// signing path (`chio_kernel::sign_receipt_body_hybrid_canonical`) calls it
-/// through this public export so both paths produce byte-identical receipts.
+/// and therefore into the signed bytes. `ChioReceipt::sign` calls it inline;
+/// producers that build the signed body themselves call it through this
+/// public export so every path produces byte-identical receipts.
 ///
 /// No-op when `body.id` is empty after trimming.
 pub fn bind_receipt_signing_nonce(body: &mut ChioReceiptBody) {

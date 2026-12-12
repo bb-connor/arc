@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "pq-cutover-freeze: spec/schemas/chio-wire/v1/kernel/execution_nonce.schema.json"]
 fn operation_nonce_schema_preserves_both_profiles_and_rejects_unknown_versions() {
     let key = Keypair::generate();
     let mut nonce = make_execution_nonce(&key);

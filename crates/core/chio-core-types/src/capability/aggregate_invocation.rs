@@ -5,14 +5,9 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{
-    sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey, Signature, SigningBackend,
-};
+use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
 use crate::error::{Error, Result};
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::attenuation::{
     scope_hash, validate_delegable_attenuation, validate_delegation_chain, ScopeHash,
@@ -107,33 +102,16 @@ struct AggregateBudgetRootCommitment {
 }
 
 impl AggregateBudgetRootBinding {
-    pub fn sign(body: AggregateBudgetRootBindingBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
+    pub fn sign(body: AggregateBudgetRootBindingBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.root_issuer,
-            keypair,
-            "aggregate budget root binding",
-            "root_issuer",
-        )?;
-        let signature = keypair.sign_wrapped(
-            AGGREGATE_BUDGET_ROOT_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self { body, signature })
-    }
-
-    pub fn sign_with_backend(
-        body: AggregateBudgetRootBindingBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(
-            &body.root_issuer,
-            backend,
             "aggregate budget root binding",
             "root_issuer",
         )?;
         let signature = sign_wrapped_for_embedded_key(
             &body.root_issuer,
-            backend,
+            signer,
             AGGREGATE_BUDGET_ROOT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?
@@ -184,20 +162,9 @@ impl AggregateBudgetRootBinding {
 pub(crate) fn build_family_root_binding(
     body: &CapabilityTokenBody,
     max_invocations: u32,
-    keypair: &Keypair,
+    signer: &dyn Signer,
 ) -> Result<AggregateBudgetRootBinding> {
-    AggregateBudgetRootBinding::sign(root_binding_body(body, max_invocations)?, keypair)
-}
-
-pub(crate) fn build_family_root_binding_with_backend(
-    body: &CapabilityTokenBody,
-    max_invocations: u32,
-    backend: &dyn SigningBackend,
-) -> Result<AggregateBudgetRootBinding> {
-    AggregateBudgetRootBinding::sign_with_backend(
-        root_binding_body(body, max_invocations)?,
-        backend,
-    )
+    AggregateBudgetRootBinding::sign(root_binding_body(body, max_invocations)?, signer)
 }
 
 pub fn verify_aggregate_invocation_budget(
