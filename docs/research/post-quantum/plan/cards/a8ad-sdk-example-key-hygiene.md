@@ -31,7 +31,7 @@ Other SDK packages. The wave 7 SDK cards move every SDK to ML-DSA-87, and this c
 
 ## 5. Notes for the wave 7 SDK card (not this card)
 
-- The k8s webhook (`sdks/k8s/webhooks/capability.go:28, 225-250`) admits a token signed by a trusted kernel key and enforces scope and parameter binding. It accepts `caveats`, `scope_attenuations`, `aggregate_invocation_budget`, `attenuation_proof` and `root_anchor` as known members but does not enforce them. The signature covers them, so it is not a bypass, but a restriction the enforcer ignores fails open. The wave 7 card must either enforce each restriction member or refuse a token that carries one.
+- The k8s webhook (`sdks/k8s/webhooks/capability.go:28, 225-250`) admits a token signed by a trusted kernel key and enforces scope and parameter binding. It accepts `caveats`, `scope_attenuations`, `aggregate_invocation_budget`, `attenuation_proof` and `root_anchor` as known members but does not enforce them. A signed restriction still fails open if ignored. Phase A card a8ae-3 owns enforce-or-refuse. Wave 7 reruns its vectors after migration.
 - There are at least six hand-written copies of the signing wrapper in SDKs. Each moves to the generated vectors and the shared wrapper, and none survives as a copy.
 
 ## Review bar
@@ -46,3 +46,5 @@ Second commit, the same class and the same example:
 - `services/approval.py:18` `DEFAULT_APPROVER_SEED_HEX = "11"*32` signs approval tokens under a public constant when the env var is unset. The constant is deleted, the approval service generates or loads its own identity at start (the coordinator pattern), and it refuses to start with an explicit public seed. Test: `approval_service_has_no_default_seed`.
 - `approval.py:38` reads `public_key_hex`, which `Identity` does not have; it becomes `.pk`.
 - The unused `uuid` import is removed.
+- **Third commit (steward, 2026-12-12):** in `incident_network`, `capabilities.py` `verify_approval` verifies under the token's own `approver` key, and `executor.py:119` and `verify.py:159` pin nothing. Both consumers require a configured `trusted_approver_pk` from an independent configuration source. Neither a request nor the evidence bundle supplies the pin. Exercise both paths with a valid pinned token, a missing pin and a different signer (`approval_from_an_untrusted_approver_is_refused`).
+- **Gate widened** to all of `examples/**`. The `hello-django` `SECRET_KEY` and `internet_web3` `chio_cli.py:24` `PASSPORT_ISSUER_SEED_HEX` (a seed derived from a public string) are fixed: both come from the environment, with no default, and the code refuses to start without them. Extend `scripts/check-sdk-example-key-hygiene.py` (a507e4e539) to check `SECRET_KEY` and `*_SEED_HEX`. Regression fixtures must reject both a literal and the public-string derivation and accept a required environment lookup. Update the example launchers and docs to provision fresh values. Test missing and empty values without logging the secrets.

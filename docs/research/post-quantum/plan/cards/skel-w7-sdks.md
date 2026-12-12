@@ -51,7 +51,7 @@ Phase A cards that touch these packages for transport or credentials, not for th
 | `sdks/typescript/packages/wasm-core` | TypeScript | receipt hex decode before WASM verify | none |
 | `sdks/typescript/packages/node-http` | TypeScript | sidecar verify call | a8a-3a, a8h |
 | `sdks/typescript/packages/conformance` | TypeScript | verify-only vector subset; generated `_generated/index.ts` | a1a, a3, a8q |
-| `sdks/typescript/packages/passkey` | TypeScript | WebAuthn `navigator.credentials.get` only | a1b (comments at `request.ts:14, 391`), a8e (unrelated) |
+| `sdks/typescript/packages/passkey` | TypeScript | WebAuthn `navigator.credentials.get` only | remove package and demo under OQ 23 |
 | `sdks/typescript/packages/ai-sdk`, `ai-sdk-process`, `chio-ai-sdk-middleware`, `chio-next`, `create-chio-app`, `elysia`, `express`, `fastify`, `process`; `sdks/typescript/scripts`, `templates` | TypeScript | none found | a8a-3a, a8h |
 
 Totals: 6 Rust crates; 63 language package folders (cpp 3, dotnet 1, go 2, guard 4, jvm 4, k8s 3, lambda 2, python 24 plus `scripts`, swift 1, typescript 1 plus 18 packages plus `scripts` and `templates`).
@@ -267,7 +267,7 @@ None found (patterns above; the only hit is `String::from_utf8` at `chio-guard-s
 | `packages/node-http/src/sidecar-client.ts:160`, `src/types.ts:111-125` | verify (remote) | `POST /chio/verify` | |
 | `packages/conformance/src/browser-subset.ts:4-54` | test vectors | verify-only subset of `receipt/v1.json`, `capability/v1.json` | |
 | `packages/conformance/src/_generated/index.ts` | generated | 90 deleted-id lines | |
-| `packages/passkey/src/request.ts:1-250` | WebAuthn only | `navigator.credentials.get` | |
+| `packages/passkey/src/request.ts:1-250` | WebAuthn only | `navigator.credentials.get` | delete per OQ 23 |
 
 Site count: 142 table rows in section 2, generated files and remote calls included.
 
@@ -315,3 +315,12 @@ None of the `deleted-id-doc-references.md` lines is under `sdks/` or `crates/sdk
 - `chio-sdk-python/src/chio_sdk/cognition_market.py:433` and `chio-ts/src/cognition_market.ts:313` hand a seed file to the `chio` binary; the seed format after the cutover is not settled here.
 - Python and Go SDK packages pin `pure25519` and `cryptography`; no ML-DSA-87 library for Python, Go, TypeScript, C++, Kotlin, Swift or .NET was checked.
 - `sdks/python/chio-process`, `chio-streaming` and the TS framework packages were searched only with the patterns above; a verifier with an unusual name would be missed.
+
+## Steward scope addition (2026-12-12): passkey package deleted
+Passkeys are deleted (chio-lead ruling, OQ 23). The w7-sdks card deletes:
+- `sdks/typescript/packages/passkey` (`@chio-protocol/passkey`) and its README;
+- `docs/demo/passkey/` (`main.ts`, `test-double.ts`, which the package tests import);
+- the package and demo references in `scripts/check-sdk-release.sh:483`, `.github/workflows/release-npm.yml:85,570`, `fuzz/target-map.toml:69`, `sdks/typescript/scripts/size-budget.json`, `sdks/typescript/package.json` and its regenerated `package-lock.json`.
+- Update the positive package matrix and test workspace in `scripts/tests/release-npm-package-matrix.test.sh:181` and `scripts/tests/check-sdk-release-ts-bun.test.sh:32`. Run both with Bash (required by `ci.yml:426,431` on `2949907fc5`). Regenerate the TypeScript signed-artifact schemas and conformance outputs after the registry cut. Verify no passkey package remains in the published workspace list.
+
+The PR lists this public package removal (OQ 19 cuts table).

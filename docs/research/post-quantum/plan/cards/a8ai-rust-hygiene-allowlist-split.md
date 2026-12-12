@@ -1,0 +1,111 @@
+# a8ai: split the oversized Rust files on the hygiene allowlist
+
+Phase A, LOW priority (64 entries), on main (chio-lead, 2026-12-12; MAIN-GREEN). Size **L** in total, delivered as small PRs of one crate each. Owner WS7. Steward-written.
+
+## 1. Why
+
+`scripts/check-rust-file-hygiene.py` caps file size (production 2,000 lines, lib root 1,000, tests 2,000) and freezes `include!` fragments. Its `ALLOWLIST` holds 88 entries on `origin/main` `2949907fc5`, and the policy says they are "debt, not configuration": renew only through `--ratchet`, never by hand-moving dates. The local exception at `61ac8b26b7` re-dated 41 entries to 2027-01-31 without changing their caps. This does not pay down the debt. Another 23 expire on 2026-12-31. No second re-date is assumed or authorized by this card. The 24 entries already due 2027-01-31 on the pinned base are outside the 64.
+
+The largest concentrations across all 88 are chio-store-sqlite (15), chio-cli (14), chio-control-plane (7) and chio-kernel (5). Section 4 pins the 64 targets to the base and records the original dates. Preserve this inventory if the schedule changes.
+
+## 2. Change, per file
+
+- **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
+- **Behaviour must not change.** Moves only, with no renames of public items and no logic edits. Each PR states "moves only", and the reviewer checks it with `git diff --color-moved=dimmed-zebra`.
+- **Test files** split along their existing test groups. Each test keeps its name, so the exact-inventory test lists (see a8z-4) still resolve. Any workflow or script list that names a moved target is updated in the same PR.
+- **Ratchet.** After each split, run `check-rust-file-hygiene.py --ratchet`, which drops the entry. A file still over its limit after a reasonable split keeps a ratcheted entry (a smaller cap), and the PR says why.
+
+## 3. Order and the cutover stack
+
+These files sit in crates that the PQ cutover stack also rewrites. A move on main conflicts with every stack edit to the same file.
+- **First:** split only files the cutover stack has not modified. At the start of each PR, check `git diff --name-only origin/main...<tip> -- <paths>` against the cutover and all current implementation tips. Record their SHAs and check for overlapping uncommitted work with owners. The cutover tip alone misses unmerged implementation branches.
+- **Files the stack has modified** wait until that crate's owner card has landed on the stack and the stack has merged to main. Then they are split on main.
+- **Never split a file inside a cutover owner card.** Owner cards stay migration-only, so their diffs remain reviewable.
+- **Crate order:** smallest cap first, matching the allowlist's wave order.
+
+## 4. The 64 entries
+
+Static screen only, comparing `2949907fc5` with the cutover and local stack tips (merge-base diffs restricted to these 64 paths). Checked commits: `8289ac7a64`, `38d9125f71`, `38dac448b7`, `ce26ca9056`, `2d8985d243`, `f3f10e7bd7`, `5447112ead`, `274aff99bd`, `4a714068aa`, `9c04d43bd5`, `13e6568388`, `2cf155dc0e`, `171f9eaf1a`, `b15e8228d4`, `8224f4dd39`, `cd7a9815a1`. A "no" still requires the live check in section 3. Record the PR and reduction or removal in the last column. Limit each PR to one crate and about 3,000 moved lines.
+
+| Path | Cap (lines / fragments) | Crate | Original expiry | Stack-modified | PR and result |
+|---|---|---|---|---|---|
+| `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | pending |
+| `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | pending |
+| `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | pending |
+| `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | pending |
+| `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | pending |
+| `crates/platform/chio-agent-web-interop/src/lib.rs` | 1425 / 1 | chio-agent-web-interop | 2026-10-31 | no | pending |
+| `crates/trust/chio-reputation/src/lib.rs` | 1718 / 5 | chio-reputation | 2026-10-31 | no | pending |
+| `crates/security/chio-cage/src/lib.rs` | 1975 / 0 | chio-cage | 2026-10-31 | no | pending |
+| `crates/economy/chio-settle/src/channel/tests/support.rs` | 2030 / 0 | chio-settle | 2026-10-31 | no | pending |
+| `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | pending |
+| `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | pending |
+| `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | pending |
+| `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | pending |
+| `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | pending |
+| `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | pending |
+| `crates/platform/chio-control-plane/src/trust_control/capital_and_liability/liability.rs` | 2131 / 0 | chio-control-plane | 2026-11-30 | no | pending |
+| `crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs` | 2143 / 1 | chio-agent-web-interop | 2026-11-30 | no | pending |
+| `crates/security/chio-keyring/src/sqlite.rs` | 2159 / 2 | chio-keyring | 2026-11-30 | yes | pending |
+| `crates/security/chio-quarantine/src/executor.rs` | 2168 / 1 | chio-quarantine | 2026-11-30 | no | pending |
+| `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | pending |
+| `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | pending |
+| `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | pending |
+| `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/src/finding_market_store.rs` | 2287 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs` | 2322 / 0 | chio-transaction-passport | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/tests/response_dispatch.rs` | 2332 / 1 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs` | 2372 / 2 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/economy/chio-settle/src/evm/tests.rs` | 2380 / 0 | chio-settle | 2026-11-30 | no | pending |
+| `crates/economy/chio-market/src/tests.rs` | 2387 / 0 | chio-market | 2026-11-30 | no | pending |
+| `crates/platform/chio-control-plane/src/trust_control/finding_handlers.rs` | 2412 / 0 | chio-control-plane | 2026-11-30 | no | pending |
+| `crates/platform/chio-control-plane/src/trust_control/cluster_and_reports.rs` | 2605 / 0 | chio-control-plane | 2026-12-31 | no | pending |
+| `crates/platform/chio-transaction-passport/tests/cognition_market.rs` | 2615 / 2 | chio-transaction-passport | 2026-12-31 | no | pending |
+| `crates/economy/chio-web3/src/tests.rs` | 2697 / 0 | chio-web3 | 2026-12-31 | no | pending |
+| `crates/protocol/chio-mcp-adapter/src/transport/stdio.rs` | 2715 / 2 | chio-mcp-adapter | 2026-12-31 | no | pending |
+| `crates/platform/chio-enterprise-export/tests/enterprise_export.rs` | 2724 / 0 | chio-enterprise-export | 2026-12-31 | no | pending |
+| `crates/platform/chio-transaction-passport/tests/transaction_passport.rs` | 2789 / 0 | chio-transaction-passport | 2026-12-31 | no | pending |
+| `crates/trust/chio-federation-transport-iroh/src/lanes/pheromone.rs` | 2818 / 0 | chio-federation-transport-iroh | 2026-12-31 | yes | pending |
+| `crates/platform/chio-store-sqlite/tests/security_state.rs` | 2929 / 2 | chio-store-sqlite | 2026-12-31 | no | pending |
+| `crates/platform/chio-store-sqlite/src/fiscal_store.rs` | 2931 / 0 | chio-store-sqlite | 2026-12-31 | no | pending |
+| `crates/products/chio-mercury/tests/cli.rs` | 2993 / 0 | chio-mercury | 2026-12-31 | no | pending |
+| `crates/economy/chio-open-market/tests/finding_admission.rs` | 3023 / 4 | chio-open-market | 2026-12-31 | no | pending |
+| `crates/products/chio-cli/tests/proof_verify.rs` | 3094 / 0 | chio-cli | 2026-12-31 | no | pending |
+| `crates/core/chio-core-types/src/capability/tests.rs` | 3147 / 0 | chio-core-types | 2026-12-31 | yes | pending |
+| `crates/core/chio-core-types/src/receipt/security.rs` | 3155 / 2 | chio-core-types | 2026-12-31 | no | pending |
+| `crates/platform/chio-store-sqlite/src/finding_purchase_store_tests.rs` | 3161 / 0 | chio-store-sqlite | 2026-12-31 | no | pending |
+| `crates/kernel/chio-kernel/src/budget_store/in_memory.rs` | 3184 / 3 | chio-kernel | 2026-12-31 | no | pending |
+| `crates/platform/chio-store-sqlite/tests/security_state_contract.rs` | 3206 / 2 | chio-store-sqlite | 2026-12-31 | no | pending |
+| `crates/products/chio-cli/tests/trust_cluster.rs` | 3272 / 0 | chio-cli | 2026-12-31 | no | pending |
+| `crates/platform/chio-store-sqlite/src/finding_purchase_store.rs` | 3292 / 0 | chio-store-sqlite | 2026-12-31 | no | pending |
+| `crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount.rs` | 3375 / 0 | chio-cli | 2026-12-31 | yes | pending |
+| `crates/products/chio-api-protect/src/proxy/tests.rs` | 3456 / 0 | chio-api-protect | 2026-12-31 | no | pending |
+| `crates/products/chio-cli/src/cli/dispatch/proof.rs` | 3484 / 0 | chio-cli | 2026-12-31 | no | pending |
+| `crates/economy/chio-credit/src/lib.rs` | base / 1 | chio-credit | 2026-10-31 | yes | pending |
+| `crates/guards/chio-policy/src/evaluate.rs` | base / 4 | chio-policy | 2026-12-31 | no | pending |
+| `crates/kernel/chio-kernel/src/budget_store.rs` | base / 1 | chio-kernel | 2026-10-31 | no | pending |
+| `crates/platform/chio-store-sqlite/src/budget_store/composite/caller_resume_tests.rs` | base / 1 | chio-store-sqlite | 2026-10-31 | no | pending |
+| `crates/products/chio-cli/build.rs` | base / 1 | chio-cli | 2026-10-31 | no | pending |
+| `crates/products/chio-proof-room/build.rs` | base / 1 | chio-proof-room | 2026-10-31 | no | pending |
+| `crates/protocol/chio-cross-protocol/src/tests.rs` | base / 1 | chio-cross-protocol | 2026-10-31 | no | pending |
+| `crates/protocol/chio-mcp-edge/src/runtime/runtime_tests/authorization.rs` | base / 1 | chio-mcp-edge | 2026-10-31 | no | pending |
+| `crates/security/chio-quarantine/tests/state_machine.rs` | base / 1 | chio-quarantine | 2026-10-31 | no | pending |
+| `crates/tooling/chio-conformance/tests/active_defense.rs` | base / 1 | chio-conformance | 2026-10-31 | no | pending |
+| `formal/rust-verification/creusot-core/src/lib.rs` | base / 1 | chio-creusot-core-contracts | 2026-10-31 | yes | pending |
+
+## 5. Acceptance (per PR)
+
+- `check-rust-file-hygiene.py` passes, and the entry is dropped or ratcheted.
+- The crate's full test suite passes on the lane.
+- The exact-inventory lists still resolve.
+- No public API change (`cargo public-api` diff empty, or the equivalent check).
+- The PR body records the stack-modified check.
+
+## 6. Must not change
+
+Behaviour, public items, test names and the gate's limits.
+
+## Review bar
+
+Moves only. Each item of the cards/README review bar applies where it is relevant.

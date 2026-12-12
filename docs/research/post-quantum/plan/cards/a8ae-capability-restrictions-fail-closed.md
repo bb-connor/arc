@@ -54,9 +54,9 @@ Each item of the cards/README review bar applies. In particular:
 This replaces section 4.
 
 **a8ae-1, URGENT. HTTP authority and the validate route (rows 3 and 4). WS4.**
-- **Delegation links.** Every delegation-link signature is verified against the chain, through kernel-core's chain verification (`capability_verify.rs:646-716`): link signatures, each link's delegator is the previous delegatee, the final delegatee equals the subject, and chain binding. This applies at every HTTP entry point: the api-protect proxy, `/chio/evaluate` and `/v1/capabilities/validate`.
-- **Limits.** Aggregate budget and grant `max_*` are enforced. The presented capability, not an internally minted one, goes to the embedded kernel's evaluation with its budget store, so its limits are charged. Only if step 1 shows the route cannot hold that state does it refuse such tokens instead, with reason `restriction_not_enforced_on_this_route`. The PR says which, per member.
-- **`/v1/capabilities/validate`.** It checks every restriction it can and lists the rest as `not_evaluated`. If it cannot check them, the route is renamed to say it validates the signature only. It never returns a bare `valid: true`.
+- **Delegation links.** The HTTP authority (proxy, `/chio/evaluate`, chio-tower) refuses every nonempty chain before grant matching per Q5. The diagnostic `/v1/capabilities/validate` checks each link signature, each delegator against the previous delegatee, final delegatee against the subject and chain binding through kernel-core (`capability_verify.rs:646-716`).
+- **Limits.** The HTTP authority refuses aggregate budgets and grant `max_*` per R1. Run the mediated `/v1/evaluate` budget checks separately. Its reserve/settle path is outside this change (`chio-api-protect/src/proxy/mediated.rs:82-83`).
+- **`/v1/capabilities/validate`.** It checks every restriction it can and lists the rest as `not_evaluated`. Use the Q1 typed report for every outcome. It never returns a bare `valid: true`.
 - **The cross-implementation restriction vector file lands here,** with its runner. A gate checks that every restriction kind in the kernel's enum has vectors, so a new kind cannot be added without them.
 - **Tests:**
   - `forged_link_signed_by_a_non_delegator_and_appended_to_a_genuine_token_is_refused` at each HTTP entry point;
@@ -79,3 +79,13 @@ This replaces section 4.
 - **Q2, root_anchor.** (a) now: WH and the SDKs refuse it. The schema member is deleted in the freeze (tranche 1 shared step, VERSION 2.0.0), not in a8ae.
 - **Q3 (a8ae-2).** (i) APPROVED: a required `BudgetRegistry::enforces_sibling_sum()`. Under Noop, KC denies a non-zero share. (ii) `budget_share_bps` on a token with an empty `delegation_chain` is denied as unenforceable, in KC AND in the full kernel. That is one check in a shared validator, added to a8ae-2's scope. Test: `budget_share_on_a_root_token_is_refused`.
 - **Mobile's post-verdict gate** moves into kernel-core `finish_verified_evaluation` in a8ae-2. APPROVED.
+
+## Steward rulings, round 2 (2026-12-12)
+- **R1. ACCEPTED.** The HTTP authority route evaluates a self-minted capability and has no reserve or settle step, so aggregate budget and `max_*` restrictions are refused there with `restriction_not_enforced_on_this_route`, and the reason names `/v1/evaluate`. Charging them on that route is not in scope.
+- **R2.**
+  - `budget_share_bps` on an empty chain is denied in KC and the full kernel (Q3 ii, a8ae-2).
+  - `max_*` defaulting to `InMemoryBudgetStore` is an a8ae-2 item: the kernel builder has no default budget store, and a kernel holding grants with `max_*` refuses to build without an explicit store. Test: `kernel_without_a_budget_store_refuses_max_restricted_grants`. An in-memory store stays available for tests and single-process use, by explicit choice only.
+- **D1:** accepted (as Q4).
+- **D2:** ACCEPTED. `verify_delegation_chain_shape` becomes `pub`, and api-protect depends directly on chio-kernel-core for validation. The HTTP authority rejects delegated input before validation. The local implementation at `adedc17ad6` adds only the api-protect dependency. Record the lock delta and verify the regenerated lock on the lane.
+- **D3:** accepted (as Q1).
+- **D4:** ACCEPTED. The closed `CapabilityRestriction` enum is destructured exhaustively with no `..`, and comes with the vector file, the coverage gate and the Python generator.
