@@ -13,6 +13,11 @@ use chio_core_types::signed_artifact::{any_role_schemas, schema_role_rows};
 use chio_core_types::{Error, Result, KNOWN_SIGNED_ARTIFACT_SCHEMAS};
 use chio_test_support::prelude::*;
 
+#[path = "support/ids_without_role.rs"]
+mod ids_without_role;
+
+use ids_without_role::IDS_WITHOUT_ROLE;
+
 const KEY_AUTHORIZATION: &str = "chio.key-log.key-authorization.v1";
 const KEYRING_ARTIFACT_SIGNATURE: &str = "chio.keyring.artifact-signature.v1";
 const JWS: &[u8] = b"eyJhbGciOiJNTC1EU0EtODcifQ.aGVsbG8gY2hpbw";
@@ -870,6 +875,101 @@ fn every_registered_schema_has_a_role() {
         })
         .collect();
     assert!(missing.is_empty(), "schema ids with no role: {missing:?}");
+}
+
+/// Reason for every id the w1b lane run finds without a home.
+const W1B_NO_ROLE_REASON: &str = "no role assigned at w1b; see role-table-rediff";
+
+/// Each id in the compiled registry is in exactly one of: one role row, the
+/// any-role set, or `IDS_WITHOUT_ROLE`. The list itself names registered
+/// ids only, each once, each with a reason.
+#[test]
+fn every_registered_signed_id_has_exactly_one_home() {
+    let mut failures = Vec::new();
+    let mut homeless = Vec::new();
+
+    let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
+    for (schema_id, reason) in IDS_WITHOUT_ROLE {
+        *listed.entry(*schema_id).or_default() += 1;
+        if reason.trim().is_empty() {
+            failures.push(format!("{schema_id}: IDS_WITHOUT_ROLE entry has no reason"));
+        }
+        if !KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(schema_id) {
+            failures.push(format!(
+                "{schema_id}: IDS_WITHOUT_ROLE names an unregistered id"
+            ));
+        }
+    }
+    for (schema_id, count) in &listed {
+        if *count > 1 {
+            failures.push(format!(
+                "{schema_id}: IDS_WITHOUT_ROLE names it {count} times"
+            ));
+        }
+    }
+
+    for schema_id in KNOWN_SIGNED_ARTIFACT_SCHEMAS {
+        let rows = schema_role_rows()
+            .iter()
+            .filter(|(row_id, _)| row_id == schema_id)
+            .count();
+        let any_role = usize::from(any_role_schemas().contains(schema_id));
+        let unassigned = usize::from(listed.contains_key(schema_id));
+        match rows + any_role + unassigned {
+            1 => {}
+            0 => homeless.push(*schema_id),
+            homes => failures.push(format!(
+                "{schema_id}: {homes} homes ({rows} role rows, any-role {any_role}, \
+                 IDS_WITHOUT_ROLE {unassigned})"
+            )),
+        }
+    }
+
+    homeless.sort_unstable();
+    if !homeless.is_empty() {
+        println!("{} registered ids have no home; entries:", homeless.len());
+        for schema_id in &homeless {
+            println!("    (\"{schema_id}\", \"{W1B_NO_ROLE_REASON}\"),");
+        }
+        failures.push(format!("{} registered ids have no home", homeless.len()));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn ids_without_role_are_refused_by_every_role() {
+    for (schema_id, _) in IDS_WITHOUT_ROLE {
+        assert_no_role(schema_id);
+    }
+}
+
+/// Writes every id in the compiled registry, one per line, as
+/// `<id>\t<role, any-role or none>` to the path in `CHIO_ROLE_DUMP`, and
+/// prints the totals.
+#[test]
+#[ignore = "research dump: run with --ignored and CHIO_ROLE_DUMP set"]
+fn dump_registered_ids_by_role() {
+    let path = std::env::var("CHIO_ROLE_DUMP").test_expect("CHIO_ROLE_DUMP names the output file");
+    let mut ids: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS.to_vec();
+    ids.sort_unstable();
+    let mut out = String::new();
+    let mut with_role = 0usize;
+    for schema_id in &ids {
+        let home = if any_role_schemas().contains(schema_id) {
+            with_role += 1;
+            "any-role".to_string()
+        } else if let Some(role) = registered_wrapper_schema_role(schema_id) {
+            with_role += 1;
+            role.as_str().to_string()
+        } else {
+            "none".to_string()
+        };
+        out.push_str(&format!("{schema_id}\t{home}\n"));
+    }
+    std::fs::write(&path, out).test_expect("CHIO_ROLE_DUMP is writable");
+    println!("registered: {}", ids.len());
+    println!("with a role: {with_role}");
+    println!("without a role: {}", ids.len() - with_role);
 }
 
 #[test]
