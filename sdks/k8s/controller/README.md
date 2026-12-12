@@ -31,9 +31,12 @@ clients; it does not open raw watches via `client-go`. The single reconciler
 
 ### Caller subject key provisioning
 
-Before creating a governed Job, provision an Ed25519 signing key for its agent
-and put only its 64-character hex public key in the Job annotation
-`chio.world/subject-public-key`. Supply the private key to the workload through
+Before creating a governed Job, provision an ML-DSA-87 signing key for its
+agent and put only its public key, in the `pk1.` encoding (3,460 characters;
+[CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 6), in the Job annotation
+`chio.world/subject-public-key`. The minted capability names the subject by
+the key's `KeyId`. `TODO(pq-code)`: confirm whether the mint endpoint takes the
+`pk1.` key or the `KeyId`, and rename the annotation if it takes the `KeyId`. Supply the private key to the workload through
 your existing signer or secret custody mechanism; do not put it in Job metadata
 or derive it from a namespace, name or UID. The controller forwards the public
 key unchanged. Missing or malformed annotation values reject before finalizer
@@ -118,8 +121,8 @@ metadata:
     chio.world/governed: "true"
   annotations:
     chio.world/scopes: "tools:search,tools:fetch"
-    # Replace with the public key of the separately provisioned workload signer.
-    chio.world/subject-public-key: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    # Replace with the pk1. public key of the separately provisioned workload signer.
+    chio.world/subject-public-key: "pk1.<base64url ML-DSA-87 public key>"
 spec:
   template:
     spec:

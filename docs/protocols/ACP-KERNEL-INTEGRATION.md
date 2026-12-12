@@ -317,7 +317,8 @@ evidence.
 may hold the key in-process or call out to the kernel over an authenticated channel.
 
 **Receipt integrity.** Signed receipts carry the same properties as MCP/A2A
-receipts: Ed25519 signature over canonical JSON, embedded `kernel_key`,
+receipts: an ML-DSA-87 signature over signing wrapper v2, the kernel key named
+by `KeyId` in `signer`,
 `content_hash` from the ACP-Client event, `policy_hash`, and inclusion in the Merkle
 checkpoint chain when a `ReceiptStore` is configured.
 

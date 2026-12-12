@@ -43,7 +43,6 @@ keeps the version its owner publishes, and Chio may support more than one
 revision of it at once. The exempt revisions are:
 
 - MCP revisions `2025-11-25` and `2026-07-28`
-- Sigstore
 - TDX, SEV and TPM attestation formats
 - Envoy v3
 - PagerDuty and Opsgenie v2

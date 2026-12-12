@@ -30,9 +30,12 @@ async def search(request: Request, query: str) -> dict:
     return {"results": run_search(query)}
 ```
 
-The request must carry a valid Chio capability token (via the
-`X-Chio-Capability` header or the `chio_capability` query parameter) that
-grants the required `server_id` / `tool_name` / operations. Requests
+The request must carry a capability handle in the `X-Chio-Capability`
+header. The handle comes from presenting a Chio capability token that grants
+the required `server_id` / `tool_name` / operations: the caller posts the
+token in the body of `POST /v1/capabilities/present` and receives a random
+32-byte handle bound to its session or mTLS identity. A capability is never
+read from a query parameter. Requests
 without a capability receive a `401`; denied requests receive a typed
 error response.
 

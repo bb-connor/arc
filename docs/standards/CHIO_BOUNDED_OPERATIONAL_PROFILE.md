@@ -19,15 +19,17 @@ bounded Chio release. Anything stronger stays out of the ship-facing claim.
 | Clustered monetary budgets | `leader-local` | bounded provisional authorized exposure with documented overrun bound | no actual realized-spend `<=` budget guarantee under split brain |
 | Receipt and checkpoint plane | `local-only` | signed local audit evidence, immutable local checkpoints, local continuity summaries, and inclusion proofs over checkpointed claim-log batches that may contain tool and child receipts | no public transparency-log, cross-node append-only coverage, or strong non-repudiation semantics |
 | Discovery / certify transparency | `informational-only` | signed snapshot/feed visibility metadata for review | no automatic trust activation or transparency-log semantics |
-| Hosted auth with `cnf` and dedicated sessions | `local-only` | bounded request-time authorization and protected-resource admission | no cross-node auth-code failover or restart-safe replay guarantee |
-| Static bearer / non-`cnf` / `shared_hosted_owner` | `compatibility-only` | supported interoperability and migration path | not part of the recommended bounded security profile |
+| Hosted auth with `cnf`-bound access-token handles and dedicated sessions | `local-only` | bounded request-time authorization and protected-resource admission | no cross-node auth-code failover or restart-safe replay guarantee |
+| Static operator bearer / `shared_hosted_owner` | `compatibility-only` | supported interoperability path; Chio-issued access tokens are always `cnf`-bound handles, so no non-`cnf` Chio access token exists (`TODO(pq-code)`: confirm the static bearer path survives the opaque-handle change) | not part of the recommended bounded security profile |
 | Cognition-market verified-fix wedge | `local-only` | one operator publishes and searches Findings, verifies digest-bound purchase and reveal, runs challenge and outbox-backed retraction, rejects portable retraction proofs, and quarantines governed memory under the named qualified profile | no cross-org escrow or fair-exchange claim; status-feed completeness and seller effects outside Chio remain audited assumptions |
 | Cognition-market ClaimSet and passport | `local-only` | four registered `claim.finding.*` rows bind through a signed Finding-verifier report to exact content-addressed recipe and status attachments | no unsigned attachment is promoted to authority evidence; `status_fresh` does not imply external insertion completeness |
 
 ## Recommended Bounded Hosted/Auth Profile
 
 - dedicated-per-session hosting
-- explicit sender-constrained access tokens with `cnf`
+- access tokens issued as opaque 32-byte handles bound to the grant's `cnf`;
+  claims stay server-side and are checked on every lookup
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16)
 - explicit `resource` binding
 - request-time `authorization_details` plus `chio_transaction_context`
 - stable subject derivation only when `--identity-federation-seed-file` is

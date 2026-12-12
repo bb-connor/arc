@@ -90,10 +90,13 @@ interface DpopReplayAuthority {
 ```
 
 `nonce` defaults to 16 random bytes encoded as hexadecimal. `issuedAt` defaults
-to the current Unix time in seconds. The seed is a 32-byte Ed25519 private key
-seed encoded as hexadecimal. The returned proof has `body` and `signature`
-fields; the signature covers the complete RFC 8785 canonical JSON body,
-including its required `replay_authority` field.
+to the current Unix time in seconds. The seed is the 32-byte ML-DSA-87 seed
+encoded as hexadecimal. The returned proof has `body` and `signature` fields.
+The body names the signer by `agent_key_id`. The signature is ML-DSA-87
+(`sig1.`) over signing wrapper v2, so it covers the complete RFC 8785
+canonical JSON body, including its required `replay_authority` field. Send the
+proof in the request body, never in a header. `TODO(pq-code)`: confirm the
+parameter name `agentSeedHex` and the request-body member for the proof.
 
 The application supplies its authenticated replay authority to the signer:
 

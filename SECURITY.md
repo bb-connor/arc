@@ -8,6 +8,22 @@ This document is the coordinated vulnerability disclosure policy: it explains ho
 to report a vulnerability and what to expect afterward. For the normative threat
 model and trust-boundary analysis, see [spec/SECURITY.md](spec/SECURITY.md).
 
+## Cryptography and release verification
+
+Chio has one cryptographic suite, `chio-pq-1`, defined in
+[spec/CHIO-PQ-1.md](spec/CHIO-PQ-1.md). Every Chio signature is ML-DSA-87.
+Chio makes exactly one claim about its security level: "ML-DSA-87 signatures
+over a 128-bit-collision hash layer". A report that Chio code, documentation or
+release material claims any other security level is in scope.
+
+The classical dependencies that third parties control are listed in the
+boundary register (section 15 of the suite). A weakness in one of those
+dependencies is in scope where it changes what Chio accepts.
+
+Releases carry a release manifest with an ML-DSA-87 builder signature and an
+SLH-DSA seal. Check a release with `verify-release.sh` and OpenSSL 3.5 or later,
+as described in [docs/install/VERIFY.md](docs/install/VERIFY.md).
+
 ## Reporting a vulnerability
 
 Please report security vulnerabilities privately. Do not open a public issue,

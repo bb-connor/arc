@@ -5,6 +5,8 @@
 - Related invariant: fail-closed enforcement; "authoritative" is a structural conjunction over the kernel signature, not a label
 - Consumed by: the comptroller surface-report contract (`chio.comptroller.surface-report.v1`) and the settlement receipt
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Clause 4 changes: the crypto floors are deleted, and one ML-DSA-87 suite covers the execution nonce and the receipt. The nonce is signed by the kernel's Dispatch-role key and the receipt by its Receipt-role key. Clauses 1 to 3 of the predicate are unchanged.
+
 ## Context
 
 The kernel contains an atomic, fail-closed spend pipeline (`budget_store.rs`

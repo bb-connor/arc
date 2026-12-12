@@ -43,7 +43,7 @@ manifest.
 |-------------------------------|----------|---------------------|-------------------------------------------------|
 | `CHIO_OBSERVATION_TABLE`      | yes      | _(none)_            | DynamoDB table observations are written to.     |
 | `CHIO_GUARDS`                 | yes      | _(none)_            | Guard set. The only accepted value is `none`.   |
-| `CHIO_TRUSTED_ISSUERS`        | yes      | _(none)_            | JSON array of trusted issuer public keys (hex). |
+| `CHIO_TRUSTED_ISSUERS`        | yes      | _(none)_            | JSON array of trusted capability issuer `KeyId`s (64 lowercase hex). `TODO(pq-code)`: confirm whether `pk1.` keys are also accepted. |
 | `CHIO_CAPABILITY_TOKENS_JSON` | no       | _(none)_            | JSON object of capability tokens by ID, used when a request carries no inline token. |
 | `CHIO_EXTENSION_ADDR`         | no       | `127.0.0.1:9090`    | Local socket address for the evaluator.         |
 | `AWS_LAMBDA_RUNTIME_API`      | auto     | set by Lambda       | Advertised by the Lambda runtime at boot.       |
@@ -111,8 +111,10 @@ Request:
 }
 ```
 
-The capability token is supplied inline as `capability`, in the
-`x-chio-capability` header, or by ID through `CHIO_CAPABILITY_TOKENS_JSON`.
+The capability token is supplied inline as `capability` or by ID through
+`CHIO_CAPABILITY_TOKENS_JSON`. A request that carries an `x-chio-capability`
+header is refused with HTTP 400. Request bodies over 10 MiB are refused with
+HTTP 413.
 Trusted issuers come only from `CHIO_TRUSTED_ISSUERS`. Unknown fields,
 including `scope` and `trusted_issuers`, are rejected with HTTP 400.
 

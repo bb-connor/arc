@@ -113,9 +113,12 @@ That keeps the implementation self-contained while still giving MCP clients a re
 
 ### 6. Token format
 
-Access tokens remain Ed25519-signed JWTs.
+Access tokens are opaque 32-byte random handles. The authorization server
+stores the grant's claims and binds each handle to the grant's `cnf`. It does
+not issue a JWS that the same process signs and later verifies
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
 
-Claims include:
+The stored claims include:
 
 - `iss`
 - `sub`
@@ -126,13 +129,19 @@ Claims include:
 - `iat`
 - optional `resource`
 
-The hosted MCP resource server will enforce:
+The hosted MCP resource server looks the handle up on every request and
+enforces:
 
-- signature
+- that the handle exists and its `cnf` binding matches the presenter
 - issuer
 - audience/resource binding
 - expiry / not-before
 - required scopes when configured
+
+Any JWT that Chio itself issues uses RFC 9964 JOSE (`kty` `AKP`, `alg`
+`ML-DSA-87`, `kid` equal to the signing key's KeyId) ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 4). `TODO(pq-code)`: confirm whether `/oauth/jwks.json` stays once
+access tokens are handles, and which artifact it would then publish.
 
 ### 7. Client failover
 

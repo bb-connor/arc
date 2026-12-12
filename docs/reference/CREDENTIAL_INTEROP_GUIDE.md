@@ -47,9 +47,8 @@ against the live trust-control service.
   signed Chio holder response lane
 - lifecycle and replay truth remain operator-scoped mutable side state, not
   new trust roots
-- Chio now also ships one bounded public identity profile over `did:chio` plus
-  explicit `did:web`, `did:key`, and `did:jwk` compatibility inputs, one
-  verifier-bound wallet-directory entry, one replay-safe wallet-routing
+- Chio now also ships one bounded public identity profile over `did:chio`
+  (the only DID method Chio accepts), one verifier-bound wallet-directory entry, one replay-safe wallet-routing
   manifest, and one qualification matrix that proves supported and fail-closed
   multi-wallet or cross-operator cases before broader interop is claimed
 
@@ -262,8 +261,8 @@ The shipped artifact family is:
 
 The important boundary stays conservative:
 
-- `did:chio` remains the provenance anchor even when a public profile names
-  `did:web`, `did:key`, or `did:jwk` as compatibility inputs
+- `did:chio:<KeyId>` remains the provenance anchor and the only DID method
+  Chio accepts
 - public wallet-directory entries remain verifier-bound references to existing
   issuer, verifier, and portable-profile state
 - wallet-routing manifests require signed request objects, replay anchors, and

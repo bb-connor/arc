@@ -99,7 +99,7 @@ model proof until the refinement relationship is established.
 | Receipt-log fork | Two observers and funding verifier | Detect under the declared witness policy; cannot create additional funded claims |
 | Verifier substitution or downgrade | Agreement negotiation and settlement | Existing signatures do not authorize the weaker profile |
 | Duplicate JSON keys, overflow, noncanonical encodings | Both implementations | Identical fail-closed rejection rather than divergent interpretation |
-| Key rotation or revocation during outstanding work | Enrollment, claim and identity registry | Old eligible obligations retain their specified resolution path; no new unauthorized work |
+| Key rotation or revocation during outstanding work | Enrollment, claim and identity registry | Key status is evaluated at each artifact's anchored log position, so obligations anchored before a revocation retain their specified resolution path; an unsealed revocation is provisional until the next sealed head; no new unauthorized work |
 | Rail reorg, unavailable RPC, stuck transaction or fee exhaustion | Submission/finality adapter | Pending remains pending; no spend restoration from unfinalized evidence |
 | Dishonest F1 verifier | Acceptance and custody service | Demonstrate and label the residual failure; do not claim F1 defeats it |
 | Discovery poisoning and offer flooding | Enrollment and lookup | Bounded work, local policy preserved and no discovery-originated authority |

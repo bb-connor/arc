@@ -45,12 +45,16 @@ details.
 ## Install via Docker After A Tagged Preview
 
 ```bash
-docker pull ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1
-docker run --rm ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1 --help
+DIGEST='sha256:<digest from the verified release manifest>'
+docker pull "ghcr.io/bb-connor/chio-sidecar@${DIGEST}"
+docker run --rm "ghcr.io/bb-connor/chio-sidecar@${DIGEST}" --help
 ```
 
-Verify the image signature and pin its digest as described in
-[PUBLISHING.md](PUBLISHING.md#sidecar-image-signing) before deploying it.
+There is no separate image signature. Verify the release manifest with
+`verify-release.sh` ([VERIFY.md](VERIFY.md)), read the image digest from it,
+and deploy by that digest only, as described in
+[PUBLISHING.md](PUBLISHING.md#sidecar-image-signing). Tags are mutable and are
+not verification inputs.
 
 The published image must satisfy this contract:
 
@@ -67,7 +71,7 @@ The published image must satisfy this contract:
 set -euo pipefail
 VERSION=0.2.0-alpha.1
 TAG="v${VERSION}"
-: "${SOURCE_SHA:?Set the independently accepted full source commit}"
+: "${CHIO_RELEASE_ROOT:?Set the release root pin (a KeyId), see VERIFY.md}"
 TARGET=$(uname -m | sed 's/x86_64/x86_64/; s/arm64/aarch64/; s/aarch64/aarch64/')
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$OS" in
@@ -81,19 +85,23 @@ BASE="https://github.com/bb-connor/arc/releases/download/${TAG}"
 
 curl -fsSL "${BASE}/${ARCHIVE}"        -o "${ARCHIVE}"
 curl -fsSL "${BASE}/${ARCHIVE}.sha256" -o "${ARCHIVE}.sha256"
-curl -fsSL "${BASE}/${ARCHIVE}.sig" -o "${ARCHIVE}.sig"
-curl -fsSL "${BASE}/${ARCHIVE}.pem" -o "${ARCHIVE}.pem"
-# Run from a trusted reviewed source checkout with cosign v2.4.1 installed.
-python3 scripts/verify-release-identity.py verify \
-  --channel binaries --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARCHIVE"
+curl -fsSL "${BASE}/chio-${VERSION}.release.json" -o "chio-${VERSION}.release.json"
+# Also download the builder signature, the release seal and the project key
+# directory. TODO(pq-code): file names, from the WS6 release runbook.
+# Run from a trusted reviewed source checkout with OpenSSL 3.5 or later.
+# TODO(pq-code): confirm the verify-release.sh interface, from WS6.
+sh scripts/verify-release.sh \
+  --root "$CHIO_RELEASE_ROOT" \
+  --manifest "chio-${VERSION}.release.json" \
+  "${ARCHIVE}"
 shasum -a 256 -c "${ARCHIVE}.sha256"
 tar xf "${ARCHIVE}"
 sudo install -m 0755 "chio-${VERSION}-${TRIPLE}/chio" /usr/local/bin/chio
 chio --version
 ```
 
-The expected source SHA must come from independent accepted release qualification
-or a reviewed, trusted checkout, as described in [VERIFY.md](VERIFY.md). The
+`CHIO_RELEASE_ROOT` is the release root pin, a `KeyId` you obtain as
+described in [VERIFY.md](VERIFY.md#the-release-root-pin). The
 illustrative tag above does not establish publication. Missing signatures
 must stop installation. Homebrew formula and OCI verification have separate
 contracts; see [homebrew.md](homebrew.md) and
@@ -103,7 +111,9 @@ contracts; see [homebrew.md](homebrew.md) and
 
 Every tagged preview must publish:
 
-- Per-archive `.sig` and `.pem` files for exact-tag signature verification.
+- The release manifest (`chio-<version>.release.json`) with its ML-DSA-87
+  builder signature, its SLH-DSA-SHA2-256s release seal and the project key
+  directory ([VERIFY.md](VERIFY.md#what-gets-downloaded)).
 - Per-archive `.sha256` files (one line each: `<hash>  <archive>`).
 - A combined `SHA256SUMS` file covering every archive in the release.
 
@@ -121,12 +131,11 @@ curl -fsSL "https://github.com/bb-connor/arc/releases/download/${TAG}/SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 ```
 
-Container image provenance must be attested by the build workflow
-(`.github/workflows/sidecar-image.yml`). Confirm the digest matches what the
-workflow logs:
+A container image is authenticated by its digest in the verified release
+manifest. Confirm that the digest you deploy is the one the manifest lists:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1
+docker buildx imagetools inspect "ghcr.io/bb-connor/chio-sidecar@${DIGEST}"
 ```
 
 ## Troubleshooting

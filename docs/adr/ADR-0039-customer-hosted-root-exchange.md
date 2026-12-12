@@ -5,6 +5,8 @@
 - Related: ADR-0005, ADR-0007
 - Number allocation: ADR-0023 through ADR-0037 are reserved by ADR-0038, so this record takes the next free number.
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Access tokens issued by Chio's own authorization server are opaque 32-byte handles bound to the grant's `cnf`, with claims held server side; they are not JWTs and never travel in headers. Tokens from external identity providers keep their own algorithms (boundary-register row 14).
+
 ## Context
 
 PROTOCOL section 8.2 blocks hosted OAuth authorization-server product work

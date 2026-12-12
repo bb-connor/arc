@@ -36,7 +36,7 @@ receipt payloads. Repair or restore an uninspectable store before certification.
 
 Enterprises deploying Chio-governed agent systems must demonstrate to auditors,
 regulators, and internal compliance teams that every agent session operated
-within its authorized boundaries. Chio already produces Ed25519-signed receipts
+within its authorized boundaries. Chio already produces ML-DSA-87-signed receipts
 for every tool call and commits them to Merkle-rooted checkpoint batches. However,
 reconstructing compliance from individual receipts requires tooling that
 understands the full protocol: verifying signatures, replaying scope checks,
@@ -76,7 +76,7 @@ pub const SESSION_COMPLIANCE_CERTIFICATE_SCHEMA: &str =
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionComplianceCertificate {
     pub body: SessionComplianceCertificateBody,
-    /// Ed25519 signature over canonical JSON of `body`.
+    /// ML-DSA-87 signature (`sig1.`) over signing wrapper v2 of `body`.
     pub signature: Signature,
 }
 
@@ -111,8 +111,9 @@ pub struct SessionComplianceCertificateBody {
     pub approval_refs: Vec<ApprovalReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redaction_profile: Option<RedactionProfileSummary>,
-    /// Public key of the kernel that signs this certificate.
-    pub issuer_key: PublicKey,
+    /// Key id of the kernel key that signs this certificate.
+    /// TODO(pq-code): confirm the member name (`signer`) at the body freeze.
+    pub signer: KeyId,
     /// Unix timestamp (seconds) when the certificate was issued.
     pub issued_at: u64,
 }
@@ -206,7 +207,10 @@ pub struct RedactionProfileSummary {
 
 All certificate fields use canonical JSON (RFC 8785 / JCS) for deterministic
 hashing and signature verification, consistent with all other Chio signed
-artifacts. The signature covers `canonical_json_bytes(&body)`.
+artifacts. The signature is ML-DSA-87 over the 152-byte signing wrapper v2 of
+the canonical body ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 3). It
+never covers `canonical_json_bytes(&body)` directly. The body names the kernel
+key by `KeyId`; it does not embed the public key.
 
 ## 4. Generation Process
 
@@ -228,7 +232,8 @@ generate_compliance_certificate(session_id) -> Result<SessionComplianceCertifica
       approval_refs, redaction_profile
 
 3.  For each receipt in sequence order:
-      a. Verify Ed25519 signature against embedded kernel_key.
+      a. Verify the receipt's ML-DSA-87 signature under the kernel key named
+         by receipt.signer, resolved for the Receipt role.
          Fail: Err(InvalidReceiptSignature { receipt_id }).
       b. Verify chain continuity:
          Compute hash = SHA-256(canonical_json_bytes(receipt.body())).
@@ -258,7 +263,7 @@ generate_compliance_certificate(session_id) -> Result<SessionComplianceCertifica
 | Error | Meaning |
 |-------|---------|
 | `EmptySession` | No receipts found for the session |
-| `InvalidReceiptSignature` | A receipt failed Ed25519 verification |
+| `InvalidReceiptSignature` | A receipt failed ML-DSA-87 verification |
 | `ChainDiscontinuity` | Gap or reordering in the receipt hash chain |
 | `ScopeViolation` | Tool call fell outside its capability's scope |
 | `BudgetExceeded` | Grant invocation or cost limit was exceeded |
@@ -275,8 +280,10 @@ Any error means the session is **non-compliant** and no certificate is issued.
 ```
 verify_compliance_certificate(cert, trusted_kernel_keys) -> Result<()>
 
-1. Verify cert.signature against cert.body using cert.body.issuer_key.
-2. Confirm cert.body.issuer_key is in trusted_kernel_keys.
+1. Resolve cert.body.signer to a public key through trusted_kernel_keys
+   (pinned key ids, or the key directory in trust mode B).
+2. Verify cert.signature over the signing wrapper of cert.body under that
+   key.
 3. Confirm cert.body.schema == "chio.session_compliance_certificate.v1".
 4. Confirm cert.body.guard_summary.failed == 0.
 5. For each budget_summary entry: assert usage <= limit where limits exist.
@@ -296,7 +303,8 @@ verify_compliance_certificate_full(cert, receipt_bundle, trusted_kernel_keys) ->
 2. Confirm receipt_bundle.tool_receipts.len() == cert.body.tool_receipt_count.
 3. Confirm receipt_bundle.child_receipts.len() == cert.body.child_receipt_count.
 4. Confirm total receipt count matches cert.body.total_receipt_count.
-5. Verify each receipt's Ed25519 signature and kernel_key membership.
+5. Verify each receipt's ML-DSA-87 signature, and resolve each receipt.signer
+   through trusted_kernel_keys.
 6. Rebuild MerkleTree from canonical_json_bytes of each receipt body in
    canonical session order.
 7. Assert rebuilt root == cert.body.merkle_root.
@@ -321,7 +329,7 @@ computed at creation time. The certificate anchors this chain via `chain_head`
 | **Replay** (duplicate) | Duplicate sequence number or content hash |
 | **Reordering** | Timestamp or sequence inversion during ordered walk |
 | **Truncation** | Tool/child/total receipt count mismatch between certificate and bundle |
-| **Forgery** | Ed25519 signature verification failure |
+| **Forgery** | ML-DSA-87 signature verification failure |
 
 ### 6.3 Merkle Anchoring
 
@@ -365,7 +373,7 @@ A verifier holding the certificate and a single receipt can obtain a
 | Provision | Certificate evidence |
 |-----------|---------------------|
 | 164.312(b) -- Audit controls | Receipt chain via `merkle_root` |
-| 164.312(c) -- Integrity | Ed25519 signatures on certificate and receipts |
+| 164.312(c) -- Integrity | ML-DSA-87 signatures on certificate and receipts |
 | 164.312(d) -- Entity authentication | `agent_id` bound via capability subject |
 
 ### 7.4 SEC Rule 17a-4
@@ -508,10 +516,10 @@ timestamped proof independent of the issuing kernel's availability.
       "cap-019058a3-1111-7def-8a00-000000000001",
       "cap-019058a3-2222-7def-8a00-000000000002"
     ],
-    "issuer_key": "a1b2c3d4e5f6789012345678abcdef0123456789abcdef0123456789abcdef01",
+    "signer": "a1b2c3d4e5f6789012345678abcdef0123456789abcdef0123456789abcdef01",
     "issued_at": 1781571605
   },
-  "signature": "e3b0c44298fc1c149afbf4c8996fb924...128 hex chars total..."
+  "signature": "sig1.<base64url, 6,175 characters with the label>"
 }
 ```
 

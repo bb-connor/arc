@@ -189,7 +189,7 @@ decision.
   calibrated negative witnesses, and the production ITF projection all fail
   closed.
 - Model-code drift as `revocation_gossip.rs` evolves. Mitigate: MAPPING.md rows are enforced by `scripts/check-mapping.sh` name-grep; the Rust-to-action table names concrete functions so review of a gossip change has a checklist; [FV-A4](FV-A4-mirror-drift-hashes.md) abstraction anchors already force review when the registered gossip items change.
-- Narrowed assumption still too strong for reality (relay outages; n0 free relays are only funded through 2026-12-31 for the iroh transport). Mitigate: the fairness assumption is written as eventually-heal with an operator-declared bound, which an operator can satisfy with self-hosted relays; the model's partition semantics make the degraded mode explicit instead of hidden.
+- Narrowed assumption still too strong for reality (relay outages). The iroh transport runs with n0 relays and DNS-over-HTTPS disabled or self-hosted ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13), so relay availability is the operator's. Mitigate: the fairness assumption is written as eventually-heal with an operator-declared bound; the model's partition semantics make the degraded mode explicit instead of hidden.
 
 ## Resolved questions
 

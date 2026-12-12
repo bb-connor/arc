@@ -19,14 +19,15 @@ Before enabling a live settlement lane for an operator deployment:
 
 1. Review the bounded runtime profile in
    `docs/standards/CHIO_SETTLE_PROFILE.md`.
-2. Confirm the chain config pins the intended escrow, bond-vault, identity,
-   and root-registry contract addresses.
+2. Confirm the chain config pins the intended escrow, bond-vault, operator
+   directory, and root-registry contract addresses.
 3. Confirm the operator binding certificate still covers `settle` purpose and
    the intended chain scope.
 4. Confirm the settlement token minor-unit decimals and the Chio
    amount-scaling policy still match the deployed token.
-5. If Merkle-proof release is enabled, confirm `chio-anchor` is publishing and
-   verifying the same operator namespace and root registry.
+5. Confirm `chio-anchor` is publishing and verifying the same operator
+   namespace and root registry, so settled receipts have anchored inclusion
+   evidence.
 6. Run the local qualification commands:
    - `CARGO_TARGET_DIR=target/chio-settle-verify CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 cargo test -p chio-settle -- --test-threads=1`
    - `CARGO_TARGET_DIR=target/chio-settle-runtime CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 cargo test -p chio-settle --test runtime_devnet -- --nocapture`
@@ -56,45 +57,46 @@ Recovery:
 3. If the runtime rejects the dispatch before submission, fix the authority,
    binding, or rail mismatch rather than bypassing the guard.
 
-## Merkle-Proof Release
+## Release
 
-Use this path when settlement must be backed by anchored Chio receipt inclusion
-proof.
+Escrow release is authorised on chain by one LM-OTS signature
+(`LMOTS_SHA256_N32_W4`, RFC 8554) under the release key fixed in the escrow's
+terms. Each escrow settles once; a remainder is refunded
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). The release key is bound
+off chain by an ML-DSA-87-signed offer, and the escrow terms commit to the
+offer digest. No release step uses `ecrecover`, EIP-712 or `permit`, and no
+operator account or registry entry can redirect escrowed funds.
 
 Expected behavior:
 
-- `chio-anchor` publishes the checkpoint root first
-- `chio-settle` verifies the receipt inclusion proof against that same root
-- the beneficiary release remains impossible without valid proof metadata
+- the beneficiary verifies the ML-DSA-87-signed release-key offer before
+  performing
+- the release message is a Keccak digest carrying the type hash, chain id and
+  contract address
+- the contract accepts exactly one valid LM-OTS signature under the escrow's
+  release key and pays only the fixed beneficiary
+- a used release key cannot be re-armed: the release secret store is keyed to
+  the master secret's identity, so a restored backup refuses to sign again
+- receipt inclusion under an anchored checkpoint remains Chio evidence for the
+  settlement; it is not a second on-chain release path
 
 Recovery:
 
-1. If proof verification fails, treat the release as denied and reconcile the
-   checkpoint, receipt, and operator namespace before retrying.
-2. If the transaction confirms but finality is still pending, wait for the
+1. If the release-key offer fails ML-DSA-87 verification, or its digest does
+   not match the escrow terms, treat the release as denied. Do not create a
+   new offer for an existing escrow; let it time out and refund.
+2. If the release secret store refuses to sign because the key is used,
+   do not restore an older backup to retry. Reconcile the escrow state first.
+3. If the transaction confirms but finality is still pending, wait for the
    configured confirmations and dispute window instead of treating the release
    as final immediately.
-3. If canonical-chain block hash drift indicates a reorg, re-run proof and
-   release preparation against the current canonical root before resubmission.
+4. If canonical-chain block hash drift indicates a reorg, rebuild the release
+   transaction against the current canonical chain before resubmission. The
+   LM-OTS signature covers the same message and may be resubmitted unchanged.
 
-## Dual-Signature Release
-
-Use this path when the runtime is operating on the EVM lane without Merkle
-proof submission.
-
-Expected behavior:
-
-- the operator's registered settlement key signs the exact contract digest
-- static validation rejects mismatched or outsider signatures
-- the beneficiary remains the release caller; the operator signature alone does
-  not move funds
-
-Recovery:
-
-1. If signature validation fails, rotate or re-register the settlement key
-   through the identity registry before retrying.
-2. If the binding certificate and registry key hash disagree, stop the lane
-   until identity state is reconciled.
+`TODO(pq-code)`: the release lane name, the evidence fields
+(`release_authorization`) and the release secret store commands, from the WS6
+contracts branch and release runbook.
 
 ## Timeout, Refund, And Reorg Recovery
 

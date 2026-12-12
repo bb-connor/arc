@@ -15,9 +15,12 @@ and cross-issuer substrate.
 
 Chio may describe a broader public identity and wallet network only when:
 
-- `did:chio` remains the provenance anchor for subject and issuer mapping
-- broader DID methods such as `did:web`, `did:key`, and `did:jwk` stay
-  compatibility inputs rather than ambient trust roots
+- `did:chio:<KeyId>` remains the provenance anchor for subject and issuer
+  mapping, and it is the only DID method Chio accepts
+  ([DID_CHIO_METHOD.md](../reference/DID_CHIO_METHOD.md))
+- every signed artifact in the family is ML-DSA-87-signed over signing
+  wrapper v2 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 3); a proof
+  suite names no other signature scheme
 - wallet directory entries remain verifier-bound, reviewable, and fail closed
   on unknown or contradictory wallet-family inputs
 - routing manifests require signed request objects, replay anchors, and
@@ -28,7 +31,8 @@ Chio may describe a broader public identity and wallet network only when:
 
 ## Validation Rules
 
-- public identity profiles fail closed if they drop `did:chio`, native passport
+- public identity profiles fail closed if they name any DID method other than
+  `did:chio`, or drop `did:chio`, native passport
   compatibility, the portable VC families, or the replay-safe transport set
 - wallet directory entries fail closed unless verifier binding, manual subject
   review, and anti-ambient-trust guardrails stay explicit
@@ -41,7 +45,7 @@ Chio may describe a broader public identity and wallet network only when:
 
 This profile does not claim:
 
-- universal identity trust across arbitrary DID methods
+- identity trust under any DID method other than `did:chio`
 - public wallet routing as ambient admission, trust, or scoring authority
 - unbounded OID4VP, DIDComm, or arbitrary wallet compatibility
 - automatic subject rebinding or cross-issuer admission widening

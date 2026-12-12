@@ -177,7 +177,13 @@ pnpm --dir contracts smoke:base-sepolia \
 The dependency step is for public testnet rehearsal only. It deploys a Base
 Sepolia CREATE2 factory plus mock Chainlink-compatible aggregators and emits
 `base-sepolia.review-inputs.json`. The `CHIO_BASE_SEPOLIA_OPERATOR_KEY_HASH`
-value is the runtime Ed25519 public-key hash that promotion registers on chain.
+value is the operator's ML-DSA-87 KeyId (a `bytes32`) that promotion
+registers on chain, together with the SHA-256 digest of the operator's
+ML-DSA-87-signed binding certificate. Escrow release is authorised by LM-OTS
+release keys fixed in each escrow's terms, not by any key registered here
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). No release step uses
+`ecrecover` or EIP-712. `TODO(pq-code)`: the variable name and the
+`ChioOperatorDirectory` registration call, from the WS6 contracts branch.
 Mainnet promotion must replace those mock feed placeholders with reviewed live
 Chainlink feed addresses. Refresh the testnet mock feed timestamps before
 delayed readback or any rehearsal that waits longer than the configured
@@ -185,8 +191,9 @@ heartbeat windows.
 
 The Base Sepolia smoke reads the promoted deployment record, then executes the
 minimum public-chain transaction path: operator/entity setup, mock feed refresh,
-price readback, USDC approval, proof-root publication, escrow create, partial
-proof release, final proof release, and timeout refund. It must finish with
+price readback, USDC approval, proof-root publication, escrow create, one
+LM-OTS-authorised release, and timeout refund. `TODO(pq-code)`: confirm the
+smoke steps after the contracts branch removes partial release. It must finish with
 `status: pass` and preserve transaction hashes under
 `target/web3-live-rollout/base-sepolia/base-sepolia-smoke.json`.
 

@@ -9,8 +9,9 @@ For release `v<tag>`, fetch:
 
 - GitHub Release assets from `https://github.com/backbay-labs/chio/releases/tag/v<tag>`
 - Checksum index from `supply-chain/checksums/v<tag>.txt`
-- Checksum index signature from `supply-chain/checksums/v<tag>.txt.sig`
-- Checksum index certificate from `supply-chain/checksums/v<tag>.txt.pem`
+- The release manifest `chio-<tag>.release.json`, its builder signature, its
+  release seal and the project key directory, from the same GitHub Release
+  (`TODO(pq-code)`: file names, from the WS6 release runbook)
 - SLSA provenance asset `chio-<source_sha>.intoto.jsonl` from the same GitHub Release
 
 The checksum index contains one row per release archive:
@@ -33,20 +34,20 @@ shasum -a 256 -c v<tag>.txt
 
 ## Signature Verification
 
-The checksum index is signed by the `release-binaries.yml` workflow using
-keyless Sigstore signing. Verify it with:
+The checksum index is a reviewer convenience. It carries no signature of its
+own. Every release archive's digest is listed in the release manifest, and
+the manifest is the only load-bearing record. It carries the release builder's
+ML-DSA-87 signature and an SLH-DSA-SHA2-256s release seal, both over the
+manifest's signing wrapper v2
+([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 9.3). Verify it with
+`scripts/verify-release.sh` and OpenSSL 3.5 or later, as described in
+[install/VERIFY.md](install/VERIFY.md). A verified manifest whose artifact
+digests match the checksum index authenticates the index as well.
 
-```bash
-cosign verify-blob \
-  --certificate v<tag>.txt.pem \
-  --signature v<tag>.txt.sig \
-  v<tag>.txt
-```
+Rollback protection is the manifest's sequence number, which the verifier
+enforces. There is no transparency-log witness for releases.
 
-Use the certificate identity and issuer printed by `cosign verify-blob` to
-confirm the signer is GitHub Actions for `backbay-labs/chio`.
-
-## Rekor Witness
+## SLSA Provenance
 
 The checksum index header carries the SLSA provenance asset name:
 
@@ -54,10 +55,11 @@ The checksum index header carries the SLSA provenance asset name:
 # slsa_provenance chio-<source_sha>.intoto.jsonl
 ```
 
-After `.github/workflows/slsa.yml` publishes that asset, search
-`https://search.sigstore.dev` for the provenance payload or the checksum-index
-signature digest. Rekor is the transparency-log witness; the in-repo checksum
-index is the stable reviewer index.
+The provenance statement is registry-native provenance. It is not
+load-bearing for Chio (boundary-register row 9,
+[CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 15), and no Chio verification
+step depends on it. See
+[install/PUBLISHING.md](install/PUBLISHING.md#slsa-l2-provenance).
 
 ## Reproducibility Scope
 
@@ -83,6 +85,6 @@ run and the release pipeline's own rebuild must establish that claim for a
 published artifact.
 
 The release pipeline guarantees Linux x86_64 reproducibility for the `chio`
-binary. macOS and Windows release archives are still checksum-published and
-signed, but they are not claimed to be byte-reproducible because codesign and
+binary. macOS and Windows release archives are still listed in the signed and
+sealed release manifest, but they are not claimed to be byte-reproducible because codesign and
 PE timestamp behavior remains platform-dependent.

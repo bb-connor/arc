@@ -2,7 +2,7 @@
 
 This quickstart uses the checked-in first-run fixture. It does not claim any
 public availability state: public release, package publication, hosted demo,
-chain transaction, or Rekor entry. Those remain governed by
+or chain transaction. Those remain governed by
 `fixtures/proof-room/first-run/single-call-authority/release-truth.json`.
 
 ## Source Checkout

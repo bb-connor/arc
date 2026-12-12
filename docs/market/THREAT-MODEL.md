@@ -46,7 +46,8 @@ Inherited from Chio and unchanged (the market adds no new crypto):
 
 - The kernel is the TCB; receipts prove kernel-observed events, not world
   states (`spec/PROTOCOL.md:1001-1004`).
-- The audited assumption registry applies (Ed25519, SHA-256, canonical JSON,
+- The audited assumption registry applies (`ASSUME-MLDSA` for ML-DSA-87,
+  `ASSUME-SLHDSA` for SLH-DSA-SHA2-256s, SHA-256, canonical JSON,
   clocks, SQLite atomicity, TLS, chain finality; `docs/reference/CLAIM_REGISTRY.md`).
 - Guarantee levels and evidence classes are truthful or the artifact is
   rejected (`crates/core/chio-core-types/src/receipt/authoritative_spend.rs`,
@@ -155,9 +156,10 @@ A projected disclosure may authenticate its projection and disclosed fields,
 but it cannot inherit the originals' receipt-authenticity,
 checkpoint-membership, or either cost-backing facet; projected-mode cost
 remains an assertion. A projection is authoritative only under the externally
-pinned BBS issuer fingerprint/key, epoch, trusted registry, validity,
-rotation, and revocation policy in the reusable verifier profile; its
-embedded issuer key cannot self-authorize. An intent
+pinned projection authority `KeyId`, epoch, trusted registry, validity,
+rotation, and revocation policy in the reusable verifier profile, checked
+against the receipt's salted SHA-256 Merkle disclosure commitment; a key
+carried beside the presentation cannot self-authorize. An intent
 reference earns its priced facet only after its atomic receipt/checkpoint
 proof pre-dates production through a pinned log sequence or admitted anchored
 cross-log relation, and its parameter hash commits to the versioned
@@ -794,7 +796,7 @@ upgraded.
   (`crates/trust/chio-disclosure-lineage/src/types.rs:205` vocabulary).
   Coupling caveat: full evidence receipts re-leak exact costs through
   their financial metadata, so sellers choose per listing between
-  full-receipt and BBS-projected evidence modes (ARCHITECTURE F2 step 2);
+  full-receipt and Merkle-disclosed projected evidence modes (ARCHITECTURE F2 step 2);
   bucketing without projection is self-defeating. Projection can authenticate
   its own disclosed statement but cannot claim the concealed originals'
   receipt-authenticity, checkpoint-membership, or cost-backing facets.

@@ -17,7 +17,7 @@ The default-branch control plane and repository variables supply every
 expectation independently of the candidate tree:
 
 - the SHA-256 of the trusted `chio-enterprise-evidence` verifier binary
-- the pinned Ed25519 runner public key
+- the pinned `KeyId` of the runner's ML-DSA-87 key
 - the source commit and evidence-only descendant commit
 - the canary generation window
 - the exact runner name, operating system, architecture, and labels digest
@@ -489,7 +489,7 @@ API and ZIP reads stop at 16 MiB with a 30-second deadline; the unique regular,
 unencrypted `ci-merge-binding.json` member is bounded to 64 KiB and its body digest
 and duplicate-aware JSON tuple must match `M_ci`, N, base, E, tree and exact CI
 attempt. The auditor relies on the App-authenticated historical finalizer's
-signature verification and does not repeat Sigstore verification. Its authority
+signature verification. Its authority
 stability re-list includes only the dedicated check; unrelated checks and commit
 statuses cannot supply or revoke authority. It proves that the protected landing
 is retained on main at both the initial and final audit boundaries, and reports

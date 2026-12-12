@@ -13,19 +13,29 @@ later.
 
 ### Authenticated package continuation (October 3, 2026)
 
-The current package producer requires an existing private `--kernel-seed-file`.
-It signs `export-envelope.json` using `SignedExportEnvelope` over the domain
-`chio.evidence_export_commitment.v1`, the canonical manifest digest, and the
-canonical complete bundle/transparency/federation-policy digest. Every consumed
+The current package producer requires an existing private `--kernel-seed-file`
+(a 32-byte ML-DSA-87 seed). It signs `export-envelope.json` using
+`SignedExportEnvelope`: an ML-DSA-87 signature over signing wrapper v2 under
+the schema id `chio.evidence_export_commitment.v1`, covering the canonical
+manifest digest and the canonical complete
+bundle/transparency/federation-policy digest. Every consumed
 package file must appear exactly once in the signed manifest. Unsigned legacy
 packages require re-export from a trusted source.
 
 `evidence verify` and `evidence import` require `--trust <file>`, a
-verifier-owned `chio.verifier-trust.v1` file whose `kernel_keys` list the
-independently obtained kernel keys (list every explicitly trusted rotation key).
-The package signer and every tool receipt, child receipt and checkpoint signer
-must belong to that set. Each tool proof also binds its receipt signer to its
-checkpoint signer. Signatures use strict verification. File reads are bounded to
+verifier-owned `chio.verifier-trust.v1` file that pins the deployment's
+SLH-DSA cold root (`rpk1.`), obtained independently (trust mode B,
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.1). The verifier does not
+read a flat list of kernel keys. It resolves the package signer and every
+tool receipt, child receipt and checkpoint signer through the key log, and
+evaluates each key's status at the artifact's anchored log position
+(section 10). The offline verifier requires an `archive-verified` result
+(section 11): every receipt must be included under a checkpoint with a
+consistency proof to a sealed head. A package whose heads lack a valid seal
+yields at most `signature-verified` and is refused. Each tool proof also
+binds its receipt signer to its checkpoint signer. There is one verification
+path for ML-DSA-87; no strict or lenient variant exists. `TODO(pq-code)`: the
+trust file schema and the evidence-bundle format (WS2). File reads are bounded to
 64 MiB each and the manifest inventory to 256 MiB total; Unix readers refuse
 symlink components and non-regular files.
 
@@ -180,8 +190,9 @@ evidence-package/
 ### Retention metadata
 
 - Export the active retention configuration used for the live DB when known.
-- If exporting against an archive DB, include archive path metadata and a note
-  that records remain verifiable post-rotation.
+- If exporting against an archive DB, include archive path metadata. Records
+  remain verifiable after a key rotation because key status is evaluated at
+  each record's anchored log position.
 
 ## Suggested Code Layout
 

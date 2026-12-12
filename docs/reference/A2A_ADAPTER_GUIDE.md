@@ -78,6 +78,17 @@ that satisfy a declared A2A requirement set. Today that means:
 If the card requires a scheme Chio does not implement yet, the adapter denies
 the invocation before sending the tool call upstream.
 
+The adapter gets its client TLS configuration from `chio-tls`, which is the
+only place Chio builds one ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 13). An A2A agent is a third party, so the link uses
+`Profile::External`: TLS 1.3 with the `X25519MLKEM768` or
+`SECP384R1MLKEM1024` group. The partner's WebPKI chain or private root CA, and
+any classical client certificate it requires for mutual TLS, are outside
+Chio's control (boundary-register rows 12 and 13, section 15).
+`TODO(pq-code)`: name the client key types the adapter accepts for mutual
+TLS, and confirm the builder calls once the TLS configuration moves into
+`chio-tls`.
+
 Task-history semantics are also fail-closed. Chio will only send
 `historyLength` on `SendMessage` or `GetTask` when the Agent Card advertises
 `capabilities.stateTransitionHistory = true`.
@@ -120,7 +131,7 @@ let manifest_key = Keypair::generate();
 let adapter = A2aAdapter::discover(
     A2aAdapterConfig::new(
         "https://agent.example.com",
-        manifest_key.public_key().to_hex(),
+        manifest_key.public_key().to_pk1(), // TODO(pq-code): encoding helper name
     )
     .with_tls_root_ca_pem(include_str!("agent-root-ca.pem"))
     .with_mtls_client_auth_pem(

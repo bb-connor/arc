@@ -5,6 +5,7 @@
 - Extends: ADR-0006 (monetary budget semantics), ADR-0013 (async receipt durability)
 - Depends on: RFC-0002 (unconditional post-admission unwind)
 - Closes findings: F01, F07, F14 (see ./README.md and the readiness review); implements deep-dive D1 (pre-dispatch readiness gate checks config presence, not writer liveness)
+- TLS note: a component no longer builds its own `ureq` or other TLS client. A TLS client configuration is built only in `chio-tls`; an outbound webhook to a third party uses `Profile::External` ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13). The `ureq` call sites cited below describe the code this RFC was written against.
 
 > **Security correction (2026-07-14):** This draft predates the enforced
 > dispatch trust boundary. A timeout or error after any `invoke*` future is

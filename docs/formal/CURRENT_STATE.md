@@ -28,8 +28,11 @@ aspirational; remaining boundaries are catalogued separately in
   seven Lean module hashes and seven TLA+ module hashes. The proof manifest
   contains 35 root imports, 14 gates, 12 model modules, 43 Rust symbols, and 15
   shell-bound checks.
-- Lean contains 149 catalogued declarations, one cryptographic axiom, thirteen
-  registered assumptions, and no placeholders.
+- Lean contains 149 catalogued declarations, one cryptographic axiom, fourteen
+  registered assumptions, and no placeholders. `ASSUME-MLDSA` (ML-DSA-87) and
+  `ASSUME-SLHDSA` (SLH-DSA-SHA2-256s) replace the single signature assumption.
+  `TODO(pq-code)`: confirm the assumption count in `formal/assumptions.toml`
+  after the rename.
 - Concurrency evidence includes all ten Loom models under three preemptions
   (229.86 seconds) and 10,000 deterministic schedules (63.24 seconds).
 - The specification campaign enumerated 33 mutants, killed 32, timed out one,
@@ -208,8 +211,9 @@ the typed, `pub(crate)` facade that performs those kernel projections.
     token/ancestor projection called by both production revocation paths.
     Store IO and view freshness are outside this harness.
   - `verify_receipt_roundtrip`: an explicit EUF-CMA-style algebraic signature
-    model with documented rationale for why real ed25519/RFC 8785 is
-    intractable under CBMC.
+    model with documented rationale for why real ML-DSA-87 (`ASSUME-MLDSA`)
+    and SLH-DSA (`ASSUME-SLHDSA`) over RFC 8785 bodies are intractable under
+    CBMC.
   - `verify_inclusion_step_equivalence` and
     `verify_oracle_inclusion_walk_parity`: bind the production scalar step to its
     extraction mirror and compare the real bounded audit-path walk with an
@@ -350,7 +354,9 @@ explicit there.
   delegation theorems to Rust call sites. `scripts/check-mapping.sh` discovers
   each enforced registry and source entry and fails CI unless every one has a
   literal row.
-- `formal/assumptions.toml`: 13 required audited assumptions. SQLite
+- `formal/assumptions.toml`: 14 required audited assumptions
+  (`TODO(pq-code)`: confirm the count after `ASSUME-MLDSA` and `ASSUME-SLHDSA`
+  land). SQLite
   atomicity is scoped to single-row commits; cross-row recovery remains outside
   the formal claim boundary until implementation trace validation and
   crash-reopen conservation establish refinement.

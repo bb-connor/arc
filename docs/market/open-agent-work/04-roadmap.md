@@ -197,7 +197,7 @@ Dependencies: M1 for start, M2 for completion.
 | P22 | Build a provider and funding verifier from the public kit in another implementation | No linking to our Rust verifier/core transition code; independent parser and persistence |
 | P23 | Run the buyer/provider implementation matrix and malformed-input corpus | Agreement on normalized decisions, accepted amounts and resolution outcomes |
 | P24 | Add policy-based enrollment and discovery with multiple registries or direct offers | New specialist joins by configuration under existing policy; no per-pair code change or root import |
-| P25 | Qualify key rotation, profile negotiation, revocation and downgrade rejection | Existing obligations survive legitimate rotation; new untrusted authority and weaker terms fail closed |
+| P25 | Qualify key rotation, verifier-profile negotiation, revocation and profile-downgrade rejection | Existing obligations anchored before a rotation or revocation survive under the anchored-log-position rule; new untrusted authority and weaker terms fail closed |
 
 The independent author must control their implementation and disclose code
 reuse and assistance. A second language written by the same author is a useful

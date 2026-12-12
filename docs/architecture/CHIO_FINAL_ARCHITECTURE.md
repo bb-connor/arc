@@ -248,11 +248,11 @@ relay path, including catch-up and future replay endpoints.
   federation authority handlers for issuance, checkpoint publication, and trust
   bundle assembly. Public `chio federation authority ...` dispatch calls those
   handlers.
-- `crates/trust/chio-attest-verify/Cargo.toml:2` already defines
-  `chio-attest-verify`; its description says it is the shared Sigstore
-  verification surface for supply-chain attestation. Its README and lib trust
-  boundary also cover Rekor, Fulcio, and TEE quote verification. Buyer proof
-  verification must not be collapsed into that crate.
+- `crates/trust/chio-attest-verify/Cargo.toml:2` defines
+  `chio-attest-verify`. Its trust boundary is TEE quote verification, which
+  is boundary-register row 5 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+  section 15). Buyer proof verification must not be collapsed into that
+  crate. `TODO(pq-code)`: confirm the crate description.
 - `chio attest runtime-quote verify` must not return success from
   `report-data` equality alone. Report-data-only mode is an unresolved
   diagnostic; accepted verification requires quote bytes, a TEE kind, verifier
@@ -361,7 +361,7 @@ continuation, bilateral invocation, runtime evidence manifest, report, and
 schema-ID types are Chio-owned in this crate; historical Chio runtime shapes
 are private conversion targets at the strict verifier edge. It may depend on
 `chio-federation` for treaty-bound DSSE verification, but it must not absorb
-Sigstore or TEE quote verification.
+TEE quote verification.
 
 The public hash-only buyer packet verifier may return a diagnostic report, but
 `accepted` must be false unless hydrated DSSE bytes were supplied by the full
@@ -371,13 +371,15 @@ review path and verified under strict treaty-bound rules.
 
 Existing crate boundary:
 
-- supply-chain attestation verification
-- Sigstore bundle, blob, and byte verification
-- Fulcio, Rekor, TUF trust-root handling
 - TEE quote verification behind feature gates
-- tenant policy loading for expected certificate identity
+- tenant policy loading for expected TEE identity
 
-This crate remains the single source of truth for Sigstore and TEE attestation.
+This crate remains the single source of truth for TEE attestation. TEE quote
+chains keep the vendors' classical algorithms; that is boundary-register row 5
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). Sigstore, cosign and
+Rekor are not Chio mechanisms, and Chio release artifacts are verified against
+the release manifest's ML-DSA-87 builder signature and SLH-DSA seal
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.3).
 It does not own buyer proof packages, pheromone cost commitments, or
 cross-kernel treaty DSSE. The public `chio attest` namespace may expose both
 families, but the crate boundaries stay separate:
@@ -651,18 +653,19 @@ The receiver's signed runtime policy owns the verifier roots. The root schema is
 
 - `schema`
 - `verifierId`
-- `verifierKeyId`
-- `publicKey`: Chio `PublicKey::to_hex` encoding from
-  `spec/schemas/signature.v1.json`
-- `signatureAlgorithm`: `ed25519`, `p256`, `p384`, or `hybrid`
+- `verifierKeyId`: the verifier key's `KeyId` (64 lowercase hex)
+- `publicKey`: the ML-DSA-87 public key in `pk1.` encoding
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 6). There is no algorithm
+  member. `TODO(pq-code)`: confirm whether the root keeps `publicKey` or
+  carries only `verifierKeyId` with the key in a `keys` side table.
 - `validFromUnixMs` and `validUntilUnixMs`
 - `allowedTreaties`
 - `allowedSubjectClassNamespaces`
 - `allowedSubjectClasses`
 - `runtimePolicySha256`
 - `issuerKernelId`
-- `issuerSignature`: signature by the runtime policy issuer over the canonical
-  verifier-root body
+- `issuerSignature`: the runtime policy issuer's ML-DSA-87 signature
+  (`sig1.`) over the signing wrapper v2 of the verifier-root body
 
 Verifier roots are never accepted from the deposit, commitment, or relay frame.
 They resolve only from the receiver-owned runtime policy. Revocation comes from

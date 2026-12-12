@@ -49,7 +49,7 @@ Meaning:
 | --- | --- | --- |
 | Contract proof, signature, delegate, stale-feed, and timeout invariants | historical | old review and local-devnet qualification are historical only; remediation is not promotion-closed until external re-review validates the current contract family |
 | Runtime observability, replay, and pause controls | reviewed | closed through `docs/standards/CHIO_WEB3_OPERATIONS_PROFILE.md` and `docs/release/CHIO_WEB3_OPERATIONS_RUNBOOK.md` |
-| On-chain Ed25519 verification | absent | accepted non-goal; identity binding remains registry-backed and explicit |
+| On-chain ML-DSA-87 verification | absent | accepted non-goal; release is authorised by LM-OTS release keys bound by an ML-DSA-87-signed offer, and chain account keys (secp256k1) are boundary-register row 1 |
 | Sanctions or blacklist screening | absent | operator obligation outside the shipped local runtime lane |
 | Live CREATE2 deployment runner | present | closed through `contracts/scripts/promote-deployment.mjs`, `./scripts/qualify-web3-promotion.sh`, and explicit approval/rollback artifacts |
 | Base Sepolia dependency bootstrap | present | closed for public testnet rehearsal through `contracts/scripts/deploy-base-sepolia-dependencies.mjs`, `contracts/scripts/refresh-base-sepolia-mock-feeds.mjs`, and `contracts/scripts/smoke-base-sepolia.mjs`; mainnet still requires reviewed live Chainlink feed addresses |
@@ -111,7 +111,7 @@ only and is allowed only when:
    mainnet approval is prepared.
 9. Web3-enabled runtime policy uses local durable receipt persistence with
    checkpoint issuance enabled; append-only remote receipt mirrors do not
-   satisfy the promotion gate for Merkle or Solana evidence lanes.
+   satisfy the promotion gate for Merkle evidence lanes.
 10. The web3 operations and settlement/anchor/oracle runbooks are updated
    together with the candidate docs.
 11. Same-candidate gas evidence is generated with artifact digest and runtime

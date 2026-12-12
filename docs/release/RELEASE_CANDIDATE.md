@@ -93,7 +93,7 @@ and conservative cross-currency budget-enforcement surface added in phases
 OpenTimestamps linkage, Solana memo normalization, discovery, and
 qualification surface added in phases `153` through `156`, plus the bounded
 `chio-settle` escrow dispatch, anchored release, timeout refund, bond
-lifecycle, Solana-preparation, and runtime-devnet qualification surface added
+lifecycle and runtime-devnet qualification surface added
 in phases `157` through `160`, plus the bounded Functions fallback,
 automation-job, CCIP settlement-coordination, and machine-payment interop
 surface added in phases `161` through `164`, plus the bounded web3
@@ -254,13 +254,15 @@ kernel/browser/mobile qualification lanes.
   verification contract that fails closed on missing, undeclared, or
   cryptographically inconsistent secondary lanes
 - Chio now also ships one bounded `chio-settle` runtime over the official
-  escrow and bond-vault contracts, with explicit Merkle-proof and
-  dual-signature release lanes, timeout refund, bond lifecycle observation,
-  Solana-native Ed25519 settlement preparation, finality/recovery state
-  projected back into canonical web3 settlement receipts, explicit
+  escrow and bond-vault contracts, with one release lane authorised by an
+  LM-OTS signature under the escrow's release key
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14), timeout refund, bond
+  lifecycle observation, finality/recovery state projected back into
+  canonical web3 settlement receipts, explicit
   collateral-versus-reserve-requirement parity on the bond lane, and one
-  generated end-to-end settlement proof bundle for FX-backed dual-sign and
-  recovery posture
+  generated end-to-end settlement proof bundle for FX-backed release and
+  recovery posture. `TODO(pq-code)`: confirm the release lane and the e2e
+  scenario names against the WS6 contracts branch
 - Chio now also ships one bounded Functions fallback over prepared Chio receipt
   batches, one bounded anchor/settlement automation surface with replay-safe
   job state, one bounded CCIP settlement-coordination message family, and one
@@ -402,8 +404,8 @@ kernel/browser/mobile qualification lanes.
   federation or universal trust scoring
 - Chio now also ships one machine-readable public identity profile, one public
   wallet-directory entry, one public wallet-routing manifest, and one
-  identity-interop qualification matrix over `did:chio` plus bounded
-  `did:web`, `did:key`, and `did:jwk` compatibility inputs, projected
+  identity-interop qualification matrix over `did:chio:<KeyId>` as the only
+  DID method, projected
   portable passport families, verifier-bound directory state, replay-safe
   routing anchors, and fail-closed subject or issuer mismatch handling
 - the A2A adapter covers the current shipped matrix of discovery, blocking and
@@ -495,9 +497,8 @@ The current Chio candidate does not claim:
   adopting this candidate
 - Chio-branded schema issuance is now primary, while legacy pre-Chio artifacts
   remain verifiable/importable
-- `did:chio` remains the currently shipped canonical DID method and provenance
-  anchor, while the bounded public identity profile may also name `did:web`,
-  `did:key`, and `did:jwk` as compatibility inputs
+- `did:chio:<KeyId>` is the only DID method and the provenance anchor
+  ([DID_CHIO_METHOD.md](../reference/DID_CHIO_METHOD.md))
 - portable trust and cross-org workflows start from
   [AGENT_PASSPORT_GUIDE.md](../reference/AGENT_PASSPORT_GUIDE.md) and
   [IDENTITY_FEDERATION_GUIDE.md](../reference/IDENTITY_FEDERATION_GUIDE.md)

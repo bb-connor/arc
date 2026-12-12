@@ -22,9 +22,11 @@ A model card is a signed declaration binding:
    issuer / issued_at / expires_at -> liveness and provenance fields
 ```
 
-Schema is locked at `spec/schemas/model-card.v1.json`; canonical-JSON
-encoding (RFC 8785) is the on-the-wire byte form cosign signatures
-are taken over. The card crate lives at `crates/trust/chio-weights/`.
+Schema is locked at `spec/schemas/model-card.v1.json`. The card issuer
+signs the card with ML-DSA-87 over signing wrapper v2: the wrapper digests
+the card's registered schema id and its canonical JSON (RFC 8785) body, and
+the card names its issuer by `KeyId` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 2, 3
+and 5). The card crate lives at `crates/trust/chio-weights/`.
 
 When `policy.weights_card_required = required` (or
 `required_with_pin`), the kernel refuses to bind a provider unless
@@ -47,15 +49,16 @@ ships.
 
 ## 2. Verification path
 
-The card cosign bundle helper
-(`crates/trust/chio-weights/src/bundle.rs`) consumes
-`chio_attest_verify::SigstoreVerifier::verify_bundle` from
-[`crates/trust/chio-attest-verify/`](../../crates/trust/chio-attest-verify/).
-This release does not introduce a new trust root or a new signature path;
-the existing cosign bundle verifier (and the PQ-hybrid surface) is consumed
-verbatim.
+The card verifier (`crates/trust/chio-weights/src/bundle.rs`) checks the
+card's ML-DSA-87 signature over the expected wrapper under a key trusted for
+the card-issuer role, and returns a `signature-verified` result
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 8 and 11). A model card is not a sealed
+subject class. A card shipped inside a Chio release is covered by the release
+manifest's ML-DSA-87 builder signature and SLH-DSA seal (section 9.3 of the
+suite). `TODO(pq-code)`: the card schema id, the authority role that signs
+cards, and the verifier module path.
 
-`policy.weights_card_required = required_with_pin` adds an issuer SAN regex
+`policy.weights_card_required = required_with_pin` adds an issuer `KeyId`
 pin from the provider matrix. Invalid
 combinations (`required` with no issuer configured) reject at
 policy load (`crates/guards/chio-policy/src/weights.rs`), not at first
@@ -100,18 +103,17 @@ whose digest format mirrors
 
 ```
    sha256(card_canonical_bytes)
-   subject_digest_sha256        // from VerifiedAttestation
-   certificate_identity
-   certificate_oidc_issuer
-   rekor_log_index
-   rekor_inclusion_verified
+   subject_digest_sha256
+   issuer                       // card issuer KeyId
 ```
+
+`TODO(pq-code)`: confirm the anchor members.
 
 The anchor reuses the `chio-lineage` `FrontierDigest`, `CanonicalSource`,
 and `SigningState` shapes verbatim so the public registry serves a single
-artifact format across both lineage-graph and model-card anchors. PQ-hybrid
-signing populates the `SigningState::Signed` slot when wired; absence is
-recorded as `SigningState::UnsignedSoftDepAbsent`.
+artifact format across both lineage-graph and model-card anchors. An
+ML-DSA-87 anchor signature populates the `SigningState::Signed` slot when
+wired; absence is recorded as `SigningState::UnsignedSoftDepAbsent`.
 
 ## 5. CLI surface
 
@@ -120,18 +122,19 @@ Operators bind a card to a provider through:
 ```
 chio bind <provider> --card <path-to-card.json> \
   --weights-binding-mode required \
-  --bundle <cosign-bundle.json> \
-  --issuer-san-regex <issuer-san> \
-  --issuer-oidc <issuer>
+  --issuer-key-id <64-hex-KeyId>
 ```
 
+`TODO(pq-code)`: confirm the flag name for the issuer pin; the card's
+signature travels inside the card file.
+
 The `chio bind` subcommand at
-`crates/products/chio-cli/src/commands/bind.rs` loads the card, verifies the
-cosign bundle when supplied, and prints the resolved
+`crates/products/chio-cli/src/commands/bind.rs` loads the card, verifies its
+ML-DSA-87 signature, and prints the resolved
 `(weights_hash, allowed_capability_set)` so the operator can
 sanity-check before promoting to production policy. When
 `--weights-binding-mode required` or `required_with_pin` is selected,
-the command fails closed unless `--bundle` and issuer pins are present,
+the command fails closed unless the card is signed and an issuer pin is present,
 so required-policy binding cannot silently skip signed-card verification.
 
 Runtime provider bindings persist `modelCardId`, `modelCardDigest`,
@@ -155,7 +158,7 @@ for health evaluation, not a standalone schema-shape error.
 
 The partial state is documented inline in `spec/security/coverage.yaml`
 under `partial_reason`: the kernel binding refusal verifies the
-cosign-attested `weights_hash`, `allowed_capability_set`, and `banned_tools`
+signed `weights_hash`, `allowed_capability_set`, and `banned_tools`
 tuple, but loaded-weight recomputation depends on `chio-providers` exposing a
 recomputable digest. Runtime health now fails closed for required modes when
 the signed card material or separately supplied runtime-observed loaded hash is
@@ -170,7 +173,7 @@ generator runs.
 
 - Card crate: `crates/trust/chio-weights/`
 - Schema: `spec/schemas/model-card.v1.json`
-- Cosign bundle helper: `crates/trust/chio-weights/src/bundle.rs`
+- Card signature verifier: `crates/trust/chio-weights/src/bundle.rs`
 - Kernel binding refusal: `crates/kernel/chio-kernel/src/weights_binding.rs`
 - Runtime provider health: `crates/kernel/chio-runtime-core/src/ops.rs`
 - Policy: `crates/guards/chio-policy/src/weights.rs`

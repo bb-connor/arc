@@ -47,7 +47,7 @@ For deterministic authority and crash questions, a controlled agent is appropria
 | During ownership transition | Ordered assignment and mutation records | Old commit before transition differs from stale commit after it |
 | During cancellation/revocation | Admission, dispatch, commit and acknowledgement order | In-flight effects are not falsely described as prevented |
 | Expired credentials or capability | Actual authenticated route and authority decision | Credential rotation differs from renewed task authority |
-| Store restore or key rotation | Serving fences, trusted key history, retained records | Old state or wrong signer cannot silently become valid authority |
+| Store restore or key rotation | Serving fences, key status at each artifact's anchored log position, retained records | Old state or wrong signer cannot silently become valid authority; an unsealed revocation is provisional until the next sealed head |
 
 Reuse existing cutpoint machinery only where it can observe the real effect. A proxy that invents a resource response cannot establish resource correctness. Negative controls must demonstrate that an extra dispatch or forbidden write would be detectable.
 

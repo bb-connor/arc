@@ -16,7 +16,12 @@ requires DPoP.
 ## Proof Format
 
 The sole Chio DPoP schema is `chio.dpop_proof.v1`. The proof is a Chio-native
-signed structure using RFC 8785 canonical JSON, not a JWT. Its body contains:
+signed structure using RFC 8785 canonical JSON, not a JWT. It travels in the
+request body, never in an HTTP header. Over HTTP the capability itself is
+referenced by the 32-byte handle that `POST /v1/capabilities/present`
+returned, so the proof names the capability by `capability_id` and the agent
+key by `agent_key_id` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
+Its body contains:
 
 | Field | Meaning |
 |-------|---------|
@@ -27,11 +32,18 @@ signed structure using RFC 8785 canonical JSON, not a JWT. Its body contains:
 | `action_hash` | SHA-256 hex of canonical JSON of the tool arguments |
 | `nonce` | Caller-generated replay identifier |
 | `issued_at` | Unix seconds when the proof was created |
-| `agent_key` | Public key of the signer |
+| `agent_key_id` | `KeyId` of the signer's ML-DSA-87 key (64 lowercase hex) |
 | `replay_authority` | Required destination, source generation and freshness policy |
 
-The envelope contains `body` and `signature`. The signature covers the entire
-canonical body, including `replay_authority`. Rust decoding rejects unknown
+The envelope contains `body` and `signature`. The signature is ML-DSA-87
+(`sig1.`) over signing wrapper v2 under `chio.dpop_proof.v1`, so it covers the
+entire canonical body, including `replay_authority`. A signature is 4,627
+bytes. The verifier resolves `agent_key_id` to a key from its pinned
+configuration, the key directory, or the unsigned `keys` side table, and
+re-hashes the key before use ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 5.2). `TODO(pq-code)`: confirm the request-body member that carries
+the proof on each HTTP surface, and whether the schema id changes with the
+member rename. Rust decoding rejects unknown
 body and envelope fields. Missing or null authority is invalid.
 
 ## Replay Authority
@@ -57,7 +69,7 @@ A descriptor alone does not prove that its authority is activated.
 Proof verification checks the schema, complete authority, sender, invocation
 binding, freshness, signature and resource bounds:
 
-- `agent_key` must equal the capability's subject.
+- `agent_key_id` must equal the capability's `subject` key id.
 - `capability_id`, `tool_server`, `tool_name` and `action_hash` must match the
   invocation being evaluated.
 - `issued_at + proof_ttl_secs >= now` and
@@ -65,7 +77,8 @@ binding, freshness, signature and resource bounds:
   authority's immutable freshness policy and trusted clock.
 - Issue time plus TTL must fit the supported range `0..=9007199254740`.
 - Nonce and capability ID must each fit within 4,096 UTF-8 bytes.
-- The signature must verify over the complete canonical proof body.
+- The signature must verify over the signing wrapper of the complete canonical
+  proof body.
 
 Non-consuming cryptographic verification does not reserve a nonce or permit
 execution. Admission also requires current capability and policy checks and
@@ -95,13 +108,15 @@ let body = DpopProofBody {
     action_hash: sha256_hex_of_canonical_args(&args),
     nonce: random_hex_16(),
     issued_at: unix_now_secs(),
-    agent_key: agent_keypair.public_key(),
+    agent_key_id: agent_keypair.key_id(),
 };
 
 let proof = DpopProof::sign(body, &agent_keypair)?;
 ```
 
-Attach `proof` to `ToolCallRequest.dpop_proof` before sending. The application
+Attach `proof` to `ToolCallRequest.dpop_proof` before sending. The proof
+travels in the request body. `TODO(pq-code)`: confirm `Keypair::key_id` and
+the `DpopProof` field name. The application
 supplies the token, arguments, keypair, replay authority, clock and random nonce
 in this example.
 
@@ -109,7 +124,7 @@ in this example.
 
 [`signDpopProof`](SDK_TYPESCRIPT_REFERENCE.md#signdpopproof) requires a
 `replayAuthority` parameter. It emits the same `chio.dpop_proof.v1` body and
-signs it with Ed25519. Missing, null or invalid authority is rejected before
+signs it with ML-DSA-87 over signing wrapper v2. Missing, null or invalid authority is rejected before
 signing. The SDK copies the validated authority so later changes to the caller's
 configuration object do not change an already signed proof.
 

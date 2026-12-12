@@ -57,8 +57,12 @@ local estimate of its outside option:
   narrowed by the admitted verifier profile. The report binds the Finding,
   profile, trust-root/key-status snapshot, resolved evidence-bundle digest,
   evaluation time, live backing created before evaluation, and every facet
-  result. Body authority and envelope signer must match. Unknown, expired, or
-  revoked report keys reject under the profile's rotation policy. A buyer may
+  result. Body authority and envelope signer must match. A report key's status
+  is evaluated at the report's anchored log position: an unknown key, or a key
+  revoked or retired before that position, rejects. An unsealed revocation is
+  provisional until the next sealed head confirms or drops it, and it denies
+  new reports in the meantime ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+  section 10). A buyer may
   rerun the verifier locally, but that unsigned result remains buyer policy
   and cannot substitute for the admitted report or authorize value movement.
 

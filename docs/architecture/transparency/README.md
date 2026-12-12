@@ -313,18 +313,19 @@ the same accept or deny verdict from artifact plus policy alone.
 **Stage 4: witness cosigning.**
 Adopt C2SP `tlog-checkpoint` and `tlog-cosignature`. This is the step that
 converts discoverable equivocation into unpresentable equivocation. C2SP is the
-only candidate evaluated that specifies a post-quantum cosignature at all
-(ML-DSA-44, signed-note type 0x06), which is why it is preferred over Sigsum's
-hard-wired Ed25519.
+only candidate evaluated that specifies a post-quantum cosignature at all,
+which is why it is preferred over Sigsum's hard-wired Ed25519.
 
-That is a direction, not a floor claim. `ReceiptCryptoFloor::PqRequired` admits
-only `SigningAlgorithm::Hybrid`, which this tree defines as a classical
-signature plus ML-DSA-65, and no ML-DSA-44 signer or verifier exists here;
-checkpoints themselves are still issued through an Ed25519 keypair. Stage 4
-therefore owes an explicit witness-algorithm policy and a checkpoint-signing
-migration, and must not assume C2SP's standalone ML-DSA-44 already satisfies
-the receipt floor. Exit criterion: a verifier rejects a checkpoint lacking a
-valid quorum, offline.
+Chio has one suite, `chio-pq-1` ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md)).
+Checkpoints are signed with ML-DSA-87 over signing wrapper v2, and checkpoint
+heads of the receipt log and the key log are sealed by the SLH-DSA
+checkpoint-seal key (section 9 of the suite). A witness cosignature must
+therefore be an ML-DSA-87 signature. C2SP's ML-DSA-44 cosignature (signed-note
+type 0x06) is not accepted, and Stage 4 owes a witness-key profile for
+ML-DSA-87 before it can adopt the C2SP format. Witness cosignatures on
+receipt-log checkpoints are a separate project outside the post-quantum
+migration. Exit criterion: a verifier rejects a checkpoint lacking a valid
+quorum, offline.
 
 **Stage 5: choose a publication substrate.**
 Only now does this decision have consequences, and by this point stages 1

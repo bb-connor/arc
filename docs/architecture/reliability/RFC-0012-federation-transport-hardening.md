@@ -5,18 +5,43 @@
 - Extends: ADR-0014 (iroh federation transport)
 - Depends on: RFC-0001 (hot-path deadlines and watchdogs); shares the durable-verdict-recovery pattern of RFC-0003 (dispatch intent journal)
 - Closes findings: F33, F34, F35, F36, F37 (see ./README.md and the readiness review; deep-dive D6)
+- Suite: the chio-pq-1 cutover ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md)) amends the identity and relay model this RFC assumes; see "Peer identity and relay posture" below.
+
+## Peer identity and relay posture
+
+The iroh `EndpointId` is an Ed25519 key. It is a dial address only, with no
+security weight, and it is boundary-register row 11
+([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 15). Peer identity comes
+from `PeerAuthV1`: each peer signs the TLS exporter with its ML-DSA-87
+federation key, above the transport, before any application data. `PeerAuthV1`
+gates every iroh lane, gossip and blobs included. A lane that cannot be gated
+is not offered, and no lane admits a peer on its `EndpointId` alone.
+
+Every endpoint injects the restricted `chio-tls` provider, so the key-exchange
+group is `MLKEM1024` only and QUIC cipher suites are AES-256-GCM and
+AES-128-GCM (register row 18). n0 relays and DNS-over-HTTPS are disabled or
+self-hosted, because the injected provider also governs their TLS
+([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13).
+
+In the rest of this RFC, "authenticated peer" means a peer that completed
+`PeerAuthV1`. `EndpointId` remains the key used for per-connection fairness
+and dialing. A transport-key rotation changes a dial address only. A rotation
+of the peer's identity key is a key-log event under `PeerAuthV1`, and its
+status is evaluated at the anchored log position (section 10 of the suite).
+`TODO(pq-code)`: confirm that the per-peer fairness map is keyed by the
+`PeerAuthV1` federation `KeyId` or by `EndpointId` after the cutover.
 
 ## Summary
 
-The iroh federation transport (`chio-federation-transport-iroh`) admits a peer with
-a cryptographically authenticated `EndpointId` and then serves it with per-lane
+The iroh federation transport (`chio-federation-transport-iroh`) admits a peer that
+completed `PeerAuthV1` and then serves it with per-lane
 resource bounds that are shared across all peers, a trust directory that is frozen
 at process start, and an inbox verdict that is not recoverable across a crash. This
 RFC adds four hardening changes and ratifies one already-landed invariant: (1) a
 per-peer in-flight cap checked before the shared lane semaphore, plus incremental
 frame reads and tightened QUIC transport limits, so one admitted peer can no longer
 hold every lane permit or force large speculative allocations (F33); (2) a live
-directory reloader behind an `ArcSwap` so eviction, key rotation, and expiry take
+directory reloader behind an `ArcSwap` so eviction, dial-address changes, and expiry take
 effect without a restart and an expired-while-running bundle fails closed (F34);
 (3) a durable-verdict-recovery path that consults the runtime store's own recorded
 receive report on the crash-replay window so both federated peers converge to one
@@ -49,7 +74,8 @@ The transport fails several of these under concrete triggers.
 
 - **F34 (high): directory trust state is startup-frozen.** Trigger: an issuer
   publishes a successor bundle tombstoning a compromised operator (`removed: true`),
-  rotating a transport key, or the running bundle passes `expires_at_unix_ms`.
+  rotating a transport key (a dial-address change), or the running bundle passes
+  `expires_at_unix_ms`.
   Effect: a long-running relay keeps admitting the old endpoint set indefinitely -
   the tombstoned peer retains full federation access (and can hold accept permits
   per F33), a rotated key's new endpoint is rejected (availability), and an expired
@@ -897,7 +923,7 @@ one verdict"; noted, not required for this RFC.
 - QUIC per-connection buffering is bounded (`max_concurrent_bidi_streams = 1`,
   `receive_window` below `VarInt::MAX`), so a peer cannot buffer ~100 streams' worth
   of un-accepted data per connection.
-- Directory eviction, key rotation, and expiry take effect within one reload interval
+- Directory eviction, dial-address changes, and expiry take effect within one reload interval
   (default 60s) with no restart; an expired-while-running bundle with no valid
   successor makes the gate admit nothing and raises an alarm.
 - A crash between `receive_batch` commit and `record_inbox` converges both peers to

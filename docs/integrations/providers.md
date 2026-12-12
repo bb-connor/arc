@@ -46,7 +46,9 @@ AWS IAM principal. Production initialization must use
 
 1. Calls STS `GetCallerIdentity` once per process.
 2. Loads `config/iam_principals.toml`.
-3. Verifies the adjacent `config/iam_principals.toml.sigstore-bundle.json`.
+3. Verifies the adjacent ML-DSA-87 signature over `config/iam_principals.toml`
+   under a pinned `KeyId`. `TODO(pq-code)`: the signature file name and the
+   role that signs it.
 4. Resolves the caller ARN and account id to a Chio owner.
 5. Fails closed before lift if the config, signature, schema, or mapping is
    missing or invalid.

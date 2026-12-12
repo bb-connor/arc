@@ -162,15 +162,15 @@ pub enum Decision {
     ApprovedAndExecuted {
         /// The signed approval token.
         approval_token_id: String,
-        /// The approver's public key.
-        approver: PublicKey,
+        /// Key id of the approver's key.
+        approver: KeyId,
     },
     /// The tool call was denied by a human.
     HumanDenied {
         /// The signed denial token.
         approval_token_id: String,
-        /// The approver's public key.
-        approver: PublicKey,
+        /// Key id of the approver's key.
+        approver: KeyId,
         /// Optional reason from the human.
         reason: Option<String>,
     },
@@ -326,8 +326,8 @@ The human's decision is encoded in the existing `GovernedApprovalToken`:
 /// Already exists in chio-core-types::capability.
 pub struct GovernedApprovalToken {
     pub id: String,
-    pub approver: PublicKey,
-    pub subject: PublicKey,
+    pub approver: KeyId,
+    pub subject: KeyId,
     pub governed_intent_hash: String,
     pub request_id: String,
     pub issued_at: u64,
@@ -344,9 +344,15 @@ The approval token is cryptographically bound to:
 1. **The specific tool call** via `request_id` (matches `ToolCallRequest.request_id`).
 2. **The specific intent** via `governed_intent_hash` (SHA-256 of canonical
    JSON of the `GovernedTransactionIntent`).
-3. **The approver's identity** via `approver` (Ed25519 public key).
-4. **The agent's identity** via `subject` (the agent's public key).
+3. **The approver's identity** via `approver` (the `KeyId` of the approver's
+   ML-DSA-87 key).
+4. **The agent's identity** via `subject` (the `KeyId` of the agent's key).
 5. **Time bounds** via `issued_at` / `expires_at`.
+
+The token is signed with ML-DSA-87 over signing wrapper v2. Signed bodies
+carry key ids, never full public keys
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5.1). `TODO(pq-code)`:
+confirm the `GovernedApprovalToken` member types at the body freeze.
 
 The kernel validates all five bindings before accepting an approval token.
 A token for a different request, different intent, different agent, or
@@ -546,7 +552,8 @@ pub struct EscalationTier {
 /// Identity of a human approver.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApproverIdentity {
-    /// Approver's public key (for token signature verification).
+    /// Approver's ML-DSA-87 public key (for token signature verification).
+    /// Configured as a `pk1.` key; the loader recomputes its `KeyId`.
     pub public_key: PublicKey,
     /// Human-readable label.
     pub display_name: String,
@@ -750,8 +757,8 @@ Content-Type: application/json
   "decision": "approved",           // or "denied"
   "reason": "Reviewed and approved for one-time charge",
   "conditions": ["amount must not exceed $200"],
-  "approver_key": "ed25519:...",
-  "signature": "..."
+  "approver_key_id": "<64 lowercase hex KeyId>",
+  "signature": "sig1.<base64url ML-DSA-87 signature>"
 }
 ```
 
@@ -1150,7 +1157,7 @@ calls `POST /approvals/ar-d4e5/respond` with a signed approval token.
   "decision": {
     "verdict": "approved_and_executed",
     "approval_token_id": "at-g6h7",
-    "approver": "ed25519:finance-lead-key..."
+    "approver": "<64 lowercase hex KeyId of the finance lead key>"
   },
   "tool_name": "issue_refund",
   "tool_server": "payment-server",
@@ -1223,10 +1230,10 @@ Implementation:
 
 ### Non-Repudiation
 
-Every approval decision is signed with the approver's Ed25519 key and
+Every approval decision is signed with the approver's ML-DSA-87 key and
 recorded in the receipt chain. The approver cannot deny having approved
 a call. The receipt proves:
-- Who approved (public key)
+- Who approved (key id)
 - What they approved (intent hash)
 - When they approved (timestamp)
 - Through which channel (metadata)
@@ -1252,12 +1259,12 @@ timeout_seconds = 3600
 timeout_action = "deny"  # "deny" | "escalate" | "auto_approve_advisory"
 
 [[grants.approval.approvers]]
-public_key = "ed25519:abc..."
+public_key = "pk1.<base64url ML-DSA-87 public key>"
 display_name = "Finance Lead"
 contact = { slack = "@finance-lead", email = "finance@example.com" }
 
 [[grants.approval.approvers]]
-public_key = "ed25519:def..."
+public_key = "pk1.<base64url ML-DSA-87 public key>"
 display_name = "CFO"
 contact = { slack = "@cfo", email = "cfo@example.com" }
 

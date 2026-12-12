@@ -86,7 +86,7 @@ The eight frozen-contract workstreams constrain Computer as follows:
 | CT-SETTLE | One paged native reconciliation/classifier composition; retain different known/unknown financial successors. |
 | CT-COOP | Configured partner identity, key history/status, trust and federated proof of possession; a Computer name cannot enroll a peer. |
 | CT-CTRL | Authenticated route-specific operator scope for stop/control; no universal facade administrator credential. |
-| CT-CROSS | HTTPS with mTLS or signed bodies by default; optional self-hosted iroh lane. |
+| CT-CROSS | HTTPS on `Profile::Chio` (TLS 1.3, `MLKEM1024`, ML-DSA-87 certificates from `chio-pki`) by default; optional iroh lane behind `PeerAuthV1` on every lane, with n0 relays and DNS-over-HTTPS disabled or self-hosted. |
 | CT-REL | Supported installed profiles, source/release evidence, development repo and distribution mirror boundaries. |
 | CT-WIRE | Closed exact-byte contracts and one schema ledger allocated in landing order. |
 
@@ -181,7 +181,9 @@ Umbrella and cross-spec decisions: [FTL lessons program](https://github.com/bb-c
   successors. Only the applicable financial owner may release/waive/capture;
   Computer cancellation does not select a cheaper disposition.
 - Signer rotation uses the current signer while preserving original identity and
-  validated key history. Output delivery follows the final qualified release
+  validated key history. A signer key's status is evaluated at each artifact's
+  anchored log position, and an unsealed `Revoke` or `Retire` is provisional
+  until the next sealed head ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 10). Output delivery follows the final qualified release
   contract; an open or withholding profile cannot be overridden by the facade.
 - D1 allocations, process slots and sealed commitments are not automatically
   refundable balances. SHARE makes consumption binding explicit.
@@ -203,8 +205,10 @@ cage/broker/host contracts remain active. External host backends are supported
 only through their qualified enforcement profiles. Identity-provider integration
 applies where configured; a DID or signature alone does not install trust.
 
-HTTPS with mTLS or signed bodies is the default cross-organization lane. iroh
-remains optional. Default builds keep web3 and finding-market off as specified
+HTTPS on `Profile::Chio` (`MLKEM1024`, ML-DSA-87 certificates from `chio-pki`)
+is the default cross-organization lane ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13). iroh
+remains optional and runs behind `PeerAuthV1` on every lane, with n0 relays and
+DNS-over-HTTPS disabled or self-hosted. Default builds keep web3 and finding-market off as specified
 by SHARE, and network clients move to their proper service/adapter boundaries.
 
 #1171 informs interoperable publication; it is not evidence that the installed

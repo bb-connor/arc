@@ -154,33 +154,27 @@ What is missing:
 
 ## 6. External witness lanes, audited
 
-- Rekor (`crates/economy/chio-anchor/src/witness/rekor.rs`): signed-entry
-  timestamps verified against a pinned P-256 key, plus RFC 6962 root
-  recomputation from the stapled inclusion proof
-  (`rfc6962_root_from_inclusion_proof`, line 453; `verify_inclusion_proof`,
-  line 546). Two gaps keep this short of anti-equivocation. The proof is
-  optional by design:
+Two witness lanes remain, `ots` and `solana_memo`. Both are outside Chio's
+control and both are advisory telemetry only (`spec/PROTOCOL.md` section 6.5.1):
 
-```542:545:crates/economy/chio-anchor/src/witness/rekor.rs
-/// When the entry carries no `verification.inclusionProof`, this is a
-/// no-op: the SET remains the authoritative authentication. Rekor
-/// responses are not guaranteed to inline an inclusion proof, and the
-/// pinned-key SET already binds the (body, logIndex) tuple.
-```
+- OpenTimestamps (`ots`): a calendar commitment of the batch body hash, backed
+  by Bitcoin proof-of-work with no signature (boundary-register row 10,
+  [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 15). `verify_inclusion`
+  fails closed, and Chio has no verifier for the Bitcoin evidence.
+- Solana memo (`solana_memo`): a timestamp memo carrying the batch body hash.
+  Chio verifies no Ed25519 signature on this lane; chain consensus is
+  boundary-register row 2. The memo lane and the EVM root registry are real
+  code and unwired (section 5).
 
-  And the recomputed root is compared against the proof's own asserted
-  `rootHash` (lines 589-623). There is no signed tree head pinned across
-  observations and no consistency check between successive tree heads, so a
-  log presenting an internally consistent forked view passes.
-- OpenTimestamps: advisory by design; `verify_inclusion` fails closed and OTS
-  never satisfies `require_public_witness`.
-- Solana memo and the EVM root registry: real code, unwired (section 5).
-- Three places still describe the Rekor inclusion-proof work as unimplemented
-  and are stale: `spec/PROTOCOL.md:1452` ("does not yet verify Rekor's Merkle
-  inclusion path"), the `claim.anchor.batch_continuity` summary in
-  `spec/registries/claim-registry.v1.json`, and
-  `docs/security/public-witness-semantics.md` ("until Rekor inclusion-proof
-  verification lands"). Item 19 fixes the text.
+The Rekor lane is deleted. Sigstore, cosign and Rekor are not Chio signing or
+transparency mechanisms ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section
+17). The `require_public_witness` claim is withdrawn from the spec: a verifier
+policy has no such setting, and no witness state upgrades a batch to a stronger
+claim. No lane gives anti-equivocation today. The long-term protection of the
+receipt archive is the sealed checkpoint head (section 9 of the suite), not a
+witness lane. `docs/security/public-witness-semantics.md` follows
+`spec/PROTOCOL.md` section 6.5.1. `TODO(pq-code)`: confirm that `chio-anchor`
+drops the Rekor witness module and the `require_public_witness` policy setting.
 
 ## 7. Qualification surfaces disagree with each other
 
@@ -284,7 +278,7 @@ Stage column carries scheduling, and the program README defines stage order.
 | 8 | Real RFC 6962 consistency proofs: node-hash proofs in `merkle.rs`, carried and verified by the checkpoint layer (done 2026-07-26) | 1 | internal | M | `checkpoint.rs`, `merkle.rs` |
 | 9 | Verifier-side qualification: replace presence-based transparency state with cryptographic verification (done 2026-07-26) | 1 | internal | M | `minimal.rs` |
 | 10 | Continuity-class plumbing: `append_only` in every enum, one reconciled definition across the three surfaces | 3 | internal | M | `evidence_export.rs:138-142`, `verifier-policy.schema.json:47-54`, `verifier_policy.rs:18`, `proof_package.rs:23-25` |
-| 11 | Witness tree-head pinning and consistency: mandatory inclusion proofs, pinned tree heads, head-to-head consistency checks | 4 | internal | M | `rekor.rs:546-624` |
+| 11 | Witness tree-head pinning and consistency for any future signing witness lane: mandatory inclusion proofs, pinned tree heads, head-to-head consistency checks. No current lane carries signed tree heads (section 6) | 4 | internal | M | `chio-anchor/src/witness.rs` |
 | 12 | Wire checkpoint issuance to publication: the checkpoint to `AnchorBatch` to witness pipeline gains a production caller and becomes mandatory under an append-only profile | 4 | internal | M | `chio-anchor/src/batch.rs`, `chio-anchor/src/automation.rs` |
 | 13 | Prove the two anchor theorems | 4 | internal | M-L | `theorem-inventory.v1.json`, `formal/lean4/Chio/Chio/Proofs/` |
 | 14 | Register the claim and proof-manifest rows | 5 | internal | S | `claim-registry.v1.json`, `proof-manifest.v1.json` |
@@ -292,7 +286,7 @@ Stage column carries scheduling, and the program README defines stage order.
 | 16 | Substrate publisher behind the existing witness seam | 5 | substrate | M | `chio-anchor/src/witness.rs` |
 | 17 | Replication and availability operations: topology, freshness windows, service levels | 5 | substrate | M | ops, `docs/security/public-witness-semantics.md` |
 | 18 | Independent monitors and cross-view comparison: exchange observed heads, run detection across views | 5 | mixed | L | `checkpoint.rs:440-508`, new federation surface |
-| 19 | Spec and docs update: section 6.5 language, bounded-profile guarantee classes, and the stale Rekor text in three files | 5 | internal | S | `spec/PROTOCOL.md`, `CHIO_BOUNDED_OPERATIONAL_PROFILE.md`, `public-witness-semantics.md` |
+| 19 | Spec and docs update: section 6.5 language, bounded-profile guarantee classes, and the withdrawn `require_public_witness` claim in three files | 5 | internal | S | `spec/PROTOCOL.md`, `CHIO_BOUNDED_OPERATIONAL_PROFILE.md`, `public-witness-semantics.md` |
 | 20 | `deny_unknown_fields` on the signed checkpoint body, with a rejection test (program finding F3; done 2026-07-26) | 1 | internal | S | `checkpoint.rs` |
 
 ## 12. The tally

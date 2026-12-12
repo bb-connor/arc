@@ -10,7 +10,7 @@
  *   - POST /challenge: returns a deterministic base64url challenge.
  *   - POST /mint: minimally validates audience + scope_set, then returns
  *     a fixture PasskeyCapability. The signature slot is empty (this is
- *     fixture material, not a real hybrid envelope); the kernel
+ *     fixture material, not a real signed envelope); the kernel
  *     test-double similarly does not verify the signature - it only
  *     checks the credential id against the revocation state to demonstrate
  *     the cascade.

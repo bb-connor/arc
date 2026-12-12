@@ -33,7 +33,7 @@ non-testnet use.
 
 Bounded runtime overlays include:
 
-- Functions-based Ed25519 fallback audits on EVM
+- Functions-based proof-verification audits on EVM
 - automation jobs for anchoring and settlement watchdog flows
 - one CCIP settlement-coordination message family
 - one explicit payment-interop layer for x402, Circle, and
@@ -51,7 +51,7 @@ Runtime-hardening overlays include:
 - concurrency-safe escrow and bond identity derived from contract truth rather
   than local mutable nonce state
 - mandatory durable receipt storage, kernel-signed checkpoint issuance, and
-  evidence-export gating for every claimed Merkle or Solana evidence lane
+  evidence-export gating for every claimed Merkle evidence lane
 - explicit contract/runtime parity checks plus bond-reserve and oracle-
   authority reconciliation
 
@@ -90,8 +90,12 @@ overlay artifacts parse against the bounded types in `chio-anchor` and
 
 ## Normative Boundary
 
-- `did:chio` plus Ed25519 remains the root Chio identity surface; web3 key use
-  is bound through explicit signed `chio.key-binding-certificate.v1` artifacts.
+- `did:chio:<KeyId>` with an ML-DSA-87 key remains the root Chio identity
+  surface; web3 key use is bound through explicit ML-DSA-87-signed
+  `chio.key-binding-certificate.v1` artifacts. Chain account keys
+  (secp256k1) are third-party classical dependencies, boundary-register row 1
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15), and never a Chio
+  identity. On-chain release is authorised by LM-OTS (section 14).
 - The official stack is Base-first with Arbitrum as the bounded secondary
   deployment target; this profile does not claim arbitrary chain discovery.
 - Chain anchors, checkpoint statements, and oracle envelopes reconcile back to
@@ -106,7 +110,7 @@ overlay artifacts parse against the bounded types in `chio-anchor` and
   remain explicit regulated-role declarations in the trust profile.
 - Local policy activation remains mandatory. No web3 package, chain proof, or
   external execution implicitly becomes trusted by observation alone.
-- Merkle and Solana evidence lanes are only claimed when Chio has local durable
+- Merkle evidence lanes are only claimed when Chio has local durable
   receipt storage plus kernel-signed checkpoint issuance; append-only remote
   receipt mirrors do not satisfy this boundary.
 - Bitcoin secondary evidence is only claimed when the imported OpenTimestamps

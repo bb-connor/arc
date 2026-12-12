@@ -44,14 +44,14 @@ The attenuation endpoint still refuses to act as the parent subject's signer.
 ## Caller-owned capability subjects
 
 Both `POST /v1/capabilities/mint` and `POST /v1/capabilities` require a caller-owned
-public `subject` key in the kernel crypto wire format. The default Ed25519
-representation is 64 hexadecimal characters. The canonical `scopes` request and
-the SDK's structured `scope` alias share one strict `PublicKey` parser. Missing,
-blank, non-key labels, malformed encodings and weak Ed25519 keys reject with
-HTTP 400 before signing or store mutation. Whitespace is not normalized into a key.
-This minting boundary supports strong Ed25519 subject keys only. P-256, P-384
-and hybrid key encodings reject rather than relying on their encoding parsers
-as proof that their public-key material is valid.
+`subject` ML-DSA-87 public key in `pk1.` encoding
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 6). The canonical `scopes`
+request and the SDK's structured `scope` alias share one strict `PublicKey`
+parser. Missing, blank, non-key labels and malformed encodings reject with
+HTTP 400 before signing or store mutation. Whitespace is not normalized into a
+key. Any other encoding, including bare hex, is refused. The signed capability
+names the subject by its `KeyId`, not by the full key
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5.1).
 
 The issuer signs the capability with the sidecar authority key and preserves the
 caller's public subject. Its private key stays with the caller. Public request
@@ -72,7 +72,9 @@ Deployments using job or role labels as subjects must provision caller signing
 keys and send their public keys. Existing tokens keep their signed subject;
 revoke affected tokens and remint after provisioning a real caller identity.
 The Kubernetes controller reads `chio.world/subject-public-key` and refuses
-missing or malformed Ed25519 hex before Job authority mutation or minting.
+a missing or malformed `pk1.` key before Job authority mutation or minting.
+`TODO(pq-code)`: confirm whether the annotation carries the 3,460-character
+`pk1.` key or a 64-hex `KeyId` with the key supplied elsewhere.
 This does not supply private-key custody for workloads.
 
 ## Control credential containment

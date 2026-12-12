@@ -45,13 +45,21 @@ The current public export surface is:
 
 ### Signing
 
-- `is_valid_public_key_hex`
-- `is_valid_signature_hex`
-- `public_key_hex_matches`
-- `public_key_from_seed_ed25519`
-- `sign_wrapped_json_ed25519` (takes a registered schema id)
-- `verify_wrapped_json`
+Every function signs or verifies ML-DSA-87 over signing wrapper v2
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 2 and 3). Keys and
+signatures cross the binding as `pk1.` and `sig1.` text, and private keys as
+the 32-byte seed. The signing helper takes a registered schema id and refuses
+an unregistered one. No helper signs raw caller text.
+
+- `public_key_from_seed` (32-byte ML-DSA-87 seed to `pk1.` key)
+- `key_id_from_public_key` (`pk1.` key to 64-hex `KeyId`)
+- `sign_wrapped_json` (takes a registered schema id)
+- `verify_wrapped_json` (takes the expected schema id and a trusted key)
 - `WrappedJsonSignature`
+
+`TODO(pq-code)`: confirm the renamed binding function names, and the fate of
+`is_valid_public_key_hex`, `is_valid_signature_hex` and
+`public_key_hex_matches`, after the binding code change.
 
 ### Receipts
 

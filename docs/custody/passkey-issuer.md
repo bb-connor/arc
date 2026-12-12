@@ -18,12 +18,12 @@ and points at the tests that lock the contract.
    server-side issuer (chio-custody-hw)
         |    verifies assertion against pinned credential
         |    mints a 5-minute audience-pinned PasskeyCapability
-        |    signs the capability via the HybridBackend
+        |    signs the capability with its ML-DSA-87 leaf key
         |
         v
-   HybridBackend-signed capability envelope
+   ML-DSA-87-signed capability envelope
         |    audience, scope_set, exp, credential_id, challenge_nonce
-        |    canonical-JSON encoding (RFC 8785) for signing bytes
+        |    signing wrapper v2 over the RFC 8785 canonical JSON body
         |
         v
    browser holds capability bytes only
@@ -56,12 +56,12 @@ not introduce a browser-held key at all:
 | --- | --- |
 | Named server-side authority that issues browser subkeys | `chio-custody-hw` issuer at `crates/trust/chio-custody-hw/src/issuer.rs` mounted by the control plane |
 | Signed provisioning envelope with origin, audience, scope, expiry, issuer metadata | `PasskeyCapability` envelope at `crates/trust/chio-custody-hw/src/capability.rs`; canonical-JSON encoding; 5-minute fixed `exp` clocked off the kernel clock |
-| Receipt-visible delegation chain | `(passkey credential id) -> (issuer HybridBackend signing key) -> (capability)` chain recorded in audit logs and surfaced through the kernel verdict path |
+| Receipt-visible delegation chain | `(passkey credential id) -> (issuer ML-DSA-87 leaf key, by KeyId) -> (capability)` chain recorded in audit logs and surfaced through the kernel verdict path |
 | Verifier path tracing every signed receipt to a server-side root without trusting browser material | `PasskeyCapabilityVerifier` at `crates/kernel/chio-kernel/src/custody.rs` delegates to `chio-custody-hw` and rejects on any link breaking |
 
 Delegated signing was not added. The browser still does not sign;
 it presents an authenticator assertion and receives an opaque
-capability whose signature is made by a HybridBackend-backed server-side key.
+capability whose signature is made by a server-side ML-DSA-87 key.
 
 ## 3. Audience pinning
 
@@ -98,14 +98,20 @@ present passkey, get capability, call kernel, revoke at issuer, next
 call denies within the revocation epoch (configured to one second in the
 test harness).
 
-## 6. PQ-hybrid posture
+## 6. Signing keys and the WebAuthn boundary
 
-Capabilities sign through the `HybridBackend` so
-the audience pin survives PQ migration. With
-`crypto_floor=allow_classical`, capabilities are byte-identical to
-the classical case; with `crypto_floor=allow_hybrid`, capabilities
-follow the `hybrid:` prefix discipline without changing the
-verifier surface.
+The issuer key is an ML-DSA-87 leaf key enrolled for the capability role
+under the operator key ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 7.2). It signs signing wrapper v2 under the capability's schema id.
+The capability body names the issuer by `KeyId` and carries no algorithm
+field.
+
+The passkey assertion itself stays classical. WebAuthn authenticators sign
+with ES256, which the authenticator vendor controls. That is
+boundary-register row 6 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 15). The assertion authenticates the person at the issuer; it is never
+a Chio signature, and the kernel never verifies it. `TODO(pq-code)`: confirm
+the issuer's role name and the `PasskeyCapability` schema id.
 
 ## 7. Threat-model coverage
 

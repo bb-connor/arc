@@ -12,8 +12,9 @@ The current ship boundary is:
 - **trust-control:** local or leader-local single-writer truth with
   deterministic leader selection and eventual repair; not consensus-backed HA
 - **hosted auth:** single-node or dedicated-per-session hosted admission with
-  explicit sender-constrained access tokens where available; static bearer,
-  non-`cnf`, and `shared_hosted_owner` paths are outside the bounded profile
+  access tokens issued as opaque 32-byte handles bound to the grant's `cnf`;
+  static operator bearer and `shared_hosted_owner` paths are outside the
+  bounded profile
 - **monetary budgets:** single-node atomic on one SQLite store; clustered mode
   admits the documented overrun bound and is not distributed-linearizable
 - **receipts and checkpoints:** signed local audit evidence with checkpoint
@@ -26,9 +27,9 @@ For this pilot, the imported boundary means:
 - Trust-control has one tenant-local writer for capability, revocation,
   receipt, and budget state.
 - Hosted admission uses a dedicated healthcare-pilot sidecar endpoint.
-- Sender-constrained tokens are required when the design-partner auth surface
-  supports `cnf`.
-- Static bearer or non-`cnf` compatibility auth is allowed only for zero-PHI
+- Chio-issued access tokens are opaque handles bound to the grant's `cnf`.
+  The handle travels in place of the token; the claims stay server-side.
+- Static operator bearer compatibility auth is allowed only for zero-PHI
   shadow traffic.
 - Monetary budgets are enforced on one SQLite store and are not claimed to be
   distributed-linearizable.
@@ -74,5 +75,5 @@ Before cutover, record:
 - Synthetic deny receipt persisted locally.
 - SOC export accepted a synthetic audit row.
 - PagerDuty service `chio-healthcare-pilot-prod` accepted a test event.
-- Design-partner ops accepted the single-writer and sender-constrained token
-  constraints.
+- Design-partner ops accepted the single-writer and `cnf`-bound access-token
+  handle constraints.

@@ -130,7 +130,8 @@ Schema ids in the program (registration path in section 7):
 
 Field table (the implemented Rust types and PROTOCOL 6.4.7 are normative;
 all structs use `deny_unknown_fields`, canonical JSON, and strict
-issuer-bound Ed25519 verification):
+issuer-bound ML-DSA-87 verification over signing wrapper v2; the issuer is
+named by `KeyId`):
 
 | Field | Type | Semantics |
 |---|---|---|
@@ -216,8 +217,9 @@ resolved evidence bundle. Its order is normative:
 2. Resolve every unique evidence receipt into an atomic
    `{canonical_receipt_bytes, receipt_sha256, checkpoint,
    checkpoint_sha256, inclusion_proof}` input. Full-receipt mode strictly
-   reconstructs and verifies canonical receipt bodies with strict Ed25519
-   verification and weak-key rejection. It does not reuse the existing loose
+   reconstructs and verifies canonical receipt bodies with ML-DSA-87
+   verification over signing wrapper v2 under a key trusted for the Receipt
+   role ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 3 and 8). It does not reuse the existing loose
    receipt, checkpoint, lineage, or export-envelope helpers as an authority
    boundary. Checkpoint verification cross-checks the wrapper checkpoint and
    receipt sequences, log identity, range, leaf index, tree size, both roots,
@@ -228,10 +230,15 @@ resolved evidence bundle. Its order is normative:
    cardinality must equal `Finding.evidence_receipt_ids` exactly, with no
    extras or omissions, and every checkpoint identity/reference must equal
    `Finding.evidence_checkpoint_ref`. A projected-disclosure mode instead authenticates
-   only the disclosed projection statements under the profile's externally
-   pinned BBS projection authority, including issuer fingerprint/key, epoch,
-   validity, rotation, revocation/status source, and trusted registry. An
-   embedded BBS issuer key never self-authorizes. Projected mode reports full
+   only the disclosed statements against the receipt's salted SHA-256 Merkle
+   disclosure commitment (`disclosure { projection_version, message_count,
+   root }` in the receipt signing body) and the presentation's ML-DSA-87
+   signature by the key named as subject in the receipt, under the profile's
+   externally pinned projection authority, including issuer `KeyId`, epoch,
+   validity, rotation, revocation/status source, and trusted registry. A key
+   carried beside the presentation never self-authorizes.
+   `TODO(pq-code)`: confirm how a projected presentation authenticates the
+   disclosure root without the full receipt body. Projected mode reports full
    receipt authenticity, checkpoint membership,
    hidden metadata, and cost facets as unavailable unless their exact
    required inputs are separately carried and verified. The deterministic
@@ -306,8 +313,8 @@ and contradicted its evidence.
 The verifier profile and its report do not bootstrap their own authorities.
 Deployment configuration pins distinct governance-root, venue-admission,
 verifier-report, purchase/failed-delivery, collateral,
-seller-authorization, appraisal/runtime-attestation, and BBS projection roles,
-including authority identity, key/fingerprint and epoch, validity, rotation,
+seller-authorization, appraisal/runtime-attestation, and disclosure projection roles,
+including authority identity, `KeyId` and epoch, validity, rotation,
 revocation/status source, trusted registry, and resolver policy. The reusable
 profile names the verifier-report and purchase roles and their key-lifecycle
 requirements before any Finding is authored, while deployment governance
@@ -1106,9 +1113,10 @@ purchase authority.
    (A) full-receipt evidence - receipt, checkpoint, and exact-cost facets
    can be verified pre-purchase, and the exact cost profile leaks; the wedge
    default for org-internal contexts; or
-   (B) projected evidence - BBS-projected statements revealing only supported
-   fixed receipt slots while hiding the `metadata` slot
-   (`chio-selective-disclosure` 14-slot projection). That projection is not a
+   (B) projected evidence - Merkle-disclosed statements revealing only
+   supported fixed receipt slots while hiding the `metadata` slot
+   (`chio-selective-disclosure` salted SHA-256 Merkle commitment;
+   `TODO(pq-code)`: confirm the slot count, `message_count`). That projection is not a
    full receipt, checkpoint, or Finding semantic-evidence schema. Its profile
    may claim only the authenticated disclosed statements; receipt
    authenticity, checkpoint membership, hidden semantic inputs, and cost are

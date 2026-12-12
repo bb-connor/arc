@@ -11,7 +11,7 @@
 The SQLite receipt store re-validates the entire receipt history on every
 append. Each committed batch runs a full two-table projection scan plus a
 full checkpoint-chain rebuild (per-checkpoint signature checks, per-batch
-Merkle reconstruction, and roughly two Ed25519 verifications per historical
+Merkle reconstruction, and roughly two ML-DSA-87 verifications per historical
 receipt), and it does so inside the kernel-global receipt-store write lock.
 Checkpoint creation runs the same O(N) work synchronously on the request
 path, and many writes that should be serialized through the single writer
@@ -40,8 +40,9 @@ violates all of these as the log grows.
   `BTreeSet` set-equality) and `verify_latest_checkpoint_integrity` (a full
   chain rebuild) before every batch. At N receipts with batch size 100 that
   is N/100 checkpoint signature checks, N/100 Merkle rebuilds, and roughly
-  2N Ed25519 verifications per append. Impact: at ~1M receipts an append
-  implies ~2M signature verifications (minutes of CPU), so dispatch, health,
+  2N ML-DSA-87 verifications per append. Impact: at ~1M receipts an append
+  implies ~2M signature verifications (minutes of CPU) and re-reads about
+  2N 4,627-byte signatures, so dispatch, health,
   flush, and checkpoint creation collapse together and the kernel stops
   serving long before typical infrastructure data volumes.
 
@@ -399,7 +400,7 @@ fn verify_head_against_latest_checkpoint(
             // Deserialize the body only. parse_persisted_checkpoint_row would
             // run chio_kernel::checkpoint::validate_checkpoint
             // (checkpoint_validate.rs:271), which re-verifies the checkpoint
-            // signature; that would put one Ed25519 verify back on every
+            // signature; that would put one ML-DSA-87 verify back on every
             // append. The cached head was signature-checked at seed time.
             let persisted_body: KernelCheckpointBody =
                 serde_json::from_str(&row.statement_json)?;
@@ -642,7 +643,7 @@ Every mutable store open over one file can otherwise start an independent actor
 or reconciler. SQLite serializes transactions, but that does not serialize
 recovery ownership or fence stale workers. `chio-store-sqlite` therefore owns one
 shared `SqliteServingOwner` primitive used by receipt, budget/payment,
-obligation, outcome, FROST, and later mutable store modules.
+obligation, outcome, and later mutable store modules.
 
 The small `StoreMutationFence` value lives in `chio-core-types`; the SQLite crate
 constructs it, and backend-neutral store traits require it without depending on
@@ -710,7 +711,7 @@ Ownership tests cover privileged provision/reprovision and partial-provision
 crashes, missing lock inode, wrong owner/mode/link count, relative and absolute
 aliases, symlink and hardlink aliases, a renamed path, a copied database with the
 same UUID, lock-root and lock-inode replacement, and a stale external recovery
-owner. Receipt, budget/payment, obligation, and FROST mutation fixtures all reject
+owner. Receipt, budget/payment, and obligation mutation fixtures all reject
 a stale or cross-database fence. Exactly one mutable owner may start per database;
 every other open fails before a writer or reconciler exists.
 
@@ -738,7 +739,10 @@ none use `.unwrap()` or `.expect()`, satisfying the workspace clippy denies.
 ### Cost model
 
 Per append batch (batch size b, history N): current work is
-O(N) rows scanned + O(N/b) Merkle rebuilds + ~2N Ed25519 verifications.
+O(N) rows scanned + O(N/b) Merkle rebuilds + ~2N ML-DSA-87 verifications.
+Each verification reads a 4,627-byte signature, and the per-verify cost is
+measured after wave 1 and recorded in `bench/budgets.toml`
+(`TODO(pq-code)`: cite the measured ML-DSA-87 verify cost).
 Proposed work is O(b) inserts + O(1) latest-checkpoint row read + one digest
 compare + one indexed delta aggregate (`COUNT`/`MAX` scoped to
 `entry_seq > head.claim_log_max_seq`, so O(b) not O(N); an unscoped

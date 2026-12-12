@@ -3,6 +3,8 @@
 - Status: Accepted
 - Decision owner: protocol and enforcement lanes
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** DPoP proofs are ML-DSA-87 signatures over signing wrapper v2, carried in the request body, and name the agent key by `agent_key_id` (a `KeyId`), not a hex public key. Per-session Ed25519 keys and configurable signing backends are removed.
+
 ## Context
 
 Chio capability tokens are Bearer-style credentials: any holder can present

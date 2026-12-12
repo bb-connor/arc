@@ -1156,8 +1156,8 @@ Spending analytics and anomaly detection.
 - Public identity and wallet interoperability are now explicit instead of
   implied. Chio issues one public identity profile, one verifier-bound wallet-
   directory entry, one replay-safe wallet-routing manifest, and one
-  qualification matrix over `did:chio` plus bounded `did:web`, `did:key`, and
-  `did:jwk` compatibility inputs without turning public routing or directory
+  qualification matrix over `did:chio` (the only DID method Chio accepts)
+  without turning public routing or directory
   visibility into ambient trust or admission.
 - Shared reputation remains locally weighted. Independent issuers, per-issuer
   caps, oracle-weight ceilings, and corroborated blocking negative events keep
@@ -1221,7 +1221,9 @@ not as a replacement trust system.
   from `x-ms-runtime.claims.*` into the same typed workload-identity surface.
 - Chio's second and third concrete verifier adapters are AWS Nitro
   `COSE_Sign1` documents and Google Confidential VM JWTs. Nitro binds
-  certificate-anchored `ES384` measurements, freshness, optional nonce
+  certificate-anchored `ES384` measurements (a vendor quote chain,
+  boundary-register row 5 of [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+  section 15), freshness, optional nonce
   matching, and debug-mode denial; Google binds metadata-resolved `JWKS`
   verification, audience pinning, hardware-model assertions, secure-boot
   posture, and vendor claims under `claims.googleAttestation`.
@@ -1343,7 +1345,7 @@ multiple snapshots without comparing `generatedAt` values to detect stale reads.
 **Optional signed offline export** (`SignedComptrollerSurfaceReport`) is
 available for consumers that need to verify surface state offline or carry it to
 an external system. The signed export wraps the same `chio.comptroller.surface-report.v1`
-body with a kernel Ed25519 signature over canonical bytes. Consumers must verify
+body with a kernel ML-DSA-87 signature over signing wrapper v2. Consumers must verify
 the signature before trusting the body.
 
 Both paths are pinned to the same `spec/schemas/chio-comptroller/v1/surface-report.schema.json`

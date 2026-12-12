@@ -235,7 +235,7 @@ Each lane is a ladder of rungs. Each rung (and Lane REC as a whole) states one r
 **What exists on main.**
 
 - The passport, challenge and `trust federated-issue` chain is tested on one host.
-- `chio api protect` admits presented capabilities through `X-Chio-Capability` with a pinned `CHIO_TRUSTED_ISSUER_KEY`.
+- `chio api protect` admits capabilities presented once to `POST /v1/capabilities/present` and then referenced by the session-bound 32-byte handle in `X-Chio-Capability`, with a pinned `CHIO_TRUSTED_ISSUER_KEY` (an issuer KeyId).
 - `chio evidence export` and `chio evidence verify` work offline.
 
 **What does not hold up between two real operators.**
@@ -895,7 +895,7 @@ Dates are calendar dates only; a bare "Q2" is never used.
   | D5 | Still present; moved | Delegate handling is at `crates/platform/chio-store-sqlite/src/security_state/issuance_freeze.rs:1246`. Production queries use only `Issue` (`validation/issuance.rs:76`, `:123`); `Delegate` is constructed only in tests. |
   | D6 | Still present; moved | The `Guard` defaults are at `kernel/mod.rs:917` (`requires_dispatch_revalidation` returns `false`) and `:933` (`revalidate_before_dispatch` returns `Ok(())`). Dispatch runs a revalidation loop (`kernel/dispatch.rs:781-787`), but `ContainmentGuard` and `CapabilitySetSuspensionGuard` in `chio-security-kernel` override neither method. |
   | D7 | Still present | `approval.rs:15` still links the nonexistent `evaluate_tool_call_with_hitl`; `ApprovalGuard::new` has only test callers. |
-  | D11 | Still present | `chio-kernel/Cargo.toml:92` takes `chio-settle` with default `web3` (alloy, reqwest); `:106` takes `ureq`; `:53` takes `chio-core`. Sigstore arrives through `chio-weights` (`:81`) and `chio-attest-verify`, not `chio-core` as the register says. |
+  | D11 | Still present | `chio-kernel/Cargo.toml:92` takes `chio-settle` with default `web3` (alloy, reqwest); `:106` takes `ureq`; `:53` takes `chio-core`. The Sigstore dependency through `chio-weights` (`:81`) and `chio-attest-verify` is deleted by the chio-pq-1 cutover ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17). |
   | D12 | Still present | `crates/security/chio-security-types/src/ports/lineage.rs:294`; only test implementations exist. |
   | N2 | Still present; moved | `outcome.record_released()` runs right after dispatch, before finalization (`async_evaluation_core.rs:1768-1773`; nested `nested_flow_evaluation.rs:1517-1521`). |
   | N4 | Gate on main (#1262) | `scripts/check-escape-hatches.py` pins 112 hatches in `scripts/escape-hatch-inventory.json` (`85b74cf023`) and runs in CI's workspace structural gates step. The landing ledger still records the spec requirement as `open-acceptance`. |

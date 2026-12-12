@@ -7,8 +7,11 @@ distributed through GitHub Packages Maven by default.
 
 - `minSdk = 26`
 - `targetSdk = 34`
-- StrongBox is requested on API 28+ and falls back to TEE-backed
-  Android Keystore with a degraded `software` trust marker.
+- Signing keys are ML-DSA-87 keys held as 32-byte seeds by the Chio runtime.
+  Android Keystore and StrongBox cannot hold ML-DSA-87 keys, so no Chio signing
+  key is hardware-held. Play Integrity attestation is a third-party boundary
+  (boundary-register row 7,
+  [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 15).
 
 ## Build
 
@@ -29,4 +32,4 @@ available; the Rust error representation and FFI stay the same.
 `bash scripts/check-kotlin-mobile.sh` compiles the real `ChioKernel` wrapper and
 calls the native host library through generated Kotlin. It requires Rust and
 Java 21. This host ABI check does not replace Android AAR, emulator or device
-qualification, Play Integrity acceptance or hardware custody tests.
+qualification or Play Integrity acceptance tests.

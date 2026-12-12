@@ -7,7 +7,7 @@
 ## 0. Purpose
 
 Chio has strong EU AI Act and Colorado SB 24-205 coverage but gaps in FedRAMP
-(FIPS crypto), PCI DSS, and NIST AI RMF / ISO 42001 mapping. This document
+(no FIPS 140-3 validated module), PCI DSS, and NIST AI RMF / ISO 42001 mapping. This document
 plans the path from current state to multi-framework compliance readiness.
 
 This is a planning document, not a compliance mapping. Each framework section
@@ -37,16 +37,20 @@ records by default. Most compliance frameworks require "adequate logging" --
 Chio exceeds this with:
 
 - **Signed receipts.** Every tool invocation (allow or deny) produces an
-  Ed25519-signed `ChioReceipt` with capability ID, policy hash, content hash,
-  guard evidence, and kernel key reference.
+  ML-DSA-87-signed `ChioReceipt` (signing wrapper v2) with capability ID,
+  policy hash, content hash, guard evidence, and the kernel's `KeyId` as
+  `signer`.
 - **Merkle-committed checkpoints.** Receipt batches are committed to signed
   Merkle roots, enabling tamper-evident verification and individual inclusion
-  proofs without replaying the full log.
+  proofs without replaying the full log. Checkpoint heads carry an
+  SLH-DSA-SHA2-256s seal, so receipts under a sealed head stay provable
+  (`archive-verified`) after a break of ML-DSA.
 - **Session compliance certificates.** A single signed artifact proving an
   entire agent session operated within its authorized scope, budget, and
   guard constraints.
 - **DPoP proof-of-possession.** Per-invocation cryptographic binding between
-  the invoking agent's keypair and each tool call, preventing replay and
+  the invoking agent's ML-DSA-87 key (named by `agent_key_id`) and each tool
+  call, with the proof carried in the request body, preventing replay and
   ensuring attribution.
 - **Fail-closed evaluation.** Errors during guard evaluation produce deny
   receipts. The system never silently passes on error paths.
@@ -57,7 +61,7 @@ Chio exceeds this with:
 
 | Gap | Impact | Section |
 |-----|--------|---------|
-| Ed25519 is not FIPS 140-2/140-3 approved | Blocks FedRAMP, ITAR, some HIPAA deployments | Section 2 |
+| No FIPS 140-3 validated module (the suite's algorithms are FIPS 204 and FIPS 205) | Blocks FedRAMP, ITAR, some HIPAA deployments | Section 2 |
 | No PCI DSS control mapping | Blocks payment/fintech agent deployments | Section 3 |
 | No NIST AI RMF mapping document | Low effort, high impact for enterprise sales | Section 4 |
 | No ISO 42001 mapping document | Required for EU-adjacent enterprise procurement | Section 5 |
@@ -194,11 +198,11 @@ Chio's controls reduce the PCI DSS scope for the agent layer.
 | **Req 1: Network security controls** | Out of scope. Chio operates at application layer, not network layer. | Network segmentation is a deployment concern. Chio's sidecar architecture is compatible with network isolation but does not enforce it. |
 | **Req 2: Secure configurations** | Partial. `chio.yaml` defines kernel configuration. Unified configuration doc covers secure defaults. | No configuration hardening benchmark. Need a PCI-specific secure baseline config. |
 | **Req 3: Protect stored account data** | Partial. `QueryResultGuard` can redact PII patterns from tool results. Column constraints restrict which database columns agents can access. | Chio does not encrypt data at rest in its receipt store. Receipt content hashes do not contain raw cardholder data (SHA-256 of arguments), but guard evidence may contain tool output snippets. Need configurable redaction of guard evidence before persistence. |
-| **Req 4: Protect data in transit** | Chio sidecar and kernel HTTP endpoints support TLS. mTLS is documented for tool server connections. | No enforcement of minimum TLS version in Chio configuration. Need `min_tls_version: 1.2` config option. |
+| **Req 4: Protect data in transit** | Strong. Every Chio TLS configuration is built by `chio-tls` and is TLS 1.3 only. Chio-to-Chio links use `Profile::Chio` (`MLKEM1024`, ML-DSA-87 certificates); external listeners use `Profile::External` (`X25519MLKEM768` or `SECP384R1MLKEM1024`, WebPKI). | Database links are a boundary (register row 17): the driver can negotiate a classical group, so operators should use a private network or local socket. |
 | **Req 5: Protect from malicious software** | Out of scope. Chio governs tool access, not endpoint protection. | N/A |
 | **Req 6: Develop secure systems** | Partial. Chio uses `clippy -D warnings`, `unwrap_used = "deny"`, `expect_used = "deny"`. Canonical JSON (RFC 8785) for all signed payloads. | No formal SDLC documentation for PCI compliance. Need vulnerability disclosure policy and secure coding guidelines doc. |
 | **Req 7: Restrict access by business need** | Strong. Capability tokens scope access to specific tools, servers, and operations. Grants are time-bounded and revocable. Delegation chains enforce monotonic attenuation. | Need to document the mapping: capability tokens = logical access control, grants = role-based permissions, constraints = conditional access. |
-| **Req 8: Identify users and authenticate access** | Strong. DPoP proof-of-possession binds agent identity to every invocation. Capability tokens identify the subject (agent). `WorkloadIdentity` provides agent metadata. | Agent identity is cryptographic (Ed25519 keypairs), not user-credential-based. Need to document how Chio agent identity maps to PCI's "user identification" concept. |
+| **Req 8: Identify users and authenticate access** | Strong. DPoP proof-of-possession binds agent identity to every invocation. Capability tokens identify the subject (agent). `WorkloadIdentity` provides agent metadata. | Agent identity is cryptographic (ML-DSA-87 keys named by `KeyId`), not user-credential-based. Need to document how Chio agent identity maps to PCI's "user identification" concept. |
 | **Req 9: Restrict physical access** | Out of scope. Chio is software infrastructure. | N/A |
 | **Req 10: Log and monitor all access** | Strong. Every tool invocation produces a signed receipt. Merkle-committed checkpoints provide tamper evidence. Configurable retention with verifiable archival. Receipt dashboard (`chio trust serve`) provides monitoring. | Need real-time alerting integration (SIEM export). Receipt store supports reporting queries but no push-based alerting. |
 | **Req 11: Test security regularly** | Partial. `cargo test --workspace` covers functional tests. Guard integration tests cover policy enforcement. | No penetration testing program documented. No vulnerability scanning pipeline. |
@@ -209,7 +213,6 @@ Chio's controls reduce the PCI DSS scope for the agent layer.
 | Work Item | Effort | Priority |
 |-----------|--------|----------|
 | Guard evidence redaction before persistence (configurable) | Medium | P1 |
-| `min_tls_version` configuration option on HTTP endpoints | Small | P1 |
 | SIEM export adapter (Splunk, Datadog, Elastic) for receipt stream | Medium | P2 |
 | PCI-specific secure baseline configuration document | Small | P2 |
 | PCI DSS v4.0 formal mapping document (modeled on EU AI Act doc) | Small | P1 |
@@ -440,8 +443,8 @@ integrity for the governance layer.
 | C1 -- Confidentiality | PII guards, column constraints, `QueryResultGuard` redaction, capability scoping restricts tool access | Data classification, encryption at rest, key management, network encryption |
 
 Chio contributes access control and output filtering. Encryption at rest and
-key management are customer responsibilities (or require the FIPS/HSM work
-from section 2).
+key management are customer responsibilities (or require the validated-module
+and KMS or HSM work described in section 2).
 
 #### Privacy
 
@@ -480,7 +483,7 @@ patient databases, or clinical tool servers. Chio's controls map to several
 | 164.312(b) -- Audit controls | Hardware, software, procedural mechanisms to record and examine access | Signed receipts for every tool invocation. Merkle-committed checkpoints. Configurable retention. Evidence export. Compliance certificates. | Receipt store is the audit mechanism. Need HIPAA-specific audit report format. |
 | 164.312(c)(1) -- Integrity | Protect ePHI from improper alteration or destruction | Chio receipts are signed and Merkle-committed (tamper-evident). Content hash proves what was evaluated. Column constraints restrict write access. | Chio protects audit integrity, not ePHI integrity directly. ePHI integrity is the tool server's responsibility. |
 | 164.312(c)(2) -- Integrity | Mechanism to authenticate ePHI | Receipt signatures provide authentication of audit records. DPoP provides authentication of agent actions. | Chio authenticates governance artifacts, not ePHI itself. |
-| 164.312(d) -- Person or entity authentication | Verify identity of person/entity seeking access | DPoP proof-of-possession with Ed25519 keypair. Capability token issuer verification. Delegation chain validation. | "Person" authentication requires mapping agent identity to responsible human. Need agent-to-operator attribution chain. |
+| 164.312(d) -- Person or entity authentication | Verify identity of person/entity seeking access | DPoP proof-of-possession with the agent's ML-DSA-87 key, proof in the request body with `agent_key_id`. Capability token issuer verification. Delegation chain validation. | "Person" authentication requires mapping agent identity to responsible human. Need agent-to-operator attribution chain. |
 | 164.312(e)(1) -- Transmission security | Guard against unauthorized access to ePHI during transmission | Chio sidecar supports TLS for kernel-to-tool-server communication. mTLS documented for inter-service transport. | Chio does not inspect or govern the content of ePHI in transit. Tool server transport security is outside Chio's control. |
 | 164.312(e)(2) -- Transmission security | Encryption | TLS on Chio HTTP endpoints. | Need to enforce minimum TLS 1.2. Same as PCI DSS requirement. |
 
@@ -548,7 +551,7 @@ invocation boundary but has limited coverage of model-layer attacks.
 | LLM02 | **Insecure Output Handling** | Strong | `QueryResultGuard` inspects tool outputs post-invocation. PII pattern matching. Column redaction. `PostInvocationVerdict::Block` prevents unsafe outputs from reaching the agent. | Only covers outputs from governed tool servers. Direct LLM outputs (text generation without tool calls) are outside Chio's governance boundary. | Chio scope: tool output filtering. |
 | LLM03 | **Training Data Poisoning** | Out of scope | Chio does not govern model training. | N/A | Model-layer attack. |
 | LLM04 | **Model Denial of Service** | Out of scope | Chio does not govern inference compute. | Budget enforcement limits monetary cost of tool calls, which indirectly limits some DoS vectors (e.g., agent flooding an expensive API). | Model-layer attack. Chio provides indirect mitigation via budget controls. |
-| LLM05 | **Supply Chain Vulnerabilities** | Partial | `ToolManifest` with Ed25519-signed tool definitions. Manifest verification before tool registration. WASM guard module signing (proposed, not yet implemented). | Tool server code integrity is not verified by Chio -- only the manifest is signed. Chio does not govern the agent framework's dependency chain. | Chio scope: tool manifest integrity. |
+| LLM05 | **Supply Chain Vulnerabilities** | Partial | `ToolManifest` with ML-DSA-87-signed tool definitions. Manifest verification before tool registration. WASM guard module signing (proposed, not yet implemented). | Tool server code integrity is not verified by Chio -- only the manifest is signed. Chio does not govern the agent framework's dependency chain. | Chio scope: tool manifest integrity. |
 | LLM06 | **Sensitive Information Disclosure** | Strong | PII guards, column constraints, `QueryResultGuard` redaction, capability scoping (agents can only access authorized tools/servers). Guard evidence records sensitive data detection events. | Only covers governed tool interactions. Agent memory stores, conversation logs, and context windows are outside Chio's governance boundary (see REVIEW-FINDINGS section 1.2). | Chio scope: tool-boundary data leakage prevention. |
 | LLM07 | **Insecure Plugin Design** | Strong | This is Chio's core value proposition. Capability tokens scope plugin (tool) access. Constraints enforce conditional access. Guards validate arguments and results. Budget limits prevent runaway consumption. Delegation chains prevent privilege escalation. | Chio governs tool access but not tool implementation quality. A tool server with SQL injection vulnerabilities is still vulnerable even under Chio governance. | Chio scope: tool access governance. Tool implementation security: tool server's responsibility. |
 | LLM08 | **Excessive Agency** | Strong | Capability scoping limits what agents can do. Budget enforcement limits how much agents can spend. Time bounds limit how long agents can operate. Delegation attenuation prevents privilege escalation. Model constraints (proposed) limit which models can drive high-risk actions. | Plan-level evaluation (proposed in ARCHITECTURAL-EXTENSIONS.md) would further reduce excessive agency by validating multi-step plans before execution. Currently, evaluation is per-invocation. | Chio scope: per-invocation and session-level agency limits. |
@@ -684,7 +687,7 @@ evidence-package-eu-ai-act-2026-04-15/
   guards/
     guard-summary.json       # Active guards, evaluation counts, denial rates
     guard-evidence-sample.json  # Sample guard evidence records
-  signature.json             # Ed25519 signature over manifest.json
+  signature.json             # ML-DSA-87 signature (sig1.) over manifest.json
 ```
 
 ### 10.4 `SignedExportEnvelope` Integration
@@ -773,10 +776,7 @@ framework-specific mapping documents.
 
 | Work Item | Section | Effort | Dependencies |
 |-----------|---------|--------|--------------|
-| `SigningBackend` trait abstraction | 2.5 | Small | None |
-| `aws-lc-rs` FIPS backend | 2.3 | Medium | `SigningBackend` trait |
 | Guard evidence redaction (configurable) | 3.3, 7.5 | Medium | None |
-| `min_tls_version` configuration | 3.3 | Small | None |
 | NIST AI RMF mapping document | 4.4 | Small | None |
 | ISO 42001 mapping document | 5.4 | Medium | None |
 | SOC 2 mapping document | 6.3 | Medium | None |
@@ -791,8 +791,7 @@ These items close gaps identified in the mappings and add automation.
 
 | Work Item | Section | Effort | Dependencies |
 |-----------|---------|--------|--------------|
-| P-256/P-384 algorithm support | 2.2 | Medium | `SigningBackend` trait |
-| Vault Transit + AWS KMS backends | 2.4 | Medium | `SigningBackend` trait |
+| Vault Transit + AWS KMS signers behind the `Signer` trait (separate project; Vault ML-DSA-87 support unchecked) | 2.4 | Medium | None |
 | `chio-risk` crate (basic scoring) | 4.3 | Medium | None |
 | Risk score on compliance certificates | 4.3 | Small | `chio-risk` crate |
 | SIEM export adapter | 3.3 | Medium | None |
@@ -815,9 +814,7 @@ These items close gaps identified in the mappings and add automation.
 
 ```
 Phase 1 (immediate):
-  SigningBackend trait --> aws-lc-rs backend
   Guard evidence redaction
-  min_tls_version config
   Global kill switch (parallel, already planned)
 
 Phase 2 (mapping documents, parallel):
@@ -832,7 +829,6 @@ Phase 3 (scoring and automation):
   chio-risk crate
   SIEM export adapter
   chio certify framework command
-  P-256/P-384 algorithm support
   HSM backends (Vault, AWS KMS)
 
 Phase 4 (continuous compliance):
@@ -848,8 +844,9 @@ Phase 4 (continuous compliance):
 
 This roadmap is complete when:
 
-1. Chio ships with a FIPS-validated cryptographic backend behind a feature
-   flag, and HSM integration for key storage in production deployments.
+1. Mappings state that Chio uses FIPS 204 and FIPS 205 algorithms and make no
+   FIPS 140-3 validation claim (section 2.5), and KMS or HSM custody is
+   available for the operator key in production deployments.
 2. Formal mapping documents exist for all nine frameworks listed in section
    1.3, each with the same structure as the existing EU AI Act and Colorado
    SB 24-205 mapping documents.

@@ -85,7 +85,7 @@ async with ChioClient() as client:
         ),
     ])
     token = await client.create_capability(
-        subject="<hex-ed25519-pubkey>",
+        subject="<agent-key-id-hex>",
         scope=scope,
         ttl_seconds=3600,
     )
@@ -182,18 +182,18 @@ chain_valid = await client.verify_receipt_chain([receipt1, receipt2, receipt3])
 
 All models use Pydantic v2 and match the Rust kernel's canonical JSON format.
 
-**CapabilityToken** -- Ed25519-signed, scoped, time-bounded capability token.
+**CapabilityToken** -- ML-DSA-87-signed, scoped, time-bounded capability token.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | `str` | Unique token identifier |
-| `issuer` | `str` | Hex-encoded Ed25519 public key of the issuer |
-| `subject` | `str` | Hex-encoded Ed25519 public key of the agent |
+| `issuer` | `str` | `KeyId` of the issuer (64 lowercase hex) |
+| `subject` | `str` | `KeyId` of the agent (64 lowercase hex) |
 | `scope` | `ChioScope` | What this token authorizes |
 | `issued_at` | `int` | Unix timestamp |
 | `expires_at` | `int` | Unix timestamp |
 | `delegation_chain` | `list[DelegationLink]` | Delegation history |
-| `signature` | `str` | Hex-encoded Ed25519 signature |
+| `signature` | `str` | ML-DSA-87 signature over signing wrapper v2, as `sig1.` text |
 
 **ChioReceipt** -- signed proof for a tool-call evaluation. It is execution
 authorization only when `receipt_kind == "mediated_decision"`,
@@ -211,8 +211,8 @@ authorization only when `receipt_kind == "mediated_decision"`,
 | `content_hash` | `str` | SHA-256 of canonical request content |
 | `policy_hash` | `str` | Hash of the policy set used |
 | `evidence` | `list[GuardEvidence]` | Per-guard evaluation evidence |
-| `kernel_key` | `str` | Kernel's Ed25519 public key |
-| `signature` | `str` | Ed25519 signature over the receipt |
+| `signer` | `str` | `KeyId` of the kernel's receipt key (64 lowercase hex) |
+| `signature` | `str` | ML-DSA-87 signature over signing wrapper v2, as `sig1.` text |
 
 **HttpReceipt** -- signed receipt for HTTP request evaluation.
 
@@ -229,8 +229,15 @@ authorization only when `receipt_kind == "mediated_decision"`,
 | `timestamp` | `int` | Unix timestamp |
 | `content_hash` | `str` | SHA-256 of canonical request content |
 | `policy_hash` | `str` | Policy set hash |
-| `kernel_key` | `str` | Kernel's Ed25519 public key |
-| `signature` | `str` | Ed25519 signature |
+| `signer` | `str` | `KeyId` of the kernel's receipt key (64 lowercase hex) |
+| `signature` | `str` | ML-DSA-87 signature over signing wrapper v2, as `sig1.` text |
+
+No model carries an algorithm field. A verifier resolves each `KeyId` to a
+`pk1.` key from its pinned configuration, the key directory, or the unsigned
+`keys` side table beside the artifact
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5.2). `TODO(pq-code)`:
+confirm the field names against the regenerated Pydantic models, including
+whether `HttpReceipt` uses `signer`.
 
 **ChioPassthrough** -- explicit fail-open degraded state for HTTP integrations.
 
@@ -436,7 +443,7 @@ pip install chio-fastapi
 
 **`@chio_requires(server_id, tool_name, operations=None)`**
 
-Enforces that the request carries a valid Chio capability token (via `X-Chio-Capability` header or `chio_capability` query parameter) authorizing the specified server/tool/operations.
+Enforces that the request carries a presented Chio capability (the 32-byte handle from `POST /v1/capabilities/present`, in the `X-Chio-Capability` header) authorizing the specified server/tool/operations.
 
 ```python
 from fastapi import FastAPI, Request

@@ -20,7 +20,7 @@ Drafted -> HostSigned -> Cosigned -> EnvelopeVerified
 ```
 
 The types encode call ordering. Hand-written handlers continue to own
-canonical statement construction, Ed25519 signing, the bilateral co-signing
+canonical statement construction, ML-DSA-87 signing, the bilateral co-signing
 trait call, peer signature verification, envelope assembly, and strict DSSE
 verification. No wire type or serialized byte shape changed.
 

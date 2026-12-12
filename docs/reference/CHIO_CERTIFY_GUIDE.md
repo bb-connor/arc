@@ -9,7 +9,7 @@ The current surface is intentionally narrow but now covers the operator loop:
 
 - it evaluates an explicit conformance scenario/result corpus
 - it applies one fail-closed criteria profile, `conformance-all-pass-v1`
-- it signs the resulting artifact with an operator-controlled Ed25519 key
+- it signs the resulting artifact with an operator-controlled ML-DSA-87 key
 - it can verify a signed artifact locally
 - it can publish, list, get, resolve, and revoke signed artifacts in a local
   or trust-control-backed registry
@@ -36,8 +36,10 @@ chio certify check \
   --report-output target/release-qualification/conformance/mcp_core/certification-report.md \
   --tool-server-id demo-server \
   --tool-server-name "Demo Server" \
-  --signing-seed-file .chio/certify-ed25519.seed
+  --signing-seed-file .chio/certify.seed
 ```
+
+The seed file holds the signer's 32-byte ML-DSA-87 seed.
 
 Verify one artifact:
 
@@ -114,10 +116,15 @@ The generated JSON artifact contains:
 - summary counts across the evaluated corpus
 - explicit findings for partial coverage, unknown scenarios, and non-pass results
 - normalized SHA-256 digests of the loaded scenarios, results, and generated report
-- the signer's public key and the Ed25519 signature over the canonical JSON body
+- the signer's `KeyId` and an ML-DSA-87 signature (`sig1.`) over signing
+  wrapper v2 under `chio.certify.check.v1`
 
-The artifact is portable: a verifier only needs the body, signature, and public
-key to validate integrity.
+The artifact is portable: a verifier needs the body, the signature, and the
+signer's `pk1.` key (from its pinned configuration, the key directory, or the
+unsigned `keys` side table beside the artifact) to validate integrity. It must
+also trust that key id for the certification role.
+`TODO(pq-code)`: confirm the signer member name and the role that signs
+`chio.certify.check.v1`.
 
 ## Registry Model
 

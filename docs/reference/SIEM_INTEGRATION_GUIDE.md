@@ -75,7 +75,7 @@ manager.add_exporter(Box::new(exporter));
 
 The exporter POSTs newline-separated JSON event envelopes to `{endpoint}/services/collector/event`. Each envelope wraps the full `ChioReceipt` JSON under the `"event"` key with `time`, `sourcetype`, and optional `index`/`host` fields.
 
-The `Authorization` header is `Splunk {hec_token}`. TLS is handled by `reqwest` with the system's native certificate store.
+The `Authorization` header is `Splunk {hec_token}`. The exporter's TLS configuration comes from `chio-tls` with `Profile::External`: TLS 1.3, the hybrid key-exchange group `X25519MLKEM768` or `SECP384R1MLKEM1024`, and WebPKI roots ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 13). The SIEM's certificate chain is boundary-register row 12. `TODO(pq-code)`: confirm the root store (`webpki-roots` or the native store) that `chio-tls` uses for exporters.
 
 ## Elasticsearch Bulk Setup
 

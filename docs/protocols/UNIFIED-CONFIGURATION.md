@@ -69,10 +69,11 @@ convention and, in the proposed runtime flow, would be loaded via
 # chio.yaml -- unified Chio configuration
 
 kernel:
-  # Path to an Ed25519 keypair file (PEM or raw 64-byte seed+pubkey).
+  # Path to an ML-DSA-87 seed file: the 32-byte FIPS 204 seed as 64 hex
+  # characters, or PKCS#8 with the seed-only choice of RFC 9881.
   # Used by the kernel for signing receipts and issuing capabilities.
-  # All adapters derive their public_key from this keypair automatically.
-  keypair: ./keys/chio-kernel.ed25519
+  # All adapters derive their signer key id from this key automatically.
+  keypair: ./keys/chio-kernel.mldsa87.seed
 
   # SHA-256 hash of the active guard policy file, or the path to the
   # policy file (the loader computes the hash).
@@ -85,8 +86,9 @@ kernel:
     - secret-leak
     - velocity
 
-  # Trusted CA public keys (hex-encoded Ed25519). Capabilities signed
-  # by these keys are accepted without further verification.
+  # Trusted capability-issuer keys as `pk1.` ML-DSA-87 public keys. The
+  # loader recomputes each key id and pins it for the Capability role.
+  # Capabilities whose `issuer` key id matches are accepted.
   ca_public_keys: []
 
   max_delegation_depth: 5
@@ -225,14 +227,14 @@ pub struct ChioConfig {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelSection {
-    /// Path to the Ed25519 keypair file.
+    /// Path to the ML-DSA-87 seed file (32-byte seed).
     pub keypair: PathBuf,
     /// Path to the policy file (hash computed at load time).
     pub policy: Option<PathBuf>,
     /// Ordered guard names.
     #[serde(default)]
     pub guards: Vec<String>,
-    /// Trusted CA public keys (hex-encoded).
+    /// Trusted capability-issuer keys (`pk1.` encoding).
     #[serde(default)]
     pub ca_public_keys: Vec<String>,
     #[serde(default = "default_max_delegation_depth")]
@@ -518,12 +520,12 @@ fields (integers, booleans) cannot contain variable references.
 
 ## 6. Key Management
 
-The `kernel.keypair` path points to a single Ed25519 keypair file. This keypair
-is the kernel's signing identity and is used for:
+The `kernel.keypair` path points to a single ML-DSA-87 seed file. The key
+derived from this seed is the kernel's signing identity and is used for:
 
 - Signing receipts
 - Issuing capability tokens
-- Generating the `public_key` field for all adapter manifests
+- Naming the signer, by `KeyId`, in all adapter manifests
 
 This single-keypair model is the **default local profile**, not the entire Chio
 trust model. Production hosted deployments may separate trust roots, kernel
@@ -534,21 +536,28 @@ bundles. See `TRUST-MODEL-AND-KEY-MANAGEMENT.md` for the broader model.
 
 1. Read the file at `kernel.keypair` (resolved relative to the config file's
    parent directory).
-2. Detect format: PEM (`-----BEGIN PRIVATE KEY-----`) or raw 64-byte
-   seed-plus-public-key.
-3. Validate that the public key derived from the seed matches the trailing 32
-   bytes (for raw format) or the embedded public key (for PEM).
+2. Detect format: PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`) with the
+   seed-only choice of RFC 9881, or the 32-byte seed as 64 hex characters.
+   An expanded private key is refused.
+3. Derive the ML-DSA-87 key pair from the seed and compute its `KeyId`
+   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5).
 4. On failure, return `ConfigError::InvalidKeypair` with a descriptive message.
+
+The single-node profile may derive one seed per authority role from this root
+seed with HKDF-SHA-512 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8.1).
+Each role still has its own key id.
 
 ### Per-adapter public key
 
 Adapters do not declare their own `public_key` in the unified config. The
-loader extracts the public key from the loaded keypair and injects it into
-each adapter's programmatic config struct automatically:
+loader computes the key id of the loaded key and injects it into each
+adapter's programmatic config struct automatically. Signed manifests carry the
+key id, not the 2,592-byte public key. `TODO(pq-code)`: confirm the adapter
+config member name and the `KeyId` text accessor.
 
 ```rust
 let keypair = load_keypair(&config.kernel.keypair)?;
-let public_key_hex = keypair.public_key().to_hex();
+let signer_key_id_hex = keypair.key_id().to_hex();
 
 // Injected into McpAdapterConfig, A2aAdapterConfig, AcpProxyConfig
 ```
@@ -650,7 +659,7 @@ A valid config requires only the kernel section and at least one adapter:
 
 ```yaml
 kernel:
-  keypair: ./keys/dev.ed25519
+  keypair: ./keys/dev.mldsa87.seed
 
 adapters:
   mcp:
@@ -676,7 +685,7 @@ let mcp_config = McpAdapterConfig {
     server_id: "mcp-fs".into(),
     server_name: "Filesystem".into(),
     server_version: "1.0.0".into(),
-    public_key: keypair.public_key().to_hex(),
+    public_key: keypair.key_id().to_hex(),
 };
 let adapter = McpAdapter::from_command("npx", &["-y", "server-fs"], mcp_config)?;
 ```
@@ -692,7 +701,7 @@ impl ChioConfig {
     /// the kernel and adapters expect.
     pub fn into_runtime(self) -> Result<ChioRuntime, ConfigError> {
         let keypair = load_keypair(&self.kernel.keypair)?;
-        let public_key_hex = keypair.public_key().to_hex();
+        let signer_key_id_hex = keypair.key_id().to_hex();
 
         let mcp_adapters: Vec<McpAdapterConfig> = self.adapters.mcp
             .iter()
@@ -701,7 +710,7 @@ impl ChioConfig {
                 server_name: entry.name.clone()
                     .unwrap_or_else(|| entry.id.clone()),
                 server_version: entry.version.clone(),
-                public_key: public_key_hex.clone(),
+                public_key: signer_key_id_hex.clone(),
             })
             .collect();
 
@@ -710,7 +719,7 @@ impl ChioConfig {
             .map(|entry| {
                 let mut config = A2aAdapterConfig::new(
                     &entry.agent_card_url,
-                    &public_key_hex,
+                    &signer_key_id_hex,
                 )
                 .with_timeout(Duration::from_secs(entry.timeout_secs))
                 .with_server_id(&entry.id)
@@ -733,7 +742,7 @@ impl ChioConfig {
             .map(|entry| {
                 let mut config = AcpProxyConfig::new(
                     &entry.command,
-                    &public_key_hex,
+                    &signer_key_id_hex,
                 )
                 .with_server_id(&entry.id)
                 .with_agent_args(entry.args.clone());

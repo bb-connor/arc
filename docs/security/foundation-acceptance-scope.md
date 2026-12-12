@@ -157,6 +157,12 @@ Both full PostgreSQL native scenarios, fresh source review, complete trusted
 execution/publication, strict merge-context activation and protected merge
 remain mandatory. The failed and cancelled attempts retain those outcomes.
 
+The PostgreSQL TLS link in both runs is a database link, boundary-register
+row 17 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). The driver uses its
+default groups and can negotiate a classical group if the server offers nothing
+else. Reach the database over a private network or a local socket, and run a
+server built against OpenSSL 3.5 or later (section 13).
+
 A foundation merge establishes only the reviewed and executed foundation
 contract for its named source and supported profile. It is not full roadmap
 completion, hardware quote verification, a FIPS-validated executable, complete

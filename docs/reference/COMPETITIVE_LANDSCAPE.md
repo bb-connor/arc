@@ -299,7 +299,7 @@ the UCAN spec (ucanto).
 | Revocation | UCAN Revocation spec defines MUST-level cascade semantics (all derivatives must be marked invalid). Adoption is growing but not yet universal across implementations. |
 
 **Differences from Chio:**
-- UCAN tokens are JWTs; Chio uses Ed25519 over canonical JSON (deterministic signing, no JWT header ambiguity).
+- UCAN tokens are JWTs; Chio signs ML-DSA-87 over signing wrapper v2, which binds the schema id and the canonical JSON body (no JWT header and no algorithm field).
 - UCAN has no kernel/TCB concept -- the verifier is the resource server, which may also be the tool. Chio separates enforcement from tool execution.
 - UCAN receipts are optional; Chio receipts are mandatory for every decision (allow and deny).
 - UCAN has no formal verification of safety properties.
@@ -391,7 +391,7 @@ systems, not attestation systems.
 
 | Dimension | A2A | MCP | ANP | Stripe ACP-Commerce | AP2 | x402 | IETF AIMS | UCAN | Chio |
 |-----------|-----|-----|-----|------------|-----|------|-----------|------|------|
-| **Cryptographic identity** | Partial (signed Agent Cards) | Partial (OAuth 2.1) | Yes (DID) | -- | -- | Yes (wallet) | Yes (SPIFFE) | Yes (DID) | Yes (Ed25519; SPIFFE-compatible ID format) |
+| **Cryptographic identity** | Partial (signed Agent Cards) | Partial (OAuth 2.1) | Yes (DID) | -- | -- | Yes (wallet) | Yes (SPIFFE) | Yes (DID) | Yes (ML-DSA-87 keys named by `did:chio:<KeyId>`; SPIFFE-compatible ID format) |
 | **Scoped capability tokens** | -- | -- | -- | Partial (payment) | Yes (payment) | -- | Partial (OAuth) | Yes | Yes |
 | **Delegation chains** | -- | -- | -- | -- | Partial (VDC) | -- | -- | Yes | Yes |
 | **Cascade revocation** | -- | -- | -- | -- | -- | -- | -- | Yes (spec-level) | Yes |
@@ -452,7 +452,7 @@ automatically invalidate downstream tokens issued via token exchange.
 
 Every kernel decision -- allow or deny -- produces a signed ChioReceipt
 containing the capability ID, tool name, action, decision, content hash,
-policy hash, per-guard evidence, and the kernel's Ed25519 signature. Receipts
+policy hash, per-guard evidence, and the kernel's ML-DSA-87 signature. Receipts
 are stored as signed audit artifacts with checkpoint and export support.
 
 This is not ordinary logging. OTel traces (MCP's approach) are mutable,
@@ -490,8 +490,9 @@ than on proof branding alone.
 ### 7.5 Subject-Bound Tokens via DPoP
 
 Chio capability tokens carry a subject field binding them to the presenting
-agent's Ed25519 key; this binding is checked at validation time. The protocol
-spec also defines per-invocation DPoP proofs (adapted from RFC 9449), and the
+agent's ML-DSA-87 key id; this binding is checked at validation time. The protocol
+spec also defines per-invocation DPoP proofs (adapted from RFC 9449, carried
+in the request body with `agent_key_id`), and the
 runtime can require PoP on selected grants. That makes replay materially
 harder on those bounded paths, but the bounded release does not claim that all
 capabilities are universally sender-constrained or useless if stolen.
@@ -526,7 +527,7 @@ The competitive landscape splits into three silos:
 3. **Identity standards** (AIMS, UCAN, SPIFFE) define who agents are but not
    what scoped authority they hold or how to attest their actions.
 
-In Chio a single token expresses identity (subject-bound Ed25519 key),
+In Chio a single token expresses identity (subject-bound ML-DSA-87 key id),
 authorization (scoped tool grants with argument constraints) and economic
 limits (invocation budgets). The kernel signs a receipt for every decision it
 makes under that token.

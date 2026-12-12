@@ -33,7 +33,8 @@ details and transaction context.
 The profile now also makes sender-constrained semantics explicit:
 
 - every row carries `senderConstraint.subjectKey`
-- DPoP is reflected only when the matched grant required it
+- DPoP is reflected only when the matched grant required it. A Chio DPoP
+  proof travels in the request body and names its signer by `agent_key_id`
 - runtime assurance and delegated call-chain context remain visible as
   sender-bound conditions rather than a second mutable trust document
 
@@ -43,7 +44,9 @@ The hosted edge now uses the same profile at request time:
   `chio_transaction_context`
 - the request must carry a `resource` parameter matching the protected
   resource metadata
-- the issued access token echoes the same bounded request-time contract
+- the issued access token is an opaque 32-byte handle bound to the grant's
+  `cnf`. It carries no claims: the bounded request-time contract is stored
+  server-side and checked on every lookup
 - approval tokens, Chio capabilities, and reviewer packs remain audit or review
   artifacts rather than alternate bearer tokens
 
@@ -58,7 +61,9 @@ chio --json --receipt-db receipts.sqlite3 \
   --limit 20
 ```
 
-Remote trust-control equivalent:
+Remote trust-control equivalent. `$TOKEN` here is a trust-control bearer
+credential secret ([TRUST_CONTROL_ACCESS.md](TRUST_CONTROL_ACCESS.md)), not a
+Chio capability or OAuth access token:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \

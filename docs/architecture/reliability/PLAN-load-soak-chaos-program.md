@@ -184,7 +184,7 @@ xtask handlers `handle_attack_simulation` and `handle_chaos`
 (schema-validate the committed docs) and `run_runtime_cargo_tests`. Executed per PR by the
 `chio-runtime.yml` matrix legs (`capability: [..., attack-simulation, chaos]`). A fixture such
 as `chaos-run-receipt-log-unavailable.json` carries `status: "passed"`, `failure_injected:
-"append-only receipt log cannot commit terminal status"`, real-looking digests, and an ed25519
+"append-only receipt log cannot commit terminal status"`, real-looking digests, and an ML-DSA-87
 `signature`, but no harness injects that fault. The transaction-passport verifier consumes it:
 `crates/platform/chio-transaction-passport/src/runtime_security.rs` parses `chaos_reports` by
 role and calls `validate_chaos_run_report`, which (in `.../runtime_security/artifacts.rs`)

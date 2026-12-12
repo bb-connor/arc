@@ -53,7 +53,7 @@ an IPC write sends no bytes.
 | Broker administration, capture and watermark issuance | Explicit seconds or milliseconds | Existing transport deadlines | Refuse issuance or dispatch |
 | External guard cache, limiter and breaker | Clock health only | Monotonic nanoseconds | Miss, deny acquisition, or remain open |
 | Financial lifecycle and Finding admission | Seconds | None | Reject freshness evaluation |
-| FROST coordination | Milliseconds | None | Refuse control operation |
+| Quorum-certificate collection | Milliseconds | None | Refuse control operation |
 
 The original portable, keyring and external-guard clock traits are removed.
 Other migrated adapters re-export this same trait. Durable Finding status time

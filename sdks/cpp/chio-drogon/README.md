@@ -46,8 +46,8 @@ int main() {
 - The body hash is computed over Drogon's raw request body bytes.
 - Only `Options::selected_headers` are copied into `ChioHttpRequest.headers`.
 - `Authorization`, `Cookie`, `X-Api-Key`, and `X-Chio-Capability` are never copied into `ChioHttpRequest.headers`, even if selected.
-- Capability tokens are extracted from `X-Chio-Capability` or the `chio_capability` query parameter and forwarded to the Chio evaluator as the raw capability token.
-- `chio_capability` is not copied into `ChioHttpRequest.query`.
+- The middleware reads a capability handle from the `X-Chio-Capability` header only and forwards it to the sidecar unchanged. It does not parse, validate or log the handle. A capability is never read from a query parameter.
+- A `POST` to `/v1/capabilities/present` is handled by the middleware and never reaches the application. The middleware relays the token in the body, with the caller identity, to the sidecar's `POST /chio/capabilities/present` and returns the sidecar's answer, which carries the handle. Send that handle in `X-Chio-Capability` on later requests. `TODO(pq-code)`: confirm the relay status codes against card a8a-3.
 - If `chio-drogon` vendors the sibling `chio-cpp` project, it enables the optional libcurl transport for the default sidecar client. Package consumers can still pass a custom `Options::transport`.
 
 After an allowed evaluation, handlers can read the sidecar receipt id:

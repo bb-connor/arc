@@ -37,7 +37,7 @@ when the tab has no stored token.
 
 The left sidebar exposes the following filters:
 
-- **Agent Subject**: hex-encoded Ed25519 public key; shows only receipts belonging to that agent's capability tokens
+- **Agent Subject**: the agent's `KeyId` (64 lowercase hex); shows only receipts belonging to that agent's capability tokens
 - **Tool Server**: exact match on the tool server name
 - **Tool Name**: exact match on the tool name
 - **Outcome**: `allow`, `deny`, `cancelled`, or `incomplete`

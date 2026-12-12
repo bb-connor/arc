@@ -81,8 +81,17 @@ same governed semantics:
 
 - authorization request parameter: `authorization_details`
 - authorization request parameter: `chio_transaction_context`
-- access-token claim: `authorization_details`
-- access-token claim: `chio_transaction_context`
+- stored access-token claim: `authorization_details`
+- stored access-token claim: `chio_transaction_context`
+
+A Chio access token is an opaque, random 32-byte handle. It is not a JWT and
+carries no claims. The authorization server stores the claims server-side,
+keyed by a hash of the handle, and binds the handle to the grant's `cnf`. The
+resource server reads the claims by looking the handle up on every request,
+and refuses a handle whose `cnf` binding does not match the presenter
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). `TODO(pq-code)`: the
+handle store schema and the lookup interface, from the opaque-handle card
+(a8b).
 
 The request-time contract accepts only Chio's documented governed detail types:
 
@@ -91,7 +100,7 @@ The request-time contract accepts only Chio's documented governed detail types:
 - `chio_governed_metered_billing`
 
 At least one `chio_governed_tool` row must be present, because Chio does not
-admit a commerce-only or metered-only bearer token with no governed action.
+admit a commerce-only or metered-only access token with no governed action.
 
 Hosted request-time authorization remains derived and bounded:
 
@@ -128,16 +137,20 @@ The same request may also opt into one bounded sender-constrained contract:
 - `chio_sender_mtls_thumbprint_sha256`
 - `chio_sender_attestation_sha256`
 
-When Chio issues a token from that request, it carries the accepted sender
-binding forward through `cnf`:
+When Chio issues an access-token handle from that request, it stores the
+accepted sender binding as the handle's `cnf`:
 
 - `cnf["x5t#S256"]`
 - `cnf.chioAttestationSha256`
 
-Chio DPoP sender binding is refused. `chio_sender_dpop_public_key` is refused as
-`invalid_request`; a token whose `cnf` carries `chioSenderKey`, and any
-request presenting a `DPoP` header, is refused with
-`urn:chio:error:transport:dpop-sender-proof-unavailable`.
+RFC 9449 DPoP sender binding is refused. `chio_sender_dpop_public_key` is
+refused as `invalid_request`; a grant whose `cnf` carries `chioSenderKey`, and
+any request presenting a `DPoP` header, is refused with
+`urn:chio:error:transport:dpop-sender-proof-unavailable`. Chio's own invocation
+proofs (`chio.dpop_proof.v1`) are a separate mechanism: they are ML-DSA-87
+signed, name the agent key by `agent_key_id`, and travel in the request body,
+never in a header. `TODO(pq-code)`: confirm the error code and the proof
+schema id after the body-carried proof change.
 
 ## Resource Binding
 
@@ -146,8 +159,9 @@ Any future hosted OAuth-family edge must make resource binding explicit:
 - protected-resource metadata publishes one canonical `resource`
 - authorization requests must include `resource`
 - that request-time `resource` must match the protected-resource metadata
-- bearer tokens must carry `aud`, `resource`, or both, and the runtime
-  verifier requires one of them to match the protected resource
+- the stored claims of an access-token handle must record `aud`, `resource`,
+  or both, and the runtime verifier requires one of them to match the
+  protected resource
 
 This keeps authorization-server metadata, protected-resource metadata, and
 runtime admission aligned instead of allowing one metadata story and a
@@ -163,12 +177,13 @@ alignment used by Chio's portable credential metadata:
     claim sets the standards-facing profile is willing to recognize
 - `portableIdentityBinding`
   - portable subject claim: `sub`
-  - subject confirmation material: `cnf.jwk`
+  - subject confirmation material: `cnf.jwk`, an RFC 9964 `AKP` JWK for an
+    ML-DSA-87 key
   - Chio subject provenance claim: `chio_subject_did`
   - portable issuer claim: `iss`
   - Chio issuer provenance claim: `chio_issuer_dids`
   - Chio enterprise provenance claim: `chio_enterprise_identity_provenance`
-  - Chio provenance anchor: `did:chio`
+  - Chio provenance anchor: `did:chio:<KeyId>`
 - `governedAuthBinding`
   - authoritative source: `metadata.governed_transaction`
   - governed intent binding fields: `intentId`, `intentHash`
@@ -193,15 +208,15 @@ Chio's enterprise authorization profile now makes sender binding explicit per
 row in `senderConstraint`:
 
 - `subjectKey`
-  - the subject key bound to the capability that authorized the governed
-    action
+  - the KeyId of the subject key bound to the capability that authorized the
+    governed action
 - `subjectKeySource`
   - `receipt_attribution` when the receipt carried explicit attribution
   - `capability_snapshot` when the subject key came from persisted capability
     lineage
 - `issuerKey`
-  - the issuer key bound to the capability lineage that authorized the
-    governed action
+  - the KeyId of the issuer key bound to the capability lineage that
+    authorized the governed action
 - `issuerKeySource`
   - `receipt_attribution` when the receipt carried explicit issuer attribution
   - `capability_snapshot` when the issuer key came from persisted capability
@@ -222,8 +237,8 @@ Chio's sender-binding story is therefore:
 
 - every projected governed action is bound to one capability subject key
 - every projected governed action is also bound to one capability issuer key
-- DPoP may be required either by the matched grant or by explicit request-time
-  sender binding
+- a Chio invocation proof (in the request body, with `agent_key_id`) may be
+  required by the matched grant
 - mTLS thumbprint continuity is supported as an explicit request-time sender
   binding
 - attestation binding is only a confirmation of already-carried runtime
@@ -231,7 +246,7 @@ Chio's sender-binding story is therefore:
   `transactionContext.runtimeAssuranceSchema`,
   `transactionContext.runtimeAssuranceVerifierFamily`,
   `transactionContext.runtimeAssuranceEvidenceSha256`, and must be paired
-  with DPoP or mTLS
+  with a Chio invocation proof or mTLS
 - attestation alone never authorizes a sender
 - missing, stale, replayed, or mismatched sender proofs fail closed
 - runtime assurance and delegated call-chain context are visible as additional
@@ -241,7 +256,8 @@ Chio's sender-binding story is therefore:
 
 Chio now publishes an explicit runtime-versus-audit artifact boundary:
 
-- access tokens are runtime-admission artifacts
+- access-token handles are runtime-admission artifacts; they never carry
+  claims and never travel as a signed token
 - approval tokens are not runtime-admission artifacts by themselves
 - Chio capabilities are not OAuth bearer artifacts
 - reviewer evidence packages are not runtime-admission artifacts
@@ -265,7 +281,7 @@ Both documents now publish `chio_authorization_profile`, which mirrors the
 canonical profile id/schema plus:
 
 - sender-constraint expectations
-- request-time parameter and access-token-claim names
+- request-time parameter and stored access-token-claim names
 - resource indicator and audience-binding rules
 - explicit runtime-versus-audit artifact boundaries
 
@@ -283,8 +299,8 @@ Chio does not emit the profile when:
 - approval fields are partially present and cannot be tied back to one
   approval token
 - delegated call-chain context is malformed
-- sender binding cannot be resolved to one subject key
-- sender binding cannot be resolved to one issuer key
+- sender binding cannot be resolved to one subject KeyId
+- sender binding cannot be resolved to one issuer KeyId
 - receipt and capability-lineage subject or issuer keys disagree
 - capability snapshot grant scope is missing or cannot resolve the matched
   governed action

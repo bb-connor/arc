@@ -7,15 +7,17 @@ sidecar evaluation.
 The public API is native C++: `std::string`, `std::string_view`, `std::vector`,
 RAII-owned objects, and a user-supplied `HttpTransport`. Rust is used only
 behind a narrow C ABI for deterministic security invariants such as canonical
-JSON, SHA-256, Ed25519 signing, and signed Chio artifact verification.
+JSON, SHA-256, ML-DSA-87 signing over the signing wrapper v2, and signed Chio
+artifact verification.
 
 ## Public Surface
 
 - `chio::Client` and `chio::Session` for hosted MCP session lifecycle and tool,
   resource, prompt, and task calls.
 - `chio::ReceiptQueryClient` for receipt query API calls.
-- `chio::invariants::*` for canonical JSON, SHA-256, Ed25519, capability,
-  receipt, and manifest verification.
+- `chio::invariants::*` for canonical JSON, SHA-256, ML-DSA-87, capability,
+  receipt, and manifest verification. Keys and signatures use the `pk1.` and
+  `sig1.` encodings of [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 6.
 - `chio::DpopProof` and `chio::sign_dpop_proof(params, authority)` for
   `chio.dpop_proof.v1` request proofs. The required `DpopReplayAuthority`
   binds the independently configured destination, generation and freshness

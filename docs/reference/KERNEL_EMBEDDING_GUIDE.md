@@ -176,6 +176,11 @@ kernel.set_revocation_view(view.clone());
 Federation gossip converts each signed epoch root into a `RevocationSnapshot`
 and installs it with `view.install_if_newer(snapshot)`. The view is monotone: a
 snapshot whose epoch does not advance the current one is rejected.
+Before installing a snapshot, the receiver evaluates the status of the
+epoch-root signer's key at the epoch root's anchored log position, not at the
+time of verification. An unsealed revocation of that key is provisional until
+the next sealed head ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10).
+Capability revocation semantics are unchanged.
 
 Mint child capabilities with `chio_core_types::delegate(...)`, which enforces
 scope subset, expiry monotonicity and budget monotonicity at mint time.

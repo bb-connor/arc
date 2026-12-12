@@ -78,8 +78,10 @@ pub struct ExecutionNonce {
     /// Unix timestamp (seconds) when this nonce expires.
     /// Default: `now + 30`. Configurable via `ExecutionNonceConfig`.
     pub expires_at: u64,
-    /// The kernel's Ed25519 signature over canonical JSON of all fields
-    /// above. Tool servers verify this with the kernel's public key.
+    /// ML-DSA-87 signature over signing wrapper v2 of the body, by the
+    /// kernel's Dispatch-role key. Tool servers resolve that key id from
+    /// their pinned configuration and verify for the Dispatch role.
+    /// TODO(pq-code): confirm the body's signer member (`signer: KeyId`).
     pub signature: Signature,
 }
 
@@ -709,8 +711,8 @@ pub struct MemoryEntryProvenance {
     pub write_receipt_id: String,
     /// Capability ID that authorized the write.
     pub capability_id: String,
-    /// Agent public key that performed the write.
-    pub agent_key: PublicKey,
+    /// Key id of the agent key that performed the write.
+    pub agent_key_id: KeyId,
     /// SHA-256 hash of the content at write time.
     pub content_hash: String,
     /// Unix timestamp of the write.
@@ -812,7 +814,8 @@ pipeline.
 
 ### 4.2 Solution
 
-Require Ed25519 signatures on `.wasm` binaries. The signature is verified at
+Require ML-DSA-87 signatures on `.wasm` binaries, by a key enrolled for the
+GuardModule role. The signature is verified at
 load time before compilation. Unsigned modules are rejected unless the kernel
 is explicitly configured to allow them (development only).
 
@@ -828,9 +831,9 @@ pub struct SignedWasmModule {
     pub module_name: String,
     /// Version string (semver recommended).
     pub version: String,
-    /// Ed25519 public key of the signer.
-    pub signer: PublicKey,
-    /// Ed25519 signature over canonical JSON of
+    /// Key id of the signer.
+    pub signer: KeyId,
+    /// ML-DSA-87 signature (`sig1.`) over signing wrapper v2 of
     /// `{ module_hash, module_name, version, signer }`.
     pub signature: Signature,
 }
@@ -838,9 +841,9 @@ pub struct SignedWasmModule {
 /// Configuration for WASM guard module signing.
 #[derive(Debug, Clone)]
 pub struct WasmSigningConfig {
-    /// Public keys of trusted WASM guard signers.
+    /// Pinned GuardModule-role keys, indexed by key id.
     /// Modules signed by any of these keys are accepted.
-    pub trusted_signers: Vec<PublicKey>,
+    pub trusted_signers: KeySet,
     /// Whether to allow unsigned modules. Default: false.
     /// Set to true only for development/testing.
     pub allow_unsigned: bool,
@@ -876,12 +879,12 @@ fn load_module(
                     actual: actual_hash,
                 });
             }
-            // Verify signer is trusted
-            if !signing_config.trusted_signers.contains(&manifest.signer) {
+            // Resolve the signer's key id to a trusted key
+            let Some(signer_key) = signing_config.trusted_signers.resolve(&manifest.signer) else {
                 return Err(WasmGuardError::UntrustedSigner(
                     manifest.signer.clone(),
                 ));
-            }
+            };
             // Verify signature
             let body = SignedWasmModuleBody {
                 module_hash: manifest.module_hash.clone(),
@@ -889,7 +892,7 @@ fn load_module(
                 version: manifest.version.clone(),
                 signer: manifest.signer.clone(),
             };
-            if verify_wrapped(&manifest.signer, WASM_MODULE_SCHEMA, &body, &manifest.signature)
+            if verify_wrapped(&signer_key, WASM_MODULE_SCHEMA, &body, &manifest.signature)
                 .is_err()
             {
                 return Err(WasmGuardError::InvalidModuleSignature);

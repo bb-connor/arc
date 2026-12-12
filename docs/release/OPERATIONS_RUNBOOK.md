@@ -17,8 +17,9 @@ The current ship boundary is:
 - **trust-control:** local or leader-local single-writer truth with
   deterministic leader selection and eventual repair; not consensus-backed HA
 - **hosted auth:** single-node or dedicated-per-session hosted admission with
-  explicit sender-constrained access tokens where available; static bearer,
-  non-`cnf`, and `shared_hosted_owner` paths are outside the bounded profile
+  access tokens issued as opaque 32-byte handles bound to the grant's `cnf`;
+  static operator bearer and `shared_hosted_owner` paths are outside the
+  bounded profile
 - **monetary budgets:** single-node atomic on one SQLite store; clustered mode
   admits the documented overrun bound and is not distributed-linearizable
 - **receipts and checkpoints:** signed local audit evidence with checkpoint
@@ -77,11 +78,12 @@ Optional shared registries and federation state:
 - `--certification-registry-file <path>`
 - `--policy <path>` when using reputation-gated issuance or runtime-assurance
   issuance tiers
-- one or more `--capital-authority-key <hex>` values when serving capital
+- one or more `--capital-authority-key <key-id>` values when serving capital
   instruction, capital allocation, reserve-control loss lifecycle, or claim
-  settlement instruction issuance; these Ed25519 public keys are the only
-  signers accepted for capital authority steps, and those endpoints refuse
-  with `409 Conflict` when none is configured
+  settlement instruction issuance; these ML-DSA-87 KeyIds (64 lowercase hex)
+  are the only signers accepted for capital authority steps, and those endpoints refuse
+  with `409 Conflict` when none is configured. `TODO(pq-code)`: confirm the flag
+  takes a KeyId after the CLI flag renames
 
 Clustered deployments additionally require:
 
@@ -147,10 +149,12 @@ else.
 Bounded hosted/auth recommendation:
 
 - prefer dedicated-per-session hosting
-- require explicit sender-constrained access tokens with `cnf` where the
-  hosted authorization surface is part of the security boundary
-- treat `--auth-token`, non-`cnf` JWT/introspection tokens, random per-session
-  subject fallback, and `shared_hosted_owner` as outside the bounded profile
+- issue access tokens as opaque 32-byte handles bound to the grant's `cnf`
+  where the hosted authorization surface is part of the security boundary;
+  the claims stay server-side
+- treat `--auth-token`, external identity-provider JWT or introspection
+  tokens without `cnf`, random per-session subject fallback, and
+  `shared_hosted_owner` as outside the bounded profile
 
 Hosted session lifecycle tuning reads these env variables. An unset variable
 takes its default; a set value that is not a positive integer number of

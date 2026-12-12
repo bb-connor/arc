@@ -1,78 +1,101 @@
 # Kernel signing authority
 
-`ChioKernel::with_hybrid_signing_backend` installs one immutable backend and its
-boot signing floor after the existing self-quote gate accepts the configuration.
-Default construction shares one Ed25519 backend. Hybrid construction shares the
-same Ed25519 plus ML-DSA-65 backend across the following paths:
+Every kernel signature is ML-DSA-87 over signing wrapper v2
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 2 and 3). There is one
+suite, no algorithm member in any artifact and no boot-time choice of scheme.
+`KernelAuthorities` gives each authority role its own `RoleSigner`
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8). A role signer refuses any
+wrapper whose schema digest is not assigned to its role.
+`TODO(pq-code)`: confirm the `KernelAuthorities` constructor name and the boot
+configuration entry point (wave 3).
 
 | Path | Authority and checks |
 | --- | --- |
-| Cumulative threshold proposal | Boot-selected backend; current proposal policy and capability floor |
-| Ordinary inline decision receipt | Boot-selected backend and boot receipt floor; exact content-preimage verification |
-| Receipt signing queue | Same backend, exact caller-supplied signing identity and content preimage |
-| Queue-count or aggregate-byte fallback | Same backend and signing primitive; no classical fallback |
+| Cumulative threshold proposal | Capability role signer; current proposal policy |
+| Ordinary inline decision receipt | Receipt role signer; exact content-preimage verification |
+| Receipt signing queue | Same Receipt role signer, exact caller-supplied signer key id and content preimage |
+| Queue-count or aggregate-byte fallback | Same Receipt role signer and signing primitive |
+| Execution nonces and caller dispatch authorization | Dispatch role signer, never the Receipt role |
 | Durable terminal projection and replay | Current receipt authority, retained operation binding and original signed receipt |
 
-The queue still enforces its count, per-request and aggregate-byte limits. Boot
-reconfiguration preserves those limits and terminal shutdown state. A rejected
-quote or unavailable required key leaves the installed authority, floor and
-signing task unchanged. Configure signing before serving requests. Reconfiguration
-is not a witnessed key-rotation protocol, and it does not revoke a previously
-returned signing handle.
+The queue still enforces its count, per-request and aggregate-byte limits. Each
+ML-DSA-87 signature is 4,627 bytes and a receipt is about 6 KB, so the byte
+limits are sized for those values. `TODO(pq-code)`: confirm the queue byte
+limits after the wave-1 benchmarks. Boot reconfiguration preserves those limits
+and terminal shutdown state. An unavailable required key leaves the installed
+authorities and signing task unchanged. Configure signing before serving
+requests. Reconfiguration is not a key-log rotation, and it does not revoke a
+previously returned signing handle.
 
-## Identity and compatibility
+## Key structure
 
-`receipt_signing_public_key()` exposes the ordinary receipt identity without
-exposing private key material. `public_key()` returns the kernel's classical
-identity, which the default local authority deliberately uses. Configuring a
-different capability authority removes that implicit issuer relationship.
-Installing a receipt signer does not add it to the capability issuer set,
-approver roster or separately configured active-response authorities.
+The kernel holds leaf keys only. Each is an ML-DSA-87 key enrolled for one role
+by the operator key ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.2).
 
-`set_capability_crypto_floor` only changes capability and threshold validation.
-It neither constructs a receipt signer nor changes the previously installed boot
-receipt floor. Use the boot configuration to install hybrid receipt signing.
-Setting a capability-only floor is not evidence of an all-artifact PQ runtime.
+- **Operator key** (ML-DSA-87). Enrolls and rotates the kernel's leaf keys. It
+  is enrolled by the cold root and may sit in a KMS or HSM.
+- **Leaf keys** (ML-DSA-87). One per role: Receipt, Dispatch, Capability,
+  Checkpoint and the others in section 8 of the suite. Enrolment and rotation
+  of a leaf key carry no seal.
+- **Cold root and seal keys** (SLH-DSA-SHA2-256s). Never held by the kernel.
+  The checkpoint sealer runs as a separate process and checkpoint issuance does
+  not wait for it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.2).
 
-Classical canonical receipt encoding is unchanged. Hybrid signatures are
-randomized, so fresh signatures over the same canonical body need not be equal.
-Inline and channel signing must preserve the same canonical body and produce
-independently valid signatures. Durable replay returns the original complete
+A single-node deployment may derive one seed per role from one root seed
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8.1). Each role still has its
+own key id and its own revocation.
+
+## Identity and role separation
+
+`receipt_signing_key_id()` exposes the receipt signer's `KeyId` without
+exposing private key material. `TODO(pq-code)`: confirm the accessor names that
+replace `receipt_signing_public_key()` and `public_key()`. Signed bodies name
+the signer by `KeyId` in the `signer` member, never by a full public key
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5.1). A key enrolled for one
+role never verifies an artifact of another role, even when the signature is
+valid. Installing a receipt signer does not add it to the capability issuer
+set, approver roster or separately configured active-response authorities.
+
+ML-DSA-87 signing is hedged. Fresh signatures over the same wrapper differ in
+their bytes, and each is independently valid. Inline and channel signing must
+preserve the same canonical body. Durable replay returns the original complete
 signed envelope byte-for-byte; it does not mint a fresh equivalent signature.
+Every signer verifies its own signature before releasing it.
 
-Queue callers must construct a body naming the current receipt signing key.
-Stale keys and mismatched content preimages reject, including on the inline
+Queue callers must construct a body naming the current receipt signer key id.
+Stale key ids and mismatched content preimages reject, including on the inline
 fallback. The kernel never rewrites a supplied identity to make signing succeed.
 
-The finding-pool mutation signer remains a separately pinned authority. An
-`AllowHybrid` boot does not replace that key. A `PqRequired` boot rejects a
-classical pool signer instead of substituting the ordinary kernel signer.
+The finding-pool mutation signer is a separately enrolled FindingPool role key.
+The ordinary kernel signer never substitutes for it.
 
 ## Recovery and remaining qualification
 
 Durable receipt qualification uses the same authority as receipt construction.
-Replay verifies its signature under the boot receipt floor as well as the exact
-retained operation, output, decision, metadata and tenant bindings. Changing the
-signer does not implicitly preserve authority for old receipts or re-sign them.
-Restoring a compatible original authority can resume retained state.
+Replay verifies its signature under the Receipt role as well as the exact
+retained operation, output, decision, metadata and tenant bindings. Key status
+is evaluated at the receipt's anchored log position, not at replay time
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10). Changing the signer does
+not re-sign old receipts. Restoring a compatible original authority can resume
+retained state.
 
 This integration does not complete enterprise key custody. The roadmap still
-requires production composition through `KeyringSigningRouter`, with shared
-signing-epoch fencing, durable artifact anchoring, independent services, witnessed
-activation and qualified old-key history. The existing boxed boot return is a
-compatibility API, not the final enterprise custody boundary.
+requires production composition with shared signing-epoch fencing, durable
+artifact anchoring, independent services, key-log activation and qualified
+old-key history. General KMS and HSM signer backends are a separate project
+outside the post-quantum migration.
 
-Capability issuance, child receipts, session anchors, execution nonces,
-checkpoints and other separately owned artifacts still require their own signing
-integration and qualification. Ordinary tool approvals now require the separate
+Capability issuance, child receipts, session anchors, checkpoints and other
+separately owned artifacts each require their own role signer and
+qualification. Ordinary tool approvals now require the separate
 roster and exact invocation binding described in
 [approval collection](threshold-approval-collection.md). Complete
 pending-operation cancellation/recovery remains open.
 
-Local quote-verifier fixtures, in-memory durable-operation fixtures and signing
-queue tests do not establish physical process-crash recovery, real TEE evidence,
-native cage enforcement, hosted exact-head qualification or operational-pilot
-completion. These boundaries remain explicit launch gates.
+In-memory durable-operation fixtures and signing queue tests do not establish
+physical process-crash recovery, real TEE evidence, native cage enforcement,
+hosted exact-head qualification or operational-pilot completion. These
+boundaries remain explicit launch gates.
 
 ## Compliance and product-truth review (October 1, 2026)
 
@@ -98,9 +121,15 @@ dispositions against key custody and issuer trust:
 
 ## Signed cluster authority replication (KG1)
 
-Authority replication uses a named, operator-pinned checkpoint and a canonical
-Ed25519 chain. Each rotation is signed by the previous head and commits to the
-exact predecessor, next generation, next key and complete issuer set. The final
+Authority replication uses a named, operator-pinned checkpoint and a rotation
+chain signed with ML-DSA-87 under the operator key. Each rotation commits to the
+exact predecessor, next generation, next key id and complete issuer set, and is
+anchored in the key log. The cold root (SLH-DSA, offline) enrols a replacement
+operator key. An unsealed retire or revoke in the chain is provisional until the
+next sealed key-log head confirms it
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7.3 and 10).
+`TODO(pq-code)`: confirm that the replication chain events map onto key-log
+`Rotate`, `Retire` and `Revoke` events. The final
 head signs a live snapshot envelope with a maximum five-minute lifetime. The
 receiver rejects future-issued and expired envelopes, unsigned input, changed
 history, generation conflicts, unpinned streams and unhealthy or regressing time.
@@ -115,7 +144,7 @@ from its custodian; it cannot sign a fresh envelope without that head's key.
 Local seeds stay local. Reopening a follower never adds its private-key identity
 back to the verification set. A follower with a mismatched seed cannot issue or
 rotate the replicated authority. Peer transport tokens do not grant issuer trust.
-HTTPS uses the HTTP client's normal certificate and hostname verification. HTTP
+Peer HTTPS is a Chio-to-Chio link and uses the `chio-tls` `Profile::Chio` configuration: TLS 1.3, `MLKEM1024` only, and ML-DSA-87 certificates from `chio-pki` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 13). HTTP
 peers must use literal loopback IP addresses; the local-address override does not
 permit plaintext elsewhere, and peer snapshot clients do not follow redirects.
 

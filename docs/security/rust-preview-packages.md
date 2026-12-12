@@ -23,8 +23,10 @@ only by the included local registry. Patched AWS-LC bytes are never represented
 as an unchanged crates.io archive. No workspace path patches are required.
 
 The supported consumer profile is Linux x86_64, Rust 1.95.0, and the default
-features of these libraries. FIPS, post-quantum signing, other platforms and
-registry publication require separate qualification. The source code's narrower
+features of these libraries. Every signature these libraries make or check is
+ML-DSA-87 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)); there is no feature that
+selects another scheme. Other platforms and registry publication require
+separate qualification. The source code's narrower
 portable-library MSRVs do not qualify the complete SQLite/runtime closure.
 
 From the assembled directory, use a clean Cargo home and the installed pinned

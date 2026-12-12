@@ -342,12 +342,14 @@ no consumer-facing change is required.
 
 ### `cargo install --git ... chio-conformance` fails on a build dependency
 
-The crate pulls in `reqwest` with `rustls`, `tiny_http`, and `sha2`.
-On bare CI images you may need to install OpenSSL development headers
-or the equivalent system package even though `rustls` is the chosen TLS
-backend (transitive build-script needs vary by host). On Debian/Ubuntu
-runners, `apt-get install -y pkg-config libssl-dev` resolves the most
-common failure mode.
+The crate pulls in `reqwest`, `tiny_http`, and `sha2`. Its client TLS
+configuration comes from `chio-tls` (`Profile::External`: TLS 1.3 with the
+`X25519MLKEM768` or `SECP384R1MLKEM1024` group, WebPKI roots), on the
+aws-lc-rs provider ([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 13). The
+aws-lc-rs build script compiles C code, so bare CI images need a C compiler
+and the build tools it expects. `TODO(pq-code)`: recheck the build
+dependency advice (the packages to install on Debian/Ubuntu runners) after
+the TLS dependency change lands.
 
 ### `chio conformance fetch-peers` reports a sha256 mismatch
 

@@ -7,23 +7,37 @@ free-function consumers. The approved observations remain in
 `trust-boundary-inventory.json`; semantic request and format dispositions are in
 `http-ingress-contracts.json`.
 
-The current framework inventory records 107 request extractors: 104 JSON and
-three form extractors. All 104 JSON extractors belong to the control plane: 97
-on the trust-control router and seven on the separate FROST coordinator router.
-Two API-protect manual-reader contracts are recorded separately and are excluded
+The framework inventory records every request extractor. All JSON extractors
+belong to the control plane, on the trust-control router. Federation
+threshold authorisation uses quorum certificates and has no router of its own.
+`TODO(pq-code)`: restate the extractor counts from the regenerated
+`http-ingress-contracts.json` once the coordinator router's seven JSON
+extractors are removed. Two API-protect
+manual-reader contracts are recorded separately and are excluded
 from this extractor count. JSON response construction is excluded. Empty
 `.json()` and `.into_json()` calls are transport response readers;
 `.json(&request)` serialization is excluded.
 
 ## Control-plane request contract
 
-The two production routers install `trust_control::json_ingress::validate`.
+The production router installs `trust_control::json_ingress::validate`.
 The trust-control router also installs the state-aware `json_ingress::authenticate`
 layer outside byte validation, after its route registrations and merges, so
-route-specific authentication runs before body reads. The separate FROST router
-retains original-byte validation followed by typed extraction and its handler
-credential checks. Body-bound FROST roster, lease, role and mutation-fence checks
-remain in the control/store operations after extraction.
+route-specific authentication runs before body reads.
+
+## Capability presentation
+
+A capability token does not fit in an HTTP header: a depth-3 capability is about
+25 KB ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The caller
+presents the token once, in the request body of `POST /v1/capabilities/present`.
+The route returns a random 32-byte handle, stores it hashed, and binds it to the
+authenticated session or mTLS identity that presented it. Later requests carry
+that handle in `X-Chio-Capability`. A handle presented on another session is
+refused. A content hash of a token is never accepted as a handle. The
+`chio_capability` query parameter is deleted. DPoP proofs travel in the request
+body and name the agent key by `agent_key_id`. `TODO(pq-code)`: add the
+presentation route to the method and matched-path table and link the normative
+route text in `spec/HTTP-SUBSTRATE.md` once it lands.
 
 The explicit method and matched-path table covers every control-plane JSON
 request extractor. The gate compares that table with actual router bindings and

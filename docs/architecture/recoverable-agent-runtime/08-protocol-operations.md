@@ -54,7 +54,7 @@ The initial proposed human-review window is at most 15 minutes, configurable dow
 
 Expired review is a new explicit review operation, not silent renewal. Clock rollback, unavailable trusted time or incompatible time epochs refuse capture. Persisted deadlines use the selected trusted wall-time contract; process-local monotonic timers only bound waits. Restart cannot reset a grant's age.
 
-Key rotation retains historical verification roots under the existing keyring policy while requiring currently authorized keys/scopes for new capture. Emergency revocation invalidates pending approvals and stops future captures. It does not rewrite captured outcomes. Retained grant/offer tombstones prevent identity reuse after key retirement. Policy rollback creates a new authenticated selection/version; it does not rewind the store or resurrect old offers.
+A signer key's status is evaluated at the artifact's anchored position in the key log, so key rotation keeps historical artifacts valid while new capture requires currently authorized keys and scopes. An unsealed `Revoke` or `Retire` is provisional until the next sealed head confirms or drops it; `Suspend` stops new signatures under an active key from being honoured ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 10). Emergency revocation invalidates pending approvals and stops future captures. It does not rewrite captured outcomes. Retained grant/offer tombstones prevent identity reuse after key retirement. Policy rollback creates a new authenticated selection/version; it does not rewind the store or resurrect old offers.
 
 ### Settlement authority after expiry or cancellation
 

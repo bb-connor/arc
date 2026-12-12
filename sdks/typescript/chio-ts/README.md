@@ -54,7 +54,10 @@ try {
 
 - `ChioClient` and `ChioSession` cover Chio hosted MCP HTTP sessions.
 - `ReceiptQueryClient` wraps `GET /v1/receipts/query`.
-- `signDpopProof` signs `chio.dpop_proof.v1` proofs for governed invocations.
+- `signDpopProof` signs `chio.dpop_proof.v1` proofs for governed invocations
+  with ML-DSA-87. The proof names the agent key by `agent_key_id` and travels
+  in the request body, not in a header. `TODO(pq-code)`: confirm the schema id
+  after the body freeze.
   Its required `replayAuthority` parameter binds the independently configured
   destination, generation and freshness policy. Obtain it from authenticated
   configuration. Signing does not prove activation, reserve a replay nonce

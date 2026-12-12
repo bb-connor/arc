@@ -83,10 +83,11 @@ Point the client at a non-default sidecar with `ChioClient(base_url=...)`.
 ## Capability subject ownership
 
 `create_capability(subject=..., scope=...)` sends the caller's public key to
-`POST /v1/capabilities`. Pass the 64-character hex Ed25519 public key from
-your agent's existing signer (or its supported kernel crypto wire format).
-Keep the private key with that signer. The sidecar rejects missing, malformed,
-weak Ed25519 keys and job or role labels with HTTP 400; it never derives a
+`POST /v1/capabilities`. Pass the ML-DSA-87 public key of your agent's
+existing signer in the `pk1.` encoding
+([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 6). The minted token names
+the subject by the key's `KeyId`. Keep the private key with that signer. The
+sidecar rejects missing or malformed keys and job or role labels with HTTP 400; it never derives a
 subject signing key from request metadata. Scope grants that require DPoP
 need proofs signed by that caller key. A token alone does not supply the proof.
 
@@ -95,14 +96,15 @@ import os
 from chio_sdk import ChioClient
 
 # Run minting in the trusted operator, separate from the untrusted agent.
-# agent_public_key_hex comes from your separately provisioned agent signer.
+# agent_public_key (pk1.) and agent_key_id come from your separately
+# provisioned agent signer.
 async with ChioClient(
     control_token=os.environ["CHIO_SIDECAR_CONTROL_TOKEN"]
 ) as operator:
     token = await operator.create_capability(
-        subject=agent_public_key_hex, scope=scope, ttl_seconds=600
+        subject=agent_public_key, scope=scope, ttl_seconds=600
     )
-    assert token.subject == agent_public_key_hex
+    assert token.subject == agent_key_id  # TODO(pq-code): confirm the field shape
 ```
 
 The optional constructor `control_token` supplies the bearer on capability

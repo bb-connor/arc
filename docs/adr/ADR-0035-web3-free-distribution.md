@@ -4,6 +4,8 @@
 - Decision owner: project owner
 - Related: ADR-0016, ADR-0017, ADR-0022, ADR-0038; [UNIFIED_ROADMAP.md](../operations/UNIFIED_ROADMAP.md) SHARE-4
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** A TLS client configuration is built only in `chio-tls`. Payment adapters and other outbound clients use `Profile::External`; the kernel no longer builds its own `ureq` agent.
+
 ## Decision
 
 Option A. Default builds of `chio-kernel`, `chio-core`, `chio-core-types`,

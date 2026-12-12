@@ -32,7 +32,7 @@ node_key_file = "/etc/chio/trust-node.seed"
 [[cluster.peers]]
 node_id = "https://trust-b.example:8940"
 internal_url = "https://trust-b.example:8941"
-public_key = "<hex Ed25519 public key of the peer>"
+public_key = "<pk1. ML-DSA-87 public key of the peer>"
 scopes = ["cluster:replicate", "cluster-openings:replicate"]
 ```
 
@@ -47,8 +47,8 @@ scopes = ["cluster:replicate", "cluster-openings:replicate"]
 | `credentials[].deployment` | Must equal the top-level `deployment`. |
 | `credentials[].tenant_authority` | `"deployment"` or `{ tenant = "<tenant id>" }`. |
 | `cluster.node_id` | This node's identity. Must equal `--advertise-url`. |
-| `cluster.node_key_file` | Private Ed25519 seed file of this node. |
-| `cluster.peers[]` | One entry per other node: its `node_id`, `internal_url`, hex Ed25519 `public_key`, and peer scopes. |
+| `cluster.node_key_file` | File holding this node's 32-byte ML-DSA-87 seed. The key is enrolled for the `ClusterPeer` role. |
+| `cluster.peers[]` | One entry per other node: its `node_id`, `internal_url`, `pk1.` ML-DSA-87 `public_key`, and peer scopes. The receiver pins the peer's `KeyId`, computed from that key. |
 
 ## Scopes
 
@@ -133,13 +133,16 @@ route and nothing else. The public `--listen` listener never serves
 `/v1/internal/*`. Keep the internal address on a network reachable only by
 other trust-control nodes, the kernel hosts that reach the admission authority
 through `--control-internal-url` (`CHIO_CONTROL_INTERNAL_URL`), and operators.
-TLS settings apply to both listeners.
+TLS settings apply to both listeners. `TODO(pq-code)`: confirm against
+`chio-tls`. The internal listener carries Chio-to-Chio traffic, so it uses
+`Profile::Chio`: TLS 1.3, `MLKEM1024` only, and ML-DSA-87 certificates from
+`chio-pki` with 7-day leaves ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 13). The public listener uses `Profile::External`.
 
 ## Cluster peer authentication
 
-Clustered nodes authenticate to each other with Ed25519 signatures. Each request carries a signature by the sender's node key over:
+Clustered nodes authenticate to each other with ML-DSA-87 signatures. Each request carries a signature by the sender's node key, over signing wrapper v2 under the schema id `chio.cluster.peer-signature.v1`, of a body with:
 
-- the scheme `chio.cluster.peer-signature.v1`
 - the deployment
 - the recipient node id and the sender node id
 - the HTTP method, path, and query
@@ -147,6 +150,10 @@ Clustered nodes authenticate to each other with Ed25519 signatures. Each request
 - a single-use 32-byte nonce
 - `issued_at`, accepted from 60 seconds behind to 5 seconds ahead of the receiver clock. A peer clock may lead the receiver clock by at most 5 seconds; a peer leading by more is refused as stale.
 - the sender's term
+
+A signature is 4,627 bytes (6,175 characters as `sig1.` text).
+`TODO(pq-code)`: confirm where the peer signature travels on the request and
+the exact body members.
 
 The receiver checks the deployment and recipient against its own configuration.
 It refuses a reused nonce, an altered body, a request signed for another node

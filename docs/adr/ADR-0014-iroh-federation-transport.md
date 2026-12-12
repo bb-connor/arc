@@ -5,6 +5,8 @@
 - Related plan items: Year-2 neutrality and federation mesh
 - Companion: Year-2 implementation plan at [../research/iroh/ADAPTER-SPEC.md](../research/iroh/ADAPTER-SPEC.md)
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Passports and federation identities are ML-DSA-87 only; the P-256, P-384 and hybrid reasoning here no longer applies. The iroh Ed25519 `EndpointId` is a dial address with no security weight (boundary-register row 11), and `PeerAuthV1`, an ML-DSA-87 signature over the TLS exporter, gates every iroh lane. Links use `MLKEM1024`, with n0 relays and DNS-over-HTTPS disabled or self-hosted. The choice of Option B still holds.
+
 ## Status update 2026-07-03 - BUILT in-tree
 
 This ADR was written to ratify a Year-2 deferral (the original body below is

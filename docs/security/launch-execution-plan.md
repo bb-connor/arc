@@ -687,3 +687,15 @@ Remaining findings by milestone:
   that TR2 is latent for shipped binaries), RL11 (merge of the compliance guidance branch).
 
 The review's "Before the next batch" list orders these after the pass 9 items.
+
+Closure paths set by the post-quantum suite ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)):
+
+- **AP5.** A capability is presented once in the body of
+  `POST /v1/capabilities/present`. Later requests carry a random 32-byte handle
+  bound to the presenting session or mTLS identity, and DPoP proofs travel in
+  the request body with `agent_key_id` (section 16). A content hash never
+  authorises a token.
+- **AP7.** Every listener takes its TLS configuration from `chio-tls`:
+  `Profile::Chio` for Chio-to-Chio links and `Profile::External` for external
+  and browser-facing listeners (section 13). See
+  [HTTP transport](http-transport.md).

@@ -393,6 +393,12 @@ runtime writes and disabled-tenant refusals.
 
 The native qualification at `66c37dda90a7ad315affa73e0cae9e0105cb0dbe` uses
 PostgreSQL 17.11 with TLS and the production migration/runtime/worker checks.
+The database link is a boundary, not a Chio-to-Chio link (boundary-register row
+17, [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 13 and 15): the driver uses its default TLS
+groups, which prefer `X25519MLKEM768` but can fall back to a classical group,
+and the negotiated group cannot be checked. Operators should reach the database
+over a private network or a local socket, and should run a PostgreSQL server
+built against OpenSSL 3.5 or later so the hybrid group is offered.
 The root process assigns and releases jobs through a receipt-verifying
 `ProcessClient` operator interface. Children cannot call the operator tools.
 Both gateway modes use the restricted database worker role. Database credentials

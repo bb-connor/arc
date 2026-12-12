@@ -3,11 +3,13 @@
 ## Purpose
 
 This profile closes phase `161` by freezing Chio's bounded Chainlink Functions
-fallback for Ed25519-constrained proof verification on EVM rails.
+fallback for receipt-signature audits on EVM rails.
 
 The shipped surface is intentionally narrow. It exists to audit or spot-check
-receipt batches when the EVM environment cannot natively verify the required
-Ed25519 material. It does not authorize direct fund release, mutate canonical
+receipt batches, because no EVM chain Chio targets can verify ML-DSA-87
+signatures natively. On-chain release never depends on it: escrow and bond
+release are authorised by LM-OTS signatures
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). It does not authorize direct fund release, mutate canonical
 Chio receipts, or widen trust from DON execution alone.
 
 ## Shipped Boundary
@@ -30,7 +32,10 @@ Chio now ships one bounded Functions fallback with these rules:
 The default runtime policy in `crates/economy/chio-anchor/src/functions.rs` is:
 
 - maximum receipt batch size: `25`
-- maximum request size: `30000` bytes
+- maximum request size: `30000` bytes. `TODO(pq-code)`: re-derive the
+  request-size and batch-size bounds for ML-DSA-87 receipts (about 6 KB each,
+  with a 4,627-byte signature), or change the request to carry receipt
+  digests only
 - maximum callback gas limit: `300000`
 - maximum return payload: `256` bytes
 - maximum notional value: `1000000` USD cents
@@ -64,7 +69,7 @@ attempt to treat the Functions outcome as a hidden execution authority.
 
 This profile does not claim:
 
-- native on-chain Ed25519 verification on EVM
+- native on-chain ML-DSA-87 verification on EVM
 - arbitrary JavaScript compute or generalized DON workflows
 - direct escrow release, refund, or settlement authority from Functions
 - permissionless fallback discovery or multi-DON trust expansion

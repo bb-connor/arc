@@ -7,6 +7,8 @@
 - Related: ADR-0014 (iroh federation transport), ADR-0008 (checkpoint trigger strategy), `spec/PROTOCOL.md` section 6.5
 - Supersedes: nothing
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** The crypto floor is deleted. Radicle stays a carrier, never an authority, because its node keys are Ed25519: they are outside Chio's suite. ML-DSA-44 witness cosignatures are not accepted; Chio signatures are ML-DSA-87 only, and checkpoint heads are sealed with SLH-DSA-SHA2-256s.
+
 ## Context
 
 The Radicle protocol (peer-to-peer git collaboration: Ed25519 node identities,

@@ -31,7 +31,7 @@ capability validation                   depends on chio-kernel-core
 scope checking                          tokio async runtime
 guard pipeline (sync)                   rusqlite receipt persistence
 DPoP proof verification                 ureq HTTP client (price oracles)
-receipt signing (Ed25519 + SHA-256)     HTTP/stdio transport layer
+receipt signing (ML-DSA-87, wrapper v2) HTTP/stdio transport layer
 in-memory receipt buffer (Vec)          async guard adapters
 Merkle checkpoint construction          session management (RwLock)
 budget accounting (in-memory)           tool server dispatch
@@ -108,8 +108,8 @@ its IO dependencies.
 
 | Dependency | WASM status | Notes |
 |---|---|---|
-| `ed25519-dalek` | Compiles cleanly to `wasm32` | Pure Rust, no system calls. |
-| `sha2` | Compiles cleanly to `wasm32` | Pure Rust, software implementation. |
+| `ml-dsa` (RustCrypto, exact-pinned) | Compiles to `wasm32` and `no_std` | Pure Rust. ML-DSA-87 sign (hedged entry point, `rnd` from the injected `Rng`) and verify. The `signature::Signer` trait is deterministic and is kept out of non-KAT builds. Unaudited until the external audit (plan owner decision 5). On std targets the kernel signs and verifies with aws-lc-rs instead. |
+| `sha2` | Compiles cleanly to `wasm32` | Pure Rust, software implementation. SHA-256 for ids and digests, SHA-512 inside the signing wrapper. |
 | `serde` / `serde_json` | Compiles cleanly to `wasm32` | Standard serialization. |
 | `hex` | Compiles cleanly to `wasm32` | Pure Rust encoding. |
 | `ryu` | Compiles cleanly to `wasm32` | Float formatting for canonical JSON. |
@@ -173,13 +173,16 @@ Cloudflare Workers. The `wasi` feature routes to the WASI random API.
 
 ### 3.2 Binary Size Estimates
 
-Estimates based on comparable Rust WASM crates (ed25519-dalek + sha2 + serde):
+Estimates based on comparable Rust WASM crates (sha2 + serde) and must be
+redone for ML-DSA-87. `TODO(pq-code)`: measure the `ml-dsa` build size per
+target after wave 1 and replace this table; the 300 KB budget below may not
+hold.
 
 | Target | Estimated size | Notes |
 |---|---|---|
 | `wasm32-unknown-unknown` (release, wasm-opt) | 180-250 KB | Core only, no transport. Comparable to `ring` WASM builds. |
 | `wasm32-wasip1` (release) | 200-280 KB | Slightly larger due to WASI shims. |
-| `aarch64-apple-ios` (static lib) | 400-600 KB | Includes ed25519-dalek native. Acceptable for mobile. |
+| `aarch64-apple-ios` (static lib) | 400-600 KB | Includes the native ML-DSA-87 implementation. Acceptable for mobile. |
 | `aarch64-linux-android` (shared lib) | 400-600 KB | Same as iOS estimate. |
 | `thumbv7em-none-eabihf` | 80-120 KB | Would require `no_std` + `no_alloc` subset. Stretch goal. |
 
@@ -550,8 +553,19 @@ chio-kernel-core (validation, guards, DPoP, receipts -- portable)
 every target:
 
 - **Fail-closed invariant.** Any error path produces `Verdict::Deny`.
-- **Signature verification.** Ed25519 verification uses `ed25519-dalek` on all
-  targets. No platform-specific crypto substitution.
+- **Signature verification.** ML-DSA-87 verification follows FIPS 204 in full
+  on every target, with one verification path
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 2). std targets use
+  aws-lc-rs; wasm32 and `no_std` use the exact-pinned RustCrypto `ml-dsa`.
+  Both are cross-checked against the same conformance vectors. Every signed
+  byte string is the 152-byte signing wrapper v2, whose SHA-512 digests are
+  computed in the core.
+- **Stack and speed.** ML-DSA-87 needs more stack than the old signer, and
+  the portable verifier is much slower without optimisation. The plan sets
+  `opt-level = 3` for the ML-DSA crates in dev and test and a 4 MiB test
+  thread stack. Expect about 1 to 2 ms per operation in wasm; the measured
+  figure goes into `bench/budgets.toml` after wave 1. `TODO(pq-code)`: record
+  the stack bound for `thumbv7em-none-eabihf`, or drop that target.
 - **Canonical JSON determinism.** `canonical_json_bytes()` must produce
   identical output on all targets. This is already the case (Rust float
   formatting via `ryu` is deterministic).
@@ -568,9 +582,14 @@ requirements.
 
 ### 7.3 Side-Channel Resistance
 
-Ed25519-dalek uses constant-time operations. SHA-256 in `sha2` is not
-constant-time but is used only for content hashing (not secret-dependent). No
-additional side-channel concerns from the WASM compilation target.
+The ML-DSA-87 signer handles secret data and must be constant-time with
+respect to the seed and private key. aws-lc-rs covers std targets. The
+RustCrypto `ml-dsa` crate used on wasm32 and `no_std` is unaudited at the
+pinned version; the external audit before any long-lived key is generated
+covers it. SHA-256 and SHA-512 in `sha2` are not constant-time but hash only
+public data (content, schema ids, bodies). Signatures and keys are larger
+than before (4,627 B and 2,592 B), so allocation budgets in the core must
+account for them.
 
 ---
 

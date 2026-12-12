@@ -167,7 +167,8 @@ fields. Its Debug output is redacted, and its serialized writer returns a
 zeroizing string. Canonical private decoding also wipes string values and keys
 in the intermediate value tree. String escaping writes directly into the output.
 No compatibility parser accepts older pretty-printed custody.
-The FROST store likewise uses constrained readers for all persisted record forms.
+The quorum-certificate store uses constrained readers for all persisted record forms.
+`TODO(pq-code)`: confirm the quorum-certificate store's reader inventory.
 
 At that checkpoint the source gate inventoried 44 constrained constructors and ten sealed
 result types; it ignores decoder spellings inside comments and literals. This
@@ -192,11 +193,12 @@ files formed the semantic review queue; the continuation below reduces it. Packe
 | Migrated owner | Enforced boundary |
 | --- | --- |
 | Credentials and financial passports | Bounded original bytes before `Value`; native integers retained; bundled source artifacts require exact canonical bytes, artifact digests and existing source-signer checks. |
-| JWT and SD-JWT | Shared strict header/payload reader; segment bounds before base64 allocation; Ed25519 signature over the original compact preimage. SD-JWT also requires its supported signed header, bounds disclosures and preserves holder/disclosure-digest checks. |
+| JWT and SD-JWT | Shared strict header/payload reader; segment bounds before base64 allocation; Chio-issued tokens are RFC 9964 JOSE (`kty` `AKP`, `alg` `ML-DSA-87`, `kid` = signer `KeyId`) with the signature over the original compact preimage, an exempt format of [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 4. SD-JWT also requires its supported signed header, bounds disclosures and preserves holder/disclosure-digest checks. |
 | Passport, issuance and certification registries | Bounded file reads, strict JSON, existing artifact validation plus exact map-key identity. Lifecycle timestamps must be present and nonzero. Stored challenge/request identity and expiry must agree with their row projections. |
 | Reputation policy files | Explicit YAML extension remains local operator configuration. JSON determines signed shape before typed decoding; malformed signed documents cannot fall through to a plain-policy/YAML interpretation. |
 | Finding purchase, recovery, status and finding artifacts | Shared exact typed-canonical reader with existing explicit I-JSON preflight. Duplicate canonical serialization was removed. |
-| DSSE and FROST | Bounded DSSE payload before base64 allocation and PAE construction; exact statement and embedded-receipt canonical bytes; exact completed FROST authorization bytes. Existing signature, roster, epoch and binding checks remain separate. |
+| DSSE | Bounded DSSE payload before base64 allocation and PAE construction (an exempt format, [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 4); exact statement and embedded-receipt canonical bytes. Existing signature and binding checks remain separate. |
+| Quorum certificates | Exact certificate bytes: exactly `t` ML-DSA-87 signatures from distinct members in ascending `member_id`. Existing roster, epoch and binding checks remain separate. |
 | Federation transport | Catchup, fanout, revocation and bilateral messages apply bounded strict decoding before their existing authenticated lane checks. |
 | Durable SQLite evidence | Tool outcomes, admission participants and projections, nonce/output/egress evidence, attested Finding batches and outbox use bounded original-byte decoding while retaining canonical/digest/row checks. These records are not all independently signed. |
 | IOU settlement | Insert/read verify the envelope signature; readback requires canonical bytes and matches receipt ID, tenant, IOU ID, amount, currency, timestamp and issuer to their stored projections. Embedded issuer integrity is not independent issuer authorization. |

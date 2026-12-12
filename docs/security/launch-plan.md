@@ -4,6 +4,8 @@ Historical evidence ledger. For current priorities, pending verification and
 milestone state, use [launch status](launch-status.md) and the accepted
 [execution plan](launch-execution-plan.md). Earlier running-process and active-goal
 statements describe their original checkpoints, not current process state.
+Cryptographic statements here record their checkpoints too. The suite Chio
+implements is defined in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).
 
 ## Release contract
 

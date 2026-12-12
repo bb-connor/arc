@@ -60,7 +60,8 @@ The current verified-core boundary proves Chio's own pure protocol decisions
 and treats these concrete effects as audited assumptions rather than
 first-principles theorems:
 
-- concrete Ed25519, SHA-256, canonical JSON, TLS, OS clock, SQLite, chain, and
+- concrete ML-DSA-87, SLH-DSA-SHA2-256s, SHA-256, SHA-512, canonical JSON, TLS
+  (the `chio-tls` profiles), OS clock, SQLite, chain, and
   hosted-registry implementations
 - async scheduling, network delivery, subprocess effects, and tool-server
   behavior after the verified decision core allows a call

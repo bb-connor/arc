@@ -33,8 +33,9 @@ Before enabling any web3 interop surface:
 
 ## Functions Fallback
 
-Use the Functions lane only for audit or spot-check verification when the EVM
-environment cannot natively verify the required Ed25519 material.
+Use the Functions lane only for audit or spot-check verification of receipt
+batches. No EVM chain Chio targets verifies ML-DSA-87 natively. On-chain
+release uses LM-OTS release keys and never depends on this lane.
 
 Expected behavior:
 

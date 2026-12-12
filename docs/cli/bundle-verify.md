@@ -29,8 +29,11 @@ refuses with `attest:bundle-trust-missing`. `exchange_keys` and
 `root_policy_keys` hold 0 to 64 keys for anchored roots, which this verifier
 does not read. `checkpoint_trust_anchor` is the only input that
 can make publication claims `trust_anchored`; every publication must carry
-exactly that binding. No key may be pinned in two roles, and weak Ed25519 keys
-refuse.
+exactly that binding. No key may be pinned in two roles. Every pinned key is an ML-DSA-87
+key named by its `KeyId`, and a key that fails the `pk1.` decoding checks of
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 6 refuses.
+`TODO(pq-code)`: confirm whether the trust file pins `pk1.` keys or key ids
+with a `keys` side table.
 
 `required_columns` names the report columns that must be `verified` for every
 receipt. `chio-verify`, `chio evidence verify`, `chio evidence import` and the

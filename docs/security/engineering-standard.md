@@ -582,8 +582,10 @@ their own acceptance criteria until it is fixed. Look for those first.
 ## 13. Performance and measurement
 
 A security kernel has an unusual cost profile: per-operation time is dominated by
-Ed25519 signing and verification and by `fsync`, both tens to hundreds of
-microseconds, while an avoided allocation is tens of nanoseconds. That makes two
+ML-DSA-87 signing and verification and by `fsync`. The plan estimates 0.2 to
+0.4 ms to sign and about 0.1 ms to verify on std targets
+(`TODO(pq-code)`: replace with the measured values in `bench/budgets.toml`
+after wave 1), while an avoided allocation is tens of nanoseconds. That makes two
 opposite mistakes equally easy. One is shipping a query whose cost grows with the
 data. The other is spending a week removing allocations that no profile would ever
 show, and calling it optimization.
@@ -591,8 +593,12 @@ show, and calling it optimization.
 **13.1 Cost that scales with data is a defect; cost that is constant per
 operation is a budget.** Rank by growth, not by how inefficient a line looks. A
 full table scan with a per-row JSON parse is a defect at any size because it gets
-worse forever. Two hundred heap allocations behind an Ed25519 verification is a
-rounding error and stays one.
+worse forever. Two hundred small heap allocations behind an ML-DSA-87
+verification are a rounding error and stay one. Byte volume is different: a
+signature is 4,627 bytes, a public key 2,592 bytes and a receipt about 6 KB
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). A path that copies or
+re-encodes signatures and keys per call, or per row, pays for every copy, so
+budget those bytes as data that scales.
 
 **13.2 Never re-derive at query time what the schema already stores.** Finding P1
 is the instance: the receipt analytics summary parses `raw_json` per row to sum a

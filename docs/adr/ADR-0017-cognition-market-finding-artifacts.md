@@ -10,6 +10,8 @@
 - Decision owner: economy and settlement lane
 - Related: ADR-0015 (non-discretionary escrow posture), ADR-0016 (authoritative spend contract), `spec/PROTOCOL.md` 6.4.5 (disclosure and lineage family), `spec/PROTOCOL.md` 6.4.7 (finding artifact family)
 
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Projected authentication no longer uses a BBS issuer. Selective disclosure uses a salted SHA-256 Merkle commitment (`disclosure { projection_version, message_count, root }`) in the receipt signing body.
+
 ## Context
 
 Agent swarms re-derive each other's dead ends because negative results are

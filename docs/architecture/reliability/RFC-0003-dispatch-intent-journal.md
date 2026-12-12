@@ -65,7 +65,6 @@ Out of scope:
 
 - distributed transactions across stores or payment rails;
 - blind replay of an ambiguous tool call;
-- a production FROST implementation;
 - changing receipt checkpoint counting or Merkle semantics;
 - treating an operational operation row as signed audit evidence.
 

@@ -153,7 +153,7 @@ advance.
 ## Invariants
 
 The `chio.invariants` module exposes canonical JSON, SHA-256 hashing,
-Ed25519 signing and verification, receipt verification, and capability
+ML-DSA-87 signing and verification over signing wrapper v2, receipt verification, and capability
 verification helpers.
 
 ## Official Example

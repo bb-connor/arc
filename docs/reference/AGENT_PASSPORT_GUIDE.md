@@ -72,15 +72,13 @@ pre-Chio passport artifacts:
 - `chio.agent-passport-presentation-challenge.v1`
 - `chio.agent-passport-presentation-response.v1`
 
-Issuer and subject identifiers currently remain `did:chio`. `did:chio` is the
-shipped canonical DID method.
+Issuer and subject identifiers are `did:chio:<KeyId>`. `did:chio` is the only
+DID method Chio accepts ([DID_CHIO_METHOD.md](DID_CHIO_METHOD.md)).
 
-Chio now also publishes one bounded public identity-profile and wallet-routing
+Chio also publishes one bounded public identity-profile and wallet-routing
 contract over the passport substrate in
-`docs/standards/CHIO_PUBLIC_IDENTITY_PROFILE.md`. That profile may name
-`did:web`, `did:key`, and `did:jwk` as compatibility inputs, but the shipped
-passport artifact and projected portable responses still keep `did:chio` as the
-signed provenance anchor.
+`docs/standards/CHIO_PUBLIC_IDENTITY_PROFILE.md`. The passport artifact and
+projected portable responses keep `did:chio` as the signed provenance anchor.
 
 ## OID4VCI-Compatible Issuance
 
@@ -166,7 +164,7 @@ chio \
   --receipt-db receipts.sqlite3 \
   --budget-db budgets.sqlite3 \
   passport create \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-pk1-key> \
   --output passport.json \
   --signing-seed-file authority-seed.txt \
   --validity-days 30 \
@@ -174,6 +172,11 @@ chio \
   --receipt-log-url https://trust.example.com/v1/receipts \
   --require-checkpoints
 ```
+
+`<agent-pk1-key>` is the agent's ML-DSA-87 public key as `pk1.` text, and
+`authority-seed.txt` holds the issuing authority's 32-byte ML-DSA-87 seed.
+`TODO(pq-code)`: confirm whether subject flags take a `pk1.` key or a `KeyId`
+after the CLI flag renames.
 
 What this does:
 
@@ -407,7 +410,7 @@ remote trust-control admin APIs.
 
 ```text
 chio reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-pk1-key> \
   --passport passport.json
 ```
 
@@ -443,7 +446,7 @@ Example:
 
 ```text
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --subject-public-key <agent-pk1-key>
 ```
 
 Use this when a verifier or operator needs to inspect imported remote trust

@@ -44,14 +44,37 @@ Chio intends to support the following assertions:
 Chio should treat these as logically distinct roles even when a local
 single-binary deployment collapses them onto one physical keypair.
 
+### 3.0 Key Structure Under `chio-pq-1`
+
+Every Chio key belongs to one deployment key structure
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.2):
+
+| Key | Scheme | Custody | Signs |
+|-----|--------|---------|-------|
+| Cold root | SLH-DSA-SHA2-256s | Offline | Seal-key delegations, operator-key enrolment, suite succession. Nothing else. |
+| Checkpoint-seal key | SLH-DSA-SHA2-256s | Warm, separate sealer process | Seals of receipt-log and key-log checkpoint heads |
+| Operator key | ML-DSA-87 | Operator custody, may be a KMS or HSM | Enrolment and rotation of leaf keys |
+| Leaf keys | ML-DSA-87 | Per role | Receipts, capabilities, checkpoints, TLS certificates, transport authentication and every other role |
+
+Each key is enrolled for exactly one authority role (section 8 of the suite).
+The roles in sections 3.2 to 3.4 below are leaf-key roles. Signed artifacts
+name their signer by `KeyId`, never by an embedded public key. Leaf keys are
+enrolled and rotated on the operator key's signature alone, with no seal.
+
 ### 3.1 Verifier Trust Bundle
 
 The verifier trust bundle is the root input to verification. It tells a
 verifier which issuers are trusted for which artifact classes.
 
+A verifier uses one of two trust modes
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.1). In mode A the bundle
+pins role key ids directly and the best result is `signature-verified`. In
+mode B the bundle pins the cold root (`rpk1.`) and every other key is resolved
+through the key directory; this mode is required for `archive-verified`.
+
 Minimum contents:
 
-- trusted root or intermediate Chio issuer keys
+- pinned role key ids (mode A) or the pinned cold root (mode B)
 - issuer metadata: tenant, environment, validity interval, purpose
 - revocation or retirement metadata for old keys
 - artifact-scope constraints, such as "may sign receipts but not capability
@@ -107,7 +130,10 @@ with the artifact-signing trust root.
 
 Allowed simplification:
 
-- one Ed25519 keypair may act as kernel signer and capability authority
+- one ML-DSA-87 root seed may derive one seed per role
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8.1); each role still has
+  its own `KeyId` and its own revocation
+- verifier trust may pin role key ids directly (trust mode A)
 - verifier trust may be a local static file
 - no HSM or remote signing required
 
@@ -182,14 +208,24 @@ Effects:
 - future checkpoint manifests switch to the new key
 - old checkpoint signatures remain valid under the retained key history
 
-### 5.4 Retirement Semantics
+### 5.4 Key Status, Retirement and Revocation
 
-Retired does not mean deleted. Verifiers need:
+Retired does not mean deleted. Key status lives in the key log, and the rules
+are in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10:
 
-- `valid_from`
-- `valid_to`
-- retirement reason
-- whether the key may still verify historical artifacts
+- A key's status is evaluated at the artifact's anchored position in the log,
+  not at the time of verification. A revocation carries a log position and
+  denies artifacts anchored after it.
+- An artifact proven under a sealed checkpoint head that precedes the
+  revocation stays valid.
+- An unsealed `Retire` or `Revoke` is provisional. The next sealed head
+  confirms it or drops it. Verifiers report it as provisional, and it denies
+  new artifacts under the key until that head rules on it.
+- `Suspend`, signed by the recovery quorum's ML-DSA-87 keys, stops new
+  signatures under the active key from being honoured until a sealed
+  `Recover`. It is the emergency path for an active key.
+- Nothing unsealed reinstates a revoked key. Reinstating a key means a fresh
+  enrolment under a new key id.
 
 ---
 
@@ -202,10 +238,12 @@ Minimum verifier onboarding flow:
 1. Obtain a trust bundle from the operator or customer through an authenticated
    channel.
 2. Confirm issuer identity, environment, and artifact-purpose scope.
-3. Load historical trusted keys, not just the current key.
-4. Load revocation or retirement metadata if available.
-5. Verify the artifact against both cryptographic validity and the trust-bundle
-   policy.
+3. Pin role key ids (mode A) or the cold root (mode B). In mode B, load the
+   key directory so historical keys and their status resolve at each
+   artifact's anchored log position.
+4. Verify the artifact against both cryptographic validity and the trust-bundle
+   policy, and record which result it reached: `signature-verified` or
+   `archive-verified` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11).
 
 Recommended distribution formats:
 

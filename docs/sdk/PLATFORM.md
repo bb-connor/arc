@@ -62,8 +62,9 @@ let layer = ChioLayer::from_evaluator(evaluator);
   mTLS certificates)
 - Evaluates each request against the Chio kernel policy
 - Safe methods (GET, HEAD, OPTIONS) are allowed with session-scoped receipts
-- Side-effect methods (POST, PUT, PATCH, DELETE) require a capability token
-  in the `X-Chio-Capability` header or `chio_capability` query parameter
+- Side-effect methods (POST, PUT, PATCH, DELETE) require a presented
+  capability: the `X-Chio-Capability` header carries the 32-byte handle that
+  `POST /v1/capabilities/present` returned for the token
 - Buffers and hashes raw request bytes for replayable body types before
   evaluation, preserving the original bytes for downstream handlers
 - Signs an `HttpReceipt` for every request (allow or deny)
@@ -162,8 +163,9 @@ and `delegate`. Any other operation, and any two-part scope, is rejected.
 
 Set one of these environment variables on the admission controller deployment:
 
-- `CHIO_TRUSTED_ISSUER_KEY`: a single hex-encoded Ed25519 public key for the
-  Chio authority that signs workload capability tokens
+- `CHIO_TRUSTED_ISSUER_KEY`: the `KeyId` (64 lowercase hex) or the `pk1.`
+  ML-DSA-87 public key of the Chio authority that signs workload capability
+  tokens. `TODO(pq-code)`: confirm which form the controller accepts
 - `CHIO_TRUSTED_ISSUER_KEYS`: a comma-separated list of trusted issuer keys for
   rotation or multi-authority deployments
 
@@ -407,7 +409,7 @@ int main() {
 
 1. Reads the raw Drogon request body and hashes it before handler execution
 2. Copies only configured non-sensitive headers into the Chio evaluation request
-3. Extracts a capability token from `X-Chio-Capability` or `chio_capability`
+3. Reads the capability handle from `X-Chio-Capability`
 4. Sends an `ChioHttpRequest` to `POST /chio/evaluate` on the sidecar
 5. Stores the receipt id on allowed requests for `chio::drogon::receipt_id(req)`
 6. Returns structured JSON errors on deny or sidecar failure
@@ -456,9 +458,16 @@ All five platform SDKs share the same operational model:
    extractors for application-specific identity models.
 
 6. **Capability presentation.** Side-effect methods (POST, PUT, PATCH,
-   DELETE) require a valid capability token presented in the
-   `X-Chio-Capability` request header or the `chio_capability` query
-   parameter. Safe methods (GET, HEAD, OPTIONS) are allowed with
+   DELETE) require a presented capability. A capability token does not fit
+   in an HTTP header: an ML-DSA-87 signature is 4,627 bytes and a depth-3
+   token is about 25 KB. The client sends the token once in the body of
+   `POST /v1/capabilities/present` and receives a random 32-byte handle. The
+   handle is stored hashed and is valid only on the session or mTLS identity
+   that presented it. Later requests carry the handle in the
+   `X-Chio-Capability` header. A content hash may identify a token; it never
+   authorises one ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
+   `TODO(pq-code)`: link the route text in `spec/HTTP-SUBSTRATE.md` once it
+   lands. Safe methods (GET, HEAD, OPTIONS) are allowed with
    session-scoped audit receipts.
 
 For the normative sidecar evaluation protocol, see `spec/HTTP-SUBSTRATE.md`.

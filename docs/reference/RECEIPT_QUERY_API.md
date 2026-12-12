@@ -59,7 +59,7 @@ All parameters are optional. Omitting a parameter disables that filter.
 | `minCost` | u64 | Include only receipts with `cost_charged >= minCost` (minor units). Receipts without financial metadata are excluded when this filter is set. |
 | `maxCost` | u64 | Include only receipts with `cost_charged <= maxCost` (minor units). Receipts without financial metadata are excluded when this filter is set. |
 | `costCurrency` | string | Exact three-letter uppercase currency for cost filtering. Required with `minCost` or `maxCost`. |
-| `agentSubject` | string | Filter by agent subject public key (hex-encoded Ed25519). Resolved from receipt attribution metadata when present and otherwise through the capability lineage table. |
+| `agentSubject` | string | Filter by agent subject `KeyId` (64 lowercase hex). Resolved from receipt attribution metadata when present and otherwise through the capability lineage table. |
 | `cursor` | u64 | Pagination cursor: return only receipts with `seq > cursor` (exclusive). |
 | `limit` | usize | Maximum results per page. Clamped server-side to 1 through `MAX_QUERY_LIMIT` (200). Default: 50. |
 
@@ -196,8 +196,8 @@ Authorization: Bearer my-control-token
       "decision": { "deny": { "reason": "budget exhausted", "guard": "monetary_budget" } },
       "metadata": {
         "attribution": {
-          "subject_key": "ed25519-subject-hex",
-          "issuer_key": "ed25519-issuer-hex",
+          "subject_key": "<subject-key-id-hex>",
+          "issuer_key": "<issuer-key-id-hex>",
           "delegation_depth": 0,
           "grant_index": 0
         },
@@ -557,7 +557,7 @@ Response shape:
   },
   "byAgent": [
     {
-      "subjectKey": "ed25519-subject-hex",
+      "subjectKey": "<subject-key-id-hex>",
       "metrics": { "...": "same metric object as summary" }
     }
   ],
@@ -643,7 +643,7 @@ Response shape:
 {
   "generatedAt": 1700000000,
   "filters": {
-    "agentSubject": "ed25519-subject-hex",
+    "agentSubject": "<subject-key-id-hex>",
     "toolServer": "shell",
     "toolName": "bash"
   },
@@ -659,7 +659,7 @@ Response shape:
       {
         "capabilityId": "cap-123",
         "grantIndex": 0,
-        "subjectKey": "ed25519-subject-hex",
+        "subjectKey": "<subject-key-id-hex>",
         "toolServer": "shell",
         "toolName": "bash",
         "invocationCount": 12,
@@ -684,7 +684,7 @@ Response shape:
     "childReceiptScope": "omitted_no_join_path",
     "proofsComplete": false,
     "exportQuery": {
-      "agentSubject": "ed25519-subject-hex"
+      "agentSubject": "<subject-key-id-hex>"
     },
     "exportScopeNote": "tool filters narrow the operator report only; direct evidence export can scope by capability, agent, and time window."
   }

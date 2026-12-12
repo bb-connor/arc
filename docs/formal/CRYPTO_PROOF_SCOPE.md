@@ -23,10 +23,13 @@ For #1160 landing, exactly this attestation enrollment carries
 `open_residual = "KANI-ATTEST-DECOMP"`. The runner reports OPEN/UNPROVED,
 does not execute it, and excludes it from passed/executed totals. The complete
 source, all 256 key seeds and 32 root positions, assertions and exact completion
-cover remain pinned. This domain uses an uncompressed P-256 fixture; it does
-not cover the production Ed25519 kernel-key binding. `KANI-ATTEST-DECOMP`
-must distinguish those domains explicitly. Closing the existing fixture
-obligation cannot establish a production Ed25519 proof; that requires a
+cover remain pinned. This domain uses an uncompressed P-256 fixture key,
+because TEE report data binds a key in the vendor's classical format; that is
+the TEE quote-chain boundary (boundary-register row 5,
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). It does not cover the
+production ML-DSA-87 kernel-key binding, which rests on `ASSUME-MLDSA`.
+`KANI-ATTEST-DECOMP` must distinguish those domains explicitly. Closing the
+existing fixture obligation cannot establish a production ML-DSA-87 proof; that requires a
 separately reviewed harness and completed evidence. Other enrollments remain required. No new proof campaign
 is authorized for #1160; postmerge decomposition requires a reviewed contract.
 

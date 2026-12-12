@@ -60,7 +60,7 @@ This is what separates Chio from everything else in the landscape:
 
 | Dimension | What it means | Why it matters |
 |-----------|---------------|----------------|
-| **Identity** | Every agent, tool server, and authority has a cryptographic identity bound to Ed25519 keys | You cannot authorize what you cannot identify. You cannot revoke access from an anonymous caller. |
+| **Identity** | Every agent, tool server, and authority has a cryptographic identity: an ML-DSA-87 key named by its KeyId (`did:chio:<KeyId>`) | You cannot authorize what you cannot identify. You cannot revoke access from an anonymous caller. |
 | **Capability delegation** | Time-bounded, attenuated, revocable tokens that flow through delegation chains with monotonic attenuation | An agent that can read your database should not be able to write to it. An agent authorized for 10 invocations should not be able to delegate 100. Delegation must only narrow, never amplify. |
 | **Economic primitives** | Per-grant budgets, constraint-based parameter narrowing, spending limits that travel with the capability token | The authorization layer IS the spending authorization. The delegation chain IS the cost-responsibility chain. |
 | **Receipts** | Signed, append-only attestations for every allow, deny, cancel, and incomplete outcome | The receipt log has the structure of an audit trail, a billing ledger, and a compliance record. One data structure, three functions. |
@@ -162,8 +162,9 @@ The current formal evidence supports:
   revoked capabilities, revoked ancestors, out-of-scope requests, invalid DPoP,
   invalid session anchors, exhausted budgets, and missing approvals.
 - **P4 receipt and checkpoint properties**: symbolic Lean proofs and runtime
-  receipt-signing tests. This is not a proof of the concrete Ed25519 or
-  SHA-256 implementations.
+  receipt-signing tests. This is not a proof of the concrete ML-DSA-87,
+  SLH-DSA or SHA-256 implementations, which enter as the registered
+  assumptions `ASSUME-MLDSA` and `ASSUME-SLHDSA`.
 - **P5 presented delegation-chain structure**: bounded model theorems for
   presented chains, not a proof of every runtime graph or store behavior.
 - **P6 local parent-link soundness**: observed parent edges require a parent
@@ -288,7 +289,7 @@ implementation plan.
 
 | Capability | **Chio** | **A2A** | **MCP** | **ANP** | **x402** | **AP2** | **IETF Drafts** |
 |------------|----------|---------|---------|---------|----------|---------|-----------------|
-| **Cryptographic identity** | Ed25519 per-principal | Signed Agent Cards | None | DID-based crypto identity | None | None | Proposed |
+| **Cryptographic identity** | ML-DSA-87 per-principal (`did:chio:<KeyId>`) | Signed Agent Cards | None | DID-based crypto identity | None | None | Proposed |
 | **Capability delegation** | Attenuated, time-bounded, chain-tracked | None | None | None | None | None | None |
 | **Budget/spending controls** | Per-grant, constraint-narrowing | None | None | None | Payment only | Payment only | None |
 | **Signed receipts** | Every outcome, signed and append-only | None | None | None | Payment receipt | Payment receipt | None |

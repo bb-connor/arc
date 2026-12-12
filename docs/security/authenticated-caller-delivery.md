@@ -12,10 +12,17 @@ start authorization, durable claiming and raw delivery evidence.
 2. The trusted control client calls `POST /v1/caller/start` with the protocol,
    original `execution_nonce` and `arguments`. Optional `credentials` presents
    the original DPoP proof, governed approval token, or threshold approval set
-   for live revalidation. Start commits the original hold, nonce and required
-   custody before returning `status: "dispatch_committed"` and `authorization`.
+   for live revalidation. The DPoP proof is the original body proof, naming
+   the agent key by `agent_key_id`; each retained proof carries a 4,627-byte
+   ML-DSA-87 signature, so retained credential sets are sized for that
+   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). Start commits the
+   original hold, nonce and required custody before returning
+   `status: "dispatch_committed"` and `authorization`.
 3. The executor verifies the signed authorization against an independently
-   configured kernel key, executor identity and epoch, and expected invocation.
+   configured Dispatch role key id, executor identity and epoch, and expected
+   invocation. The authorization (`chio.caller-dispatch-authorization.v1`) and
+   the execution nonce are signed by the Dispatch role, never the Receipt role
+   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8).
    It claims the original operation in `SqliteCallerExecutionLedger` before its
    effect callback. All processes serving that executor must share the ledger.
 4. The trusted client sends the same authorization and signed executor report to

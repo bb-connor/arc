@@ -22,6 +22,12 @@ store's wider `1..=10_000_000` acceptance is not reachable through
 configuration. It bounds unexpired DPoP proofs, not requests: a proof lives
 for its own short TTL, so this is a burst bound rather than a rate.
 
+Each DPoP proof is ML-DSA-87-signed and travels in the request body with
+`agent_key_id`; its signature alone is 4,627 bytes. Size memory for the nonce
+store from what each slot retains, not from the number of slots.
+`TODO(pq-code)`: confirm whether a live-proof slot or a retained admission
+stores proof bytes or only a digest, and state the per-slot memory bound.
+
 Retained request admissions are what lets an interrupted mutation be
 retried without spending a second invocation. They outlive the proofs that
 recorded them, so they carry their own ceiling at 64 per proof slot. The

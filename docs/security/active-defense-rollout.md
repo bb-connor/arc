@@ -49,7 +49,7 @@ The input schema identifier is `chio.active-defense.shadow-migration-input.v1`. 
 
 Each manifest entry contains:
 
-- one registry identity and the identity of its independently registered Ed25519 public key;
+- one registry identity and the `KeyId` of its independently registered ML-DSA-87 key;
 - the original envelope fields `manifest`, `signature`, and `signer_key`;
 - exactly one deployment record for every tool in the signed body, including runtime egress, policy-owned clearances and purposes, adapter preservation results, and direct credential grants;
 - either a managed runtime declaration or a native runtime declaration with its independently supplied cage ceiling;

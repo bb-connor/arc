@@ -61,7 +61,7 @@ The profile does not cover:
 
 | Term | Meaning |
 | --- | --- |
-| `did:chio` | Self-certifying Ed25519 DID method |
+| `did:chio` | Chio's only DID method: `did:chio:<KeyId>`, where the KeyId names an ML-DSA-87 key ([DID_CHIO_METHOD.md](../reference/DID_CHIO_METHOD.md)) |
 | passport | Bundle of one or more signed reputation credentials for one subject |
 | verifier policy | Signed relying-party policy artifact |
 | presentation challenge | Signed verifier challenge for replay-safe presentation |
@@ -74,7 +74,14 @@ The profile does not cover:
 
 ## Normative Claims
 
-- `did:chio` method-specific identifiers are lowercase hex Ed25519 public keys
+- `did:chio` method-specific identifiers are KeyIds: 64 lowercase hex
+  characters naming an ML-DSA-87 public key
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5)
+- every Chio signature in this profile is ML-DSA-87; projected JWT and SD-JWT
+  credentials and verifier request objects use RFC 9964 JOSE (`kty` `AKP`,
+  `alg` `ML-DSA-87`, `kid` equal to the KeyId), and published `JWKS`
+  documents carry `AKP` keys. Holder key-binding algorithms chosen by an
+  external wallet are boundary-register row 19, not Chio signatures
 - every shipped passport credential still binds issuer and subject as `did:chio`
 - multi-issuer passport bundles are valid only when all credentials name the
   same subject and verify independently
@@ -250,9 +257,8 @@ The profile does not cover:
   one `chio.public-wallet-directory-entry.v1`,
   one `chio.public-wallet-routing-manifest.v1`,
   and one `chio.identity-interop-qualification-matrix.v1`
-- public identity profiles must preserve `did:chio` as the provenance anchor
-  while making any broader `did:web`, `did:key`, or `did:jwk` compatibility
-  input explicit
+- public identity profiles name `did:chio:<KeyId>` as the only DID method and
+  the provenance anchor; any other DID method fails closed
 - wallet-directory entries and routing manifests must preserve explicit
   verifier binding, manual subject review, signed-request routing, replay
   anchors, and fail-closed rejection of unknown wallet families or

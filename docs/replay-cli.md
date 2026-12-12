@@ -36,8 +36,9 @@ capture -> redact -> dedupe -> review -> bless
 ## Bless Audit Entry
 
 Every bless appends a canonical JSON `tee.bless` event to the receipt
-store. The signature covers the canonical JSON body without the `signature`
-field and is encoded as `ed25519:<hex>`.
+store. The signature is ML-DSA-87 over signing wrapper v2 of the canonical JSON body
+without the `signature` field, and is encoded as `sig1.<base64url>`.
+`TODO(pq-code)`: the schema id of the `tee.bless` event.
 
 Required fields:
 
@@ -46,7 +47,7 @@ Required fields:
   "event": "tee.bless",
   "ts": "2026-04-25T18:02:11.418Z",
   "operator": {
-    "id": "did:web:integrations.chio.world:alice",
+    "id": "did:chio:<KeyId>",
     "git_user": "alice@chio.world"
   },
   "capture": {
@@ -63,20 +64,21 @@ Required fields:
   },
   "redaction_pass_id": "redactors@1.5.0+default",
   "control_plane_capability": "chio:tee/bless@1",
-  "signature": "ed25519:..."
+  "signature": "sig1...."
 }
 ```
 
 Review checklist:
 
-- Operator DID is a real `did:web` identity for the reviewer or
-  integration operator.
+- Operator DID is the `did:chio:<KeyId>` of the reviewer's or integration
+  operator's enrolled ML-DSA-87 key.
 - `frames_in`, `frames_after_dedupe`, and `frames_after_redact` match the
   bless output.
 - `fixture.path` matches the committed fixture directory.
 - `fixture.receipts_root` matches the committed `root.hex`.
 - `redaction_pass_id` is the current default redactor pass.
-- The Ed25519 signature verifies over the canonical JSON body.
+- The ML-DSA-87 signature verifies over the signing wrapper of the canonical
+  JSON body.
 
 ## 30-Day Capture Expiry
 

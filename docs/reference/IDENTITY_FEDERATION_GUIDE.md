@@ -64,7 +64,7 @@ chio mcp serve-http \
   --server-id wrapped-http-mock \
   --server-name "Wrapped HTTP Mock" \
   --listen 127.0.0.1:8931 \
-  --auth-jwt-public-key <ed25519-public-key-hex> \
+  --auth-jwt-public-key <issuer-public-key> \
   --auth-jwt-issuer https://issuer.example \
   --auth-jwt-audience chio-mcp \
   --identity-federation-seed-file ./identity-federation.seed \
@@ -75,6 +75,13 @@ chio mcp serve-http \
   --cage-policy-signer "$CHIO_CAGE_POLICY_SIGNER" \
   -- "$PYTHON3" "$PWD/examples/docker/mock_mcp_server.py"
 ```
+
+`<issuer-public-key>` is the JWT issuer's verification key. A JWT that Chio
+issues uses RFC 9964 JOSE (`kty` `AKP`, `alg` `ML-DSA-87`, `kid` equal to the
+signing key's `KeyId`), and its key is given as `pk1.` text. A key of an
+external identity provider uses that provider's algorithm; this is
+boundary-register row 14 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+`TODO(pq-code)`: confirm the accepted key forms of `--auth-jwt-public-key`.
 
 Or use OIDC discovery plus provider-aware mapping:
 
@@ -182,10 +189,10 @@ chio --receipt-db receipts.sqlite3 evidence import --input ./upstream-package \
   --trust ./verifier-trust.json
 
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --subject-public-key <agent-pk1-key>
 
 chio --json --receipt-db receipts.sqlite3 reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-pk1-key> \
   --passport passport.json
 ```
 
@@ -300,6 +307,10 @@ Health output now reports SCIM lifecycle storage availability and counts under
   `http` during local testing.
 - The token introspection endpoint must also use `https`, or localhost-only
   `http` during local testing.
+- External identity-provider JWT algorithms are controlled by the provider,
+  not by Chio. They are boundary-register row 14
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15) and never a Chio
+  signature.
 - Discovery-backed admission accepts `EdDSA`, RSA (`RS256` / `RS384` /
   `RS512`, `PS256` / `PS384` / `PS512`), and EC (`ES256`, `ES384`) signing
   keys from JWKS. If the IdP exposes no compatible signing key, startup fails
