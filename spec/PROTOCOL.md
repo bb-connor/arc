@@ -572,6 +572,12 @@ section states what every Chio verifier relies on.
   provisioned for another.
 - The events are `Genesis`, `Rotate`, `AbortRotation`, `Retire`, `Revoke`,
   `Suspend` and `Recover`. There are no others. A key id is never re-used.
+- Derive the log id from the canonical unsigned `Genesis` body, which
+  MUST omit `log_id` (CHIO-PQ-1 section 11). Verify the cold root's
+  out-of-log enrolment against an independent pin, the derived log id and
+  the bootstrap key before accepting the bootstrap authorization over the
+  event body hash. The checkpoint operator key MUST be distinct. Genesis
+  is sequence 0, tree size 1. Enrolment has no position or log leaf.
 - Key statuses are `Active`, `Pending`, `VerificationOnly`, `Suspended`,
   `Retired` and `Revoked`.
 - Positions are tree sizes. An artifact's log position `p` is the tree size

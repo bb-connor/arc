@@ -1615,7 +1615,8 @@ returns.
    `Genesis` event body names the role (`operation.role`, the snake_case
    form of `AuthorityRole`), and the log's id binds it:
    `log_id = "0x" || hex(SHA-256("chio.key-log.log-id.v1" || 0x00 ||
-   canonical Genesis event body without its log_id member))`. Every later
+   canonical unsigned Genesis event body))`. Genesis MUST omit `log_id`.
+   The digest uses lowercase hexadecimal. Every later
    event, key authorization, checkpoint, activation commit and enterprise
    receipt of the log carries the same `log_id`. A verifier recomputes
    `log_id` from the `Genesis` body it holds and refuses the log if the
@@ -1853,14 +1854,33 @@ stores it.
    (B1), registered at the body freeze (section 3.1). Until it is
    registered, a verifier MUST refuse every seal on a key-log head. Every
    result is then `signature-verified`, and no `Recover` takes effect.
-7. An operator key is enrolled under the cold root. The enrolment's seal
-   schema id is `chio.seal.operator-enrolment.v1` (B2), registered at the
-   body freeze (section 3.1). Its body carries `schema`, `action` (`enrol` or
-   `revoke`), `log_id`, `operator_key` (`pk1.` text), `effective_position`
-   and `issued_at`. The enrolled key signs the
-   `bootstrap` slot of `Genesis` events in that one log at or after the
-   position. It is not the KeyLogOperator checkpoint key. Until it is registered, the key-log policy
-   pins the operator key directly.
+7. The cold root enrols the bootstrap operator key outside the log under
+   `chio.seal.operator-enrolment.v1` (B2). Enrolment has no
+   `effective_position` and creates no leaf. The bootstrap operator key
+   and the KeyLogOperator checkpoint key MUST be distinct.
+
+**Bootstrap verification order.**
+
+1. Check the expected role and the unsigned `Genesis` body at sequence 0.
+   Reject a supplied `log_id`. Derive the log id and the event body hash
+   independently using the two domains in the key-log digest table.
+2. Verify the out-of-log enrolment under the independently pinned cold
+   root. Require the derived log id and the configured bootstrap public
+   key to match the enrolment. Refuse missing or revoked trust. A key
+   presented by the log cannot establish its own authority.
+3. Verify the `bootstrap` slot under that enrolled key. Its key
+   authorization binds the derived log id and `event_body_hash`. Verify
+   the first checkpoint at tree size 1 under the distinct checkpoint
+   operator. Reject swapped keys, duplicate identities or a mismatch in
+   role, log id or event hash before accepting Genesis. Every successor
+   binds the same log id and the preceding event body hash.
+
+Conformance cases must vary one input at a time, including an embedded
+Genesis log id, a different role, an enrolment for another log, an absent
+or revoked enrolment, swapped or identical operator keys and a bootstrap
+authorization over a different event. A valid bootstrap must succeed
+without an enrolment event. These are required cases pending independent
+review of the freeze vectors.
 
 One compromised checkpoint-seal key can forge seals over both receipt-log
 and key-log heads. It can therefore make a forged `Recover` or a forged

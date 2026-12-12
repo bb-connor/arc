@@ -586,7 +586,7 @@ such as a Merkle leaf over a signed receipt ({{merkle-tree}}).
 
 The suite also defines a hash-based seal: an SLH-DSA-SHA2-256s
 signature {{FIPS205}} on exactly three classes of subject ({{seals}}).
-Chio-to-Chio TLS uses ML-KEM-1024 key exchange
+The internal Rust-to-Rust TLS profile uses ML-KEM-1024 key exchange
 ({{security-transport}}). Settlement profiles that are outside this
 document authorize on-chain release with LM-OTS {{RFC8554}}; no
 artifact in this document uses LM-OTS.
@@ -807,15 +807,23 @@ sign under `chio.seal.operator-enrolment.v1`,
 `chio.seal.key-delegation.v1`, and `chio.suite-succession.v1`.
 
 The key directory is an append-only key log: a sequence of signed
-events (`Genesis`, `Enrol`, `Rotate`, `AbortRotation`, `Retire`,
+events (`Genesis`, `Rotate`, `AbortRotation`, `Retire`,
 `Revoke`, `Suspend`, and `Recover`) whose heads are checkpoints sealed
-as in {{seals}}. Each event authorization, including those of `Enrol`
-and `Suspend`, signs under `chio.key-log.event.v1`. A verifier in mode
-B resolves a KeyId for role R at log
+as in {{seals}}. Recovery quorum signatures use `chio.key-log.event.v1`.
+Key authorizations use `chio.key-log.key-authorization.v1`.
+
+The unsigned Genesis body omits the log identifier. The verifier derives
+that identifier from the body and checks the bootstrap key's out-of-log
+enrolment under an independently pinned cold root for that log. Only then
+can it accept the bootstrap authorization binding the log identifier and
+the Genesis event body hash. The checkpoint operator MUST use a distinct
+key. Genesis is the first leaf at tree size 1. Enrolment adds no leaf.
+
+A verifier in mode B resolves a KeyId for role R at log
 position P by replaying the directory to P. It returns the key only if
 the key is enrolled for R and its status at P permits verification
 ({{key-status}}). This document does not define the event bodies.
-`TODO(pq-code)`: event names and bodies, as fixed at the
+`TODO(pq-code)`: event bodies, as fixed at the
 implementation's body freeze.
 
 ## Seals {#seals}
@@ -904,10 +912,11 @@ certificate authorizes one federation action. It holds exactly `t`
 entries, where `t` is the roster threshold. Each entry is an ML-DSA-87
 signature by a distinct roster member over the same signing wrapper
 under `chio.quorum.authorization.v1`, and names its signer by
-`member_id`, a KeyId. Entries are in strictly ascending `member_id`
-order. A verifier MUST refuse a certificate that holds more or fewer
-than `t` entries, has a duplicate or out-of-order `member_id`, names a
-`member_id` that is not in the roster, or has an entry whose signature
+a roster member identifier distinct from the key identifier. Entries
+are in strictly ascending member identifier order. A verifier MUST refuse
+a certificate that holds more or fewer
+than `t` entries, has a duplicate or out-of-order member identifier, names a
+member that is not in the roster, or has an entry whose signature
 does not verify under the key that the roster names for that member.
 The signed body binds the roster digest, the key epoch, the domain, the
 action digest, and the resource, so a certificate cannot be replayed
@@ -927,9 +936,17 @@ A verifier reports one of two results, and never a bare success:
 
 | Result | Meaning | Trust mode |
 |---|---|---|
-| `signature-verified` | The ML-DSA-87 signature is valid over the expected wrapper, under a key trusted for the expected role. | A or B |
-| `archive-verified` | Signature-verified; the artifact is included under a checkpoint; a consistency proof links that checkpoint to a sealed head whose seal verifies under a delegated checkpoint-seal key; and every signer key had a status that permits verification at the artifact's anchored position. | B |
+| `signature-verified` | The signature verifies over the expected wrapper and schema under a key trusted for the expected role. Its status permits verification at the anchored position. The archive conditions are incomplete. | A or B |
+| `archive-verified` | All signature checks pass, and both the artifact inclusion proof and the sealed key history described below verify. | B |
 {: #tab-verification-results title="Verification Results"}
+
+Archive verification requires inclusion of the artifact hash in a sealed
+log at or before its anchored position. Independently, a sealed key-log
+head at or after that position MUST cover the retained history used to
+determine signer status. Each seal MUST verify under a key delegated for
+that scope. A provisional event MUST NOT decide an archive verdict.
+A signature verdict that depends on provisional status MUST identify
+the position after which that status is provisional.
 
 An offline verifier of an evidence bundle MUST require
 `archive-verified`. A checkpoint head presented for archive
@@ -4458,14 +4475,14 @@ itself to a local development configuration. A deployment MUST NOT claim
 confidentiality, peer authentication, or replay resistance for traffic it
 carries in plaintext across a network.
 
-When both ends of a connection are Chio components, the connection MUST
+On internal links between Chio Rust processes, the connection MUST
 use TLS 1.3 with the key exchange group `MLKEM1024`
 {{I-D.ietf-tls-mlkem-11}} and no other group, and ML-DSA-87
-certificates. A listener that serves third parties uses TLS 1.3, MUST
+certificates. A public listener serving browsers, non-Rust SDKs or
+other third parties uses TLS 1.3, MUST
 require the group `X25519MLKEM768` or `SECP384R1MLKEM1024`, and uses
 WebPKI certificates. A browser-facing listener uses a P-384 leaf key,
-because the WebPKI requires one; that key is the only classical private
-key that a Chio deployment holds. Chio performs no key exchange outside
+under the public profile. Chio performs no key exchange outside
 TLS and encrypts no data to a recipient's public key.
 
 A hosted edge can run behind a proxy that terminates TLS and passes the
