@@ -252,7 +252,11 @@ pub fn is_authoritative_spend_receipt(
     if presented_nonce.bound_tool_name() != receipt.tool_name {
         return Err(NotAuthoritativeReason::NonceBindingMismatch { field: "tool_name" });
     }
-    if presented_nonce.bound_parameter_hash() != receipt.action.parameter_hash {
+    // The two signers can agree on a digest without that digest describing
+    // the parameters actually carried in the receipt.
+    if presented_nonce.bound_parameter_hash() != receipt.action.parameter_hash
+        || !matches!(receipt.action.verify_hash(), Ok(true))
+    {
         return Err(NotAuthoritativeReason::NonceBindingMismatch {
             field: "parameter_hash",
         });
@@ -548,6 +552,24 @@ mod tests {
         let receipt = authoritative_receipt(&kp);
         let nonce = good_nonce(&receipt);
         assert_eq!(check_spend(&receipt, kp.public_key(), nonce), Ok(()));
+    }
+
+    #[test]
+    fn signed_spend_cannot_substitute_parameters_under_the_reserved_hash() {
+        let kp = Keypair::generate();
+        let original = authoritative_receipt(&kp);
+        let nonce = good_nonce(&original);
+        let mut body = original.body();
+        body.action.parameters = serde_json::json!({"x": 2});
+        let changed = sign_receipt(body, &kp);
+        assert!(changed.verify_signature(&kp.public_key()).unwrap());
+        assert_eq!(nonce.bound_to.parameter_hash, changed.action.parameter_hash);
+        assert_eq!(
+            check_spend(&changed, kp.public_key(), nonce),
+            Err(NotAuthoritativeReason::NonceBindingMismatch {
+                field: "parameter_hash",
+            })
+        );
     }
 
     #[test]
