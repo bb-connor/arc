@@ -205,11 +205,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "existing oversized capability type test suite; capped to current size until split; covers time-checked verification, attenuation narrowing, and wildcard/concrete reflection regressions",
         max_lines=3_147,
     ),
-    "crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs": allow(
-        "2026-11-30",
-        "existing oversized runtime buyer review integration suite; capped to current size until split",
-        max_lines=2_068,
-    ),
     "crates/platform/chio-transaction-passport/tests/transaction_passport.rs": allow(
         "2026-12-31",
         "transaction passport integration suite with runtime-security and transparency-anchor review regressions; capped until split",
