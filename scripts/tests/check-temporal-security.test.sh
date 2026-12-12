@@ -22,7 +22,7 @@ runner="scripts/check-temporal-security.sh"
 exact_runner="scripts/run-exact-cargo-test-inventory.sh"
 verifier="scripts/check-exact-cargo-test-inventory.py"
 python_bin="/usr/bin/python3"
-expected_runner_sha256="f46d39d0265ed435c555fcdf5925a560f1ae1483a6bf4a69917553b7af08a101"
+expected_runner_sha256="9df207bc98ad2d482e92a8e7c03f5d2c9093af6548e6e8598038431eafef6719"
 test -x "${runner}"
 test -x "${exact_runner}"
 test -x "${verifier}"
@@ -191,7 +191,7 @@ builtin cd -- "${repo_root}"'''
             "every temporal Cargo test command must use one exact inventory: "
             f"commands={cargo_test_lines} inventories={len(calls)}"
         )
-    completion = '''if [[ "${completed_inventories}" -ne 10 ]] || [[ "${completed_tests}" -ne 51 ]]; then
+    completion = '''if [[ "${completed_inventories}" -ne 10 ]] || [[ "${completed_tests}" -ne 57 ]]; then
   builtin printf '%s\\n' \\
     "Temporal security gate incomplete (${completed_inventories} inventories, ${completed_tests} tests)" >&2
   builtin exit 1
@@ -200,7 +200,7 @@ fi'''
         raise SystemExit("temporal gate completion accounting changed")
     success = (
         "builtin printf '%s\\n' "
-        '"Temporal security gate passed (10 committed inventories, 51 tests)"'
+        '"Temporal security gate passed (10 committed inventories, 57 tests)"'
     )
     if source.count(success) != 1:
         raise SystemExit("temporal gate success contract changed")
@@ -223,6 +223,16 @@ def correlation_mutation_names() -> list[str]:
     )
 
 
+def signed_event_names() -> list[str]:
+    # The default tenant-index feature adds two cases in an inline module.
+    # Cargo lists them with the module prefix even in this unfiltered target.
+    path = Path("crates/core/chio-core-types/tests/signed_security_event.rs")
+    root, projection = path.read_text(encoding="utf-8").split("mod projection {")
+    return TEST_PATTERN.findall(root) + [
+        "projection::" + name for name in TEST_PATTERN.findall(projection)
+    ]
+
+
 source_contracts = {
     "temporal rule validation": source_names(
         "crates/security/chio-quarantine/tests/rules.rs", ""
@@ -231,9 +241,7 @@ source_contracts = {
         "crates/security/chio-quarantine/tests/correlation.rs", ""
     ),
     "temporal correlation mutation controls": correlation_mutation_names(),
-    "signed security event verification": source_names(
-        "crates/core/chio-core-types/tests/signed_security_event.rs", ""
-    ),
+    "signed security event verification": signed_event_names(),
     "verified event provenance acceptance": event_consumer_names("verifier_accepts"),
     "receipt-backed event provenance rejection": event_consumer_names("receipt_provenance"),
     "corrupt event ingress rejection": event_consumer_names("corrupt"),
@@ -339,10 +347,10 @@ for label, names in source_contracts.items():
         raise SystemExit(f"{label}: committed inventory is empty")
 
 expected_counts = {
-    "temporal rule validation": 2,
-    "temporal event-time correlation": 16,
+    "temporal rule validation": 5,
+    "temporal event-time correlation": 17,
     "temporal correlation mutation controls": 8,
-    "signed security event verification": 5,
+    "signed security event verification": 7,
     "verified event provenance acceptance": 1,
     "receipt-backed event provenance rejection": 2,
     "corrupt event ingress rejection": 2,
@@ -505,14 +513,14 @@ def exact_args(
 expected_calls = [
     exact_args(
         "temporal rule validation",
-        2,
-        "a44f2fb52b1e55f9b1e874bbb4f84b92a1e06477ed1478911fe39dcbdd5c2bcd",
+        5,
+        "14acbb20acfb917166fef906025d1a795310fc8665f6bf81b3651f9d976dc15b",
         ["cargo", "test", "-p", "chio-quarantine", "--test", "rules"],
     ),
     exact_args(
         "temporal event-time correlation",
-        16,
-        "755ee67c8cb26f7bec81c62c28b84c7f0c0e00ac139f20d95e2ce36aabd09ef4",
+        17,
+        "325421fb0743c475fe7fbbc3f19e3eb171f126eba0f43ab21a459fd3b99f573c",
         ["cargo", "test", "-p", "chio-quarantine", "--test", "correlation"],
     ),
     exact_args(
@@ -531,8 +539,8 @@ expected_calls = [
     ),
     exact_args(
         "signed security event verification",
-        5,
-        "0e475ffcc30b39e6a044fe15e54f5940d3975d3ec64beee5d9ec16b7f9f7aaa0",
+        7,
+        "c39e919a4224831d6834ab6bc83fba97f343827827893e81fb91dbc642b45ab3",
         [
             "cargo",
             "test",
@@ -627,7 +635,7 @@ expected_calls = [
         filtered=True,
     ),
 ]
-success_line = "Temporal security gate passed (10 committed inventories, 51 tests)"
+success_line = "Temporal security gate passed (10 committed inventories, 57 tests)"
 
 
 def json_log(path: Path) -> list[list[str]]:
@@ -815,13 +823,13 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 rules_block = '''run_complete_inventory \\
   "temporal rule validation" \\
-  2 a44f2fb52b1e55f9b1e874bbb4f84b92a1e06477ed1478911fe39dcbdd5c2bcd \\
+  5 14acbb20acfb917166fef906025d1a795310fc8665f6bf81b3651f9d976dc15b \\
   cargo test -p chio-quarantine --test rules'''
 correlation_block = '''run_complete_inventory \\
   "temporal event-time correlation" \\
-  16 755ee67c8cb26f7bec81c62c28b84c7f0c0e00ac139f20d95e2ce36aabd09ef4 \\
+  17 325421fb0743c475fe7fbbc3f19e3eb171f126eba0f43ab21a459fd3b99f573c \\
   cargo test -p chio-quarantine --test correlation'''
-correlation_digest = "755ee67c8cb26f7bec81c62c28b84c7f0c0e00ac139f20d95e2ce36aabd09ef4"
+correlation_digest = "325421fb0743c475fe7fbbc3f19e3eb171f126eba0f43ab21a459fd3b99f573c"
 corrupt_filter = "security::event_consumer::tests::corrupt"
 root_completion = 'builtin cd -- "${repo_root}"'
 first_call = rules_block
@@ -853,8 +861,8 @@ success_mutants = {
     ),
     "zero count": replace_once(
         gate_source,
-        "2 a44f2fb52b1e55f9b1e874bbb4f84b92a1e06477ed1478911fe39dcbdd5c2bcd",
-        "0 a44f2fb52b1e55f9b1e874bbb4f84b92a1e06477ed1478911fe39dcbdd5c2bcd",
+        "5 14acbb20acfb917166fef906025d1a795310fc8665f6bf81b3651f9d976dc15b",
+        "0 14acbb20acfb917166fef906025d1a795310fc8665f6bf81b3651f9d976dc15b",
         "zero count",
     ),
     "changed digest": replace_once(
@@ -1212,4 +1220,4 @@ require(
 )
 PY
 
-builtin printf '%s\n' "Temporal security gate self-test passed (10 committed inventories, 51 tests)"
+builtin printf '%s\n' "Temporal security gate self-test passed (10 committed inventories, 57 tests)"

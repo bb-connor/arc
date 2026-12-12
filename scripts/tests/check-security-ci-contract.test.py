@@ -5590,7 +5590,7 @@ assert_rejected(
     replace_in_named_step(
         "Temporal security gate",
         "          printf '%s  %s\\n' "
-        "'f46d39d0265ed435c555fcdf5925a560f1ae1483a6bf4a69917553b7af08a101' "
+        "'9df207bc98ad2d482e92a8e7c03f5d2c9093af6548e6e8598038431eafef6719' "
         '"${temporal_runner}" | /usr/bin/sha256sum --check --strict\n'
         '          /bin/bash -p "${temporal_runner}"',
         '          /bin/bash -p "${temporal_runner}"',
@@ -5602,7 +5602,7 @@ assert_rejected(
     "ci.yml",
     replace_in_named_step(
         "Temporal security gate",
-        "f46d39d0265ed435c555fcdf5925a560f1ae1483a6bf4a69917553b7af08a101",
+        "9df207bc98ad2d482e92a8e7c03f5d2c9093af6548e6e8598038431eafef6719",
         "0" * 64,
     ),
     "required CI test and Loom evidence changes mandatory step body",
@@ -5612,7 +5612,7 @@ assert_rejected(
     "ci.yml",
     replace_in_named_step(
         "Temporal security gate",
-        "51996c0758edef0663a95a28174039ae2714282fee7bc806dd0c12aefa2494d8",
+        "28197408d38c6bd88f5df194304c70d613ae620b1187c89c4b6a31f1e2c39183",
         "1" * 64,
     ),
     "required CI test and Loom evidence changes mandatory step body",

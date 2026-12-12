@@ -61,12 +61,12 @@ run_filtered_inventory() {
 
 run_complete_inventory \
   "temporal rule validation" \
-  2 a44f2fb52b1e55f9b1e874bbb4f84b92a1e06477ed1478911fe39dcbdd5c2bcd \
+  5 14acbb20acfb917166fef906025d1a795310fc8665f6bf81b3651f9d976dc15b \
   cargo test -p chio-quarantine --test rules
 
 run_complete_inventory \
   "temporal event-time correlation" \
-  16 755ee67c8cb26f7bec81c62c28b84c7f0c0e00ac139f20d95e2ce36aabd09ef4 \
+  17 325421fb0743c475fe7fbbc3f19e3eb171f126eba0f43ab21a459fd3b99f573c \
   cargo test -p chio-quarantine --test correlation
 
 run_filtered_inventory \
@@ -76,7 +76,7 @@ run_filtered_inventory \
 
 run_complete_inventory \
   "signed security event verification" \
-  5 0e475ffcc30b39e6a044fe15e54f5940d3975d3ec64beee5d9ec16b7f9f7aaa0 \
+  7 c39e919a4224831d6834ab6bc83fba97f343827827893e81fb91dbc642b45ab3 \
   cargo test -p chio-core-types --test signed_security_event
 
 run_filtered_inventory \
@@ -115,10 +115,10 @@ run_filtered_inventory \
   cargo test -p chio-control-plane --lib \
   security::event_consumer::tests::temporal_ingress::verifier_ingress_rejects_
 
-if [[ "${completed_inventories}" -ne 10 ]] || [[ "${completed_tests}" -ne 51 ]]; then
+if [[ "${completed_inventories}" -ne 10 ]] || [[ "${completed_tests}" -ne 57 ]]; then
   builtin printf '%s\n' \
     "Temporal security gate incomplete (${completed_inventories} inventories, ${completed_tests} tests)" >&2
   builtin exit 1
 fi
 
-builtin printf '%s\n' "Temporal security gate passed (10 committed inventories, 51 tests)"
+builtin printf '%s\n' "Temporal security gate passed (10 committed inventories, 57 tests)"

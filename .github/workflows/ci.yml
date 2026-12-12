@@ -391,10 +391,10 @@ jobs:
           test -f "${temporal_self_test}"
           test ! -L "${temporal_self_test}"
           test -x "${temporal_self_test}"
-          printf '%s  %s\n' 'f46d39d0265ed435c555fcdf5925a560f1ae1483a6bf4a69917553b7af08a101' "${temporal_runner}" | /usr/bin/sha256sum --check --strict
-          printf '%s  %s\n' '51996c0758edef0663a95a28174039ae2714282fee7bc806dd0c12aefa2494d8' "${temporal_self_test}" | /usr/bin/sha256sum --check --strict
+          printf '%s  %s\n' '9df207bc98ad2d482e92a8e7c03f5d2c9093af6548e6e8598038431eafef6719' "${temporal_runner}" | /usr/bin/sha256sum --check --strict
+          printf '%s  %s\n' '28197408d38c6bd88f5df194304c70d613ae620b1187c89c4b6a31f1e2c39183' "${temporal_self_test}" | /usr/bin/sha256sum --check --strict
           /bin/bash -p "${temporal_self_test}"
-          printf '%s  %s\n' 'f46d39d0265ed435c555fcdf5925a560f1ae1483a6bf4a69917553b7af08a101' "${temporal_runner}" | /usr/bin/sha256sum --check --strict
+          printf '%s  %s\n' '9df207bc98ad2d482e92a8e7c03f5d2c9093af6548e6e8598038431eafef6719' "${temporal_runner}" | /usr/bin/sha256sum --check --strict
           /bin/bash -p "${temporal_runner}"
 
       - name: Anchor batch async witness lint
