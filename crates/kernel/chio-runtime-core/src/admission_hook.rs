@@ -23,6 +23,83 @@ use swarm_ref::swarm_ref_from_request;
 use treaty_evidence::verify_treaty_reference_from_store;
 use treaty_ref::treaty_ref_from_request;
 
+/// Trusted verifier keys and the signed runtime configuration artifacts they
+/// verify: the verifier trust bundle, the pheromone policy with its peer
+/// weights, and the pheromone query report.
+///
+/// The fields are private and there is no `Default`, so an artifact can only
+/// be held inside a value that [`RuntimeVerifierConfiguration::new`] accepted.
+/// A struct literal does not compile:
+///
+/// ```compile_fail,E0451
+/// let _configuration = chio_runtime_core::RuntimeVerifierConfiguration {
+///     trusted_verifier_keys: Vec::new(),
+///     runtime_trust_input: None,
+///     pheromone_query_report: None,
+///     runtime_pheromone_policy: None,
+///     runtime_peer_weights: None,
+/// };
+/// ```
+#[derive(Debug, Clone)]
+pub struct RuntimeVerifierConfiguration {
+    trusted_verifier_keys: Vec<RuntimeTrustedVerifierKey>,
+    runtime_trust_input: Option<SignedRuntimeVerifierTrustBundle>,
+    pheromone_query_report: Option<SignedRuntimePheromoneQueryReport>,
+    runtime_pheromone_policy: Option<SignedRuntimePheromonePolicy>,
+    runtime_peer_weights: Option<SignedRuntimePeerWeights>,
+}
+
+impl RuntimeVerifierConfiguration {
+    /// Refuses an empty key list with `runtime_trusted_verifier_keys_unconfigured`.
+    pub fn new(
+        trusted_verifier_keys: Vec<RuntimeTrustedVerifierKey>,
+    ) -> Result<Self, ChioRuntimeError> {
+        if trusted_verifier_keys.is_empty() {
+            return Err(ChioRuntimeError::Rejected {
+                code: "runtime_trusted_verifier_keys_unconfigured",
+                detail: "a runtime configuration artifact needs at least one trusted verifier key"
+                    .to_string(),
+            });
+        }
+        Ok(Self {
+            trusted_verifier_keys,
+            runtime_trust_input: None,
+            pheromone_query_report: None,
+            runtime_pheromone_policy: None,
+            runtime_peer_weights: None,
+        })
+    }
+
+    #[must_use]
+    pub fn with_runtime_trust_input(
+        mut self,
+        runtime_trust_input: SignedRuntimeVerifierTrustBundle,
+    ) -> Self {
+        self.runtime_trust_input = Some(runtime_trust_input);
+        self
+    }
+
+    #[must_use]
+    pub fn with_pheromone_query_report(
+        mut self,
+        report: SignedRuntimePheromoneQueryReport,
+    ) -> Self {
+        self.pheromone_query_report = Some(report);
+        self
+    }
+
+    #[must_use]
+    pub fn with_runtime_pheromone_policy(
+        mut self,
+        policy: SignedRuntimePheromonePolicy,
+        peer_weights: SignedRuntimePeerWeights,
+    ) -> Self {
+        self.runtime_pheromone_policy = Some(policy);
+        self.runtime_peer_weights = Some(peer_weights);
+        self
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChioRuntimeAdmissionHook<S> {
     profile: RuntimeAdmissionProfile,
@@ -59,34 +136,25 @@ impl<S> ChioRuntimeAdmissionHook<S> {
         }
     }
 
+    /// Installs the trusted verifier keys and the runtime configuration
+    /// artifacts. The configuration already refused an empty key list.
     #[must_use]
-    pub fn with_runtime_trust_input(
+    pub fn with_runtime_configuration(
         mut self,
-        runtime_trust_input: SignedRuntimeVerifierTrustBundle,
-        trusted_verifier_keys: Vec<RuntimeTrustedVerifierKey>,
+        configuration: RuntimeVerifierConfiguration,
     ) -> Self {
-        self.runtime_trust_input = Some(runtime_trust_input);
+        let RuntimeVerifierConfiguration {
+            trusted_verifier_keys,
+            runtime_trust_input,
+            pheromone_query_report,
+            runtime_pheromone_policy,
+            runtime_peer_weights,
+        } = configuration;
         self.trusted_verifier_keys = trusted_verifier_keys;
-        self
-    }
-
-    #[must_use]
-    pub fn with_pheromone_query_report(
-        mut self,
-        report: SignedRuntimePheromoneQueryReport,
-    ) -> Self {
-        self.pheromone_query_report = Some(report);
-        self
-    }
-
-    #[must_use]
-    pub fn with_runtime_pheromone_policy(
-        mut self,
-        policy: SignedRuntimePheromonePolicy,
-        peer_weights: SignedRuntimePeerWeights,
-    ) -> Self {
-        self.runtime_pheromone_policy = Some(policy);
-        self.runtime_peer_weights = Some(peer_weights);
+        self.runtime_trust_input = runtime_trust_input;
+        self.pheromone_query_report = pheromone_query_report;
+        self.runtime_pheromone_policy = runtime_pheromone_policy;
+        self.runtime_peer_weights = runtime_peer_weights;
         self
     }
 

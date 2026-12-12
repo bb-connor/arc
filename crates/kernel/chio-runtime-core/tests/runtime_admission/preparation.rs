@@ -139,9 +139,12 @@ fn invalid_core_preparation_never_updates_trust_floor() -> TestResult {
         let (signed_trust, trusted, advisory, signed_policy, signed_weights) =
             signed_policy_inputs(strength)?;
         let hook = ChioRuntimeAdmissionHook::new(admission_profile, store, uninstalled_binding()?)
-            .with_runtime_trust_input(signed_trust, trusted)
-            .with_pheromone_query_report(advisory)
-            .with_runtime_pheromone_policy(signed_policy, signed_weights)
+            .with_runtime_configuration(
+                RuntimeVerifierConfiguration::new(trusted)?
+                    .with_runtime_trust_input(signed_trust)
+                    .with_pheromone_query_report(advisory)
+                    .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            )
             .with_swarm_witness_keys(trusted_swarm_witness_keys())
             .with_swarm_graph_source(retained_swarm_graphs(&runtime_swarm_bundle(false)?));
 

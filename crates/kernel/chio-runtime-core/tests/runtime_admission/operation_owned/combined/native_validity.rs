@@ -300,11 +300,14 @@ fn native_runtime_deadline_includes_every_selected_signed_time_bound() -> TestRe
                 )?,
                 fixture.binding.clone(),
             )
-            .with_runtime_trust_input(SignedExportEnvelope::sign(trust, &verifier)?, keys)
-            .with_pheromone_query_report(signed_query_report(advisory(0.1), &verifier)?)
-            .with_runtime_pheromone_policy(
-                SignedExportEnvelope::sign(policy, &verifier)?,
-                SignedExportEnvelope::sign(weights, &verifier)?,
+            .with_runtime_configuration(
+                RuntimeVerifierConfiguration::new(keys)?
+                    .with_runtime_trust_input(SignedExportEnvelope::sign(trust, &verifier)?)
+                    .with_pheromone_query_report(signed_query_report(advisory(0.1), &verifier)?)
+                    .with_runtime_pheromone_policy(
+                        SignedExportEnvelope::sign(policy, &verifier)?,
+                        SignedExportEnvelope::sign(weights, &verifier)?,
+                    ),
             ),
         );
         let kernel = fixture.kernel(SharedHook(hook.clone()), true, false)?;

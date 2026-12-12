@@ -458,15 +458,22 @@ pub(crate) fn execute_runtime_loopback_step(
     };
     let (signed_trust, trusted_keys, query_report, signed_policy, signed_weights) =
         runtime_loopback_policy_inputs(step, now_unix_ms)?;
+    let runtime_configuration = chio_runtime_core::RuntimeVerifierConfiguration::new(trusted_keys)
+        .map_err(|error| {
+            RuntimeLoopbackError::message(format!(
+                "Chio runtime loopback verifier configuration: {error}"
+            ))
+        })?
+        .with_runtime_trust_input(signed_trust)
+        .with_pheromone_query_report(query_report)
+        .with_runtime_pheromone_policy(signed_policy, signed_weights);
     kernel.set_runtime_admission_hook(std::sync::Arc::new(
         chio_runtime_core::ChioRuntimeAdmissionHook::new(
             step.admission_profile.clone(),
             hook_store,
             binding,
         )
-        .with_runtime_trust_input(signed_trust, trusted_keys)
-        .with_pheromone_query_report(query_report)
-        .with_runtime_pheromone_policy(signed_policy, signed_weights),
+        .with_runtime_configuration(runtime_configuration),
     ));
     kernel.register_tool_server(Box::new(RuntimeLoopbackToolServer {
         id: step.request.server_id.clone(),
