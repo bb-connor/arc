@@ -170,6 +170,12 @@ fn verify_package_inner(
             public_key: binding.public_key.clone(),
         })
         .collect::<Vec<_>>();
+    if vendor_requirements.is_empty() {
+        return Err(ChioPackageError::Workflow(
+            "workflow receipt has no required vendor co-signature and is unauthenticated"
+                .to_string(),
+        ));
+    }
     package
         .workflow_receipt
         .verify_vendor_signatures(&vendor_requirements)
