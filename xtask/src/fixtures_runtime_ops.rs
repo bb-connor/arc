@@ -603,7 +603,6 @@ fn orch_make_evidence_dir(
         "sourceRecords": [
             {
                 "stepIndex": 0,
-                "admissionReportSha256": "1".repeat(64),
                 "toolReceiptSha256": "2".repeat(64),
                 "bilateralDsseSha256": "4".repeat(64),
                 "workflowStepSha256": "5".repeat(64)
@@ -619,14 +618,12 @@ fn orch_make_evidence_dir(
         "runId": run_id,
         "accepted": true,
         "generatedAtUnixMs": 1_800_000_001_000_i64,
-        "admissionReportSha256": "1".repeat(64),
         "evidencePaths": ["proof-regeneration-report.json"],
         "stepEvidence": [
             {
                 "schema": "chio.runtime.step-evidence.v1",
                 "stepIndex": 0,
                 "admissionId": "adm-loopback-1",
-                "admissionReportSha256": "1".repeat(64),
                 "toolReceiptId": "receipt-live-1",
                 "toolReceiptSha256": "2".repeat(64),
                 "outputSha256": "3".repeat(64),
