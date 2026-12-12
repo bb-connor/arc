@@ -3,8 +3,7 @@
 //! The crate owns the WebAuthn assertion verifier surface, the
 //! audience-pinned `PasskeyCapability` envelope, and an issuer service
 //! that signs every capability it mints through its signing backend
-//! (`Ed25519Backend`, the FIPS P-256/P-384 backends, or `HybridBackend`
-//! under the `pq` feature). The issuer fails closed if no signing backend
+//! (`Ed25519Backend`). The issuer fails closed if no signing backend
 //! is wired: it never emits an unsigned capability. Issuance is gated by a
 //! per-subject rate limiter, a per-credential replay nonce store, and the
 //! revocation cascade, all consulted before a signature is produced.

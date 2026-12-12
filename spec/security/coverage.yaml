@@ -74,17 +74,6 @@ threats:
       - crates/trust/chio-weights/tests/lineage_anchor.rs
       - crates/trust/chio-weights/tests/equivalence.rs
 
-  - id: pq_signature_downgrade
-    coverage_state: covered
-    owned_by: M05
-    closed_by: M05.P4.T1
-    backing_evidence:
-      - crates/trust/chio-attest-verify/tests/migration.rs
-      - crates/trust/chio-attest-verify/tests/v318_migration.rs
-      - crates/kernel/chio-kernel/tests/pq_key_load_after_self_quote.rs
-      - crates/kernel/chio-kernel/tests/hybrid_receipt_sign.rs
-      - crates/tooling/chio-conformance/tests/threats/pq_signature_downgrade.rs
-
   - id: tee_quote_forgery
     coverage_state: covered
     owned_by: M05
@@ -96,7 +85,6 @@ threats:
       - crates/trust/chio-attest-verify/tests/sev_snp_integration.rs
       - crates/trust/chio-attest-verify/tests/nitro_unit.rs
       - crates/trust/chio-attest-verify/tests/nitro_root_rotation.rs
-      - crates/kernel/chio-kernel/tests/pq_key_load_after_self_quote.rs
       - crates/tooling/chio-conformance/tests/threats/tee_quote_forgery.rs
 
   # M05 closes the initial register threats via chio-conformance threat

@@ -7,7 +7,6 @@ use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::crypto::{sha256_hex, Ed25519Backend, Keypair, PublicKey};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::economics::{
     EconomicAmountBoundsReceiptMetadata, EconomicAuthorizationMode,
@@ -33,8 +32,8 @@ use chio_credit::obligation::{
     VerifiedObligationStatusProofV1,
 };
 use chio_credit::{
-    CreditEvaluatorHook, LocalCreditAccount, ReceivableIouCryptoFloor, ReceivableIouIssuerTrust,
-    ReceivableIouMintContext, ReceivableIouReceiptTrust,
+    CreditEvaluatorHook, LocalCreditAccount, ReceivableIouIssuerTrust, ReceivableIouMintContext,
+    ReceivableIouReceiptTrust,
 };
 use credit_admission_support::{
     CreditAdmissionInput, PreparedCreditAdmission, TestCreditAdmissionStore,
@@ -181,8 +180,7 @@ pub fn build_claim_evidence() -> SupportResult<ClaimEvidence> {
             trusted_now_unix_ms: TRUSTED_NOW,
         },
     )?;
-    let receipt_trust =
-        ReceivableIouReceiptTrust::new([kernel_key.clone()], ReceiptCryptoFloor::AllowClassical);
+    let receipt_trust = ReceivableIouReceiptTrust::new([kernel_key.clone()]);
     let issuer = Keypair::from_seed(&[112; 32]);
     let issuer_key = issuer.public_key();
     let account = LocalCreditAccount::new_with_receipt_trust(
@@ -229,7 +227,6 @@ pub fn build_claim_evidence() -> SupportResult<ClaimEvidence> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let trust = ReceivableClaimTrustV1::new(
         &status_trust,

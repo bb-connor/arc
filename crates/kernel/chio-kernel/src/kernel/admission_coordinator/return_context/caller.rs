@@ -373,7 +373,6 @@ impl ChioKernel {
             ));
         }
         if wire.schema != CALLER_RETURN_CONTEXT_SCHEMA
-            || wire.receipt_signing_identity.validate().is_err()
             || !wire.valid_deadline_shape()
             || admission.operation.provider_attempt().is_some_and(
                 crate::admission_operation::ProviderAttemptBindingV1::is_native_caller_report,

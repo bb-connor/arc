@@ -1,7 +1,3 @@
-#[cfg(feature = "pq")]
-#[path = "payload_maintenance_tests/signing.rs"]
-mod signing;
-
 use super::*;
 
 #[path = "payload_maintenance_tests/schema_refusal.rs"]

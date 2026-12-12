@@ -767,32 +767,6 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &[],
     },
     Step {
-        name: "attestation v318 migration fixture",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-attest-verify",
-            "--features",
-            "pq",
-            "--test",
-            "v318_migration",
-            "--",
-            "--ignored",
-            "--exact",
-            "regenerate_fixture",
-        ]),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-attest-verify",
-            "--features",
-            "pq",
-            "--test",
-            "v318_migration",
-        ]),
-        owns: &["crates/trust/chio-attest-verify/tests/fixtures/v318/**"],
-    },
-    Step {
         name: "replay fixtures",
         regenerate: cargo(&[
             "test",
@@ -1020,13 +994,6 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
         pattern: "docs/papers/programmable-sovereignty/bench/**",
         kind: ClosedKind::Descriptive,
         reason: "benchmark results whose `signatures` member names the scheme in prose",
-    },
-    ClosedEntry {
-        pattern: "crates/core/chio-core/tests/fixtures/pq/**",
-        kind: ClosedKind::External {
-            source: "NIST ACVP ML-DSA-65 known-answer tests (FIPS 204, August 2024)",
-        },
-        reason: "external known-answer vectors, not Chio-signed",
     },
     ClosedEntry {
         pattern: "crates/trust/chio-attest-verify/sigstore-root/**",

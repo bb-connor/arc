@@ -1,18 +1,14 @@
-//! The policy floor applies to every threshold artifact at both verifier entrypoints.
+//! Both threshold verifier entrypoints agree on every threshold artifact.
 
 use super::*;
 use crate::threshold_approval::{
     verify_threshold_approval_set, ThresholdApprovalVerificationError,
     ThresholdApprovalVerificationInput,
 };
-use chio_core::{Ed25519Backend, SigningAlgorithm, SigningBackend};
+use chio_core::{Ed25519Backend, SigningBackend};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const PROPOSAL_ALGORITHM: &str = "threshold proposal algorithm is not permitted or consistent";
-#[cfg(feature = "pq")]
-const TOKEN_SIGNER: &str = "approval token signer is not valid";
 
 #[track_caller]
 fn assert_tool_denied<T: std::fmt::Debug>(result: Result<T, KernelError>, expected: &str) {
@@ -20,17 +16,6 @@ fn assert_tool_denied<T: std::fmt::Debug>(result: Result<T, KernelError>, expect
         Err(KernelError::GovernedTransactionDenied(message)) => assert_eq!(message, expected),
         other => panic!("expected GovernedTransactionDenied({expected:?}), got {other:?}"),
     }
-}
-
-#[track_caller]
-fn assert_tool_verification_denied<T: std::fmt::Debug>(
-    result: Result<T, KernelError>,
-    expected: &str,
-) {
-    assert_tool_denied(
-        result,
-        &format!("threshold approval verification denied: {expected}"),
-    );
 }
 
 #[track_caller]
@@ -55,40 +40,22 @@ pub(super) struct Fixture {
     approver: Box<dyn SigningBackend>,
 }
 
-fn backend(seed: u8, hybrid: bool) -> TestResult<Box<dyn SigningBackend>> {
-    let classical = Ed25519Backend::new(Keypair::from_seed(&[seed; 32]));
-    if hybrid {
-        #[cfg(feature = "pq")]
-        return Ok(Box::new(chio_core::HybridBackend::new(
-            Box::new(classical),
-            chio_core::MlDsa65Backend::from_seed(&[seed + 1; 32]),
-        )?));
-        #[cfg(not(feature = "pq"))]
-        return Err("hybrid fixture requires the pq feature".into());
-    }
-    Ok(Box::new(classical))
+fn backend(seed: u8) -> Box<dyn SigningBackend> {
+    Box::new(Ed25519Backend::new(Keypair::from_seed(&[seed; 32])))
 }
 
 impl Fixture {
-    fn new(hybrid_proposal: bool, hybrid_vote: bool) -> TestResult<Self> {
-        Self::with_grant(
-            hybrid_proposal,
-            hybrid_vote,
-            make_grant("threshold-server", "transfer"),
-        )
+    fn new() -> TestResult<Self> {
+        Self::with_grant(make_grant("threshold-server", "transfer"))
     }
 
-    pub(super) fn with_grant(
-        hybrid_proposal: bool,
-        hybrid_vote: bool,
-        grant: ToolGrant,
-    ) -> TestResult<Self> {
-        let authority = backend(10, hybrid_proposal)?;
-        let approver = backend(20, hybrid_vote)?;
-        let issuer = backend(30, hybrid_proposal || hybrid_vote)?;
+    pub(super) fn with_grant(grant: ToolGrant) -> TestResult<Self> {
+        let authority = backend(10);
+        let approver = backend(20);
+        let issuer = backend(30);
         let subject = Keypair::from_seed(&[40; 32]);
         let now = current_unix_timestamp();
-        let policy_hash = sha256_hex(b"threshold-crypto-floor-policy");
+        let policy_hash = sha256_hex(b"threshold-verifiers-policy");
         let mut config = make_config();
         config.policy_hash = policy_hash.clone();
         config.ca_public_keys.extend([
@@ -111,7 +78,7 @@ impl Fixture {
         )));
         let capability = CapabilityToken::sign_with_backend(
             CapabilityTokenBody {
-                id: "threshold-floor-capability".into(),
+                id: "threshold-verifier-capability".into(),
                 issuer: issuer.public_key()?,
                 subject: subject.public_key(),
                 scope: make_scope(vec![grant]),
@@ -123,13 +90,13 @@ impl Fixture {
             issuer.as_ref(),
         )?;
         let mut request = make_request(
-            "threshold-floor-request",
+            "threshold-verifier-request",
             &capability,
             "transfer",
             "threshold-server",
         );
         let mut intent = GovernedTransactionIntent {
-            id: "threshold-floor-intent".into(),
+            id: "threshold-verifier-intent".into(),
             server_id: "threshold-server".into(),
             tool_name: "transfer".into(),
             purpose: "test threshold signature policy".into(),
@@ -148,14 +115,14 @@ impl Fixture {
             &request.arguments,
             &request.request_id,
             kernel.policy_hash(),
-            "threshold-crypto-floor-test",
+            "threshold-verifiers-test",
         )?;
         let intent_hash = intent.binding_hash()?;
         let proposal = ThresholdApprovalProposal::sign_with_backend(
             ThresholdApprovalProposalBody {
                 schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
-                proposal_id: "threshold-floor-proposal".into(),
-                request_id: "threshold-floor-request".into(),
+                proposal_id: "threshold-verifier-proposal".into(),
+                request_id: "threshold-verifier-request".into(),
                 governed_intent_hash: intent_hash.clone(),
                 subject: subject.public_key(),
                 authorizing_capability_digest: sha256_hex(&canonical_json_bytes(&capability)?),
@@ -170,11 +137,11 @@ impl Fixture {
         )?;
         let token = GovernedApprovalToken::sign_with_backend(
             GovernedApprovalTokenBody {
-                id: "threshold-floor-vote".into(),
+                id: "threshold-verifier-vote".into(),
                 approver: approver.public_key()?,
                 subject: subject.public_key(),
                 governed_intent_hash: intent_hash.clone(),
-                request_id: "threshold-floor-request".into(),
+                request_id: "threshold-verifier-request".into(),
                 threshold_proposal_hash: Some(proposal.artifact_digest()?),
                 issued_at: now,
                 expires_at: now + 90,
@@ -218,19 +185,12 @@ impl Fixture {
         )
     }
 
-    fn verify_shared(
-        &self,
-        algorithms: &[SigningAlgorithm],
-    ) -> TestResult<crate::threshold_approval::VerifiedThresholdApprovalSet> {
-        self.verify_shared_with_resolver(
-            algorithms,
-            &FixedThresholdRequirement(self.requirement.clone()),
-        )
+    fn verify_shared(&self) -> TestResult<crate::threshold_approval::VerifiedThresholdApprovalSet> {
+        self.verify_shared_with_resolver(&FixedThresholdRequirement(self.requirement.clone()))
     }
 
     fn verify_shared_with_resolver(
         &self,
-        algorithms: &[SigningAlgorithm],
         resolver: &dyn ThresholdApprovalRequirementResolver,
     ) -> TestResult<crate::threshold_approval::VerifiedThresholdApprovalSet> {
         let proposal = self
@@ -254,7 +214,6 @@ impl Fixture {
                 proposal,
                 approval_tokens: &self.request.approval_tokens,
                 trusted_policy_authorities: &self.kernel.config.ca_public_keys,
-                allowed_signing_algorithms: algorithms,
                 now: self.now,
             },
             resolver,
@@ -264,126 +223,15 @@ impl Fixture {
 
 #[test]
 fn classical_threshold_verifiers_agree_on_canonical_replay_identity() -> TestResult {
-    let mut fixture = Fixture::new(false, false)?;
-    for floor in [
-        KernelCryptoFloor::AllowClassical,
-        KernelCryptoFloor::AllowHybrid,
-    ] {
-        fixture.kernel.set_capability_crypto_floor(floor);
-        let tool = fixture.verify_tool()?;
-        let shared = fixture.verify_shared(&[SigningAlgorithm::Ed25519])?;
-        assert_eq!(tool.body, *shared.body());
-        assert_eq!(
-            tool.body.approval_set_hash()?,
-            shared.reservation_input()?.approval_set_hash()
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn tool_threshold_verifier_enforces_pq_floor_independently() -> TestResult {
-    let mut fixture = Fixture::new(false, false)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    assert_tool_verification_denied(fixture.verify_tool(), PROPOSAL_ALGORITHM);
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn pq_capability_cannot_authorize_classical_threshold_votes() -> TestResult {
-    let mut fixture = Fixture::new(true, false)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    fixture.kernel.verify_capability_full_pre_admit(
-        &fixture.request.capability,
-        None,
-        fixture.now,
-    )?;
-    assert_tool_verification_denied(fixture.verify_tool(), TOKEN_SIGNER);
-    assert_shared_denied(
-        fixture.verify_shared(&[SigningAlgorithm::Hybrid]),
-        TOKEN_SIGNER,
-    );
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn shared_threshold_verifier_rejects_classical_proposal_with_hybrid_votes() -> TestResult {
-    let fixture = Fixture::new(false, true)?;
-    assert_shared_denied(
-        fixture.verify_shared(&[SigningAlgorithm::Hybrid]),
-        PROPOSAL_ALGORITHM,
-    );
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn tool_threshold_verifier_rejects_classical_proposal_with_hybrid_votes() -> TestResult {
-    let mut fixture = Fixture::new(false, true)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    fixture.kernel.verify_capability_full_pre_admit(
-        &fixture.request.capability,
-        None,
-        fixture.now,
-    )?;
-    assert_tool_verification_denied(fixture.verify_tool(), PROPOSAL_ALGORITHM);
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn all_hybrid_threshold_artifacts_preserve_replay_identity_under_pq_floor() -> TestResult {
-    let mut fixture = Fixture::new(true, true)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-    fixture.kernel.verify_capability_full_pre_admit(
-        &fixture.request.capability,
-        None,
-        fixture.now,
-    )?;
+    let fixture = Fixture::new()?;
     let tool = fixture.verify_tool()?;
-    let shared = fixture.verify_shared(&[SigningAlgorithm::Hybrid])?;
+    let shared = fixture.verify_shared()?;
     assert_eq!(tool.body, *shared.body());
     assert_eq!(
         tool.body.approval_set_hash()?,
         shared.reservation_input()?.approval_set_hash()
     );
     Ok(())
-}
-
-#[test]
-fn algorithm_allowlist_matches_floor_semantics() {
-    for floor in [
-        KernelCryptoFloor::AllowClassical,
-        KernelCryptoFloor::AllowHybrid,
-        KernelCryptoFloor::PqRequired,
-    ] {
-        for algorithm in [
-            SigningAlgorithm::Ed25519,
-            SigningAlgorithm::P256,
-            SigningAlgorithm::P384,
-            SigningAlgorithm::Hybrid,
-        ] {
-            let permitted = if algorithm == SigningAlgorithm::Hybrid {
-                floor.allows_hybrid()
-            } else {
-                floor.allows_classical_only()
-            };
-            assert_eq!(
-                floor.allowed_signing_algorithms().contains(&algorithm),
-                permitted
-            );
-        }
-    }
 }
 
 fn counting_resolver(
@@ -403,7 +251,7 @@ fn counting_resolver(
 
 #[test]
 fn tool_threshold_resolves_current_route_exactly_once() -> TestResult {
-    let mut fixture = Fixture::new(false, false)?;
+    let mut fixture = Fixture::new()?;
     let calls = StdArc::new(AtomicUsize::new(0));
     fixture
         .kernel
@@ -418,19 +266,19 @@ fn tool_threshold_resolves_current_route_exactly_once() -> TestResult {
 
 #[test]
 fn shared_threshold_resolves_current_route_exactly_once() -> TestResult {
-    let fixture = Fixture::new(false, false)?;
+    let fixture = Fixture::new()?;
     let calls = StdArc::new(AtomicUsize::new(0));
-    fixture.verify_shared_with_resolver(
-        &[SigningAlgorithm::Ed25519],
-        &counting_resolver(fixture.requirement.clone(), StdArc::clone(&calls)),
-    )?;
+    fixture.verify_shared_with_resolver(&counting_resolver(
+        fixture.requirement.clone(),
+        StdArc::clone(&calls),
+    ))?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
 #[test]
 fn tool_threshold_rejects_empty_and_oversized_sets_before_policy_lookup() -> TestResult {
-    let mut fixture = Fixture::new(false, false)?;
+    let mut fixture = Fixture::new()?;
     let calls = StdArc::new(AtomicUsize::new(0));
     fixture
         .kernel
@@ -458,7 +306,7 @@ fn tool_threshold_rejects_empty_and_oversized_sets_before_policy_lookup() -> Tes
 
 #[test]
 fn shared_threshold_rejects_oversized_set_before_policy_lookup() -> TestResult {
-    let mut fixture = Fixture::new(false, false)?;
+    let mut fixture = Fixture::new()?;
     let calls = StdArc::new(AtomicUsize::new(0));
     fixture.request.approval_tokens = vec![
         fixture.request.approval_tokens[0].clone();
@@ -466,10 +314,10 @@ fn shared_threshold_rejects_oversized_set_before_policy_lookup() -> TestResult {
             + 1
     ];
     assert_shared_denied(
-        fixture.verify_shared_with_resolver(
-            &[SigningAlgorithm::Ed25519],
-            &counting_resolver(fixture.requirement.clone(), StdArc::clone(&calls)),
-        ),
+        fixture.verify_shared_with_resolver(&counting_resolver(
+            fixture.requirement.clone(),
+            StdArc::clone(&calls),
+        )),
         "approval token set exceeds the protocol ceiling",
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -478,7 +326,7 @@ fn shared_threshold_rejects_oversized_set_before_policy_lookup() -> TestResult {
 
 #[test]
 fn threshold_verifiers_enforce_replay_member_id_bounds() -> TestResult {
-    let mut fixture = Fixture::new(false, false)?;
+    let mut fixture = Fixture::new()?;
     for (id, permitted) in [
         ("x".repeat(512), true),
         ("x".repeat(513), false),
@@ -488,38 +336,7 @@ fn threshold_verifiers_enforce_replay_member_id_bounds() -> TestResult {
         fixture.rebind_vote_to_proposal()?;
         assert!(fixture.request.approval_tokens[0].verify_integrity_embedded_key()?);
         assert_eq!(fixture.verify_tool().is_ok(), permitted);
-        assert_eq!(
-            fixture.verify_shared(&[SigningAlgorithm::Ed25519]).is_ok(),
-            permitted
-        );
+        assert_eq!(fixture.verify_shared().is_ok(), permitted);
     }
-    Ok(())
-}
-
-#[test]
-fn empty_algorithm_allowlist_denies() -> TestResult {
-    assert_shared_denied(
-        Fixture::new(false, false)?.verify_shared(&[]),
-        PROPOSAL_ALGORITHM,
-    );
-    Ok(())
-}
-
-#[cfg(feature = "pq")]
-#[test]
-fn allow_classical_rejects_hybrid_threshold_artifacts() -> TestResult {
-    let mut fixture = Fixture::new(true, true)?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::AllowHybrid);
-    fixture.verify_tool()?;
-    fixture
-        .kernel
-        .set_capability_crypto_floor(KernelCryptoFloor::AllowClassical);
-    assert_tool_verification_denied(fixture.verify_tool(), PROPOSAL_ALGORITHM);
-    assert_shared_denied(
-        fixture.verify_shared(KernelCryptoFloor::AllowClassical.allowed_signing_algorithms()),
-        PROPOSAL_ALGORITHM,
-    );
     Ok(())
 }

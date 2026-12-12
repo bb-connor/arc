@@ -2,7 +2,6 @@ mod factor_claim_support;
 
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_credit::factor::{
     verify_receivable_claim, FactorError, ReceivableClaimInputV1, ReceivableClaimTrustV1,
     ReceivableClaimV1, ReceivableClaimVerificationV1,
@@ -11,7 +10,7 @@ use chio_credit::obligation::{
     CreditFacilityBindTrustInputV1, CreditFacilityBindTrustV1, ObligationSettlementTransitionV1,
     ObligationStatusProofTrustV1,
 };
-use chio_credit::{ReceivableIouCryptoFloor, ReceivableIouIssuerTrust, ReceivableIouReceiptTrust};
+use chio_credit::{ReceivableIouIssuerTrust, ReceivableIouReceiptTrust};
 use factor_claim_support::{
     build_claim_evidence, ClaimEvidence, SupportResult, ATOM_CREATED_AT, CREDITOR_KEY_EPOCH,
     CREDIT_AUTHORITY_EPOCH, CREDIT_AUTHORITY_ID, DEBTOR_ID, DEBTOR_KEY_EPOCH, IOU_ISSUER_EPOCH,
@@ -150,21 +149,16 @@ fn claim_trust_is_deterministic_and_role_separated() -> SupportResult<()> {
         RESULT_AUTHORITY_EPOCH,
         600,
     )?;
-    let receipt_trust = ReceivableIouReceiptTrust::new(
-        [evidence.kernel_key.clone()],
-        ReceiptCryptoFloor::AllowClassical,
-    );
+    let receipt_trust = ReceivableIouReceiptTrust::new([evidence.kernel_key.clone()]);
     let retained = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let rotated = ReceivableIouIssuerTrust::new(
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH + 1,
         Keypair::from_seed(&[113; 32]).public_key(),
-        ReceivableIouCryptoFloor::PqRequired,
     )?;
     let retained_bind = evidence.credit_facility_bind_trust.clone();
     let rotated_bind = rotated_credit_facility_bind_trust(&evidence)?;
@@ -190,7 +184,6 @@ fn claim_trust_is_deterministic_and_role_separated() -> SupportResult<()> {
             &status_trust,
             ReceivableIouReceiptTrust::new(
                 std::iter::empty::<chio_core_types::crypto::PublicKey>(),
-                ReceiptCryptoFloor::AllowClassical,
             ),
             [retained.clone()],
             [retained_bind.clone()],
@@ -219,7 +212,6 @@ fn claim_trust_is_deterministic_and_role_separated() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         Keypair::from_seed(&[114; 32]).public_key(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     assert_eq!(
         ReceivableClaimTrustV1::new(
@@ -234,7 +226,6 @@ fn claim_trust_is_deterministic_and_role_separated() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.kernel_key,
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     assert_eq!(
         ReceivableClaimTrustV1::new(
@@ -322,14 +313,10 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         Keypair::from_seed(&[115; 32]).public_key(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let untrusted_issuer = ReceivableClaimTrustV1::new(
         &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        ReceivableIouReceiptTrust::new([evidence.kernel_key.clone()]),
         [wrong_issuer],
         [evidence.credit_facility_bind_trust.clone()],
     )?;
@@ -347,14 +334,10 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let untrusted_receipt = ReceivableClaimTrustV1::new(
         &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [Keypair::from_seed(&[116; 32]).public_key()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        ReceivableIouReceiptTrust::new([Keypair::from_seed(&[116; 32]).public_key()]),
         [retained_issuer],
         [evidence.credit_facility_bind_trust.clone()],
     )?;
@@ -372,14 +355,10 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let untrusted_bind = ReceivableClaimTrustV1::new(
         &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        ReceivableIouReceiptTrust::new([evidence.kernel_key.clone()]),
         [retained_issuer],
         [rotated_credit_facility_bind_trust(&evidence)?],
     )?;
@@ -401,14 +380,10 @@ fn sealed_claim_rejects_legacy_and_untrusted_evidence() -> SupportResult<()> {
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let ambiguous_bind = ReceivableClaimTrustV1::new(
         &status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        ReceivableIouReceiptTrust::new([evidence.kernel_key.clone()]),
         [retained_issuer],
         [
             evidence.credit_facility_bind_trust.clone(),
@@ -441,14 +416,10 @@ fn sealed_claim_rejects_mixed_status_trust_and_premature_build() -> SupportResul
         IOU_ISSUER_ID.to_owned(),
         IOU_ISSUER_EPOCH,
         evidence.issuer_key.clone(),
-        ReceivableIouCryptoFloor::AllowClassical,
     )?;
     let mismatched_claim_trust = ReceivableClaimTrustV1::new(
         &mismatched_status_trust,
-        ReceivableIouReceiptTrust::new(
-            [evidence.kernel_key.clone()],
-            ReceiptCryptoFloor::AllowClassical,
-        ),
+        ReceivableIouReceiptTrust::new([evidence.kernel_key.clone()]),
         [issuer_trust],
         [evidence.credit_facility_bind_trust.clone()],
     )?;

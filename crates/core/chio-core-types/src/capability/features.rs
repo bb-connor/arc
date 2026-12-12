@@ -12,9 +12,6 @@ pub const CHIO_CAPABILITIES_SCHEMA: &str = "chio.capabilities.v1";
 /// Peers can process anchor-batch v1 signed artifacts.
 pub const ACCEPTS_ANCHOR_BATCH_V1: &str = "accepts_anchor_batch_v1";
 
-/// Peers can process hybrid classical-plus-ML-DSA signatures.
-pub const ACCEPTS_HYBRID_SIGNATURES: &str = "accepts_hybrid_signatures";
-
 /// Peers enforce delegation-chain binding for attenuated capability tokens.
 pub const DELEGATION_CHAIN_BINDING: &str = "delegation_chain_binding";
 

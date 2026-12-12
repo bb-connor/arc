@@ -1,23 +1,14 @@
 //! Signing and verification primitives for Chio artifacts.
 //!
-//! # Purpose and FIPS Posture
+//! # Purpose
 //!
 //! Chio artifacts (capability tokens, receipts, DPoP proofs, governed approval
-//! tokens) are signed with a cryptographic algorithm negotiated between the
-//! kernel operator and its counterparties. The default algorithm is Ed25519
-//! via `ed25519-dalek`, which is the baseline backend every Chio deployment
-//! supports and the format every bare-hex on-wire artifact uses. To unblock
-//! enterprise procurement in FIPS-constrained environments, this module also
-//! exposes a [`SigningBackend`] abstraction with pluggable implementations for
-//! NIST P-256 (secp256r1), P-384 (secp384r1), and hybrid classical plus
-//! ML-DSA-65 signatures.
-//!
-//! The ECDSA backends are gated behind the `fips` Cargo feature and link to
-//! `aws-lc-rs` through `aws-lc-sys`. This feature selects algorithm support;
-//! enabling it alone is not a FIPS module-validation claim. The independent
-//! `pq` feature adds ML-DSA-65 support. With `fips` enabled, callers may construct a
-//! [`P256Backend`] or [`P384Backend`] and pass it to any Chio signing helper
-//! that accepts `&dyn SigningBackend`.
+//! tokens) are signed with Ed25519 via `ed25519-dalek`, the format every
+//! bare-hex on-wire artifact uses. Signing goes through the
+//! [`SigningBackend`] abstraction; [`Ed25519Backend`] and [`Keypair`] both
+//! implement it and can be passed to any Chio signing helper that accepts
+//! `&dyn SigningBackend`. Keys and signatures in other encodings still parse,
+//! and never verify.
 //!
 //! # Wire Encoding
 //!
@@ -33,8 +24,6 @@
 //!
 //! - Private key material held by [`Keypair`] is zeroed on drop via
 //!   `ed25519-dalek`'s `ZeroizeOnDrop` implementation.
-//! - FIPS-backend private keys are held by `aws-lc-rs` owned types which zero
-//!   their own key material.
 //! - No `unsafe` code is introduced by this module.
 
 use alloc::boxed::Box;
@@ -87,10 +76,8 @@ pub const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
 
 /// Enumerates the signature algorithms Chio knows how to produce and verify.
 ///
-/// `Ed25519` is always available. `P256` and `P384` require the `fips`
-/// Cargo feature on `chio-core-types` and route through `aws-lc-rs`.
-/// `Hybrid` combines one classical signature with ML-DSA-65 and requires
-/// the `pq` feature to produce or verify cryptographically.
+/// Only `Ed25519` signs and verifies. `P256`, `P384` and `Hybrid` material
+/// parses, and every verification of it fails closed.
 ///
 /// This enum serializes as a short lowercase identifier:
 /// `"ed25519"`, `"p256"`, `"p384"`, or `"hybrid"`. A verifier takes the
@@ -101,11 +88,11 @@ pub enum SigningAlgorithm {
     /// Edwards-curve signature on Curve25519. Default, non-FIPS.
     #[default]
     Ed25519,
-    /// ECDSA on NIST P-256 / secp256r1 with SHA-256. Requires `fips` feature.
+    /// ECDSA on NIST P-256 / secp256r1 with SHA-256. Never verifies.
     P256,
-    /// ECDSA on NIST P-384 / secp384r1 with SHA-384. Requires `fips` feature.
+    /// ECDSA on NIST P-384 / secp384r1 with SHA-384. Never verifies.
     P384,
-    /// Classical signature plus ML-DSA-65. Requires `pq` feature.
+    /// Classical signature plus ML-DSA-65. Never verifies.
     Hybrid,
 }
 
@@ -133,13 +120,13 @@ impl SigningAlgorithm {
 }
 
 // ---------------------------------------------------------------------------
-// Keypair (Ed25519 only; FIPS backends have their own types)
+// Keypair (Ed25519)
 // ---------------------------------------------------------------------------
 
 /// Ed25519 keypair for signing.
 ///
-/// This is the default Chio signing identity. For FIPS-capable signing, see
-/// [`SigningBackend`] and its implementations.
+/// This is the default Chio signing identity. It implements
+/// [`SigningBackend`], so it can be passed wherever a backend is accepted.
 #[derive(Clone)]
 pub struct Keypair {
     signing_key: SigningKey,
@@ -849,8 +836,7 @@ pub struct SigningOutcome {
 /// Every Chio artifact that requires a signature delegates to a
 /// `SigningBackend` implementation. The default backend is [`Ed25519Backend`],
 /// which wraps the existing [`Keypair`] and preserves byte-identical
-/// serialization. Under the `fips` feature, [`P256Backend`] and
-/// [`P384Backend`] are available and route through `aws-lc-rs`.
+/// serialization. [`Keypair`] implements the trait directly.
 ///
 /// Backends are expected to be cheap to clone; implementations should store
 /// private key material behind reference counting or copy-on-sign semantics
@@ -1088,188 +1074,29 @@ impl SigningBackend for Ed25519Backend {
     }
 }
 
-// ---------------------------------------------------------------------------
-// FIPS backends (feature-gated)
-// ---------------------------------------------------------------------------
-
-#[cfg(feature = "fips")]
-mod fips_backends {
-    use super::{
-        PublicKey, PublicKeyMaterial, Result, Signature, SignatureMaterial, SigningMessage,
-    };
-    use crate::crypto::{Error, SigningBackend};
-    use aws_lc_rs::rand::SystemRandom;
-    use aws_lc_rs::signature::{
-        EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P384_SHA384_ASN1_SIGNING,
-    };
-
-    /// ECDSA P-256 signing backend using `aws-lc-rs` (`fips` feature).
-    pub struct P256Backend {
-        keypair: EcdsaKeyPair,
-        rng: SystemRandom,
-        public_sec1: Vec<u8>,
+impl SigningBackend for Keypair {
+    fn public_key(&self) -> Result<PublicKey> {
+        Ok(Keypair::public_key(self))
     }
 
-    impl P256Backend {
-        /// Generate a fresh P-256 keypair.
-        pub fn generate() -> Result<Self> {
-            let rng = SystemRandom::new();
-            let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)
-                .map_err(|e| {
-                    Error::InvalidPublicKey(format!("aws-lc-rs P-256 pkcs8 generation: {e}"))
-                })?;
-            let keypair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref())
-                .map_err(|e| Error::InvalidPublicKey(format!("aws-lc-rs P-256 parse: {e}")))?;
-            let public_sec1 = keypair.public_key().as_ref().to_vec();
-            Ok(Self {
-                keypair,
-                rng,
-                public_sec1,
-            })
-        }
-
-        /// Import from PKCS#8 v1 DER-encoded private key bytes.
-        pub fn from_pkcs8(pkcs8: &[u8]) -> Result<Self> {
-            let keypair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8)
-                .map_err(|e| {
-                    Error::InvalidPublicKey(format!("aws-lc-rs P-256 pkcs8 import: {e}"))
-                })?;
-            let public_sec1 = keypair.public_key().as_ref().to_vec();
-            Ok(Self {
-                keypair,
-                rng: SystemRandom::new(),
-                public_sec1,
-            })
-        }
-    }
-
-    impl SigningBackend for P256Backend {
-        fn public_key(&self) -> Result<PublicKey> {
-            Ok(PublicKey {
-                material: PublicKeyMaterial::P256 {
-                    encoded_point: self.public_sec1.clone(),
-                },
-            })
-        }
-
-        fn sign_bytes(&self, message: SigningMessage<'_>) -> Result<Signature> {
-            let sig = self
-                .keypair
-                .sign(&self.rng, message.as_bytes())
-                .map_err(|e| Error::InvalidSignature(format!("aws-lc-rs P-256 sign: {e}")))?;
-            Ok(Signature {
-                material: SignatureMaterial::P256 {
-                    der: sig.as_ref().to_vec(),
-                },
-            })
-        }
-    }
-
-    /// ECDSA P-384 signing backend using `aws-lc-rs` (`fips` feature).
-    pub struct P384Backend {
-        keypair: EcdsaKeyPair,
-        rng: SystemRandom,
-        public_sec1: Vec<u8>,
-    }
-
-    impl P384Backend {
-        /// Generate a fresh P-384 keypair.
-        pub fn generate() -> Result<Self> {
-            let rng = SystemRandom::new();
-            let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_ASN1_SIGNING, &rng)
-                .map_err(|e| {
-                    Error::InvalidPublicKey(format!("aws-lc-rs P-384 pkcs8 generation: {e}"))
-                })?;
-            let keypair = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_ASN1_SIGNING, pkcs8.as_ref())
-                .map_err(|e| Error::InvalidPublicKey(format!("aws-lc-rs P-384 parse: {e}")))?;
-            let public_sec1 = keypair.public_key().as_ref().to_vec();
-            Ok(Self {
-                keypair,
-                rng,
-                public_sec1,
-            })
-        }
-
-        /// Import from PKCS#8 v1 DER-encoded private key bytes.
-        pub fn from_pkcs8(pkcs8: &[u8]) -> Result<Self> {
-            let keypair = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_ASN1_SIGNING, pkcs8)
-                .map_err(|e| {
-                    Error::InvalidPublicKey(format!("aws-lc-rs P-384 pkcs8 import: {e}"))
-                })?;
-            let public_sec1 = keypair.public_key().as_ref().to_vec();
-            Ok(Self {
-                keypair,
-                rng: SystemRandom::new(),
-                public_sec1,
-            })
-        }
-    }
-
-    impl SigningBackend for P384Backend {
-        fn public_key(&self) -> Result<PublicKey> {
-            Ok(PublicKey {
-                material: PublicKeyMaterial::P384 {
-                    encoded_point: self.public_sec1.clone(),
-                },
-            })
-        }
-
-        fn sign_bytes(&self, message: SigningMessage<'_>) -> Result<Signature> {
-            let sig = self
-                .keypair
-                .sign(&self.rng, message.as_bytes())
-                .map_err(|e| Error::InvalidSignature(format!("aws-lc-rs P-384 sign: {e}")))?;
-            Ok(Signature {
-                material: SignatureMaterial::P384 {
-                    der: sig.as_ref().to_vec(),
-                },
-            })
-        }
+    fn sign_bytes(&self, message: SigningMessage<'_>) -> Result<Signature> {
+        Ok(self.sign(message))
     }
 }
 
-#[cfg(feature = "fips")]
-pub use fips_backends::{P256Backend, P384Backend};
-
-#[cfg(feature = "pq")]
-pub use crate::pq::{HybridBackend, MlDsa65Backend};
-
 // ---------------------------------------------------------------------------
-// Verification helpers (always compiled; use aws-lc-rs under fips feature,
-// otherwise return false)
+// Verification helpers. Only Ed25519 verifies; every other algorithm fails
+// closed.
 // ---------------------------------------------------------------------------
 
-#[cfg(feature = "fips")]
-fn verify_ecdsa_p256(public_sec1: &[u8], message: &[u8], signature_der: &[u8]) -> bool {
-    use aws_lc_rs::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1};
-    let verifier = UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, public_sec1);
-    verifier.verify(message, signature_der).is_ok()
-}
-
-#[cfg(not(feature = "fips"))]
 fn verify_ecdsa_p256(_public_sec1: &[u8], _message: &[u8], _signature_der: &[u8]) -> bool {
-    // Without the `fips` feature we cannot verify ECDSA signatures. Fail-closed.
     false
 }
 
-#[cfg(feature = "fips")]
-fn verify_ecdsa_p384(public_sec1: &[u8], message: &[u8], signature_der: &[u8]) -> bool {
-    use aws_lc_rs::signature::{UnparsedPublicKey, ECDSA_P384_SHA384_ASN1};
-    let verifier = UnparsedPublicKey::new(&ECDSA_P384_SHA384_ASN1, public_sec1);
-    verifier.verify(message, signature_der).is_ok()
-}
-
-#[cfg(not(feature = "fips"))]
 fn verify_ecdsa_p384(_public_sec1: &[u8], _message: &[u8], _signature_der: &[u8]) -> bool {
     false
 }
 
-#[cfg(feature = "pq")]
-fn verify_mldsa65_signature(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    crate::pq::verify_mldsa65_signature(public_key, message, signature)
-}
-
-#[cfg(not(feature = "pq"))]
 fn verify_mldsa65_signature(_public_key: &[u8], _message: &[u8], _signature: &[u8]) -> bool {
     false
 }
@@ -1510,6 +1337,32 @@ mod tests {
     }
 
     #[test]
+    fn keypair_is_a_signing_backend() -> Result<()> {
+        let kp = Keypair::from_seed(&[11u8; 32]);
+        let backend: &dyn SigningBackend = &kp;
+        assert_eq!(SigningBackend::public_key(&kp)?, kp.public_key());
+        assert_eq!(backend.public_key()?, kp.public_key());
+
+        let value = serde_json::json!({"b": 2, "a": 1});
+        let (outcome, canonical) = sign_wrapped(backend, "chio.receipt.v1", &value)?;
+        assert_eq!(outcome.public_key, kp.public_key());
+        assert_eq!(outcome.algorithm, SigningAlgorithm::Ed25519);
+        verify_wrapped(
+            &kp.public_key(),
+            "chio.receipt.v1",
+            &value,
+            &outcome.signature,
+        )?;
+        verify_wrapped_bytes(
+            &kp.public_key(),
+            "chio.receipt.v1",
+            &canonical,
+            &outcome.signature,
+        )?;
+        Ok(())
+    }
+
+    #[test]
     fn backend_signing_reuses_supplied_shared_canonical_bytes() -> Result<()> {
         let backend = Ed25519Backend::new(Keypair::from_seed(&[9u8; 32]));
         let value = serde_json::json!({"z": 0, "a": [true]});
@@ -1659,50 +1512,5 @@ mod tests {
             p256_generator.ed25519_bytes(),
             Err(Error::InvalidPublicKey(_))
         ));
-    }
-
-    #[cfg(feature = "fips")]
-    #[test]
-    fn p256_backend_round_trip() {
-        let backend = P256Backend::generate().unwrap();
-        assert_eq!(
-            backend.public_key().unwrap().algorithm(),
-            SigningAlgorithm::P256
-        );
-        let msg = b"hello fips";
-        let sig = backend.sign_bytes(raw(msg)).unwrap();
-        assert_eq!(sig.algorithm(), SigningAlgorithm::P256);
-        assert!(backend.public_key().unwrap().verify(msg, &sig));
-        // Serde round-trips.
-        let json_pk = serde_json::to_string(&backend.public_key().unwrap()).unwrap();
-        assert!(json_pk.contains("p256:"));
-        let restored_pk: PublicKey = serde_json::from_str(&json_pk).unwrap();
-        assert_eq!(restored_pk.algorithm(), SigningAlgorithm::P256);
-        let json_sig = serde_json::to_string(&sig).unwrap();
-        assert!(json_sig.contains("p256:"));
-        let restored_sig: Signature = serde_json::from_str(&json_sig).unwrap();
-        assert!(restored_pk.verify(msg, &restored_sig));
-    }
-
-    #[cfg(feature = "fips")]
-    #[test]
-    fn p384_backend_round_trip() {
-        let backend = P384Backend::generate().unwrap();
-        assert_eq!(
-            backend.public_key().unwrap().algorithm(),
-            SigningAlgorithm::P384
-        );
-        let msg = b"hello fips 384";
-        let sig = backend.sign_bytes(raw(msg)).unwrap();
-        assert_eq!(sig.algorithm(), SigningAlgorithm::P384);
-        assert!(backend.public_key().unwrap().verify(msg, &sig));
-    }
-
-    #[cfg(feature = "fips")]
-    #[test]
-    fn p256_wrong_message_fails() {
-        let backend = P256Backend::generate().unwrap();
-        let sig = backend.sign_bytes(raw(b"original")).unwrap();
-        assert!(!backend.public_key().unwrap().verify(b"tampered", &sig));
     }
 }

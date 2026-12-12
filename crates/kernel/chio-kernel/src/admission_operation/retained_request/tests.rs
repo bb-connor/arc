@@ -6,7 +6,6 @@ use crate::admission_operation::{
 };
 use chio_core::capability::scope::{ChioScope, Operation};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core::Keypair;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -49,8 +48,7 @@ fn fixture() -> TestResult<(RetainedToolAdmissionRequestV1, AdmissionOperationBi
         specificity: (0, 0, 0),
     }];
     let profile = AdmissionAuthorityProfileV1::unconfigured_for_test()?;
-    let signer =
-        FrozenReceiptSigningIdentityV1::new(key.public_key(), ReceiptCryptoFloor::AllowClassical)?;
+    let signer = FrozenReceiptSigningIdentityV1::new(key.public_key());
     let retained = RetainedToolAdmissionRequestV1::from_admission(
         &request,
         &matching,
@@ -143,40 +141,16 @@ fn retained_request_rejects_malformed_signer_shape() -> TestResult {
 #[test]
 fn retained_request_rejects_signer_substitution() -> TestResult {
     let (retained, binding) = fixture()?;
-    let original: serde_json::Value = serde_json::from_slice(retained.canonical_bytes())?;
-    for mutation in 0..2 {
-        let mut wire = original.clone();
-        if mutation == 0 {
-            wire["frozen_receipt_signing_identity"]["public_key"] =
-                serde_json::to_value(Keypair::generate().public_key())?;
-        } else {
-            wire["frozen_receipt_signing_identity"]["crypto_floor"] = "allow_hybrid".into();
-        }
-        let changed =
-            RetainedToolAdmissionRequestV1::from_canonical_bytes(&canonical_json_bytes(&wire)?)?;
-        assert_eq!(
-            changed.validate_binding(&binding),
-            Err(AdmissionOperationStoreError::Invariant(
-                "retained request does not match its admission binding".into(),
-            ))
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn retained_request_rejects_signer_below_its_floor() -> TestResult {
-    let (retained, _) = fixture()?;
     let mut wire: serde_json::Value = serde_json::from_slice(retained.canonical_bytes())?;
-    wire["frozen_receipt_signing_identity"]["crypto_floor"] = "pq_required".into();
-    let error = RetainedToolAdmissionRequestV1::from_canonical_bytes(&canonical_json_bytes(&wire)?)
-        .err()
-        .ok_or("insufficient signer accepted")?;
+    wire["frozen_receipt_signing_identity"]["public_key"] =
+        serde_json::to_value(Keypair::generate().public_key())?;
+    let changed =
+        RetainedToolAdmissionRequestV1::from_canonical_bytes(&canonical_json_bytes(&wire)?)?;
     assert_eq!(
-        error,
-        AdmissionOperationStoreError::Invariant(
-            "retained request receipt signing identity is invalid".into(),
-        )
+        changed.validate_binding(&binding),
+        Err(AdmissionOperationStoreError::Invariant(
+            "retained request does not match its admission binding".into(),
+        ))
     );
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! A failed approval-set reservation still unwinds runtime custody.
 
-use super::threshold_crypto_floor::{Fixture, TestResult};
+use super::threshold_verifiers::{Fixture, TestResult};
 use super::*;
 use std::sync::atomic::AtomicU64;
 
@@ -66,7 +66,7 @@ fn failed_approval_reservation_releases_runtime_custody_when_the_budget_reverse_
     for nested in [false, true] {
         let mut grant = make_grant("threshold-server", "transfer");
         grant.max_invocations = Some(4);
-        let mut fixture = Fixture::with_grant(false, false, grant)?;
+        let mut fixture = Fixture::with_grant(grant)?;
         let releases = Arc::new(AtomicU64::new(0));
         let invocations = Arc::new(AtomicU64::new(0));
         fixture

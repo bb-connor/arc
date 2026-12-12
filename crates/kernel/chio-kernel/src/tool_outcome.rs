@@ -589,7 +589,6 @@ impl RawInvocationOutcomeV1 {
         if self.schema != RAW_INVOCATION_OUTCOME_SCHEMA {
             return Err(ToolOutcomeError::Invalid("raw.schema"));
         }
-        self.receipt_signing_identity.validate()?;
         self.requires_security_release()?;
         self.validate_caller_delivery_evidence()?;
         self.validate_original_security_dispatch_binding()?;

@@ -17,7 +17,7 @@ classification.
 | 3 | `behavioral_sequence_attack` | `chio_guards::behavioral_sequence::BehavioralSequenceGuard` | `crates/guards/chio-guards/src/behavioral_sequence.rs:46` | yes | `crates/tooling/chio-conformance/tests/threats/behavioral_sequence_attack.rs` | yes | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC** |
 | 4 | `capability_token_theft` | `chio_kernel::execution_nonce::verify_execution_nonce` | `crates/kernel/chio-kernel/src/execution_nonce.rs:272` | yes | `crates/tooling/chio-conformance/tests/threats/capability_token_theft.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
 | 5 | `cumulative_data_exfiltration` | `chio_guards::data_flow::DataFlowGuard` | `crates/guards/chio-guards/src/data_flow.rs:40` | yes | `crates/tooling/chio-conformance/tests/threats/cumulative_data_exfiltration.rs` | yes | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC** |
-| 6 | `delegation_chain_abuse` | `chio_kernel_core::capability_verify::verify_capability_with_trusted_and_floor` | `crates/kernel/chio-kernel-core/src/capability_verify.rs:349` | yes | `crates/tooling/chio-conformance/tests/threats/delegation_chain_abuse.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
+| 6 | `delegation_chain_abuse` | `chio_kernel_core::capability_verify::verify_capability_with_trusted` | `crates/kernel/chio-kernel-core/src/capability_verify.rs:349` | yes | `crates/tooling/chio-conformance/tests/threats/delegation_chain_abuse.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
 | 7 | `device_key_extraction` | `chio_custody_hw::attestation::app_attest::verify_app_attest` | `crates/trust/chio-custody-hw/src/attestation/app_attest.rs:82` | yes | `crates/tooling/chio-conformance/tests/threats/device_key_extraction.rs` | yes | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC** |
 | 8 | `kernel_impersonation` | `chio_kernel_core::receipts::sign_receipt` | `crates/kernel/chio-kernel-core/src/receipts.rs:71` | yes | `crates/tooling/chio-conformance/tests/threats/kernel_impersonation.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
 | 9 | `mobile_attestation_replay` | `chio_custody_hw::attestation::app_attest::verify_app_attest` | `crates/trust/chio-custody-hw/src/attestation/app_attest.rs:82` | yes | `crates/tooling/chio-conformance/tests/threats/mobile_attestation_replay.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
@@ -25,25 +25,24 @@ classification.
 | 11 | `passkey_credential_theft` | `chio_credentials::verify_signed_passport_verifier_policy` | `crates/trust/chio-credentials/src/registry.rs:25` | yes | `crates/tooling/chio-conformance/tests/threats/passkey_credential_theft.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
 | 12 | `pii_phi_exposure` | `chio_guards::post_invocation::SanitizerHook` | `crates/guards/chio-guards/src/post_invocation.rs:46` | yes | `crates/tooling/chio-conformance/tests/threats/pii_phi_exposure.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
 | 13 | `play_integrity_token_replay` | `chio_custody_hw::attestation::play_integrity::verify_play_integrity` | `crates/trust/chio-custody-hw/src/attestation/play_integrity.rs:102` | yes | `crates/tooling/chio-conformance/tests/threats/play_integrity_token_replay.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
-| 14 | `pq_signature_downgrade` | `chio_kernel_core::capability_verify::verify_capability_full` | `crates/kernel/chio-kernel-core/src/capability_verify.rs:451` | yes | `crates/tooling/chio-conformance/tests/threats/pq_signature_downgrade.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
-| 15 | `resource_exhaustion_dos` | `chio_kernel::dispatch` | `crates/kernel/chio-kernel/src/kernel/mod.rs:-` | no | `crates/tooling/chio-conformance/tests/threats/resource_exhaustion_dos.rs` | ? | IMPL-PARTIAL | **IMPL-PARTIAL** |
-| 16 | `ssrf_via_http_substrate` | `chio_egress_contract::HttpEgressContract` | `crates/protocol/chio-egress-contract/src/lib.rs:17` | yes | `crates/tooling/chio-conformance/tests/threats/ssrf_via_http_substrate.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
-| 17 | `tee_quote_forgery` | `chio_tee_frame::schema::validate_signed` | `crates/trust/chio-tee-frame/src/schema.rs:95` | yes | `crates/tooling/chio-conformance/tests/threats/tee_quote_forgery.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
-| 18 | `tool_server_escape` | `chio_kernel::dispatch` | `crates/kernel/chio-kernel/src/kernel/mod.rs:-` | no | `crates/tooling/chio-conformance/tests/threats/tool_server_escape.rs` | yes | IMPL-PARTIAL | **IMPL-PARTIAL** |
-| 19 | `wasm_guard_resource_exhaustion` | `(deferred)` | `crates/guards/chio-wasm-guards/src/lib.rs:(deferred)` | (deferred) | `crates/tooling/chio-conformance/tests/threats/wasm_guard_resource_exhaustion.rs` | ? | BLOCKED-BY-ARCHITECTURE | **BLOCKED-BY-ARCHITECTURE** |
-| 20 | `weights_hash_spoof` | `chio_weights::card::weights_hash_of` | `crates/trust/chio-weights/src/card.rs:274` | yes | `crates/tooling/chio-conformance/tests/threats/weights_hash_spoof.rs` | yes | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC** |
+| 14 | `resource_exhaustion_dos` | `chio_kernel::dispatch` | `crates/kernel/chio-kernel/src/kernel/mod.rs:-` | no | `crates/tooling/chio-conformance/tests/threats/resource_exhaustion_dos.rs` | ? | IMPL-PARTIAL | **IMPL-PARTIAL** |
+| 15 | `ssrf_via_http_substrate` | `chio_egress_contract::HttpEgressContract` | `crates/protocol/chio-egress-contract/src/lib.rs:17` | yes | `crates/tooling/chio-conformance/tests/threats/ssrf_via_http_substrate.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
+| 16 | `tee_quote_forgery` | `chio_tee_frame::schema::validate_signed` | `crates/trust/chio-tee-frame/src/schema.rs:95` | yes | `crates/tooling/chio-conformance/tests/threats/tee_quote_forgery.rs` | ? | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC (test assertion unknown - manual review needed)** |
+| 17 | `tool_server_escape` | `chio_kernel::dispatch` | `crates/kernel/chio-kernel/src/kernel/mod.rs:-` | no | `crates/tooling/chio-conformance/tests/threats/tool_server_escape.rs` | yes | IMPL-PARTIAL | **IMPL-PARTIAL** |
+| 18 | `wasm_guard_resource_exhaustion` | `(deferred)` | `crates/guards/chio-wasm-guards/src/lib.rs:(deferred)` | (deferred) | `crates/tooling/chio-conformance/tests/threats/wasm_guard_resource_exhaustion.rs` | ? | BLOCKED-BY-ARCHITECTURE | **BLOCKED-BY-ARCHITECTURE** |
+| 19 | `weights_hash_spoof` | `chio_weights::card::weights_hash_of` | `crates/trust/chio-weights/src/card.rs:274` | yes | `crates/tooling/chio-conformance/tests/threats/weights_hash_spoof.rs` | yes | IMPL-EXISTS-AND-PUBLIC | **IMPL-EXISTS-AND-PUBLIC** |
 
 ## Tally
 
 - IMPL-EXISTS-AND-PUBLIC with deny/assertion evidence: 5
-- IMPL-EXISTS-AND-PUBLIC requiring manual test review: 12
+- IMPL-EXISTS-AND-PUBLIC requiring manual test review: 11
 - IMPL-EXISTS-PRIVATE: 0 (none in this triage)
 - IMPL-PARTIAL: 2
 - BLOCKED-BY-ARCHITECTURE: 1
 
-**Total**: 20 (expected 20)
+**Total**: 19 (expected 19)
 
-**Threat surface coverage gap** (`manual-review + IMPL-PARTIAL + BLOCKED-BY-ARCHITECTURE` count = 15 > 2; review the unknown/partial/blocked rows before declaring coverage complete).
+**Threat surface coverage gap** (`manual-review + IMPL-PARTIAL + BLOCKED-BY-ARCHITECTURE` count = 14 > 2; review the unknown/partial/blocked rows before declaring coverage complete).
 
 ## Reproducibility
 

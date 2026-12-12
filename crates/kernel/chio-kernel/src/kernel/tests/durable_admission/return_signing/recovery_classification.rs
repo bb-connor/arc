@@ -195,29 +195,10 @@ fn panicking_backend_key_selection_stays_global() -> TestResult {
 }
 
 #[test]
-fn malformed_retained_identity_stays_global_before_signer_comparison() -> TestResult {
-    let (kernel, _, _, _) = durable_admission_fixture("malformed-retained-signer");
+fn replaced_retained_identity_stays_global_before_signer_comparison() -> TestResult {
+    let (kernel, _, _, _) = durable_admission_fixture("replaced-retained-signer");
     let current = kernel.freeze_receipt_signing_identity()?;
-    let expected =
-        crate::tool_outcome::ToolOutcomeError::Binding("raw.receipt_signing_floor").to_string();
-    for key in [
-        kernel.receipt_signing_public_key().unwrap(),
-        Keypair::generate().public_key(),
-    ] {
-        let mut value = serde_json::to_value(&current)?;
-        value["public_key"] = serde_json::to_value(&key)?;
-        value["crypto_floor"] = serde_json::json!("pq_required");
-        let malformed: FrozenReceiptSigningIdentityV1 = serde_json::from_value(value)?;
-        let result = kernel.require_original_receipt_signer(&malformed);
-        assert!(
-            matches!(&result, Err(KernelError::ReceiptSigningFailed(detail)) if *detail == expected),
-            "malformed identity must stay global: {result:?}"
-        );
-    }
-    let replaced = FrozenReceiptSigningIdentityV1::new(
-        Keypair::generate().public_key(),
-        current.crypto_floor(),
-    )?;
+    let replaced = FrozenReceiptSigningIdentityV1::new(Keypair::generate().public_key());
     assert_signer_unavailable(kernel.require_original_receipt_signer(&replaced));
     kernel.require_original_receipt_signer(&current)?;
     Ok(())

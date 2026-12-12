@@ -5,13 +5,12 @@
 //! `chio.passkey-capability.v1`. Verifiers rebuild the same body by clearing
 //! `signature` to `""` before re-canonicalising.
 //!
-//! # Crypto floor
+//! # Signing backend
 //!
 //! The mint path is generic over `SigningBackend`, so the same call site works
-//! with [`chio_core_types::crypto::Ed25519Backend`], the FIPS-gated P-256 /
-//! P-384 backends and [`chio_core_types::pq::HybridBackend`] (gated on the
-//! `pq` feature). The unsigned canonical envelope is identical across modes;
-//! only the bytes the `signature` slot ultimately holds differ.
+//! with any backend, such as [`chio_core_types::crypto::Ed25519Backend`]. The
+//! unsigned canonical envelope is identical across signers; only the bytes the
+//! `signature` slot ultimately holds differ.
 //!
 //! # Trust contract
 //!

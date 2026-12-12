@@ -37,38 +37,6 @@ fn kg2_receipt_key_cannot_issue_after_distinct_authority_configuration(
 }
 
 #[test]
-fn kernel_rejects_classical_capability_under_pq_required_floor() {
-    let keypair = make_keypair();
-    let token = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-classical-floor".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
-            scope: ChioScope::default(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &keypair,
-    )
-    .expect("sign classical capability");
-    let mut config = make_config();
-    config.keypair = keypair;
-    let mut kernel = make_kernel(config);
-    kernel.set_capability_crypto_floor(KernelCryptoFloor::PqRequired);
-
-    let error = kernel
-        .verify_capability_full_pre_admit(&token, None, 150)
-        .expect_err("classical capability must fail under pq_required");
-
-    assert!(
-        error.contains("crypto_floor=pq_required"),
-        "expected crypto floor rejection, got {error}"
-    );
-}
-
-#[test]
 fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now = current_unix_timestamp();

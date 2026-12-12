@@ -170,17 +170,6 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
         receipt.verify_signature(&other_key()),
         Err(crate::Error::SignerKeyMismatch)
     ));
-    assert!(matches!(
-        receipt.verify_signature_with_floor(
-            &other_key(),
-            crate::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical
-        ),
-        Err(
-            crate::receipt::crypto_floor::ReceiptFloorVerifyError::Crypto(
-                crate::Error::SignerKeyMismatch
-            )
-        )
-    ));
     assert!(receipt.verify_signature(&signer)?);
     Ok(())
 }

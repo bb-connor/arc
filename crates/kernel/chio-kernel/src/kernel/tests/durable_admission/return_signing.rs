@@ -125,29 +125,7 @@ fn completed_replay_retains_signer(nested: bool) -> TestResult {
 }
 
 #[test]
-fn completed_replay_does_not_weaken_the_current_crypto_floor() -> TestResult {
-    let (mut kernel, request, store, invocations) =
-        durable_admission_fixture("retained-signing-floor");
-    let response = kernel.evaluate_tool_call_blocking(&request)?;
-    assert_eq!(response.verdict, Verdict::Allow);
-    kernel.signing_authority.floor = crate::KernelCryptoFloor::PqRequired;
-    let result = kernel.evaluate_tool_call_blocking(&request);
-    assert!(
-        matches!(&result, Err(KernelError::ReceiptSigningFailed(detail))
-            if detail == "binding mismatch: raw.receipt_signing_floor"),
-        "{result:?}"
-    );
-    assert_eq!(
-        store.operation().state(),
-        AdmissionOperationState::Completed
-    );
-    assert_eq!(invocations.load(Ordering::SeqCst), 1);
-    Ok(())
-}
-
-#[test]
-fn raw_signing_identity_codec_rejects_missing_identity_wrong_schema_and_invalid_floor() -> TestResult
-{
+fn raw_signing_identity_codec_rejects_missing_identity_and_wrong_schema() -> TestResult {
     use crate::tool_outcome::ToolOutcomeError;
 
     let (kernel, request, store, _) = durable_admission_fixture("signing-codec");
@@ -164,13 +142,9 @@ fn raw_signing_identity_codec_rejects_missing_identity_wrong_schema_and_invalid_
     let decoded = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes())?;
     let identity = decoded.receipt_signing_identity();
     assert_eq!(identity.public_key(), &response.receipt.kernel_key);
-    assert_eq!(
-        identity.crypto_floor(),
-        kernel.receipt_signing_crypto_floor()
-    );
     assert_eq!(decoded, raw);
     let original = serde_json::to_value(raw.to_persisted())?;
-    for mutation in 0..5 {
+    for mutation in 0..4 {
         let mut value = original.clone();
         match mutation {
             0 => {
@@ -183,14 +157,10 @@ fn raw_signing_identity_codec_rejects_missing_identity_wrong_schema_and_invalid_
                 value["schema"] = serde_json::json!("chio.raw-invocation-outcome-with-request.v1");
             }
             2 => {
-                value["receipt_signing_identity"]["crypto_floor"] =
-                    serde_json::json!("pq_required");
-            }
-            3 => {
                 value["receipt_signing_identity"]["private_key"] =
                     serde_json::json!("not-permitted");
             }
-            4 => {
+            3 => {
                 value
                     .as_object_mut()
                     .ok_or("raw object")?
@@ -203,10 +173,6 @@ fn raw_signing_identity_codec_rejects_missing_identity_wrong_schema_and_invalid_
         );
         match mutation {
             1 => assert_eq!(result, Err(ToolOutcomeError::Invalid("raw.schema"))),
-            2 => assert_eq!(
-                result,
-                Err(ToolOutcomeError::Binding("raw.receipt_signing_floor"))
-            ),
             _ => assert!(
                 matches!(result, Err(ToolOutcomeError::UntrustedInput(ref error))
                     if error.code() == "urn:chio:error:attest:signed-json-invalid-shape"),

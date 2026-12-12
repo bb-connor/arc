@@ -31,7 +31,4 @@ pub(crate) use receipt_scopes::{
     scope_pre_invocation_guard_output, GovernedCallChainReceiptEvidence,
 };
 pub use receipt_scopes::{scope_receipt_ids_for_current_thread, ReceiptIdScope};
-pub use signing::{
-    kernel_signing_backend, sign_receipt_body_hybrid_canonical, sign_receipt_body_with_backend,
-    KernelCryptoFloor, KernelSigningBackendError, SignedHybridReceipt,
-};
+pub use signing::sign_receipt_body_with_backend;

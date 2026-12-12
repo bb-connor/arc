@@ -31,11 +31,6 @@ dhat-heap = []
 admission-test-support = []
 otel = ["dep:opentelemetry-semantic-conventions"]
 tokio-console-smoke = ["tokio/tracing"]
-# Hybrid signing path: pulls the pq cargo feature on chio-core-types so
-# the kernel boot path can construct `HybridBackend` from a rolled
-# ML-DSA-65 key. Default-off; enabled by deployments that flip
-# `policy.crypto_floor` to `allow_hybrid` or `pq_required`.
-pq = ["chio-core-types/pq", "chio-core/pq"]
 # Recursive-delegation kernel integration. Default OFF for the
 # trust boundary: when ON, the verifier consults the installed
 # `RevocationView` snapshot on every delegated dispatch and denies the
@@ -209,36 +204,6 @@ path = "tests/replay_proptest.rs"
 name = "tokio_console_smoke"
 path = "tests/tokio_console_smoke.rs"
 required-features = ["tokio-console-smoke"]
-
-# Hybrid receipt signing path through `&dyn SigningBackend` and the
-# kernel-side `HybridBackend` constructor.
-[[test]]
-name = "hybrid_receipt_sign"
-path = "tests/hybrid_receipt_sign.rs"
-required-features = ["pq"]
-
-# Hybrid signing for SessionComplianceCertificate issuance.
-[[test]]
-name = "compliance_certificate_hybrid"
-path = "tests/compliance_certificate_hybrid.rs"
-required-features = ["pq"]
-
-# Kernel boot path gates the PQ signing key load on a verified
-# self-quote that binds expect_report_data(kernel_classical_pk,
-# receipt_root_genesis). Threat-model row pq_signature_downgrade is the
-# surface guarded here.
-[[test]]
-name = "pq_key_load_after_self_quote"
-path = "tests/pq_key_load_after_self_quote.rs"
-required-features = ["pq"]
-
-# Receipt-signing path consumes the SharedCanonicalBytes
-# (Arc<CanonicalBytes>) newtype so the canonical JSON buffer is built once,
-# signed once, and shared by every downstream consumer.
-[[test]]
-name = "canonical_bytes_hybrid"
-path = "tests/canonical_bytes_hybrid.rs"
-required-features = ["pq"]
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"

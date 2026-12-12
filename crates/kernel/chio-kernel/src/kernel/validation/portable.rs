@@ -106,7 +106,7 @@ impl ChioKernel {
                 };
             }
         };
-        chio_kernel_core::evaluate_with_full_floor_and_evidence(
+        chio_kernel_core::evaluate_full_with_evidence(
             chio_kernel_core::EvaluateInput {
                 request,
                 capability,
@@ -115,7 +115,6 @@ impl ChioKernel {
                 guards,
                 session_filesystem_roots,
             },
-            capability_crypto_floor(self.capability_crypto_floor),
             chio_kernel_core::CapabilityEvidenceContext {
                 features: chio_kernel_core::CapabilityFeatureContext {
                     peer: &peer_profile,

@@ -83,7 +83,7 @@ fn every_known_id_has_a_wrapper_case() {
 fn verifiable(algorithm: &str) -> bool {
     match algorithm {
         "ed25519" => true,
-        "p256" | "p384" => cfg!(feature = "fips"),
+        "p256" | "p384" => false,
         other => panic!("unexpected vector algorithm {other}"),
     }
 }
@@ -92,14 +92,10 @@ fn verifiable(algorithm: &str) -> bool {
 fn signature_cases_verify_exactly_as_expected() {
     let doc = vectors();
     let mut checked = 0;
-    let mut ecdsa = 0;
     for case in cases(&doc, "signature_cases") {
         let algorithm = case["algorithm"].as_str().unwrap();
         if !verifiable(algorithm) {
             continue;
-        }
-        if algorithm != "ed25519" {
-            ecdsa += 1;
         }
         let key = PublicKey::from_hex(case["public_key"].as_str().unwrap()).unwrap();
         let signature = Signature::from_hex(case["signature"].as_str().unwrap()).unwrap();
@@ -119,9 +115,6 @@ fn signature_cases_verify_exactly_as_expected() {
         checked += 1;
     }
     assert!(checked > 0);
-    if cfg!(feature = "fips") {
-        assert!(ecdsa > 0, "fips build checks the P-256 and P-384 cases");
-    }
 }
 
 #[test]

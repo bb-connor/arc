@@ -25,7 +25,6 @@ struct ClaimIssuerTrustPreimageV1 {
     issuer_id: String,
     issuer_key_epoch: u64,
     issuer_key: String,
-    crypto_floor: String,
 }
 
 #[derive(Serialize)]
@@ -33,7 +32,6 @@ struct ClaimIssuerTrustPreimageV1 {
 struct ClaimTrustConfigurationPreimageV1 {
     status_proof_trust_configuration_digest: String,
     receipt_kernel_keys: Vec<String>,
-    receipt_crypto_floor: String,
     retained_iou_issuers: Vec<ClaimIssuerTrustPreimageV1>,
     retained_credit_facility_bind_trusts: Vec<String>,
 }
@@ -114,14 +112,12 @@ impl ReceivableClaimTrustV1 {
                     .configuration_digest()
                     .to_owned(),
                 receipt_kernel_keys: receipt_trust.trusted_kernel_key_hexes().to_vec(),
-                receipt_crypto_floor: receipt_trust.crypto_floor().as_str().to_owned(),
                 retained_iou_issuers: retained_iou_issuers
                     .iter()
                     .map(|issuer| ClaimIssuerTrustPreimageV1 {
                         issuer_id: issuer.issuer_id().to_owned(),
                         issuer_key_epoch: issuer.issuer_key_epoch(),
                         issuer_key: issuer.issuer_key().to_hex(),
-                        crypto_floor: issuer.crypto_floor().as_str().to_owned(),
                     })
                     .collect(),
                 retained_credit_facility_bind_trusts: retained_credit_facility_bind_trusts

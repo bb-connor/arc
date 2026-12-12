@@ -15,7 +15,7 @@ ROWS=(
   "behavioral_sequence_attack|chio_guards::behavioral_sequence::BehavioralSequenceGuard|crates/guards/chio-guards/src/behavioral_sequence.rs|crates/tooling/chio-conformance/tests/threats/behavioral_sequence_attack.rs|IMPL-EXISTS-AND-PUBLIC"
   "capability_token_theft|chio_kernel::execution_nonce::verify_execution_nonce|crates/kernel/chio-kernel/src/execution_nonce.rs|crates/tooling/chio-conformance/tests/threats/capability_token_theft.rs|IMPL-EXISTS-AND-PUBLIC"
   "cumulative_data_exfiltration|chio_guards::data_flow::DataFlowGuard|crates/guards/chio-guards/src/data_flow.rs|crates/tooling/chio-conformance/tests/threats/cumulative_data_exfiltration.rs|IMPL-EXISTS-AND-PUBLIC"
-  "delegation_chain_abuse|chio_kernel_core::capability_verify::verify_capability_with_trusted_and_floor|crates/kernel/chio-kernel-core/src/capability_verify.rs|crates/tooling/chio-conformance/tests/threats/delegation_chain_abuse.rs|IMPL-EXISTS-AND-PUBLIC"
+  "delegation_chain_abuse|chio_kernel_core::capability_verify::verify_capability_with_trusted|crates/kernel/chio-kernel-core/src/capability_verify.rs|crates/tooling/chio-conformance/tests/threats/delegation_chain_abuse.rs|IMPL-EXISTS-AND-PUBLIC"
   "device_key_extraction|chio_custody_hw::attestation::app_attest::verify_app_attest|crates/trust/chio-custody-hw/src/attestation/app_attest.rs|crates/tooling/chio-conformance/tests/threats/device_key_extraction.rs|IMPL-EXISTS-AND-PUBLIC"
   "kernel_impersonation|chio_kernel_core::receipts::sign_receipt|crates/kernel/chio-kernel-core/src/receipts.rs|crates/tooling/chio-conformance/tests/threats/kernel_impersonation.rs|IMPL-EXISTS-AND-PUBLIC"
   "mobile_attestation_replay|chio_custody_hw::attestation::app_attest::verify_app_attest|crates/trust/chio-custody-hw/src/attestation/app_attest.rs|crates/tooling/chio-conformance/tests/threats/mobile_attestation_replay.rs|IMPL-EXISTS-AND-PUBLIC"
@@ -23,7 +23,6 @@ ROWS=(
   "passkey_credential_theft|chio_credentials::verify_signed_passport_verifier_policy|crates/trust/chio-credentials/src/registry.rs|crates/tooling/chio-conformance/tests/threats/passkey_credential_theft.rs|IMPL-EXISTS-AND-PUBLIC"
   "pii_phi_exposure|chio_guards::post_invocation::SanitizerHook|crates/guards/chio-guards/src/post_invocation.rs|crates/tooling/chio-conformance/tests/threats/pii_phi_exposure.rs|IMPL-EXISTS-AND-PUBLIC"
   "play_integrity_token_replay|chio_custody_hw::attestation::play_integrity::verify_play_integrity|crates/trust/chio-custody-hw/src/attestation/play_integrity.rs|crates/tooling/chio-conformance/tests/threats/play_integrity_token_replay.rs|IMPL-EXISTS-AND-PUBLIC"
-  "pq_signature_downgrade|chio_kernel_core::capability_verify::verify_capability_full|crates/kernel/chio-kernel-core/src/capability_verify.rs|crates/tooling/chio-conformance/tests/threats/pq_signature_downgrade.rs|IMPL-EXISTS-AND-PUBLIC"
   "resource_exhaustion_dos|chio_kernel::dispatch|crates/kernel/chio-kernel/src/kernel/mod.rs|crates/tooling/chio-conformance/tests/threats/resource_exhaustion_dos.rs|IMPL-PARTIAL"
   "ssrf_via_http_substrate|chio_egress_contract::HttpEgressContract|crates/protocol/chio-egress-contract/src/lib.rs|crates/tooling/chio-conformance/tests/threats/ssrf_via_http_substrate.rs|IMPL-EXISTS-AND-PUBLIC"
   "tee_quote_forgery|chio_tee_frame::schema::validate_signed|crates/trust/chio-tee-frame/src/schema.rs|crates/tooling/chio-conformance/tests/threats/tee_quote_forgery.rs|IMPL-EXISTS-AND-PUBLIC"
@@ -130,7 +129,7 @@ printf -- '- IMPL-EXISTS-PRIVATE: 0 (none in this triage)\n'
 printf -- '- IMPL-PARTIAL: %d\n' "$count_implpartial"
 printf -- '- BLOCKED-BY-ARCHITECTURE: %d\n' "$count_blocked"
 total=$((count_implpub + count_implpub_unknown + count_implpartial + count_blocked))
-printf -- '\n**Total**: %d (expected 20)\n' "$total"
+printf -- '\n**Total**: %d (expected 19)\n' "$total"
 
 if [ "$((count_implpub_unknown + count_implpartial + count_blocked))" -gt 2 ]; then
   printf '\n**Threat surface coverage gap** (`manual-review + IMPL-PARTIAL + BLOCKED-BY-ARCHITECTURE` count = %d > 2; review the unknown/partial/blocked rows before declaring coverage complete).\n' "$((count_implpub_unknown + count_implpartial + count_blocked))"

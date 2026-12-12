@@ -66,9 +66,7 @@ fn prepared(
         approval: None,
         dpop: None,
     })?;
-    let signing = serde_json::json!({
-        "public_key": signer.public_key(), "crypto_floor": "allow_classical",
-    });
+    let signing = serde_json::json!({ "public_key": signer.public_key() });
     let immutable = serde_json::json!({
         "schema": "chio.tool-admission-request.v1",
         "server_id": request.server_id, "tool_name": request.tool_name,

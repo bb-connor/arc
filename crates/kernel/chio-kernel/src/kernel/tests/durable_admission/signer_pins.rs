@@ -2,7 +2,6 @@
 //! valid signature under any other key is refused first.
 
 use super::*;
-use chio_core::receipt::crypto_floor::ReceiptCryptoFloor;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -26,14 +25,11 @@ fn local_parent_receipt_signed_by_another_kernel_is_refused() -> TestResult {
         tenant_id: None,
     })?;
     let parent = LocalReceiptArtifact::Tool(Box::new(receipt));
-    assert!(parent.verify_signature_with_floor(
-        &[foreign.receipt_signing_public_key()?],
-        ReceiptCryptoFloor::AllowClassical,
-    )?);
+    assert!(parent.verify_signature(&[foreign.receipt_signing_public_key()?])?);
     let mut trusted = local.trusted_issuer_keys();
     trusted.push(local.receipt_signing_public_key()?);
     let error = parent
-        .verify_signature_with_floor(&trusted, ReceiptCryptoFloor::AllowClassical)
+        .verify_signature(&trusted)
         .expect_err("a parent receipt from another kernel is refused");
     assert!(
         matches!(&error, KernelError::GovernedTransactionDenied(reason)

@@ -28,7 +28,7 @@ block when the child supplies that block; extension merging has separate logic.
 `conditions.rs` filters active rules. `detection.rs` supplies content detection.
 `compiler/` separates rules, detection, budgets, scope, pattern overlap, and
 sender-proof enforcement.
-`crypto_floor.rs` and `weights.rs` load specialized policy configuration.
+`weights.rs` loads specialized policy configuration.
 `rulesets/` embeds seven YAML rulesets.
 `analyze/` lowers policy into an intermediate representation, compares glob
 relations, and produces bounded findings and refinement reports.

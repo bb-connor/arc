@@ -289,31 +289,6 @@ const P256_RECEIPT: &str = r#"{
 }"#;
 
 #[tokio::test]
-#[ignore = "requires: cargo test -p chio-siem --features chio-core/fips --test alerting_dispatch authentication::pinned_p256_receipt_pages -- --ignored"]
-async fn pinned_p256_receipt_pages() {
-    let pin = chio_core::crypto::PublicKey::from_hex(P256_PIN).unwrap();
-    let server = receiving_server().await;
-    let exporter = receiving_exporter_builder(&server)
-        .with_trusted_kernel_keys(vec![pin])
-        .build();
-    let receipt: ChioReceipt = serde_json::from_str(P256_RECEIPT).unwrap();
-    assert_eq!(chio_receipt_id(&receipt.body()).unwrap(), receipt.id);
-    assert!(receipt.action.verify_hash().unwrap());
-    assert!(
-        receipt.verify_integrity_embedded_key().unwrap(),
-        "P-256 verifier feature must be enabled"
-    );
-    assert_eq!(
-        exporter
-            .export_batch(&[SiemEvent::from_receipt(receipt)])
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(server.received_requests().await.unwrap().len(), 2);
-}
-
-#[tokio::test]
 async fn nonverifying_p256_signature_never_pages() {
     let pin = chio_core::crypto::PublicKey::from_hex(P256_PIN).unwrap();
     let server = receiving_server().await;

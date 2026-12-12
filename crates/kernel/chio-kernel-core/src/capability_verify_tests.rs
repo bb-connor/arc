@@ -139,7 +139,6 @@ fn aggregate_invocation_budget_accepts_only_when_negotiated() -> Result<(), Capa
         &token,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &aggregate_peer(),
         &resolver,
         &mut budgets,
@@ -177,7 +176,6 @@ fn full_verifier_rejects_malformed_peer_before_feature_use() {
         &token,
         &[issuer.public_key()],
         &crate::FixedClock::new(150),
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &resolver,
         &mut budgets,
@@ -249,7 +247,6 @@ fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), C
         &child,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &aggregate_peer(),
         &resolver,
         &mut budgets,
@@ -264,7 +261,6 @@ fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), C
         &child,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityFeatureContext {
             peer: &aggregate_peer(),
             direct_root: Some(&root),
@@ -332,7 +328,6 @@ fn delegated_aggregate_budget_accepts_authenticated_root() -> Result<(), Capabil
         &child,
         &[issuer.public_key()],
         &crate::FixedClock::new(150),
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityFeatureContext {
             peer: &aggregate_peer(),
             direct_root: Some(&root),
@@ -370,7 +365,6 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
         &token,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &CapabilityNegotiation::v1_default(),
         &resolver,
         &mut budgets,
@@ -385,7 +379,6 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
         &token,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &cumulative_peer(),
         &resolver,
         &mut budgets,
@@ -455,7 +448,6 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
         &child,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &cumulative_peer(),
         &resolver,
         &mut budgets,
@@ -470,7 +462,6 @@ fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), Cap
         &child,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         CapabilityFeatureContext {
             peer: &cumulative_peer(),
             direct_root: Some(&root),
@@ -511,70 +502,6 @@ impl TrustRootResolver for CountingTrustRootResolver {
             None
         }
     }
-}
-
-#[test]
-fn pq_required_rejects_classical_capability() {
-    let issuer = Keypair::generate();
-    let token = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-classical".to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::generate().public_key(),
-            scope: ChioScope::default(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &issuer,
-    )
-    .expect("sign classical capability");
-    let clock = crate::FixedClock::new(150);
-
-    let mut budgets = NoopBudgetRegistry;
-    let err = verify_capability_with_floor(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::PqRequired,
-        &mut budgets,
-    )
-    .expect_err("classical capability must fail under pq_required");
-
-    assert!(matches!(err, CapabilityError::CryptoFloorRejected(_)));
-}
-
-#[test]
-fn allow_classical_accepts_classical_capability() {
-    let issuer = Keypair::generate();
-    let token = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-classical".to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::generate().public_key(),
-            scope: ChioScope::default(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &issuer,
-    )
-    .expect("sign classical capability");
-    let clock = crate::FixedClock::new(150);
-
-    let mut budgets = NoopBudgetRegistry;
-    let verified = verify_capability_with_floor(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect("classical capability is accepted under allow_classical");
-
-    assert_eq!(verified.id(), "cap-classical");
 }
 
 fn make_attenuated_token(id: &str, issuer: &Keypair, subject: &Keypair) -> CapabilityToken {
@@ -639,7 +566,6 @@ fn full_verifier_rejects_attenuated_token_when_chain_binding_feature_is_disabled
         &token,
         &[issuer_public],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &trust_roots,
         &mut budgets,
@@ -659,16 +585,8 @@ fn full_verifier_rejects_untrusted_attenuated_token_before_resolver_lookup() {
     let resolver = counting_resolver_for(&issuer);
     let mut budgets = NoopBudgetRegistry;
 
-    let err = verify_capability_full(
-        &token,
-        &[],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &peer,
-        &resolver,
-        &mut budgets,
-    )
-    .expect_err("untrusted attenuated token must fail before chain binding");
+    let err = verify_capability_full(&token, &[], &clock, &peer, &resolver, &mut budgets)
+        .expect_err("untrusted attenuated token must fail before chain binding");
 
     assert_eq!(err, CapabilityError::UntrustedIssuer);
     assert_eq!(resolver.calls(), 0);
@@ -689,7 +607,6 @@ fn full_verifier_rejects_tampered_attenuated_token_before_resolver_lookup() {
         &token,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &resolver,
         &mut budgets,
@@ -714,7 +631,6 @@ fn full_verifier_rejects_expired_attenuated_token_before_resolver_lookup() {
         &token,
         &[issuer.public_key()],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &resolver,
         &mut budgets,
@@ -792,7 +708,6 @@ fn full_verifier_accepts_plain_pass_through_delegation_when_chain_binding_featur
         &token,
         &[issuer_public],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &trust_roots,
         &mut budgets,
@@ -854,7 +769,6 @@ fn full_verifier_rejects_delegation_chain_with_wrong_final_delegatee() {
         &token,
         &[issuer_public],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &trust_roots,
         &mut budgets,
@@ -922,7 +836,6 @@ fn full_verifier_rejects_tampered_delegation_link_payload() {
         &token,
         &[issuer_public],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &trust_roots,
         &mut budgets,
@@ -974,22 +887,12 @@ fn resolver_entrypoints_reject_tampered_plain_delegation_link() {
     let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
     let resolver = counting_resolver_for(&issuer);
 
-    let resolver_err = verify_capability_with_floor_and_resolver(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &resolver,
-    )
-    .expect_err("resolver verifier must validate plain delegation-chain links");
-    let trust_root_err = verify_capability_with_floor_and_trust_root(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &trust_root_hash,
-    )
-    .expect_err("trust-root verifier must validate plain delegation-chain links");
+    let resolver_err =
+        verify_capability_with_resolver(&token, &[issuer.public_key()], &clock, &resolver)
+            .expect_err("resolver verifier must validate plain delegation-chain links");
+    let trust_root_err =
+        verify_capability_with_trust_root(&token, &[issuer.public_key()], &clock, &trust_root_hash)
+            .expect_err("trust-root verifier must validate plain delegation-chain links");
 
     for err in [resolver_err, trust_root_err] {
         match err {
@@ -1081,7 +984,6 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
         &token,
         &[issuer_public],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &trust_roots,
         &mut budgets,
@@ -1193,7 +1095,6 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
         &token,
         &[issuer_public],
         &clock,
-        CapabilityCryptoFloor::AllowClassical,
         &peer,
         &trust_roots,
         &mut budgets,
@@ -1256,14 +1157,8 @@ fn delegated_budget_unknown_parent_fails_closed() {
     let clock = crate::FixedClock::new(150);
     let mut budgets = crate::InMemoryBudgetRegistry::new();
 
-    let err = verify_capability_with_floor(
-        &token,
-        &[issuer.public_key()],
-        &clock,
-        CapabilityCryptoFloor::AllowClassical,
-        &mut budgets,
-    )
-    .expect_err("unknown budget parent must fail closed");
+    let err = verify_capability_with_budgets(&token, &[issuer.public_key()], &clock, &mut budgets)
+        .expect_err("unknown budget parent must fail closed");
 
     assert!(matches!(
         err,

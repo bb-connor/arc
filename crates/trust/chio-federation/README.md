@@ -34,7 +34,6 @@ seconds and must prevent nonce replay within the handshake freshness window.
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `demo` | Off | Exposes fixture helpers, including an allow-all revocation oracle. |
-| `pq` | Off | Enables post-quantum signing support in `chio-core-types`. |
 | `typestate` | Off | Exposes the generated bilateral DSSE producer state machine. |
 
 No crate features are enabled by default. FROST support is unconditional.

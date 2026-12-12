@@ -12,7 +12,7 @@ use chio_core::capability::governance::{
     ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
 };
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sha256_hex, PublicKey, SigningAlgorithm};
+use chio_core::crypto::{sha256_hex, PublicKey};
 use std::collections::BTreeSet;
 
 /// Pure threshold verification inputs assembled after ordinary capability admission.
@@ -29,9 +29,6 @@ pub struct ThresholdApprovalVerificationInput<'a> {
     pub proposal: &'a ThresholdApprovalProposal,
     pub approval_tokens: &'a [GovernedApprovalToken],
     pub trusted_policy_authorities: &'a [PublicKey],
-    /// Policy-owned algorithm allowlist for both the proposal and every vote.
-    /// Algorithm metadata must also match the actual key and signature.
-    pub allowed_signing_algorithms: &'a [SigningAlgorithm],
     pub now: u64,
 }
 
@@ -47,7 +44,6 @@ pub(crate) struct ThresholdApprovalProposalVerificationInput<'a> {
     pub policy_hash: &'a str,
     pub proposal: &'a ThresholdApprovalProposal,
     pub trusted_policy_authorities: &'a [PublicKey],
-    pub allowed_signing_algorithms: &'a [SigningAlgorithm],
     pub now: u64,
 }
 
@@ -63,7 +59,6 @@ impl ThresholdApprovalVerificationInput<'_> {
             policy_hash: self.policy_hash,
             proposal: self.proposal,
             trusted_policy_authorities: self.trusted_policy_authorities,
-            allowed_signing_algorithms: self.allowed_signing_algorithms,
             now: self.now,
         }
     }
@@ -203,10 +198,7 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
                 "approval token binding or validity is invalid",
             ));
         }
-        if !input
-            .allowed_signing_algorithms
-            .contains(&token.approver.algorithm())
-            || !eligible.contains(&token.approver.to_hex())
+        if !eligible.contains(&token.approver.to_hex())
             || !token.verify_integrity_embedded_key().map_err(|error| {
                 threshold_denied(&format!("approval token signature failed: {error}"))
             })?
@@ -256,14 +248,6 @@ pub(crate) fn verify_threshold_approval_proposal(
     }
     let proposal = input.proposal;
     let body = &proposal.body;
-    if !input
-        .allowed_signing_algorithms
-        .contains(&body.policy_authority.algorithm())
-    {
-        return Err(threshold_denied(
-            "threshold proposal algorithm is not permitted or consistent",
-        ));
-    }
     if !input
         .trusted_policy_authorities
         .contains(&body.policy_authority)

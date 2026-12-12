@@ -29,8 +29,6 @@ parser. Select the strict raw-text entry point at an untrusted signing boundary.
 | `default`  | Yes | Enables `std`. |
 | `std`  | Yes | Enables hosted dependency features and `thiserror`; disabling defaults selects `no_std + alloc` source. |
 | `kani`  | No | Selects `sha2/force-soft` for portable SHA-256 verification. |
-| `fips`  | No | Enables AWS-LC-backed P-256/P-384 backends and requires `std`. |
-| `pq`  | No | Enables `fips204` and ML-DSA-65/hybrid signing types. |
 | `delegation`  | No | Compatibility no-op; recursive delegation is always compiled. |
 
 Backend availability alone does not establish a deployment's certification.

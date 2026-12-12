@@ -76,7 +76,7 @@ Run `cargo test -p chio-attest-verify` and
 Policy tests exercise parsing, signer failure, age, and tenant resolution.
 Quote integration tests hash-pin synthetic corpora and exercise malformed,
 measurement, binding, signature, and root-rotation failures.
-PQ migration tests require `--features pq`. Kani quote models cover their
-local outcome logic; runtime quote implementations are exercised by tests.
+Kani quote models cover their local outcome logic; runtime quote implementations
+are exercised by tests.
 
 [README](README.md) | [Serialization](../../../spec/PROTOCOL.md#41-canonical-json)

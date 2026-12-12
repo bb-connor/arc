@@ -13,7 +13,6 @@ name = "chio_federation"
 
 [features]
 demo = []
-pq = ["chio-core-types/pq"]
 typestate = []
 
 [dependencies]

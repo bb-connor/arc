@@ -314,7 +314,7 @@ impl ThresholdApprovalProposalRegistration {
         if let Some(fingerprint) = self.submitter_fingerprint.as_deref() {
             // This is the full algorithm-aware public-key encoding, not a
             // replay identifier. Current authority validation compares it with
-            // the authenticated typed submitter; hybrid keys exceed 512 bytes.
+            // the authenticated typed submitter.
             validate_collector_text(
                 fingerprint,
                 "submitter_fingerprint",

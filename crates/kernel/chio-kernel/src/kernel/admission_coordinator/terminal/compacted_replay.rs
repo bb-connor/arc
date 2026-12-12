@@ -148,20 +148,13 @@ impl ChioKernel {
                 "compacted replay receipt does not match the independently selected signer".into(),
             ));
         }
-        for floor in [
-            chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-            self.receipt_signing_crypto_floor(),
-        ] {
-            if !receipt
-                .verify_signature_with_floor(&request.capability.issuer, floor)
-                .map_err(KernelError::ReceiptVerificationFailed)?
-            {
-                return Err(KernelError::ReceiptVerificationFailed(
-                    chio_core::receipt::crypto_floor::ReceiptFloorVerifyError::Crypto(
-                        chio_core::Error::SignatureVerificationFailed,
-                    ),
-                ));
-            }
+        if !receipt
+            .verify_signature(&request.capability.issuer)
+            .map_err(KernelError::ReceiptVerificationFailed)?
+        {
+            return Err(KernelError::ReceiptVerificationFailed(
+                chio_core::Error::SignatureVerificationFailed,
+            ));
         }
         let metadata: AdmissionReceiptMetadataV1 = serde_json::from_value(
             receipt

@@ -58,7 +58,6 @@ pub(super) fn verify(
         "security_release_required": true,
         "receipt_signing_identity": {
             "public_key": request.capability.issuer,
-            "crypto_floor": "allow_classical",
         },
         "caller_delivery_evidence": null,
         "original_security_dispatch_binding": expected_binding,

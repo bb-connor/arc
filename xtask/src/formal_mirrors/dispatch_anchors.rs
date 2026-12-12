@@ -713,9 +713,7 @@ const DISPATCH_COMMIT_SOURCES: &[RequiredSource] = &[
         symbols: &[
             "FrozenReceiptSigningIdentityV1",
             "FrozenReceiptSigningIdentityV1::new",
-            "FrozenReceiptSigningIdentityV1::validate",
             "FrozenReceiptSigningIdentityV1::public_key",
-            "FrozenReceiptSigningIdentityV1::crypto_floor",
             "RawInvocationOutcomeV1::receipt_signing_identity",
         ],
     },

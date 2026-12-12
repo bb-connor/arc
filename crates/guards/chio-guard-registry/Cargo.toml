@@ -18,17 +18,6 @@ default = []
 # local Sigstore bundle verification and pull paths keep working unchanged. Enabling
 # this feature wires the marketplace discovery surface.
 marketplace = ["dep:chio-reputation"]
-# Regression-only feature that pulls chio-attest-verify/pq so
-# the cosign-bundle regression test can exercise the verifier under all
-# three crypto_floor settings. Cosign payload bytes themselves are NOT
-# hybrid-signed; this feature exists solely to ride the same compile
-# matrix the kernel-side hybrid path runs in.
-pq = ["chio-attest-verify/pq"]
-
-[[test]]
-name = "cosign_under_crypto_floor"
-path = "tests/cosign_under_crypto_floor.rs"
-required-features = ["pq"]
 
 [dependencies]
 chio-attest-verify = { workspace = true }

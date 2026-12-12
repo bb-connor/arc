@@ -84,8 +84,7 @@ pub fn returned_value(
             security_release_required: false,
             receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
                 Keypair::from_seed(&[0x72; 32]).public_key(),
-                chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-            )?,
+            ),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: None,
         },
@@ -125,7 +124,6 @@ pub struct NativeReturnedValueContext<'a> {
     pub security_context: &'a crate::SecurityInvocationContext,
     pub ledger: &'a crate::admission_operation::NativeSecurityDispatchLedgerRecordV1,
     pub receipt_signing_public_key: chio_core::PublicKey,
-    pub receipt_crypto_floor: chio_core::receipt::crypto_floor::ReceiptCryptoFloor,
 }
 
 /// Build native return data for physical journal tests. This bypasses connector
@@ -142,7 +140,6 @@ pub fn native_returned_value(
         security_context: context,
         ledger,
         receipt_signing_public_key,
-        receipt_crypto_floor,
     } = input;
     let live =
         crate::admission_operation::NativeSecurityDispatchRequestBindingV1::from_live_request(
@@ -190,8 +187,7 @@ pub fn native_returned_value(
             security_release_required: true,
             receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
                 receipt_signing_public_key,
-                receipt_crypto_floor,
-            )?,
+            ),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: Some(Box::new(original)),
         },

@@ -287,17 +287,3 @@ fn receipt_signing_public_key_fails_closed_on_unreadable_identity() -> TestResul
     assert!(kernel.receipt_log().receipts().is_empty());
     Ok(())
 }
-
-#[cfg(feature = "pq")]
-#[test]
-fn report_refuses_classical_signer_below_boot_floor() -> TestResult {
-    let mut kernel = make_kernel(make_config());
-    let (context, operation) = report_operation(&kernel)?;
-    kernel.signing_authority.floor = KernelCryptoFloor::PqRequired;
-    assert!(
-        matches!(kernel.record_session_tool_failure(&context, &operation),
-        Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("boot signing floor"))
-    );
-    assert!(kernel.receipt_log().receipts().is_empty());
-    Ok(())
-}

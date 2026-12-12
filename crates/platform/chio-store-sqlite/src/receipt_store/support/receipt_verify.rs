@@ -96,11 +96,8 @@ pub(crate) fn ensure_chio_receipt_verified_with_context(
     #[cfg(test)]
     count_receipt_signature_verification();
     let context = format_receipt_context(receipt_kind, Some(receipt.id.as_str()), seq);
-    // The standalone SQLite verifier has no policy handle. Keep the
-    // compatibility floor explicit: accept classical and hybrid receipts, while policy-bearing callers enforce their configured
-    // floor before persistence or export.
     let signature_valid = receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::AllowHybrid)
+        .verify_signature(&receipt.kernel_key)
         .map_err(|error| {
             ReceiptStoreError::Conflict(format!("{context} verification failed: {error}"))
         })?;
@@ -130,11 +127,8 @@ pub(crate) fn ensure_child_receipt_verified_with_context(
     #[cfg(test)]
     count_receipt_signature_verification();
     let context = format_receipt_context(receipt_kind, Some(receipt.id.as_str()), seq);
-    // The standalone SQLite verifier has no policy handle. Keep the
-    // compatibility floor explicit: accept classical and hybrid receipts, while policy-bearing callers enforce their configured
-    // floor before persistence or export.
     let signature_valid = receipt
-        .verify_signature_with_floor(&receipt.kernel_key, ReceiptCryptoFloor::AllowHybrid)
+        .verify_signature(&receipt.kernel_key)
         .map_err(|error| {
             ReceiptStoreError::Conflict(format!("{context} verification failed: {error}"))
         })?;

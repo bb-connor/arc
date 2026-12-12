@@ -80,7 +80,6 @@ impl ChioKernel {
             cap,
             &trusted,
             &clock,
-            capability_crypto_floor(self.capability_crypto_floor),
             chio_kernel_core::CapabilityEvidenceContext {
                 features: chio_kernel_core::CapabilityFeatureContext {
                     peer: &peer_profile,

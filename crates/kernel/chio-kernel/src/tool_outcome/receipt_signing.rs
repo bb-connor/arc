@@ -2,48 +2,21 @@
 
 use super::*;
 use chio_core::crypto::SigningAlgorithm;
-use chio_core::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core::PublicKey;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrozenReceiptSigningIdentityV1 {
     public_key: PublicKey,
-    crypto_floor: ReceiptCryptoFloor,
 }
 
 impl FrozenReceiptSigningIdentityV1 {
-    pub(crate) fn new(
-        public_key: PublicKey,
-        crypto_floor: ReceiptCryptoFloor,
-    ) -> Result<Self, ToolOutcomeError> {
-        let identity = Self {
-            public_key,
-            crypto_floor,
-        };
-        identity.validate()?;
-        Ok(identity)
-    }
-
-    pub(crate) fn validate(&self) -> Result<(), ToolOutcomeError> {
-        let permitted = match self.public_key.algorithm() {
-            SigningAlgorithm::Hybrid => self.crypto_floor.allows_hybrid(),
-            SigningAlgorithm::Ed25519 | SigningAlgorithm::P256 | SigningAlgorithm::P384 => {
-                self.crypto_floor.allows_classical_only()
-            }
-        };
-        if !permitted {
-            return Err(ToolOutcomeError::Binding("raw.receipt_signing_floor"));
-        }
-        Ok(())
+    pub(crate) fn new(public_key: PublicKey) -> Self {
+        Self { public_key }
     }
 
     pub(crate) fn public_key(&self) -> &PublicKey {
         &self.public_key
-    }
-
-    pub(crate) fn crypto_floor(&self) -> ReceiptCryptoFloor {
-        self.crypto_floor
     }
 }
 
@@ -66,8 +39,7 @@ impl RawInvocationOutcomeV1 {
         let Ok(request) = self.recovery_request() else {
             return false;
         };
-        identity.crypto_floor == ReceiptCryptoFloor::AllowClassical
-            && identity.public_key.algorithm() == SigningAlgorithm::Ed25519
+        identity.public_key.algorithm() == SigningAlgorithm::Ed25519
             && identity.public_key == request.capability.issuer
             && request.federated_origin_kernel_id.is_none()
             && matches!(self.output, InvocationOutputV1::Value { .. })
@@ -94,10 +66,7 @@ impl RawInvocationOutcomeV1 {
                 .as_ref()
                 .is_none_or(compactable_receipt_metadata)
             && receipt
-                .verify_signature_with_floor(
-                    &self.receipt_signing_identity.public_key,
-                    ReceiptCryptoFloor::AllowClassical,
-                )
+                .verify_signature(&self.receipt_signing_identity.public_key)
                 .is_ok_and(|valid| valid)
     }
 

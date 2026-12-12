@@ -5,7 +5,6 @@ use chio_core_types::crypto::{
     SigningBackend,
 };
 use chio_core_types::receipt::body::ChioReceipt;
-use chio_core_types::receipt::crypto_floor::ReceiptCryptoFloor;
 use chio_core_types::receipt::economics::{
     EconomicAuthorizationReceiptMetadata, FinancialReceiptMetadata, SettlementStatus,
 };
@@ -54,43 +53,14 @@ pub enum ReceivableIouError {
     Signing(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReceivableIouCryptoFloor {
-    AllowClassical,
-    AllowHybrid,
-    PqRequired,
-}
-
-impl ReceivableIouCryptoFloor {
-    #[must_use]
-    pub const fn allows(self, algorithm: SigningAlgorithm) -> bool {
-        match self {
-            Self::AllowClassical => !matches!(algorithm, SigningAlgorithm::Hybrid),
-            Self::AllowHybrid => true,
-            Self::PqRequired => matches!(algorithm, SigningAlgorithm::Hybrid),
-        }
-    }
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AllowClassical => "allow_classical",
-            Self::AllowHybrid => "allow_hybrid",
-            Self::PqRequired => "pq_required",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivableIouReceiptTrust {
     trusted_kernel_key_hexes: Vec<String>,
-    crypto_floor: ReceiptCryptoFloor,
 }
 
 impl ReceivableIouReceiptTrust {
     #[must_use]
-    pub fn new<I>(trusted_kernel_keys: I, crypto_floor: ReceiptCryptoFloor) -> Self
+    pub fn new<I>(trusted_kernel_keys: I) -> Self
     where
         I: IntoIterator<Item = PublicKey>,
     {
@@ -102,18 +72,12 @@ impl ReceivableIouReceiptTrust {
         trusted_kernel_key_hexes.dedup();
         Self {
             trusted_kernel_key_hexes,
-            crypto_floor,
         }
     }
 
     #[must_use]
     pub fn trusted_kernel_key_hexes(&self) -> &[String] {
         &self.trusted_kernel_key_hexes
-    }
-
-    #[must_use]
-    pub const fn crypto_floor(&self) -> ReceiptCryptoFloor {
-        self.crypto_floor
     }
 
     pub(crate) fn contains(&self, key: &PublicKey) -> bool {
@@ -128,7 +92,6 @@ pub struct ReceivableIouIssuerTrust {
     issuer_id: String,
     issuer_key_epoch: u64,
     issuer_key: PublicKey,
-    crypto_floor: ReceivableIouCryptoFloor,
 }
 
 impl ReceivableIouIssuerTrust {
@@ -136,7 +99,6 @@ impl ReceivableIouIssuerTrust {
         issuer_id: String,
         issuer_key_epoch: u64,
         issuer_key: PublicKey,
-        crypto_floor: ReceivableIouCryptoFloor,
     ) -> Result<Self, ReceivableIouError> {
         validate_text("trusted_issuer_id", &issuer_id)?;
         validate_positive("trusted_issuer_key_epoch", issuer_key_epoch)?;
@@ -144,7 +106,6 @@ impl ReceivableIouIssuerTrust {
             issuer_id,
             issuer_key_epoch,
             issuer_key,
-            crypto_floor,
         })
     }
 
@@ -161,11 +122,6 @@ impl ReceivableIouIssuerTrust {
     #[must_use]
     pub const fn issuer_key(&self) -> &PublicKey {
         &self.issuer_key
-    }
-
-    #[must_use]
-    pub const fn crypto_floor(&self) -> ReceivableIouCryptoFloor {
-        self.crypto_floor
     }
 }
 
@@ -578,7 +534,6 @@ pub fn verify_receivable_iou<S: CreditAdmissionStore>(
     if signed.body.issuer_id != context.issuer_trust.issuer_id
         || signed.body.issuer_key_epoch != context.issuer_trust.issuer_key_epoch
         || &signed.signer_key != pinned
-        || !context.issuer_trust.crypto_floor.allows(pinned.algorithm())
         || verify_wrapped(
             pinned,
             CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
@@ -842,7 +797,7 @@ fn verify_receipt(
         return Err(ReceivableIouError::ReceiptSignerUntrusted);
     }
     if !receipt
-        .verify_signature_with_floor(&receipt.kernel_key, trust.crypto_floor)
+        .verify_signature(&receipt.kernel_key)
         .map_err(|_| ReceivableIouError::ReceiptVerification)?
     {
         return Err(ReceivableIouError::ReceiptVerification);

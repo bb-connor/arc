@@ -32,7 +32,6 @@ fn capability_refusal(error: CapabilityPreAdmissionError) -> KernelError {
         CapabilityPreAdmissionError::Verification(
             CapabilityError::UntrustedIssuer
             | CapabilityError::InvalidSignature
-            | CapabilityError::CryptoFloorRejected(_)
             | CapabilityError::NotYetValid
             | CapabilityError::Expired
             | CapabilityError::AttenuationViolation(_)

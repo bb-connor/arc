@@ -80,16 +80,6 @@ impl ChioKernel {
         self.ensure_receipt_persistence_ready()?;
         let authority = self.signing_authority.backend.as_ref();
         let authority_key = self.receipt_signing_public_key()?;
-        if !self
-            .signing_authority
-            .floor
-            .allowed_signing_algorithms()
-            .contains(&authority_key.algorithm())
-        {
-            return Err(KernelError::ReceiptSigningFailed(
-                "receipt authority does not satisfy the boot signing floor".into(),
-            ));
-        }
         let encode_error =
             |error: chio_core::error::Error| KernelError::ReceiptSigningFailed(error.to_string());
         let action =

@@ -115,15 +115,15 @@ locks constrain shared state. Storage adapters implement the crate's contracts.
 
 ## Verification
 
-`kernel/tests/capability_validation.rs` checks authority separation and crypto
-floor rejection. `kernel/tests/guard_pipeline.rs` checks denial and signed guard
+`kernel/tests/capability_validation.rs` checks authority separation.
+`kernel/tests/guard_pipeline.rs` checks denial and signed guard
 evidence. `kernel/tests/receipts.rs` checks dead-writer refusal before effects
 and serving-closed denial behavior. `kernel/tests/settlement_routing.rs` exercises
 atomic projection, store bindings and receipt visibility at claim/hook time.
 Durable admission tests cover capture, recovery and caller/native boundaries.
 
-Run `cargo test -p chio-kernel` for the default configuration. PQ integration
-tests require `--features pq`; console smoke requires `tokio-console-smoke`.
+Run `cargo test -p chio-kernel` for the default configuration. Console smoke
+requires `tokio-console-smoke`.
 `tests/replay_proptest.rs` checks replay properties; `tests/loom_concurrency.rs`
 models session interleavings under its dedicated cfg. Criterion benchmarks
 measure verifier, guard, budget, dispatch and receipt components. These suites

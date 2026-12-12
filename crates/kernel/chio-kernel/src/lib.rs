@@ -56,8 +56,6 @@ pub mod approval;
 #[cfg(not(loom))]
 pub mod authority;
 #[cfg(not(loom))]
-pub mod boot;
-#[cfg(not(loom))]
 pub mod budget_store;
 #[cfg(not(loom))]
 pub mod caller_delivery;
@@ -223,17 +221,10 @@ pub(crate) use tracing::{debug, info, warn};
 
 #[cfg(not(loom))]
 pub(crate) use receipt_support::*;
-// Hybrid receipt signing path. The kernel boot wiring constructs a
-// `Box<dyn SigningBackend>` from `KernelCryptoFloor` plus an optional
-// ML-DSA-65 seed; consumers (kernel boot, integration tests, custody
-// envelope issuance) sign through the resulting backend so the receipt body
-// remains byte-identical across classical and hybrid paths under
-// `crypto_floor=allow_classical`.
 #[cfg(not(loom))]
 pub use receipt_support::{
-    kernel_signing_backend, receipt_body_fields_coupled, scope_receipt_ids_for_current_thread,
-    sign_receipt_body_hybrid_canonical, sign_receipt_body_with_backend, KernelCryptoFloor,
-    KernelSigningBackendError, ReceiptCouplingExpectation, ReceiptIdScope, SignedHybridReceipt,
+    receipt_body_fields_coupled, scope_receipt_ids_for_current_thread,
+    sign_receipt_body_with_backend, ReceiptCouplingExpectation, ReceiptIdScope,
 };
 #[cfg(not(loom))]
 pub(crate) use request_matching::{
@@ -687,8 +678,8 @@ pub use kernel::{
     FederationTreatyAdmissionBinding, FederationTreatyVerification,
     GovernedActiveResponseReservation, GovernedSecurityRuntimePublication,
     GovernedSecurityRuntimeStatus, Guard, GuardContext, GuardDecision, HotPathDeadlineConfig,
-    HotPathStage, HybridSigningConfig, KernelBuildError, KernelConfig, KernelError,
-    MemoryBudgetConfig, NativeSecurityAdmissionContext, NativeSecurityFlowJoinAuthority,
+    HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,
+    NativeSecurityAdmissionContext, NativeSecurityFlowJoinAuthority,
     NativeSecurityNoncePreflightJoinAuthority, NestedToolCallProofs, OverloadResource,
     PreDispatchActiveResponseReconstruction, PreInvocationGuardOutput,
     PreparedActiveResponseAdmission, PreparedNativeSecurityEgress, PromptProvider,

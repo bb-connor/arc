@@ -1,7 +1,6 @@
 //! Threshold proposal issuance and retained authority validation.
 
 use super::*;
-use chio_core::crypto::SigningAlgorithm;
 
 impl ChioKernel {
     pub fn set_threshold_approval_requirement_resolver(
@@ -42,21 +41,9 @@ impl ChioKernel {
         self.validate_cumulative_threshold_proposal(request, proposal, &requirement, now)
     }
 
-    pub(super) fn ensure_threshold_proposal_signer_ready(
-        &self,
-    ) -> Result<SigningAlgorithm, KernelError> {
-        let algorithm = self.threshold_proposal_signing_key()?.algorithm();
-        if !self
-            .capability_crypto_floor
-            .allowed_signing_algorithms()
-            .contains(&algorithm)
-        {
-            return Err(KernelError::GovernedTransactionDenied(
-                "threshold proposal signing backend does not satisfy the kernel crypto floor"
-                    .into(),
-            ));
-        }
-        Ok(algorithm)
+    pub(super) fn ensure_threshold_proposal_signer_ready(&self) -> Result<(), KernelError> {
+        self.threshold_proposal_signing_key()?;
+        Ok(())
     }
 
     pub(super) fn sign_threshold_proposal(

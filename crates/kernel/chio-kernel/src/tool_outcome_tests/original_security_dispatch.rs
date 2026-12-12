@@ -58,10 +58,7 @@ fn complete_raw_security_envelope_roundtrips_canonical_bytes(
             security_invocation_context: Some(context.clone()),
             federation_context_json: None,
             security_release_required: true,
-            receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(
-                signer.public_key(),
-                chio_core::receipt::crypto_floor::ReceiptCryptoFloor::AllowClassical,
-            )?,
+            receipt_signing_identity: FrozenReceiptSigningIdentityV1::new(signer.public_key()),
             caller_delivery_evidence: None,
             original_security_dispatch_binding: Some(Box::new(
                 OriginalSecurityDispatchBindingV1::new(&live)?,

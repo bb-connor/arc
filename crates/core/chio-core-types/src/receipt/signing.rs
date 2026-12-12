@@ -115,8 +115,8 @@ pub const CHIO_RECEIPT_ORIGINAL_METADATA_KEY: &str = "original_metadata";
 /// `ChioReceiptBody::validate_signable_semantics` and before `chio_receipt_id`
 /// so the nonce (the caller-supplied `body.id`) is folded into the id input,
 /// and therefore into the signed bytes. The classical `ChioReceipt::sign` /
-/// `ChioReceipt::sign_with_backend` paths call it inline; the kernel's hybrid
-/// signing path (`chio_kernel::sign_receipt_body_hybrid_canonical`) calls it
+/// `ChioReceipt::sign_with_backend` paths call it inline; the kernel's backend
+/// signing path (`chio_kernel::sign_receipt_body_with_backend`) calls it
 /// through this public export so both paths produce byte-identical receipts.
 ///
 /// No-op when `body.id` is empty after trimming.

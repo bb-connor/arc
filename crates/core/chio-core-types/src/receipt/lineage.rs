@@ -19,10 +19,6 @@ use crate::signer_binding::{
     sign_wrapped_for_embedded_key,
 };
 
-use super::crypto_floor::{
-    ensure_receipt_signature_algorithm_allowed, ReceiptCryptoFloor, ReceiptFloorVerifyError,
-};
-
 /// Signing-wrapper schema id of a child-request receipt.
 pub const CHIO_CHILD_REQUEST_RECEIPT_SCHEMA: &str = "chio.child-request-receipt.v1";
 
@@ -219,24 +215,6 @@ impl ChildRequestReceipt {
             &self.body(),
             &self.signature,
         ))
-    }
-
-    /// Verify the child-request receipt signature against `pinned` and
-    /// enforce the configured crypto floor over the pinned key's algorithm.
-    pub fn verify_signature_with_floor(
-        &self,
-        pinned: &PublicKey,
-        floor: ReceiptCryptoFloor,
-    ) -> core::result::Result<bool, ReceiptFloorVerifyError> {
-        crate::crypto::ensure_pinned_signer(&self.kernel_key, pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)?;
-        ensure_receipt_signature_algorithm_allowed(
-            pinned.algorithm(),
-            self.signature.algorithm(),
-            floor,
-        )?;
-        self.verify_signature_against(pinned)
-            .map_err(ReceiptFloorVerifyError::Crypto)
     }
 }
 

@@ -29,9 +29,8 @@ to the native shell.
 
 ## Data and control flow
 
-`evaluate` selects an allow-classical crypto floor and a no-op budget registry.
-Configured entry points accept stronger floors, negotiation evidence, a root
-capability or trust-root resolver, and a registry. Verification precedes request
+`evaluate` uses a no-op budget registry. Configured entry points accept
+negotiation evidence, a root capability or trust-root resolver, and a registry. Verification precedes request
 subject matching; matching precedes ordered guards. Guard errors deny access.
 The registry-aware path can reject delegated sibling-share oversubscription.
 The host must retain authoritative registry state when coordinating calls.

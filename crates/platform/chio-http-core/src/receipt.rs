@@ -6,7 +6,6 @@ use serde_json::{Map, Value};
 use chio_core_types::crypto::{verify_wrapped, Keypair, PublicKey, Signature};
 use chio_core_types::receipt::{
     body::{prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody},
-    crypto_floor::ReceiptCryptoFloor,
     kinds::BoundaryClass,
     kinds::ObservationOutcome,
     kinds::ReceiptKind,
@@ -378,7 +377,7 @@ impl HttpReceipt {
             return Ok(false);
         }
         if !projected
-            .verify_signature_with_floor(&self.kernel_key, ReceiptCryptoFloor::AllowHybrid)
+            .verify_signature(&self.kernel_key)
             .map_err(|error| {
                 chio_core_types::Error::InvalidSignature(format!(
                     "HTTP evidence outer signature verification failed: {error}"
@@ -711,7 +710,7 @@ mod tests {
         match error {
             chio_core_types::Error::InvalidSignature(message) => assert_eq!(
                 message,
-                "HTTP evidence outer signature verification failed: receipt cryptographic verification failed: signature algorithm P256 does not match the pinned key algorithm Ed25519"
+                "HTTP evidence outer signature verification failed: signature algorithm P256 does not match the pinned key algorithm Ed25519"
             ),
             other => panic!("expected signature refusal, received {other:?}"),
         }

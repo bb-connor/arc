@@ -2,7 +2,7 @@
 //!
 //! A [`PasskeyCapability`] is the short-lived artifact the issuer mints
 //! after a successful WebAuthn assertion. The envelope is canonical-JSON
-//! encoded so the issuer-side signature (via the `HybridBackend`) stays
+//! encoded so the issuer-side signature (via the signing backend) stays
 //! bit-stable across implementations.
 //!
 //! # Trust contract
@@ -18,8 +18,7 @@
 //!   to detect replay.
 //! - `signature` is a detached signature over the canonical-JSON encoding
 //!   of every other field, produced by the issuer's signing backend
-//!   (`Ed25519Backend`, the FIPS P-256/P-384 backends, or `HybridBackend`
-//!   under the `pq` feature). It is empty ONLY in the pre-signing
+//!   (`Ed25519Backend`). It is empty ONLY in the pre-signing
 //!   canonical form (the message the signature covers); the issuer always
 //!   fills it before returning a capability.
 //!
