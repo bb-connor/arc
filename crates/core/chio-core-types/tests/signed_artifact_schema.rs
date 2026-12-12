@@ -356,15 +356,16 @@ fn econsim_qualification_matrix_is_registered_and_unknown_versions_fail_closed()
     impl chio_core_types::receipt::lineage::SignedExportPayload for QualificationMatrix {
         const SCHEMA_ID: &'static str = "chio.econsim.qualification-matrix.v1";
     }
-    let key = chio_core_types::Keypair::from_seed(&[91; 32]);
-    let signed = chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
-        QualificationMatrix(body),
-        &key,
-    )
-    .expect("econsim qualification fixture signs");
-    assert!(signed
-        .verify_signature(&key.public_key())
-        .expect("econsim signature verifies"));
+    // Pending removal. Registry membership alone grants no signing role.
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    let signer = RoleSigner::new(
+        AuthorityRole::Receipt,
+        std::sync::Arc::new(Keypair::from_seed(&[91; 32])),
+    );
+    assert!(matches!(
+        chio_core_types::receipt::lineage::SignedExportEnvelope::sign(QualificationMatrix(body), &signer),
+        Err(chio_core_types::Error::UnregisteredSchemaId(id)) if id == schema
+    ));
 }
 
 #[test]

@@ -107,6 +107,12 @@ pub type SharedCanonicalBytes = SharedCanonicalBytesInner<CanonicalBytes<Canonic
 // PublicKey
 // ---------------------------------------------------------------------------
 
+// Count actual verifier calls on this test thread, including signing self-checks.
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static VERIFY_CALLS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 /// An ML-DSA-87 public key and its [`KeyId`].
 ///
 /// Equality, hashing and ordering compare the key id only. That is sound
@@ -185,6 +191,8 @@ impl PublicKey {
     /// Pure ML-DSA-87 verification with an empty context.
     #[must_use]
     pub(crate) fn verify(&self, message: &[u8], signature: &Signature) -> bool {
+        #[cfg(test)]
+        VERIFY_CALLS.with(|calls| calls.set(calls.get() + 1));
         backend::verify(self.as_bytes(), message, signature.as_bytes())
     }
 }

@@ -114,6 +114,14 @@ pub enum Error {
         error("schema id {schema_id} is not an own-custody statement schema")
     )]
     NotOwnCustodySchema { schema_id: String },
+
+    /// No key is enrolled for `role` under the signer's key id: the id is
+    /// unknown, or it is enrolled only under another role.
+    #[cfg_attr(
+        feature = "std",
+        error("no key is enrolled for role {role} under the signer's key id")
+    )]
+    UnresolvedSigner { role: crate::crypto::AuthorityRole },
 }
 
 // `From<serde_json::Error>` is emitted by `#[from]` under the `std` feature.
@@ -182,6 +190,10 @@ impl core::fmt::Display for Error {
                     "schema id {schema_id} is not an own-custody statement schema"
                 )
             }
+            Error::UnresolvedSigner { role } => write!(
+                f,
+                "no key is enrolled for role {role} under the signer's key id"
+            ),
         }
     }
 }
