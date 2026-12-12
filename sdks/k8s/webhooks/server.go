@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -162,9 +163,33 @@ func requestNamespace(req AdmissionRequest, pod PodSpec) string {
 	return pod.Metadata.Namespace
 }
 
-// RunServer is the production entrypoint: load config from env, start an
-// HTTPS listener, and serve until the process exits.
+// errWebhookTLSUnconfigured is returned by RunServer when the certificate or
+// key path is missing. kube-apiserver calls admission webhooks over HTTPS
+// only, so the webhook never serves plain HTTP.
+var errWebhookTLSUnconfigured = errors.New(
+	"webhook_tls_unconfigured: TLS_CERT_FILE and TLS_KEY_FILE are required; " +
+		"the admission webhook does not serve plain HTTP",
+)
+
+// webhookTLSConfig is the listener's TLS configuration: TLS 1.3 only. Cipher
+// suites and curve preferences are left nil so Go's defaults stand, which
+// include the X25519MLKEM768 hybrid key exchange.
+func webhookTLSConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion: tls.VersionTLS13,
+	}
+}
+
+// RunServer is the production entrypoint: require a certificate and key,
+// load config from env, start a TLS 1.3 listener, and serve until the process
+// exits.
 func RunServer() error {
+	certFile := os.Getenv("TLS_CERT_FILE")
+	keyFile := os.Getenv("TLS_KEY_FILE")
+	if certFile == "" || keyFile == "" {
+		return errWebhookTLSUnconfigured
+	}
+
 	config, err := LoadVerifierConfigFromEnv()
 	if err != nil {
 		return err
@@ -181,27 +206,13 @@ func RunServer() error {
 	}
 	addr := ":" + port
 
-	certFile := os.Getenv("TLS_CERT_FILE")
-	keyFile := os.Getenv("TLS_KEY_FILE")
-
 	log.Printf("chio admission webhook listening on %s", addr)
 
-	if certFile != "" && keyFile != "" {
-		s := &http.Server{
-			Addr:              addr,
-			Handler:           mux,
-			ReadHeaderTimeout: 10 * time.Second,
-			TLSConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-			},
-		}
-		return s.ListenAndServeTLS(certFile, keyFile)
-	}
-	log.Println("WARNING: serving without TLS (development mode)")
 	s := &http.Server{
 		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         webhookTLSConfig(),
 	}
-	return s.ListenAndServe()
+	return s.ListenAndServeTLS(certFile, keyFile)
 }

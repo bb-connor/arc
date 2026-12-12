@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -751,5 +754,112 @@ func TestVerifyCapabilityRefusesRawBodySignature(t *testing.T) {
 	err = VerifyCapability(string(encoded), AdmissionContext{}, trustingConfig(t, signer, "tool:*:db:invoke"), time.Now().UTC())
 	if err == nil || err.Error() != "webhook denies admission: capability signature verification failed" {
 		t.Fatalf("expected raw body signature refusal, got %v", err)
+	}
+}
+
+// TestWebhookTLSConfigIsTLS13Only pins the listener to TLS 1.3 with Go's
+// default cipher suites and curve preferences (which keep the
+// X25519MLKEM768 hybrid key exchange on).
+func TestWebhookTLSConfigIsTLS13Only(t *testing.T) {
+	cfg := webhookTLSConfig()
+	if cfg.MinVersion != tls.VersionTLS13 {
+		t.Fatalf("expected MinVersion TLS 1.3, got %#x", cfg.MinVersion)
+	}
+	if cfg.CipherSuites != nil {
+		t.Fatalf("expected nil CipherSuites, got %v", cfg.CipherSuites)
+	}
+	if cfg.CurvePreferences != nil {
+		t.Fatalf("expected nil CurvePreferences, got %v", cfg.CurvePreferences)
+	}
+}
+
+// startWebhookTLSServer starts the webhook routes on a loopback httptest
+// server that uses webhookTLSConfig. The server is closed when the test ends.
+func startWebhookTLSServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	NewServer(VerifierConfig{}, nil).Routes(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = webhookTLSConfig()
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestTLS12ClientIsRefused checks that a client limited to TLS 1.2 cannot
+// complete a handshake with the webhook listener.
+func TestTLS12ClientIsRefused(t *testing.T) {
+	srv := startWebhookTLSServer(t)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	conn, err := tls.Dial("tcp", srv.Listener.Addr().String(), &tls.Config{
+		RootCAs:    roots,
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	})
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("expected the TLS 1.2 handshake to fail")
+	}
+}
+
+// TestTLS13ClientIsServed checks that a default Go client reaches /healthz
+// over TLS 1.3 and negotiates the X25519MLKEM768 hybrid key exchange.
+func TestTLS13ClientIsServed(t *testing.T) {
+	srv := startWebhookTLSServer(t)
+
+	resp, err := srv.Client().Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	if resp.TLS == nil {
+		t.Fatal("expected a TLS connection state")
+	}
+	if resp.TLS.Version != tls.VersionTLS13 {
+		t.Fatalf("expected TLS 1.3, got %#x", resp.TLS.Version)
+	}
+	if resp.TLS.CurveID != tls.X25519MLKEM768 {
+		t.Fatalf("expected X25519MLKEM768 key exchange, got %v", resp.TLS.CurveID)
+	}
+}
+
+// TestRunServerRefusesWithoutCertificate checks that RunServer refuses to
+// start unless both TLS_CERT_FILE and TLS_KEY_FILE are set. The TLS check
+// runs before config loading and before any listener is created; the verifier
+// config variables are cleared so that a regression which got past the check
+// would fail on config loading rather than open a listener.
+func TestRunServerRefusesWithoutCertificate(t *testing.T) {
+	cases := []struct {
+		name string
+		cert string
+		key  string
+	}{
+		{name: "both unset", cert: "", key: ""},
+		{name: "cert only", cert: "/nonexistent/tls.crt", key: ""},
+		{name: "key only", cert: "", key: "/nonexistent/tls.key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TLS_CERT_FILE", tc.cert)
+			t.Setenv("TLS_KEY_FILE", tc.key)
+			t.Setenv(EnvTrustedKernelKeys, "")
+			t.Setenv(EnvRequiredScopes, "")
+
+			err := RunServer()
+			if err == nil {
+				t.Fatal("expected RunServer to refuse without a certificate and key")
+			}
+			if !errors.Is(err, errWebhookTLSUnconfigured) {
+				t.Fatalf("expected errWebhookTLSUnconfigured, got %v", err)
+			}
+			if !strings.HasPrefix(err.Error(), "webhook_tls_unconfigured") {
+				t.Fatalf("expected webhook_tls_unconfigured prefix, got %q", err.Error())
+			}
+		})
 	}
 }
