@@ -30,12 +30,8 @@ use chio_manifest::{
 };
 use serde_json::{json, Value};
 
-mod authorization_projection {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/bindings/support/authorization_projection.rs"
-    ));
-}
+#[path = "../../../../tests/bindings/support/authorization_projection.rs"]
+mod authorization_projection;
 
 #[test]
 fn cross_protocol_kernel_request_preserves_complete_authorization_context() {
