@@ -251,6 +251,7 @@ freeze supplies a schema id. It does not run until then.
 | A receipt presentation is signed by the key the receipt names as subject. | New card N6 (commissioned): `presentation_signed_by_a_key_other_than_the_receipt_subject_is_refused` (proposed). | card commissioned (N6) |
 | The finding-pool mutation receipt has its own schema id under the FindingPool role. | `cutover-wave-items.md` (CR-6): `finding_pool_role_signs_the_mutation_receipt_and_receipt_role_refuses_it`; `finding_pool_mutation_receipt_signed_as_chio_receipt_v1_is_refused`. | specified in card cutover-wave-items |
 | Every registered schema id has a wrapper vector. | Vector completeness gate, `scripts/check-signed-artifact-vectors.py`. | gate |
+| In the finding-market purchase chain (pricing hint, bid request, ask response, accepted bid, reservation receipt), a change to the price or the good's identity anywhere in the chain is refused. | Card w2e (the economy crates); test name pending the card. | card commissioned (w2e) |
 
 ## 11. Contracts (LM-OTS, single settlement, pull payments)
 

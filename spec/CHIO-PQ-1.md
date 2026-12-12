@@ -673,6 +673,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
 - **Schema ids:** `chio.finding.pool-allocation.v1`;
   `chio.finding.pool-mutation-receipt.v1`. The mutation receipt is a new id
   (CR-6, approved 2026-12-12); its row and registration land at the freeze.
+- **Finding-market purchase:** `chio.marketplace.reservation-receipt.v1`.
 - **Key holder:** The kernel's separate finding-pool receipt key
   (`finding_pool_receipt_authority`). The key separation stays.
 - **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
@@ -906,7 +907,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.finding.hosted-sqlite-import-batch.v1`;
   `chio.finding.hosted.aggregate-checkpoint.v1`;
   `chio.finding.key-revocation.v1`; `chio.finding.liability.v1`;
-  `chio.finding.market-terms.v1`; `chio.finding.operator-purchase-job.v1`;
+  `chio.finding.market-terms.v1`;
   `chio.finding.pool-debit-authorization.v1`;
   `chio.finding.purchase-record.v1`; `chio.finding.purchase-result.v1`;
   `chio.finding.seller-authorization.v1`; `chio.finding.status-epoch.v1`;
@@ -943,8 +944,11 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.sd.presentation.v1`, `chio.web3-escrow-release-key-offer.v1` and
   `chio.web3-bond-release-key-offer.v1` are new ids, registered with their
   rows at the freeze (the offers by card c4).
-- **Finding-market purchase:** `chio.marketplace.bid-request.v1`, signed by
-  the buyer (`POST /v1/findings/{id}/purchase`).
+- **Finding-market purchase** (`POST /v1/findings/{id}/purchase`):
+  `chio.marketplace.bid-request.v1` and `chio.marketplace.accepted-bid.v1`,
+  signed by the buyer; `chio.marketplace.listing-pricing-hint.v1`, signed by
+  the venue listing key, which carries the price and the good's identity;
+  `chio.finding.operator-purchase-job.v1`.
 - **Key holder:** The party itself, with its own identity key: an agent or
   passport holder, a vendor, a caller, a seller, or an operator for the two
   release-key offers. `chio.broker-request-proof.v1` is signed by the caller's
@@ -1313,7 +1317,7 @@ refused (section 9.12).
   `chio.capital-pool-simulation-report.v1`,
   `chio.econsim.qualification-matrix.v1`.
 - **Open marketplace and parametric insurance.**
-  `chio.marketplace.listing-pricing-hint.v1`, `chio.parametric.contest.v1`,
+  `chio.parametric.contest.v1`,
   `chio.parametric.evidence-source-checkpoint.v1`,
   `chio.parametric.payout-intent.v1`, `chio.parametric.policy.v1`.
 - **Work delegation.** `chio.work-dispatch-permit.v1`, `chio.work-offer.v1`,
@@ -1373,7 +1377,6 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 | SCIM deprovision receipt | On main the trust service signs it as `chio.receipt.v1` with its authority key. It gets its own id under Capability if a verifier checks it; otherwise it is deleted. Until then it is the only id in `IDS_WITHOUT_ROLE`. | Body freeze |
 | Open holders | Name the key holder for the Dispatch nonce and authorization ids, ActiveResponse, KeyLogWitness custody, Manifest, GuardModule, CaptureFrame, StopRoot, EpochAnchor and SlotAnchor, and the enrolment of Recovery, Subject and QuorumMember keys. | Body freeze |
 | Subject ids not read | Read the signers of the `chio.risk.*` ids, of `chio.credit.capital-authority-step-proof.v1`, `chio.credit.facility-bind.v1`, `chio.credit.iou-envelope.v1` and `chio.credit.receivable-iou-envelope.v1`, and of the `chio.commerce.*` and `chio.risk.*` ids that the trust-market authority key set verifies. Each stays Subject or is deleted. | Body freeze |
-| Finding-market purchase ids | `chio.marketplace.accepted-bid.v1` and `chio.marketplace.reservation-receipt.v1` are signed on the live purchase route (`POST /v1/findings/{id}/purchase`). Assign each a role after the card w2e read. The signed listing pricing hint is not in the product; name what binds the price and the good's identity in the purchase chain. | chio-lead (card w2e) |
 | Finalized bond snapshot | `chio.finding.finalized-bond-snapshot.v1` carries identity-registry members that card c7 deletes. Decide what identifies the bond's operator key (expected: the operator's `KeyId` from the escrow offer). | Body freeze, consumer wave 3 `chio-settle` |
 | Delegation path | Multi-hop issuance works only within one organisation (CR-9). Whether it should work across organisations is owner question 10. Whether synthetic anchor rows count in reputation scoring. | Body freeze, then the wave that holds `chio-control-plane` |
 | Anchor discovery artifact | It is unsigned. Make it a signed id (Subject or OperatorConfig) verified against the pinned operator `KeyId`, or delete the discovery-aware verifier. | Body freeze (card a8u question) |
