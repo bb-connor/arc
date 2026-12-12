@@ -217,3 +217,24 @@ Source: w3d B1 and B3.
 ## Registry acceptance after audit
 
 Preserve the 36-role recovery checkpoint at `9897f9d648`. Keep B3 at `c18fb537ed` with 39 roles. Add B2 separately. Compare the exact set of 40 names in MASTER-PLAN section 3 against the compiled enum, serde names and resolver coverage. Require the 7/12/1 partition of the original 20 Recovery ids and the separate CR-7 id under AuthorityRecovery. Test all ordered cross-role substitutions and reject Capability for recovery. Refuse signing of every unsigned body. Compare the full id sets, including the 39 unsigned rows at 4a714068aa, before applying reviewed additions and deletions. A matching count alone fails.
+
+### X5 reconciliation for B3 and B2
+
+At `f666cc93d0` the interim SDK catalog lists 411 wrapper ids and the schema generator considers another 40 unsigned bodies. Exclude the exempt DSSE payload from both. A Rust registration exception permits an intermediate inventory check only. Keep both the schema and vector generators failing while required registry metadata is absent. Do not subtract exceptions from SDK enumeration or create dummy rows. The final explicit-kind migration above must change producers, readers and tests together. The interim Python generator rejects an explicit `signed-wrapper` kind.
+
+| Pending id | Authority | Exit owner and evidence |
+|---|---|---|
+| `chio.quorum.authorization.v1` | QuorumMember | [F1 quorum](f1-quorum.md), member authorization |
+| `chio.quorum.roster-acceptance.v1` | QuorumMember | F1 quorum, distinct roster acceptance |
+| `chio.quorum.epoch-checkpoint.v1` | EpochAnchor | F1 quorum, independently pinned epoch |
+| `chio.quorum.authorization-slot-checkpoint.v1` | SlotAnchor | F1 quorum, exact slot and cardinality |
+| `chio.key-log.key-authorization.v1` | Own custody | [F1 key log](f1-key-log.md), refusal by a foreign key |
+| `chio.authority-recovery.v1` | AuthorityRecovery | [T2-5 and kernel](w3a-kernel-authorities.md), offline Recover only |
+| `chio.channel.reservation-payer.v1` | Subject | [T2-8 and B3](w3e-channel-roles.md), admitted payer |
+| `chio.channel.reservation-authority.v1` | ChannelReservation | T2-8 and B3, separate authority over identical body |
+| `chio.federation.transport.peer-auth.v1` | Delete | [W4i](w4i-iroh-peer-auth.md), remove from both pending sets and all catalogs |
+| `chio.release-manifest.v1` | ReleaseBuilder | [C9 section 3.1](c9-release-manifest-verify-seal.md), ordering hold below |
+
+For every retained id require strict body schema, owner capture, metadata, manifest verification and positive and negative cross-language cases. Check the unsigned reservation independently. For each removal require the corresponding consumer and registration changes on the same stack. Reconcile the exact residual set after each step and retire the support list once empty.
+
+**Ordering hold.** T2-0 and X5 defer the manifest body to Phase C, which would leave the pre-C completeness gate blocked. Proposed for lead approval: move only the C9 body freeze, metadata, synthetic examples and role tests before final parity. Keep real keys, production signing, verifier delivery and ceremony in Phase C. C9 and C11 also need a shared grammar decision. The npm and pypi release lines require a colon that the general character rule forbids. Propose allowing one delimiter only in those two closed alternatives of `release_line`. Cross-check both parsers with valid lines, missing or extra delimiters, empty slugs, and a colon in every other string field.

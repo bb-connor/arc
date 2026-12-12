@@ -28,7 +28,7 @@ Evidence tags used below: **[V]** read on arc `origin/main` by a planner or revi
 | 1 | Chio-to-Chio TLS key exchange: pure `MLKEM1024`, or the `SECP384R1MLKEM1024` hybrid? | **Pure**, following "all in". | Dropping the hybrid removes the only protection link confidentiality would have if ML-KEM or its implementation fails, and adds no security in return. Signatures get a hash-based second line; key exchange gets none. The crypto reviewer recommends the hybrid as the one stated exception. Switching later is a one-constant change in `chio-tls`. | TLS track, item 2 |
 | 2 | One settlement per escrow (remainder refunded), or several receipt-bound partial releases? | **One settlement**, with a single LM-OTS key. | Partial release exists in the contract today [V `contracts/src/ChioEscrow.sol:230-262`] and would be removed. Keeping it means a Merkle verifier, a leaf counter and stateful-key hazards in audited Solidity. | Contracts branch |
 | 3 | What does Chio claim about its security level? | **"ML-DSA-87 signatures over a 128-bit-collision hash layer."** Not "category 5". | The honest claim is weaker-sounding. Every Merkle root, content id and key id is SHA-256. | Spec and docs |
-| 4 | Keep the iroh transport if it cannot negotiate pure `MLKEM1024`? **Superseded 2026-12-12: iroh is deleted whole (no production mount after the pheromone cut; card `w4i`).** | **Delete it** in that case. No hybrid fallback on one transport only. | Loses the peer-to-peer lanes until iroh supports the group. Experiment 13 answers this in a day. | Wave 4 |
+| 4 | Retain iroh after the pheromone cut? | Delete the transport under W4i. | Removes the remaining library-only lanes. | Wave 4 |
 | 5 | External audit of the pinned `ml-dsa` and `slh-dsa` versions and the on-chain verifier: when? | **Before any long-lived key is generated or any escrow funded.** | Delays the first real key ceremony, not the code. | First key ceremony |
 | 6 | Which KMS account holds the release-builder key? | None chosen. | | Release signing |
 | 7 | Who holds the cold project root and the release-seal key, and how many copies? | None chosen. | | Release signing |
@@ -48,13 +48,7 @@ Made by chio-lead on 2026-12-11 under the owner's delegation, from `a0-results.m
 - The docs recommend a private network or a local socket for the database. They also tell operators to run PostgreSQL built against OpenSSL 3.5 or later so the hybrid group is offered. sqlx gives no way to check the negotiated group, so this weakness is documented, not enforced.
 - The TLS-constructor gate allowlists sqlx's provider by name. Register row 17.
 
-**D2. iroh stays** (settles owner decision 4; amends 5.3). iroh 1.7 with `tls-aws-lc-rs` negotiates pure `MLKEM1024`, so the delete trigger did not fire. Conditions:
-
-- (a) Every endpoint injects the restricted provider through `Builder::crypto_provider`. The default provider never offers `MLKEM1024`.
-- (b) QUIC cipher suites are `[AES-256-GCM, AES-128-GCM]`. RFC 9001 requires AES-128-GCM for Initial packets. This is a QUIC-only exception. Register row 18.
-- (c) No n0 relays and no DoH: disabled or self-hosted, because the injected provider also governs their TLS.
-- (d) Peer authentication is an ML-DSA-87 signature over the TLS exporter, bound above the transport, extending ADR-0014's bound transport key. The Ed25519 endpoint key is an addressing label with no security weight. Register row 11 is reworded to "classical key held, no security reliance".
-- (e) `PeerAuthV1` gates every iroh lane, gossip and blobs included. A lane that cannot be gated is dropped. Ed25519-only admission is not allowed anywhere.
+**D2. Superseded by the W4i deletion ruling.** The pheromone cut removes the sole production mount. Retire the transport, its endpoint keys, endorsements, peer authentication id and QUIC exception. The original transport design is archived in the W4i card.
 
 **D3. Engineering fixes accepted** (amend section 3, section 8 and the cards named).
 
@@ -191,7 +185,7 @@ This replaces my earlier ruling, which the crypto review showed would let one fo
 - **Roster chain is in the log.** Epoch checkpoints and completed-slot checkpoints are leaves of the witnessed, sealed log. Chain walking and historical verification require an inclusion proof for each link and that the predecessor precedes the successor. A rotation certificate's `issued_at` must fall inside the predecessor's validity window. A member removed by a rotation has its key id recorded as retired in the link and is refused afterwards. Rosters have a maximum lifetime.
 - **Claim:** consistency rests on the anchors and the log; authorisation rests on the quorum. Single-key anchors are accepted on that basis.
 - No confidential key distribution remains, so nothing is sealed to a recipient.
-- **iroh:** a third provider in `chio-tls`, `MLKEM1024` only. The Ed25519 endpoint key is a dial address, not an identity; `PeerAuthV1` (exporter-bound mutual ML-DSA) runs above it. No 0-RTT and no application data before `PeerAuthV1` completes. `directoryDigest` must be the verifier's current directory version or within a stated staleness bound. Under D2 (d) the Ed25519 key carries no security weight, so `PeerAuthV1` must gate every lane, gossip and blobs included; a lane that cannot be gated behind it is not used. Decision 4 applies if the pure group fails.
+- **iroh.** Remove the transport under W4i. Require all three workspace locks free of the transport and its iroh packages. No third TLS provider or TransportAuth role.
 
 ### 5.4 Transport and identity
 
@@ -312,7 +306,7 @@ One file, owned by WS7; the classical-crypto gate uses its row tags as its allow
 | 15 | KMS and Vault transport: server authentication is classical WebPKI, so a forged certificate reads a KEK | Cloud providers |
 | 16 | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
 | 17 | Database links: TLS to the operator's Postgres through sqlx with default groups (D1) | Operator, database vendor |
-| 18 | AES-128-GCM for QUIC Initial packets on iroh links (D2; a protocol requirement, not a classical public-key dependency) | RFC 9001 |
+| 18 | Retired with W4i. No iroh QUIC exception remains. | (none) |
 | 19 | OID4VP wallet key-binding algorithms: a third-party wallet proves key binding with the classical algorithm it supports (lead ruling 2026-12-11; the row is defined in CHIO-PQ-1 section 15) | Wallet vendors |
 | 20 | AWS SDK links (STS, KMS, Bedrock and the rest): the stable AWS SDK takes no custom rustls provider, so these links cannot go through `chio-tls` (lead ruling 2026-12-11). Card a7g measures and records the provider and key-exchange groups the SDK ends up with | AWS |
 | 21 | TLS to the Kubernetes admission webhook (`sdks/k8s/webhooks`): kube-apiserver chooses the handshake and the cluster's webhook configuration chooses the classical certificate chain. The admission decision does not rest on it: the webhook verifies the ML-DSA-87 capability itself. Listener is TLS 1.3 only after card a8v | Cluster operator, Kubernetes distribution |
@@ -348,7 +342,7 @@ The full table of 37, each with its cheapest experiment and what it blocks, is s
 | 5 | Vendored aws-lc-rs satisfies rustls 0.23.49 for `MLKEM1024` and ML-DSA-87 certificates | A7 |
 | 6, 7 | rustls loads seed-only ML-DSA keys; `rcgen` issues ML-DSA-87; a pure handshake completes | A7 |
 | 8, 9 | reqwest, ureq 3 and sqlx accept the `chio-tls` config | A7 |
-| 13 | iroh without `ring`, negotiating pure `MLKEM1024` | Decision 4 |
+| 13 | Historical iroh negotiation experiment | Superseded by W4i deletion |
 | 17 | Go `SignDeterministic` equals the Rust KAT output byte for byte | Vector freeze |
 | 18 | `openssl pkeyutl` verifies pure ML-DSA-87 over a raw 152-byte message, and SLH-DSA-SHA2-256s; **and signs SLH-DSA-SHA2-256s hedged** | Sealer, release signing |
 | 23 | Test wall time with ML-DSA in the dev profile | Wave 2 |
@@ -418,7 +412,7 @@ Workers read the workstream file for detail and apply these corrections.
 |---|---|
 | `ws1-core-suite.md` | Delete `chio-seal`, all KEM types, `KeyKind`, kind bytes, `kem1.`, `chio.root-seal.v1`, `RootSealBody`, the `fips203` oracle, `SUITE` constant, `fips-module` feature. `generate()` infallible. `RoleSigner` and `AuthorityRole` are hosted here. `ml-dsa` is not in the std signing path. Seals are signed by OpenSSL. Roster and pin digests are SHA-256. Revocation text in 1.3 is replaced by 5.1. |
 | `ws2-kernel-authorities.md` | Its phases A, B, C are replaced by section 6. Revocation and seal rules replaced by 5.1. `KernelAuthorities` lands at wave 3. Out: C4 backends, C5 sealed files, C8 CLI family, witness cosignatures. `kind` members and column removed. Field name is `signer`. New owned items per the ownership table. The capability handle is random and bound to the presenter, never derived from token content (5.2). Leaf-key enrolment and rotation are unsealed (5.1, lead ruling 2026-12-11). `RootSeal` is not an `AuthorityRole`. Execution nonces and the caller dispatch authorization move from `Receipt` to the `Dispatch` role (3.1). |
-| `ws3-federation-threshold.md` | Roster chain gains log inclusion and ordering (5.3). No hybrid fallback on iroh. `roster_digest` is SHA-256. iroh auth conditions in 5.3. Every digest in this file that is SHA-512 becomes SHA-256, `roster_digest` included. `PeerAuthV1` gates every lane (D2). |
+| `ws3-federation-threshold.md` | Roster chain gains log inclusion and ordering (5.3). Every SHA-512 digest in this file becomes SHA-256, including `roster_digest`. W4i removes iroh and its peer authentication proposal. |
 | `ws4-transport-identity.md` | Lands on main as A7, before the cutover. Out: `classical_exceptions`, three-tier PKI, `did:web`/`did:key`/`did:jwk`, introspection, stored JWS, XChaCha20 change, `HandshakeFacts`, ML-DSA-44/65 in `JwsAlgorithm`, "algorithm-agile". `External` groups cut to two. Disclosure salt fixed per 5.2. Pins are SHA-256. The credential proof `type` has no year in its name. sqlx is not vendored or patched (D1). |
 | `ws5-sdks-spec-vectors.md` | `X-Chio-Capability` carries a bound random handle, not a content hash. `trustedIssuers` required. Two verification results. Mobile hardware keys out. SDK work starts after the generator in wave 3. |
 | `ws6-third-party-boundary.md` | LM-OTS single key per decision 2 (LMS tree only if the owner keeps partial release). Offer digest in terms. Flat project key directory. Out: TEE chain validation, OpenTimestamps SPV verifier, passkey presence record. No `classical` fields. Register moves to WS7's file with rows 11 to 16. Out: mobile ML-DSA device keys. There is no separate seal body: the seal signs the subject's wrapper (section 3). Release keys are enrolled in the flat project key directory that WS6 owns, not in WS2's deployment directory (5.6). Register has 18 rows. |

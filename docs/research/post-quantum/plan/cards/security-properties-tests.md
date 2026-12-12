@@ -9,6 +9,7 @@ Status values:
 - **existing + added**: a card covers part of the property and a test was added for the rest.
 - **Phase C pending**: release signing; the Phase C release cards (`c8-*` and later) are being written by another author. The test name is proposed, not written into any card.
 - **needs new card**: no card owns the behaviour. The proposed test name goes into the new card listed at the end.
+- **deletion gate**: verify removal before retiring the property. A missing test on its own proves nothing.
 
 ## Table
 
@@ -37,9 +38,9 @@ Status values:
 | 21 | 6 | Trust mode A verifier never reports `archive-verified` | `w2c-kernel-core.md` | `pinned_role_key_verification_never_reports_archive_verified` | added |
 | 22 | 6 | Sidecar `/chio/verify` and `POST /v1/receipts/verify` return one of the two results, never a bare `valid` | new card N4 | `sidecar_verify_routes_return_a_verification_result_never_a_bare_valid_boolean` | needs new card |
 | 23 | 6 | SDK that cannot verify SLH-DSA never reports `archive-verified` | new card N5 | `sdk_without_slh_dsa_never_reports_archive_verified` | needs new card |
-| 24 | 7 | `PeerAuthV1` completes before application data on every iroh lane, gossip and blobs included | new card N3 | `no_payload_byte_is_read_before_peer_auth_completes_on_any_lane`; `gossip_and_blobs_lanes_are_gated_by_peer_auth` | needs new card |
-| 25 | 7 | Relayed `PeerAuthV1` fails on channel binding; reflected fails on role | new card N3 | `relayed_peer_auth_fails_on_channel_binding`; `reflected_peer_auth_fails_on_role` | needs new card |
-| 26 | 7 | No iroh lane admits a peer on its Ed25519 endpoint key alone | new card N3 | `ed25519_only_peer_is_refused_on_every_lane` | needs new card |
+| 24 | 7 | No iroh application lane remains | w4i | `no_iroh_package_in_the_lock` and removed mount inspection | deletion gate |
+| 25 | 7 | No peer-auth wrapper remains usable | w4i | `pending_peer_auth_cannot_sign_or_authorize` in W7 SDKs and registry absence | deletion gate |
+| 26 | 7 | No endpoint-key admission remains | w4i | `every_iroh_package_name_is_detected`, `malformed_lock_is_refused` and removed endpoint inspection | deletion gate |
 | 27 | 8 | Client refuses a served proof authority that differs from its configured value | `a8a-6-cli-present.md` | `capability_present_never_requests_the_served_authority_and_signs_the_configured_one` (server side: a8i-2 `proof_for_another_authority_is_refused`) | added |
 | 28 | 9 | Quorum certificate verifies only with exactly `t` distinct members, ascending | `w2d-federation-quorum-roster.md` | `exactly_t_signatures_verify`, `t_minus_one_signatures_are_refused`, `t_plus_one_signatures_are_refused`, `duplicate_member_id_is_refused_at_decode`, `descending_member_ids_are_refused_at_decode` | existing test |
 | 29 | 9 | Certificate for one action or roster epoch does not verify for another | `w2d-federation-quorum-roster.md` | `certificate_for_epoch_k_is_refused_against_epoch_k_plus_one_with_the_same_keys`, `signatures_reattached_to_another_domain_or_action_digest_are_refused`, `certificate_replayed_against_another_roster_digest_is_refused` | existing test |
@@ -85,7 +86,7 @@ Cards edited (one appended section each): `w1a-core-suite-types.md`, `w1b-keyset
 
 - **N1. `chio-signing-remote` on ML-DSA-87 (wave 3, WS2; a2 says the crate is replaced whole at wave 3).** The remote signer protocol carries only a 152-byte v2 wrapper or the one exempt format the signer is configured for, and the signing service checks the wrapper's schema digest against its role before signing. Rows 4 and 9.
 - **N2. Sealer process (WS2 owns it per MASTER-PLAN section 6; OpenSSL 3.5 SLH-DSA, experiment 18).** Separate process; takes heads only from the local log store; verifies every seal before release; never passes `deterministic:1`; the cold-root sealer signs only delegations, enrolments and succession; checkpoint issuance does not wait for it. Rows 12, 13, 14 and the signer half of 15.
-- **N3. iroh transport in wave 4 (WS3, `chio-federation-transport-iroh`; ws3 section 5.3 and MASTER-PLAN D2 (e)).** iroh 1.7 with `tls-aws-lc-rs` and `MLKEM1024` only; `PeerAuthV1` on every lane, gossip and blobs included, or the lane is dropped; relay, reflection, stale-directory and classical-only negatives; no admission on the Ed25519 endpoint key. Rows 24, 25, 26.
+- **N3.** W4i deletes iroh. Require source, SDK and lock evidence before marking rows 24 to 26 retired. No live peer-auth claim survives.
 - **N4. Verification results outside the keyring, server side (WS5 with WS2).** The offline evidence-bundle verifier (`chio-bundle-verify`, bundle format still `TODO(pq-code)` in CHIO-PQ-1 section 11) requires `archive-verified`; the sidecar `/chio/verify` and `POST /v1/receipts/verify` return one of the two results, in the wave that moves `chio-api-protect`. Rows 20 and 22. These could be two cards if the bundle format lands later than the sidecar wave.
 - **N5. SDK verification (wave 7, WS5).** Per-role trusted issuer sets with no default; an SDK without SLH-DSA reports at most `signature-verified`. Rows 8 and 23.
 - **N6. Receipt presentation (`chio-selective-disclosure`; disclosure logic is WS4 per MASTER-PLAN section 6; role row at the body freeze).** `chio.sd.presentation.v1` gets a role row and is signed by the receipt's subject key; the presentation carries each receipt whole. Rows 36 and 46.

@@ -1,4 +1,28 @@
-# W4i: iroh peer identity is `PeerAuthV1` on every lane; the Ed25519 endpoint key carries no security weight
+# W4i. Retire the iroh transport
+
+## Lead ruling: DELETE iroh whole (2026-12-12). This card is now an S-sized deletion card.
+
+The only production mount of the iroh crate was the pheromone lane (`dispatch/pheromone/iroh_mount.rs:16-31`), and Q-A deletes pheromone transit. The revocation and bilateral lanes are library-only, so D1 applies. **The archived material below is kept as a design note for restoring iroh later. It is not work for this card.**
+
+**Scope of the deletion card (S, owner WS3, wave 4; it changes the lock, so it rides a merge train):**
+- Delete the iroh crate and every lane, example and test of it: gossip, blobs, revocation, bilateral, and the two endorsements with their schema files.
+- Remove `iroh`, `iroh-gossip` and `iroh-blobs` (with their `tls-ring` features) from every manifest and from `Cargo.lock`. Drop the now-unused `bytes` and `n0-future` if nothing else uses them.
+- Remove `iroh_mount.rs` together with the pheromone transit deletion (whichever lands first deletes it). Remove the ids `chio.iroh.transport-endorsement.v1`, the iroh revocation-signer endorsement and `chio.federation.transport.peer-auth.v1` from `IDS_DELETED_PENDING_REMOVAL`, along with the code.
+- **Gate:** `ci-gates/pq-bans.toml` and `deny.toml` ban `iroh`, `iroh-gossip`, `iroh-blobs` and `iroh-relay`. The test `no_iroh_package_in_the_lock` parses `Cargo.lock`.
+- **Docs:** boundary register row 11 is deleted (MASTER-PLAN §7), and §1 and CHIO-PQ-1 §16 name two classical keys. Security-properties rows 24 to 26 close as "no iroh lane exists", pinned by the gate test.
+- **The PR body** lists every removed command, route, example and crate.
+- The cut is in OWNER-QUESTIONS item 19.
+- **QUIC after iroh (register row 18).** On main both reqwest versions in the lock (0.12.28 and 0.13.2) depend on `quinn`, which is reqwest's `http3` feature, enabled by some crate in the graph, likely through iroh-relay. After the deletion, the worker runs `cargo tree -i quinn`. If `quinn` is gone, the PR says so and register row 18 is struck. If it remains, the PR names the crate that enables `http3`, and the steward rules on that crate.
+
+### Integration evidence required
+
+At `cd7a9815a1`, parsing `Cargo.lock` and `deploy/docker/chio-workspace/Cargo.lock` finds 12 banned package names in each, including the retired transport. The proof-room workspace lock has zero. Require regeneration on the reconciled stack and run `cargo test --locked -p xtask --test no_iroh_package_in_the_lock` against all three. Coordinate W1x on shared paths.
+
+That deletion commit lacks the B3 support file `tests/support/pending_body_freeze.rs` in chio-core-types. On integration remove the peer-auth id from both pending lists and the catalog in one change. Require the W7 SDK negative controls and complete registry parity. Never fabricate a peer-auth body to satisfy generation.
+
+## Archived design, superseded in full
+
+### W4i: iroh peer identity is `PeerAuthV1` on every lane; the Ed25519 endpoint key carries no security weight
 
 Master plan section 6, wave 4, the iroh row; section 2a D2 (a) to (e); section 5.3 (iroh); register row 11. Security-properties rows 24, 25 and 26 (`security-properties-tests.md`, new card N3). Size L: about 2,400 lines deleted (the gossip fan-out lane, its tests and example, the two endorsements), about 1,800 lines added or rewritten (`peer_auth.rs`, `endpoint.rs`, the directory, three lane handlers, catch-up, tests), an estimate. Owner WS3, one worker. WS4 reviews the `chio-tls` function.
 
@@ -318,17 +342,3 @@ Run by the wave-4 build lane on `pq/w4i`.
 - **[U] Self-hosted relay and `MLKEM1024`.** A0 did not test a relay. If `iroh-relay` cannot negotiate `MLKEM1024`, relays are off and `--iroh-relay-url` is refused. There is no hybrid fallback.
 - **[U] Revocation oracle signer card**: not found in `cards/`. Named in section 5 as a dependency, not written here.
 - Line numbers are `origin/main` `2949907fc5`. The w1b registry facts are from `65d064a493`.
-
-## Lead ruling: DELETE iroh whole (2026-12-12). This card is now an S-sized deletion card.
-
-The only production mount of the iroh crate was the pheromone lane (`dispatch/pheromone/iroh_mount.rs:16-31`), and Q-A deletes pheromone transit. The revocation and bilateral lanes are library-only, so D1 applies. **Everything above this section is kept as a design note for restoring iroh later. It is not work for this card.**
-
-**Scope of the deletion card (S, owner WS3, wave 4; it changes the lock, so it rides a merge train):**
-- Delete the iroh crate and every lane, example and test of it: gossip, blobs, revocation, bilateral, and the two endorsements with their schema files.
-- Remove `iroh`, `iroh-gossip` and `iroh-blobs` (with their `tls-ring` features) from every manifest and from `Cargo.lock`. Drop the now-unused `bytes` and `n0-future` if nothing else uses them.
-- Remove `iroh_mount.rs` together with the pheromone transit deletion (whichever lands first deletes it). Remove the ids `chio.iroh.transport-endorsement.v1`, the iroh revocation-signer endorsement and `chio.federation.transport.peer-auth.v1` from `IDS_DELETED_PENDING_REMOVAL`, along with the code.
-- **Gate:** `ci-gates/pq-bans.toml` and `deny.toml` ban `iroh`, `iroh-gossip`, `iroh-blobs` and `iroh-relay`. The test `no_iroh_package_in_the_lock` parses `Cargo.lock`.
-- **Docs:** boundary register row 11 is deleted (MASTER-PLAN §7), and §1 and CHIO-PQ-1 §16 name two classical keys. Security-properties rows 24 to 26 close as "no iroh lane exists", pinned by the gate test.
-- **The PR body** lists every removed command, route, example and crate.
-- The cut is in OWNER-QUESTIONS item 19.
-- **QUIC after iroh (register row 18).** On main both reqwest versions in the lock (0.12.28 and 0.13.2) depend on `quinn`, which is reqwest's `http3` feature, enabled by some crate in the graph, likely through iroh-relay. After the deletion, the worker runs `cargo tree -i quinn`. If `quinn` is gone, the PR says so and register row 18 is struck. If it remains, the PR names the crate that enables `http3`, and the steward rules on that crate.
