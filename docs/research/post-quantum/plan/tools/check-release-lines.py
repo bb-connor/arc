@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the C9/C11 line and tag contract only. No signing or release operations."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -38,23 +39,42 @@ def shell_line(line):
     return result.returncode == 0
 
 
-def main():
-    cases = json.loads(Path(__file__).with_name("release-line-cases.json").read_text(encoding="utf-8"))
-    if set(cases) != {"accept", "reject"} or [len(cases[k]) for k in ("accept", "reject")] != [8, 32]:
-        raise ValueError("unexpected case inventory")
+def check(path, counts):
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list):
+        raise ValueError("expected a list of identity cases")
     seen = set()
-    for verdict, triples in cases.items():
-        for line, tag, version in triples:
-            triple = line, tag, version
-            if triple in seen:
-                raise ValueError(f"duplicate case {triple!r}")
-            seen.add(triple)
-            valid = re.fullmatch(LINE, line, re.ASCII) is not None
-            if valid != shell_line(line):
-                raise ValueError(f"line grammars disagree on {line!r}")
-            if (valid and valid_tag(*triple)) != (verdict == "accept"):
-                raise ValueError(f"unexpected result for {triple!r}")
-    print("PASS 8 accepted and 32 refused synthetic line/tag/version triples")
+    accepted = 0
+    for row in rows:
+        if (not isinstance(row, list) or len(row) != 4 or type(row[3]) is not bool
+                or not all(isinstance(value, str) for value in row[:3])):
+            raise ValueError(f"invalid identity case: {row!r}")
+        line, tag, version, expected = row
+        triple = line, tag, version
+        if triple in seen:
+            raise ValueError(f"duplicate case {triple!r}")
+        seen.add(triple)
+        valid = re.fullmatch(LINE, line, re.ASCII) is not None
+        if valid != shell_line(line):
+            raise ValueError(f"line grammars disagree on {line!r}")
+        if (valid and valid_tag(*triple)) != expected:
+            raise ValueError(f"unexpected result for {triple!r}")
+        accepted += int(expected)
+    rejected = len(seen) - accepted
+    if (accepted, rejected) != counts:
+        raise ValueError(f"unexpected case inventory for {path}")
+    print(f"PASS {path.name}: {accepted} accepted and {rejected} refused")
+    return seen
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--spec", type=Path, help="also check the e33ed46e4b identity cases")
+    args = parser.parse_args()
+    local = check(Path(__file__).with_name("release-line-cases.json"), (8, 32))
+    if args.spec:
+        spec = check(args.spec, (6, 12))
+        print(f"{len(local | spec)} distinct line/tag/version combinations")
     print("Python and POSIX ERE line checks only. No production verifier or signature checks.")
 
 
