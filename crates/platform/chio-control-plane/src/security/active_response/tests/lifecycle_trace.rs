@@ -1,7 +1,9 @@
 //! Evidence from real durable ports. Faults lose an acknowledgement after commit.
 use super::*;
 use crate::security::adapters::effect_port::{ResponseEffectBackend, SessionThrottleBackend};
-use chio_core::canonical::canonical_json_bytes;
+use chio_core::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core::crypto::SigningWrapper;
+use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
 use chio_core::receipt::signing::ChioReceiptSigningBody;
 use chio_security_types::ports::{
     empty_session_throttle_snapshot, session_throttle_version_hash, SessionThrottleKey,
@@ -493,8 +495,29 @@ fn durable_lifecycle_trace_links_commits_effects_and_signed_receipts() {
                 receipt.verify_integrity_embedded_key(),
                 "verify receipt"
             ));
-            let signing = ChioReceiptSigningBody::from(&receipt.body());
-            receipts.insert(id.to_owned(), json!({"signing_bytes": hex::encode(require_success(canonical_json_bytes(&signing), "signing bytes")), "signature": receipt.signature.to_hex()}));
+            // Export the signed wrapper and the body it covers, built the way
+            // `verify_integrity_embedded_key` builds them, so the checker
+            // verifies the bytes the kernel key actually signed.
+            let signing = ChioReceiptSigningBody::from_body_and_bbs(
+                &receipt.body(),
+                receipt.bbs_signature.as_ref(),
+            );
+            let signing_body = require_success(
+                CanonicalBytes::from_serializable(&signing),
+                "receipt signing body",
+            );
+            let wrapper = require_success(
+                SigningWrapper::new(CHIO_RECEIPT_SCHEMA, &signing_body),
+                "receipt signing wrapper",
+            );
+            receipts.insert(
+                id.to_owned(),
+                json!({
+                    "signed_bytes": hex::encode(wrapper.as_bytes()),
+                    "signing_body": hex::encode(signing_body.as_bytes()),
+                    "signature": receipt.signature.to_hex(),
+                }),
+            );
         }
         assert_eq!(
             events

@@ -10,7 +10,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from formal.durable_lifecycle import canonical_fixture, validate_durable_trace
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from formal.durable_lifecycle import canonical_fixture, receipt_signing_wrapper, validate_durable_trace
 spec = importlib.util.spec_from_file_location("lifecycle", Path(__file__).resolve().parents[1] / "check-response-lifecycle.py")
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
@@ -69,6 +70,57 @@ class DurableEvidenceTests(unittest.TestCase):
                 for i in effects: events[i]["idempotency_key"] = "fabricated"
 
             with self.subTest(mutant=mutant), self.assertRaises(ValueError):
+                validate(document)
+
+    def test_receipt_signature_covers_wrapper_of_signing_body(self):
+        counts = validate(TRACE)
+        self.assertTrue(all(scenario["signed_receipts"] > 0 for scenario in counts.values()))
+        for entry in TRACE["scenarios"]["happy"]["receipts"].values():
+            self.assertEqual(receipt_signing_wrapper(bytes.fromhex(entry["signing_body"])),
+                             bytes.fromhex(entry["signed_bytes"]))
+
+    def test_receipt_wrapper_refusals(self):
+        attacker = Ed25519PrivateKey.generate()
+        for mutant, message in [
+            ("wrapper_body_mismatch", "receipt wrapper does not cover the signing body"),
+            ("tampered_signed_bytes", "invalid receipt signature"),
+            ("wrong_key", "invalid receipt signature"),
+            ("rewrapped_forgery", "invalid receipt signature"),
+            ("spliced_receipt", "invalid receipt signature"),
+            ("swapped_evidence_id", "signed evidence id mismatch"),
+            ("missing_signing_body", "unexpected receipt fields"),
+            ("extra_receipt_field", "unexpected receipt fields"),
+        ]:
+            document = copy.deepcopy(TRACE)
+            receipts = document["scenarios"]["happy"]["receipts"]
+            ids = list(receipts)
+            entry = receipts[ids[0]]
+            if mutant == "wrapper_body_mismatch":
+                body = bytearray.fromhex(entry["signing_body"])
+                body[len(body) // 2] ^= 0x01
+                entry["signing_body"] = body.hex()
+            elif mutant == "tampered_signed_bytes":
+                signed = bytearray.fromhex(entry["signed_bytes"])
+                signed[-1] ^= 0x01
+                entry["signed_bytes"] = signed.hex()
+            elif mutant == "wrong_key":
+                entry["signature"] = attacker.sign(bytes.fromhex(entry["signed_bytes"])).hex()
+            elif mutant == "rewrapped_forgery":
+                signed = json.loads(bytes.fromhex(entry["signing_body"]))
+                signed["body"]["metadata"]["active_defense_evidence_id"] = "active_defense_evidence_forged"
+                body = canonical_fixture(signed)
+                entry["signing_body"] = body.hex()
+                entry["signed_bytes"] = receipt_signing_wrapper(body).hex()
+            elif mutant == "spliced_receipt":
+                other = receipts[ids[1]]
+                entry["signed_bytes"], entry["signing_body"] = other["signed_bytes"], other["signing_body"]
+            elif mutant == "swapped_evidence_id":
+                receipts[ids[0]], receipts[ids[1]] = receipts[ids[1]], receipts[ids[0]]
+            elif mutant == "missing_signing_body":
+                del entry["signing_body"]
+            elif mutant == "extra_receipt_field":
+                entry["signing_bytes"] = entry["signing_body"]
+            with self.subTest(mutant=mutant), self.assertRaisesRegex(ValueError, f"^{message}$"):
                 validate(document)
 
 
