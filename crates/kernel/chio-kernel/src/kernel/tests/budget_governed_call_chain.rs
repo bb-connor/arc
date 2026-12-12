@@ -420,22 +420,21 @@ fn governed_call_chain_receipt_observes_capability_lineage_subjects() {
         .unwrap();
 
     let child_scope = make_scope(vec![make_grant("srv-echo", "delegate")]);
-    let link = make_chain_bound_delegation_link(
-        &root_capability.id,
-        &root_kp,
-        &child_kp.public_key(),
-        &root_scope,
-        current_unix_timestamp(),
+    let snapshot = kernel.authority_snapshot();
+    let delegator = chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::Subject,
+        Arc::new(root_kp.clone()),
     );
     let delegated_capability = make_chain_bound_capability(
-        &kernel,
+        &snapshot,
         "cap-governed-child",
-        child_kp.public_key(),
+        &root_capability,
+        &delegator,
+        &child_kp.public_key(),
         child_scope,
-        vec![link],
-        &root_scope,
         None,
-    );
+    )
+    .expect("delegate from the signed parent and independently installed scope");
 
     let request_id = "req-governed-capability-lineage";
     let root_subject = root_kp.public_key().id().to_hex();
@@ -582,22 +581,21 @@ fn retired_upstream_proof_cannot_downgrade_to_observed_delegation() {
         .unwrap();
 
     let child_scope = make_scope(vec![make_grant("srv-echo", "delegate")]);
-    let link = make_chain_bound_delegation_link(
-        &root_capability.id,
-        &root_kp,
-        &child_kp.public_key(),
-        &root_scope,
-        current_unix_timestamp(),
+    let snapshot = kernel.authority_snapshot();
+    let delegator = chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::Subject,
+        Arc::new(root_kp.clone()),
     );
     let delegated_capability = make_chain_bound_capability(
-        &kernel,
+        &snapshot,
         "cap-governed-upstream-proof",
-        child_kp.public_key(),
+        &root_capability,
+        &delegator,
+        &child_kp.public_key(),
         child_scope,
-        vec![link],
-        &root_scope,
         None,
-    );
+    )
+    .expect("delegate from the signed parent and independently installed scope");
 
     let root_subject = root_kp.public_key().id().to_hex();
     let call_chain = GovernedCallChainContext {
@@ -829,22 +827,21 @@ fn governed_request_rejects_call_chain_delegator_subject_that_conflicts_with_cap
         .register_budget_parent(root_capability.id.clone(), 10_000)
         .unwrap();
     let child_scope = make_scope(vec![make_grant("srv-echo", "delegate")]);
-    let link = make_chain_bound_delegation_link(
-        &root_capability.id,
-        &root_kp,
-        &child_kp.public_key(),
-        &root_scope,
-        current_unix_timestamp(),
+    let snapshot = kernel.authority_snapshot();
+    let delegator = chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::Subject,
+        Arc::new(root_kp.clone()),
     );
     let delegated_capability = make_chain_bound_capability(
-        &kernel,
+        &snapshot,
         "cap-governed-child-mismatch",
-        child_kp.public_key(),
+        &root_capability,
+        &delegator,
+        &child_kp.public_key(),
         child_scope,
-        vec![link],
-        &root_scope,
         None,
-    );
+    )
+    .expect("delegate from the signed parent and independently installed scope");
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {

@@ -4,10 +4,16 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use dashmap::mapref::entry::Entry;
 
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::request_matching::{
+    prompt_grant_matches_request, resource_grant_matches_request,
+    resource_grant_matches_subscription,
+};
 use crate::rng::OsEntropyRng;
 use crate::session::{PendingThresholdApproval, SessionAnchorSnapshot, SessionRequestStart};
 use chio_core::capability::governance::GovernedTransactionIntent;
 use chio_core_types::rng::Rng;
+use chio_kernel_core::VerifiedCapability;
 
 use super::*;
 
@@ -293,6 +299,8 @@ impl ChioKernel {
 
     pub(crate) fn build_resource_read_deny_receipt(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
+        verified: &VerifiedCapability,
         request_id: &str,
         operation: &ReadResourceOperation,
         reason: &str,
@@ -307,9 +315,10 @@ impl ChioKernel {
             ))
         })?;
 
-        let receipt = self.build_and_sign_receipt(ReceiptParams {
+        let params = ReceiptParams {
             request_id: Some(request_id),
             capability_id: &operation.capability.id,
+            subject: Some(verified.subject()),
             tool_name: "resources/read",
             server_id: "session",
             decision: Decision::Deny {
@@ -336,7 +345,8 @@ impl ChioKernel {
             timestamp: self.read_authority_time()?.as_secs(),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-        })?;
+        };
+        let receipt = self.build_and_sign_receipt(snapshot, Some(verified), params)?;
 
         self.record_chio_receipt(&receipt)?;
         Ok(receipt)
@@ -351,9 +361,26 @@ impl ChioKernel {
         agent_id: &str,
         uri: &str,
     ) -> Result<(), KernelError> {
-        self.validate_non_tool_capability(capability, agent_id)?;
+        let snapshot = self.authority_snapshot();
+        self.verify_resource_subscription(&snapshot, capability, agent_id, uri)?;
+        Ok(())
+    }
 
-        if !capability_matches_resource_subscription(capability, uri)? {
+    fn verify_resource_subscription(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        capability: &CapabilityToken,
+        agent_id: &str,
+        uri: &str,
+    ) -> Result<VerifiedCapability, KernelError> {
+        let verified = self.validate_non_tool_capability(snapshot, capability, agent_id)?;
+
+        if !verified
+            .scope()
+            .resource_grants
+            .iter()
+            .any(|grant| resource_grant_matches_subscription(grant, uri))
+        {
             return Err(KernelError::OutOfScopeResource {
                 uri: uri.to_string(),
             });
@@ -362,7 +389,7 @@ impl ChioKernel {
         if !self.resource_exists(uri)? {
             return Err(KernelError::ResourceNotRegistered(uri.to_string()));
         }
-        Ok(())
+        Ok(verified)
     }
 
     /// Subscribe the session to update notifications for a concrete resource URI.
@@ -373,9 +400,17 @@ impl ChioKernel {
         agent_id: &str,
         uri: &str,
     ) -> Result<(), KernelError> {
-        self.check_resource_subscription_authority(capability, agent_id, uri)?;
+        let snapshot = self.authority_snapshot();
+        let verified = self.verify_resource_subscription(&snapshot, capability, agent_id, uri)?;
 
         self.with_session_mut(session_id, |session| {
+            let expected = verified.subject().to_hex();
+            if session.agent_id() != expected {
+                return Err(KernelError::SubjectMismatch {
+                    expected,
+                    actual: session.agent_id().to_owned(),
+                });
+            }
             session.subscribe_resource(uri.to_string());
             Ok(())
         })
@@ -758,14 +793,23 @@ impl ChioKernel {
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
+        // Tool calls select their own authority at the tool entry point.
+        let snapshot = matches!(
+            operation,
+            SessionOperation::ReadResource(_)
+                | SessionOperation::GetPrompt(_)
+                | SessionOperation::Complete(_)
+        )
+        .then(|| self.authority_snapshot());
         super::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY
             .sync_scope(uuid::Uuid::new_v4().to_string(), || {
-                self.evaluate_session_operation_scoped(context, operation)
+                self.evaluate_session_operation_scoped(snapshot.as_deref(), context, operation)
             })
     }
 
     fn evaluate_session_operation_scoped(
         &self,
+        snapshot: Option<&KernelAuthoritySnapshot>,
         context: &OperationContext,
         operation: &SessionOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
@@ -831,6 +875,13 @@ impl ChioKernel {
             })?;
         }
 
+        // Resolve inside the evaluation result so a missing selection still
+        // runs the normal in-flight request cleanup below.
+        let non_tool_snapshot = || {
+            snapshot.ok_or_else(|| {
+                KernelError::Internal("missing non-tool session authority selection".into())
+            })
+        };
         let evaluation = match operation {
             SessionOperation::ToolCall(tool_call) => {
                 let mut request = ToolCallRequest {
@@ -898,9 +949,8 @@ impl ChioKernel {
                     .collect();
                 Ok(SessionOperationResponse::ResourceList { resources })
             }
-            SessionOperation::ReadResource(resource_read) => {
-                self.evaluate_resource_read(context, resource_read)
-            }
+            SessionOperation::ReadResource(resource_read) => non_tool_snapshot()
+                .and_then(|snapshot| self.evaluate_resource_read(snapshot, context, resource_read)),
             SessionOperation::ListResourceTemplates => {
                 let templates = self.list_resource_templates_for_session(&context.session_id)?;
                 Ok(SessionOperationResponse::ResourceTemplateList { templates })
@@ -909,11 +959,11 @@ impl ChioKernel {
                 let prompts = self.list_prompts_for_session(&context.session_id)?;
                 Ok(SessionOperationResponse::PromptList { prompts })
             }
-            SessionOperation::GetPrompt(prompt_get) => self
-                .evaluate_prompt_get(context, prompt_get)
+            SessionOperation::GetPrompt(prompt_get) => non_tool_snapshot()
+                .and_then(|snapshot| self.evaluate_prompt_get(snapshot, context, prompt_get))
                 .map(|prompt| SessionOperationResponse::PromptGet { prompt }),
-            SessionOperation::Complete(complete) => self
-                .evaluate_completion(context, complete)
+            SessionOperation::Complete(complete) => non_tool_snapshot()
+                .and_then(|snapshot| self.evaluate_completion(snapshot, context, complete))
                 .map(|completion| SessionOperationResponse::Completion { completion }),
             SessionOperation::ListCapabilities => {
                 let capabilities = self
@@ -1031,12 +1081,19 @@ impl ChioKernel {
 
     pub(crate) fn evaluate_resource_read(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         context: &OperationContext,
         operation: &ReadResourceOperation,
     ) -> Result<SessionOperationResponse, KernelError> {
-        self.validate_non_tool_capability(&operation.capability, &context.agent_id)?;
+        let verified =
+            self.validate_non_tool_capability(snapshot, &operation.capability, &context.agent_id)?;
 
-        if !capability_matches_resource_request(&operation.capability, &operation.uri)? {
+        if !verified
+            .scope()
+            .resource_grants
+            .iter()
+            .any(|grant| resource_grant_matches_request(grant, &operation.uri))
+        {
             return Err(KernelError::OutOfScopeResource {
                 uri: operation.uri.clone(),
             });
@@ -1046,6 +1103,8 @@ impl ChioKernel {
             Ok(()) => {}
             Err(KernelError::ResourceRootDenied { reason, .. }) => {
                 let receipt = self.build_resource_read_deny_receipt(
+                    snapshot,
+                    &verified,
                     context.request_id.as_str(),
                     operation,
                     &reason,
@@ -1086,12 +1145,19 @@ impl ChioKernel {
 
     pub(crate) fn evaluate_prompt_get(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         context: &OperationContext,
         operation: &GetPromptOperation,
     ) -> Result<PromptResult, KernelError> {
-        self.validate_non_tool_capability(&operation.capability, &context.agent_id)?;
+        let verified =
+            self.validate_non_tool_capability(snapshot, &operation.capability, &context.agent_id)?;
 
-        if !capability_matches_prompt_request(&operation.capability, &operation.prompt_name)? {
+        if !verified
+            .scope()
+            .prompt_grants
+            .iter()
+            .any(|grant| prompt_grant_matches_request(grant, &operation.prompt_name))
+        {
             return Err(KernelError::OutOfScopePrompt {
                 prompt: operation.prompt_name.clone(),
             });
@@ -1112,14 +1178,21 @@ impl ChioKernel {
 
     pub(crate) fn evaluate_completion(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         context: &OperationContext,
         operation: &CompleteOperation,
     ) -> Result<CompletionResult, KernelError> {
-        self.validate_non_tool_capability(&operation.capability, &context.agent_id)?;
+        let verified =
+            self.validate_non_tool_capability(snapshot, &operation.capability, &context.agent_id)?;
 
         match &operation.reference {
             CompletionReference::Prompt { name } => {
-                if !capability_matches_prompt_request(&operation.capability, name)? {
+                if !verified
+                    .scope()
+                    .prompt_grants
+                    .iter()
+                    .any(|grant| prompt_grant_matches_request(grant, name))
+                {
                     return Err(KernelError::OutOfScopePrompt {
                         prompt: name.clone(),
                     });
@@ -1139,7 +1212,12 @@ impl ChioKernel {
                 Err(KernelError::PromptNotRegistered(name.clone()))
             }
             CompletionReference::Resource { uri } => {
-                if !capability_matches_resource_pattern(&operation.capability, uri)? {
+                if !verified
+                    .scope()
+                    .resource_grants
+                    .iter()
+                    .any(|grant| resource_grant_matches_request(grant, uri))
+                {
                     return Err(KernelError::OutOfScopeResource { uri: uri.clone() });
                 }
 

@@ -11,6 +11,7 @@ impl ChioKernel {
         capability_id: &str,
         expected_subject: &chio_core::PublicKey,
     ) -> Result<CapabilityToken, KernelError> {
+        let authorities = self.authority_snapshot();
         let snapshot = self
             .with_receipt_store(|store| Ok(store.get_capability_snapshot(capability_id)?))?
             .flatten()
@@ -18,7 +19,7 @@ impl ChioKernel {
                 KernelError::GuardDenied("original capability snapshot is absent".into())
             })?;
         snapshot
-            .validate()
+            .validate(&self.capability_key_resolver(&authorities))
             .map_err(crate::receipt_store::ReceiptStoreError::from)?;
         let capability = snapshot.signed_capability.ok_or_else(|| {
             KernelError::GuardDenied(
@@ -30,7 +31,14 @@ impl ChioKernel {
                 "original capability identity does not match".into(),
             ));
         }
-        self.validate_non_tool_capability(&capability, &expected_subject.id().to_hex())?;
+        let subject = expected_subject.id();
+        let verified =
+            self.validate_non_tool_capability(&authorities, &capability, &subject.to_hex())?;
+        if verified.id() != capability_id || verified.subject() != subject {
+            return Err(KernelError::GuardDenied(
+                "verified capability does not match the requested identity".into(),
+            ));
+        }
         Ok(capability)
     }
 
@@ -126,12 +134,24 @@ impl ChioKernel {
         &self,
         capability: &CapabilityToken,
     ) -> Result<(), KernelError> {
-        self.validate_non_tool_capability(capability, &capability.subject.id().to_hex())?;
+        // A host restoring an ancestor has no acting agent. Its subject is
+        // signed lineage data, never a caller credential or issuer pin.
+        let authorities = self.authority_snapshot();
+        let verified = self.verify_non_tool_lineage(&authorities, capability)?;
+        if verified.id() != capability.id
+            || verified.issuer() != capability.issuer
+            || verified.subject() != capability.subject
+            || verified.expires_at() != capability.expires_at
+        {
+            return Err(KernelError::GuardDenied(
+                "verified parent differs from the capability being retained".into(),
+            ));
+        }
         self.record_observed_capability_snapshot(capability)?;
         self.register_expiring_budget_parent(
-            capability.id.clone(),
+            verified.id().to_owned(),
             capability.budget_share_bps.unwrap_or(10_000),
-            capability.expires_at,
+            verified.expires_at(),
         )
     }
 

@@ -191,7 +191,7 @@ pub(super) fn check_subject_binding(
     cap: &CapabilityToken,
     agent_id: &str,
 ) -> Result<(), KernelError> {
-    let expected = cap.subject.id().to_hex();
+    let expected = cap.subject.to_hex();
     if expected == agent_id {
         Ok(())
     } else {
@@ -530,15 +530,23 @@ mod tests {
         scope::{ChioScope, Constraint, ContentReviewTier, Operation, ToolGrant},
         token::CapabilityTokenBody,
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, KeyId, Keypair, RoleSigner};
 
     fn capability_with_constraints(constraints: Vec<Constraint>) -> CapabilityToken {
-        let issuer = Keypair::generate();
+        let issuer = Arc::new(Keypair::generate());
+        capability_for_subject(&issuer, issuer.public_key().id(), constraints)
+    }
+
+    fn capability_for_subject(
+        issuer: &Arc<Keypair>,
+        subject: KeyId,
+        constraints: Vec<Constraint>,
+    ) -> CapabilityToken {
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-request-matching".to_string(),
-                issuer: issuer.public_key(),
-                subject: issuer.public_key(),
+                issuer: issuer.public_key().id(),
+                subject,
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: "srv".to_string(),
@@ -557,9 +565,44 @@ mod tests {
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &issuer,
+            &RoleSigner::new(AuthorityRole::Capability, issuer.clone()),
         )
         .expect("sign capability")
+    }
+
+    #[test]
+    fn subject_binding_requires_exact_lowercase_id_for_each_signed_subject() {
+        let issuer = Arc::new(Keypair::from_seed(&[1; 32]));
+        let pinned = issuer.public_key();
+        let first = Keypair::from_seed(&[2; 32]).public_key();
+        let rotated = Keypair::from_seed(&[3; 32]).public_key();
+
+        for (subject, other) in [(&first, &rotated), (&rotated, &first)] {
+            let cap = capability_for_subject(&issuer, subject.id(), Vec::new());
+            assert!(cap.verify_signature(&pinned).expect("verify capability"));
+            let canonical = subject.id().to_hex();
+            assert_eq!(canonical.len(), 64);
+            assert!(canonical
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+            check_subject_binding(&cap, &canonical).expect("exact subject binding");
+            for presented in [
+                other.id().to_hex(),
+                pinned.id().to_hex(),
+                subject.to_text(),
+                canonical.to_ascii_uppercase(),
+                format!("0x{canonical}"),
+                format!(" {canonical}"),
+                format!("{canonical} "),
+                String::new(),
+            ] {
+                assert!(matches!(
+                    check_subject_binding(&cap, &presented),
+                    Err(KernelError::SubjectMismatch { expected, actual })
+                        if expected == canonical && actual == presented
+                ));
+            }
+        }
     }
 
     #[test]
@@ -715,7 +758,7 @@ mod tests {
 
     #[test]
     fn custom_delivery_spellings_reject_the_call_including_clean_siblings() {
-        let issuer = Keypair::generate();
+        let issuer = Arc::new(Keypair::generate());
         let grant = |constraints: Vec<Constraint>| ToolGrant {
             server_id: "srv".to_string(),
             tool_name: "tool".to_string(),
@@ -734,8 +777,8 @@ mod tests {
             let capability = CapabilityToken::sign(
                 CapabilityTokenBody {
                     id: format!("cap-custom-{key}"),
-                    issuer: issuer.public_key(),
-                    subject: issuer.public_key(),
+                    issuer: issuer.public_key().id(),
+                    subject: issuer.public_key().id(),
                     scope: ChioScope {
                         grants: vec![
                             grant(vec![Constraint::Custom(key.to_string(), value.to_string())]),
@@ -748,7 +791,7 @@ mod tests {
                     delegation_chain: Vec::new(),
                     aggregate_invocation_budget: None,
                 },
-                &issuer,
+                &RoleSigner::new(AuthorityRole::Capability, issuer.clone()),
             )
             .expect("sign capability");
             let arguments = serde_json::Value::Object(serde_json::Map::from_iter([(
@@ -1129,16 +1172,16 @@ fn memory_write_deny_patterns_match(
     Ok(true)
 }
 
-fn resource_grant_matches_request(grant: &ResourceGrant, uri: &str) -> bool {
+pub(crate) fn resource_grant_matches_request(grant: &ResourceGrant, uri: &str) -> bool {
     resource_pattern_matches(&grant.uri_pattern, uri) && grant.operations.contains(&Operation::Read)
 }
 
-fn resource_grant_matches_subscription(grant: &ResourceGrant, uri: &str) -> bool {
+pub(crate) fn resource_grant_matches_subscription(grant: &ResourceGrant, uri: &str) -> bool {
     resource_pattern_matches(&grant.uri_pattern, uri)
         && grant.operations.contains(&Operation::Subscribe)
 }
 
-fn prompt_grant_matches_request(grant: &PromptGrant, prompt_name: &str) -> bool {
+pub(crate) fn prompt_grant_matches_request(grant: &PromptGrant, prompt_name: &str) -> bool {
     matches_pattern(&grant.prompt_name, prompt_name) && grant.operations.contains(&Operation::Get)
 }
 

@@ -857,22 +857,35 @@ fn non_tool_admission_denied_while_rss_shedding() {
     // prompt completion must not allocate and execute while tool calls are being
     // shed, or the soft ceiling would not shed all new admissions. The helper must
     // shed uniformly (fail-closed Overloaded).
-    let kernel = make_kernel(make_config());
+    let mut config = make_config();
+    let issuer = config
+        .authorities
+        .key_id(chio_core_types::crypto::AuthorityRole::Capability)
+        .expect("configured Capability slot");
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    config
+        .capability_trust_roots
+        .insert(issuer, scope_hash(&scope).unwrap());
+    let kernel = make_kernel(config);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let agent_id = agent_kp.public_key().id().to_hex();
 
     // Sanity: with shedding OFF the non-tool admission helper passes (valid cap).
-    kernel
-        .validate_non_tool_capability(&cap, &agent_id)
+    let snapshot = kernel.authority_snapshot();
+    let verified = kernel
+        .validate_non_tool_capability(&snapshot, &cap, &agent_id)
         .expect("non-tool admission should pass when not shedding");
+
+    assert_eq!(verified.id(), cap.id);
+    assert_eq!(verified.issuer(), issuer);
+    assert_eq!(verified.subject(), agent_kp.public_key().id());
 
     // Raise the RSS soft-ceiling shed flag, mirroring the sampler crossing the
     // configured limit.
     kernel.set_rss_shed_for_test(true);
 
-    let result = kernel.validate_non_tool_capability(&cap, &agent_id);
+    let result = kernel.validate_non_tool_capability(&snapshot, &cap, &agent_id);
     assert!(
         matches!(result, Err(KernelError::Overloaded { .. })),
         "non-tool admission must shed Overloaded while RSS-shedding, got {result:?}"
