@@ -226,11 +226,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "launch selective disclosure verifier surface; capped to current size until split",
         max_lines=1_346,
     ),
-    "crates/platform/chio-risk-comptroller/src/lib.rs": allow(
-        "2026-10-31",
-        "launch risk comptroller verifier surface; capped to current size until split",
-        max_lines=1_327,
-    ),
     "crates/economy/chio-web3/src/tests.rs": allow(
         "2026-12-31",
         "web3 test module with public-settlement review regressions; capped until split",
