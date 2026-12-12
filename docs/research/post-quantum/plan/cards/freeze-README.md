@@ -2,7 +2,7 @@
 
 Master plan section 6, the **Freeze** row ("every signed body, `keys` placement per envelope, and the role of every schema id, delivered as schema files"). The freeze is the critical path of the cutover: waves 2 onwards follow the frozen schemas, not their own cards, where the two differ (w2a section 5, w2c B2, w2d B3).
 
-Status: freeze tranche 1, final per author; not yet reviewed by the steward.
+Status: tranche 1 amended after audit. Lead diff review and implementation evidence remain required. Card review does not freeze the wire or clear the cutover.
 
 Evidence tags, as in the other cards: **[V]** read by the card author with `git show` or `git grep` on arc `origin/main` at `2949907fc5`, or on the named ref; **[R]** taken from a ruling or card in this folder, which is named; **[U]** not verified.
 
@@ -34,7 +34,7 @@ The freeze changes schema files under `spec/schemas/` (mostly `spec/schemas/chio
    `KeyId` = SHA-256(`"chio.key-id.v1"` || 0x00 || kind || key bytes), kind `"pk1"` || 0x00 for signing keys and `"rpk1"` || 0x00 for seal keys [R w1a, w1b]. Text form: 64 lowercase hex, no `0x`. Hashes that are not key ids keep the form their family uses today (the key log keeps `0x`-prefixed hashes; see f1-key-log).
 3. **`additionalProperties: false`** on every object in every frozen schema. A string-keyed map (the `keys` table, for example) is written with `propertyNames` and a typed `additionalProperties` schema, never `true` and never absent. The only objects left open are members that carry caller data by design; each card lists them by pointer, and section 7 item S1 asks the steward to confirm the list.
 4. **Domain strings** are written in cards and schema `description` text as `"<string>"` || 0x00. The string is versioned and ends with `\0` in the Rust constant.
-5. **No identity over signature bytes.** No id, digest, map key, dedup key or leaf hash takes signature bytes as input (cutover-wave-items, "Hedged signing breaks identity hashes" [R]). Every digest member's `description` names the domain string and the body it covers. The five digests kept over a signed artifact on purpose (cutover-wave-items, "digests changed or kept" [R]) are recorded with their reason in the card that owns them, or in tranche 2: `ThresholdApprovalProposal` digest (f1-approval), economic `checkpoint_digest`, `IdpKeySnapshot::digest`, presentation `chain_digest`, `confined_capability_digest` (all tranche 2).
+5. **No identity over signature bytes.** No artifact identity, map key, dedup key or chain link takes signature bytes as input (cutover-wave-items, "Hedged signing breaks identity hashes" [R]). Every digest member's `description` names the domain string and the body it covers. The four evidence commitments kept over a signed artifact on purpose (cutover-wave-items, "digests changed or kept" [R]) are recorded with their reason in the card that owns them, or in tranche 2: economic `checkpoint_digest`, `IdpKeySnapshot::digest`, presentation `chain_digest`, `confined_capability_digest` (all tranche 2).
 6. **Roles.** Each wrapper id takes its role from `role-table-ruled.md` [R]. A card that registers a new id names its row. Seal schemas have no role (role-table-ruled section 9 and lead rulings [R]).
 7. **Deleted ids.** An id in `IDS_DELETED_PENDING_REMOVAL` (w1b) keeps its schema files until the wave that deletes its code. The freeze does not delete them and does not edit them. Example: the six `chio.frost.*` ids keep `spec/schemas/chio-wire/v1/frost/` and `spec/schemas/chio-frost/v1/` until w2d deletes them.
 8. **Generated files are never hand-edited.** `MANIFEST.sha256` and the generated rows of `registry.json` are written by `python3 scripts/gen-signed-artifact-schemas.py` [V docstring, lines 47 to 53]. A body schema listed under `artifacts` in `spec/schemas/signed-artifact-schemas.json` is generator-owned: the card edits its examples and `overrides`, never the schema file. `COVERAGE.md` has no generator on main: see section 7, S2.
@@ -99,7 +99,7 @@ Counts are registry rows per schema directory on main and, second, how many of t
 | T2-2 | 2 (federation) | `chio-federation/`, `chio-wire/v1/federation/` | 22/3, 12/11 | bilateral DSSE predicate: delete `alg`, `passport_key_fingerprint` to `KeyId`, keys to `pk1.`; dedicated `ExemptDsse` key in treaty scopes and trust bundles; `chio.treaty-epoch.v1` row (cutover-wave-items [R]) |
 | T2-3 | 2 (did) | `did:chio` documents [U location] | | w2b [R] |
 | T2-4 | 2/3 (kernel-core, chio-core) | `chio-wire/v1/root_authority/` | 3/3 | `root-anchor` and `idp-key-snapshot` key and signature patterns; `IdpKeySnapshot::digest` kept with reason; f1-kernel-artifacts refs `root-anchor` (see that card, S-K3) |
-| T2-5 | 3 (kernel) | rest of `chio-wire/v1/kernel/` | 22/22 | w3a D6: `signer: KeyId` on caller dispatch authorization, authority transition and envelope; domains `chio.kernel.receipt-body-ref.v1`, `chio.kernel.child-receipt-body-ref.v1`, `chio.authority-transition-commitment.v2`, `chio.authority-envelope-digest.v2`, `chio.caller-authorization-digest.v2`, `chio.stop-operator-config-digest.v2` [R w3a]; CR-6 `chio.finding.pool-mutation-receipt.v1`, CR-7 `chio.authority-recovery.v1` [R]; `chio-wire/v1/workflow/workflow-receipt` without `kernel_key` [R] |
+| T2-5 | 3 (kernel) | rest of `chio-wire/v1/kernel/` | 22/22 | w3a D6: `signer: KeyId` on caller dispatch authorization, authority transition and envelope; domains `chio.kernel.receipt-body-ref.v1`, `chio.kernel.child-receipt-body-ref.v1`, `chio.authority-transition-commitment.v2`, `chio.authority-envelope-digest.v2`, `chio.caller-authorization-digest.v2`, `chio.stop-operator-config-digest.v2` [R w3a]; CR-6 `chio.finding.pool-mutation-receipt.v1`, CR-7 `chio.authority-recovery.v1` [R]; workflow receipt signed id removed under D2, no replacement Subject signer |
 | T2-6 | 3 (kernel, chio-core) | rest of `chio-wire/v1/capability/` (presentation, revocation, call chain, supplemental authorization) and `chio-wire/v1/receipt/` (child, http, ag-ui, lineage, settlement closure, disclosure) | 11/8, 12/6 | presentation `chain_digest`, `confined_capability_digest` kept with reason; receipt selective disclosure per the ASSUMPTIONS ruling |
 | T2-7 | 3 (credentials) | `chio-trust/`, `chio-wire/v1/trust/`, `chio-wire/v1/trust-control/` | 19/16, 12/12, 3/2 | passport issuer `KeyId`; `chio.portable-agent-passport.v1` (w2c B3) |
 | T2-8 | 3 (settle) | `chio-wire/v1/credit/`, `chio-wire/v1/financial/`, `chio-wire/v1/market/`, `chio-transaction/`, `chio-fiscal/`, `chio-commerce/` | 11/11, 7/7, 15/15, 11/11, 8/8, 14/14 | `chio.finding.finalized-bond-snapshot.v1` registry members (cutover-wave-items [R]) [U wave] |
@@ -115,7 +115,7 @@ Tranche 2 is about 3 times tranche 1 by id count. The author recommends splittin
 
 - **S1. Open-by-design members versus rule 3.** Receipt `metadata` ("Schema-less by design", `receipt/record.schema.json` [V]) and tool-call `action.parameters` carry caller data and cannot be closed. The generated `receipt/receipt-body.schema.json` closes them to whatever the captured fixtures held (4,944 lines, including whole capability tokens inside test parameters [V]), which is wrong in the other direction. f1-kernel-artifacts adds overrides that make them open (`{"type":"object"}` and `{}`) and lists them. Rule 3 as briefed says "everywhere"; please confirm the exception list.
 - **S2. `COVERAGE.md` has no generator.** Its header says to update the tables by hand when a schema is added [V]. The brief says "regenerated by the repo's own tool". Options: (a) add a generator in the shared step (section 4 step 5); (b) the freeze edits the tables by hand, one row per added or deleted file, and wave 9 adds the generator. Author recommendation: (b), because (a) is new tooling on the critical path.
-- **S3. The brief's absolute digest rule versus the kept-exception list.** Rule 5 as briefed has no exception; cutover-wave-items keeps five digests over signed artifacts on purpose. The cards follow cutover-wave-items and record each reason. Confirm.
+- **S3 resolved.** Proposal identity covers only the body. Rule 5 lists four signed-byte evidence commitments. None can serve as identity.
 - **S4. A3 path.** The a3 card text names `spec/schemas/chio-crypto/v1/encodings.schema.json`; the branch, MASTER-PLAN and w1a use `spec/schemas/crypto-encodings.v1.schema.json` [V `origin/pq/a3`]. The freeze cards use the branch path.
 - **S5. Freeze scope is wider than `chio-wire/v1/`.** About 300 of the 706 registry rows point outside `chio-wire/v1/` (for example `chio-economy/`, `chio-finding/`, `chio-pheromone/` [V]). Tranche 2 covers them; the brief named only `chio-wire/v1/`.
 - **S6. Captured examples can carry negative-test bodies.** `spec/schemas/signed-artifact-examples/chio.checkpoint_statement.v1/captured-2.json` line 10 holds `"smuggled": "field"`, so the generated `kernel/checkpoint-statement.schema.json` admits a `smuggled` member [V]. The importer recorded a body that a negative test signed. f1-kernel-artifacts deletes that example; the importer needs a rule (capture only from positive paths, or a deny list) or the same defect returns at wave 8.
@@ -130,7 +130,7 @@ Tranche 2 is about 3 times tranche 1 by id count. The author recommends splittin
 
 ## Steward rulings on tranche 1 (2026-12-12)
 
-**The digest rule, clarified (conflict 1, S-K4).** Identity and dedup are over bodies only, with no exceptions. A value used as an artifact's id, a dedup key, a chain link or a cache key is computed over the body. A commitment whose job is to prove that particular signed bytes existed may cover the signed envelope: a log leaf, an evidence-bundle member digest, a transparency entry. Nothing may use such a commitment as identity. The five cutover-wave-items digests are allowed only where they are commitments of that kind. Each card names which kind each digest is. Receipt-log leaves may cover the signed receipt, but the receipt log refuses a second leaf whose receipt body id is already present. Test: `second_signature_over_a_logged_receipt_body_is_refused_by_the_log`.
+**The digest rule, clarified (conflict 1, S-K4).** Identity and dedup are over bodies only, with no exceptions. A value used as an artifact's id, a dedup key, a chain link or a cache key is computed over the body. A commitment whose job is to prove that particular signed bytes existed may cover the signed envelope: a log leaf, an evidence-bundle member digest, a transparency entry. Nothing may use such a commitment as identity. The four cutover-wave-items digests are allowed only where they are commitments of that kind. Each card names which kind each digest is. Receipt-log leaves may cover the signed receipt, but the receipt log refuses a second leaf whose receipt body id is already present. Test: `second_signature_over_a_logged_receipt_body_is_refused_by_the_log`.
 
 **Conflicts 2 to 10:**
 2. Accepted. Key-log chain link, `checkpoint_hash`, activation commit and transaction id are body-only. Witness signatures leave the activation commit body (K1 to K4). Amend w2a to match.
@@ -147,7 +147,8 @@ Tranche 2 is about 3 times tranche 1 by id count. The author recommends splittin
 10. The seal ids are registered in Rust by the freeze implementation PR in chio-core-types (the w1b stack).
 
 **K7, the key-log log_id: accepted.**
-- The genesis body is hashed without its own `log_id`.
+- Genesis omits `log_id`. Derive it from the canonical unsigned body using f1-key-log. Verify the independent cold-root seal binding that id to the bootstrap key before accepting its slot signature over the event body hash and the first append at size 1. Enrolment is outside the log and has no effective position. Never substitute the checkpoint operator. Fail closed on missing or revoked trust, swapped keys, duplicate identities, wrong role or id.
+- Authorization bodies and subsequent events carry the derived id. Chain only to the preceding validated key event across any intervening quorum leaves. Keep global tree sizes for positions.
 - `log_id` uses the family's `0x` + 64-hex form.
 - Operator-chosen log names stop validating. There is no backward compatibility.
 
@@ -179,4 +180,31 @@ The lead read freeze-README in full, spot-checked f1-key-log and f1-seal, and ch
 Connor's second review remains a hard gate on the cutover PR to main (MASTER-PLAN section 8). The implementation starts when a3 (#2060) merges.
 
 ## Registry row kinds (steward, 2026-12-12, from w1b)
-The shared step of the freeze implementation makes `gen-signed-artifact-schemas.py` emit `kind` on every `registry.json` row, from a closed set: `signed-wrapper`, `exempt-dsse-payload-type`, `unsigned-body`. A row with no kind, or an unknown kind, fails `--check`. w1b's `every_registry_json_signed_row_is_known` then becomes exact in both directions: the `signed-wrapper` rows equal the known ids, and the `exempt-dsse-payload-type` rows equal `EXEMPT_PAYLOAD_TYPES`. That closes the gap where a stale wrapper row filed under a feature label goes unnoticed.
+The shared step of the freeze implementation makes `gen-signed-artifact-schemas.py` emit `kind` on every `registry.json` row, from a closed set: `signed-wrapper`, `exempt-dsse-payload-type`, `unsigned-body`. A row with no kind, or an unknown kind, fails `--check`. w1b's `every_registry_json_signed_row_is_known` then becomes exact in both directions: the `signed-wrapper` ids equal `KNOWN_SIGNED_ARTIFACT_SCHEMAS` minus `UNSIGNED_BODY_SCHEMAS`, the `unsigned-body` ids equal `UNSIGNED_BODY_SCHEMAS`, and the `exempt-dsse-payload-type` ids equal `EXEMPT_PAYLOAD_TYPES`. Require unsigned ids to be known, all three sets to be pairwise disjoint, and every id to occur exactly once. Reject moving an unsigned id to the wrapper set even if counts are preserved. At `4a714068aa`, signed_artifact.rs:417-420 already distinguishes known from wrapper-eligible ids. Membership alone grants no signing authority. That closes the gap where a stale wrapper row filed under a feature label goes unnoticed.
+
+## Body-freeze inputs from w2-trust (B2, steward, 2026-12-12)
+The tranche that owns these bodies must deliver:
+1. the model-card body registration (w2-trust-4);
+2. a signer member (KeyId) in the TEE capture frame (tee-frame);
+3. the governance `issuer` binding in the lease and receipt bodies, so the signer is named in the body and the role-pinned verify checks it;
+4. the domain strings for each of these, including `chio.tee.report-data.v1\0`.
+
+## Active-response identity (from w3a-0 commit 4, steward, 2026-12-12)
+The active-response plan bodies' `submitter` and `operator_capability.executor_subject` hold the KeyId hex, which stays within RecordId's 256 bytes. `ActiveResponseExecutorAuthorityIdentity.authority_id` is derived from the KeyId under its domain string, not from the full public key. This goes into the tranche that owns the active-response plan bodies.
+
+## Tranche T2-7, credentials (REQUIRED before w3d-2; steward, 2026-12-12)
+The credentials card must freeze:
+- Subject-signed `chio.holder-key-binding.v1` binding the separately verified ExemptJws holder key, with key substitution and same-key refusals;
+- the native passport and credential bodies;
+- the proof-type string (no year);
+- the presentation `keys` side table;
+- the policy signer and ppm values;
+- the `credential_digest` domain;
+- `request_object_ref`;
+- the AKP JWK.
+
+Source: w3d B1 and B3.
+
+## Registry acceptance after audit
+
+Compare the exact set of 36 names in MASTER-PLAN section 3 against the compiled enum, serde names and resolver coverage. Require the 7/12/1 partition of the original 20 Recovery ids and the separate CR-7 id under AuthorityRecovery. Test all ordered cross-role substitutions and reject Capability for recovery. Refuse signing of every unsigned body. Compare the full id sets, including the 39 unsigned rows at 4a714068aa, before applying reviewed additions and deletions. A matching count alone fails.

@@ -8,6 +8,8 @@ Evidence tags: **[V]** read on arc `origin/main` at `2949907fc5` on 2026-12-11 b
 
 ## 1. Goal
 
+**Freeze amendment (ARC #2054).** The f1-approval layer on w1b owns the KeyId conversion and changes `ThresholdApprovalProposal::artifact_digest` to hash the canonical unsigned proposal body including policy authority under the existing domain. Apply f1-approval sections 4.2 and 7 to all proposal, set and reload paths. The original signed-envelope implementation at `4a714068aa` does not satisfy acceptance.
+
 On this branch `chio-core-types` has one signature scheme. `Keypair`, `PublicKey` and `Signature` keep their names and are ML-DSA-87; the signed bytes are the 152-byte wrapper v2; keys and signatures are `pk1.` and `sig1.` text; `KeyId` exists; one `Signer` trait replaces `SigningBackend`; `ed25519-dalek` is gone from the crate. The crate's own tests pass, apart from the tests listed in section 7 that wait for regenerated fixtures and are marked for wave 8. Every other crate in the workspace is expected to be red.
 
 ## 2. Branch

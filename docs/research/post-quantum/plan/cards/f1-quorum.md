@@ -2,7 +2,7 @@
 
 Freeze tranche 1, family `quorum/` (new) and the key-log leaf domains. Size M (9 new schema files, 4 new example directories, about 30 example files). Rules, commands and the shared step are in `freeze-README.md`.
 
-Status: freeze tranche 1, final per author; not yet reviewed by the steward.
+Status: tranche 1 audit corrections for ARC #2054. Lead re-review required before implementation.
 
 Sources: w2d section 3.1 (design), section 9 (B3), steward read and "Lead rulings B1 and B2" [R]; w1b section 3.4 (the four wrapper ids and their roles) [R]; role-table-ruled [R]. Facts about main are [V] at `2949907fc5`: the FROST bodies in `spec/schemas/chio-wire/v1/frost/` and envelopes in `spec/schemas/chio-frost/v1/`, and the prefixes in `crates/trust/chio-federation/src/frost/`.
 
@@ -59,7 +59,9 @@ Generated outputs: `MANIFEST.sha256` and README block (generator), `chio_wire_v1
 | leaf: completed slot | SHA-256(0x00 \|\| `"chio.key-log.leaf.quorum-completed-slot.v1"` \|\| 0x00 \|\| canonical(slot checkpoint body whose `state.status` is `completed`)) | lead B2 |
 | node | SHA-256(0x01 \|\| left \|\| right) | lead B2 |
 
-The four leaf domains are frozen as ruled; none is renamed and none is merged. The leaves carry no `log_id` of their own: the key-log checkpoint that commits them carries the log's `log_id`, which binds the log's role (f1-key-log, lead pre-ruling [R]), so an inclusion proof from a log of another role is refused even with the same keys (w2a test `inclusion_proof_from_a_log_of_another_role_is_refused`). The seven FROST prefixes on main (`chio.frost.roster.id.v1`, `.roster.digest.v1`, `.epoch-checkpoint.digest.v1`, `.authorization.id.v1`, `.authorization.slot.id.v1`, `.authorization.session.id.v1`, `.authorization-slot-checkpoint.digest.v1` [V]) go with the code; `chio.frost.roster.id.v1` has no successor (`roster_id` and `roster_digest` collapse, w2d 3.1).
+The four leaf domains are frozen as ruled; none is renamed and none is merged. The three quorum leaf bodies carry no `log_id` of their own: the key-log checkpoint that commits them carries the log's `log_id`, which binds the log's role (f1-key-log, lead pre-ruling [R]), so an inclusion proof from a log of another role is refused even with the same keys (w2a test `inclusion_proof_from_a_log_of_another_role_is_refused`). The seven FROST prefixes on main (`chio.frost.roster.id.v1`, `.roster.digest.v1`, `.epoch-checkpoint.digest.v1`, `.authorization.id.v1`, `.authorization.slot.id.v1`, `.authorization.session.id.v1`, `.authorization-slot-checkpoint.digest.v1` [V]) go with the code; `chio.frost.roster.id.v1` has no successor (`roster_id` and `roster_digest` collapse, w2d 3.1).
+
+**Mixed-log order (w2a and w2d).** Every leaf advances the single zero-based log sequence. Its position is the tree size first including it. A quorum leaf changes the Merkle root but never the key-event chain tip. For each successor key event, verify the immediately preceding *key event* in that log by replaying the authenticated prefix, including the intervening quorum leaves. Only a leaf verified under `chio.key-log.leaf.key-event.v1` can update the tip. Compare `previous_event_hash` against that tip's `event_body_hash` under `chio.key-log.event-body-digest.v1` (f1-key-log section 3.1). A Merkle leaf hash, a quorum body hash or a skipped key event fails this comparison.
 
 ## 5. Schema files
 
@@ -250,6 +252,8 @@ Invalid, pinned `{path, keyword}`:
 | `quorum-slot-checkpoint-body.state-string.json` (`"state": "completed"`) | `/state` | `oneOf` |
 
 Rust tests are w2d's (sections 7 and "Lead rulings B1 and B2"): `leaf_of_one_kind_presented_as_another_fails_inclusion` (every ordered pair of the four kinds), `interior_node_presented_as_a_leaf_fails_inclusion`, and w2d's identity tests. This card adds one w2d must carry because it pins Q1: `roster_link_leaf_is_the_roster_alone_and_ignores_acceptance_bytes`.
+
+Cross-card replay test (w2d fixture, w2a verifier) `quorum_leaves_advance_tree_size_without_replacing_the_key_event_tip`: start with a valid enrolled prefix ending in key event K at size p. Append one valid leaf of each quorum kind, then key event E. E has sequence p + 3, position p + 4 and predecessor K's body digest. Replay also succeeds across a sync-page boundary in the quorum run. Reject each quorum digest in the link, a quorum body relabelled as a key event, K's leaf hash, a skipped key event, and proof of K alone with an unauthenticated gap. Check both append and replay.
 
 ## 9. Acceptance evidence
 

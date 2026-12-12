@@ -8,7 +8,7 @@ Sources: w1a "Quorum counting", "Amendment after the worker's second stop" and "
 
 ## 1. Goal
 
-The approval token names its approver and subject by `KeyId`, the proposal names its subject and policy authority by `KeyId`, signatures are `sig1.` text, and the unsigned verified approval set has one closed wire form. Each digest member says which body it covers; the one digest kept over a signed artifact (the proposal digest) says why.
+The approval token names its approver and subject by `KeyId`, the proposal names its subject and policy authority by `KeyId`, signatures are `sig1.` text, and the unsigned verified approval set has one closed wire form. Every identity digest covers its canonical body. Verify signatures separately.
 
 ## 2. Branch
 
@@ -53,7 +53,7 @@ After (envelope; the Gen body gets the same members through overrides):
 
 Token digest (identity and counting): SHA-256(`"chio.governed-approval-token-digest.v2"` || 0x00 || canonical token body without `signature`) [R w1a, as built]. Two signings of one body have one digest; the verifier counts distinct approver `KeyId`s and refuses a duplicate key or a duplicate token id.
 
-Rust follows: `GovernedApprovalTokenBody.approver` and `.subject` become `KeyId` (w1a has `PublicKey` [V]). Card wins; the owning wave is the one that moves `governance.rs` callers (w2c or w3b, S-A1).
+Rust follows: `GovernedApprovalTokenBody.approver` and `.subject` become `KeyId` (w1a has `PublicKey` [V]). The f1-approval implementation owns this type change and its callers in the same layer on w1b (freeze ruling 3).
 
 ### 4.2 Threshold approval proposal
 
@@ -64,7 +64,9 @@ After: `subject` and `policy_authority` to `keyId` (`policy_authority` is resolv
 - `eligible_set_digest`: SHA-256(`"chio.approver-set.v1"` || 0x00 || canonical(eligible approvers `[{identifier, public_key}]` sorted as w1a sorts them)), where `public_key` is the approver's `pk1.` text. The verifier recomputes it from the stored `ThresholdApprovalRequirement` and never reads a carried digest (Amendment [R]).
 - `authorizing_capability_digest`: unchanged definition [U: not re-read].
 
-Proposal digest (kept over the signed artifact, rule 5): SHA-256(`"chio.threshold-approval-proposal.v1"` || 0x00 || canonical signed proposal, signature included) (`artifact_digest`, w1a [V]). **Why it stays:** it pins the one exact signed proposal that approval tokens answer (`threshold_proposal_hash`); it is never used to deduplicate or count, and a re-signed proposal is a different proposal that no earlier token approves (cutover-wave-items [R]). The schema `description` of every `threshold_proposal_hash` says this.
+Proposal identity (`threshold_proposal_hash`): lowercase hex of SHA-256(UTF-8("chio.threshold-approval-proposal.v1") || 0x00 || RFC 8785 canonical bytes of the complete unsigned proposal body). Include the policy authority KeyId. Exclude the signature and envelope key material. Require the stored policy to authorize that exact signer under Capability and verify its signature before accepting any token. Re-signing identical bytes cannot create a second proposal or bypass replay accounting.
+
+At `4a714068aa`, `governance.rs:1830-1832` hashes the signed envelope. In the f1-approval layer change `ThresholdApprovalProposal::artifact_digest` to hash `self.body()` under the existing domain. Keep `proposal_hash`, token issuance, `verify_approvals`, set construction, replay reservation and reload on this one implementation. Reject old envelope hashes. Do not substitute the eligible-set digest or trust caller-supplied values. Use this preimage in every schema description of `threshold_proposal_hash`.
 
 Body overrides: `"/subject"`, `"/policy_authority"` to the envelope's `keyId`; `"/threshold"` to the bounded integer; `"/eligible_set_digest"`, `"/authorizing_capability_digest"` to the 64-hex pattern.
 
@@ -74,7 +76,7 @@ Before [V]: closed, all members strings or integers; `subject` a bare string; `t
 
 After: `subject` to `keyId`; every digest member (`token_digests[]`, `eligible_set_digest`, `authorizing_capability_digest`, `threshold_proposal_hash`, `policy_hash` [U for `policy_hash`: keep a string if not always 64 hex]) to the 64-hex pattern with the description of its preimage; `threshold` 1 to 32. This is `ApprovalSetBodyWire` (`deny_unknown_fields`, `governance.rs:2040` [V]). The schema adds a `description`: "Unverified wire form. Decoding it never yields an `ApprovalSetBody`; only `verify_approvals` over the tokens, the proposal and the stored requirement does (w1a)."
 
-Set digest: SHA-256(`"chio.verified-approval-set.v1"` || 0x00 || canonical set body) [V w1a constant]. Through `threshold_proposal_hash` it inherits the proposal's kept exception; it covers no token signature.
+Set digest: SHA-256(`"chio.verified-approval-set.v1"` || 0x00 || canonical set body) [V w1a constant]. Neither proposal nor token signatures contribute to set identity.
 
 No `keys` table anywhere in this family: approver keys come from the requirement, the policy authority by role.
 
@@ -109,7 +111,7 @@ Invalid, pinned `{path, keyword}`:
 | `verified-approval-set.duplicate-token-digest.json` | `/token_digests` | `uniqueItems` |
 | `verified-approval-set.subject-public-key.json` | `/subject` | `pattern` |
 
-Rust tests are w1a's six counting tests and the two reload tests (Amendment) [R]. This card adds none.
+Retain the six counting and two reload tests. Add independent expected bytes computed from a fixed canonical body without using the Rust digest helper. Verify two distinct valid signatures over that body produce one proposal hash, one set identity and one replay reservation. Changing the authority, threshold or eligible set changes identity. Reject a valid token naming the signed-envelope hash, an invalid proposal signature on unchanged bytes, a substituted signer, and a stored requirement mismatch on reload.
 
 ## 8. Acceptance evidence
 
@@ -123,6 +125,6 @@ Rust tests are w1a's six counting tests and the two reload tests (Amendment) [R]
 
 ## For the steward
 
-- **S-A1. `approver`, `subject`, `policy_authority` become `KeyId`; the accepted w1a code keeps `PublicKey`.** The card wins (rule 9), so a later wave changes `governance.rs` and every caller. Name the wave (w2c, or w3b which holds the approval callers).
+- **S-A1 resolved.** The f1-approval layer owns the KeyId changes and proposal identity together.
 - **S-A2. `ThresholdApprovalRequirement` has no schema.** If the stored requirement is ever exported (evidence bundle, replication), it needs one; not frozen here.
-- **S-A3. The set digest inherits the proposal exception** through `threshold_proposal_hash`. Consistent with the kept list; recorded so nobody reads it as a new exception.
+- **S-A3 resolved.** The set commits to the proposal body digest. No envelope identity exception.
