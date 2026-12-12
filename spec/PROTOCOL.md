@@ -552,7 +552,7 @@ verified. Every id in this table is listed in `spec/schemas/registry.json` and
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS` before an implementation emits it, and the
 verification helper refuses any id outside that list. The role of each id
 is in [CHIO-PQ-1.md](CHIO-PQ-1.md) section 9. Ids that the role table
-deletes are listed in [CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.36, and every
+deletes are listed in [CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.34, and every
 signer and verifier refuses them.
 
 `chio.seal.key-delegation.v1` and `chio.seal.operator-enrolment.v1` are seal
@@ -755,7 +755,7 @@ The suite `chio-pq-1` registers three cold-root schemas
 the seal schemas `chio.seal.key-delegation.v1` (B1) and
 `chio.seal.operator-enrolment.v1` (B2), registered at the body freeze with
 no role. Ids that the role table deletes are refused
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.36). The
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.34). The
 recovery-quorum signatures on key-log events, `Suspend` included, sign
 `chio.key-log.event.v1` (sections 4.5 and 4.6). A seal has no schema id of its own: it signs the wrapper of the
 subject it seals. A release manifest carries the builder's ML-DSA-87 signature

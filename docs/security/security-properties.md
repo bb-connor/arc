@@ -34,14 +34,15 @@ section 1.1). No row below makes any other.
   "NV n" names negative vector n of CHIO-PQ-1 section 18. Those vectors have
   no file names yet (`TODO(pq-code)` there), so an NV is never the only
   check a row cites.
-- **Status.** One of five values:
+- **Status.** One of six values:
 
 | Status | Meaning |
 |---|---|
 | test exists on main | The named test was found by `git grep` in the crate on `origin/main`. |
 | specified in card X | Card X names the test. It is not built. |
 | gate | A CI gate named in MASTER-PLAN section 8, or the signer-trait gate that MASTER-PLAN section 2a (D3) adds. The gate scripts are on branch `pq/a5` (card `a5-gates-report-only.md`) and are not on `main`. |
-| card commissioned (N) | No existing card owns the property. New card N (or a Phase C release card) is being written, and the test name is proposed. |
+| specified in draft card X | Draft card X names the test. The card is paused until after the cutover. |
+| card commissioned (N) | No existing card owns the property. New card N is being written, and the test name is proposed. |
 | NO TEST | Nothing enforces the property. |
 
 A test marked "held" in its card is written with `#[ignore]` until the body
@@ -97,6 +98,11 @@ freeze supplies a schema id. It does not run until then.
 | No schema id belongs to two roles, and the row count per role is pinned. | `w1b-keyset-roles-seal.md`: `no_schema_id_has_two_roles`, `role_table_matches_the_card`, `role_rows_name_registered_schema_ids_only`. | specified in card w1b |
 | Every registered schema id has a role. | `w1b-keyset-roles-seal.md`: `every_registered_schema_has_a_role`, held until the body freeze. | specified in card w1b |
 | The role set is closed, and an unknown role name fails to parse. | `w1b-keyset-roles-seal.md`: `authority_role_serde_names_are_snake_case_and_unknown_names_fail`. | specified in card w1b |
+| Every role signs at least one id. | `w1b-keyset-roles-seal.md`: `every_role_has_at_least_one_signed_id`. | specified in card w1b |
+| A SecretBroker key is refused for every other role. | `w1b-keyset-roles-seal.md`: `secret_broker_key_is_refused_for_every_other_role`. | specified in card w1b |
+| An AttestationAuthority key is refused for every other role. | `w1b-keyset-roles-seal.md`: `attestation_authority_key_is_refused_for_every_other_role`. | specified in card w1b |
+| A ProofBundleIssuer key is refused for every other role. | `w1b-keyset-roles-seal.md`: `proof_bundle_issuer_key_is_refused_for_every_other_role`. | specified in card w1b |
+| An AuditRunner key is refused for every other role. | `w1b-keyset-roles-seal.md`: `audit_runner_key_is_refused_for_every_other_role`. | specified in card w1b |
 | A Receipt key cannot sign an execution nonce or a caller dispatch authorization, and a Dispatch key can. | `w1b-keyset-roles-seal.md`: `receipt_role_refuses_execution_nonce_schemas`, `dispatch_role_signs_them`. | specified in card w1b |
 | A Capability key cannot sign a GovernanceAuthority schema (the governance receipt, the deployment promotion approval, the registry governance charter and case, and the market penalty), and a GovernanceAuthority key cannot sign a capability schema. | `w1b-keyset-roles-seal.md`: `capability_refuses_the_governance_receipt_and_governance_authority_refuses_capability_schemas`, `governance_authority_signs_exactly_its_schemas`. | specified in card w1b |
 | Receipt and Capability keys cannot sign operator configuration. | `w1b-keyset-roles-seal.md`: `capability_and_receipt_roles_refuse_each_operator_config_schema`, `operator_config_signs_exactly_its_schemas`. | specified in card w1b |
@@ -104,8 +110,7 @@ freeze supplies a schema id. It does not run until then.
 | Only the Recovery role signs key-log events. | `w1b-keyset-roles-seal.md`: `recovery_signs_the_key_log_event_and_operator_does_not`. | specified in card w1b |
 | Neither a KeyLogOperator key nor the routed signing key can sign a key-log time anchor. | `crates/security/chio-keyring/tests/time.rs`: `artifact_time_root_cannot_overlap_any_independent_role` (today's form). `w2a-keyring-revocation-suspend-delegation.md`: `key_log_operator_key_and_routed_key_cannot_sign_a_time_anchor`. | test exists on main |
 | The two schema ids every role may sign only describe the signing key's own custody. | `w1b-keyset-roles-seal.md`: `own_custody_key_authorization_refuses_another_keys_id`, `own_custody_artifact_signature_refuses_another_keys_id`, `any_role_set_has_exactly_two_schemas_and_no_table_row`. | specified in card w1b |
-| TransportAuth and ClusterPeer keys cannot sign each other's schemas. | `w1b-keyset-roles-seal.md`: `transport_auth_and_cluster_peer_refuse_each_others_schema`. | specified in card w1b |
-| An id that the role table deletes has no role, and every role signer refuses it until its code is removed. The cutover does not merge while any such id is registered. | `role-table-ruled.md` ("How the table is applied"): `every_registered_signed_id_has_exactly_one_home` counts `IDS_DELETED_PENDING_REMOVAL` as a home with no signer. `w9-cutover-teardown.md`: hard gate "Pending removals". | specified in card role-table-ruled |
+| An id that the role table deletes has no role, and every role signer refuses it until its code is removed. The cutover does not merge while any such id is registered. | `w1b-keyset-roles-seal.md`: `deleted_ids_have_no_role_and_every_signer_refuses_them`. `w9-cutover-teardown.md`: hard gate "Pending removals". | specified in card w1b |
 | A key-log verifier refuses an artifact whose schema is outside the role it expects. | `w2a-keyring-revocation-suspend-delegation.md`: `verifier_refuses_an_artifact_schema_outside_the_logs_role`, `log_provisioned_for_one_role_is_refused_by_a_verifier_for_another`. No card names a test for verifiers outside `chio-keyring`. | specified in card w2a |
 | An SDK verifier requires the trusted issuers for each role and has no default trust set. | New card N5 (commissioned): `sdk_verifier_without_trusted_issuers_for_a_role_refuses` (proposed). | card commissioned (N5) |
 | A remote signer refuses a wrapper whose schema digest is outside its role. | New card N1 (commissioned): `remote_signer_refuses_a_wrapper_whose_schema_digest_is_outside_its_role` (proposed). | card commissioned (N1) |
@@ -164,7 +169,7 @@ freeze supplies a schema id. It does not run until then.
 | The sidecar `/chio/verify` route and `POST /v1/receipts/verify` return one of the two results, never a bare `valid` boolean. | New card N4 (commissioned): `sidecar_verify_routes_return_a_verification_result_never_a_bare_valid_boolean` (proposed). | card commissioned (N4) |
 | An SDK that cannot verify SLH-DSA never reports `archive-verified`. | New card N5 (commissioned): `sdk_without_slh_dsa_never_reports_archive_verified` (proposed). | card commissioned (N5) |
 
-## 7. Transport (TLS profiles, PeerAuthV1)
+## 7. Transport (TLS profiles)
 
 | Property | Enforced by | Status |
 |---|---|---|
@@ -182,10 +187,7 @@ freeze supplies a schema id. It does not run until then.
 | The control and internal listeners speak only `Profile::Chio`, and the web listener speaks only `Profile::External`. | `a7i-trust-web-listener.md`: `three_listeners_negotiate_their_profiles`, `chio_client_is_refused_on_web_and_external_client_on_control`. | specified in card a7i |
 | Without `--web-listen` the trust service opens no browser or third-party listener. | `a7i-trust-web-listener.md`: `no_web_listen_binds_two_listeners`. | specified in card a7i |
 | The Kubernetes admission webhook serves TLS 1.3 only and refuses to start without a certificate. | `a8v-k8s-webhook-tls13.md`: `TestWebhookTLSConfigIsTLS13Only`, `TestTLS12ClientIsRefused`, `TestRunServerRefusesWithoutCertificate`. | specified in card a8v |
-| Every iroh endpoint uses the restricted `chio-tls` provider, so its only group is `MLKEM1024`. | TLS-constructor gate (`quic-endpoint` rows fail until they go through `chio-tls`). `ws3-federation-threshold.md` section 9 describes a classical-only handshake test and does not name it. | gate |
-| `PeerAuthV1` completes before any application data on every iroh lane, gossip and blobs included. | New card N3 (commissioned): `no_payload_byte_is_read_before_peer_auth_completes_on_any_lane`; `gossip_and_blobs_lanes_are_gated_by_peer_auth` (proposed). | card commissioned (N3) |
-| A relayed `PeerAuthV1` fails on channel binding, and a reflected one fails on role. | New card N3 (commissioned): `relayed_peer_auth_fails_on_channel_binding`; `reflected_peer_auth_fails_on_role` (proposed). | card commissioned (N3) |
-| No iroh lane admits a peer on its Ed25519 endpoint key alone. | New card N3 (commissioned): `ed25519_only_peer_is_refused_on_every_lane` (proposed). | card commissioned (N3) |
+| No iroh transport exists in the product: the dependency gates ban `iroh`, `iroh-gossip`, `iroh-blobs` and `iroh-relay`. | `w4i-iroh-peer-auth.md`: `no_iroh_package_in_the_lock`. Dependency bans gate, `ci-gates/pq-bans.toml` and `deny.toml`. | specified in card w4i |
 | A cluster peer request is accepted only in a fresh, signed envelope from a known node. | `a8j-cluster-peer-signed-envelope.md`: `peer_envelope_unknown_node_refuses`, `peer_envelope_replayed_nonce_refuses`, `peer_envelope_stale_issued_at_refuses`, `peer_envelope_tampered_inner_bytes_refuse_as_bad_signature`. | specified in card a8j |
 
 ## 8. Capability presentation (handles, proof handles, DPoP)
@@ -231,7 +233,6 @@ freeze supplies a schema id. It does not run until then.
 | A member removed by a rotation is refused afterwards. | `w2d-federation-quorum-roster.md`: `removed_members_signature_completed_after_the_rotation_position_is_refused`, `retired_key_reseated_in_a_later_roster_is_refused` (existing test). | specified in card w2d |
 | An authorization slot completes at most once, across restarts. | `w2d-federation-quorum-roster.md`: existing: `sign_once_refuses_a_second_authorization_for_one_slot`, `bound_or_burned_slot_is_refused_at_execution`; added: `sign_once_record_survives_a_restart_and_refuses_a_second_authorization`, `crash_between_record_and_return_never_yields_a_second_signature`, `completed_slot_is_refused_after_a_restart` (existing + added). | specified in card w2d |
 | Federation policies and passport verifier policies are accepted only from pinned signer keys, and an empty set refuses. | `a8q-federation-passport-signer-pins.md`: `upsert_refuses_untrusted_signer`, `upsert_refuses_when_no_signer_is_trusted`, `federation_policy_refuses_when_no_signer_is_trusted`, `evaluate_refuses_policy_from_untrusted_signer_already_in_registry`. | specified in card a8q |
-| FederationIdentity and TransportAuth keys cannot sign each other's schemas. | `w1b-keyset-roles-seal.md`: `federation_identity_and_transport_auth_refuse_each_others_schema`. | specified in card w1b |
 | A multi-hop delegation policy is accepted only from one of the local organization's own FederationIdentity keys. | `cutover-wave-items.md` (CR-9): `federated_delegation_policy_signed_by_a_partner_pinned_federation_key_is_refused` and three siblings. | specified in card cutover-wave-items |
 | The bilateral DSSE statement is signed by a dedicated ExemptDsse key, not the kernel's receipt key. | `cutover-wave-items.md` (body freeze, dedicated `ExemptDsse` key): `bilateral_dsse_statement_signed_by_the_kernel_receipt_key_is_refused`; `receipt_role_key_cannot_sign_the_bilateral_dsse_statement`. | specified in card cutover-wave-items |
 
@@ -240,7 +241,7 @@ freeze supplies a schema id. It does not run until then.
 | Property | Enforced by | Status |
 |---|---|---|
 | The Receipt role signs evidence export commitments and compliance certificates, and refuses the workflow receipt. | `w1b-keyset-roles-seal.md`: `receipt_role_signs_export_commitment_and_compliance_certificate`, `subject_signs_certify_check_and_workflow_receipt_and_receipt_role_refuses_the_workflow_receipt`. | specified in card w1b |
-| `chio.receipt.v1` is Receipt only: a Capability key cannot sign it. | `role-table-ruled.md` (lead ruling Q-C): `capability_key_is_refused_for_chio_receipt_v1`. | specified in card role-table-ruled |
+| `chio.receipt.v1` is Receipt only: a Capability key cannot sign it. | `w1b-keyset-roles-seal.md`: `capability_key_is_refused_for_chio_receipt_v1`. | specified in card w1b |
 | A capability issuer key cannot sign a kernel receipt: parent receipts resolve under the Receipt role only. On `main` a trusted capability issuer key is accepted as the signer of a parent receipt. | `w3a-kernel-authorities.md`: `capability_issuer_key_cannot_sign_a_parent_receipt`. | specified in card w3a |
 | The trust service counts a stored tool receipt only when its kernel key is in the current `--trusted-kernel-key` set. Append and cluster replication refuse other receipts before storage and verify under the enrolled key. Every consumer filters by the current set at query time. With an empty set, consumers return `TrustedKernelSetEmpty`, and start is refused if append or replication is enabled. | `a8ab-receipt-admission-enrolled-kernel-keys.md` (tests named in the card). | specified in card a8ab (on `main` once it merges) |
 | The SCIM deprovision path writes no kernel receipt. | `a8ab-receipt-admission-enrolled-kernel-keys.md`, section 4.4. | specified in card a8ab |
@@ -280,10 +281,10 @@ freeze supplies a schema id. It does not run until then.
 | Property | Enforced by | Status |
 |---|---|---|
 | ReleaseBuilder keys sign only release manifests, and Manifest keys cannot sign one. | `w1b-keyset-roles-seal.md`: `release_builder_refuses_tool_manifests_and_manifest_refuses_release_manifests`. | specified in card w1b |
-| A release manifest verifies only with the builder's ML-DSA-87 signature and a seal from an enrolled release-seal key. | Phase C release card (commissioned): `release_manifest_without_builder_signature_and_enrolled_release_seal_is_refused` (proposed). | card commissioned (Phase C) |
-| A release verifier refuses a manifest whose sequence number does not advance. | Phase C release card (commissioned): `release_manifest_whose_sequence_does_not_advance_is_refused` (proposed). | card commissioned (Phase C) |
-| A release key is trusted only when the cold project root's SLH-DSA signature over its enrolment verifies. | Phase C release card (commissioned): `release_key_without_a_verifying_project_root_enrolment_is_untrusted` (proposed). | card commissioned (Phase C) |
-| `verify-release.sh` verifies a release with only OpenSSL 3.5 and `sha256sum`. | Phase C release card (commissioned): `verify_release_sh_succeeds_with_only_openssl_3_5_and_sha256sum_on_path` (a CI job with a minimal image, not a one-time check) (proposed). | card commissioned (Phase C) |
+| A release manifest verifies only with the builder's ML-DSA-87 signature and a seal from an enrolled release-seal key. | Card c9: `manifest_without_a_builder_signature_or_without_a_seal_is_refused`, `builder_key_not_in_the_directory_is_refused`. Card c11: `unenrolled_seal_key_is_refused_by_both_tools`. | specified in draft cards c9 and c11 |
+| A release verifier refuses a manifest whose sequence number does not advance. | Card c9: `rollback_below_the_high_water_mark_is_refused`, `same_sequence_with_different_bytes_is_refused_as_equivocation`. | specified in draft card c9 |
+| A release key is trusted only when the cold project root's SLH-DSA signature over its enrolment verifies. | Card c8: `directory_sealed_by_another_root_is_refused`. Card c9: `builder_key_not_in_the_directory_is_refused`. | specified in draft cards c8 and c9 |
+| `verify-release.sh` verifies a release with only OpenSSL 3.5: digests come from `openssl dgst` (ruling C8-2). | Card c11: `verify_release_sh_runs_with_only_openssl_3_5_on_path` (a CI job with a minimal image, not a one-time check). | specified in draft card c11 |
 | Sigstore, cosign and Rekor are not in the product or its dependency graph. | `w9a-gate-promotion.md`: `test_enforce_fails_when_sigstore_or_tough_is_in_the_graph` (needs `sigstore` and `tough` in the bans block). | specified in card w9a |
 
 ### Known gaps on `main` until Phase C
@@ -308,7 +309,7 @@ cut, until Phase C is in (MASTER-PLAN, Phase C).
 | Property | Enforced by | Status |
 |---|---|---|
 | Classical cryptography appears in code only on allowlist lines that carry a boundary-register tag whose classes include the line's class. | Classical-crypto gate, `scripts/check-classical-crypto.py`, with `spec/security/chio-classical-boundary-register.v1.json` as its vocabulary. | gate |
-| Chio holds classical private keys only at register rows 1, 11 and 12. | Classical-crypto gate. See note 2. | gate |
+| Chio holds classical private keys only at register rows 1 and 12. | Classical-crypto gate. See note 2. | gate |
 | `ed25519-dalek`, `frost-*`, `ring`, `p256`, `p384`, `x25519-dalek`, `bls12_381`, `hpke`, `ml-kem` and `openssl` are absent from the dependency graph outside register rows. | Dependency bans gate, `cargo deny` with `ci-gates/pq-bans.toml`, moved into `deny.toml` by card w9a. | gate |
 | No SDK depends on a classical-only crypto package, and each general crypto library carries a register tag or `suite`. | SDK dependency check, `scripts/check-sdk-crypto-deps.py`. | gate |
 | The database driver is built with `tls-rustls-aws-lc-rs` and no other TLS feature. | TLS-constructor gate, `sqlx-provider` finding. | gate |
@@ -341,17 +342,14 @@ one exists.
    checkpoint-seal key a scope set of two schema ids. CHIO-PQ-1 section 7.2
    and SECURITY.md section 2.24 say "exactly one scope". The plan governs.
    The two spec sections need correcting.
-2. **Classical keys held.** MASTER-PLAN section 1 (corrected 2026-12-12) names
-   three classical private keys: the P-384 leaf keys (row 12), the secp256k1
-   chain-account key (row 1) and the iroh Ed25519 endpoint key (row 11).
-   CHIO-PQ-1 section 15 and SECURITY.md section 3 still say the P-384 leaf
-   keys are the only ones. The register table in CHIO-PQ-1 section 15 also
-   has 21 rows, and MASTER-PLAN section 7 has 23.
+2. **Classical keys held.** MASTER-PLAN section 1 and CHIO-PQ-1 section 16
+   name two classical private keys: the P-384 leaf keys (row 12) and the
+   secp256k1 chain-account key (row 1).
 
 ## Properties waiting on a commissioned card
 
 For chio-lead. Every property above now has an owner, mapped in
-`cards/security-properties-tests.md` on the plan branch. These 18 wait on a
+`cards/security-properties-tests.md` on the plan branch. These 11 wait on a
 card that is not written yet:
 
 - N1, remote signer on ML-DSA-87 (wave 3): accepts only a 152-byte v2
@@ -360,8 +358,6 @@ card that is not written yet:
   separate process that issuance does not wait for; never requests
   deterministic SLH-DSA; the cold-root sealer signs only its three
   statement kinds (the verifier half is in w2a).
-- N3, iroh transport (wave 4): `PeerAuthV1` gates every lane; a relayed or
-  reflected `PeerAuthV1` fails; no lane admits a peer on its Ed25519 key.
 - N4, verification results outside the keyring: the offline evidence-bundle
   verifier requires `archive-verified`; the sidecar verify routes return the
   two results.
@@ -370,9 +366,6 @@ card that is not written yet:
 - N6, receipt presentation: `chio.sd.presentation.v1` is a Subject id
   signed by the receipt's subject key; a presentation carries each receipt
   whole.
-- Phase C release cards: the manifest needs the builder signature and a
-  release seal; sequence-number rollback; release keys enrolled under the
-  cold project root; `verify-release.sh` on OpenSSL 3.5 alone.
 
 Stated limits with no bounding check: presentations hide nothing; the
 Kubernetes annotation can be copied; multi-hop delegation is same

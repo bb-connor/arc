@@ -45,9 +45,6 @@ deployment starts clean:
 - **AWS SDK links.** The AWS SDK cannot take Chio's TLS configuration. Those
   links use the SDK's own provider. This is boundary-register row 20.
   `TODO(pq-code)`: the negotiated provider and groups, card a7g.
-- **iroh links.** Federation peers authenticate with ML-DSA-87 above the
-  transport on every lane. n0 relays and DNS-over-HTTPS are off unless you
-  self-host them.
 - **Trust service listeners.** `chio trust serve --listen` (the control
   listener) and the internal listener use the Chio profile, so only Chio's
   own Rust processes reach them. Add `--web-listen`, with its own
