@@ -86,6 +86,13 @@ dashboard. `POST /v1/reputation/compare/{subject_key}` requires
 Use the authorized operator workflow on control. Do not point the browser
 at the control listener to recover the feature.
 
+Dashboard candidate `31c5051241` leaves an availability notice in the
+panel. Check `crates/products/chio-cli/dashboard/src/components/PortableReputationPanel.test.tsx`
+with and without a selected subject. Both cases require no input or
+button and no fetch. Separately verify `reputation_compare_is_404_on_web`
+in the service router tests. A disabled panel alone cannot establish
+that the server refuses the request.
+
 ## Shared Evidence API Surface
 
 The separate control route `GET /v1/federation/evidence-shares` is outside

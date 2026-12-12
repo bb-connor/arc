@@ -611,19 +611,24 @@ Database links and AWS SDK links are boundaries, not Chio listeners
 
 #### Trust web deployment checks (A7I draft)
 
-At `50fc5f0c5b`, the Docker entry script still binds control on 8940
-and configures the internal listener on 8941. The image exposes 8940
-for this service. The reference unit still probes plain HTTP on 8940.
-The candidate Unix supervisor rejects that probe for `trust serve`
-before launch. Update the unit and the listener configuration together.
-For example, use `https://localhost:8942/health` only if the web
-certificate covers `localhost` and that address reaches the intended
-service. The URL check requires HTTPS, the exact path `/health` and
-no query string. It cannot establish which service answers the probe.
+Keep rollout on hold until the listeners, deployment assets and clients
+pass together. The supervisor at `50fc5f0c5b` rejects the old plain HTTP
+probe before launching `trust serve`. Deployment candidate `27c2bf5d24`
+moves the reference unit to `https://127.0.0.1:8942/health`. The URL
+check requires HTTPS, the exact path `/health` and no query string.
+It cannot establish which service answers the probe.
 
-| Deployment surface | Required change | Acceptance check |
+The unit binds control to loopback on 8940 and web on 8942. Check that
+the web certificate covers the IP address `127.0.0.1`. A DNS name of
+`localhost` alone is insufficient. The unit supplies `web-ca` through
+`CHIO_TLS_EXTRA_ROOTS` to the supervisor and unsets it for the service
+process. Verify both the probe's trust chain and the service's separate
+trust configuration. The unit advertises a loopback origin. Remote
+clients need a reachable HTTPS origin with a matching certificate.
+
+| Deployment surface | Candidate configuration | Acceptance check |
 | --- | --- | --- |
-| `deploy/docker/chio-trust-serve.sh` | Pass the four web settings below together. Leave web disabled when unconfigured. | Inspect the executed arguments with web disabled and with two distinct certificate pairs. Require exit 64 for invalid combinations. |
+| `deploy/docker/chio-trust-serve.sh` | For TLS, pass the four web settings below together. Leave web disabled when unconfigured. | Inspect the executed arguments with web disabled and with two distinct certificate pairs. Require exit 64 for invalid combinations. |
 | `deploy/docker/Dockerfile` | Declare 8942 beside 8940 for the trust image. | Verify the intended port mapping separately. An exposed port alone does not start or publish the listener. |
 | `deploy/reference-runtime/systemd/chio-trust-control.service` | Configure web TLS and point `security supervise --ready-http` at the web listener's HTTPS `/health`. | Verify the certificate for the probe hostname. Reject plain HTTP without fallback. A deployment with web disabled cannot use this probe. |
 | Dashboard and SDKs | Use the reachable web origin. | Check the [six authorized reads](../security/http-transport.md#trust-service-listeners), tenant isolation and a 404 for control-only paths. |
@@ -635,19 +640,27 @@ use this origin. Keep cluster addressing on `--advertise-url`. A healthy
 listener alone does not show that the receipt snapshot is ready. Check
 `receiptQuerySnapshot.state` before querying.
 
-The target Docker entry script `deploy/docker/chio-trust-serve.sh` reads
+The candidate Docker entry script `deploy/docker/chio-trust-serve.sh` reads
 `CHIO_WEB_LISTEN`, `CHIO_WEB_TLS_CERT`, `CHIO_WEB_TLS_KEY` and
 `CHIO_WEB_ADVERTISE_URL`. It refuses with exit 64 when (card a7i section 3):
 
 1. one of `CHIO_WEB_TLS_CERT` and `CHIO_WEB_TLS_KEY` is set without the
    other, or either is set without `CHIO_WEB_LISTEN`;
 2. both listeners are enabled and only one certificate pair is supplied;
-3. `CHIO_WEB_TLS_CERT` equals `CHIO_TLS_CERT`;
-4. `CHIO_WEB_LISTEN` is set without `CHIO_WEB_ADVERTISE_URL`.
+3. the two certificate paths name the same file, including a symlink alias;
+4. `CHIO_WEB_LISTEN` is set without `CHIO_WEB_ADVERTISE_URL` or the
+   advertised URL is supplied without a listener.
 
-Check the mapping from environment to CLI in
-`scripts/tests/chio-trust-serve.test.sh`. These are proposed cases until
-the integrated entry script and tests are reviewed.
+Keep the control TLS profile set to `chio`. The candidate rejects
+`CHIO_TLS_PROFILE=public` on control. Do not use the demo or explicit
+plaintext cases as evidence for the TLS deployment.
+
+At `27c2bf5d24`, `scripts/tests/chio-trust-serve.test.sh` checks the
+entrypoint arguments and reference unit text. Confirm the effective
+arguments on the running service separately. The script sets the verifier
+database and passport status file under `/var/lib/chio/`. The reference
+unit uses `/var/lib/chio-trust-control/`. Check that the intended service
+identity can access the correct persistent directory after restart.
 
 | Docker setting | CLI option | Example value |
 | --- | --- | --- |
@@ -661,6 +674,16 @@ or revocation store stops startup. Remove a test store after startup
 and require 503 from affected reads without recreating it. Check that
 status resolution can read while a separate writer holds a transaction.
 Keep these checks separate from the TLS readiness probe.
+
+The read-only oracle candidate `dcc65a8d49` separates startup initialization
+from request handling. In `crates/trust/chio-revocation-oracle/tests/sqlite.rs`,
+`read_only_never_creates_or_stamps_a_database` checks missing and empty
+databases. `read_only_replays_during_a_write_and_refuses_mutations` checks
+the last committed root during an uncommitted deletion, rejection of
+direct writes and refusal before a mutation callback runs. At the HTTP
+boundary, `web_get_routes_never_create_a_store` checks the missing oracle
+first. Require 503 with `trust_web_store_unavailable: passport_revocation`
+and no replacement file. Then check the four verifier reads independently.
 
 #### Candidate test coverage
 
