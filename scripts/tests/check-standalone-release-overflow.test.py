@@ -33,6 +33,8 @@ class ShippingOverflowContract(unittest.TestCase):
 
     def test_environment_override_cannot_turn_trapping_into_a_success(self):
         environment = os.environ.copy()
+        # Encoded flags take precedence over the RUSTFLAGS mutation below.
+        environment.pop("CARGO_ENCODED_RUSTFLAGS", None)
         environment["RUSTFLAGS"] = environment.get("RUSTFLAGS", "") + " -C overflow-checks=off"
         result = self.run_gate(ROOT / "sdks/lambda/chio-lambda-extension/Cargo.toml", environment)
         self.assertEqual(result.returncode, 1)
@@ -81,7 +83,15 @@ class ShippingOverflowContract(unittest.TestCase):
             (work / ".cargo/config").write_text(
                 '[build]\nrustflags=["-C", "overflow-checks=off"]\n'
             )
-            result = self.run_gate(manifest)
+            # Exercise the fixture's build.rustflags even when CI supplies
+            # higher-priority compiler flags. Keep the shipping probe unchanged.
+            environment = os.environ.copy()
+            for name in list(environment):
+                if name in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"} or (
+                    name.startswith("CARGO_TARGET_") and name.endswith("_RUSTFLAGS")
+                ):
+                    del environment[name]
+            result = self.run_gate(manifest, environment)
         self.assertEqual(result.returncode, 1)
         self.assertIn("disabled overflow trapping", result.stderr)
 
