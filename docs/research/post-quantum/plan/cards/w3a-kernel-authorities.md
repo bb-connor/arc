@@ -151,6 +151,10 @@ Grep run: `canonical_json_bytes(` over a signed artifact, `digest(self)`, `sha25
 
 `receipt_body_ref(receipt) = SHA-256("chio.kernel.receipt-body-ref.v1\0" ‖ canonical(receipt.body()))` and the same for `ChildRequestReceipt::body()` under `chio.kernel.child-receipt-body-ref.v1\0`. `ChioReceipt::body()` exists at `chio-core-types/src/receipt/body.rs:459`, `ChildRequestReceipt::body()` at `lineage.rs:182`. A reference is always checked together with a signature verify under a resolved key; a body ref alone is never evidence.
 
+### N6 producer handoff
+
+Audit the signing queue and retry boundaries at `1189e74770`, under `src/kernel/`: `signing_task.rs:212,1002-1028`, `effect_obligation.rs:534`, `effect_obligation/recovery.rs:479`, `kernel_drop_guard.rs:433`, `responses/receipt_persistence.rs:120`, `session_ops/protocol_refusal.rs:262` and `session_ops/reports.rs:137`. Classify each path by the presence of verified effective capability evidence. Pass the bound subject through queueing and recovery with the original operation and tenant. Never synthesize a subject on a denial, report or legacy record that lacks this evidence. Test the same subject and ID through direct, queued and recovered signing, and refuse presentation after a tenant or subject substitution. Follow [W2c](w2c-kernel-core.md) and [N6](f2-disclosure.md).
+
 ## 4. Plan corrections that apply
 
 - 5.2: `KernelAuthorities` with one `RoleSigner` per authority, at wave 3. This card.

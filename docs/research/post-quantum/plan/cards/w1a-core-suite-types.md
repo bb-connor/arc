@@ -200,6 +200,12 @@ Test files in the crate, grouped by what happens to them.
 
 A1b is cancelled (section 10). Its Rust scope is already inside the rewrite of 3.2: `SigningAlgorithm`, the P-256, P-384 and hybrid forms and their prefix parsing cannot survive it. Outside this crate, the tests that build such keys (inventory in `a1b-delete-alt-key-types.md` section 3, "crates/kernel" and "Other crates") are deleted by the wave that makes each crate compile, with `refs #2054`; this card deletes only those in `chio-core-types`. The wrapper vector file, its generator and the SDK ECDSA verifier are in the inventory too; they are not this card's (wave 8 and the SDK wave, steward ruling).
 
+### N6 receipt projection (00:01 ET)
+
+At `1189e74770`, `src/receipt/body.rs:106,177-247` and `src/receipt/signing.rs:100-154` share the receipt ID input between hashing and signing. Apply [F1 section 5.5](f1-kernel-artifacts.md) and [N6](f2-disclosure.md) to the record, body, both conversions and signed input together. Require the verified effective capability subject on every presentable receipt. No fallback to the Receipt signer, agent text or metadata.
+
+Signing preparation folds the original caller nonce into metadata before computing the ID. Do this once, after binding the verified subject. On verification or reload, compute `chio_receipt_id` on the stored validated body directly. Never pass a finished ID back through `bind_receipt_signing_nonce`. The caller nonce and the short-lived verifier challenge for N6 are distinct. Test empty and nonempty original nonces, object and non-object metadata, equivalent re-signatures and a changed subject with every other input fixed. Require stable IDs through reload and reject stale IDs, stale signatures and subjectless presentations.
+
 ## 4. Plan corrections that apply
 
 - Master plan section 3 and 3.1 in full; they override `ws1-core-suite.md` wherever the two differ.
