@@ -4,16 +4,26 @@ These notes are for people who run Chio. They list what an operator must do,
 or must expect, when moving to a release built on the single post-quantum
 suite `chio-pq-1`. The normative text is [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).
 
-`TODO(pq-code)` marks an option name or behaviour that a card fixes. Each
-marker names its card.
+`TODO(pq-code)` marks an option name or behaviour that a card fixes. These
+notes describe the target deployment. A candidate revision identifies a
+source snapshot, without implying that it has merged or shipped.
 
 ## 1. Nothing from an earlier release is read
 
 The suite has no reader for data written under an earlier release, so a new
 deployment starts clean:
 
-- **Keys.** Generate new keys. Every signing key is an ML-DSA-87 key stored
-  as its 32-byte seed. Ed25519, P-256, P-384 and hybrid key files are refused.
+- **Keys.** Generate independent ML-DSA-87 role keys. Store each role key
+  as its 32-byte seed in the [role-bound seed file](pq-deployment.md).
+  Keep the SLH-DSA cold root and seal keys separate. A public TLS listener
+  may use a P-384 certificate key only for TLS.
+- **Key text.** Preserve the exact bytes of `pk1.` public keys and `sig1.`
+  signatures. Never trim, re-pad or case-fold text. The decoder checks
+  total byte length before the expected label, then canonical unpadded
+  base64url including unused bits, decoded length and key validity.
+  See `crates/core/chio-core-types/src/crypto/wire.rs` at `4a714068aa` and
+  `wrong_label_padding_whitespace_and_case_are_refused` in
+  `tests/crypto_wire_bounds.rs` in that crate.
 - **Stores.** Receipt, capability, authority and key-log stores from an
   earlier release do not open. Export anything you need to keep before you
   upgrade. The export is not re-importable; keep it as an external record.
@@ -25,17 +35,18 @@ deployment starts clean:
 
 ## 2. TLS
 
-- **Listeners default to the Chio profile.** A listener speaks TLS 1.3 with
-  pure `MLKEM1024` and ML-DSA-87 certificates unless you opt in to the public
-  profile. Opt in only for listeners that browsers or other third parties
-  reach. Public listeners use a P-384 leaf key and WebPKI.
-  `TODO(pq-code)`: option name, cards a7a and a7e.
-- **Trust roots for outbound TLS.** Outbound connections to third parties
-  trust the Mozilla root set plus the roots you pass explicitly. The
-  operating system's trust store is not read. If you use a corporate or
-  private root, add it by flag or configuration. A connection to a server
-  under an unknown root fails, and the error says how to add the root.
-  `TODO(pq-code)`: option names, cards a7a and a7e.
+- **Select a listener profile.** For TLS on `chio api protect`, `chio start`
+  and `chio mcp serve-http`, set `--tls-cert`, `--tls-key` and an explicit
+  `--tls-profile` (card a7c). Choose `chio` for Rust peers using TLS 1.3,
+  pure `MLKEM1024` and ML-DSA-87 certificates. Choose `public` for browsers
+  and third-party clients using hybrid exchange, WebPKI and a P-384 leaf.
+  See [listener profiles](../security/http-transport.md).
+- **Trust roots for outbound TLS.** Card a7e specifies the Mozilla roots
+  plus an optional PEM bundle at the path in `CHIO_TLS_EXTRA_ROOTS` for
+  external clients. The bundle must contain 1 to 64 certificates and fit
+  in 2 MiB. A corporate root in the operating system store alone does not
+  qualify. Confirm that the deployed client implements a7e before relying
+  on this setting.
 - **Database links.** The database driver negotiates its default groups.
   It prefers `X25519MLKEM768` but can fall back to a classical group if the
   server offers nothing else, and the negotiated group cannot be checked.
@@ -47,8 +58,9 @@ deployment starts clean:
   `TODO(pq-code)`: the negotiated provider and groups, card a7g.
 - **Trust service listeners.** `chio trust serve --listen` (the control
   listener) and the internal listener use the Chio profile, so only Chio's
-  own Rust processes reach them. Add `--web-listen`, with its own
-  public-profile certificate, if browsers, wallets, third parties or SDK
+  own Rust processes reach them. The command refuses `--tls-profile public`.
+  Add `--web-listen`, `--web-tls-cert`, `--web-tls-key` and
+  `--web-advertise-url` if browsers, wallets, third parties or SDK
   receipt-query clients must reach the service. Without it there is no such
   surface.
   - The web listener carries the dashboard, the routes that take no Chio
@@ -57,12 +69,17 @@ deployment starts clean:
   - SCIM provisioning (create and delete user) is an operator write, so it
     stays on the control listener. An external identity provider cannot
     reach it after the cutover.
-  - Followers forward requests to the leader's control listener, so every
-    forwardable route is served on the control listener as well as on the
-    web listener.
-  `TODO(pq-code)`: specified in card a7i, not built.
-- **Kubernetes admission webhook.** TLS 1.3 only. It refuses to start
-  without a certificate. `TODO(pq-code)`: specified in card a8v, not built.
+  - Operator writes forward over control. Public passport challenge
+    forwarding uses an authenticated internal peer route (card a7i).
+  `TODO(pq-code)`: verify the three listeners against the a7i implementation.
+- **Kubernetes admission webhook.** Set both `TLS_CERT_FILE` and
+  `TLS_KEY_FILE`. Missing either stops startup with
+  `webhook_tls_unconfigured`. The webhook requires TLS 1.3.
+  At a8v revision `557792effc`, the tests in
+  `sdks/k8s/webhooks/admission_test.go` cover refusal without a certificate
+  (`TestRunServerRefusesWithoutCertificate`), rejection of TLS 1.2
+  (`TestTLS12ClientIsRefused`) and acceptance of TLS 1.3
+  (`TestTLS13ClientIsServed`).
 
 ## 3. Tokens and capabilities over HTTP
 
@@ -104,12 +121,11 @@ deployment starts clean:
   - Configure the replay authority for each client in a file. Pass it with
     `--replay-authority-file` or `CHIO_DPOP_REPLAY_AUTHORITY_FILE`. It has
     no default, and the client commands never fetch it.
-  - Run the sidecar as exactly one replica for the alpha. Handles are held
-    per process. `chio api protect` refuses to start with more than one
-    declared replica until a PostgreSQL handle store exists. Declaring fewer
-    replicas than are actually running allows proof replay, so never run
-    more copies than you declare. `TODO(pq-code)`: card a8n specifies the
-    replica check. It is specified and not built.
+  - Run exactly one sidecar replica, including during updates. A local
+    SQLite store can preserve handles across restarts but cannot coordinate
+    replicas. A second live instance can accept a replay even if the
+    declared count is one. `TODO(pq-code)`: verify that a8n refuses
+    `--declared-replicas` above one, with or without a handle database.
   - Scripts use two commands. `HANDLE=$(chio capability present ...)` runs
     once. `PROOF=$(chio capability prove ...)` runs directly before each
     request. The request sends `X-Chio-Capability: $HANDLE` and
@@ -117,15 +133,13 @@ deployment starts clean:
     `chio proof` already names bundle verification.
   - `TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes and
     commands. They are specified and not yet shipped.
-- **OAuth access tokens** from the local authorization server are opaque
-  handles held in memory:
-  - A restart invalidates every outstanding token. Clients must obtain a new
-    one.
-  - Replicated edges do not share tokens. A client must use the edge that
-    issued its token, or obtain a new one.
-  - A handle is bound to its grant's proof key. An unbound bearer handle
-    needs an explicit opt-in flag and is accepted on loopback only.
-    `TODO(pq-code)`: flag name, from the OAuth handle card.
+- **Local OAuth.** On a8b (`bc38bb45f2`), enable the embedded authorization
+  server with `chio mcp serve-http --auth-local-server`. Its opaque handles
+  live in the issuing process. Route a client back to that edge and obtain
+  a fresh token after restart or failover. A grant normally requires sender
+  binding. The explicit `--auth-allow-unbound-local-tokens` exception works
+  only on a loopback listener. The local server publishes no JWKS.
+  See the [MCP authorization audit](../security/mcp-edge-authorization-audit.md).
 - **Size.** A receipt is about 6 KB and a capability at delegation depth 3 is
   about 25 KB. Raise request-body limits on proxies in front of Chio if they
   are below 256 KiB.
@@ -135,15 +149,30 @@ deployment starts clean:
 - **One key per role.** Each authority role has its own key. A single-node
   deployment may derive all role keys from one root seed. Production
   deployments use independent keys.
-- **Cold root.** A deployment that wants archive-verified evidence pins one
-  SLH-DSA cold root, kept offline. It enrols the operator key and delegates
-  the checkpoint-seal key.
-- **Checkpoint sealer.** Run the sealer as its own process. It seals a
-  checkpoint head about hourly, at clean shutdown and on demand before an
-  evidence export. Checkpoint issuance does not wait for it.
-- **Verification results.** Verifiers report `signature-verified` or
-  `archive-verified`. Offline evidence bundles require `archive-verified`,
-  which needs a consistency proof to a sealed head.
+- **Recovery.** Pin separate keys for key-log quorum actions, authority
+  recovery, semantic root recovery and flow recovery. Losing the authority
+  recovery pin must stop recovery even if the signature would otherwise
+  verify. Never substitute a Capability key. See
+  `recovery_and_capability_refuse_every_cross_role_signature` and
+  `missing_recovery_root_refuses_valid_signature_after_reload` in
+  `crates/core/chio-core-types/tests/role_signer.rs` at `9897f9d648`.
+- **Cold root.** Before accepting Genesis, derive the log id from its
+  canonical unsigned body. Verify the bootstrap key's out-of-log enrolment
+  for that id under the independently pinned offline cold root. Check the
+  bootstrap signature and accept Genesis at tree size one. Keep a separate
+  checkpoint operator key.
+- **Checkpoint sealer.** Run the sealer separately. At sealing, check the
+  latest trusted local Receipt log head against the witnessed history.
+  Both signatures must cover the same log id, checkpoint hash and positive
+  tree size in `receipt_key_log`. Receipt count cannot replace tree size.
+  The seal key needs a grant for that specific log. Its valid interval
+  includes the grant position and excludes the revocation position.
+- **Verification results.** Preserve the exact signed head and its
+  consistency proof to sealed history for offline verification. A later
+  head or a grant issued after the artifact cannot establish that the
+  original checkpoint was covered. Hold `archive-verified` until the
+  same-log checks, delegation vectors and independent review are complete.
+  Release seals have a separate scope.
 - **Revocation.** An unsealed revocation is provisional until the next
   sealed head. For an emergency stop of an active key, use `Suspend`, signed
   by the recovery quorum.
@@ -164,7 +193,7 @@ deployment starts clean:
 ## 5. Contracts
 
 This section covers the escrow, bond vault and anchor contracts. The
-normative text is section 14 of the spec. `TODO(pq-code)`: specified, not
+normative text is section 15 of the spec. `TODO(pq-code)`: specified, not
 built. Cards c1, c2, c3, c4 and c7 build it.
 
 - **Release keys.** Each escrow and each bond gets its own LM-OTS release
@@ -178,9 +207,13 @@ built. Cards c1, c2, c3, c4 and c7 build it.
   - A beneficiary verifies the offer before performing. It pins the
     `operatorKeyId` it reads from the terms on chain, and checks that the
     on-chain terms equal the offered terms.
-- **No operator check on chain.** Creating an escrow or locking a bond does
-  not consult any registry. The depositor's offer check is the only operator
-  check. A depositor that skips it has no other protection.
+- **Bond allocation.** Match the configured operator to the verified offer
+  and finalized vault terms. Reject an operator change for an immutable
+  vault. Pin the seller and observer separately. Require authenticated
+  evidence for the held amount on the same chain, contract, vault,
+  allocation, denomination and finalized snapshot. Reject absent, stale
+  or mismatched evidence. Never substitute zero. Historical confirmation
+  uses the original pins and terms and must never dispatch the action again.
 - **The release secret store.** The operator keeps one store per master
   secret. It records each issued key and the one message each key signs. It
   refuses a database file restored from an earlier copy. A whole-volume
@@ -213,6 +246,22 @@ built. Cards c1, c2, c3, c4 and c7 build it.
   needs the ML-DSA-87-signed checkpoint for that root.
 - **New deployment.** The contracts change their interfaces. Deploy the new
   contract set.
+
+### Channel reservations and workflow purchases
+
+These are cutover requirements pending implementation and independent
+review. The channel funding authority, reservation authority and release
+publisher need separate pins. Require both the payer and reservation
+authority signatures under their own domains on identical canonical
+reservation bytes. Verify the ordered party bindings and replay context.
+A missing signature, shared key or substituted payer invalidates the pair.
+
+For a workflow purchase, bind the expected workflow and capability to the
+canonical result excluding signatures and sidecars. Check each required
+vendor against its independently pinned identity and enforce the full
+threshold policy. Reject duplicate, foreign or unpinned signers. Keep the
+existing buyer path until positive and negative buyer tests qualify the
+replacement.
 
 ## 6. Releases
 

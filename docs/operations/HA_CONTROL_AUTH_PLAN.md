@@ -2,20 +2,17 @@
 
 ## Goal
 
-Move Chio from:
+Plan a replicated trust-control cluster with write failover and shared
+budget state. Multiple MCP edges may use that cluster. Their local OAuth
+handles remain process-local. An edge failover therefore requires a new
+local token even if the control cluster remains healthy.
 
-- one shared trust-control service with optional OAuth metadata discovery
+The embedded operator-controlled server is distinct from a hosted,
+multi-user authorization product. The latter still requires an ADR.
 
-to:
+## Historical baseline
 
-- a replicated trust-control cluster with write failover and shared budget state
-- hosted MCP edges that can advertise metadata while OAuth AS product work
-  remains blocked pending ADR
-- a deployment model that is usable across multiple MCP edge nodes without shared local files
-
-## Current Baseline
-
-As shipped before this rewrite:
+Before this rewrite:
 
 - `chio trust serve` centralized authority, revocations, and receipts behind one HTTP service
 - hosted MCP edges could use that service through `--control-url` and `--control-token`
@@ -31,9 +28,9 @@ As shipped before this rewrite:
 The code already has the right seams:
 
 - kernel extension points for `CapabilityAuthority`, `ReceiptStore`, `RevocationStore`, and now `BudgetStore`
-- CLI/runtime construction concentrated in `crates/products/chio-cli/src/main.rs`
+- CLI dispatch and runtime wiring in `crates/products/chio-cli/src/cli/`
 - hosted HTTP auth and admin behavior concentrated in `crates/protocol/chio-mcp-remote/src/remote_mcp/`
-- control-plane HTTP client and server behavior concentrated in `crates/platform/chio-control-plane/src/trust_control.rs`
+- control-plane HTTP client and server behavior in `crates/platform/chio-control-plane/src/trust_control/`
 
 The rewrite should preserve those seams instead of inventing a second trust model.
 
@@ -53,26 +50,37 @@ This is not full consensus. It is a deterministic leader plus repair loop. The g
 
 ### 2. Leader rule
 
-The write leader is the lexicographically smallest healthy advertised URL in the cluster membership set, ranking nodes that advertise signing custody first.
+At `2949907fc5`, `compute_cluster_consensus_locked` in
+`trust_control/cluster/consensus.rs` requires a reachable majority.
+It prefers nodes advertising signing custody, breaking ties by the
+lexicographically smallest advertised URL. Without quorum there is no
+leader. A valid authority lease requires both quorum and an unexpired
+lease. Signing custody alone cannot authorize a write. See
+`final_f11_clustered_signing_custodian_requires_quorum_and_leader_confirmation`
+in `trust_control/cluster_and_reports_tests/authority_clock_contract.rs`.
 
-Why:
-
-- deterministic
-- no external coordinator
-- easy to explain and test
-- automatic failover when the current leader becomes unhealthy
-
-Health is based on successful control-peer syncs and local self-health.
+A two-node cluster needs both nodes. For a one-node outage, plan at
+least three nodes, with signing custody available on a surviving node.
+Test actual failover and quorum loss separately.
 
 ### 3. Replication model
 
 Replication is state-specific:
 
-- authority: replicated as signed authority snapshots including the current signing seed, generation, rotated timestamp, and trusted key history
+- authority: replicate signed public verification state (public key, generation, rotation time and trusted key history). Signing seeds stay with their custodians
 - revocations: replicated as idempotent records
 - tool receipts: replicated as idempotent append-only records
 - child receipts: replicated as idempotent append-only records
 - budgets: replicated as monotonic usage records keyed by capability/grant
+
+At `2949907fc5`, `AuthoritySnapshot` in
+`crates/kernel/chio-kernel/src/authority.rs` contains the public state.
+`SignedAuthoritySnapshot` in `authority/replication.rs` adds a proof
+rooted in an independently pinned anchor. A peer's service token alone
+cannot authorize that chain. The test
+`lifecycle_and_snapshot_refuse_unwrapped_and_foreign_id_signatures` in
+`authority/replication/clock_policy_tests.rs` exercises signature-domain
+refusals. Replicating this state does not provision a replacement signer.
 
 The control plane keeps periodic repair syncs even after forwarding writes, so missed updates converge after transient peer failures.
 
@@ -87,61 +95,47 @@ Rules:
 - budget increments are leader-routed so exhaustion semantics remain strong across nodes
 - replicated followers merge budget usage by max observed invocation count per `(capability_id, grant_index)`
 
-### 5. Hosted auth-server behavior
+### 5. Embedded authorization server
 
-This section is reference scaffolding only. OAuth AS product work remains
-blocked until a dedicated ADR or equivalent decision note is accepted. The
-current runtime must stay feature-gated, seed-file gated, and scope-clamped.
+In the a8b candidate at `bc38bb45f2`, `chio mcp serve-http` takes
+`--auth-local-server`. This mode supports authorization code with S256
+PKCE, token exchange, protected-resource metadata and authorization-server
+metadata. Register exact client redirect URIs. The consent page confirms
+approval of a request but does not authenticate the person approving it.
+The configured `--auth-subject` supplies the subject. Restrict the
+endpoint to a local or operator-controlled deployment.
 
-`chio mcp serve-http` may gain a hosted OAuth authorization server when
-configured with a local auth signing seed after that decision gate.
+### 6. Token format and node affinity
 
-Supported flows:
+The embedded server issues 32 random bytes as an opaque handle. In
+`remote_mcp/oauth/token_store.rs`, `LocalTokenStore` holds claims in
+memory under the SHA-256 digest of the handle bytes. Send requests to the
+issuing edge. A restart or a switch to another edge requires fresh
+authorization. Trust-control replication does not replicate this map.
 
-- authorization code with PKCE (`S256`)
-- token exchange
-- JWKS publication
-- protected-resource metadata
-- authorization-server metadata
+The store checks both the local deadline and wall-clock expiry, then the
+sender constraint. Unbound grants are refused by default. The explicit
+`--auth-allow-unbound-local-tokens` exception is loopback-only. The resource
+server checks issuer, audience or resource, and required scopes against
+stored claims. Token exchange resolves the subject handle through the
+same store.
 
-This auth server is intentionally self-hosted and single-subject by default:
+The local server publishes no access-token signing key. Its
+`/oauth/jwks.json` route returns 404 and its authorization-server metadata
+omits `jwks_uri` and `introspection_endpoint`. This does not change the
+verification of external identity-provider JWTs.
 
-- authorization approvals are operator-approved through a minimal browser form
-- the resulting access token subject comes from explicit hosted auth configuration
+Candidate test references under `crates/protocol/chio-mcp-remote/src/remote_mcp/`:
 
-That keeps the implementation self-contained while still giving MCP clients a real standards-aligned flow.
+- `hosted_tests/auth_flows.rs` checks discovery in `local_jwks_route_is_gone`
+  and the loopback restriction in
+  `unbound_grant_is_refused_with_the_flag_on_a_non_loopback_listener`.
+- `tests/local_token_store.rs` covers node isolation in
+  `token_exchange_refuses_a_handle_from_another_server` and sender binding
+  in `sender_bound_handle_is_checked_on_every_lookup`.
 
-### 6. Token format
-
-Access tokens are opaque 32-byte random handles. The authorization server
-stores the grant's claims and binds each handle to the grant's `cnf`. It does
-not issue a JWS that the same process signs and later verifies
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17).
-
-The stored claims include:
-
-- `iss`
-- `sub`
-- `aud`
-- `scope`
-- `client_id`
-- `exp`
-- `iat`
-- optional `resource`
-
-The hosted MCP resource server looks the handle up on every request and
-enforces:
-
-- that the handle exists and its `cnf` binding matches the presenter
-- issuer
-- audience/resource binding
-- expiry / not-before
-- required scopes when configured
-
-Any JWT that Chio itself issues uses RFC 9964 JOSE (`kty` `AKP`, `alg`
-`ML-DSA-87`, `kid` equal to the signing key's KeyId) ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-section 4). `TODO(pq-code)`: confirm whether `/oauth/jwks.json` stays once
-access tokens are handles, and which artifact it would then publish.
+See the [authorization audit](../security/mcp-edge-authorization-audit.md)
+for the historical run and the candidate's outstanding checks.
 
 ### 7. Client failover
 
@@ -185,7 +179,7 @@ Deliverables:
 Acceptance:
 
 - two trust services can converge without shared files
-- writes through either node survive leader loss after failover
+- writes survive leader loss when a majority and signing custody remain available
 - a restarted follower catches up from the leader
 
 ### C. Control clients and runtime wiring
@@ -202,58 +196,44 @@ Acceptance:
 - `chio check` and hosted MCP nodes enforce one shared budget across nodes
 - the same CLI invocation can survive a dead first control URL
 
-### D. Deferred hosted authorization server
+### D. Hosted authorization boundary
 
-Blocked follow-up. These deliverables are not part of the current accepted
-plan until a dedicated OAuth AS ADR or equivalent decision note is accepted.
-
-Deliverables:
-
-- local auth signing seed configuration
-- `/oauth/authorize`
-- `/oauth/token`
-- `/oauth/jwks.json`
-- PKCE verification
-- token-exchange verification and issuance
-- scope enforcement during remote MCP admission
-
-Acceptance:
-
-- an auth-code flow produces a working access token for the hosted MCP resource
-- token exchange produces a resource-bound access token
-- wrong audience, missing scope, bad PKCE, and expired codes are rejected
+Validate the embedded flow independently of control-plane HA. Exercise
+code exchange, sender binding, token expiry and refusal by another edge.
+Verify that a valid handle still cannot satisfy an unrelated resource
+or a missing scope. A hosted multi-user service or shared issuer would
+need its own decision and validation plan.
 
 ### E. Distributed validation
 
 Deliverables:
 
-- two-node trust-control failover tests
+- two-node quorum-loss refusal tests and three-node failover tests
 - replication/catch-up tests
 - shared-budget cross-node tests
-- hosted auth-code flow tests after the ADR gate
-- hosted token-exchange tests
+- embedded authorization-code flow tests
+- embedded token-exchange tests across two isolated edges
 
 Acceptance:
 
 - full workspace tests pass
-- the distributed-control service can lose one control node without losing correctness for subsequent requests
+- the service continues with a surviving majority and refuses writes when quorum is lost
 
 ## Operational Model After This Rewrite
 
 Recommended deployment shape:
 
-- two or more `chio trust serve` nodes
+- three or more `chio trust serve` nodes for single-node failover
 - one local SQLite dataset per control node
 - short peer replication interval
 - hosted MCP nodes configured with a cluster `--control-url` list
-- hosted auth enabled only after the ADR gate with a dedicated auth signing seed
-  and public base URL
+- explicit routing to the issuing edge for local OAuth handles
 
 Recommended security stance:
 
 - separate service and admin bearer tokens
-- dedicated auth signing seed, distinct from the capability authority
-- HTTPS in front of both the control plane and hosted MCP/auth plane
+- separate custody of kernel receipt and capability authority seeds
+- Chio-profile TLS for control peers and public-profile TLS for browser-facing MCP listeners (see [listener transport](../security/http-transport.md))
 - shared budget state enabled for any multi-node deployment
 
 ## Explicit Non-Goals
@@ -266,5 +246,5 @@ This rewrite still does not attempt:
 - dynamic user login / identity-provider federation
 
 Those remain follow-on work. The current goal here is strong single-region HA
-and shared-budget behavior; hosted OAuth AS behavior remains blocked pending
-ADR.
+and shared-budget behavior; a hosted multi-user authorization service remains
+subject to an ADR.
