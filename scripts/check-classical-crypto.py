@@ -109,8 +109,19 @@ def may_match(text: str) -> bool:
     return any(literal in lowered for literal in LITERALS)
 
 
-# Seed tags for keys not yet in the allowlist. First match wins; everything
-# else is `cutover`. The owner moves rows to register tags by hand.
+# Seed tags for keys not yet in the allowlist. A prefix is a directory or one
+# exact file. First match wins; everything else is `cutover`. The owner moves
+# rows to register tags by hand, and --print keeps a tag once it is committed.
+#
+# The seeds are narrow on purpose (second-reviewer ruling):
+# - Sigstore verification in chio-attest-verify is not a TEE quote chain, and
+#   Rekor is deleted in the cutover, so it stays cutover.
+# - In chio-custody-hw only the App Attest and Play Integrity verifiers are a
+#   boundary (register row 7), and only the passkey verifier is WebAuthn
+#   (row 6). Capability minting with classical backends is deleted.
+# - In chio-federation-transport-iroh the Ed25519 key may only be the endpoint
+#   address (D2(d)), so only identity.rs is seeded. Admission, catch-up, the
+#   lanes and the examples move to PeerAuthV1 and ExemptDsse.
 SEEDS: tuple[tuple[tuple[str, ...], frozenset[str], str], ...] = (
     (
         (
@@ -125,6 +136,11 @@ SEEDS: tuple[tuple[tuple[str, ...], frozenset[str], str], ...] = (
     ),
     (("crates/economy/chio-link/",), frozenset({"secp256k1"}), "oracle-price-feed"),
     (
+        ("crates/trust/chio-attest-verify/src/sigstore/",),
+        frozenset({"ecdsa-nist", "rsa"}),
+        common.CUTOVER_TAG,
+    ),
+    (
         (
             "crates/trust/chio-attest-verify/",
             "crates/trust/chio-tee/",
@@ -133,8 +149,23 @@ SEEDS: tuple[tuple[tuple[str, ...], frozenset[str], str], ...] = (
         frozenset({"ecdsa-nist", "rsa"}),
         "tee-quote-chain",
     ),
-    (("crates/trust/chio-custody-hw/",), frozenset({"ecdsa-nist"}), "webauthn-es256"),
-    (("crates/trust/chio-federation-transport-iroh/",), frozenset({"ed25519"}), "iroh-endpoint-ed25519"),
+    (
+        (
+            "crates/trust/chio-custody-hw/src/attestation/app_attest.rs",
+            "crates/trust/chio-custody-hw/src/attestation/google_root.rs",
+            "crates/trust/chio-custody-hw/src/attestation/play_integrity.rs",
+            "crates/trust/chio-custody-hw/tests/attestation_app_attest.rs",
+            "crates/trust/chio-custody-hw/tests/attestation_play_integrity.rs",
+        ),
+        frozenset({"ecdsa-nist", "rsa"}),
+        "mobile-app-attest",
+    ),
+    (("crates/trust/chio-custody-hw/src/verifier.rs",), frozenset({"ecdsa-nist"}), "webauthn-es256"),
+    (
+        ("crates/trust/chio-federation-transport-iroh/src/identity.rs",),
+        frozenset({"ed25519"}),
+        "iroh-endpoint-ed25519",
+    ),
 )
 
 

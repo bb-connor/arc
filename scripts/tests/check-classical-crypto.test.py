@@ -182,9 +182,21 @@ class ClassicalCryptoGateTests(unittest.TestCase):
         self.write("crates/trust/chio-custody-hw/src/verifier.rs", "use p256::PublicKey;\n")
         self.write("crates/economy/chio-link/src/feed.rs", "ecrecover(digest, sig)\n")
         self.write("crates/plain/src/lib.rs", "let alg = \"RS256\";\n")
+        self.write("crates/trust/chio-custody-hw/src/attestation/app_attest.rs", "verify_es256(x5c)\n")
+        self.write("crates/trust/chio-custody-hw/src/mint.rs", "// P-256 backend\n")
+        self.write("crates/trust/chio-attest-verify/src/sigstore/tests.rs", "PKCS_ECDSA_P256_SHA256\n")
+        self.write("crates/trust/chio-attest-verify/src/tdx.rs", "ecdsa quote\n")
+        self.write("crates/trust/chio-federation-transport-iroh/src/identity.rs", "Ed25519 endpoint id\n")
+        self.write("crates/trust/chio-federation-transport-iroh/src/admission.rs", "Ed25519 admission\n")
         self.allow([("crates/registry/src/lib.rs", "ecdsa-nist", 1, "registry-provenance")])
         printed = {(row[0], row[1]): (row[2], row[3]) for row in self.printed()}
         self.assertEqual(printed, {
+            ("crates/trust/chio-custody-hw/src/attestation/app_attest.rs", "ecdsa-nist"): ("1", "mobile-app-attest"),
+            ("crates/trust/chio-custody-hw/src/mint.rs", "ecdsa-nist"): ("1", "cutover"),
+            ("crates/trust/chio-attest-verify/src/sigstore/tests.rs", "ecdsa-nist"): ("1", "cutover"),
+            ("crates/trust/chio-attest-verify/src/tdx.rs", "ecdsa-nist"): ("1", "tee-quote-chain"),
+            ("crates/trust/chio-federation-transport-iroh/src/identity.rs", "ed25519"): ("1", "iroh-endpoint-ed25519"),
+            ("crates/trust/chio-federation-transport-iroh/src/admission.rs", "ed25519"): ("1", "cutover"),
             ("crates/registry/src/lib.rs", "ecdsa-nist"): ("2", "registry-provenance"),
             ("crates/trust/chio-custody-hw/src/verifier.rs", "ecdsa-nist"): ("1", "webauthn-es256"),
             ("crates/economy/chio-link/src/feed.rs", "secp256k1"): ("1", "oracle-price-feed"),
