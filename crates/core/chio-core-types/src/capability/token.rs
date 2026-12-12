@@ -19,9 +19,9 @@ use super::aggregate_invocation::{
 };
 use super::attenuation::{
     scope_hash, validate_attenuation_proof, validate_delegable_attenuation,
-    validate_delegation_chain, validate_delegation_keys, validate_linked_scope,
-    validate_steps_reflected_in_child, verified_witness_parent, Attenuation, AttenuationProof,
-    AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
+    validate_delegation_chain, validate_delegation_keys, validate_first_hop_declarations,
+    validate_linked_scope, validate_steps_reflected_in_child, verified_witness_parent, Attenuation,
+    AttenuationProof, AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
 use super::cumulative_approval::{
@@ -568,6 +568,53 @@ impl CapabilityToken {
     /// Signature checks require the external pin passed to [Self::verify_signature].
     pub fn validate_schema(&self) -> Result<()> {
         self.signing_body().validate_schema(self.keys.as_ref())
+    }
+
+    /// Check an ordinary token against an independently pinned issuer scope.
+    ///
+    /// Call after verifying the issuer signature. Replay the same link,
+    /// declaration and grant checks as ordinary issuance, even for tokens
+    /// signed outside the issuance API. Plain chains must preserve the exact
+    /// pinned scope at every hop. Recursive narrowing and cumulative family
+    /// transitions require separately authenticated parent evidence.
+    pub fn validate_ordinary_scope(&self, trusted_scope_hash: &ScopeHash) -> Result<()> {
+        self.signing_body()
+            .validate_issuance(self.keys.as_ref(), Issuance::Ordinary)?;
+        if self.requires_chain_binding() {
+            if let Some(first) = self.delegation_chain.first() {
+                if &first.scope_hash != trusted_scope_hash {
+                    return Err(Error::DelegationChainBroken {
+                        reason: "delegation chain link 0 scope_hash does not match trust root scope hash".into(),
+                    });
+                }
+            }
+            self.validate_chain_binding(trusted_scope_hash)
+        } else if &scope_hash(&self.scope)? != trusted_scope_hash {
+            Err(Error::AttenuationViolation {
+                reason: "plain capability scope differs from the pinned issuer scope".into(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Check the reductions declared by both signers on one authenticated hop.
+    ///
+    /// The verifier must independently authenticate the two tokens and link,
+    /// bind their identities and scopes, and check grant coverage and time.
+    /// Apply this at each transition when a complete signed lineage is available.
+    pub fn validate_hop_declarations(&self, parent: &CapabilityToken) -> Result<()> {
+        let link = self
+            .delegation_chain
+            .last()
+            .ok_or_else(|| Error::DelegationChainBroken {
+                reason: "a signed transition requires a delegation link".into(),
+            })?;
+        validate_first_hop_declarations(parent, &self.scope, self.expires_at, &link.attenuations)?;
+        if let Some(steps) = &self.scope_attenuations {
+            validate_first_hop_declarations(parent, &self.scope, self.expires_at, steps)?;
+        }
+        Ok(())
     }
 
     /// Delegation chain-binding check.
