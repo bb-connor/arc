@@ -135,7 +135,7 @@ run_gate hosted-secret-failure \
   cargo test -p chio-cli missing_secret_references_fail_closed
 run_gate deployment-contract bash scripts/check-cognition-market-deployment.sh
 run_gate python-hosted-sdk bash -lc \
-  'cd sdks/python/chio-sdk-python && uv run --extra dev pytest tests/test_cognition_market.py'
+  'cd sdks/python/chio-sdk-python && uv run --python 3.12 --extra dev pytest tests/test_cognition_market.py'
 run_gate typescript-hosted-sdk-install \
   npm --prefix sdks/typescript/chio-ts ci --no-fund --no-audit
 run_gate typescript-hosted-sdk npm --prefix sdks/typescript/chio-ts test

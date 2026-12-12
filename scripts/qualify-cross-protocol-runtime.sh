@@ -72,10 +72,10 @@ run_and_log chio-acp-proxy cargo test -p chio-acp-proxy
 run_and_log ts-node-http sh -lc 'cd sdks/typescript/packages/node-http && npm test'
 run_and_log ts-express sh -lc 'cd sdks/typescript/packages/express && npm test'
 run_and_log go-sdk sh -lc 'cd sdks/go/chio-go-http && go test ./...'
-run_and_log python-sdk sh -lc 'cd sdks/python/chio-sdk-python && uv run --extra dev pytest tests/test_models.py tests/test_client.py'
-run_and_log python-asgi sh -lc 'cd sdks/python/chio-asgi && uv run --extra dev pytest tests/test_middleware.py'
-run_and_log python-django sh -lc 'cd sdks/python/chio-django && uv run --extra dev pytest tests/test_middleware.py'
-run_and_log python-fastapi sh -lc 'cd sdks/python/chio-fastapi && uv run --extra dev pytest tests/test_dependencies.py'
+run_and_log python-sdk sh -lc 'cd sdks/python/chio-sdk-python && uv run --python 3.12 --extra dev pytest tests/test_models.py tests/test_client.py'
+run_and_log python-asgi sh -lc 'cd sdks/python/chio-asgi && uv run --python 3.12 --extra dev pytest tests/test_middleware.py'
+run_and_log python-django sh -lc 'cd sdks/python/chio-django && uv run --python 3.12 --extra dev pytest tests/test_middleware.py'
+run_and_log python-fastapi sh -lc 'cd sdks/python/chio-fastapi && uv run --python 3.12 --extra dev pytest tests/test_dependencies.py'
 run_and_log jvm-sdk sh -lc 'cd sdks/jvm/chio-spring-boot && ./gradlew test --no-daemon'
 run_and_log dotnet-sdk sh -lc 'cd sdks/dotnet/ChioMiddleware && dotnet test ChioMiddleware.sln'
 
@@ -117,10 +117,10 @@ Executed command set:
 - `npm test` in `sdks/typescript/packages/node-http`
 - `npm test` in `sdks/typescript/packages/express`
 - `go test ./...` in `sdks/go/chio-go-http`
-- `uv run --extra dev pytest tests/test_models.py tests/test_client.py` in `sdks/python/chio-sdk-python`
-- `uv run --extra dev pytest tests/test_middleware.py` in `sdks/python/chio-asgi`
-- `uv run --extra dev pytest tests/test_middleware.py` in `sdks/python/chio-django`
-- `uv run --extra dev pytest tests/test_dependencies.py` in `sdks/python/chio-fastapi`
+- `uv run --python 3.12 --extra dev pytest tests/test_models.py tests/test_client.py` in `sdks/python/chio-sdk-python`
+- `uv run --python 3.12 --extra dev pytest tests/test_middleware.py` in `sdks/python/chio-asgi`
+- `uv run --python 3.12 --extra dev pytest tests/test_middleware.py` in `sdks/python/chio-django`
+- `uv run --python 3.12 --extra dev pytest tests/test_dependencies.py` in `sdks/python/chio-fastapi`
 - `./gradlew test --no-daemon` in `sdks/jvm/chio-spring-boot`
 - `dotnet test ChioMiddleware.sln` in `sdks/dotnet/ChioMiddleware`
 
