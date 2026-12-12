@@ -7209,20 +7209,6 @@ describe('App operator paths', () => {
           }),
         })
       }
-      if (
-        url.startsWith('/v1/chio/pheromone/observability')
-        || url.startsWith('/v1/chio/pheromone/alerts')
-        || url.startsWith('/v1/chio/pheromone/trends')
-        || url.startsWith('/v1/chio/pheromone/alert-handoff')
-        || url.startsWith('/v1/chio/pheromone/alert-delivery')
-        || url.startsWith('/v1/chio/pheromone/alert-assurance')
-      ) {
-        return Promise.resolve({
-          ok: false,
-          status: 404,
-          statusText: 'Not Found',
-        })
-      }
       return Promise.reject(new Error(`unexpected fetch: ${url}`))
     }))
 
@@ -7232,10 +7218,8 @@ describe('App operator paths', () => {
     expect(container.textContent).toContain('No receipts found')
   })
 
-  it('renders the operator report summary for authenticated users', async () => {
-    sessionStorage.setItem('chio_token', 'bearer-token')
-    window.history.replaceState({}, '', '/')
-    vi.stubGlobal('fetch', vi.fn((input: string | URL | Request) => {
+  function operatorSummaryFetchDouble() {
+    return vi.fn((input: string | URL | Request) => {
       const url = String(input)
       if (url.startsWith('/v1/receipts/query')) {
         return Promise.resolve({
@@ -7332,22 +7316,14 @@ describe('App operator paths', () => {
           }),
         })
       }
-      if (
-        url.startsWith('/v1/chio/pheromone/observability')
-        || url.startsWith('/v1/chio/pheromone/alerts')
-        || url.startsWith('/v1/chio/pheromone/trends')
-        || url.startsWith('/v1/chio/pheromone/alert-handoff')
-        || url.startsWith('/v1/chio/pheromone/alert-delivery')
-        || url.startsWith('/v1/chio/pheromone/alert-assurance')
-      ) {
-        return Promise.resolve({
-          ok: false,
-          status: 404,
-          statusText: 'Not Found',
-        })
-      }
       return Promise.reject(new Error(`unexpected fetch: ${url}`))
-    }))
+    })
+  }
+
+  it('renders the operator report summary for authenticated users', async () => {
+    sessionStorage.setItem('chio_token', 'bearer-token')
+    window.history.replaceState({}, '', '/')
+    vi.stubGlobal('fetch', operatorSummaryFetchDouble())
 
     const container = await renderIntoDocument(<App />)
     await waitForText(container, 'Operator Report')
@@ -7356,5 +7332,19 @@ describe('App operator paths', () => {
     expect(container.textContent).toContain('Settlement And Export')
     expect(container.textContent).toContain('10 allow')
     expect(container.textContent).toContain('1 pending settlement')
+  })
+
+  it('issues no request under /v1/chio/pheromone', async () => {
+    sessionStorage.setItem('chio_token', 'bearer-token')
+    window.history.replaceState({}, '', '/')
+    const fetchMock = operatorSummaryFetchDouble()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const container = await renderIntoDocument(<App />)
+    await waitForText(container, 'Operator Report')
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls.length).toBeGreaterThan(0)
+    expect(urls.filter((url) => url.includes('/v1/chio/pheromone'))).toEqual([])
   })
 })
