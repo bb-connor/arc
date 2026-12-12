@@ -11,9 +11,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{MatchedPath, NestedPath, Request, State};
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, CONTENT_LENGTH, TRANSFER_ENCODING};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -21,8 +21,8 @@ use chio_security_types::clock::Clock;
 
 use super::caller_credentials::{
     AuthenticatedCaller, AuthenticatedPeer, CallerAuthError, CredentialKind, PeerAuthError,
-    PeerNonceCache, PeerRequestTarget, Scope, TenantAuthority, TrustAccess,
-    CLUSTER_AUTH_BODY_SHA256_HEADER, CLUSTER_AUTH_NONCE_HEADER,
+    PeerEnvelope, PeerNonceCache, PeerRequestTarget, Scope, TenantAuthority, TrustAccess,
+    REFUSED_PEER_HEADERS,
 };
 use super::*;
 
@@ -211,16 +211,16 @@ pub static ROUTE_TABLE: &[RouteRule] = &[
     route!(Post, FISCAL_RESOLVE_PATH, Public, Caller, Some(Scope::FiscalWrite), DeploymentOnly),
     route!(Get, FISCAL_RUNTIME_STATUS_PATH, Public, Caller, Some(Scope::FiscalRead), DeploymentOnly),
     route!(Post, INTERNAL_ADMISSION_AUTHORITY_PATH, Internal, Deployment, Some(Scope::AdmissionAuthorityWrite), DeploymentOnly),
-    route!(Get, INTERNAL_AUTHORITY_SNAPSHOT_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
-    route!(Get, INTERNAL_AUTHORITY_STATUS_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
-    route!(Get, INTERNAL_BUDGETS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_AUTHORITY_SNAPSHOT_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_AUTHORITY_STATUS_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_BUDGETS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
     route!(Post, INTERNAL_CLUSTER_PARTITION_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
-    route!(Get, INTERNAL_CLUSTER_SNAPSHOT_PATH, Internal, Peer, Some(Scope::ClusterOpeningsReplicate), NotApplicable),
-    route!(Get, INTERNAL_CLUSTER_STATUS_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
-    route!(Get, INTERNAL_LINEAGE_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
-    route!(Get, INTERNAL_CHILD_RECEIPTS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
-    route!(Get, INTERNAL_TOOL_RECEIPTS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterOpeningsReplicate), NotApplicable),
-    route!(Get, INTERNAL_REVOCATIONS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_CLUSTER_SNAPSHOT_PATH, Internal, Peer, Some(Scope::ClusterOpeningsReplicate), NotApplicable),
+    route!(Post, INTERNAL_CLUSTER_STATUS_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_LINEAGE_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_CHILD_RECEIPTS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
+    route!(Post, INTERNAL_TOOL_RECEIPTS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterOpeningsReplicate), NotApplicable),
+    route!(Post, INTERNAL_REVOCATIONS_DELTA_PATH, Internal, Peer, Some(Scope::ClusterReplicate), NotApplicable),
     route!(Post, LIABILITY_CLAIM_ADJUDICATION_ISSUE_PATH, Public, Caller, Some(Scope::CreditWrite), DeploymentOnly),
     route!(Post, LIABILITY_AUTO_BIND_DECISION_ISSUE_PATH, Public, Caller, Some(Scope::CreditWrite), DeploymentOnly),
     route!(Post, LIABILITY_BOUND_COVERAGE_ISSUE_PATH, Public, Caller, Some(Scope::CreditWrite), DeploymentOnly),
@@ -426,8 +426,9 @@ impl RouteAuthorizer {
     }
 
     /// Authorize one request. `matched_path` is the router's matched route
-    /// pattern; `path`, `query` and `body` are the concrete request parts a
-    /// peer signature covers.
+    /// pattern; `path` and `query` are the concrete request line a peer
+    /// signature covers. `peer` is the decoded envelope of a peer route's
+    /// body with its inner request bytes; a peer row without one refuses.
     pub fn authorize(
         &self,
         method: &Method,
@@ -435,7 +436,7 @@ impl RouteAuthorizer {
         path: &str,
         query: &str,
         headers: &HeaderMap,
-        body: &[u8],
+        peer: Option<(&PeerEnvelope, &[u8])>,
     ) -> Result<RouteGrant, Response> {
         let rule = match self.rule(method, matched_path) {
             Some(rule) => rule,
@@ -462,7 +463,7 @@ impl RouteAuthorizer {
                     .map_err(CallerAuthError::into_response)
             }
             RouteCredential::Peer => self
-                .authorize_peer(rule, method, path, query, headers, body)
+                .authorize_peer(rule, method, path, query, headers, peer)
                 .map(RouteGrant::Peer)
                 .map_err(PeerAuthError::into_response),
         }
@@ -499,9 +500,10 @@ impl RouteAuthorizer {
         path: &str,
         query: &str,
         headers: &HeaderMap,
-        body: &[u8],
+        peer: Option<(&PeerEnvelope, &[u8])>,
     ) -> Result<AuthenticatedPeer, PeerAuthError> {
-        self.precheck_peer(headers)?;
+        let header_node_id = self.precheck_peer(headers)?;
+        let (envelope, inner) = peer.ok_or(PeerAuthError::Unauthenticated)?;
         let scope = rule.scope.ok_or(PeerAuthError::Unauthenticated)?;
         let nonces = self
             .nonces
@@ -512,16 +514,18 @@ impl RouteAuthorizer {
             method: method.as_str(),
             path,
             query,
-            body,
+            body: inner,
         };
         self.access
             .peers()
-            .verify(headers, &target, now, scope, nonces)
+            .verify(&header_node_id, envelope, &target, now, scope, nonces)
     }
 
     /// The checks a peer row runs before its body is read: no bearer
-    /// credential, well-formed authentication headers and a pinned node id.
-    fn precheck_peer(&self, headers: &HeaderMap) -> Result<(), PeerAuthError> {
+    /// credential, no header that carries peer authentication, and a
+    /// well-formed node id header naming a pinned peer. Returns the node id
+    /// header value.
+    fn precheck_peer(&self, headers: &HeaderMap) -> Result<String, PeerAuthError> {
         if headers.contains_key(AUTHORIZATION) {
             return Err(PeerAuthError::CallerCredentialOnPeerRoute);
         }
@@ -573,16 +577,10 @@ fn unix_secs(clock: &dyn Clock) -> Option<i64> {
 }
 
 fn carries_peer_authentication(headers: &HeaderMap) -> bool {
-    [
-        CLUSTER_NODE_ID_HEADER,
-        CLUSTER_AUTH_ISSUED_AT_HEADER,
-        CLUSTER_AUTH_SIGNATURE_HEADER,
-        CLUSTER_AUTH_TERM_HEADER,
-        CLUSTER_AUTH_NONCE_HEADER,
-        CLUSTER_AUTH_BODY_SHA256_HEADER,
-    ]
-    .iter()
-    .any(|name| headers.contains_key(*name))
+    headers.contains_key(CLUSTER_NODE_ID_HEADER)
+        || REFUSED_PEER_HEADERS
+            .iter()
+            .any(|name| headers.contains_key(*name))
 }
 
 fn method_not_allowed() -> Response {
@@ -628,13 +626,19 @@ fn relative_matched_path(request: &Request) -> Result<Option<String>, Response> 
     }
 }
 
-/// Largest request body a peer route accepts; the body is buffered so the
-/// signature can bind its digest.
+/// Largest request body a peer route reads: the whole signed envelope. A
+/// body one byte longer refuses with 413 before any parsing.
+pub const PEER_ENVELOPE_MAX_BYTES: usize = 96 * 1024;
+
+/// Largest inner request a peer envelope carries, checked after base64url
+/// decoding and before signature verification. A longer one refuses with 413.
 pub const PEER_ROUTE_MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// Middleware enforcing the route table. Mount it with `route_layer` so the
 /// matched route is known; the grant is inserted into the request extensions.
-/// A peer row reads its body only after the header precheck passes.
+/// A peer row reads its envelope only after the header precheck passes, and
+/// on success the next layer sees only the inner request bytes, with a
+/// matching `content-length`.
 pub async fn authorize_route(
     State(authorizer): State<Arc<RouteAuthorizer>>,
     request: Request,
@@ -648,34 +652,61 @@ pub async fn authorize_route(
     let peer_route = authorizer
         .rule(&parts.method, matched.as_deref())
         .is_some_and(|rule| rule.credential == RouteCredential::Peer);
-    let (body, signed_body) = if peer_route {
-        if let Err(error) = authorizer.precheck_peer(&parts.headers) {
-            return error.into_response();
-        }
-        match axum::body::to_bytes(body, PEER_ROUTE_MAX_BODY_BYTES).await {
-            Ok(bytes) => (Body::from(bytes.clone()), bytes),
-            Err(_) => {
-                return plain_http_error(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "cluster peer request body exceeds its bound",
-                );
+    if !peer_route {
+        let grant = authorizer.authorize(
+            &parts.method,
+            matched.as_deref(),
+            parts.uri.path(),
+            parts.uri.query().unwrap_or_default(),
+            &parts.headers,
+            None,
+        );
+        return match grant {
+            Ok(grant) => {
+                parts.extensions.insert(grant);
+                next.run(Request::from_parts(parts, body)).await
             }
-        }
-    } else {
-        (body, Bytes::new())
+            Err(response) => response,
+        };
+    }
+    let header_node_id = match authorizer.precheck_peer(&parts.headers) {
+        Ok(header_node_id) => header_node_id,
+        Err(error) => return error.into_response(),
     };
+    let Ok(envelope_bytes) = axum::body::to_bytes(body, PEER_ENVELOPE_MAX_BYTES).await else {
+        return plain_http_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "cluster peer request envelope exceeds its bound",
+        );
+    };
+    let (envelope, inner) = match PeerEnvelope::decode(&envelope_bytes) {
+        Ok(decoded) => decoded,
+        Err(error) => return error.into_response(),
+    };
+    if envelope.node_id != header_node_id {
+        return PeerAuthError::NodeIdMismatch.into_response();
+    }
+    if inner.len() > PEER_ROUTE_MAX_BODY_BYTES {
+        return plain_http_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "cluster peer request body exceeds its bound",
+        );
+    }
     let grant = authorizer.authorize(
         &parts.method,
         matched.as_deref(),
         parts.uri.path(),
         parts.uri.query().unwrap_or_default(),
         &parts.headers,
-        &signed_body,
+        Some((&envelope, &inner)),
     );
     match grant {
         Ok(grant) => {
             parts.extensions.insert(grant);
-            next.run(Request::from_parts(parts, body)).await
+            parts.headers.remove(TRANSFER_ENCODING);
+            parts.headers.insert(CONTENT_LENGTH, inner.len().into());
+            next.run(Request::from_parts(parts, Body::from(inner)))
+                .await
         }
         Err(response) => response,
     }

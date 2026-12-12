@@ -5213,8 +5213,22 @@ defined in Section 5.4.
 A trust-control node authenticates each cluster peer request with the
 `chio.cluster.peer-signature.v1` Ed25519 signature from the key pinned for the
 sender's node id. The signature covers the deployment, the recipient and sender
-node ids, the method, path and query, the SHA-256 of the body, a single-use
-32-byte nonce, the integer `issuedAt` (Unix seconds) and the sender's term.
+node ids, the method, path and query, the SHA-256 of the inner request body, a
+single-use 32-byte nonce, the integer `issuedAt` (Unix seconds) and the
+sender's term.
+
+A cluster peer request MUST be a `POST`. Its body MUST be one JSON envelope
+with exactly the members `nodeId`, `issuedAt`, `nonce` (64 lowercase hex
+characters), `term` (an integer or `null`), `signature` and `body` (the inner
+request bytes, base64url without padding). The sender node id MUST also travel
+in the `x-chio-cluster-node-id` header, and no other peer authentication header
+is defined. The receiver MUST refuse a request that carries any
+`x-chio-cluster-auth-*` header, an envelope over 98,304 bytes before parsing
+it, an envelope with an unknown, duplicate or missing member, an envelope
+whose `nodeId` is not byte-equal to the `x-chio-cluster-node-id` header, and a
+decoded inner body over 65,536 bytes. The receiver MUST take the method, path
+and query from the request it routed, and MUST hand only the decoded inner
+bytes to the route.
 
 The receiver MUST refuse a peer request whose `issuedAt` is more than 60
 seconds behind or more than 5 seconds ahead of the highest receiver time it has

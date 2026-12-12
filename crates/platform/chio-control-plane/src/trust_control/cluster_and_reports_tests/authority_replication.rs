@@ -21,28 +21,28 @@ impl LoopbackPeer {
         url: String,
         state: TrustServiceState,
     ) -> Self {
-        use axum::routing::get;
+        use axum::routing::{get, post};
         let public = axum::Router::new().route(AUTHORITY_PATH, get(handle_authority_status));
         let internal = axum::Router::new()
             .route(
                 INTERNAL_CLUSTER_STATUS_PATH,
-                get(handle_internal_cluster_status),
+                post(handle_internal_cluster_status),
             )
             .route(
                 INTERNAL_AUTHORITY_STATUS_PATH,
-                get(handle_internal_authority_status),
+                post(handle_internal_authority_status),
             )
             .route(
                 INTERNAL_CLUSTER_SNAPSHOT_PATH,
-                get(handle_internal_cluster_snapshot),
+                post(handle_internal_cluster_snapshot),
             )
             .route(
                 INTERNAL_AUTHORITY_SNAPSHOT_PATH,
-                get(handle_internal_authority_snapshot),
+                post(handle_internal_authority_snapshot),
             )
             .route(
                 INTERNAL_REVOCATIONS_DELTA_PATH,
-                get(handle_internal_revocations_delta),
+                post(handle_internal_revocations_delta),
             );
         let router = with_route_table(&state, public, internal);
         listener.set_nonblocking(true).test_unwrap();
@@ -262,7 +262,7 @@ pub(super) fn pull_snapshot(
         let mut request = [0; 4096];
         let length = stream.read(&mut request).test_unwrap();
         let headers = String::from_utf8_lossy(&request[..length]);
-        assert!(headers.starts_with(&format!("GET {INTERNAL_AUTHORITY_SNAPSHOT_PATH} ")));
+        assert!(headers.starts_with(&format!("POST {INTERNAL_AUTHORITY_SNAPSHOT_PATH} ")));
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).test_unwrap();
         stream.write_all(&body).test_unwrap();
     });
