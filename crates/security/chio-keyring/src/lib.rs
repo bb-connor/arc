@@ -25,6 +25,7 @@ mod leaf;
 mod native_custody_tests;
 mod position;
 mod provisioning;
+mod retained;
 mod router;
 mod runtime;
 mod seal;

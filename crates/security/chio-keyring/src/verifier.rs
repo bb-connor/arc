@@ -3,17 +3,17 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chio_core_types::crypto::{ensure_schema_role, SigningWrapper};
-use chio_core_types::{canonical_json_bytes, Hash, KeyId};
+use chio_core_types::{Hash, KeyId};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha512};
 
 use crate::gossip::Archive;
 use crate::{
-    verify_retained_history, verify_sync_update, ArtifactTimeAnchorKind, ArtifactTimeEvidence,
-    CheckpointConflictKind, CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin,
-    KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyStatusVerification, KeyringArtifactSignature,
-    KeyringError, Result, SealedKeyLogHead, SignedArtifactTimeAnchor, SignedKeyActivationCommit,
-    SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessId, CHECKPOINT_EQUIVOCATION_SCHEMA,
+    ArtifactTimeAnchorKind, ArtifactTimeEvidence, CheckpointConflictKind,
+    CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin, KeyLogPolicy, KeyLogState,
+    KeyLogSyncResponse, KeyStatusVerification, KeyringArtifactSignature, KeyringError, Result,
+    SealedKeyLogHead, SignedArtifactTimeAnchor, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
+    SignedKeyLogEvent, WitnessId, CHECKPOINT_EQUIVOCATION_SCHEMA,
 };
 
 pub(crate) const VERIFIER_SCHEMA: &str = r#"
@@ -159,19 +159,9 @@ impl SqlitePinnedKeyLogVerifier {
             transaction.commit()?;
             return Err(KeyringError::EquivocationDetected);
         }
-        let events = load_events(&transaction)?;
-        let checkpoints = load_checkpoints(&transaction)?;
-        let commits = load_commits(&transaction)?;
-        let verified = verify_sync_update(
-            &events,
-            &checkpoints,
-            &commits,
-            response,
-            &self.policy,
-            now,
-            true,
-        )?;
-        persist_verified(&transaction, &verified)?;
+        let history = Archive::Verifier.load_history(&transaction)?;
+        let verified = history.advance(response, &self.policy, now)?;
+        history.persist(&transaction, &verified)?;
         transaction.commit()?;
         Ok(verified.pin)
     }
@@ -231,7 +221,8 @@ impl SqlitePinnedKeyLogVerifier {
     /// against the retained head before anything is stored, and every seal is
     /// refused until seal delegations exist (w2a B1).
     pub fn import_seal(&self, head: &SealedKeyLogHead) -> Result<()> {
-        let checkpoint = load_checkpoints(&*self.connection()?)?
+        let checkpoint = Archive::Verifier
+            .load_checkpoints(&*self.connection()?)?
             .into_iter()
             .find(|checkpoint| checkpoint.body.checkpoint_sequence == head.checkpoint_sequence)
             .ok_or(KeyringError::SealRejected(
@@ -296,7 +287,7 @@ impl SqlitePinnedKeyLogVerifier {
     }
 
     pub fn pin(&self) -> Result<Option<KeyLogPin>> {
-        load_pin(&*self.connection()?)
+        Archive::Verifier.load_pin(&*self.connection()?)
     }
 
     pub fn witnessed_state(&self) -> Result<Option<KeyLogState>> {
@@ -395,32 +386,9 @@ impl SqlitePinnedKeyLogVerifier {
         &self,
         transaction: &rusqlite::Transaction<'_>,
     ) -> Result<Option<crate::sync::VerifiedKeyLog>> {
-        let events = load_events(transaction)?;
-        let checkpoints = load_checkpoints(transaction)?;
-        let commits = load_commits(transaction)?;
-        let pin = load_pin(transaction)?;
-        if events.is_empty() {
-            if !checkpoints.is_empty() || !commits.is_empty() || pin.is_some() {
-                return Err(KeyringError::StateInvariant(
-                    "empty verifier has retained verification state",
-                ));
-            }
-            return Ok(None);
-        }
-        let verified = verify_retained_history(
-            &events,
-            &checkpoints,
-            &commits,
-            &self.policy,
-            self.clock.unix_millis()?.get(),
-            true,
-        )?;
-        if pin.as_ref() != Some(&verified.pin) {
-            return Err(KeyringError::StateInvariant(
-                "verifier pin does not match retained history",
-            ));
-        }
-        Ok(Some(verified))
+        Archive::Verifier
+            .load_history(transaction)?
+            .replay(&self.policy, self.clock.unix_millis()?.get())
     }
 
     fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
@@ -517,47 +485,6 @@ fn verifier_key_for_epoch<'a>(
         .iter()
         .find(|event| event.body.event_id == commit.body.event_id)
         .ok_or(KeyringError::InvalidArtifactTimeEvidence)
-}
-
-fn persist_verified(connection: &Connection, verified: &crate::sync::VerifiedKeyLog) -> Result<()> {
-    for event in &verified.events {
-        connection.execute(
-            "INSERT OR IGNORE INTO verifier_events (sequence, canonical_envelope) VALUES (?1, ?2)",
-            params![
-                to_i64(event.body.sequence)?,
-                event.canonical_envelope_bytes()?
-            ],
-        )?;
-    }
-    for checkpoint in &verified.checkpoints {
-        connection.execute(
-            "INSERT OR IGNORE INTO verifier_checkpoints (checkpoint_sequence, tree_size, checkpoint_hash, root_hash, canonical_checkpoint) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                to_i64(checkpoint.body.checkpoint_sequence)?,
-                to_i64(checkpoint.body.tree_size)?,
-                checkpoint.checkpoint_hash()?.to_string(),
-                checkpoint.body.root_hash.to_string(),
-                canonical_json_bytes(checkpoint)?,
-            ],
-        )?;
-    }
-    for commit in &verified.activation_commits {
-        connection.execute(
-            "INSERT OR IGNORE INTO verifier_activation_commits (signing_epoch, canonical_commit) VALUES (?1, ?2)",
-            params![to_i64(commit.body.signing_epoch)?, commit.canonical_bytes()?],
-        )?;
-    }
-    connection.execute(
-        "INSERT INTO verifier_pin (singleton, checkpoint_sequence, tree_size, checkpoint_hash, root_hash, signing_epoch) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT(singleton) DO UPDATE SET checkpoint_sequence = excluded.checkpoint_sequence, tree_size = excluded.tree_size, checkpoint_hash = excluded.checkpoint_hash, root_hash = excluded.root_hash, signing_epoch = excluded.signing_epoch",
-        params![
-            to_i64(verified.pin.checkpoint_sequence)?,
-            to_i64(verified.pin.tree_size)?,
-            verified.pin.checkpoint_hash.to_string(),
-            verified.pin.root_hash.to_string(),
-            to_i64(verified.pin.signing_epoch)?,
-        ],
-    )?;
-    Ok(())
 }
 
 fn find_response_conflict(
@@ -716,7 +643,7 @@ fn validate_retained_gossip(
 ) -> Result<Vec<CheckpointGossip>> {
     ensure_no_local_conflicts(connection, policy)?;
     let observations = crate::gossip::scoped_gossip(load_gossip(connection)?, policy, now)?;
-    let checkpoints = load_checkpoints(connection)?;
+    let checkpoints = Archive::Verifier.load_checkpoints(connection)?;
     for checkpoint in &checkpoints {
         crate::gossip::ensure_local_checkpoint(checkpoint, policy)?;
         checkpoint.verify_operator(&policy.operator_key)?;
@@ -765,30 +692,6 @@ fn validate_retained_gossip(
     Ok(observations)
 }
 
-fn load_events(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {
-    load_bounded_rows(
-        connection,
-        "SELECT CASE WHEN length(canonical_envelope) <= 1048576 THEN canonical_envelope END FROM verifier_events ORDER BY sequence",
-        SignedKeyLogEvent::from_canonical_envelope_bytes,
-    )
-}
-
-fn load_checkpoints(connection: &Connection) -> Result<Vec<SignedKeyLogCheckpoint>> {
-    load_bounded_rows(
-        connection,
-        "SELECT CASE WHEN length(canonical_checkpoint) <= 1048576 THEN canonical_checkpoint END FROM verifier_checkpoints ORDER BY checkpoint_sequence",
-        SignedKeyLogCheckpoint::from_canonical_bytes,
-    )
-}
-
-fn load_commits(connection: &Connection) -> Result<Vec<SignedKeyActivationCommit>> {
-    load_bounded_rows(
-        connection,
-        "SELECT CASE WHEN length(canonical_commit) <= 1048576 THEN canonical_commit END FROM verifier_activation_commits ORDER BY signing_epoch",
-        SignedKeyActivationCommit::from_canonical_bytes,
-    )
-}
-
 fn load_bounded_rows<T>(
     connection: &Connection,
     sql: &str,
@@ -806,38 +709,6 @@ fn load_bounded_rows<T>(
     Ok(values)
 }
 
-fn load_pin(connection: &Connection) -> Result<Option<KeyLogPin>> {
-    connection
-        .query_row(
-            "SELECT checkpoint_sequence, tree_size, checkpoint_hash, root_hash, signing_epoch FROM verifier_pin WHERE singleton = 1",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
-            },
-        )
-        .optional()?
-        .map(|(sequence, size, checkpoint_hash, root_hash, epoch)| {
-            Ok(KeyLogPin {
-                checkpoint_sequence: from_i64(sequence)?,
-                tree_size: from_i64(size)?,
-                checkpoint_hash: Hash::from_hex(&checkpoint_hash)?,
-                root_hash: Hash::from_hex(&root_hash)?,
-                signing_epoch: from_i64(epoch)?,
-            })
-        })
-        .transpose()
-}
-
 fn to_i64(value: u64) -> Result<i64> {
     i64::try_from(value).map_err(|_| KeyringError::NumericRange)
-}
-
-fn from_i64(value: i64) -> Result<u64> {
-    u64::try_from(value).map_err(|_| KeyringError::NumericRange)
 }

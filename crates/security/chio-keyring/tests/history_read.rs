@@ -1,6 +1,10 @@
 //! Historical reads expose local observations only, never seal admission.
 
-use chio_keyring::{KeyringError, LogId, SqliteKeyLogStore};
+use chio_core_types::{sign_wrapped, verify_wrapped};
+use chio_keyring::{
+    KeyringError, LogId, SqliteKeyLogStore, KEY_LOG_CHECKPOINT_SCHEMA,
+    KEY_LOG_WITNESS_STATEMENT_SCHEMA,
+};
 use chio_test_support::prelude::*;
 use rusqlite::Connection;
 use std::sync::Arc;
@@ -160,8 +164,20 @@ fn replace_successor(
     fixture: &LogFixture,
     body: chio_keyring::KeyLogCheckpointBody,
 ) -> chio_keyring::Result<()> {
-    let checkpoint = chio_keyring::SignedKeyLogCheckpoint::sign(body, &fixture.operator)?;
+    // The production constructor refuses a missing predecessor. Build the
+    // signed input directly to exercise the historical reader independently.
+    let (outcome, _) = sign_wrapped(&fixture.operator, KEY_LOG_CHECKPOINT_SCHEMA, &body)?;
+    let checkpoint = chio_keyring::SignedKeyLogCheckpoint {
+        body,
+        operator_key_id: outcome.public_key.id(),
+        operator_signature: outcome.signature,
+        witness_signatures: Vec::new(),
+    };
     let hash = checkpoint.checkpoint_hash()?.to_string();
+    let statement = serde_json::json!({
+        "schema": KEY_LOG_WITNESS_STATEMENT_SCHEMA,
+        "checkpoint_hash": checkpoint.checkpoint_hash()?,
+    });
     let tx = db.transaction()?;
     assert_eq!(
         tx.execute(
@@ -193,11 +209,7 @@ fn replace_successor(
         .zip(&fixture.witnesses)
         .take(2)
     {
-        let witness = chio_keyring::WitnessSignature::sign(
-            &checkpoint,
-            chio_keyring::WitnessId::new(*id)?,
-            signer,
-        )?;
+        let (witness, _) = sign_wrapped(signer, KEY_LOG_WITNESS_STATEMENT_SCHEMA, &statement)?;
         tx.execute(
             "INSERT INTO key_checkpoint_witnesses (checkpoint_hash, witness_id, signature)
              VALUES (?1, ?2, ?3)",
@@ -225,8 +237,37 @@ fn historical_read_refuses_signed_position_log_and_time_substitutions() -> chio_
         // indexed reader rejects before it reaches signature verification.
         let rows = store.load_checkpoints()?;
         let stored = &rows.last().test_unwrap().checkpoint;
-        stored.verify_operator(policy.operator_public_key())?;
-        stored.verify_witnesses(policy.witness_public_keys())?;
+        if stored.body.previous_checkpoint_hash.is_none() {
+            let key = policy.operator_public_key();
+            assert_eq!(stored.operator_key_id, key.id());
+            verify_wrapped(
+                key,
+                KEY_LOG_CHECKPOINT_SCHEMA,
+                &stored.body,
+                &stored.operator_signature,
+            )?;
+            let statement = serde_json::json!({
+                "schema": KEY_LOG_WITNESS_STATEMENT_SCHEMA,
+                "checkpoint_hash": stored.checkpoint_hash()?,
+            });
+            assert_eq!(stored.witness_signatures.len(), 2);
+            for (slot, witness) in stored.witness_signatures.iter().enumerate() {
+                assert_eq!(witness.witness_id.as_str(), log_fixture::WITNESS_IDS[slot]);
+                verify_wrapped(
+                    &policy.witness_public_keys()[&witness.witness_id],
+                    KEY_LOG_WITNESS_STATEMENT_SCHEMA,
+                    &statement,
+                    &witness.signature,
+                )?;
+            }
+            assert!(matches!(
+                stored.verify_operator(key),
+                Err(KeyringError::InvalidCheckpoint(_))
+            ));
+        } else {
+            stored.verify_operator(policy.operator_public_key())?;
+            stored.verify_witnesses(policy.witness_public_keys())?;
+        }
         Ok(())
     };
 

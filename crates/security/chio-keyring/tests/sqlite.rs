@@ -11,9 +11,9 @@ use chio_core_types::{
 use chio_keyring::{
     durable_storage_identity, AnchorId, AuthorityId, BootstrapAuthorization, CheckpointStage,
     EventId, EventReason, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation, KeyLogPolicy,
-    KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
-    SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore, WitnessId, WitnessRosterId,
-    WitnessSignature, KEY_LOG_EVENT_SCHEMA,
+    KeyLogPolicyConfig, KeyringError, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
+    RecoveryPolicyId, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore, WitnessId,
+    WitnessRosterId, WitnessSignature, KEY_LOG_EVENT_SCHEMA,
 };
 
 mod support;
@@ -398,6 +398,208 @@ fn append_checkpoint_witness_activation_and_reopen_are_transactional() {
         rotation.body.key_id
     );
     assert_eq!(reopened.head().test_unwrap().test_unwrap().signing_epoch, 1);
+}
+
+#[test]
+fn hedged_witness_retry_counts_once_and_preserves_the_first_signature() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "witness-retry.sqlite");
+    let fixture = Fixture::new();
+    let store = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    let head = store
+        .append_event(&fixture.genesis(), &fixture.operator)
+        .test_unwrap();
+    let hash = head.checkpoint_hash().test_unwrap();
+    let sign = |witness: &RoleSigner| {
+        WitnessSignature::sign(&head, WitnessId::new("witness.a").test_unwrap(), witness)
+            .test_unwrap()
+    };
+    let first = sign(&fixture.witness_a);
+    let retry = sign(&fixture.witness_a);
+    assert_ne!(first.signature, retry.signature);
+    let stored = store.store_witness_signature(&hash, &first).test_unwrap();
+    assert_eq!(stored.stage, CheckpointStage::Pending);
+    assert_eq!(stored.checkpoint.witness_signatures, vec![first]);
+    assert_eq!(
+        store.store_witness_signature(&hash, &retry).test_unwrap(),
+        stored
+    );
+    assert!(matches!(
+        store.store_witness_signature(&hash, &sign(&fixture.witness_b)),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert_eq!(store.latest_accepted_pin().test_unwrap(), None);
+    drop(store);
+    let reopened = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    assert_eq!(reopened.load_checkpoints().test_unwrap(), vec![stored]);
+    let second = WitnessSignature::sign(
+        &head,
+        WitnessId::new("witness.b").test_unwrap(),
+        &fixture.witness_b,
+    )
+    .test_unwrap();
+    let witnessed = reopened
+        .store_witness_signature(&hash, &second)
+        .test_unwrap();
+    assert_eq!(witnessed.stage, CheckpointStage::Witnessed);
+    assert_eq!(
+        reopened
+            .store_witness_signature(&hash, &retry)
+            .test_unwrap(),
+        witnessed
+    );
+}
+
+#[test]
+fn pin_and_receipt_reads_reauthenticate_history_after_open() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "read-drift.sqlite");
+    let fixture = Fixture::new();
+    let store = SqliteKeyLogStore::open_with_clock(
+        &path,
+        fixture.policy(),
+        SigningTopology::LocalSingleWriter,
+        Arc::new(FixedClock(3_010)),
+    )
+    .test_unwrap();
+    assert_eq!(store.head_pin().test_unwrap(), None);
+    assert_eq!(store.latest_accepted_pin().test_unwrap(), None);
+    let genesis = fixture.genesis();
+    let head = store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let hash = head.checkpoint_hash().test_unwrap();
+    let pin = store.head_pin().test_unwrap().test_unwrap();
+    assert_eq!(pin.checkpoint_hash, hash);
+    assert_eq!(store.latest_accepted_pin().test_unwrap(), None);
+    for (id, signer) in [
+        ("witness.a", &fixture.witness_a),
+        ("witness.b", &fixture.witness_b),
+    ] {
+        let slot =
+            WitnessSignature::sign(&head, WitnessId::new(id).test_unwrap(), signer).test_unwrap();
+        store.store_witness_signature(&hash, &slot).test_unwrap();
+    }
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    assert_eq!(receipts.len(), 1);
+    let id = &receipts[0].body.receipt_id;
+    let healthy = || {
+        assert_eq!(store.head_pin().test_unwrap().as_ref(), Some(&pin));
+        assert_eq!(
+            store.latest_accepted_pin().test_unwrap().as_ref(),
+            Some(&pin)
+        );
+        assert_eq!(store.load_enterprise_receipts().test_unwrap(), receipts);
+        assert_eq!(
+            store.load_enterprise_receipt(id).test_unwrap().as_ref(),
+            Some(&receipts[0])
+        );
+    };
+    let refused = || {
+        assert!(matches!(
+            store.head_pin(),
+            Err(KeyringError::InvalidSignature)
+        ));
+        assert!(matches!(
+            store.latest_accepted_pin(),
+            Err(KeyringError::InvalidSignature)
+        ));
+        assert!(matches!(
+            store.load_enterprise_receipts(),
+            Err(KeyringError::InvalidSignature)
+        ));
+        assert!(matches!(
+            store.load_enterprise_receipt(id),
+            Err(KeyringError::InvalidSignature)
+        ));
+    };
+    healthy();
+    assert_eq!(
+        store.load_enterprise_receipt("not-present").test_unwrap(),
+        None
+    );
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+
+    // Tampering with stage must not turn an accepted checkpoint into an
+    // invisible pending tail or cause a fallback to an older pin.
+    let set_stage = |stage: &str| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_checkpoints SET stage = ?1 WHERE checkpoint_sequence = 0",
+                [stage]
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    set_stage("pending");
+    for result in [store.head_pin(), store.latest_accepted_pin()] {
+        assert!(matches!(
+            result,
+            Err(KeyringError::StateInvariant(
+                "checkpoint stage does not match witness quorum"
+            ))
+        ));
+    }
+    set_stage("witnessed");
+
+    // Same pinned operator, different statement. The stored body and its ID
+    // still agree, so a comparison of redundant columns cannot detect this.
+    let mut other = head.body.clone();
+    other.issued_at -= 1;
+    let wrong = chio_keyring::SignedKeyLogCheckpoint::sign(other, &fixture.operator).test_unwrap();
+    let set_operator = |signature: &chio_core_types::Signature| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_checkpoints SET operator_signature = ?1 WHERE checkpoint_sequence = 0",
+                [signature.to_text()]
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    set_operator(&wrong.operator_signature);
+    refused();
+    set_operator(&head.operator_signature);
+    healthy();
+
+    // Change only the bootstrap authorization signature. Event body, signer
+    // ID, checkpoint and enterprise receipt signatures remain unchanged.
+    let mut wrong_body = genesis.body.clone();
+    wrong_body.reason = Some(EventReason::new("different bootstrap statement").test_unwrap());
+    let mut changed = genesis.clone();
+    changed.authorizations = KeyLogAuthorizations::bootstrap(
+        BootstrapAuthorization::sign(&wrong_body, fixture.bootstrap.as_ref()).test_unwrap(),
+    );
+    assert_eq!(
+        changed.event_hash().test_unwrap(),
+        genesis.event_hash().test_unwrap()
+    );
+    assert!(matches!(
+        changed.verify_genesis(&fixture.bootstrap.public_key()),
+        Err(KeyringError::InvalidSignature)
+    ));
+    let set_event = |event: &SignedKeyLogEvent| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_events SET canonical_envelope = ?1 WHERE sequence = 0",
+                [event.canonical_envelope_bytes().test_unwrap()]
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    set_event(&changed);
+    refused();
+    set_event(&genesis);
+    healthy();
+
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.pending");
+    store
+        .append_event(&rotation, &fixture.operator)
+        .test_unwrap();
+    assert_eq!(store.head_pin().test_unwrap().test_unwrap().tree_size, 2);
+    assert_eq!(store.latest_accepted_pin().test_unwrap(), Some(pin));
 }
 
 #[test]

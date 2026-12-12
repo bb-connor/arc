@@ -107,6 +107,32 @@ fn checkpoint_operator_signature_and_identity_are_canonical() {
 }
 
 #[test]
+fn checkpoint_predecessor_is_absent_exactly_at_sequence_zero() {
+    let operator = operator(10);
+    let pin = operator.public_key().test_unwrap();
+    let genesis = checkpoint(&operator);
+    let predecessor = genesis.checkpoint_hash().test_unwrap();
+    let mut next = genesis.body.clone();
+    next.checkpoint_sequence = 1;
+    next.tree_size = 2;
+    next.previous_checkpoint_hash = Some(predecessor);
+    for valid in [genesis.body, next] {
+        let signed = SignedKeyLogCheckpoint::sign(valid.clone(), &operator).test_unwrap();
+        signed.verify_operator(&pin).test_unwrap();
+        let mut invalid = valid;
+        invalid.previous_checkpoint_hash = if invalid.checkpoint_sequence == 0 {
+            Some(predecessor)
+        } else {
+            None
+        };
+        assert!(matches!(
+            SignedKeyLogCheckpoint::sign(invalid, &operator),
+            Err(KeyringError::InvalidCheckpoint(_))
+        ));
+    }
+}
+
+#[test]
 fn key_log_checkpoint_refuses_the_operator_key_under_other_roles() {
     let key = support::keypair(10);
     let operator = RoleSigner::new(AuthorityRole::KeyLogOperator, key.clone());
@@ -172,6 +198,21 @@ fn witness_signatures_bind_checkpoint_hash_and_require_distinct_known_quorum() {
 
     assert_eq!(checkpoint.checkpoint_hash().test_unwrap(), identity_before);
     assert_eq!(checkpoint.verify_witnesses(&keys).test_unwrap().len(), 2);
+
+    let mut reversed = checkpoint.clone();
+    reversed.witness_signatures.reverse();
+    for slot in &reversed.witness_signatures {
+        slot.verify(&reversed, &keys[&slot.witness_id])
+            .test_unwrap();
+    }
+    assert!(matches!(
+        reversed.verify_witness_signatures(&keys),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        reversed.verify_witnesses(&keys),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
 
     // ARC #2054 K2: witnesses bind only the checkpoint body. The operator
     // signature still needs its own check against the independent pin.

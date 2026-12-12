@@ -35,9 +35,14 @@ pub struct KeyLogCheckpointBody {
 }
 
 impl KeyLogCheckpointBody {
-    fn check_schema(&self) -> Result<()> {
+    fn validate_shape(&self) -> Result<()> {
         if self.schema != KEY_LOG_CHECKPOINT_SCHEMA {
             return Err(KeyringError::UnsupportedSchema(self.schema.clone()));
+        }
+        if (self.checkpoint_sequence == 0) != self.previous_checkpoint_hash.is_none() {
+            return Err(KeyringError::InvalidCheckpoint(
+                "only the genesis checkpoint omits its predecessor",
+            ));
         }
         Ok(())
     }
@@ -88,11 +93,7 @@ impl<'de> Deserialize<'de> for SignedKeyLogCheckpoint {
         D: Deserializer<'de>,
     {
         let JsonObject(wire) = JsonObject::<SignedKeyLogCheckpointWire>::deserialize(deserializer)?;
-        if wire
-            .witness_signatures
-            .array_windows::<2>()
-            .any(|pair| pair[0].witness_id >= pair[1].witness_id)
-        {
+        if validate_witness_order(&wire.witness_signatures).is_err() {
             return Err(serde::de::Error::custom(
                 "witness signatures must be unique and sorted by witness identifier",
             ));
@@ -104,6 +105,21 @@ impl<'de> Deserialize<'de> for SignedKeyLogCheckpoint {
             witness_signatures: wire.witness_signatures,
         })
     }
+}
+
+fn validate_witness_order(signatures: &[WitnessSignature]) -> Result<()> {
+    if signatures
+        .array_windows::<2>()
+        .any(|[left, right]| left.witness_id >= right.witness_id)
+    {
+        // Preserve duplicate diagnostics for nonadjacent repeats such as A,B,A.
+        let mut ids = BTreeSet::new();
+        if signatures.iter().any(|item| !ids.insert(&item.witness_id)) {
+            return Err(KeyringError::DuplicateIdentifier);
+        }
+        return Err(KeyringError::InvalidWitnessActivation);
+    }
+    Ok(())
 }
 
 fn deserialize_witness_items<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
@@ -186,7 +202,7 @@ impl SignedKeyLogCheckpoint {
 
     /// `operator` must be bound to [`AuthorityRole::KeyLogOperator`].
     pub fn sign(body: KeyLogCheckpointBody, operator: &RoleSigner) -> Result<Self> {
-        body.check_schema()?;
+        body.validate_shape()?;
         let outcome = sign_role_value(
             operator,
             AuthorityRole::KeyLogOperator,
@@ -214,7 +230,7 @@ impl SignedKeyLogCheckpoint {
     /// The 152-byte signing wrapper of the checkpoint body under
     /// `chio.key-log.checkpoint.v1`: what a seal over this head signs.
     pub fn seal_wrapper(&self) -> Result<SigningWrapper> {
-        self.body.check_schema()?;
+        self.body.validate_shape()?;
         Ok(SigningWrapper::new(
             KEY_LOG_CHECKPOINT_SCHEMA,
             &CanonicalBytes::from_serializable(&self.body)?,
@@ -222,7 +238,7 @@ impl SignedKeyLogCheckpoint {
     }
 
     pub fn verify_operator(&self, operator_key: &PublicKey) -> Result<()> {
-        self.body.check_schema()?;
+        self.body.validate_shape()?;
         if operator_key.id() != self.operator_key_id {
             return Err(KeyringError::InvalidSignature);
         }
@@ -251,6 +267,13 @@ impl SignedKeyLogCheckpoint {
         Ok(verified)
     }
 
+    pub(crate) fn check_witness_order(&self) -> Result<()> {
+        if self.witness_signatures.len() > MAX_WITNESS_SIGNATURES {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
+        validate_witness_order(&self.witness_signatures)
+    }
+
     pub fn verify_witness_signatures(
         &self,
         witness_keys: &BTreeMap<WitnessId, PublicKey>,
@@ -262,12 +285,11 @@ impl SignedKeyLogCheckpoint {
         {
             return Err(KeyringError::InvalidWitnessActivation);
         }
+        self.check_witness_order()?;
         let statement = witness_statement(self)?;
         let mut verified = BTreeSet::new();
         for witness in &self.witness_signatures {
-            if !verified.insert(witness.witness_id.clone()) {
-                return Err(KeyringError::DuplicateIdentifier);
-            }
+            verified.insert(witness.witness_id.clone());
             let key = witness_keys
                 .get(&witness.witness_id)
                 .ok_or(KeyringError::InvalidSignature)?;
@@ -284,7 +306,7 @@ impl SignedKeyLogCheckpoint {
     }
 
     pub fn validate(&self, expected: KeyLogCheckpointExpectation<'_>) -> Result<()> {
-        self.body.check_schema()?;
+        self.body.validate_shape()?;
         if &self.body.log_id != expected.log_id {
             return Err(KeyringError::IdentityMismatch);
         }
@@ -425,7 +447,7 @@ impl WitnessSignature {
 }
 
 fn witness_statement(checkpoint: &SignedKeyLogCheckpoint) -> Result<WitnessStatement> {
-    checkpoint.body.check_schema()?;
+    checkpoint.body.validate_shape()?;
     Ok(WitnessStatement {
         schema: KEY_LOG_WITNESS_STATEMENT_SCHEMA,
         checkpoint_hash: checkpoint.checkpoint_hash()?,

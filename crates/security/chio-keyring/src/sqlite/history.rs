@@ -7,8 +7,8 @@ impl SqliteKeyLogStore {
     /// Read the exact witnessed checkpoint and its immediate predecessor
     /// (absent only at sequence zero) under one SQLite read snapshot.
     ///
-    /// This checks the current store's envelope linkage only. It does not
-    /// establish F1 body linkage, Merkle consistency, seal delegation or
+    /// This checks signed checkpoint bodies and their immediate body-hash link.
+    /// It does not establish Merkle consistency, seal delegation or
     /// freshness through publication. Callers must verify those independently.
     pub fn historical_checkpoint(
         &self,

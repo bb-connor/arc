@@ -127,6 +127,10 @@ impl KeyLogSyncResponse {
                 "key-log synchronization response exceeds 1048576 bytes".to_string(),
             ));
         }
+        // Typed callers can construct vectors that the persistent decoder refuses.
+        for checkpoint in &self.checkpoints {
+            checkpoint.check_witness_order()?;
+        }
         Ok(())
     }
 }

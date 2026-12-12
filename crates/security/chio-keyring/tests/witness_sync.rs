@@ -667,6 +667,7 @@ fn review_witness_refuses_tree_size_fork_in_retained_gossip() {
         .test_unwrap();
     let mut fork_body = checkpoint.body.clone();
     fork_body.checkpoint_sequence = 9;
+    fork_body.previous_checkpoint_hash = Some(chio_core_types::sha256(b"fork checkpoint 8"));
     let fork = SignedKeyLogCheckpoint::sign(fork_body, &fixture.operator).test_unwrap();
     let gossip = CheckpointGossip {
         witness_signature: WitnessSignature::sign(
@@ -843,6 +844,352 @@ fn review_witness_retains_conflicting_authenticated_gossip() {
     ));
     assert_eq!(witness.gossip_observations().test_unwrap(), vec![gossip]);
     assert_eq!(witness.conflicts().test_unwrap().len(), 1);
+}
+
+// A and B witnessed genesis. C and the verifier start with empty histories.
+struct GenesisSync {
+    fixture: Fixture,
+    store: Arc<SqliteKeyLogStore>,
+    page: KeyLogSyncResponse,
+    witness_path: std::path::PathBuf,
+    verifier_path: std::path::PathBuf,
+}
+
+impl GenesisSync {
+    fn new(directory: &tempfile::TempDir) -> Self {
+        let fixture = Fixture::new();
+        let store = fixture.store(&trusted_temp_path(directory, "operator.sqlite"));
+        let head = store
+            .append_event(&fixture.genesis(), &fixture.operator)
+            .test_unwrap();
+        let a = fixture.witness(&trusted_temp_path(directory, "a.sqlite"), 0);
+        let b = fixture.witness(&trusted_temp_path(directory, "b.sqlite"), 1);
+        witness_checkpoint(&store, &head, &[&a, &b]);
+        let page = store.synchronization_response(None).test_unwrap();
+        Self {
+            fixture,
+            store,
+            page,
+            witness_path: trusted_temp_path(directory, "c.sqlite"),
+            verifier_path: trusted_temp_path(directory, "verifier.sqlite"),
+        }
+    }
+
+    fn fresh(&self) -> (SqliteKeyLogWitness, SqlitePinnedKeyLogVerifier) {
+        let verifier = SqlitePinnedKeyLogVerifier::provision(
+            &self.verifier_path,
+            self.fixture.policy.clone(),
+            Arc::new(FixedClock(5_000)),
+        )
+        .test_unwrap();
+        (self.fixture.witness(&self.witness_path, 2), verifier)
+    }
+
+    fn reopen(&self) -> (SqliteKeyLogWitness, SqlitePinnedKeyLogVerifier) {
+        let verifier = SqlitePinnedKeyLogVerifier::open(
+            &self.verifier_path,
+            self.fixture.policy.clone(),
+            Arc::new(FixedClock(5_000)),
+        )
+        .test_unwrap();
+        assert!(self.witness_path.exists());
+        (self.fixture.witness(&self.witness_path, 2), verifier)
+    }
+
+    fn assert_rollback_and_retry(
+        &self,
+        witness: SqliteKeyLogWitness,
+        verifier: SqlitePinnedKeyLogVerifier,
+    ) {
+        assert_eq!(witness.pin().test_unwrap(), None);
+        assert_eq!(verifier.pin().test_unwrap(), None);
+        drop((witness, verifier));
+        for (path, prefix) in [
+            (&self.witness_path, "witness"),
+            (&self.verifier_path, "verifier"),
+        ] {
+            let db = rusqlite::Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .test_unwrap();
+            for table in [
+                "events",
+                "checkpoints",
+                "activation_commits",
+                "pin",
+                "conflicts",
+                "decisions",
+            ] {
+                if prefix == "verifier" && table == "decisions" {
+                    continue;
+                }
+                let count: i64 = db
+                    .query_row(
+                        &format!("SELECT COUNT(*) FROM {prefix}_{table}"),
+                        [],
+                        |row| row.get(0),
+                    )
+                    .test_unwrap();
+                assert_eq!(count, 0, "partial write in {prefix}_{table}");
+            }
+        }
+        let (witness, verifier) = self.reopen();
+        let head = &self.page.checkpoints[0];
+        let signature = witness.sign_candidate(head, &self.page).test_unwrap();
+        signature
+            .verify(head, &self.fixture.witnesses[2].public_key().test_unwrap())
+            .test_unwrap();
+        let pin = verifier.apply_sync(&self.page).test_unwrap();
+        assert_eq!(pin.checkpoint_hash, head.checkpoint_hash().test_unwrap());
+        assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+        drop((witness, verifier));
+        let (witness, verifier) = self.reopen();
+        assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+        assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&pin));
+    }
+}
+
+#[test]
+fn reversed_valid_witness_slots_cannot_poison_either_sync_history() {
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let (witness, verifier) = sync.fresh();
+    let mut reversed = sync.page.clone();
+    let head = &mut reversed.checkpoints[0];
+    assert_eq!(head.witness_signatures.len(), 2);
+    head.witness_signatures.reverse();
+    assert!(head.witness_signatures[0].witness_id > head.witness_signatures[1].witness_id);
+    let keys = sync.fixture.policy.witness_public_keys();
+    for slot in &head.witness_signatures {
+        slot.verify(head, &keys[&slot.witness_id]).test_unwrap();
+    }
+    assert!(matches!(
+        head.verify_witness_signatures(keys),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    // Keep the separate candidate ordered to isolate rejection of the sync page.
+    assert!(matches!(
+        witness.sign_candidate(&sync.page.checkpoints[0], &reversed),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        verifier.apply_sync(&reversed),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    sync.assert_rollback_and_retry(witness, verifier);
+}
+
+fn suppress_checkpoint_insert<T>(
+    path: &Path,
+    table: &str,
+    sync: impl FnOnce() -> chio_keyring::Result<T>,
+) {
+    let db = rusqlite::Connection::open(path).test_unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER skip_checkpoint BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"
+    ))
+    .test_unwrap();
+    let result = sync();
+    db.execute_batch("DROP TRIGGER skip_checkpoint;")
+        .test_unwrap();
+    assert!(
+        matches!(result, Err(KeyringError::StateInvariant(_))),
+        "{table}"
+    );
+}
+
+#[test]
+fn suppressed_checkpoint_insert_rolls_back_both_sync_histories() {
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let (witness, verifier) = sync.fresh();
+    suppress_checkpoint_insert(&sync.witness_path, "witness_checkpoints", || {
+        witness.sign_candidate(&sync.page.checkpoints[0], &sync.page)
+    });
+    suppress_checkpoint_insert(&sync.verifier_path, "verifier_checkpoints", || {
+        verifier.apply_sync(&sync.page)
+    });
+    sync.assert_rollback_and_retry(witness, verifier);
+}
+
+#[test]
+fn drifted_or_missing_pin_blocks_no_growth_sync_and_witness_decision_reuse() {
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let (witness, verifier) = sync.fresh();
+    let head = &sync.page.checkpoints[0];
+    let signature = witness.sign_candidate(head, &sync.page).test_unwrap();
+    let pin = verifier.apply_sync(&sync.page).test_unwrap();
+    let page = sync
+        .store
+        .synchronization_response(Some(&pin))
+        .test_unwrap();
+    assert_eq!(
+        page.base_checkpoint_hash.as_ref(),
+        Some(&pin.checkpoint_hash)
+    );
+    assert!(
+        page.checkpoints.is_empty()
+            && page.event_envelopes.is_empty()
+            && page.activation_commits.is_empty()
+    );
+    assert_eq!(verifier.apply_sync(&page).test_unwrap(), pin);
+    assert_eq!(witness.sign_candidate(head, &page).test_unwrap(), signature);
+
+    assert_eq!(
+        witness.sign_candidate(head, &sync.page).test_unwrap(),
+        signature
+    );
+
+    // Corrupt only the pin on already open handles. Neither caller may
+    // overwrite it or return the existing signature in lieu of checking it.
+    let w = rusqlite::Connection::open(&sync.witness_path).test_unwrap();
+    let v = rusqlite::Connection::open(&sync.verifier_path).test_unwrap();
+    let update = |sql: &str| {
+        for (db, table) in [(&w, "witness_pin"), (&v, "verifier_pin")] {
+            db.execute_batch(&sql.replace("TARGET", table))
+                .test_unwrap();
+        }
+    };
+    let mut drifted = pin.clone();
+    drifted.signing_epoch += 1;
+    update("CREATE TEMP TABLE original AS SELECT * FROM TARGET;");
+    for (sql, expected) in [
+        (
+            "UPDATE TARGET SET signing_epoch = signing_epoch + 1;",
+            Some(drifted),
+        ),
+        ("DELETE FROM TARGET;", None),
+    ] {
+        update(sql);
+        assert_eq!(witness.pin().test_unwrap(), expected);
+        assert_eq!(verifier.pin().test_unwrap(), expected);
+        // Both an empty continuation and a full replay can reuse a decision.
+        for replay in [&page, &sync.page] {
+            assert!(matches!(
+                witness.sign_candidate(head, replay),
+                Err(KeyringError::StateInvariant(_))
+            ));
+        }
+        assert!(matches!(
+            verifier.apply_sync(&page),
+            Err(KeyringError::StateInvariant(_))
+        ));
+        assert_eq!(witness.pin().test_unwrap(), expected);
+        assert_eq!(verifier.pin().test_unwrap(), expected);
+    }
+    update("INSERT INTO TARGET SELECT * FROM original;");
+    drop((w, v, witness, verifier));
+    let (witness, verifier) = sync.reopen();
+    assert_eq!(verifier.apply_sync(&page).test_unwrap(), pin);
+    assert_eq!(witness.sign_candidate(head, &page).test_unwrap(), signature);
+    assert_eq!(witness.pin().test_unwrap(), Some(pin));
+}
+
+#[test]
+fn suppressed_witness_decision_and_verifier_pin_roll_back_fresh_history() {
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let (witness, verifier) = sync.fresh();
+    suppress_checkpoint_insert(&sync.witness_path, "witness_decisions", || {
+        witness.sign_candidate(&sync.page.checkpoints[0], &sync.page)
+    });
+    suppress_checkpoint_insert(&sync.verifier_path, "verifier_pin", || {
+        verifier.apply_sync(&sync.page)
+    });
+    sync.assert_rollback_and_retry(witness, verifier);
+}
+
+#[test]
+fn checkpoint_column_drift_blocks_decision_reuse_no_growth_sync_and_reopen() {
+    let directory = private_tempdir().test_unwrap();
+    let sync = GenesisSync::new(&directory);
+    let (witness, verifier) = sync.fresh();
+    let head = &sync.page.checkpoints[0];
+    let signature = witness.sign_candidate(head, &sync.page).test_unwrap();
+    let pin = verifier.apply_sync(&sync.page).test_unwrap();
+    let page = sync
+        .store
+        .synchronization_response(Some(&pin))
+        .test_unwrap();
+    assert!(page.checkpoints.is_empty() && page.event_envelopes.is_empty());
+    drop((witness, verifier));
+
+    let canonical = chio_core_types::canonical_json_bytes(head).test_unwrap();
+    let drifted = chio_core_types::sha256(b"drifted SQL hash").to_string();
+    for (column, original) in [
+        ("checkpoint_hash", pin.checkpoint_hash.to_string()),
+        ("root_hash", pin.root_hash.to_string()),
+    ] {
+        // The conditional restore also proves neither rejected operation nor
+        // startup rewrote the corrupt column or the signed checkpoint bytes.
+        let replace = |from: &str, to: &str| {
+            for (path, table) in [
+                (&sync.witness_path, "witness_checkpoints"),
+                (&sync.verifier_path, "verifier_checkpoints"),
+            ] {
+                let db = rusqlite::Connection::open(path).test_unwrap();
+                let count = db.execute(
+                    &format!("UPDATE {table} SET {column} = ?1 WHERE checkpoint_sequence = 0 AND {column} = ?2 AND canonical_checkpoint = ?3"),
+                    rusqlite::params![to, from, canonical],
+                ).test_unwrap();
+                assert_eq!(count, 1, "{table}.{column}");
+            }
+        };
+        let (witness, verifier) = sync.reopen();
+        replace(&original, &drifted);
+        assert!(
+            matches!(
+                witness.sign_candidate(head, &page),
+                Err(KeyringError::StateInvariant(_))
+            ),
+            "{column}"
+        );
+        assert!(
+            matches!(
+                verifier.apply_sync(&page),
+                Err(KeyringError::StateInvariant(_))
+            ),
+            "{column}"
+        );
+        assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+        assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&pin));
+        assert!(witness.conflicts().test_unwrap().is_empty());
+        assert!(verifier.conflicts().test_unwrap().is_empty());
+        drop((witness, verifier));
+
+        assert!(
+            matches!(
+                SqliteKeyLogWitness::open(
+                    &sync.witness_path,
+                    sync.fixture.policy.clone(),
+                    WitnessId::new("witness.c").test_unwrap(),
+                    Fixture::witness_signer(2),
+                    Arc::new(FixedClock(5_000)),
+                ),
+                Err(KeyringError::StateInvariant(_))
+            ),
+            "{column}"
+        );
+        assert!(
+            matches!(
+                SqlitePinnedKeyLogVerifier::open(
+                    &sync.verifier_path,
+                    sync.fixture.policy.clone(),
+                    Arc::new(FixedClock(5_000)),
+                ),
+                Err(KeyringError::StateInvariant(_))
+            ),
+            "{column}"
+        );
+
+        replace(&drifted, &original);
+        let (witness, verifier) = sync.reopen();
+        assert_eq!(witness.sign_candidate(head, &page).test_unwrap(), signature);
+        assert_eq!(verifier.apply_sync(&page).test_unwrap(), pin);
+        assert_eq!(witness.pin().test_unwrap().as_ref(), Some(&pin));
+    }
 }
 
 #[test]

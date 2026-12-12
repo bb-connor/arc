@@ -536,28 +536,11 @@ impl PendingFork {
     }
 }
 
-#[test]
-fn operator_signed_wrong_inner_schema_cannot_poison_a_pin() {
+fn resign_raw_checkpoint(candidate: &mut SignedKeyLogCheckpoint, fixture: &LogFixture) {
     use chio_core_types::{sign_wrapped, verify_wrapped};
     use chio_keyring::{KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_WITNESS_STATEMENT_SCHEMA};
 
-    const WRONG: &str = "chio.key-log.checkpoint.v999";
-    let directory = private_tempdir().test_unwrap();
-    let (fork, verifier) = PendingFork::new(&directory);
-    let mut response = fork.candidate.clone();
-    let candidate = &mut response.checkpoints[0];
-    candidate.body = fork.accepted.body.clone();
-    candidate.body.schema = WRONG.into();
-    assert_ne!(
-        candidate.checkpoint_hash().test_unwrap(),
-        fork.pin.checkpoint_hash
-    );
-    let operator = &fork.fixture.operator;
-    assert!(matches!(
-        SignedKeyLogCheckpoint::sign(candidate.body.clone(), operator),
-        Err(KeyringError::UnsupportedSchema(schema)) if schema == WRONG
-    ));
-
+    let operator = &fixture.operator;
     // Model a nonconforming producer. The wrapper uses the correct schema
     // and every signature covers the changed bytes, including the witnesses.
     let (outcome, _) =
@@ -582,12 +565,122 @@ fn operator_signed_wrong_inner_schema_cannot_poison_a_pin() {
             signature.witness_id.as_str(),
             log_fixture::WITNESS_IDS[slot]
         );
-        let witness = &fork.fixture.witnesses[slot];
+        let witness = &fixture.witnesses[slot];
         signature.signature = sign_wrapped(witness, KEY_LOG_WITNESS_STATEMENT_SCHEMA, &statement)
             .test_unwrap()
             .0
             .signature;
+        verify_wrapped(
+            &log_fixture::role_key(witness),
+            KEY_LOG_WITNESS_STATEMENT_SCHEMA,
+            &statement,
+            &signature.signature,
+        )
+        .test_unwrap();
     }
+}
+
+#[test]
+fn malformed_predecessors_cannot_latch_a_fork_on_sync() {
+    let directory = private_tempdir().test_unwrap();
+    let fixture = LogFixture::new();
+    let store = fixture.store_with_genesis(&trusted_temp_path(&directory, "log.sqlite"), 3_000);
+    let genesis = store.load_events().test_unwrap().remove(0);
+    let rotation = fixture.rotation(&genesis, 2_000);
+    let next = fixture.append_witnessed(&store, &rotation);
+    let next_hash = next.checkpoint_hash().test_unwrap();
+    store
+        .activate_rotation(&rotation.body.event_id, &next_hash, &fixture.operator)
+        .test_unwrap();
+    let good = store.synchronization_response(None).test_unwrap();
+    assert_eq!(good.checkpoints.len(), 2);
+    let path = trusted_temp_path(&directory, "predecessor.sqlite");
+    let verifier =
+        SqlitePinnedKeyLogVerifier::provision(&path, fixture.policy(), Arc::new(FixedClock(3_060)))
+            .test_unwrap();
+    let pin = verifier.apply_sync(&good).test_unwrap();
+    assert_eq!(pin.checkpoint_hash, next_hash);
+    let assert_unchanged = |verifier: &SqlitePinnedKeyLogVerifier| {
+        assert_eq!(verifier.pin().test_unwrap().as_ref(), Some(&pin));
+        assert!(verifier.conflicts().test_unwrap().is_empty());
+        assert!(verifier.gossip_observations().test_unwrap().is_empty());
+        assert!(verifier.witnessed_state().test_unwrap().is_some());
+    };
+    assert_unchanged(&verifier);
+    let fresh_path = trusted_temp_path(&directory, "predecessor-fresh.sqlite");
+    let fresh = SqlitePinnedKeyLogVerifier::provision(
+        &fresh_path,
+        fixture.policy(),
+        Arc::new(FixedClock(3_060)),
+    )
+    .test_unwrap();
+    let assert_empty = |verifier: &SqlitePinnedKeyLogVerifier| {
+        assert_eq!(verifier.pin().test_unwrap(), None);
+        assert!(verifier.conflicts().test_unwrap().is_empty());
+        assert!(verifier.witnessed_state().test_unwrap().is_none());
+    };
+    for (index, link) in [(0, Some(next_hash)), (1, None)] {
+        let mut broken = good.clone();
+        let candidate = &mut broken.checkpoints[index];
+        assert_ne!(candidate.body.previous_checkpoint_hash, link);
+        candidate.body.previous_checkpoint_hash = link;
+        resign_raw_checkpoint(candidate, &fixture);
+        assert_ne!(
+            candidate.checkpoint_hash().test_unwrap(),
+            good.checkpoints[index].checkpoint_hash().test_unwrap()
+        );
+        assert!(matches!(
+            candidate.verify_operator(&log_fixture::role_key(&fixture.operator)),
+            Err(KeyringError::InvalidCheckpoint(_))
+        ));
+        assert!(matches!(
+            verifier.apply_sync(&broken),
+            Err(KeyringError::InvalidCheckpoint(_))
+        ));
+        assert_unchanged(&verifier);
+        assert!(matches!(
+            fresh.apply_sync(&broken),
+            Err(KeyringError::InvalidCheckpoint(_))
+        ));
+        assert_empty(&fresh);
+    }
+    drop(fresh);
+    let fresh = SqlitePinnedKeyLogVerifier::open(
+        &fresh_path,
+        fixture.policy(),
+        Arc::new(FixedClock(3_060)),
+    )
+    .test_unwrap();
+    assert_empty(&fresh);
+    assert_eq!(fresh.apply_sync(&good).test_unwrap(), pin);
+    drop(verifier);
+    let reopened =
+        SqlitePinnedKeyLogVerifier::open(&path, fixture.policy(), Arc::new(FixedClock(3_060)))
+            .test_unwrap();
+    assert_unchanged(&reopened);
+}
+
+#[test]
+fn operator_signed_wrong_inner_schema_cannot_poison_a_pin() {
+    const WRONG: &str = "chio.key-log.checkpoint.v999";
+    let directory = private_tempdir().test_unwrap();
+    let (fork, verifier) = PendingFork::new(&directory);
+    let mut response = fork.candidate.clone();
+    let candidate = &mut response.checkpoints[0];
+    candidate.body = fork.accepted.body.clone();
+    candidate.body.schema = WRONG.into();
+    assert_ne!(
+        candidate.checkpoint_hash().test_unwrap(),
+        fork.pin.checkpoint_hash
+    );
+    let operator = &fork.fixture.operator;
+    assert!(matches!(
+        SignedKeyLogCheckpoint::sign(candidate.body.clone(), operator),
+        Err(KeyringError::UnsupportedSchema(schema)) if schema == WRONG
+    ));
+
+    resign_raw_checkpoint(candidate, &fork.fixture);
+    let key = log_fixture::role_key(operator);
     assert!(matches!(
         candidate.verify_operator(&key),
         Err(KeyringError::UnsupportedSchema(schema)) if schema == WRONG
@@ -750,7 +843,27 @@ fn correctly_hashed_same_head_pair_is_corruption_not_equivocation() {
     let (fork, verifier) = PendingFork::new(&directory);
     let mut pair = fork.retain_fork(verifier);
     let original = pair.evidence_hash().test_unwrap();
-    pair.conflicting = pair.first.clone();
+    // A legacy envelope digest distinguished fresh signatures of one head.
+    // Both signatures authenticate, but the body identities are identical.
+    pair.conflicting =
+        SignedKeyLogCheckpoint::sign(pair.first.body.clone(), &fork.fixture.operator).test_unwrap();
+    pair.conflicting.witness_signatures = pair.first.witness_signatures.clone();
+    let policy = fork.fixture.policy();
+    for head in [&pair.first, &pair.conflicting] {
+        head.verify_operator(policy.operator_public_key())
+            .test_unwrap();
+        head.verify_witnesses(policy.witness_public_keys())
+            .test_unwrap();
+    }
+    assert_ne!(
+        pair.first.operator_signature,
+        pair.conflicting.operator_signature
+    );
+    assert_eq!(pair.first.body, pair.conflicting.body);
+    assert_eq!(
+        pair.first.checkpoint_hash().test_unwrap(),
+        pair.conflicting.checkpoint_hash().test_unwrap()
+    );
     assert_corrupt_pair(&fork, original, &pair);
 }
 
