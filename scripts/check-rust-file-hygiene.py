@@ -332,11 +332,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "cognition finding verifier regression suite with authority standing and evidence-role separation coverage; capped until split",
         max_lines=2_219,
     ),
-    "crates/trust/chio-finding-verifier/src/verify.rs": allow(
-        "2026-11-30",
-        "cognition finding verifier with current authority standing and terminal-receipt-checkpoint role separation; capped to current size until split",
-        max_lines=2_107,
-    ),
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/finding_challenge_enforcement_e2e_tests.rs": allow(
         "2027-01-31",
         "cognition challenge enforcement end-to-end regression suite with unavailable-status, authority-rotation, and bounded admission coverage; capped to current size until split",
