@@ -1555,6 +1555,7 @@
     "crates/protocol/chio-acp-proxy/src/input.rs::validate_original_authority_fields::from_wire",
     "crates/protocol/chio-acp-proxy/src/input.rs::validate_original_authority_fields::from_wire",
     "crates/protocol/chio-acp-proxy/src/kernel_checker.rs::parse_token::from_wire",
+    "crates/protocol/chio-bedrock-converse-adapter/src/iam_principals.rs::load_signed_from_path::from_wire",
     "crates/protocol/chio-bedrock-converse-adapter/src/transport/bounded_response.rs::poll_frame::from_wire",
     "crates/protocol/chio-egress-contract/src/reqwest_helper.rs::json::from_wire",
     "crates/protocol/chio-mcp-adapter/src/framing.rs::read_jsonrpc_frame_with_admission::from_wire",
@@ -17607,6 +17608,7 @@
     "crates/protocol/chio-acp-proxy/src/input.rs::validate_original_authority_fields::from_wire#1::decode_signed",
     "crates/protocol/chio-acp-proxy/src/input.rs::validate_original_authority_fields::from_wire#2::decode_signed",
     "crates/protocol/chio-acp-proxy/src/kernel_checker.rs::parse_token::from_wire#1::decode_signed",
+    "crates/protocol/chio-bedrock-converse-adapter/src/iam_principals.rs::load_signed_from_path::from_wire#1::decode_signed",
     "crates/protocol/chio-bedrock-converse-adapter/src/transport/bounded_response.rs::poll_frame::from_wire#1::decode_document",
     "crates/protocol/chio-egress-contract/src/reqwest_helper.rs::json#1::from_wire#1::decode_document",
     "crates/protocol/chio-mcp-adapter/src/framing.rs::read_jsonrpc_frame_with_admission::from_wire#1::decode_document",
@@ -22170,8 +22172,10 @@
       "unwrap_envelope::shared-reader::crates/protocol/chio-provider-adapter-core/src/input.rs::text"
     ],
     "crates/protocol/chio-bedrock-converse-adapter/src/iam_principals.rs": [
-      "load_signed_from_path::format-toml::from_str",
-      "parse_verified_str::format-toml::from_str"
+      "load_signed_from_path::original-json-reader::UntrustedJsonText"
+    ],
+    "crates/protocol/chio-bedrock-converse-adapter/src/lib.rs": [
+      "new_with_signed_iam_principals_config::shared-reader::crates/protocol/chio-bedrock-converse-adapter/src/iam_principals.rs::load_signed_from_path"
     ],
     "crates/protocol/chio-bedrock-converse-adapter/src/streaming.rs": [
       "completed_tool_use::shared-reader::crates/protocol/chio-provider-adapter-core/src/input.rs::arguments",
@@ -23082,9 +23086,6 @@
       "validate_rebaked_outputs::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::tuf_root_version",
       "validate_rebaked_outputs::shared-reader::crates/trust/chio-attest-verify/src/bin/tuf-rebake.rs::validate_sigstore_trusted_root",
       "validate_sigstore_trusted_root::original-json-reader::UntrustedJsonText"
-    ],
-    "crates/trust/chio-attest-verify/src/policy.rs": [
-      "from_toml_slice::format-toml::from_str"
     ],
     "crates/trust/chio-attest-verify/src/sigstore/core.rs": [
       "verify_bundle::original-json-reader::UntrustedJsonText"

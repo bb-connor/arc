@@ -18,14 +18,13 @@ pub mod transport;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chio_attest_verify::{AttestVerifier, ExpectedIdentity};
 use chio_tool_call_fabric::{Principal, ProviderId};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use iam_principals::{
     AwsStsCallerIdentityProvider, BedrockCallerIdentity, IamPrincipalConfigError,
-    IamPrincipalMapping, IamPrincipalsConfig, ResolvedBedrockPrincipal,
+    IamPrincipalMapping, IamPrincipalsConfig, ResolvedBedrockPrincipal, TrustedIamPrincipalsKeys,
     DEFAULT_IAM_PRINCIPALS_CONFIG_PATH,
 };
 pub use native::{ToolConfig, ToolResultBlock, ToolResultStatus, ToolSpec, ToolUseBlock};
@@ -175,8 +174,7 @@ impl BedrockAdapter {
         transport: Arc<dyn Transport>,
         caller_identity: BedrockCallerIdentity,
         iam_principals_path: impl AsRef<std::path::Path>,
-        verifier: &dyn AttestVerifier,
-        expected_identity: &ExpectedIdentity,
+        trusted_iam_principals_keys: &TrustedIamPrincipalsKeys,
     ) -> Result<Self, BedrockAdapterError> {
         config.validate()?;
         if transport.region() != BEDROCK_REGION {
@@ -185,12 +183,11 @@ impl BedrockAdapter {
             });
         }
 
-        let iam_config = IamPrincipalsConfig::load_signed_from_path(
+        let iam_config = iam_principals::load_signed_from_path(
             iam_principals_path,
-            verifier,
-            expected_identity,
+            trusted_iam_principals_keys,
         )?;
-        let resolved = iam_config.resolve(&caller_identity)?;
+        let resolved = iam_principals::resolve(&iam_config, &caller_identity)?;
 
         config.caller_arn = resolved.caller_arn.clone();
         config.account_id = resolved.account_id.clone();
@@ -212,8 +209,7 @@ impl BedrockAdapter {
         transport: Arc<dyn Transport>,
         caller_identity: BedrockCallerIdentity,
         iam_principals_path: impl AsRef<std::path::Path>,
-        verifier: &dyn AttestVerifier,
-        expected_identity: &ExpectedIdentity,
+        trusted_iam_principals_keys: &TrustedIamPrincipalsKeys,
         registry: &chio_manifest::VerifiedManifestRegistry,
     ) -> Result<Self, BedrockAdapterError> {
         let mut adapter = Self::new_with_signed_iam_principals_config(
@@ -221,8 +217,7 @@ impl BedrockAdapter {
             transport,
             caller_identity,
             iam_principals_path,
-            verifier,
-            expected_identity,
+            trusted_iam_principals_keys,
         )?;
         adapter.admitted_security = Some(admitted_security_snapshot(&adapter.config, registry)?);
         Ok(adapter)
@@ -235,8 +230,7 @@ impl BedrockAdapter {
         transport: Arc<dyn Transport>,
         sts_provider: &AwsStsCallerIdentityProvider,
         iam_principals_path: impl AsRef<std::path::Path>,
-        verifier: &dyn AttestVerifier,
-        expected_identity: &ExpectedIdentity,
+        trusted_iam_principals_keys: &TrustedIamPrincipalsKeys,
     ) -> Result<Self, BedrockAdapterError> {
         let caller_identity = sts_provider.get_caller_identity_once().await?;
         Self::new_with_signed_iam_principals_config(
@@ -244,8 +238,7 @@ impl BedrockAdapter {
             transport,
             caller_identity,
             iam_principals_path,
-            verifier,
-            expected_identity,
+            trusted_iam_principals_keys,
         )
     }
 
@@ -256,8 +249,7 @@ impl BedrockAdapter {
         transport: Arc<dyn Transport>,
         sts_provider: &AwsStsCallerIdentityProvider,
         iam_principals_path: impl AsRef<std::path::Path>,
-        verifier: &dyn AttestVerifier,
-        expected_identity: &ExpectedIdentity,
+        trusted_iam_principals_keys: &TrustedIamPrincipalsKeys,
         registry: &chio_manifest::VerifiedManifestRegistry,
     ) -> Result<Self, BedrockAdapterError> {
         let caller_identity = sts_provider.get_caller_identity_once().await?;
@@ -266,8 +258,7 @@ impl BedrockAdapter {
             transport,
             caller_identity,
             iam_principals_path,
-            verifier,
-            expected_identity,
+            trusted_iam_principals_keys,
             registry,
         )
     }

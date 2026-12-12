@@ -34,7 +34,6 @@ aws-smithy-types = { version = "1", default-features = false, features = ["http-
 bytes = "1"
 http-body = "1"
 aws-types = { version = "1", default-features = false }
-chio-attest-verify = { workspace = true }
 chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
 chio-manifest = { workspace = true }
 chio-provider-adapter-core = { workspace = true }
@@ -43,7 +42,6 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-toml = "0.8"
 
 # Hermetic transport tests inject a static replay HTTP client so the AWS SDK
 # Converse path is exercised end to end without contacting AWS.

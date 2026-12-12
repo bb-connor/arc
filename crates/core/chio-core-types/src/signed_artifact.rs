@@ -244,6 +244,8 @@ pub const CHIO_RUNTIME_SANDBOX_ATTESTATION_V1_SCHEMA: &str = "chio.runtime.sandb
 pub const CHIO_RUNTIME_ATTACK_SIMULATION_REPORT_V1_SCHEMA: &str =
     "chio.runtime.attack-simulation-report.v1";
 pub const CHIO_RUNTIME_CHAOS_RUN_REPORT_V1_SCHEMA: &str = "chio.runtime.chaos-run-report.v1";
+/// Schema id of the operator-signed Bedrock IAM principals file.
+pub const CHIO_BEDROCK_IAM_PRINCIPALS_V1_SCHEMA: &str = "chio.bedrock.iam-principals.v1";
 pub const CHIO_RISK_COMPTROLLER_REPORT_V1_SCHEMA: &str = "chio.risk.comptroller-report.v1";
 pub const CHIO_RISK_COLLATERAL_POSITION_REPORT_V1_SCHEMA: &str =
     "chio.risk.collateral-position-report.v1";

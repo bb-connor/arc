@@ -425,6 +425,45 @@ fn chio_native_runtime_surface_parses() {
 }
 
 #[test]
+fn runtime_bedrock_iam_principals_sign_surface_parses() {
+    let cli = parse_cli([
+        "chio",
+        "runtime",
+        "bedrock-iam-principals",
+        "sign",
+        "--body",
+        "iam_principals.body.json",
+        "--signing-seed-file",
+        "operator-seed.hex",
+        "--out",
+        "iam_principals.json",
+    ])
+    .unwrap();
+
+    match cli.command {
+        Commands::Runtime {
+            command:
+                ChioRuntimeCommands::BedrockIamPrincipals {
+                    command:
+                        ChioRuntimeBedrockIamPrincipalsCommands::Sign {
+                            body,
+                            signing_seed_file,
+                            out,
+                        },
+                },
+        } => {
+            assert_eq!(body, std::path::PathBuf::from("iam_principals.body.json"));
+            assert_eq!(
+                signing_seed_file,
+                std::path::PathBuf::from("operator-seed.hex")
+            );
+            assert_eq!(out, std::path::PathBuf::from("iam_principals.json"));
+        }
+        _ => panic!("expected chio runtime bedrock-iam-principals sign surface"),
+    }
+}
+
+#[test]
 fn chio_native_pheromone_surface_parses() {
     let cli = parse_cli([
         "chio",
@@ -619,6 +658,7 @@ fn chio_runtime_signing_dispatch_uses_chio_handlers() {
 
     assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_trust_input("));
     assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_policy("));
+    assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_bedrock_iam_principals("));
     assert!(runtime_dispatch.contains("cmd_chio_runtime_peer_weights_hash("));
     assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_peer_weights("));
     assert!(runtime_dispatch.contains("cmd_chio_runtime_sign_pheromone_query_report("));
@@ -630,6 +670,7 @@ fn chio_runtime_dispatch_uses_chio_command_types() {
 
     assert!(runtime_dispatch.contains("command: ChioRuntimeCommands"));
     assert!(runtime_dispatch.contains("ChioRuntimePolicyCommands::"));
+    assert!(runtime_dispatch.contains("ChioRuntimeBedrockIamPrincipalsCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimePeerWeightsCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimePheromoneCommands::"));
     assert!(runtime_dispatch.contains("ChioRuntimeOrchestrateCommands::"));

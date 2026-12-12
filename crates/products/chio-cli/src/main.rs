@@ -131,8 +131,9 @@ use chio_types::{
     ChioPheromoneRelayAlertAssuranceRetentionCommands,
     ChioPheromoneRelayAlertAssuranceRetentionHandoffCommands, ChioPheromoneRelayAlertCommands,
     ChioPheromoneRelayAlertDeliveryCommands, ChioPheromoneRelayCommands,
-    ChioPheromoneRelayDirectoryCommands, ChioPheromoneRelaySupervisorCommands, ChioRuntimeCommands,
-    ChioRuntimeOpsCommands, ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
+    ChioPheromoneRelayDirectoryCommands, ChioPheromoneRelaySupervisorCommands,
+    ChioRuntimeBedrockIamPrincipalsCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
+    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
     ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands, ChioRuntimePolicyCommands,
     ChioTreatyCommands, ChioTrustBundleCommands,
 };

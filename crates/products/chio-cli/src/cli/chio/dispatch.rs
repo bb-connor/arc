@@ -57,9 +57,10 @@ pub(crate) use self::runtime::{
     cmd_chio_runtime_orchestrate_lint, cmd_chio_runtime_orchestrate_plan,
     cmd_chio_runtime_orchestrate_resume, cmd_chio_runtime_orchestrate_run,
     cmd_chio_runtime_orchestrate_status, cmd_chio_runtime_peer_weights_hash,
-    cmd_chio_runtime_run_loopback, cmd_chio_runtime_sign_peer_weights,
-    cmd_chio_runtime_sign_pheromone_query_report, cmd_chio_runtime_sign_policy,
-    cmd_chio_runtime_sign_trust_input, validate_runtime_relative_path,
+    cmd_chio_runtime_run_loopback, cmd_chio_runtime_sign_bedrock_iam_principals,
+    cmd_chio_runtime_sign_peer_weights, cmd_chio_runtime_sign_pheromone_query_report,
+    cmd_chio_runtime_sign_policy, cmd_chio_runtime_sign_trust_input,
+    validate_runtime_relative_path,
 };
 pub(crate) use self::treaty::{
     cmd_chio_attest_buyer_verify_packet, cmd_chio_federation_treaty_admit,

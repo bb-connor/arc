@@ -37,6 +37,35 @@ The basic constructor projects provider traffic without manifest authority.
 Use a registry constructor before evaluation and signed IAM construction
 when caller identity must come from authenticated mapping data.
 
+## Signed IAM principals file
+
+The signed IAM constructors read `config/iam_principals.json`, one Chio-signed
+JSON envelope under schema id `chio.bedrock.iam-principals.v1`. Its body maps
+IAM ARN patterns to Chio owner labels; the first matching pattern wins and an
+unmapped caller is refused. `config/iam_principals.example.json` is an
+unsigned example body. No signed sample ships with the crate.
+
+The operator signs a body with:
+
+```text
+chio runtime bedrock-iam-principals sign --body <PATH> --signing-seed-file <PATH> --out <PATH>
+```
+
+The command refuses a body that breaks a v1 rule. The adapter accepts the file
+only from a key in `TrustedIamPrincipalsKeys`, which the host passes as
+`trusted_iam_principals_keys`. An empty trusted set refuses every file.
+`iam_principals::load_signed_from_path` runs these steps in order and stops
+at the first failure:
+
+1. An empty trusted set returns `TrustedSignerSetEmpty`, before any file read.
+2. Read the file: not found returns `MissingConfig`, other failures `Io`.
+3. Parse the envelope, bounded to 1 MiB, with no unknown or duplicate member:
+   failure returns `Envelope`.
+4. A signer key outside the trusted set returns `SignerNotTrusted`.
+5. A signature that does not verify under that key returns `SignatureRejected`.
+6. A body that breaks a v1 rule (version 1, `deny` default, at least one
+   mapping, non-blank pattern and owner) returns `Invalid`.
+
 ## Error taxonomy
 
 Batch conversion validates selected tool calls; transport classification uses

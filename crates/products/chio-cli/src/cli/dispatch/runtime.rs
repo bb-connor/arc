@@ -24,6 +24,13 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
                 out,
             } => cmd_chio_runtime_sign_peer_weights(&body, &signing_seed_file, &out),
         },
+        ChioRuntimeCommands::BedrockIamPrincipals { command } => match command {
+            ChioRuntimeBedrockIamPrincipalsCommands::Sign {
+                body,
+                signing_seed_file,
+                out,
+            } => cmd_chio_runtime_sign_bedrock_iam_principals(&body, &signing_seed_file, &out),
+        },
         ChioRuntimeCommands::Pheromone { command } => match command {
             ChioRuntimePheromoneCommands::SignQueryReport {
                 body,

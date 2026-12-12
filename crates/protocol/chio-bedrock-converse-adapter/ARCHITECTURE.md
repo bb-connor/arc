@@ -16,7 +16,7 @@ The synchronous lift and lower APIs support recorded inputs without services.
 ## Structure
 
 adapter.rs owns native content conversion and the ProviderAdapter implementation.
-iam_principals.rs loads signed mappings and resolves caller identities.
+iam_principals.rs loads the signed IAM principals file and resolves caller identities.
 streaming.rs validates captured ConverseStream event sequences.
 transport.rs owns outbound provider request wiring and mock transport support.
 loaded_weights.rs implements the explicit unavailable-model-bytes contract.
@@ -59,6 +59,16 @@ BedrockAdapter::new also checks the transport region. Signed IAM constructors
 verify mappings and resolve caller identity; their registry variants add
 manifest admission. Supplied caller ARN fields alone do not authenticate AWS identity.
 
+The IAM principals file is a Chio-signed envelope under schema id
+`chio.bedrock.iam-principals.v1`; its body type lives in
+chio-tool-call-fabric so the CLI signer and this verifier share one
+definition. The loader refuses before reading when the trusted signer set is
+empty, then reads at most 1 MiB, parses the envelope strictly, checks the
+signer key against the trusted set, verifies the signature under that key,
+and validates the body, in that order. The signer check comes before
+signature verification, so no signature is evaluated under a key the operator
+did not configure. An empty trusted set refuses every file.
+
 Converse SDK ThrottlingException maps to RateLimited with a 1000 ms retry.
 InternalServerException maps to Upstream5xx 500 and ServiceUnavailableException
 to 503. Captured stream exception records instead reject as Malformed.
@@ -67,7 +77,8 @@ adapter has no native ContentPolicy mapping.
 
 ## Dependencies
 
-chio-tool-call-fabric defines invocation, provenance, verdict, and error types.
+chio-tool-call-fabric defines invocation, provenance, verdict, and error types,
+and the signed IAM principals body.
 chio-provider-adapter-core supplies bounded ingress and shared transport or
 stream helpers. chio-core-types supplies canonical encoding and loaded-weight
 contracts. chio-manifest supplies admitted tool security and manifest validation.
