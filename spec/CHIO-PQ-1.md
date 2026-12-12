@@ -417,9 +417,9 @@ verify with OpenSSL 3.5 `openssl pkeyutl -verify` and `sha256sum`.
 
 ## 8. Authority roles
 
-Every key is enrolled for exactly one role, and every registered schema id is
-assigned to exactly one role in `spec/schemas/registry.json`. Roles are
-enforced in two places:
+Each role signing key is enrolled for one role. Each signed native schema
+has one role except the two own-custody statements below. Unsigned bodies
+and cold-root statements have no wrapper role. Enforce roles in two places:
 
 1. **At signing.** A role signer refuses any wrapper whose schema digest
    (wrapper bytes 24 to 87) is not the digest of a schema id assigned to its
@@ -429,8 +429,12 @@ enforced in two places:
    resolves keys for that role only. A key enrolled for one role never
    verifies an artifact of another role, even when the signature is valid.
 
-SDK verifiers take the trusted issuers for each role as a required argument.
-There is no default trust set.
+SDK verifiers require trusted issuers for each role. There is no default
+trust set. A scoped lookup `resolve(role, id)` returns the same internal
+`UnresolvedSigner { role }` for a missing key and a key enrolled only for
+another role. Never search all roles to distinguish them. On either miss,
+refuse before invoking signature verification. A resolved key with a bad
+signature fails separately. Do not expose internal diagnostics to callers.
 
 The role set is closed. `AuthorityRole` in `chio-core-types` lists it; the
 serialized names are the snake_case forms. The roles are:
@@ -444,8 +448,11 @@ FederationIdentity, ReleaseBuilder, GovernanceAuthority,
 OperatorConfig, ExemptJws, ExemptDsse, SecretBroker, AttestationAuthority,
 ProofBundleIssuer, AuditRunner, TrustServiceAttestation.
 
-The draft targets 36 roles after the recovery split (section 9.12).
-Registry review and cross-role refusal tests are pending.
+The recovery validation checkpoint at `9897f9d648` has 36 roles
+(section 9.12), including two exempt formats. It has 287 single-role
+rows. Relative to `4a714068aa` it reassigns 20 rows, adds
+`chio.authority-recovery.v1` and removes none. This source comparison
+does not establish runtime behavior or acceptance of a final registry.
 
 Rules beside the enum:
 
@@ -877,8 +884,15 @@ For each of the five roles, require refusal of both signing and verification
 under each of the other four (20 ordered mismatches). Present valid
 signatures under the wrong role. Reject a key shared across recovery sets,
 an unresolved signer, a missing root, the former `recovery` role name and
-unknown roles. The freeze must check 36 distinct names and wire values.
+unknown roles. The recovery checkpoint requires 36 distinct names and wire values.
 Every native wrapper role must have at least one id.
+
+At `9897f9d648` see `crates/core/chio-core-types/tests/role_signer.rs`,
+especially `recovery_and_capability_refuse_every_cross_role_signature`,
+`duplicate_role_keys_refuse_construction_and_reload`,
+`missing_recovery_root_refuses_valid_signature_after_reload` and
+`capability_key_cannot_sign_authority_recovery`. These are test references,
+not a passing run.
 
 ### 9.13 Manifest
 
@@ -1042,13 +1056,26 @@ Every native wrapper role must have at least one id.
   signed by the buyer; `chio.marketplace.listing-pricing-hint.v1`, signed by
   the venue listing key, which carries the price and the good's identity;
   `chio.finding.operator-purchase-job.v1`.
+- **Workflow vendor attestation (D2 design).** Each required vendor signs
+  `chio.workflow.vendor-attestation.v1` under Subject. Bind the vendor id,
+  independently pinned signer KeyId and digest of the complete canonical
+  unsigned result, including workflow and capability identity. Exclude
+  signatures and sidecars. Domain-separate the result with
+  `"chio.workflow.result.v1" || 0x00`. Compare against the expected
+  workflow and capability. Enforce every required vendor and threshold.
+  A single matching signer cannot satisfy a larger policy. Reject
+  duplicate, missing, foreign or unpinned signers.
 - **Holder binding (CR-1, review target).** Under
   `chio.holder-key-binding.v1`, the verified Subject key binds the
   holder to a separate ExemptJws key. Issuers and verifiers must match
   both the holder identity and the bound key against the credential and
   its `cnf.jwk`. Reject a substituted holder or key, a shared key, a JWS
   signed with the Subject key or a native binding signed with the JWS key.
-  The exact representation awaits the reviewed freeze.
+  Require the binding sidecar. Check the issuer, passport, subject,
+  intended purpose, independently resolved holder key and validity
+  interval. Reject a missing sidecar, expired binding, wrong purpose or
+  substituted issuer, passport or key. The reviewed freeze controls the
+  exact representation.
 - **Key holder:** The party itself, with its own identity key: an agent or
   passport holder, a vendor, a caller, a seller, or an operator for the two
   release-key offers. `chio.broker-request-proof.v1` is signed by the caller's
@@ -1462,8 +1489,10 @@ refused (section 9.12).
 - **Portable agent passport.** `chio.portable-agent-passport.v1`. Its
   verifiers are deleted with it, including the public Swift SDK
   `Chio.verifyPassport` and the mobile and C ABI passport bindings.
-- **Workflow receipt.** `chio.workflow-receipt.v1`, deleted after its owner
-  card's Step 1. Its vendor co-signature check goes with it.
+- **Workflow receipt (removal held).** Keep the buyer path for
+  `chio.workflow-receipt.v1` until the replacement vendor attestation
+  (section 9.19) passes both positive and negative buyer-path tests.
+  A pending-removal entry alone does not establish that replacement.
 - **FROST (card w2d).** `chio.frost.authorization.v1`,
   `chio.frost.authorization-slot-checkpoint.v1`, `chio.frost.dkg-package.v1`,
   `chio.frost.dkg-round2-sealed.v1`, `chio.frost.epoch-checkpoint.v1`,

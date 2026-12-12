@@ -479,7 +479,8 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedBudgetSnapshotAnchorCommitment` | `chio.budget-snapshot-anchor-commitment.v1` |
 | `EnterpriseMigrationTransition` | `chio.enterprise-migration-transition.v1` |
 | `TransactionPassport` | `chio.transaction-passport.v1` |
-| `WorkflowReceipt` and its vendor co-signature | `chio.workflow-receipt.v1` |
+| Workflow receipt (current buyer path, removal held) | `chio.workflow-receipt.v1` |
+| Vendor attestation (design pending buyer-path tests, CHIO-PQ-1 section 9.19) | `chio.workflow.vendor-attestation.v1` |
 | `FederatedDelegationPolicyDocument` | `chio.federated-delegation-policy.v1` |
 | Proof trust roots | `chio.proof.first-run.trust-roots.v1` |
 | `SignedMcpCageLaunchPolicy` | `chio.mcp.cage-launch-policy.v1` |
