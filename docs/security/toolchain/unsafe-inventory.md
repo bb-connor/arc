@@ -63,14 +63,13 @@ Each takes `#![forbid(unsafe_code)]` at the root; `forbid` so no inner `#[allow]
 - `crates/kernel/chio-kernel-browser/src/lib.rs:1` (chio-kernel-browser): `deny` can be reopened by an inner `#[allow]`; use `forbid`
 - `crates/kernel/chio-kernel-core/src/lib.rs:1` (chio-kernel-core): `deny` can be reopened by an inner `#[allow]`; use `forbid`
 
-## Crates with `unsafe` (16)
+## Crates with `unsafe` (15)
 
 These are the crates the Miri list classifies (docs/security/toolchain/miri-crates.md). Blocks, impls and `unsafe fn` items, and the blocks or impls with no `SAFETY:` comment within reach.
 
 | Crate | Blocks | Impls | `unsafe fn` | Missing `SAFETY:` |
 | --- | --- | --- | --- | --- |
 | `chio-active-response-authority` | 3 | 0 | 0 | 0 |
-| `chio-attest-verify` | 0 | 1 | 0 | 1 |
 | `chio-bindings-ffi` | 4 | 0 | 0 | 0 |
 | `chio-cage` | 110 | 0 | 0 | 0 |
 | `chio-control-plane` | 8 | 0 | 0 | 0 |
@@ -86,13 +85,9 @@ These are the crates the Miri list classifies (docs/security/toolchain/miri-crat
 | `chio-secure-ipc` | 6 | 0 | 1 | 0 |
 | `chio-sqlite-file-identity` | 5 | 0 | 0 | 0 |
 
-## Blocks and impls without a `SAFETY:` comment (13: 7 in production files, 6 in test files)
+## Blocks and impls without a `SAFETY:` comment (12: 7 in production files, 5 in test files)
 
 Each line is one comment to write, stating the invariant that makes the block sound, not the mechanism. Under `-D warnings` with the lint at `deny`, every one of these fails the build.
-
-### chio-attest-verify (1)
-
-- `crates/trust/chio-attest-verify/tests/policy_loader.rs:57` unsafe impl (test scope)
 
 ### chio-guard-sdk (5)
 
