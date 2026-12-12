@@ -1,20 +1,47 @@
 #!/usr/bin/env python3
-"""Check ARC #2054 CR-2/CR-7 by reading named Git blobs and the local plan."""
+"""Check ARC #2054 CR-2/CR-7 and B3 by reading named Git blobs and the local plan."""
 import argparse
+import json
 import re
 import subprocess
 import sys
-from collections import Counter
+from collections import Counter, namedtuple
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PIN = "4a714068aa0859de676565a196dd99f38ed5a63c"
+RECOVERY_PIN = "9897f9d648e72783ecd9c9e227a20cc382255b0a"
 CORE = "crates/core/chio-core-types/"
 AUTH = "chio.authority-recovery.v1"
 LIFECYCLE = "chio.authority-lifecycle.v1"
 EXEMPT = {"ExemptJws", "ExemptDsse"}
 COUNTS = {"SemanticRootRecovery": 7, "FlowRecovery": 12,
           "KeyLogRecovery": 1, "AuthorityRecovery": 1}
+
+
+Registry = namedtuple("Registry", "names rows unsigned pending")
+CHANNEL_ROLES = {"ChannelFunding", "ChannelReservation", "ChannelReleasePublisher"}
+RESERVATION = "chio.channel.reservation.v1"
+PAYER = "chio.channel.reservation-payer.v1"
+RESERVER = "chio.channel.reservation-authority.v1"
+RELEASE = "chio.channel.release-authorization.v1"
+FUNDING = "chio.channel.funding-evidence.v1"
+CHANNEL = {
+    FUNDING: "ChannelFunding",
+    "chio.channel.funding-acknowledgement.v1": "ChannelFunding",
+    RESERVATION: "unsigned-body",
+    RESERVER: "ChannelReservation",
+    PAYER: "Subject",
+    RELEASE: "ChannelReleasePublisher",
+    "chio.channel.open-intent.v1": "Subject",
+    "chio.channel.open.v1": "Subject",
+    "chio.channel.state.v1": "Subject",
+    "chio.channel.close.v1": "Subject",
+    "chio.channel.dispute.v1": "Subject",
+    "chio.channel.terminal-outcome-commitment.v1": "Receipt",
+}
+D2 = "chio.workflow.vendor-attestation.v1"
+CR1 = "chio.holder-key-binding.v1"
 
 
 def require(condition, reason):
@@ -89,7 +116,12 @@ def read_registry(ref):
     any_role = ids(table, "ANY_ROLE_SCHEMAS", r'"([^"]+)"')
     require(any_role == {"chio.key-log.key-authorization.v1", "chio.keyring.artifact-signature.v1"},
             "custody exception changed")
-    unsigned = ids(source("src/signed_artifact.rs"), "UNSIGNED_BODY_SCHEMAS", r'"([^"]+)"')
+    artifacts = source("src/signed_artifact.rs")
+    constants = dict(re.findall(r'const (\w+): &str =\s*"([^"]+)"', artifacts))
+    unsigned_list = [constants.get(x.strip(), x.strip().strip('"'))
+                     for x in array(artifacts, "UNSIGNED_BODY_SCHEMAS").split(",") if x.strip()]
+    unsigned = set(unsigned_list)
+    require(len(unsigned_list) == len(unsigned), "duplicate unsigned body")
     pending = ids(source("tests/support/ids_deleted_pending_removal.rs"),
                   "IDS_DELETED_PENDING_REMOVAL", r'\(\s*"(chio\.[^"]+)"\s*,')
     missing = ids(source("tests/support/ids_without_role.rs"), "IDS_WITHOUT_ROLE", r'\(\s*"([^"]+)"')
@@ -97,7 +129,15 @@ def read_registry(ref):
     check_disjoint(groups)
     if ref == PIN:
         require([len(names), *map(len, groups)] == [33, 286, 2, 39, 121, 0], "pin drift")
-    return set(names), rows
+    require(not missing, "unassigned ids")
+    catalog = json.loads(git("show", f"{ref}:spec/schemas/registry.json"))["artifacts"]
+    kinds = unique([(item["schema"], item.get("kind")) for item in catalog], "JSON schema")
+    require(unsigned == {k for k, v in kinds.items() if v == "unsigned-body"},
+            "unsigned ids differ between source and JSON")
+    frozen_later = ids(source("tests/support/pending_body_freeze.rs"),
+                       "PENDING_BODY_FREEZE_IDS", r'\(\s*"([^"]+)"\s*,')
+    require(set().union(*groups) - kinds.keys() == frozen_later, "metadata exceptions differ")
+    return Registry(set(names), rows, unsigned, pending)
 
 
 def expected(base):
@@ -120,9 +160,20 @@ def expected(base):
 
 
 def check_plan(plan, split):
-    require("The approved enum has **36 roles**" in plan and
+    require("The approved enum has **39 roles**" in plan and
+            f"recovery checkpoint at `{RECOVERY_PIN[:10]}` has **36 roles**" in plan and
             f"snapshot at `{PIN[:10]}` has **33**" in plan,
             "wrong planned total or pin")
+    layer = between(plan, "### B3 channel layer", "| Channel schema | Role or kind |")
+    for role in CHANNEL_ROLES:
+        require(f"`{wire(role)}`" in layer, f"missing channel wire name for {role}")
+    channel = between(plan, "| Channel schema | Role or kind |\n|---|---|\n", "\n\n")
+    entries = []
+    for line in channel.splitlines():
+        values = re.fullmatch(r"\| `([^`]+)` \| `([\w-]+)` \|", line)
+        require(values, f"invalid channel plan row {line}")
+        entries.append(values.groups())
+    require(unique(entries, "channel plan row") == CHANNEL, "channel plan differs")
     body = between(plan, "| Schema | Role | Wire name |\n|---|---|---|\n", "\n\n")
     parsed = []
     for line in body.splitlines():
@@ -141,19 +192,49 @@ def check_target(names, rows, target, split):
     require(rows.get(LIFECYCLE) == "Capability", "lifecycle must stay on Capability")
 
 
-def controls(plan, names, rows, split):
+def channel_projection(checkpoint, additions=frozenset()):
+    require(additions <= {CR1, D2}, "unapproved optional schema")
+    rows = dict(checkpoint.rows)
+    require(rows.pop(RESERVATION) == "Subject", "unexpected reservation baseline")
+    rows.update({k: v for k, v in CHANNEL.items() if k != RESERVATION})
+    rows.update(dict.fromkeys(additions, "Subject"))
+    result = Registry(checkpoint.names | CHANNEL_ROLES, rows,
+                      checkpoint.unsigned | {RESERVATION}, checkpoint.pending)
+    require(len(result.names) == 39 and len(result.rows) == 288 + len(additions) and
+            len(result.unsigned) == 40, "unexpected B3 projection")
+    return result
+
+
+def compare(actual, target):
+    for key in Registry._fields:
+        got, wanted = getattr(actual, key), getattr(target, key)
+        if got != wanted:
+            if key == "rows":
+                got, wanted = got.items(), wanted.items()
+            raise ValueError(f"{key} differ: {sorted(got ^ wanted)}")
+
+
+def controls(plan, checkpoint, split):
+    rejected = 0
+
     def reject(function, *args):
+        nonlocal rejected
         try:
             function(*args)
         except ValueError:
+            rejected += 1
             return
         raise ValueError("bad control passed " + function.__name__)
 
     example = next(line for line in plan.splitlines() if line.startswith("| `" + AUTH + "`"))
-    for before, after in [(PIN[:10], "0000000000"), ("36 roles", "35 roles"),
+    for before, after in [(PIN[:10], "0000000000"), (RECOVERY_PIN[:10], "badref"),
+                          ("36 roles", "35 roles"), ("39 roles", "38 roles"),
+                          ("channel_funding", "channel_funds"),
                           (example, example + "\n" + example), (example, ""),
-                          ("authority_recovery", "recovery"), ("FlowRecovery", "KeyLogRecovery")]:
+                          ("authority_recovery", "recovery"), ("FlowRecovery", "KeyLogRecovery"),
+                          (PAYER, RESERVER), ("ChannelReleasePublisher` |", "ChannelFunding` |")]:
         reject(check_plan, plan.replace(before, after, 1), split)
+    names, rows = checkpoint.names, checkpoint.rows
     reject(check_target, names | {"Recovery"}, rows, names, split)
     for schema, role in [(AUTH, "Capability"), (LIFECYCLE, "AuthorityRecovery"),
                          ("chio.key-log.event.v1", "FlowRecovery"),
@@ -161,31 +242,65 @@ def controls(plan, names, rows, split):
         reject(check_target, names, {**rows, schema: role}, names, split)
     reject(check_disjoint, [rows.keys(), {AUTH}])
     reject(unique, [(AUTH, "AuthorityRecovery"), (AUTH, "AuthorityRecovery")], "schema role row")
-    print("PASS 13 negative controls")
+
+    b3 = channel_projection(checkpoint)
+    reject(compare, checkpoint, b3)
+    for name in CHANNEL_ROLES:
+        reject(compare, b3._replace(names=b3.names - {name}), b3)
+    for left, right in [(RESERVER, PAYER), (RELEASE, FUNDING), (AUTH, LIFECYCLE)]:
+        swapped = dict(b3.rows)
+        swapped[left], swapped[right] = swapped[right], swapped[left]
+        reject(compare, b3._replace(rows=swapped), b3)
+    reject(compare, b3._replace(unsigned=checkpoint.unsigned), b3)
+    reject(compare, b3._replace(rows={**b3.rows, RESERVATION: "Subject"}), b3)
+    for additions in ({D2}, {CR1}, {D2, CR1}):
+        expanded = channel_projection(checkpoint, additions)
+        compare(b3._replace(rows={**b3.rows, **dict.fromkeys(additions, "Subject")}), expanded)
+        reject(compare, expanded, b3)
+        reject(compare, b3, expanded)
+        wrong = {**expanded.rows, **dict.fromkeys(additions, "Receipt")}
+        reject(compare, expanded._replace(rows=wrong), expanded)
+    print(f"PASS {rejected} negative controls and three optional addition sets")
+
+
+def candidate(ref, expected_registry, label):
+    commit = git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+    actual = read_registry(commit)
+    compare(actual, expected_registry)
+    print(f"PASS {label} {commit} {len(actual.names)} roles, {len(actual.rows)} single-role ids, "
+          f"{len(actual.unsigned)} unsigned bodies")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate", help="additional implementation commit or local ref")
+    parser.add_argument("--candidate", help="36-role recovery commit or local ref")
+    parser.add_argument("--channel-candidate", help="39-role B3 commit or local ref")
+    parser.add_argument("--with-d2", action="store_true", help="require vendor attestation on B3")
+    parser.add_argument("--with-cr1", action="store_true", help="require holder binding on B3")
     parser.add_argument("--self-test", action="store_true", help="also reject known bad mutations")
     args = parser.parse_args()
-    names, base = read_registry(PIN)
-    split = expected(base)
-    target = (names - {"Recovery"}) | set(COUNTS)
+    additions = {k for k, enabled in [(D2, args.with_d2), (CR1, args.with_cr1)] if enabled}
+    if additions and not args.channel_candidate:
+        parser.error("optional registrations require --channel-candidate")
+
+    base = read_registry(PIN)
+    split = expected(base.rows)
+    target = (base.names - {"Recovery"}) | set(COUNTS)
     plan = (HERE.parents[1] / "cards/role-table-ruled.md").read_text(encoding="utf-8")
     check_plan(plan, split)
-    projection = {**base, **split}
-    check_target(target, projection, target, split)
-    print(f"PASS baseline {PIN} 33 roles, plan 36, recovery 7/12/1 + 1 AuthorityRecovery")
+    checkpoint = read_registry(RECOVERY_PIN)
+    check_target(checkpoint.names, checkpoint.rows, target, split)
+    compare(checkpoint, base._replace(names=target, rows={**base.rows, **split}))
+    b3 = channel_projection(checkpoint, additions)
+    print(f"PASS baseline {PIN} 33 roles, checkpoint {RECOVERY_PIN} 36 roles, plan 39 roles")
     if args.self_test:
-        controls(plan, target, projection, split)
+        controls(plan, checkpoint, split)
     if args.candidate:
-        ref = git("rev-parse", "--verify", "--end-of-options", args.candidate + "^{commit}").strip()
-        roles, rows = read_registry(ref)
-        check_target(roles, rows, target, split)
-        print(f"PASS candidate {ref} 36 roles, {len(rows)} single-role ids")
+        candidate(args.candidate, checkpoint, "recovery candidate")
+    if args.channel_candidate:
+        candidate(args.channel_candidate, b3, "channel candidate")
     else:
-        print("No candidate checked")
+        print("No channel candidate checked")
 
 
 if __name__ == "__main__":

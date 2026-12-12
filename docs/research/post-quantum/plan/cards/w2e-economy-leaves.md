@@ -292,7 +292,7 @@ Not deleted, by lead ruling: the six market purchase ids (3.3, chio-open-market)
 | "Callers of the removed `PublicKey` hex": `chio-fiscal` `src/fiscal.rs:812` | `decode_prefixed_key` deleted (3.3 chio-fiscal) |
 | "Binding certificates are pinned" (wave 3, `chio-web3`) | Done here under the ownership rule (B4); tests per row 38 |
 | "Also in this wave, in `chio-web3`" (registry evidence in the proof bundle; needs c7) | Not here. Layered on by w3e after c7 (B4) |
-| "Not verified": `chio.finding.finalized-bond-snapshot.v1` | Only `seller` becomes `KeyId`. The registry members wait for the freeze and w3e |
+| "Not verified": `chio.finding.finalized-bond-snapshot.v1` | Apply T2-8 [B8](f2-bond-snapshot.md) in w2e-2. Bind operator_key_id to pinned operator, verified offer and immutable finalized terms, plus independent seller and observer pins. Require authenticated matching held amount. No zero default or redispatch. |
 | "Hedged signing breaks identity hashes" | F1, F2, F4, F5, F6, F14; the grep in section 8 |
 | "Body freeze: digests kept": economic `checkpoint_digest` | Lives in `chio-core-types` `economic_continuity`, not here. This card adds no new kept digest |
 

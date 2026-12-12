@@ -8,13 +8,20 @@ These scripts read the workspace manifests from `origin/main` with `git show`. T
 
 Run them in an empty working folder, and copy the output to `plan/`. A worker confirms the graph against `cargo metadata` on ws2.
 
-## Recovery role check
+## Recovery and channel role checks
 
-From this directory run `python3 check-recovery.py --self-test` with the full
-`4a714068aa0859de676565a196dd99f38ed5a63c` commit available locally. This compares
-the working plan to the pinned 33-role source and checks 13 invalid mutations.
-Add `--candidate <commit-or-local-ref>` to check the 36-role implementation,
-including the exact CR-2 and CR-7 assignments, wire names, lifecycle separation
-and disjoint role, custody, unsigned and removal lists. Other wave changes can
-alter the total schema count. The check reads source declarations only. Run the
-compiled registry and resolver refusal tests separately.
+Run `python3 check-recovery.py --self-test --candidate 9897f9d648` here. The
+checker reads the local plan and two Git commits, `4a714068aa0859de676565a196dd99f38ed5a63c`
+(33 roles) and `9897f9d648e72783ecd9c9e227a20cc382255b0a` (36 roles). It checks
+the recovery split and the planned B3 table. Self-tests include swapped
+signers, missing roles, stale wire names and unexpected schema changes.
+
+- `--candidate REF` checks only the 36-role checkpoint (287 single-role ids).
+- `--channel-candidate REF` checks the separate 39-role B3 change (288
+  single-role ids, 40 unsigned). Add `--with-d2` for the vendor attestation
+  or `--with-cr1` for the holder binding. Each flag requires exactly that
+  additional Subject row. Both may be used together.
+
+Use isolated commits. Unrelated registry changes fail the comparison. These
+are static source checks. Run compiled registry, resolver and signature
+refusal tests separately.

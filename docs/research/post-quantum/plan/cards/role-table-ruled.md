@@ -2,7 +2,7 @@
 
 ## Effective decisions for ARC #2054
 
-The approved enum has **36 roles**. The local implementation snapshot at `4a714068aa` has **33**. Use the snapshot as the baseline and apply the deltas here and the later per-wave decisions before freezing. The numbered sections below preserve the first investigation of 206 unassigned ids and its decision history. Their earlier totals, DELETE entries, OPEN rows and role proposals do not override this reconciliation or the later rulings.
+The approved enum has **39 roles**. The recovery checkpoint at `9897f9d648` has **36 roles**. The local implementation snapshot at `4a714068aa` has **33**. Use the snapshot as the baseline and apply the deltas here and the later per-wave decisions before freezing. The numbered sections below preserve the first investigation of 206 unassigned ids and its decision history. Their earlier totals, DELETE entries, OPEN rows and role proposals do not override this reconciliation or the later rulings.
 
 ### Baseline checked from source
 
@@ -48,6 +48,31 @@ CR-2 replaces the one shared `Recovery` role with three roles, yielding 35. CR-7
 - **CR-1.** Before w3d-2, T2-7 registers `chio.holder-key-binding.v1` under Subject. The verified native holder binds its separate `ExemptJws` public key. Both issuance and verification must validate holder identity and the binding against `cnf.jwk`. Reject a substituted holder or key, a shared key and use of either signing role in the other's format. No new role is created.
 - **Count test.** Applied alone to the pin, CR-2 changes no row count, CR-7 adds one and CR-1 adds one. That projection has 288 single-role ids (Subject 132), 450 total. Recompute the actual totals on each integration, including other new ids and deletions. Neither projection is an end-state schema count.
 - **Refusal matrix.** Give each recovery role a distinct resolver set and signer. Check every mapped id with its own role as a positive control. For each of the four recovery roles and Capability, require all 20 ordered cross-role combinations to refuse both signing and verification on representative native ids, including valid signatures presented under the wrong role. Reject an aliased key in two recovery sets, a missing root, a removed `recovery` wire value and an unknown role. Include `capability_key_cannot_sign_authority_recovery` and `lifecycle_schema_refuses_recover_transition`. Require exactly 36 distinct names and wire values and no empty wrapper role.
+
+### B3 channel layer after recovery (lead 23:29 ET)
+
+Preserve the 36-role checkpoint. Apply this as one separate worker change. The three new wire names are `channel_funding`, `channel_reservation` and `channel_release_publisher`. No role alias or fallback. Use distinct pinned holders and resolver sets. Recheck the exact table after generation.
+
+| Channel schema | Role or kind |
+|---|---|
+| `chio.channel.funding-evidence.v1` | `ChannelFunding` |
+| `chio.channel.funding-acknowledgement.v1` | `ChannelFunding` |
+| `chio.channel.reservation-authority.v1` | `ChannelReservation` |
+| `chio.channel.release-authorization.v1` | `ChannelReleasePublisher` |
+| `chio.channel.reservation-payer.v1` | `Subject` |
+| `chio.channel.open-intent.v1` | `Subject` |
+| `chio.channel.open.v1` | `Subject` |
+| `chio.channel.state.v1` | `Subject` |
+| `chio.channel.close.v1` | `Subject` |
+| `chio.channel.dispute.v1` | `Subject` |
+| `chio.channel.terminal-outcome-commitment.v1` | `Receipt` |
+| `chio.channel.reservation.v1` | `unsigned-body` |
+
+Both reservation wrappers cover identical canonical unsigned body bytes with ordered signer bindings. Require both signatures, distinct keys and parties, independent slot verification, exact replay context and correct payer. Reject a missing half, swapped domain, substituted payer, cross-role signing or inconsistent body. The terminal signer must be the frozen Receipt authority used by the corresponding receipt. Reuse no other kernel key.
+
+**Count deltas.** The recovery checkpoint has 287 single-role rows, 2 custody rows, 121 pending and 39 unsigned, total 449. Move one reservation id to unsigned and add two signed ids. The isolated B3 result has 288 single-role rows, 2 custody, 121 pending and 40 unsigned, total 451. The independent D2 vendor and CR-1 holder additions each add one Subject row. The ten w2e changes below are additional moves, never new ids. Count only applied changes at each ref.
+
+**Other transitions.** D2 requires `chio.workflow.vendor-attestation.v1` under Subject and full proof of replacement before deleting the prior receipt path. The historical OperatorConfig assignments for `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1` and `chio.pheromone.query-report.v1` leave with the pheromone cut. Keep destructive admission refused pending its replacement gate.
 
 ### w2e-4 surviving bodies
 

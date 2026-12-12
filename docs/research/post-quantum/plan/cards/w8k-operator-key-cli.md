@@ -35,7 +35,7 @@ One line of ASCII, nothing else:
 chio-seed.v1 <binding> <64 lowercase hex>\n
 ```
 
-- `<binding>` is either one of the 36 role names of `role-table-ruled.md` section 3 in `AuthorityRole`'s serde form (`snake_case`, w1b 3.1 [C]: `receipt`, `dispatch`, `capability`, `checkpoint`, ..., `key_log_operator`, `key_log_recovery`, `semantic_root_recovery`, `flow_recovery`, `authority_recovery`, `secret_broker`, `attestation_authority`, `proof_bundle_issuer`, `audit_runner`, `exempt_jws`, `exempt_dsse`), or the single non-role binding `key_log_bootstrap` for the bootstrap (enrolment) key (decision D2; block K1).
+- `<binding>` is either one of the 39 role names of `role-table-ruled.md` section 3 in `AuthorityRole`'s serde form (`snake_case`, w1b 3.1 [C]: `receipt`, `dispatch`, `capability`, `checkpoint`, ..., `key_log_operator`, `key_log_recovery`, `semantic_root_recovery`, `flow_recovery`, `authority_recovery`, `secret_broker`, `attestation_authority`, `proof_bundle_issuer`, `audit_runner`, `channel_funding`, `channel_reservation`, `channel_release_publisher`, `exempt_jws`, `exempt_dsse`), or the single non-role binding `key_log_bootstrap` for the bootstrap (enrolment) key (decision D2; block K1).
 - The 64 hex characters are the w1a 32-byte seed (`SEED_LEN`, w1a 3.1 [C]).
 - The parser is exact: the prefix, one space, a binding from the closed list, one space, exactly 64 of `[0-9a-f]`, exactly one `\n`, end of file. Anything else, including a trailing space, CRLF, upper-case hex, a second line or a missing newline, is `SeedFileError::Malformed` and the message never echoes file bytes.
 - The binding is a label, not key material: it is not hashed into the seed. It stops a seed being loaded into another role's slot and lets `show` print the role. The verifier-side role rule is unchanged (w1b `ensure_schema_role`).
@@ -108,7 +108,7 @@ signed schema=<schema id> body_sha512=<128 hex> key_id=<64 hex> role=<role name 
 
 #### `chio key generate --role <ROLE> --out <PATH>`
 
-- `--role` takes the 36 role names of 3.2, or `key_log_bootstrap` (D2). Anything else is a parse error listing the closed set.
+- `--role` takes the 39 role names of 3.2, or `key_log_bootstrap` (D2). Anything else is a parse error listing the closed set.
 - Seed: 32 bytes from the OS RNG straight into a `Zeroizing<[u8; 32]>` [U: the RNG crate `Keypair::generate` uses on the branch]; `Keypair::seed_bytes`, which returns a bare array (w1a 3.1 [C]), is not called.
 - File: the parent directory must exist (never created). Open `--out` with `create_new` (O_CREAT|O_EXCL), `O_NOFOLLOW`, `O_CLOEXEC`, mode `0o600`. An existing path, including a dangling symlink, refuses with `refusing to overwrite <path>` and the path is untouched. Write the 3.2 line from a `Zeroizing` buffer, `sync_all` the file, check by `fstat` that the mode has no bit in `0o177` and the owner is the effective user, then `sync_all` the parent directory. On any error after creation the file is removed and the command exits 1; a crash mid-write leaves a file the parser refuses (fail closed; the operator deletes it).
 - Prints: `key_id <hex>`, `binding <name>`, `public_key pk1.<...>`, `seed_file <path>`, then `signed nothing`. Never the seed.
@@ -190,7 +190,7 @@ chio key authorize --event suspend.json --policy receipt-policy.json --slot reco
 - Master plan 5.1, key structure items 3 and 4: leaf keys enrolled by the bootstrap-slot key, rotated with old-key and new-key authorizations and no seal or operator co-signature (steward ruling 2026-12-12); a lost old key goes through `Recover`, never `Rotate`. Revocation rules 1 to 5, the two verification results, `Suspend` by the recovery quorum only.
 - w1b 3.4 and master plan 3: `chio.key-log.event.v1` is `KeyLogRecovery` only; the leaf authorizations are `chio.key-log.key-authorization.v1`, any role, own custody.
 - w2a "Ruling on the prerequisite stop": the key-authorization body, `event_body_hash`, slots `bootstrap`, `old_key`, `new_key`, `active_key`. The seal half held on B1 and B2.
-- `role-table-ruled.md` section 3: the enum is closed at 36.
+- `role-table-ruled.md` section 3: the enum is closed at 39 after B3.
 - w3a 3.1 and F9: `AuthoritySeedSource`, `MissingSeed`, no generator; file loading is the caller's job (w3a D5).
 - `cutover-wave-items.md`, "Keys generated when a seed is missing": this card closes it; the steward removes the entry.
 - a8a-6 section 4 and its steward additions: seed files from a file option only, 0600 checked before reading, zeroized holder with redacting `Debug`. At the cutover the seed form changes "with the rest of the CLI's signing commands"; 3.2 is that form.
@@ -227,7 +227,7 @@ chio key authorize --event suspend.json --policy receipt-policy.json --slot reco
 
 ### 7.1 `crates/security/chio-keyring/tests/seed_file.rs` (new)
 
-- `seed_file_round_trips_for_every_binding` (36 roles and `key_log_bootstrap`).
+- `seed_file_round_trips_for_every_binding` (39 roles and `key_log_bootstrap`).
 - `seed_file_parser_is_exact`: CRLF, trailing space, upper-case hex, 63 and 65 hex, second line, missing newline, unknown binding, old 64-hex-only form, 32 raw bytes: each `Malformed`; the error text contains none of the input bytes.
 - `role_seed_debug_redacts`: `format!("{:?}")` of `RoleSeed` contains the `KeyId` and binding and neither the seed hex (either case) nor any 8-byte window of the seed bytes.
 - `seed_for_another_role_is_refused_by_require`: a `receipt` seed for `Role(Capability)` and for `KeyLogBootstrap` gives `BindingMismatch`.

@@ -600,7 +600,7 @@ Envelope `EnterpriseMigrationTransition {body, signature}`: `signature` from hex
 - The cluster peer request keeps every binding member it has; none is dropped.
 - `importGuardrails` and `boundary` stay informational-only and explicit-activation-only.
 - The `same_tree` comparison and `check_history` forward-only rule of the partner mirror.
-- This card adds no role. The closed target has 36 roles after the three-way Recovery split and CR-7 `AuthorityRecovery`.
+- This card adds no role. The recovery checkpoint has 36 roles (39 after B3) after the three-way Recovery split and CR-7 `AuthorityRecovery`.
 - Schema directories of these ids do not move.
 
 ## 7. Tests

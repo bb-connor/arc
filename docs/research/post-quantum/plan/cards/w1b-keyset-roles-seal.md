@@ -46,6 +46,7 @@ pub enum AuthorityRole {          // closed: no non-exhaustive attribute
     QuorumMember, EpochAnchor, SlotAnchor, FederationIdentity,
     ReleaseBuilder, GovernanceAuthority, OperatorConfig, SecretBroker,
     AttestationAuthority, ProofBundleIssuer, AuditRunner, TrustServiceAttestation,
+    ChannelFunding, ChannelReservation, ChannelReleasePublisher,
     ExemptJws, ExemptDsse,
 }
 
@@ -131,7 +132,9 @@ Rules behind the signatures.
 
 ### 3.4 The closed role list
 
-**ARC #2054, lead ruling 2026-12-12.** At `4a714068aa`, `src/crypto/role.rs` has 33 roles and `src/signed_artifact/roles.rs` has 286 single-role rows plus two own-custody ids. Use that exact map as the baseline. The table describes responsibilities and later changes. No prefix grants authority. The target replaces `Recovery` with three roles and adds the separate CR-7 role (33 - 1 + 3 + 1 = 36). Require the exact `role-table-ruled.md` mapping for the 20 old rows (7 semantic, 12 flow, 1 key log). Hold unresolved ids closed. The new kernel recovery id is outside those 20.
+**ARC #2054, lead ruling 2026-12-12.** At `4a714068aa`, `src/crypto/role.rs` has 33 roles and `src/signed_artifact/roles.rs` has 286 single-role rows plus two own-custody ids. Use that exact map as the baseline. The table describes responsibilities and later changes. No prefix grants authority. The recovery checkpoint replaces `Recovery` with three roles and adds the separate CR-7 role (33 - 1 + 3 + 1 = 36). Require the exact `role-table-ruled.md` mapping for the 20 old rows (7 semantic, 12 flow, 1 key log). Hold unresolved ids closed. The new kernel recovery id is outside those 20.
+
+**Separate B3 follow-up.** Keep `9897f9d648` intact. Use the exact twelve entries in [the channel table](role-table-ruled.md) and the two distinct signature domains in [w3e](w3e-channel-roles.md). Move the original reservation body to unsigned. Verify a single ordered body under both pins. Refuse partial success and a substituted payer. The three added roles have separate resolver sets. A role-local miss is `UnresolvedSigner { role }` for missing and wrong-role keys alike (w1a). Never use global lookup to differentiate them.
 
 Each recovery role gets its own disjoint `RoleKeyResolver` key set. Reject duplicate key ids across sets at construction and reload. Verification requires the expected role, the corresponding resolver and the local policy pin. The two own-custody exceptions below do not confer recovery authority. Register CR-7 with its role row and tests before the nonempty-role gate. There is no general recovery alias.
 
@@ -139,11 +142,14 @@ The enum is closed and has no non-exhaustive attribute. `RootSeal` is not a role
 
 | Role | May sign | Source |
 |---|---|---|
+| `ChannelFunding` | Funding evidence and acknowledgement | B3 |
+| `ChannelReservation` | Reservation authority wrapper only, payer signs separately under Subject | B3 |
+| `ChannelReleasePublisher` | Release authorization | B3 |
 | `Receipt` | `chio.receipt.v1`; child request receipt; receipt lineage statement; session anchor; signed admission terminal projection; channel terminal outcome commitment; session compliance certificate; factor assignment acknowledgement and not-applied; `chio.evidence_export_commitment.v1` [R]; `chio.compliance.certificate.v1` [R] (`crates/protocol/chio-acp-proxy/src/compliance.rs:339, 512` [V]; the verifier requires the signer to be the kernel key that signed the session receipts, `:599-610`) | WS2 1-4, 6, 9, 10, 33; chio-lead ruling 2026-12-12 |
 | `Dispatch` | `chio.execution_nonce.v1`, `chio.operation_execution_nonce.v1`, `chio.caller-dispatch-authorization.v1` [X] | WS2 5, 7; master plan 3.1 |
 | `Capability` | capability token (`CHIO_CAPABILITY_SCHEMA`); aggregate budget root and cumulative approval root bindings; threshold approval proposal; authority lifecycle transition and snapshot envelope; budget snapshot anchor commitment; `chio.cluster-budget-anchor-signature.v1` [R]; the federation capability lease `chio.capability-lease.v1` (`crates/trust/chio-governance/src/lease.rs:7` [V]) | WS2 11, 13, 15, 31 |
 | `GovernanceAuthority` | `chio.governance-receipt.v1` (`crates/trust/chio-governance/src/authorization.rs:7` [V]) and the registry governance case, charter, market penalty, namespace and trust activation records. It is its own role because under `Capability` the holder of a lease key could approve its own destructive step | chio-lead ruling CR-1, 2026-12-12 |
-| `OperatorConfig` | the operator configuration ids (six below plus treaty epoch, process swarm profile, registry market fee schedule and enterprise migration transition at `4a714068aa`, with later additions in section 11) [R]: `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1` (signed at `crates/products/chio-cli/src/cli/chio/dispatch/runtime/signing.rs:7-80` [V]), `chio.mcp.cage-launch-policy.v1` (`crates/products/chio-cli/src/cli/mcp/cage_policy.rs:499-511` [V]) and `chio.root-policy.v1` (`src/root_authority/root_policy.rs:24, 480-490` [V]). It is its own role because a kernel's hot key must not sign the configuration that checks that key. The role keeps every other role's key out; it does not tell the three operator keys apart. Each verifier keeps its own pin for that: `trusted_verifier_keys`, the cage policy trust root, and the pinned root policy key | chio-lead ruling CR-3, 2026-12-12 |
+| `OperatorConfig` | the operator configuration ids (remove pheromone policy, peer weights and query report in w1x from the six below plus treaty epoch, process swarm profile, registry market fee schedule and enterprise migration transition at `4a714068aa`, with later additions in section 11) [R]: `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1` (signed at `crates/products/chio-cli/src/cli/chio/dispatch/runtime/signing.rs:7-80` [V]), `chio.mcp.cage-launch-policy.v1` (`crates/products/chio-cli/src/cli/mcp/cage_policy.rs:499-511` [V]) and `chio.root-policy.v1` (`src/root_authority/root_policy.rs:24, 480-490` [V]). It is its own role because a kernel's hot key must not sign the configuration that checks that key. The role keeps every other role's key out; it does not tell the three operator keys apart. Each verifier keeps its own pin for that: `trusted_verifier_keys`, the cage policy trust root, and the pinned root policy key | chio-lead ruling CR-3, 2026-12-12 |
 | `Checkpoint` | `chio.checkpoint_statement.v1` | WS2 16 |
 | `ActiveResponse` | active-response admission and artifact | WS2 19 |
 | `FindingPool` | finding-pool mutation receipt; pool allocation | WS2 20 |
@@ -203,7 +209,7 @@ The registry partition tests in `tests/role_signer.rs` govern ids outside the 28
 - Section 12, row `ws2-kernel-authorities.md`: `RootSeal` is not an `AuthorityRole` (the WS2 enum at its line 42 lists it; it is left out here). No `kind` member.
 - Section 12, row `ws1-core-suite.md`: no `RootSealBody`, no `chio.root-seal.v1`, no `RootKeypair`, no `chio.kem-key-binding.v1`; seals are signed by OpenSSL.
 - Section 3, "Exempt formats": a key enrolled for an exempt format is refused for every wrapper schema, and the reverse. `ExemptJws` and `ExemptDsse` implement that.
-- The closed enum has 36 roles after the recovery split and CR-7. A new role requires lead approval. Cold roots and PKI do not add wrapper roles. The only two own-custody exceptions are the ids in section 3.4. Repeated entries in a `KeySet` are refused.
+- Preserve 36 roles at `9897f9d648` and add the three B3 roles in the next layer for 39. A new role requires lead approval. Cold roots and PKI do not add wrapper roles. The only two own-custody exceptions are the ids in section 3.4. Repeated entries in a `KeySet` are refused.
 - A0 ruling: seal verification in wasm has a budget of 3 ms; the differential lane measures it, this card does not gate on it.
 - Section 3, "Key identity": two different keys for one id reject the whole set.
 - Section 5.1, sealer rule: every seal is verified before release. `verify_seal` is the function a sealer and a verifier both call.
@@ -319,7 +325,7 @@ git grep -niE 'rcgen|TBSCertificate|tbs_certificate|sign_certificate|certificate
 
 Require the registry partition tests to run without an ignored role-assignment marker.
 
-`authority_role_serde_names_are_snake_case_and_unknown_names_fail` enumerates all 36 target names and rejects `recovery`, `transport_auth` and `directory_issuer`.
+`authority_role_serde_names_are_snake_case_and_unknown_names_fail` enumerates the 36 checkpoint names and all 39 names after B3 and rejects `recovery`, `transport_auth` and `directory_issuer`.
 
 The cutover frontier workflow is green for `chio-core-types`.
 
