@@ -1,9 +1,10 @@
 # HTTP listener transport
 
-Every listener and every client takes its TLS configuration from `chio-tls`.
-No other crate builds a TLS configuration, and `chio-tls` asserts at startup
-that the provider and key-exchange groups are the expected ones
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). There are two profiles:
+The cutover design uses `chio-tls` for HTTP client and server configuration.
+The a7a candidate at `12128c4d79` implements the TLS profiles. The listener
+wiring below is the target of cards a7c and a7i. Check the deployed binary
+before relying on those flags. See
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14.
 
 | Profile | Used for | TLS | Key exchange | Certificates and keys |
 | --- | --- | --- | --- | --- |
@@ -15,39 +16,65 @@ boundary-register row 12, and the hybrid groups offered to third parties are
 row 13 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The P-384 leaf keys
 are the only classical private keys Chio holds.
 
-## Listener flags
+## Trust service listeners
 
-`chio trust serve`, `chio mcp serve-http`, `chio api protect` and the `chio start`
-sidecar alias accept the same listener flags for their external listener:
+`chio trust serve` assigns a profile by listener. It refuses
+`--tls-profile public`. To serve a browser or SDK client, configure the
+separate web listener and give the client its advertised URL.
 
-- `--tls-cert <chain.pem>` and `--tls-key <key.pem>` enable `Profile::External`
-  server TLS. Both are required together. Provide a certificate trusted by the
-  connecting clients and matching their hostname. The key is one unencrypted
-  PEM block; extra records and trailing text are refused.
-  `TODO(pq-code)`: name the key types `chio-tls` accepts for an
-  operator-supplied external key (at least P-384) and the PEM forms it parses.
-- `--allow-plaintext` explicitly permits a non-loopback plaintext listener on
-  a protected proxy network. It cannot be combined with TLS files.
-- Without either choice, only numeric loopback binds are accepted. API-protect
-  bind addresses use numeric socket addresses, matching the other services.
+| Listener | Address | Audience | TLS identity |
+| --- | --- | --- | --- |
+| Control | `--listen` | Kernel hosts, operator commands and follower forwarding | Chio, `--tls-cert` and `--tls-key`, leaf from `chio pki issue-leaf` |
+| Internal | `internal_listen` in the [access configuration](../reference/TRUST_CONTROL_ACCESS.md) | Cluster peers and admission authority | Chio, leaf from `chio pki issue-leaf` |
+| Web | `--web-listen` with `--web-advertise-url` | Dashboard, wallets, finding clients and SDK receipt queries | Public, `--web-tls-cert` and `--web-tls-key`, P-384 leaf signed by a public CA |
 
-For example, with existing operator-managed certificate and key files:
+Without `--web-listen` the web surface is off. The web listener has no
+operator writes, admin routes, peer routes or metrics. SCIM provisioning
+from an external identity provider is not reachable on web. Both SCIM
+routes stay on control.
 
-```sh
-chmod 600 /run/chio/tls/key.pem
-chio trust serve --listen 0.0.0.0:8940 \
-  --access-config /etc/chio/trust-access.toml \
-  --tls-cert /run/chio/tls/chain.pem --tls-key /run/chio/tls/key.pem
-```
+On the web listener a bearer credential is protected in transit by hybrid
+key exchange and a classical certificate. The six operator reads shared
+with control require a bearer credential with the following scopes (card
+a7i, route names in `trust_control/service_types/paths.rs`).
 
-The access configuration holds credential digests, never secrets; see
-[Trust-Control Access Configuration](../reference/TRUST_CONTROL_ACCESS.md).
+| Scope | GET paths |
+| --- | --- |
+| `ReceiptsRead`, tenant scoped | `/v1/receipts/query`, `/v1/agents/{subject_key}/receipts` |
+| `LineageRead` | `/v1/lineage/{capability_id}`, `/v1/lineage/{capability_id}/chain` |
+| `ReportsRead` | `/v1/receipts/analytics`, `/v1/reports/operator` |
 
-Trust control's internal listener is a Chio-to-Chio link. It does not reuse the
-operator's external PEM chain. It uses `Profile::Chio` with an ML-DSA-87 leaf
-certificate issued by `chio-pki`. Leaves last 7 days.
-`TODO(pq-code)`: name the flags or configuration keys that point the internal
-listener at its `chio-pki` root and leaf, and the renewal procedure.
+`TODO(pq-code)`: confirm the internal listener's certificate and root
+configuration and renewal procedure when a7c and a7i land.
+
+## MCP and sidecar listener flags
+
+For `chio mcp serve-http`, `chio api protect` and its `chio start` alias,
+set both `--tls-cert <chain.pem>` and `--tls-key <key.pem>` and select
+`--tls-profile chio` for Chio Rust peers or `--tls-profile public` for
+third parties. TLS without an explicit profile is refused (card a7c).
+Use `chio pki public-csr` and a public CA for the public identity.
+`--allow-plaintext` permits non-loopback plaintext on a protected proxy
+network and conflicts with TLS files. Without either choice, only numeric
+loopback binds are accepted.
+
+## Key files and profile checks
+
+Supply one unencrypted PEM block. The HTTP file reader
+(`chio-http-serve/src/private_pem.rs`) recognizes `PRIVATE KEY` (PKCS#8),
+`RSA PRIVATE KEY` (PKCS#1) and `EC PRIVATE KEY` (SEC1). It rejects extra
+blocks or trailing material. Parsing a label alone cannot establish that
+the profile accepts the key. Use a P-384 key in PKCS#8 for the public
+listener. The Chio profile requires ML-DSA-87.
+
+In a7a, `chio-tls/src/key_binding.rs` checks that the key's public half
+matches the leaf certificate. The public profile refuses a key whose public
+half the provider cannot report. See these cases in
+`crates/security/chio-tls/src/tests.rs` at the candidate revision above:
+
+- `external_handshake_negotiates_x25519mlkem768` uses a P-384 leaf.
+- `external_identity_with_another_p384_key_is_refused` checks a mismatched pair.
+- `chio_server_refuses_p384_private_key` checks the Chio profile boundary.
 
 Normal service-specific policy, manifest, store and authority configuration still
 applies. The private key must be an existing regular owner-only file, singly
@@ -61,9 +88,9 @@ count against the same connection cap as established requests. A stalled
 handshake does not hold up other accepts. Socket peer addresses remain available
 to rate limiting and the
 [authenticated proxy identity boundary](../superpowers/specs/2026-10-02-inbound-authority-design.md).
-Server TLS on an external listener authenticates the server; it does not
-authenticate client certificates or promote caller-supplied certificate headers
-into identity.
+Server authentication alone establishes no client identity. Client
+certificate verification requires a configured client trust store. A
+caller-supplied certificate header alone establishes no identity.
 
 Trust-control clients accept HTTPS or literal loopback HTTP only. Names such as
 `localhost` do not qualify for the HTTP exception; use `127.0.0.1` or `[::1]`.

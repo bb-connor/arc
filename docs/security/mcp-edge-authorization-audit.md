@@ -15,14 +15,17 @@ and
   `crates/protocol/chio-mcp-remote/src/remote_mcp/`. `chio-hosted-mcp`
   re-exports `serve_http` and `RemoteServeHttpConfig` and adds no
   authorization logic.
-- **Local authorization server.** `--auth-server-seed-file` enables the embedded
-  OAuth authorization server in `remote_mcp/oauth/local_server.rs` and
-  `remote_mcp/oauth/request_validation.rs`. Requirements that bind
-  authorization servers apply only to this mode. Access tokens it issues are
-  opaque 32-byte handles bound to the grant's `cnf`. The server stores the
-  claims and checks `cnf` on every lookup; it issues no JWT and signs no access
-  token. `TODO(pq-code)`: confirm the handle store's type and the code paths
-  that replace `sign_access_token`. It has no end-user
+- **Local authorization server.** On the a8b candidate (`bc38bb45f2`),
+  `--auth-local-server` enables the embedded OAuth server. Its
+  `oauth/local_server.rs` function `issue_access_token` passes claims to
+  `LocalTokenStore::issue` in `oauth/token_store.rs`. A handle is 32 random
+  bytes encoded as 43 unpadded base64url characters. The process keeps
+  claims in memory under the SHA-256 digest of the bytes. Restarting loses
+  the handles. At 65,536 live entries, issuance returns HTTP 503.
+  `LocalTokenStore::lookup` checks the deadline, expiry and sender
+  constraint. Unbound grants are refused by default. The explicit
+  `--auth-allow-unbound-local-tokens` exception requires loopback.
+  The local server issues no JWT and provides no end-user
   authentication: every token names the fixed `--auth-subject`, and anyone who
   can reach the authorize endpoint can approve a request. It is for local or
   operator-controlled deployments only. The consent nonce (AS-11) proves page
@@ -49,7 +52,7 @@ and
 - **PASS**: the named test asserts the control and passes on `main` at the
   commit in [Verification](#verification).
 - **GAP**: the control has no asserting test, or the code does not meet the
-  requirement.
+  requirement, or a changed implementation awaits a new test run.
 - **N/A**: the requirement does not bind any Chio component; the row says why.
 
 Test identifiers use `<package> <target> <test path>`. `lib` is the
@@ -79,7 +82,7 @@ package's unit-test target.
 | RS-11 | Audience validation, introspection path. | `IntrospectionBearerVerifier::session_auth_context_from_introspection` | `chio-mcp-remote lib tests::bearer_verifier::introspection_bearer_verifier_accepts_active_token_with_resource_claim`; `chio-mcp-remote lib tests::bearer_verifier::introspection_bearer_verifier_rejects_audience_mismatch` | PASS |
 | RS-12 | Token signature MUST verify. External identity-provider JWTs only (boundary-register row 14); locally issued handles carry no signature and are checked by store lookup. | `JwtVerificationKeySource::verify` | `chio-mcp-remote lib tests::bearer_verifier::inbound_authority_jwt_rejects_weak_key_forgery` | PASS |
 | RS-13 | Expired tokens MUST receive `401`. | `exp` check in both verifiers | `chio-mcp-remote lib hosted_tests::error_contract::hosted_mcp_rejects_expired_or_mismatched_auth_during_session_reuse_without_panicking` | PASS |
-| RS-14 | A token without `exp` is refused. | `JwtBearerVerifier::authenticate_token` and `IntrospectionBearerVerifier::session_auth_context_from_introspection` refuse a missing `exp` with `401`; local token exchange refuses a subject token without `exp` | `chio-mcp-remote lib tests::bearer_verifier::jwt_bearer_verifier_rejects_token_without_exp`; `chio-mcp-remote lib tests::bearer_verifier::introspection_bearer_verifier_rejects_token_without_exp`; `chio-mcp-remote lib tests::bearer_verifier::local_authorization_server_rejects_subject_token_without_exp` | PASS |
+| RS-14 | External JWT and introspection results without `exp` are refused. See AS-13 for local handles. | `JwtBearerVerifier::authenticate_token` and `IntrospectionBearerVerifier::session_auth_context_from_introspection` refuse a missing `exp` with `401` | `chio-mcp-remote lib tests::bearer_verifier::jwt_bearer_verifier_rejects_token_without_exp`; `chio-mcp-remote lib tests::bearer_verifier::introspection_bearer_verifier_rejects_token_without_exp` | PASS |
 | RS-15 | Invalid or inactive tokens MUST receive `401`. | `unauthorized_bearer_response` on every verifier refusal | `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_static_bearer_and_rejects_invalid_token`; `chio-mcp-remote lib tests::bearer_verifier::introspection_bearer_verifier_rejects_inactive_token`; `chio-mcp-remote lib tests::bearer_verifier::inbound_authority_jwt_unknown_empty_or_null_confirmation_never_becomes_bearer` | PASS |
 | RS-16 | Issuer mismatch is refused. | `http_service_auth.rs` `expected_bearer_issuer` resolves the issuer when the edge starts; both verifiers refuse a token whose `iss` is absent or differs from it | `chio-mcp-remote lib tests::bearer_verifier::jwt_bearer_verifier_rejects_issuer_mismatch`; `chio-mcp-remote lib tests::bearer_verifier::introspection_bearer_verifier_rejects_missing_or_mismatched_issuer` | PASS |
 | RS-17 | `401` challenges for a rejected token carry `error="invalid_token"` (OAuth 2.1 section 5.3, RFC 6750 section 3.1). | `bearer_auth.rs` `unauthorized_bearer_response` emits `error="invalid_token"` in OAuth modes; a request without a token gets the challenge without `error` | `chio-mcp-remote lib tests::bearer_verifier::invalid_token_challenge_carries_error_invalid_token` | PASS |
@@ -113,7 +116,7 @@ package's unit-test target.
 
 ## Local authorization server controls
 
-These apply when `--auth-server-seed-file` is set.
+These apply with `--auth-local-server` on a8b.
 
 | ID | Requirement | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
@@ -121,7 +124,7 @@ These apply when `--auth-server-seed-file` is set.
 | AS-02 | The code verifier MUST match the challenge at the token endpoint. | `exchange_authorization_code` | `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_local_oauth_pkce_and_rejects_invalid_verifier` | PASS |
 | AS-03 | The `resource` parameter is required at authorization and MUST name this server. | `validate_authorization_request` returns `invalid_target` | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` (foreign resource); `chio-mcp-remote lib tests::local_authorization::local_authorization_server_rejects_missing_resource` | PASS |
 | AS-04 | The token-endpoint `resource`, when present, matches the grant. | `exchange_authorization_code` returns `invalid_target` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_rejects_token_resource_mismatch` | PASS |
-| AS-05 | Issued tokens are bound to the requested resource. | The opaque handle's stored claims record the resource as `aud`; the resource server checks it on lookup. `TODO(pq-code)`: name the function that replaces `sign_access_token` | `TODO(pq-code)`: re-run `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` and `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_local_oauth_pkce_and_rejects_invalid_verifier` after the handle change | GAP |
+| AS-05 | Issued tokens are bound to the requested resource. | `issue_access_token` stores the resource as `aud` and `resource`. `LocalHandleVerifier::authenticate_token` resolves the handle and calls `session_from_claims` for the audience check | `chio-mcp-remote lib tests::local_token_store::lookup_returns_the_stored_claims` covers claim retention. `TODO(pq-code)`: re-run `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` and `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_local_oauth_pkce_and_rejects_invalid_verifier` after the handle change | GAP |
 | AS-06 | An authorization code is not a bearer token at the resource server. | Codes and access-token handles live in separate stores; a code never resolves as an access-token handle | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` asserts `401` for the code as a bearer | PASS |
 | AS-07 | Codes are single use, short lived, and bound to `client_id` and `redirect_uri`. | `exchange_authorization_code` removes the code, checks the deadline and both bindings | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_codes_are_single_use_expiring_and_bound` | PASS |
 | AS-08 | Redirect URIs MUST be `https` or loopback. | `http_service_auth.rs` `build_client_registry` refuses at startup an `--auth-client` redirect URI that is not `https` or `http` on a loopback host, or that is not canonical, carries a fragment or contains a wildcard; the authorize endpoint accepts only registered URIs | `chio-mcp-remote lib hosted_tests::auth_config::local_authorization_server_refuses_invalid_client_registrations` | PASS |
@@ -129,9 +132,9 @@ These apply when `--auth-server-seed-file` is set.
 | AS-10 | Consent: the user sees client, resource, subject and scopes and can approve or deny; denial redirects with `access_denied`. | `authorization_page`, `approve_authorization` | approval covered by `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange`; denial by `chio-mcp-remote lib tests::local_authorization::local_authorization_server_denial_redirects_access_denied_without_code` | PASS |
 | AS-11 | Approval is accepted only from the consent page the server rendered. | `authorization_page` stores the validated request under a single-use `consent_nonce` that the page carries; `approve_authorization` accepts only that nonce and the decision, consumes it on the first answer and approves the stored request. A missing, unknown, answered or expired nonce is `400 invalid_request` with no redirect. The nonce proves page provenance only: the embedded server has no end-user authentication | `chio-mcp-remote lib hosted_tests::auth_flows::local_authorization_server_rejects_approval_without_consent_nonce`; `chio-mcp-remote lib tests::clock_custody::local_authorization_server_consent_nonce_is_single_use_and_expiring` | PASS |
 | AS-12 | Authorization responses SHOULD include `iss` and advertise `authorization_response_iss_parameter_supported` (RFC 9207). | `approve_authorization` and `redirect_oauth_error` append `iss`; the local server metadata publishes `authorization_response_iss_parameter_supported: true` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_redirect_carries_iss` | PASS |
-| AS-13 | Access tokens SHOULD be short lived. | The handle's stored claims set `exp = iat + access_token_ttl_secs`; lookup refuses an expired handle | `TODO(pq-code)`: re-run `chio-mcp-remote lib tests::local_authorization::local_authorization_server_access_token_lifetime_is_bounded` after the handle change | GAP |
+| AS-13 | Access tokens SHOULD be short lived. | `issue_access_token` sets `exp = iat + access_token_ttl_secs`. `token_expired` checks both the deadline and wall clock | `chio-mcp-remote lib tests::local_token_store::expired_handle_is_refused_and_removed`. `TODO(pq-code)`: re-run `chio-mcp-remote lib tests::local_authorization::local_authorization_server_access_token_lifetime_is_bounded` after the handle change | GAP |
 | AS-14 | Unsupported scopes are refused with `invalid_scope`; token exchange cannot widen the subject token's scopes. | `resolve_requested_scopes`, `resolve_exchange_scopes` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_rejects_unsupported_and_widened_scopes` | PASS |
-| AS-15 | Token exchange issues a new token for this resource and never returns the subject token. | `exchange_subject_token` checks `resource` and issues a fresh random handle bound to `cnf` | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` asserts a distinct token that authenticates; the resource-mismatch refusal has no test | PASS |
+| AS-15 | Token exchange issues a new token for this resource and never returns the subject token. | `exchange_subject_token` checks `resource` and issues a fresh random handle subject to the configured sender policy | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` asserts a distinct token that authenticates; the resource-mismatch refusal has no test | PASS |
 | AS-16 | Public-client refresh tokens MUST rotate. | The server issues no refresh tokens | not applicable | N/A |
 
 ## Per-client consent for proxies
@@ -147,9 +150,24 @@ per-request consent at the local server is the consent control.
 
 ## Verification
 
-The GAP rows AS-05 and AS-13 are open only until the opaque-handle change
-lands and their tests are re-run. Every PASS row ran on Linux x86_64 with the full suites of the named
-packages, on `main` at `52e44d78b9` plus the tests added with this revision:
+### Candidate coverage
+
+The new local handle paths need a fresh run. AS-05 still needs direct
+evidence for refusal when neither the stored `aud` nor `resource` matches the expected
+audience. The claim retention
+test alone does not exercise that refusal. AS-13 needs both the lifetime
+and expired-handle checks. Also exercise the following a8b cases:
+
+- `chio-cli`, `src/main_tests_parsing.rs`: `old_seed_file_flag_is_gone`.
+- `chio-mcp-remote lib tests::local_token_store::sender_bound_handle_is_checked_on_every_lookup`.
+- `chio-mcp-remote lib hosted_tests::auth_flows::unbound_grant_is_refused_by_default`.
+- `chio-mcp-remote lib hosted_tests::auth_flows::unbound_grant_is_refused_with_the_flag_on_a_non_loopback_listener`.
+
+### Historical baseline
+
+PASS rows refer only to the previous Linux x86_64 run on `main` at
+`52e44d78b9` plus its audit tests. These counts predate a8b and do not
+qualify the changed local authorization server.
 
 ```sh
 cargo test -p chio-mcp-remote -p chio-mcp-adapter

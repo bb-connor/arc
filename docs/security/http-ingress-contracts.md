@@ -27,13 +27,17 @@ route-specific authentication runs before body reads.
 
 ## Capability presentation
 
+This section describes the target ingress contract. The route table and
+replica check remain open until the corresponding handlers and startup
+checks land.
+
 A capability token does not fit in an HTTP header: a depth-3 capability is about
 25 KB ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17). The caller
 presents the token once, in the request body of `POST /v1/capabilities/present`,
 inside a two-member envelope,
 `{"capability": <token object>, "caller_proof": "<proof>"}`.
 The route returns a random 32-byte handle (`caph1.` followed by 64 lowercase
-hex characters), stores only its SHA-256 hash, and binds it to the verified
+hex characters), indexes its record by a SHA-256 digest of the handle, and binds it to the verified
 source of the caller: the mTLS peer certificate, or a proof of possession under
 the capability's subject key, or both. A bearer token, API key, cookie or plain
 session never binds, and a caller with no verified source is refused. There is
@@ -49,12 +53,24 @@ proofs never travel in an HTTP header. They name the agent key by
 `POST /v1/proofs/present` for a single-use `prfh1.` proof handle. The handle
 lives at most 60 seconds and is bound to the method, path, query and body
 digest. The next request carries it in `x-chio-proof-handle`.
-`GET /v1/proofs/authority` is unauthenticated. Handles are per process, so
-run the sidecar as exactly one replica for the alpha. `chio api protect`
-refuses to start with more than one declared replica until a PostgreSQL handle
-store exists. Declaring fewer replicas than are actually running allows proof
-replay. `TODO(pq-code)`: card a8n specifies the replica check. It is specified
-and not built. `TODO(pq-code)`: add `/v1/proofs/present` and `/v1/proofs/authority`
+`GET /v1/proofs/authority` is unauthenticated. Run exactly one sidecar replica
+for the alpha, including during updates. A local SQLite file can preserve
+state across restarts. It does not coordinate multiple replicas. Declaring
+fewer replicas than actually run can allow proof replay.
+
+The a8n-1 candidate at `4ca74c558d` defines a shared `HandleStore`
+interface for capability handles, proof handles and proof nonces, each
+with its own key space. A digest protects the lookup key only. Keep the
+stored payload private. The SQLite tests in
+`crates/platform/chio-store-sqlite/tests/handle_store.rs` include
+`racing_takes_across_two_stores_have_exactly_one_winner` and
+`racing_nonce_inserts_across_two_stores_admit_exactly_one`. Both exercise
+connections to one file. Neither establishes multi-replica support.
+
+`TODO(pq-code)`: check that `chio api protect` refuses
+`--declared-replicas` above 1 with or without a handle database when the
+a8n startup wiring lands.
+`TODO(pq-code)`: add `/v1/proofs/present` and `/v1/proofs/authority`
 to the route table. Cards a8a-6 and a8i-2 specify these routes. They are
 specified and not yet shipped. The normative route
 text is [HTTP-SUBSTRATE.md](../../spec/HTTP-SUBSTRATE.md) section 6.1.
