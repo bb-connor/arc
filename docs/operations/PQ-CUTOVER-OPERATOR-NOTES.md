@@ -170,9 +170,11 @@ deployment starts clean:
 - **Verification results.** Preserve the exact signed head and its
   consistency proof to sealed history for offline verification. A later
   head or a grant issued after the artifact cannot establish that the
-  original checkpoint was covered. Hold `archive-verified` until the
-  same-log checks, delegation vectors and independent review are complete.
-  Release seals have a separate scope.
+  original checkpoint was covered. The synthetic delegation vectors
+  exercise log binding only. Require real signatures, inclusion and
+  consistency proofs, cold-root verification and historical revocation
+  checks before accepting `archive-verified`. Release seals have a separate
+  scope.
 - **Revocation.** An unsealed revocation is provisional until the next
   sealed head. For an emergency stop of an active key, use `Suspend`, signed
   by the recovery quorum.
@@ -189,6 +191,102 @@ deployment starts clean:
   nor the routed signing key can sign an anchor.
 - **Mobile.** No Chio key is held in a phone's secure hardware. The host
   application supplies a software seed.
+
+### 4.1 Provision custody before starting a service
+
+The following wave 5 to 7 requirements describe the cutover target.
+The source comparisons identify gaps in earlier revisions. They do not
+certify a deployment.
+
+- Provision a separate key directory for each process and pin revocation
+  roots independently. Missing credentials must stop startup. Never
+  generate a replacement kernel authority on demand. Use the shared
+  bounded reader that clears its temporary seed buffers after use.
+- Enrol the Capability signer externally. Keep only its generation and
+  `KeyId` as the signing reference in SQLite and update both atomically.
+  Keep AuthorityRecovery offline. A database copy must not confer signing
+  authority. At `2949907fc5`, `chio-store-sqlite/src/authority.rs` still
+  stores `seed_hex`. Treat old database files and backups as secrets.
+- For every checkpoint batch, obtain the current Checkpoint signer and
+  independently verify the Receipt log head again. Do this for foreground
+  and background writers, including a cache hit. A signer retained across
+  rotation cannot establish current authority.
+- For a keyring transition, verify the original KeyLogOperator signature
+  in a separate sidecar. A distinct Receipt key signs the outer trace,
+  which references the canonical inner body. Bind the event and stage on
+  first write. On retry, verify stored evidence and return that committed
+  result only for the same body. Reject conflicts. Never compare freshly
+  generated signature bytes to decide whether an operation already ran.
+  At `2949907fc5`, `chio-control-plane/src/keyring_runtime.rs` still uses
+  the operator backend for both signatures and compares whole encodings.
+- Replay only mediated `Allow` and `Deny` outcomes with verified coverage.
+  Keep failures outside that evidence set until native signed failure
+  evidence exists.
+
+### 4.2 Configure the secret broker
+
+Pin the route's Capability issuer, the daemon's SecretBroker identity and
+the host's Dispatch authority independently. Use separate AuditRunner
+credentials. Check the configured route, tenant, destination, audience
+and lifetime before execution. The broker role tests at `9897f9d648` in
+`crates/core/chio-core-types/tests/role_signer.rs` include
+`secret_broker_key_is_refused_for_every_other_role` and
+`audit_runner_key_is_refused_for_every_other_role`. They cover role
+separation only.
+
+- **Check both audiences.** The daemon's authority request must address
+  the pinned Dispatch key. The host's register-attempt authorization must
+  address the intended SecretBroker key. Check the response against the
+  original request, operation, time and verified authority.
+- **Verify the caller.** Require a public-key proof even on loopback.
+  Use the verified capability subject as the caller identity. Reject a
+  duplicate `callerPublicKey`. Require exactly one Subject key in the
+  execute request's `keys` table and recompute its id before checking the
+  proof. Never take an issuer, daemon or host pin from that table.
+- **Preserve field meanings.** Authorization, payload and control-response
+  bytes use bounded arrays of byte values. Respect each field's own
+  limit. In particular, `chio-secret-broker/src/authority_ipc.rs` at
+  `2949907fc5` limits the control authorization to 65,536 bytes.
+  `quotas[].keyId` names a quota, not a cryptographic identity.
+- **Reauthorize retries.** Check the current trusted context even for an
+  operation already in the ledger. Atomically reserve the authenticated
+  request id before dispatch. A retry cannot repeat an effect. Identify
+  nested authority and control records by canonical bodies, preserving
+  signed evidence separately. Use the approval token body digest defined
+  by `chio.governed-approval-token-digest.v2` in card f1-approval and
+  verify signatures independently.
+
+### 4.3 Check evidence before relying on it
+
+- **Proof room (P4).** Require a signed trust-root list with 1 to 16 sorted,
+  unique `dsse_signer_ids`. Accept only the intersection with independently
+  pinned ExemptDsse keys and the exact payload type
+  `chio.proof-room.bundle.v1`. Never reuse a ProofBundleIssuer key.
+- **Guard reload.** Verify the pinned signer of the `SignedWasmModule`
+  and the actual module bytes on every load and reload. An unsigned
+  admission report cannot authorize a module.
+- **Finding purchases.** Check the FindingPool reservation separately
+  from the Subject-signed purchase record. Pin the configured purchase
+  authority independently of the buyer. Check both keys' status and
+  verify buyer and payer consent independently. Hold acceptance until
+  the coordinator, profile, challenge and offline verifier agree.
+- **Canary and replication.** Run the canary once against a job authorized
+  independently by the market server. Require independent measurements
+  at the replication target before attesting. Refuse when unavailable.
+  At `2949907fc5` the canary provisions its own row and the market server
+  copies the source projection into the target and fills counters with
+  zero. Neither qualifies as independent evidence.
+- **Protocol adapters.** Accept external provider algorithms only at
+  registered protocol boundaries. There is no general EdDSA or ES256
+  exception for a Chio signature. Retain the verified identity-provider
+  binding or refuse the operation.
+- **SDK and webhook checks.** Before a Bedrock call, configure an explicit
+  Receipt signer and an independent verifier. If receipt issuance or
+  verification fails after the provider acted, record the unresolved
+  effect and refuse replay. At Kubernetes admission verify the entire
+  delegated capability chain against independent trust. Reject a missing
+  parent, cycle or scope expansion. The TLS tests in section 2 do not
+  establish these checks.
 
 ## 5. Contracts
 
@@ -246,6 +344,15 @@ built. Cards c1, c2, c3, c4 and c7 build it.
   needs the ML-DSA-87-signed checkpoint for that root.
 - **New deployment.** The contracts change their interfaces. Deploy the new
   contract set.
+
+### Economic anchor checks
+
+Independently pin the EconomicAnchor identity, namespace, key and epoch.
+Verify the signed anchor view, state batch and effect dispatch commitment.
+The version 2 checkpoint identifies the canonical unsigned batch in its
+own domain. Recheck the signed evidence before a single-use atomic
+compare-and-swap. Reject a stale predecessor or replay. Concurrent attempts
+must have at most one winner.
 
 ### Channel reservations and workflow purchases
 
