@@ -63,6 +63,7 @@ const schemaFiles = new Set(
 );
 schemaFiles.add("capability/aggregate-budget-root.schema.json");
 schemaFiles.add("capability/cumulative-approval-root.schema.json");
+schemaFiles.add("root_authority/root-anchor.schema.json");
 
 const validateWire = createWireSchemaValidator(
   [...schemaFiles].map((file) => JSON.parse(readFileSync(resolve(schemaRoot, file), "utf8"))),
