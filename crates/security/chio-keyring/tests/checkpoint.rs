@@ -88,6 +88,33 @@ fn checkpoint_operator_signature_and_identity_are_canonical() {
 }
 
 #[test]
+fn key_log_checkpoint_refuses_the_operator_key_under_other_roles() {
+    let key = support::keypair(10);
+    let operator = RoleSigner::new(AuthorityRole::KeyLogOperator, key.clone());
+    let signed = checkpoint(&operator);
+    signed.verify_operator(&key.public_key()).test_unwrap();
+
+    // The receipt-log checkpoint role has a different schema. Neither a
+    // recovery quorum member nor a witness may sign the operator's body.
+    for role in [
+        AuthorityRole::Checkpoint,
+        AuthorityRole::KeyLogRecovery,
+        AuthorityRole::KeyLogWitness,
+    ] {
+        let wrong = RoleSigner::new(role, key.clone());
+        assert_eq!(wrong.public_key().test_unwrap(), key.public_key());
+        assert!(matches!(
+            SignedKeyLogCheckpoint::sign(signed.body.clone(), &wrong),
+            Err(KeyringError::RoleRefused)
+        ));
+        assert!(matches!(
+            chio_core_types::sign_wrapped(&wrong, KEY_LOG_CHECKPOINT_SCHEMA, &signed.body),
+            Err(chio_core_types::Error::RoleRefusedSchema { role: refused }) if refused == role
+        ));
+    }
+}
+
+#[test]
 fn witness_signatures_bind_checkpoint_hash_and_require_distinct_known_quorum() {
     let operator = operator(10);
     let witness_a = witness(20);
