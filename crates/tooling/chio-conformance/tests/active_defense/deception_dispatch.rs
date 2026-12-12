@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn canary_pre_dispatch_denial() {
     let mut kernel = ChioKernel::new(kernel_config());

@@ -8,8 +8,8 @@ trap 'rm -f "${output}" "${observed_file}"' EXIT
 
 expected=(
   slow_cumulative_exfiltration
-  canary_pre_dispatch_denial
-  honey_tool_pre_dispatch_denial
+  deception_dispatch::canary_pre_dispatch_denial
+  deception_dispatch::honey_tool_pre_dispatch_denial
   temporal_within_boundary
   declassification_replay
   session_isolation_epoch

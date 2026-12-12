@@ -161,8 +161,8 @@ run_exact_target --label "sealed private registry store" --expected \
   -- cargo test -p chio-store-sqlite --test sealed_decoy_registry
 
 run_exact_target --label "native canary and honey-tool pre-dispatch denial" --allow-filtered --expected \
-  canary_pre_dispatch_denial \
-  honey_tool_pre_dispatch_denial \
+  deception_dispatch::canary_pre_dispatch_denial \
+  deception_dispatch::honey_tool_pre_dispatch_denial \
   -- cargo test -p chio-conformance --test active_defense pre_dispatch_denial
 
 echo "Deception security gate passed (122 exact tests)"

@@ -573,7 +573,8 @@ fn kernel_config() -> KernelConfig {
     }
 }
 
-include!("active_defense/deception_dispatch.rs");
+#[path = "active_defense/deception_dispatch.rs"]
+mod deception_dispatch;
 
 fn temporal_rule(rule_id: &str) -> TemporalRule {
     let document = serde_json::json!({

@@ -533,11 +533,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=2_143,
         max_fragments=1,
     ),
-    "crates/tooling/chio-conformance/tests/active_defense.rs": allow(
-        "2026-10-31",
-        "active-defense conformance suite assembled from include! fragments; capped until the fragments become modules",
-        max_fragments=1,
-    ),
     "crates/security/chio-quarantine/tests/state_machine.rs": allow(
         "2026-10-31",
         "quarantine state machine suite assembled from include! fragments; capped until the fragments become modules",
