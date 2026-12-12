@@ -241,6 +241,9 @@ freeze supplies a schema id. It does not run until then.
 |---|---|---|
 | The Receipt role signs evidence export commitments and compliance certificates, and refuses the workflow receipt. | `w1b-keyset-roles-seal.md`: `receipt_role_signs_export_commitment_and_compliance_certificate`, `subject_signs_certify_check_and_workflow_receipt_and_receipt_role_refuses_the_workflow_receipt`. | specified in card w1b |
 | `chio.receipt.v1` is Receipt only: a Capability key cannot sign it. | `role-table-ruled.md` (lead ruling Q-C): `capability_key_is_refused_for_chio_receipt_v1`. | specified in card role-table-ruled |
+| A capability issuer key cannot sign a kernel receipt: parent receipts resolve under the Receipt role only. On `main` a trusted capability issuer key is accepted as the signer of a parent receipt. | `w3a-kernel-authorities.md`: `capability_issuer_key_cannot_sign_a_parent_receipt`. | specified in card w3a |
+| The trust service counts a stored tool receipt only when its kernel key is in the current `--trusted-kernel-key` set. Append and cluster replication refuse other receipts before storage and verify under the enrolled key. Every consumer filters by the current set at query time. With an empty set, consumers return `TrustedKernelSetEmpty`, and start is refused if append or replication is enabled. | `a8ab-receipt-admission-enrolled-kernel-keys.md` (tests named in the card). | specified in card a8ab (on `main` once it merges) |
+| The SCIM deprovision path writes no kernel receipt. | `a8ab-receipt-admission-enrolled-kernel-keys.md`, section 4.4. | specified in card a8ab |
 | A workflow receipt package with no required vendor co-signer is refused. | `a8p-1-refuse-zero-vendor-signers.md`: `package_with_no_required_vendor_signer_is_refused`, `refused_zero_signer_package_reports_no_passed_cosignature_check`. | specified in card a8p-1 |
 | A receipt presentation is signed by the key the receipt names as subject. | New card N6 (commissioned): `presentation_signed_by_a_key_other_than_the_receipt_subject_is_refused` (proposed). | card commissioned (N6) |
 | The finding-pool mutation receipt has its own schema id under the FindingPool role. | `cutover-wave-items.md` (CR-6): `finding_pool_role_signs_the_mutation_receipt_and_receipt_role_refuses_it`; `finding_pool_mutation_receipt_signed_as_chio_receipt_v1_is_refused`. | specified in card cutover-wave-items |
@@ -282,6 +285,23 @@ freeze supplies a schema id. It does not run until then.
 | A release key is trusted only when the cold project root's SLH-DSA signature over its enrolment verifies. | Phase C release card (commissioned): `release_key_without_a_verifying_project_root_enrolment_is_untrusted` (proposed). | card commissioned (Phase C) |
 | `verify-release.sh` verifies a release with only OpenSSL 3.5 and `sha256sum`. | Phase C release card (commissioned): `verify_release_sh_succeeds_with_only_openssl_3_5_and_sha256sum_on_path` (a CI job with a minimal image, not a one-time check) (proposed). | card commissioned (Phase C) |
 | Sigstore, cosign and Rekor are not in the product or its dependency graph. | `w9a-gate-promotion.md`: `test_enforce_fails_when_sigstore_or_tough_is_in_the_graph` (needs `sigstore` and `tough` in the bans block). | specified in card w9a |
+
+### Known gaps on `main` until Phase C
+
+These hold on `main` today and stay listed until the Phase C release cards
+(c8 to c11) land. No release ships from `main`, and `0.2.0-alpha.1` is not
+cut, until Phase C is in (MASTER-PLAN, Phase C).
+
+1. **No release rollback protection.** The release identity check derives
+   the signer identity from the tag the consumer types, so an older signed
+   release passes for its own tag (card c8 section 3.0, F1).
+2. **Signatures before acceptance.** Every tag push produces valid release
+   signatures inside the build jobs, before anyone accepts the release
+   (card c8 section 3.0, F2; card c10).
+3. **Image tags before acceptance.** The sidecar image's version and
+   `major.minor` tags are published at tag push, before acceptance, and a
+   later-pushed older patch can move `major.minor` backwards (card c8
+   section 3.0, F3; fixed in card c10).
 
 ## 13. The boundary register
 
