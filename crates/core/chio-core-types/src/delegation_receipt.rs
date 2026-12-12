@@ -210,15 +210,15 @@ mod tests {
     use super::*;
 
     use crate::capability::{
-        attenuation::{delegate, Attenuation, DelegationParent},
+        attenuation::{delegate, scope_hash, Attenuation, DelegationParent},
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
     use crate::crypto::{AuthorityRole, Keypair, RoleSigner};
     use alloc::sync::Arc;
 
-    fn parent_token(parent_kp: &Arc<Keypair>, subject_kp: &Keypair) -> CapabilityToken {
-        let scope = ChioScope {
+    fn authorized_parent_scope() -> ChioScope {
+        ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv-a".to_string(),
                 tool_name: "tool-x".to_string(),
@@ -230,12 +230,15 @@ mod tests {
                 dpop_required: None,
             }],
             ..ChioScope::default()
-        };
+        }
+    }
+
+    fn parent_token(parent_kp: &Arc<Keypair>, subject_kp: &Keypair) -> CapabilityToken {
         let body = CapabilityTokenBody {
             id: "cap-parent".to_string(),
             issuer: parent_kp.public_key().id(),
             subject: subject_kp.public_key().id(),
-            scope,
+            scope: authorized_parent_scope(),
             issued_at: 1000,
             expires_at: 2000,
             delegation_chain: vec![],
@@ -265,11 +268,13 @@ mod tests {
         let issuer = Arc::new(Keypair::generate());
         let subject = Arc::new(Keypair::generate());
         let delegatee = Keypair::generate().public_key();
+        let trusted_scope_hash = scope_hash(&authorized_parent_scope()).unwrap();
         let parent = parent_token(&issuer, &subject);
         let subject_key = subject.public_key();
         let receipt = delegate(
             DelegationParent {
                 token: &parent,
+                trusted_scope_hash: &trusted_scope_hash,
                 issuer_key: &issuer.public_key(),
             },
             &child_scope(),
@@ -280,6 +285,7 @@ mod tests {
             nonce,
         )
         .unwrap();
+        assert_eq!(receipt.link.scope_hash, trusted_scope_hash);
         assert_eq!(receipt.link.delegator, subject_key.id());
         assert_eq!(receipt.link.delegatee, delegatee.id());
         assert!(receipt.link.verify_signature(&subject_key).unwrap());
@@ -290,11 +296,13 @@ mod tests {
     fn receipt_mint_refuses_a_different_issuer_pin() {
         let issuer = Arc::new(Keypair::generate());
         let subject = Arc::new(Keypair::generate());
+        let trusted_scope_hash = scope_hash(&authorized_parent_scope()).unwrap();
         let parent = parent_token(&issuer, &subject);
         let foreign_issuer = Keypair::generate().public_key();
         let result = delegate(
             DelegationParent {
                 token: &parent,
+                trusted_scope_hash: &trusted_scope_hash,
                 issuer_key: &foreign_issuer,
             },
             &child_scope(),

@@ -136,6 +136,23 @@ fn descendant(
     )
 }
 
+// Exercise the verifier independently of issuance preflight. This deliberately
+// signs only the outer wrapper of a modified, otherwise genuine token.
+fn resign_outer(token: &mut CapabilityToken, issuer: &Arc<Keypair>) -> TestResult {
+    let body = token.signing_body();
+    token.signature =
+        crate::crypto::sign_wrapped(&capability_signer(issuer), CHIO_CAPABILITY_SCHEMA, &body)?
+            .0
+            .signature;
+    crate::crypto::verify_wrapped(
+        &issuer.public_key(),
+        CHIO_CAPABILITY_SCHEMA,
+        &body,
+        &token.signature,
+    )?;
+    Ok(())
+}
+
 fn resign_root_binding(
     root: &CapabilityToken,
     issuer: &Arc<Keypair>,
@@ -353,24 +370,23 @@ fn aggregate_invocation_rejects_widened_or_predated_descendant() -> TestResult {
     );
 
     let predating_link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
-    let mut predating_body = token_body(
+    let mut predating = descendant(
         "cap-predating-descendant",
-        &issuer.public_key(),
+        &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
-        tool_scope(false),
-    );
-    predating_body.issued_at = predating_link.timestamp.saturating_sub(1);
-    predating_body.delegation_chain = vec![predating_link];
-    predating_body.aggregate_invocation_budget = Some(budget);
-    let predating = CapabilityToken::sign_with_keys(
-        predating_body,
-        delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        predating_link,
+        Some(budget),
     )?;
-    assert!(
-        verify_aggregate_invocation_budget(&predating, &[issuer.public_key()], Some(&root),)
-            .is_err()
-    );
+    predating.issued_at -= 1;
+    assert!(matches!(CapabilityToken::sign_with_keys(
+        predating.body(), delegator_keys(&[root_subject.public_key()]), &capability_signer(&issuer),
+    ), Err(Error::DelegationChainBroken { reason }) if reason == "token issuance precedes final delegation link"));
+    resign_outer(&mut predating, &issuer)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&predating, &[issuer.public_key()], Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegated capability was issued before its final delegation link"
+    ));
     Ok(())
 }
 
@@ -621,9 +637,15 @@ fn aggregate_invocation_rejects_changed_maximum_and_binding_graft() -> TestResul
         first.aggregate_invocation_budget.clone(),
     )?;
 
-    assert!(
-        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&first),).is_err()
-    );
+    // The link originates at second. Only the carried binding comes from first.
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&second)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegated capability changed its family aggregate budget"
+    ));
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&first)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegation chain does not originate from the authenticated root token"
+    ));
     Ok(())
 }
 
@@ -687,7 +709,12 @@ fn aggregate_invocation_rejects_wrong_root_binding_signature() -> TestResult {
     let issuer = Arc::new(Keypair::generate());
     let subject = Arc::new(Keypair::generate());
     let mut root = signed_family_root("cap-root-signature", &issuer, &subject, 6)?;
-    let other = signed_family_root("cap-other-signature", &issuer, &Keypair::generate(), 6)?;
+    let other = signed_family_root(
+        "cap-other-signature",
+        &issuer,
+        &Arc::new(Keypair::generate()),
+        6,
+    )?;
     let other_signature = other
         .aggregate_invocation_budget
         .as_ref()
@@ -700,7 +727,15 @@ fn aggregate_invocation_rejects_wrong_root_binding_signature() -> TestResult {
         .and_then(|budget| budget.root_binding.as_mut())
         .ok_or_else(|| std::io::Error::other("root binding missing"))?
         .signature = other_signature;
-    assert!(CapabilityToken::sign(root.body(), &capability_signer(&issuer)).is_err());
+    assert!(matches!(
+        CapabilityToken::sign(root.body(), &capability_signer(&issuer)),
+        Err(Error::SignatureVerificationFailed)
+    ));
+    resign_outer(&mut root, &issuer)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&root, &[issuer.public_key()], None),
+        Err(Error::SignatureVerificationFailed)
+    ));
     Ok(())
 }
 
@@ -721,9 +756,8 @@ fn aggregate_invocation_rejects_untrusted_root_and_tampered_chain() -> TestResul
         .as_ref()
         .ok_or_else(|| std::io::Error::other("root binding missing"))?
         .delegation_marker()?;
-    let mut link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
-    link.capability_id = "cap-tampered".to_string();
-    let child = descendant(
+    let link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
+    let mut child = descendant(
         "cap-chain-child",
         &issuer,
         &root_subject.public_key(),
@@ -731,10 +765,15 @@ fn aggregate_invocation_rejects_untrusted_root_and_tampered_chain() -> TestResul
         link,
         Some(budget),
     )?;
-
-    assert!(
-        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&root),).is_err()
-    );
+    child.delegation_chain[0].capability_id = "cap-tampered".to_string();
+    assert!(matches!(CapabilityToken::sign_with_keys(
+        child.body(), delegator_keys(&[root_subject.public_key()]), &capability_signer(&issuer),
+    ), Err(Error::DelegationChainBroken { reason }) if reason == "signature invalid at link index 0"));
+    resign_outer(&mut child, &issuer)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&root)),
+        Err(Error::DelegationChainBroken { reason }) if reason == "signature invalid at link index 0"
+    ));
     Ok(())
 }
 
@@ -761,18 +800,23 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
         &delegatee.public_key(),
         Some(marker.clone()),
     )?;
-    let mismatched = descendant(
+    let mut mismatched = descendant(
         "cap-subject-mismatch",
         &issuer,
         &root_subject.public_key(),
-        &wrong_subject.public_key(),
+        &delegatee.public_key(),
         link,
         Some(budget.clone()),
     )?;
-    assert!(
-        verify_aggregate_invocation_budget(&mismatched, &[issuer.public_key()], Some(&root),)
-            .is_err()
-    );
+    mismatched.subject = wrong_subject.public_key().id();
+    assert!(matches!(CapabilityToken::sign_with_keys(
+        mismatched.body(), delegator_keys(&[root_subject.public_key()]), &capability_signer(&issuer),
+    ), Err(Error::DelegationChainBroken { reason }) if reason == "final delegatee does not match token subject"));
+    resign_outer(&mut mismatched, &issuer)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&mismatched, &[issuer.public_key()], Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegation chain final delegatee does not match capability subject"
+    ));
 
     let rogue_link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
     // Normal issuance rejects the root binding under the rogue issuer.
@@ -962,6 +1006,7 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
         tool_scope(true),
     );
     root_body.scope.grants[0].server_id = "*".to_string();
+    let trusted_scope_hash = scope_hash(&root_body.scope)?;
     let root =
         CapabilityToken::sign_aggregate_family_root(root_body, 7, &capability_signer(&issuer))?;
     let budget = root
@@ -979,6 +1024,7 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
         DelegationParent {
             token: &root,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &intermediate_scope,
         &subject_signer(&root_subject),
@@ -1067,11 +1113,13 @@ fn aggregate_invocation_delegate_projects_marker_across_hops() -> TestResult {
     let root_subject = Arc::new(Keypair::generate());
     let intermediate = Arc::new(Keypair::generate());
     let delegatee = Arc::new(Keypair::generate());
+    let trusted_scope_hash = scope_hash(&tool_scope(true))?;
     let root = signed_family_root("cap-delegate-root", &issuer, &root_subject, 7)?;
     let first = delegate(
         DelegationParent {
             token: &root,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &tool_scope(true),
         &subject_signer(&root_subject),
@@ -1102,8 +1150,9 @@ fn aggregate_invocation_delegate_projects_marker_across_hops() -> TestResult {
         DelegationParent {
             token: &intermediate_token,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
-        &tool_scope(false),
+        &tool_scope(true),
         &subject_signer(&intermediate),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
@@ -1111,6 +1160,10 @@ fn aggregate_invocation_delegate_projects_marker_across_hops() -> TestResult {
         [2_u8; 16],
     )?;
 
+    assert!(first.link.attenuations.is_empty());
+    assert!(second.link.attenuations.is_empty());
+    assert_eq!(first.link.scope_hash, trusted_scope_hash);
+    assert_eq!(second.link.scope_hash, trusted_scope_hash);
     assert_eq!(second.aggregate_budget, first.aggregate_budget);
     assert_eq!(second.aggregate_budget, second.link.aggregate_budget);
     second.canonical_bytes()?;
@@ -1184,6 +1237,57 @@ fn identical_aggregate_root_bindings_signed_twice_share_one_marker() -> TestResu
     assert!(second.verify_signature(&issuer.public_key())?);
     assert_eq!(first.digest()?, second.digest()?);
     assert_eq!(first.delegation_marker()?, second.delegation_marker()?);
+
+    let mut body = root.body();
+    let budget = body
+        .aggregate_invocation_budget
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("missing root budget"))?;
+    budget.root_binding = Some(first.clone());
+    let root = CapabilityToken::sign(body, &capability_signer(&issuer))?;
+    let delegatee = Keypair::generate().public_key();
+    let link = signed_link(
+        &root,
+        &subject,
+        &delegatee,
+        Some(first.delegation_marker()?),
+    )?;
+    let mut child_budget = root
+        .aggregate_invocation_budget
+        .clone()
+        .ok_or_else(|| std::io::Error::other("missing child budget"))?;
+    child_budget.root_binding = Some(second);
+    let mut child = descendant(
+        "cap-resigned-child",
+        &issuer,
+        &subject.public_key(),
+        &delegatee,
+        link,
+        Some(child_budget),
+    )?;
+    let pins = [issuer.public_key()];
+    let owner = verify_aggregate_invocation_budget(&root, &pins, None)?
+        .ok_or_else(|| std::io::Error::other("missing verified root"))?;
+    let inherited = verify_aggregate_invocation_budget(&child, &pins, Some(&root))?
+        .ok_or_else(|| std::io::Error::other("missing verified child"))?;
+    assert_eq!(owner.owner_id, inherited.owner_id);
+    assert_eq!(owner.root_binding_digest, Some(first.digest()?));
+    assert_eq!(owner.root_binding_digest, inherited.root_binding_digest);
+    assert_eq!(owner.max_invocations, inherited.max_invocations);
+
+    // The body still matches. A valid root copy cannot authenticate the child's copy.
+    let binding = child
+        .aggregate_invocation_budget
+        .as_mut()
+        .and_then(|budget| budget.root_binding.as_mut())
+        .ok_or_else(|| std::io::Error::other("missing child binding"))?;
+    binding.signature = root.signature.clone();
+    assert!(!binding.verify_signature(&pins[0])?);
+    resign_outer(&mut child, &issuer)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, &pins, Some(&root)),
+        Err(Error::SignatureVerificationFailed)
+    ));
     Ok(())
 }
 
@@ -1307,6 +1411,122 @@ fn aggregate_invocation_binding_requires_closed_object_forms() -> TestResult {
         assert!(
             matches!(serde_json::from_value::<AggregateInvocationBudget>(malformed),Err(error) if error.is_data())
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn aggregate_invocation_scope_requires_a_string() -> TestResult {
+    use serde_json::json;
+    for scope in [
+        AggregateInvocationScope::Capability,
+        AggregateInvocationScope::DelegationFamily,
+    ] {
+        let name = match scope {
+            AggregateInvocationScope::Capability => "capability",
+            AggregateInvocationScope::DelegationFamily => "delegation_family",
+        };
+        let valid = json!({"scope":name,"max_invocations":4});
+        assert_eq!(
+            serde_json::from_slice::<AggregateInvocationBudget>(&serde_json::to_vec(&valid)?)?
+                .scope,
+            scope
+        );
+        assert_eq!(
+            serde_json::from_value::<AggregateInvocationBudget>(valid)?.scope,
+            scope
+        );
+        for malformed in [
+            json!({(name): null}),
+            json!([name]),
+            json!(null),
+            json!(0),
+            json!(false),
+        ] {
+            let budget = json!({"scope":malformed,"max_invocations":4});
+            assert!(
+                matches!(serde_json::from_slice::<AggregateInvocationScope>(&serde_json::to_vec(&malformed)?), Err(error) if error.is_data())
+            );
+            assert!(
+                matches!(serde_json::from_value::<AggregateInvocationScope>(malformed), Err(error) if error.is_data())
+            );
+            assert!(
+                matches!(serde_json::from_slice::<AggregateInvocationBudget>(&serde_json::to_vec(&budget)?), Err(error) if error.is_data())
+            );
+            assert!(
+                matches!(serde_json::from_value::<AggregateInvocationBudget>(budget), Err(error) if error.is_data())
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn aggregate_invocation_standalone_root_rejects_empty_id_and_malformed_hashes() -> TestResult {
+    use super::aggregate_invocation::{
+        AggregateBudgetRootBindingBody, AGGREGATE_BUDGET_ROOT_SCHEMA,
+    };
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let root = signed_family_root("cap-standalone", &issuer, &subject, 4)?;
+    let binding = root
+        .aggregate_invocation_budget
+        .and_then(|budget| budget.root_binding)
+        .ok_or_else(|| std::io::Error::other("missing root binding"))?;
+    let signer = capability_signer(&issuer);
+    let pin = issuer.public_key();
+    assert!(binding.verify_signature(&pin)?);
+    let reject = |body: AggregateBudgetRootBindingBody, expected: &str| -> TestResult {
+        assert!(
+            matches!(AggregateBudgetRootBinding::sign(body.clone(), &signer), Err(Error::AttenuationViolation { reason }) if reason == expected)
+        );
+        // A real signature over the malformed body isolates standalone shape validation.
+        let signature = crate::crypto::sign_wrapped(&signer, AGGREGATE_BUDGET_ROOT_SCHEMA, &body)?
+            .0
+            .signature;
+        crate::crypto::verify_wrapped(&pin, AGGREGATE_BUDGET_ROOT_SCHEMA, &body, &signature)?;
+        let malformed = AggregateBudgetRootBinding { body, signature };
+        assert!(
+            matches!(malformed.verify_signature(&pin), Err(Error::AttenuationViolation { reason }) if reason == expected)
+        );
+        assert!(
+            matches!(serde_json::from_slice::<AggregateBudgetRootBindingBody>(&serde_json::to_vec(&malformed.body)?), Err(error) if error.is_data())
+        );
+        assert!(
+            matches!(serde_json::from_value::<AggregateBudgetRootBindingBody>(serde_json::to_value(&malformed.body)?), Err(error) if error.is_data())
+        );
+        assert!(
+            matches!(serde_json::from_slice::<AggregateBudgetRootBinding>(&serde_json::to_vec(&malformed)?), Err(error) if error.is_data())
+        );
+        assert!(
+            matches!(serde_json::from_value::<AggregateBudgetRootBinding>(serde_json::to_value(&malformed)?), Err(error) if error.is_data())
+        );
+        Ok(())
+    };
+    let mut empty = binding.body.clone();
+    empty.root_capability_id.clear();
+    reject(
+        empty,
+        "aggregate budget root_capability_id must not be empty",
+    )?;
+    for invalid in [
+        "a".repeat(63),
+        "a".repeat(65),
+        "A".repeat(64),
+        "z".repeat(64),
+    ] {
+        let mut capability = binding.body.clone();
+        capability.root_capability_hash = invalid.clone();
+        reject(
+            capability,
+            "aggregate budget root_capability_hash must be lowercase SHA-256 hex",
+        )?;
+        let mut scope = binding.body.clone();
+        scope.root_scope_hash = invalid;
+        reject(
+            scope,
+            "aggregate budget root_scope_hash must be lowercase SHA-256 hex",
+        )?;
     }
     Ok(())
 }

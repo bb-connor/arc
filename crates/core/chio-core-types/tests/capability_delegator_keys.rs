@@ -371,7 +371,6 @@ fn duplicate_table_and_duplicate_key_members_are_refused_on_the_wire() -> TestRe
 fn token_and_link_are_closed_named_objects_with_key_ids() -> TestResult {
     let f = delegated()?;
     let wire = serde_json::to_value(&f.token)?;
-    let hop = &wire["delegation_chain"][0];
     for (name, value) in [
         ("issuer", json!(f.pin.to_text())),
         ("subject", json!(f.subject.to_text())),
@@ -399,39 +398,108 @@ fn token_and_link_are_closed_named_objects_with_key_ids() -> TestResult {
         .ok_or("link object")?
         .remove("scope_hash");
     refuse_wire(&missing_hash);
-    let mut positional = wire.clone();
-    positional["delegation_chain"][0] = json!([
-        hop["capability_id"],
-        hop["delegator"],
-        hop["delegatee"],
-        [],
-        hop["timestamp"],
-        hop["scope_hash"],
-        null,
-        null,
-        hop["signature"],
-    ]);
-    refuse_wire(&positional);
-    refuse_wire(&json!([
-        wire["schema"],
-        wire["id"],
-        wire["issuer"],
-        wire["subject"],
-        wire["scope"],
-        wire["issued_at"],
-        wire["expires_at"],
-        wire["delegation_chain"],
-        null,
-        [],
-        null,
-        null,
-        null,
-        wire["signature"],
-        wire["keys"],
-    ]));
     let mut with_table = serde_json::to_value(f.token.body())?;
     with_table["keys"] = wire["keys"].clone();
     assert!(serde_json::from_value::<CapabilityTokenBody>(with_table).is_err());
+    Ok(())
+}
+
+// Every positional value has a positive named counterpart. In particular,
+// the optional fields use real values so the non-null guard cannot explain
+// why a sequence is rejected.
+fn refuse_sequence<T: serde::de::DeserializeOwned>(
+    named: &Value,
+    fields: &[&str],
+) -> TestResult<Value> {
+    let mut members = named.as_object().ok_or("expected a record")?.clone();
+    let mut ordered = Vec::with_capacity(fields.len());
+    for name in fields {
+        let value = members.remove(*name).ok_or("missing field")?;
+        assert!(!value.is_null(), "null field {name}");
+        ordered.push(value);
+    }
+    assert!(members.is_empty());
+    let sequence = Value::Array(ordered);
+    let _: T = serde_json::from_value(named.clone())?;
+    let _: T = serde_json::from_slice(&serde_json::to_vec(named)?)?;
+    assert!(serde_json::from_value::<T>(sequence.clone()).is_err());
+    assert!(serde_json::from_slice::<T>(&serde_json::to_vec(&sequence)?).is_err());
+    Ok(sequence)
+}
+
+#[test]
+fn positional_refusals_do_not_depend_on_missing_or_null_members() -> TestResult {
+    use chio_core_types::capability::attenuation::{compute_attenuation_witness, AttenuationProof};
+
+    // These positives exercise decoding only. Signature verification over
+    // the unmodified specimen is checked by delegated().
+    let f = delegated()?;
+    let mut wire = serde_json::to_value(&f.token)?;
+    let hop = &mut wire["delegation_chain"][0];
+    hop["attenuations"] = json!([]);
+    hop["aggregate_budget"] = json!({
+        "root_binding_digest": "ab".repeat(32),
+        "max_invocations": 4
+    });
+    hop["cumulative_approval"] = json!({"bindings": [{
+        "approval_budget_id": "budget-1",
+        "approval_budget_epoch": 1,
+        "currency": "USD",
+        "root_binding_digest": "cd".repeat(32)
+    }]});
+    let link_order = [
+        "capability_id",
+        "delegator",
+        "delegatee",
+        "attenuations",
+        "timestamp",
+        "scope_hash",
+        "aggregate_budget",
+        "cumulative_approval",
+        "signature",
+    ];
+    let positional_hop = refuse_sequence::<DelegationLink>(hop, &link_order)?;
+    let mut link_body = hop.clone();
+    link_body.as_object_mut().ok_or("link")?.remove("signature");
+    refuse_sequence::<DelegationLinkBody>(&link_body, &link_order[..8])?;
+    let mut nested = wire.clone();
+    nested["delegation_chain"][0] = positional_hop;
+    refuse_wire(&nested);
+
+    let scope = &f.token.scope;
+    wire["aggregate_invocation_budget"] = json!({"scope":"capability", "max_invocations":4});
+    wire["caveats"] = json!([]);
+    wire["scope_attenuations"] = json!([]);
+    wire["attenuation_proof"] = serde_json::to_value(AttenuationProof {
+        parent_scope_hash: scope_hash(scope)?,
+        child_scope_hash: scope_hash(scope)?,
+        normalized_subset_proof: compute_attenuation_witness(scope, scope)?,
+    })?;
+    wire["budget_share_bps"] = json!(10_000);
+    let token_order = [
+        "schema",
+        "id",
+        "issuer",
+        "subject",
+        "scope",
+        "issued_at",
+        "expires_at",
+        "delegation_chain",
+        "aggregate_invocation_budget",
+        "caveats",
+        "scope_attenuations",
+        "attenuation_proof",
+        "budget_share_bps",
+        "signature",
+        "keys",
+    ];
+    refuse_sequence::<CapabilityToken>(&wire, &token_order)?;
+    let body_order = &token_order[1..9];
+    let mut body = wire;
+    body.as_object_mut()
+        .ok_or("token")?
+        .retain(|name, _| body_order.contains(&name.as_str()));
+    refuse_sequence::<CapabilityTokenBody>(&body, body_order)?;
     Ok(())
 }
 

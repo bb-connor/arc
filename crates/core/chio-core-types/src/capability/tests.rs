@@ -1716,6 +1716,7 @@ fn delegate_mints_signed_link_for_subset_scope() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope.clone(), 1000, 2000);
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
@@ -1723,6 +1724,7 @@ fn delegate_mints_signed_link_for_subset_scope() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -1753,6 +1755,7 @@ fn delegate_rejects_widening_scope() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     // Child tries to add a non-parent operation, widening the parent.
     let widened = make_scope(vec![make_grant(
@@ -1765,6 +1768,7 @@ fn delegate_rejects_widening_scope() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &widened,
         &subject_signer(&subject),
@@ -1786,12 +1790,14 @@ fn delegate_rejects_parent_without_delegate_operation() {
     let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope.clone(), 1000, 2000);
 
     let err = delegate(
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &parent_scope,
         &subject_signer(&subject),
@@ -1818,6 +1824,7 @@ fn delegate_rejects_extending_expiry() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let attenuation = crate::delegation_receipt::ScopeAttenuation {
@@ -1829,6 +1836,7 @@ fn delegate_rejects_extending_expiry() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &scope,
         &subject_signer(&subject),
@@ -1845,6 +1853,7 @@ fn delegate_rejects_extending_expiry() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &scope,
         &subject_signer(&subject),
@@ -1875,12 +1884,14 @@ fn delegate_rejects_wrong_delegator_key() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let err = delegate(
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &scope,
         &subject_signer(&imposter), // not parent.subject
@@ -1907,6 +1918,7 @@ fn delegate_rejects_tampered_parent_signature() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let mut parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     parent.id = "cap-parent-tampered".to_string();
 
@@ -1914,6 +1926,7 @@ fn delegate_rejects_tampered_parent_signature() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &scope,
         &subject_signer(&subject),
@@ -1941,12 +1954,14 @@ fn delegate_rejects_parent_before_issued_at() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let err = delegate(
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &scope,
         &subject_signer(&subject),
@@ -1977,12 +1992,14 @@ fn delegate_rejects_signed_at_at_or_after_parent_expiry() {
         vec![Operation::Invoke, Operation::Delegate],
     )]);
     let scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     let err = delegate(
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &scope,
         &subject_signer(&subject),
@@ -2244,6 +2261,7 @@ fn delegate_accepts_valid_narrowing_step() {
         Some(10),
         None,
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child scope narrows max_invocations 10 -> 4; the step mirrors that.
@@ -2264,6 +2282,7 @@ fn delegate_accepts_valid_narrowing_step() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2298,6 +2317,7 @@ fn delegate_rejects_widening_step() {
         Some(10),
         None,
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child scope is a valid subset (max 5 <= 10), so subset validation passes,
@@ -2319,6 +2339,7 @@ fn delegate_rejects_widening_step() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2346,6 +2367,7 @@ fn delegate_rejects_step_for_unknown_tool() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
@@ -2359,6 +2381,7 @@ fn delegate_rejects_step_for_unknown_tool() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2392,6 +2415,7 @@ fn delegate_rejects_cost_step_currency_switch() {
             currency: "USD".to_string(),
         }),
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let child_scope = make_scope(vec![capped_grant(
         "srv-a",
@@ -2418,6 +2442,7 @@ fn delegate_rejects_cost_step_currency_switch() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2448,6 +2473,7 @@ fn delegate_enforces_parent_relative_budget_share() {
     )]);
     // Parent only holds 30% of the budget; re-sign as an attenuated token so the
     // budget_share_bps is covered by the signature and verify_signature() passes.
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let plain = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let attenuated_parent = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
@@ -2480,6 +2506,7 @@ fn delegate_enforces_parent_relative_budget_share() {
         DelegationParent {
             token: &attenuated_parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2501,6 +2528,7 @@ fn delegate_enforces_parent_relative_budget_share() {
         DelegationParent {
             token: &attenuated_parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2533,6 +2561,7 @@ fn delegate_requires_child_share_under_attenuated_parent() {
     )]);
     // Parent only holds 30% of the budget; re-sign as an attenuated token so the
     // budget_share_bps is covered by the signature and verify_signature() passes.
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let plain = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let attenuated_parent = CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
@@ -2566,6 +2595,7 @@ fn delegate_requires_child_share_under_attenuated_parent() {
         DelegationParent {
             token: &attenuated_parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2587,6 +2617,7 @@ fn delegate_requires_child_share_under_attenuated_parent() {
         DelegationParent {
             token: &attenuated_parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2617,6 +2648,7 @@ fn delegate_honors_wildcard_parent_grant_in_step_validation() {
         "*",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child narrows to a single concrete tool; the step targets that concrete
@@ -2643,6 +2675,7 @@ fn delegate_honors_wildcard_parent_grant_in_step_validation() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2704,6 +2737,7 @@ fn delegate_allows_omitted_share_for_full_share_parent() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let plain = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
     let full_share_parent = attenuated_share_parent(&issuer, &plain, 10_000);
     assert!(full_share_parent
@@ -2722,6 +2756,7 @@ fn delegate_allows_omitted_share_for_full_share_parent() {
         DelegationParent {
             token: &full_share_parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2762,6 +2797,7 @@ fn delegate_searches_all_matching_grants_for_step_narrowing() {
             ],
         ),
     ]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child drops ReadResult (keeps Invoke); the declared RemoveOperation step is
@@ -2777,6 +2813,7 @@ fn delegate_searches_all_matching_grants_for_step_narrowing() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2811,6 +2848,7 @@ fn delegate_rejects_step_not_reflected_in_child() {
         "tool-x",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child has NO constraint, but the step declares AddConstraint -> the
@@ -2826,6 +2864,7 @@ fn delegate_rejects_step_not_reflected_in_child() {
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2863,6 +2902,7 @@ fn delegate_rejects_wildcard_remove_operation_step_not_reflected_in_concrete_chi
         "*",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child is concrete and STILL holds Invoke on srv-a:tool-x.
@@ -2880,6 +2920,7 @@ fn delegate_rejects_wildcard_remove_operation_step_not_reflected_in_concrete_chi
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2916,6 +2957,7 @@ fn delegate_accepts_wildcard_remove_operation_step_reflected_in_concrete_child()
             Operation::ReadResult,
         ],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Concrete child keeps Invoke but drops ReadResult, so the wildcard removal
@@ -2931,6 +2973,7 @@ fn delegate_accepts_wildcard_remove_operation_step_reflected_in_concrete_child()
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),
@@ -2976,6 +3019,7 @@ fn delegate_rejects_concrete_remove_operation_step_not_reflected_in_wildcard_chi
         "*",
         vec![Operation::Invoke, Operation::Delegate],
     )]);
+    let trusted_scope_hash = scope_hash(&parent_scope).unwrap();
     let parent = delegate_parent_token(&issuer, &subject, parent_scope, 1000, 2000);
 
     // Child is wildcard and STILL holds Invoke on srv-a:tool-x via its asterisk.
@@ -2997,6 +3041,7 @@ fn delegate_rejects_concrete_remove_operation_step_not_reflected_in_wildcard_chi
         DelegationParent {
             token: &parent,
             issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
         },
         &child_scope,
         &subject_signer(&subject),

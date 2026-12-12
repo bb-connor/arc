@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::canonical::JsonObject;
+use crate::canonical::{canonical_json_bytes, JsonObject};
 use crate::crypto::{
     ensure_schema_role, sign_wrapped_for_identity, verify_wrapped, wrapped_verdict, AuthorityRole,
     KeyId, KeySet, PublicKey, RoleSigner, Signature, Signer,
@@ -18,8 +18,9 @@ use super::aggregate_invocation::{
     verify_aggregate_binding, AggregateInvocationBudget, AggregateInvocationScope,
 };
 use super::attenuation::{
-    scope_hash, validate_attenuation_proof, validate_delegation_keys, verify_attenuation_witness,
-    Attenuation, AttenuationProof, AttenuationWitness, DelegationLink, ScopeHash,
+    scope_hash, validate_attenuation_proof, validate_delegation_chain, validate_delegation_keys,
+    verify_attenuation_witness, Attenuation, AttenuationProof, AttenuationWitness, DelegationLink,
+    ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
 use super::cumulative_approval::{
@@ -297,6 +298,178 @@ pub struct CapabilityTokenAttenuationBody {
     pub budget_share_bps: Option<u16>,
 }
 
+impl CapabilityTokenSigningBody {
+    // Use the same structural checks before signing and after decoding.
+    fn validate_schema(&self, keys: Option<&KeySet>) -> Result<()> {
+        ensure_schema_matches(&self.schema, CHIO_CAPABILITY_SCHEMA, "capability token")?;
+        validate_delegation_keys(&self.body.delegation_chain, &self.body.issuer, keys)?;
+        validate_aggregate_budget_shape(
+            &self.body.scope,
+            self.body.aggregate_invocation_budget.as_ref(),
+        )?;
+        validate_cumulative_approval_token(&self.body)?;
+        validate_cumulative_approval_projections(
+            &self.body.scope,
+            &self.body.delegation_chain,
+            self.attenuation_proof
+                .as_ref()
+                .map(|proof| &proof.normalized_subset_proof),
+        )?;
+        if let Some(budget) = self.body.aggregate_invocation_budget.as_ref() {
+            if budget.scope == AggregateInvocationScope::Capability
+                && (self
+                    .body
+                    .delegation_chain
+                    .iter()
+                    .any(|link| link.aggregate_budget.is_some())
+                    || self.attenuation_proof.as_ref().is_some_and(|proof| {
+                        proof.normalized_subset_proof.aggregate_budget.is_some()
+                    }))
+            {
+                return Err(Error::AttenuationViolation {
+                    reason: "capability-scoped aggregate budget carries delegation-family evidence"
+                        .to_string(),
+                });
+            }
+            if let Some(binding) = budget.root_binding.as_ref() {
+                if binding.body.max_invocations != budget.max_invocations {
+                    return Err(Error::AttenuationViolation {
+                        reason: "aggregate budget maximum does not match its root binding"
+                            .to_string(),
+                    });
+                }
+                let marker = binding.delegation_marker()?;
+                if self
+                    .body
+                    .delegation_chain
+                    .iter()
+                    .any(|link| link.aggregate_budget.as_ref() != Some(&marker))
+                {
+                    return Err(Error::AttenuationViolation {
+                        reason: "delegation chain changed or omitted the aggregate budget marker"
+                            .to_string(),
+                    });
+                }
+                if let Some(proof) = self.attenuation_proof.as_ref() {
+                    if proof.normalized_subset_proof.aggregate_budget.as_ref() != Some(&marker) {
+                        return Err(Error::AttenuationViolation {
+                            reason:
+                                "attenuation witness changed or omitted the aggregate budget marker"
+                                    .to_string(),
+                        });
+                    }
+                }
+            }
+        } else if self
+            .body
+            .delegation_chain
+            .iter()
+            .any(|link| link.aggregate_budget.is_some())
+            || self
+                .attenuation_proof
+                .as_ref()
+                .is_some_and(|proof| proof.normalized_subset_proof.aggregate_budget.is_some())
+        {
+            return Err(Error::AttenuationViolation {
+                reason: "capability without a family budget carries aggregate delegation evidence"
+                    .to_string(),
+            });
+        }
+        validate_direct_family_binding(&self.body)?;
+        let security_binding_count = self
+            .caveats
+            .iter()
+            .filter(|caveat| caveat.kind == CaveatKind::BindSecurityContext)
+            .count();
+        if self
+            .caveats
+            .iter()
+            .any(|caveat| caveat.kind != CaveatKind::BindSecurityContext)
+            || security_binding_count > 1
+        {
+            return Err(Error::AttenuationViolation {
+                reason: "only one enforced security-context capability caveat is accepted"
+                    .to_string(),
+            });
+        }
+        for caveat in &self.caveats {
+            caveat.security_binding()?;
+        }
+        if self.attenuation_proof.is_none()
+            && (!is_none_or_empty(&self.scope_attenuations) || self.budget_share_bps.is_some())
+        {
+            return Err(Error::AttenuationViolation {
+                reason: "attenuated capability token must carry attenuation_proof".to_string(),
+            });
+        }
+        if let Some(share) = self.budget_share_bps {
+            validate_budget_share_bps(share)?;
+        }
+        if let Some(proof) = self.attenuation_proof.as_ref() {
+            let child_hash = scope_hash(&self.body.scope)?;
+            if proof.child_scope_hash != child_hash {
+                return Err(Error::AttenuationViolation {
+                    reason: "attenuation_proof child_scope_hash does not match token scope"
+                        .to_string(),
+                });
+            }
+            verify_attenuation_witness(
+                &proof.parent_scope_hash,
+                &proof.child_scope_hash,
+                &proof.normalized_subset_proof,
+            )?;
+        }
+        Ok(())
+    }
+
+    // These are local issuance checks. A signed hop does not establish the
+    // authority of the upstream root or replace independent admission.
+    fn validate_issuance(&self, keys: Option<&KeySet>) -> Result<()> {
+        self.validate_schema(keys)?;
+        let chain = &self.body.delegation_chain;
+        let Some(last) = chain.last() else {
+            return Ok(());
+        };
+        validate_delegation_chain(chain, None, &self.body.issuer, keys)?;
+        if last.delegatee != self.body.subject {
+            return Err(Error::DelegationChainBroken {
+                reason: "final delegatee does not match token subject".into(),
+            });
+        }
+        if self.body.issued_at < last.timestamp {
+            return Err(Error::DelegationChainBroken {
+                reason: "token issuance precedes final delegation link".into(),
+            });
+        }
+        if chain.len() > 1
+            && (self.attenuation_proof.is_some()
+                || chain.iter().any(|link| !link.attenuations.is_empty()))
+        {
+            return Err(Error::DelegationChainBroken {
+                reason:
+                    "multi-hop attenuated delegation chains require per-hop child-scope witnesses"
+                        .into(),
+            });
+        }
+        if let Some(proof) = &self.attenuation_proof {
+            validate_predecessor(proof, last)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_predecessor(proof: &AttenuationProof, last: &DelegationLink) -> Result<()> {
+    if proof.parent_scope_hash != last.scope_hash {
+        return Err(Error::AttenuationViolation {
+            reason: format!(
+                "chain-binding violation: attenuation_proof.parent_scope_hash {} does not match last delegation link scope_hash {}",
+                proof.parent_scope_hash, last.scope_hash
+            ),
+        });
+    }
+    Ok(())
+}
+
 impl CapabilityToken {
     /// Extract the issuer-authored core without envelope or attenuation fields.
     #[must_use]
@@ -329,118 +502,7 @@ impl CapabilityToken {
     /// Check schema, delegation key coverage, budgets and witness structure.
     /// Signature checks require the external pin passed to [Self::verify_signature].
     pub fn validate_schema(&self) -> Result<()> {
-        ensure_schema_matches(&self.schema, CHIO_CAPABILITY_SCHEMA, "capability token")?;
-        validate_delegation_keys(&self.delegation_chain, &self.issuer, self.keys.as_ref())?;
-        validate_aggregate_budget_shape(&self.scope, self.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_token(self)?;
-        validate_cumulative_approval_projections(
-            &self.scope,
-            &self.delegation_chain,
-            self.attenuation_proof
-                .as_ref()
-                .map(|proof| &proof.normalized_subset_proof),
-        )?;
-        if let Some(budget) = self.aggregate_invocation_budget.as_ref() {
-            if budget.scope == AggregateInvocationScope::Capability
-                && (self
-                    .delegation_chain
-                    .iter()
-                    .any(|link| link.aggregate_budget.is_some())
-                    || self.attenuation_proof.as_ref().is_some_and(|proof| {
-                        proof.normalized_subset_proof.aggregate_budget.is_some()
-                    }))
-            {
-                return Err(Error::AttenuationViolation {
-                    reason: "capability-scoped aggregate budget carries delegation-family evidence"
-                        .to_string(),
-                });
-            }
-            if let Some(binding) = budget.root_binding.as_ref() {
-                if binding.body.max_invocations != budget.max_invocations {
-                    return Err(Error::AttenuationViolation {
-                        reason: "aggregate budget maximum does not match its root binding"
-                            .to_string(),
-                    });
-                }
-                let marker = binding.delegation_marker()?;
-                if self
-                    .delegation_chain
-                    .iter()
-                    .any(|link| link.aggregate_budget.as_ref() != Some(&marker))
-                {
-                    return Err(Error::AttenuationViolation {
-                        reason: "delegation chain changed or omitted the aggregate budget marker"
-                            .to_string(),
-                    });
-                }
-                if let Some(proof) = self.attenuation_proof.as_ref() {
-                    if proof.normalized_subset_proof.aggregate_budget.as_ref() != Some(&marker) {
-                        return Err(Error::AttenuationViolation {
-                            reason:
-                                "attenuation witness changed or omitted the aggregate budget marker"
-                                    .to_string(),
-                        });
-                    }
-                }
-            }
-        } else if self
-            .delegation_chain
-            .iter()
-            .any(|link| link.aggregate_budget.is_some())
-            || self
-                .attenuation_proof
-                .as_ref()
-                .is_some_and(|proof| proof.normalized_subset_proof.aggregate_budget.is_some())
-        {
-            return Err(Error::AttenuationViolation {
-                reason: "capability without a family budget carries aggregate delegation evidence"
-                    .to_string(),
-            });
-        }
-        validate_direct_family_binding(self)?;
-        let security_binding_count = self
-            .caveats
-            .iter()
-            .filter(|caveat| caveat.kind == CaveatKind::BindSecurityContext)
-            .count();
-        if self
-            .caveats
-            .iter()
-            .any(|caveat| caveat.kind != CaveatKind::BindSecurityContext)
-            || security_binding_count > 1
-        {
-            return Err(Error::AttenuationViolation {
-                reason: "only one enforced security-context capability caveat is accepted"
-                    .to_string(),
-            });
-        }
-        for caveat in &self.caveats {
-            caveat.security_binding()?;
-        }
-        let needs_attenuation_proof = self.requires_chain_binding();
-        if needs_attenuation_proof && self.attenuation_proof.is_none() {
-            return Err(Error::AttenuationViolation {
-                reason: "attenuated capability token must carry attenuation_proof".to_string(),
-            });
-        }
-        if let Some(share) = self.budget_share_bps {
-            validate_budget_share_bps(share)?;
-        }
-        if let Some(proof) = self.attenuation_proof.as_ref() {
-            let child_hash = scope_hash(&self.scope)?;
-            if proof.child_scope_hash != child_hash {
-                return Err(Error::AttenuationViolation {
-                    reason: "attenuation_proof child_scope_hash does not match token scope"
-                        .to_string(),
-                });
-            }
-            verify_attenuation_witness(
-                &proof.parent_scope_hash,
-                &proof.child_scope_hash,
-                &proof.normalized_subset_proof,
-            )?;
-        }
-        Ok(())
+        self.signing_body().validate_schema(self.keys.as_ref())
     }
 
     /// Delegation chain-binding check.
@@ -494,15 +556,7 @@ impl CapabilityToken {
                 .ok_or_else(|| Error::AttenuationViolation {
                     reason: "delegation chain unexpectedly empty after non-empty check".to_string(),
                 })?;
-            let last_hash = &last.scope_hash;
-            if &proof.parent_scope_hash != last_hash {
-                return Err(Error::AttenuationViolation {
-                    reason: format!(
-                        "chain-binding violation: attenuation_proof.parent_scope_hash {} does not match last delegation link scope_hash {}",
-                        proof.parent_scope_hash, last_hash
-                    ),
-                });
-            }
+            validate_predecessor(proof, last)?;
         }
         Ok(())
     }
@@ -580,6 +634,16 @@ impl CapabilityToken {
     ) -> Result<PublicKey> {
         ensure_schema_role(CHIO_CAPABILITY_SCHEMA, signer.role())?;
         validate_delegation_keys(&body.delegation_chain, &body.issuer, keys)?;
+        if body.id.is_empty() {
+            return Err(Error::AttenuationViolation {
+                reason: "capability id must not be empty".into(),
+            });
+        }
+        if body.issued_at >= body.expires_at {
+            return Err(Error::AttenuationViolation {
+                reason: "capability issuance must precede expiry".into(),
+            });
+        }
         let key = signer.public_key()?;
         if key.id() != body.issuer {
             return Err(Error::SignerKeyMismatch);
@@ -598,10 +662,11 @@ impl CapabilityToken {
             expected,
         )?;
         verify_cumulative_approval_bindings(&signing_body.body.scope, expected)?;
+        signing_body.validate_issuance(keys.as_ref())?;
         let (outcome, _) =
             sign_wrapped_for_identity(signer, expected, CHIO_CAPABILITY_SCHEMA, &signing_body)?;
         let body = signing_body.body;
-        let token = Self {
+        Ok(Self {
             schema: signing_body.schema,
             id: body.id,
             issuer: body.issuer,
@@ -617,9 +682,7 @@ impl CapabilityToken {
             budget_share_bps: signing_body.budget_share_bps,
             signature: outcome.signature,
             keys,
-        };
-        token.validate_schema()?;
-        Ok(token)
+        })
     }
 
     /// Sign a direct token with an attenuation proof.
@@ -786,6 +849,7 @@ impl CapabilityToken {
             });
         }
         Self::issuance_key(&body, None, signer)?;
+        canonical_json_bytes(&body)?;
         let root_binding = build_family_root_binding(&body, max_invocations, signer)?;
         body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
             scope: AggregateInvocationScope::DelegationFamily,
@@ -810,6 +874,8 @@ impl CapabilityToken {
         signer: &RoleSigner,
     ) -> Result<Self> {
         Self::issuance_key(&body, None, signer)?;
+        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
+        canonical_json_bytes(&body)?;
         bind_family_roots(&mut body, signer_key_epoch, signer)?;
         Self::sign(body, signer)
     }
@@ -823,13 +889,14 @@ impl CapabilityToken {
         if self.issuer != pinned.id() {
             return Err(Error::SignerKeyMismatch);
         }
-        self.validate_schema()?;
+        let signing_body = self.signing_body();
+        signing_body.validate_schema(self.keys.as_ref())?;
         verify_aggregate_binding(self.aggregate_invocation_budget.as_ref(), pinned)?;
         verify_cumulative_approval_bindings(&self.scope, pinned)?;
         wrapped_verdict(verify_wrapped(
             pinned,
             CHIO_CAPABILITY_SCHEMA,
-            &self.signing_body(),
+            &signing_body,
             &self.signature,
         ))
     }

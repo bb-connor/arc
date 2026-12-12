@@ -15,9 +15,10 @@ use crate::error::{Error, Result};
 use super::aggregate_invocation::AggregateBudgetDelegationMarker;
 use super::caveat::GrantSubsetRelation;
 use super::cumulative_approval::{
-    cumulative_approval_delegation_marker, CumulativeApprovalDelegationMarker,
+    cumulative_approval_delegation_marker, validate_delegable_scope,
+    CumulativeApprovalDelegationMarker,
 };
-use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation};
+use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
 use super::token::CapabilityToken;
 use super::validation::{validate_parent_relative_budget_share_bps, MAX_BUDGET_SHARE_BPS};
 
@@ -427,6 +428,13 @@ pub fn validate_delegation_chain(
     Ok(())
 }
 
+fn unsupported_multi_hop_attenuation() -> Error {
+    Error::DelegationChainBroken {
+        reason: "multi-hop attenuated delegation chains require per-hop child-scope witnesses"
+            .into(),
+    }
+}
+
 /// Validate a delegation chain under the chain-binding rule.
 ///
 /// Defends against parent-scope inflation: an issuer with true authority
@@ -464,10 +472,7 @@ pub fn validate_delegation_chain_with_trust_root(
     validate_delegation_chain(chain, max_depth, issuer, keys)?;
 
     if chain.len() > 1 {
-        return Err(Error::DelegationChainBroken {
-            reason: "multi-hop attenuated delegation chains require per-hop child-scope witnesses"
-                .to_string(),
-        });
+        return Err(unsupported_multi_hop_attenuation());
     }
 
     if let Some(link) = chain.first() {
@@ -1076,18 +1081,32 @@ pub fn validate_attenuation_proof(
 }
 
 pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioScope) -> Result<()> {
+    validate_delegable_attenuation_with(parent, child, ToolGrant::is_subset_of)
+}
+
+/// Only the tool comparison varies. A body-based comparison requires both
+/// scopes' cumulative bindings to have already verified under the same pin.
+pub(super) fn validate_delegable_attenuation_with(
+    parent: &ChioScope,
+    child: &ChioScope,
+    tool_subset: fn(&ToolGrant, &ToolGrant) -> bool,
+) -> Result<()> {
     if !parent.authorizes_delegation() {
         return Err(Error::AttenuationViolation {
             reason: "parent capability scope does not authorize delegation".to_string(),
         });
     }
 
-    validate_attenuation(parent, child)?;
+    if !child.is_subset_of_with(parent, tool_subset) {
+        return Err(Error::AttenuationViolation {
+            reason: "child scope is not a subset of parent scope".to_string(),
+        });
+    }
 
     for (index, child_grant) in child.grants.iter().enumerate() {
         let covered_by_delegable_parent = parent.grants.iter().any(|parent_grant| {
             parent_grant.operations.contains(&Operation::Delegate)
-                && child_grant.is_subset_of(parent_grant)
+                && tool_subset(child_grant, parent_grant)
         });
         if !covered_by_delegable_parent {
             return Err(Error::AttenuationViolation {
@@ -1135,11 +1154,116 @@ pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioSco
 pub struct DelegationParent<'a> {
     pub token: &'a CapabilityToken,
     pub issuer_key: &'a PublicKey,
+    /// Authorized root scope hash from independent policy for this issuer.
+    /// Never derive this anchor from the submitted token, links or proof.
+    pub trusted_scope_hash: &'a ScopeHash,
+}
+
+impl DelegationParent<'_> {
+    /// Authenticate the parent and return the scope commitment to put on the new hop.
+    fn validated_scope_hash(self, signed_at: u64) -> Result<ScopeHash> {
+        let DelegationParent {
+            token: parent,
+            issuer_key,
+            trusted_scope_hash,
+        } = self;
+        if !parent.verify_signature(issuer_key)? {
+            return Err(Error::SignatureVerificationFailed);
+        }
+        let authorized_scope = scope_hash(&parent.scope)?;
+        if parent.requires_chain_binding() {
+            validate_delegation_chain_with_trust_root(
+                &parent.delegation_chain,
+                None,
+                trusted_scope_hash,
+                &parent.issuer,
+                parent.keys.as_ref(),
+            )?;
+            parent.validate_chain_binding(trusted_scope_hash)?;
+            // A second hop would need a witness for the scope received on
+            // the first hop, even if the new request has no declared steps.
+            if !parent.delegation_chain.is_empty() {
+                return Err(unsupported_multi_hop_attenuation());
+            }
+        } else {
+            // A plain pass-through has signed links but no attenuation proof.
+            validate_delegation_chain(
+                &parent.delegation_chain,
+                None,
+                &parent.issuer,
+                parent.keys.as_ref(),
+            )?;
+            for (index, link) in parent.delegation_chain.iter().enumerate() {
+                if &link.scope_hash != trusted_scope_hash {
+                    return Err(Error::DelegationChainBroken {
+                        reason: format!(
+                            "plain delegation link {index} does not match trusted scope hash"
+                        ),
+                    });
+                }
+                if !link.attenuations.is_empty() {
+                    return Err(unsupported_multi_hop_attenuation());
+                }
+            }
+            if &authorized_scope != trusted_scope_hash {
+                return Err(Error::AttenuationViolation {
+                    reason: "plain parent scope does not match trusted scope hash".into(),
+                });
+            }
+        }
+        if parent.security_binding()?.is_some() {
+            return Err(Error::AttenuationViolation {
+                reason: "delegation cannot preserve the parent security binding".into(),
+            });
+        }
+        if let Some(last) = parent.delegation_chain.last() {
+            if last.delegatee != parent.subject {
+                return Err(Error::DelegationChainBroken {
+                    reason: "final delegatee does not match parent subject".into(),
+                });
+            }
+            if parent.issued_at < last.timestamp {
+                return Err(Error::DelegationChainBroken {
+                    reason: "parent capability was issued before its final delegation link".into(),
+                });
+            }
+            if signed_at < last.timestamp {
+                return Err(Error::DelegationChainBroken {
+                    reason: "delegation timestamp precedes parent link".into(),
+                });
+            }
+        }
+        if parent.subject == parent.issuer {
+            return Err(Error::InvalidKeyId("issuer cannot be a delegator".into()));
+        }
+        if signed_at < parent.issued_at {
+            return Err(Error::CapabilityNotYetValid {
+                not_before: parent.issued_at,
+            });
+        }
+        if signed_at >= parent.expires_at {
+            return Err(Error::AttenuationViolation {
+                reason: alloc::format!(
+                    "signed_at {} is at or beyond parent expires_at {}",
+                    signed_at,
+                    parent.expires_at
+                ),
+            });
+        }
+
+        Ok(authorized_scope)
+    }
 }
 
 /// Recursive-delegation mint helper.
 ///
-/// The caller supplies the independently resolved Capability issuer key.
+/// The caller supplies the independently resolved Capability issuer key
+/// and its trusted scope anchor. A proof-bearing parent must bind its
+/// claimed predecessor to this authority before it can delegate further.
+/// Plain parents and every pass-through link must match the trusted
+/// scope. Only unchanged plain pass-through may extend a nonempty chain.
+/// Security-bound parents cannot delegate until the child can preserve
+/// the binding.
 ///
 /// `delegate` wraps [`DelegationLink::sign`] with fail-closed attenuation
 /// enforcement and emits a [`crate::delegation_receipt::DelegationReceipt`] alongside the signed
@@ -1189,51 +1313,10 @@ pub fn delegate(
     signed_at: u64,
     nonce: [u8; 16],
 ) -> Result<crate::delegation_receipt::DelegationReceipt> {
-    let DelegationParent {
-        token: parent,
-        issuer_key,
-    } = parent;
-    if !parent.verify_signature(issuer_key)? {
-        return Err(Error::SignatureVerificationFailed);
-    }
-    validate_delegation_chain(
-        &parent.delegation_chain,
-        None,
-        &parent.issuer,
-        parent.keys.as_ref(),
-    )?;
-    if let Some(last) = parent.delegation_chain.last() {
-        if last.delegatee != parent.subject {
-            return Err(Error::DelegationChainBroken {
-                reason: "final delegatee does not match parent subject".into(),
-            });
-        }
-        if signed_at < last.timestamp {
-            return Err(Error::DelegationChainBroken {
-                reason: "delegation timestamp precedes parent link".into(),
-            });
-        }
-    }
-    if parent.subject == parent.issuer {
-        return Err(Error::InvalidKeyId("issuer cannot be a delegator".into()));
-    }
-    if signed_at < parent.issued_at {
-        return Err(Error::CapabilityNotYetValid {
-            not_before: parent.issued_at,
-        });
-    }
-    let delegator_key = delegator.public_key()?;
-    if delegator_key.id() != parent.subject {
-        return Err(Error::AttenuationViolation {
-            reason: alloc::format!(
-                "delegator key {} does not match parent capability subject {}",
-                delegator_key.id().to_hex(),
-                parent.subject.to_hex()
-            ),
-        });
-    }
-
-    validate_delegable_attenuation(&parent.scope, child_scope)?;
+    let parent_scope_hash = parent.validated_scope_hash(signed_at)?;
+    let issuer_key = parent.issuer_key;
+    let parent = parent.token;
+    validate_delegable_scope(&parent.scope, child_scope, issuer_key)?;
 
     // Each attenuation step must be a TRUE narrowing of the parent. A widening
     // step (raise a cap, target a tool outside the parent, extend expiry) is
@@ -1269,6 +1352,13 @@ pub fn delegate(
     }
 
     let child_expires_at = attenuation.child_expires_at.unwrap_or(parent.expires_at);
+    if child_expires_at <= signed_at {
+        return Err(Error::AttenuationViolation {
+            reason: format!(
+                "child expires_at {child_expires_at} must be after signed_at {signed_at}"
+            ),
+        });
+    }
     if child_expires_at > parent.expires_at {
         return Err(Error::AttenuationViolation {
             reason: alloc::format!(
@@ -1288,20 +1378,20 @@ pub fn delegate(
     // produces an unusable receipt.
     validate_steps_reflected_in_child(child_scope, child_expires_at, &attenuation.steps)?;
 
-    if signed_at >= parent.expires_at {
-        return Err(Error::AttenuationViolation {
-            reason: alloc::format!(
-                "signed_at {} is at or beyond parent expires_at {}",
-                signed_at,
-                parent.expires_at
-            ),
-        });
+    // Appending another hop is safe only for an unchanged pass-through.
+    // An empty step list cannot turn a narrower child scope into one.
+    if !parent.delegation_chain.is_empty()
+        && (!attenuation.steps.is_empty()
+            || attenuation.budget_share_bps.is_some()
+            || child_expires_at != parent.expires_at
+            || scope_hash(child_scope)? != parent_scope_hash)
+    {
+        return Err(unsupported_multi_hop_attenuation());
     }
 
     // Delegation chain-binding: emit the parent authorized scope_hash on the
     // delegation link. A child token proving parent -> child attenuation binds
     // attenuation_proof.parent_scope_hash to this predecessor link.
-    let parent_scope_hash = scope_hash(&parent.scope)?;
     let aggregate_budget = parent
         .aggregate_invocation_budget
         .as_ref()
@@ -1319,6 +1409,17 @@ pub fn delegate(
             reason: "parent capability omitted its aggregate family budget".to_string(),
         });
     }
+    let delegator_key = delegator.public_key()?;
+    if delegator_key.id() != parent.subject {
+        return Err(Error::AttenuationViolation {
+            reason: alloc::format!(
+                "delegator key {} does not match parent capability subject {}",
+                delegator_key.id().to_hex(),
+                parent.subject.to_hex()
+            ),
+        });
+    }
+
     let body = DelegationLinkBody {
         capability_id: parent.id.clone(),
         delegator: parent.subject,

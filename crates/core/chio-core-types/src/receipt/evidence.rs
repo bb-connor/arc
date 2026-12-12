@@ -988,15 +988,28 @@ mod snapshot_tests {
             AuthorityRole::Capability,
             Arc::new(Keypair::from_seed(&[41; 32])),
         );
+        snapshot.validate(&trusted)?;
         let token = snapshot.signed_capability.take().ok_or("missing token")?;
-        let mut body = token.body();
-        body.delegation_chain
-            .first_mut()
-            .ok_or("missing link")?
-            .timestamp -= 1;
-        let keys = token.keys.as_ref().ok_or("missing keys")?;
-        let changed = CapabilityToken::sign_with_keys(body, keys.clone(), &issuer)?;
-        assert!(changed.verify_signature(&pin)?);
+
+        // Issuance refuses these malformed children. Sign only the outer
+        // wrapper so the snapshot verifier must still check the original hop.
+        let resign = |child: &mut CapabilityToken| -> TestResult {
+            let (outcome, _) = crate::crypto::sign_wrapped_for_identity(
+                &issuer,
+                &pin,
+                CHIO_CAPABILITY_SCHEMA,
+                &child.signing_body(),
+            )?;
+            child.signature = outcome.signature;
+            assert!(child.verify_signature(&pin)?);
+            Ok(())
+        };
+
+        let mut changed = token.clone();
+        let link = changed.delegation_chain.first_mut().ok_or("missing link")?;
+        link.timestamp -= 1;
+        assert!(!link.verify_signature(&parent)?);
+        resign(&mut changed)?;
         snapshot.signed_capability = Some(changed);
         assert!(matches!(
             snapshot.validate(&trusted),
@@ -1004,11 +1017,13 @@ mod snapshot_tests {
                 if reason.contains("has an invalid delegation chain")
         ));
 
-        let mut body = token.body();
-        body.subject = parent.id();
+        let mut changed = token;
+        changed.subject = parent.id();
         snapshot.subject_key = parent.id().to_hex();
-        let changed = CapabilityToken::sign_with_keys(body, keys.clone(), &issuer)?;
-        assert!(changed.verify_signature(&pin)?);
+        let link = changed.delegation_chain.first().ok_or("missing link")?;
+        assert!(link.verify_signature(&parent)?);
+        assert_ne!(link.delegatee, changed.subject);
+        resign(&mut changed)?;
         snapshot.signed_capability = Some(changed);
         assert!(matches!(
             snapshot.validate(&trusted),

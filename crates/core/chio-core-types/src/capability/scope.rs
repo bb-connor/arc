@@ -100,11 +100,19 @@ impl ChioScope {
     /// in `self` is covered by some grant in `other`.
     #[must_use]
     pub fn is_subset_of(&self, other: &ChioScope) -> bool {
+        self.is_subset_of_with(other, ToolGrant::is_subset_of)
+    }
+
+    pub(super) fn is_subset_of_with(
+        &self,
+        other: &ChioScope,
+        tool_subset: fn(&ToolGrant, &ToolGrant) -> bool,
+    ) -> bool {
         self.grants.iter().all(|child_grant| {
             other
                 .grants
                 .iter()
-                .any(|parent| child_grant.is_subset_of(parent))
+                .any(|parent| tool_subset(child_grant, parent))
         }) && self.resource_grants.iter().all(|child_grant| {
             other
                 .resource_grants
@@ -193,6 +201,14 @@ impl ToolGrant {
     /// - Its constraints are at least as restrictive (superset of constraints).
     #[must_use]
     pub fn is_subset_of(&self, parent: &ToolGrant) -> bool {
+        self.is_subset_of_with(parent, CumulativeApprovalRootBinding::canonical_eq)
+    }
+
+    pub(super) fn is_subset_of_with(
+        &self,
+        parent: &ToolGrant,
+        same_binding: fn(&CumulativeApprovalRootBinding, &CumulativeApprovalRootBinding) -> bool,
+    ) -> bool {
         // Must target the same server + tool (or parent grants all via "*")
         if parent.server_id != "*" && self.server_id != parent.server_id {
             return false;
@@ -222,18 +238,17 @@ impl ToolGrant {
         // Child must have at least as many constraints (more restrictive).
         // Each parent constraint must appear in the child's constraint list.
         let constraints_ok = parent.constraints.iter().all(|parent_constraint| {
-            self.constraints
-                .iter()
-                .any(|child_constraint| parent_constraint.is_preserved_by(child_constraint))
+            self.constraints.iter().any(|child_constraint| {
+                parent_constraint.is_preserved_by(child_constraint, same_binding)
+            })
         }) && self
             .constraints
             .iter()
             .filter(|constraint| constraint.is_cumulative_approval())
             .all(|child_constraint| {
-                parent
-                    .constraints
-                    .iter()
-                    .any(|parent_constraint| parent_constraint.is_preserved_by(child_constraint))
+                parent.constraints.iter().any(|parent_constraint| {
+                    parent_constraint.is_preserved_by(child_constraint, same_binding)
+                })
             });
         if !constraints_ok {
             return false;
@@ -685,7 +700,11 @@ impl Constraint {
         }
     }
 
-    fn is_preserved_by(&self, child: &Self) -> bool {
+    fn is_preserved_by(
+        &self,
+        child: &Self,
+        same_binding: fn(&CumulativeApprovalRootBinding, &CumulativeApprovalRootBinding) -> bool,
+    ) -> bool {
         match (self, child) {
             (
                 Self::RequireCumulativeApprovalAbove {
@@ -706,7 +725,7 @@ impl Constraint {
                     && parent_threshold.currency == child_threshold.currency
                     && child_threshold.units <= parent_threshold.units
                     && match (parent_binding, child_binding) {
-                        (Some(parent), Some(child)) => parent.canonical_eq(child),
+                        (Some(parent), Some(child)) => same_binding(parent, child),
                         (None, None) => true,
                         _ => false,
                     }

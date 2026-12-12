@@ -12,7 +12,7 @@ use crate::crypto::{
 use crate::error::{Error, Result};
 
 use super::attenuation::{
-    scope_hash, validate_delegable_attenuation, validate_delegation_chain, ScopeHash,
+    scope_hash, validate_delegable_attenuation_with, validate_delegation_chain, ScopeHash,
 };
 use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
 use super::token::{CapabilityToken, CapabilityTokenBody};
@@ -66,7 +66,7 @@ impl<'de> Deserialize<'de> for CumulativeApprovalRootBindingBody {
             root_expires_at: u64,
         }
         let wire = JsonObject::<Wire>::deserialize(deserializer)?.0;
-        Ok(Self {
+        let body = Self {
             schema: wire.schema,
             signer_key_epoch: wire.signer_key_epoch,
             root_capability_id: wire.root_capability_id,
@@ -79,7 +79,9 @@ impl<'de> Deserialize<'de> for CumulativeApprovalRootBindingBody {
             approval_budget_epoch: wire.approval_budget_epoch,
             threshold: wire.threshold.0,
             root_expires_at: wire.root_expires_at,
-        })
+        };
+        body.validate_schema().map_err(serde::de::Error::custom)?;
+        Ok(body)
     }
 }
 
@@ -210,7 +212,38 @@ impl CumulativeApprovalRootBindingBody {
                 self.schema
             )));
         }
-        Ok(())
+        if self.root_capability_id.is_empty() {
+            return Err(violation(
+                "cumulative approval root capability id must not be empty",
+            ));
+        }
+        for (field, hash) in [
+            ("root_capability_hash", &self.root_capability_hash),
+            ("root_scope_hash", &self.root_scope_hash),
+            ("root_grant_hash", &self.root_grant_hash),
+        ] {
+            if hash.len() != 64
+                || !hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(violation(format!(
+                    "cumulative approval {field} must be lowercase SHA-256 hex"
+                )));
+            }
+        }
+        validate_approval_budget_id(&self.approval_budget_id)?;
+        validate_amount(&self.threshold)
+    }
+
+    fn delegation_binding_marker(&self) -> Result<CumulativeApprovalBindingMarker> {
+        self.validate_schema()?;
+        Ok(CumulativeApprovalBindingMarker {
+            approval_budget_id: self.approval_budget_id.clone(),
+            approval_budget_epoch: self.approval_budget_epoch,
+            currency: self.threshold.currency.clone(),
+            root_binding_digest: domain_hash(ROOT_BINDING_DIGEST_DOMAIN, self)?,
+        })
     }
 }
 
@@ -259,17 +292,6 @@ impl CumulativeApprovalRootBinding {
         canonical_json_bytes(self)
             .and_then(|left| canonical_json_bytes(other).map(|right| left == right))
             .unwrap_or(false)
-    }
-
-    fn delegation_binding_marker(&self) -> Result<CumulativeApprovalBindingMarker> {
-        validate_amount(&self.body.threshold)?;
-        validate_approval_budget_id(&self.body.approval_budget_id)?;
-        Ok(CumulativeApprovalBindingMarker {
-            approval_budget_id: self.body.approval_budget_id.clone(),
-            approval_budget_epoch: self.body.approval_budget_epoch,
-            currency: self.body.threshold.currency.clone(),
-            root_binding_digest: self.digest()?,
-        })
     }
 }
 
@@ -327,10 +349,16 @@ pub(crate) fn cumulative_approval_delegation_marker(
     for grant in &scope.grants {
         for constraint in &grant.constraints {
             if let Some(binding) = constraint.cumulative_approval_root_binding() {
-                bindings.push(binding.delegation_binding_marker()?);
+                bindings.push(binding.body.delegation_binding_marker()?);
             }
         }
     }
+    checked_marker(bindings)
+}
+
+fn checked_marker(
+    mut bindings: Vec<CumulativeApprovalBindingMarker>,
+) -> Result<Option<CumulativeApprovalDelegationMarker>> {
     bindings.sort_unstable();
     bindings.dedup();
     if bindings.is_empty() {
@@ -361,7 +389,10 @@ fn bind_family_roots_with(
             "cumulative approval family root must have an empty delegation chain",
         ));
     }
+    // Validate every constraint and the complete deduplicated marker before
+    // asking the signer for even the first root signature.
     let mut targets = Vec::new();
+    let mut markers = Vec::new();
     for (grant_index, grant) in body.scope.grants.iter().enumerate() {
         for (constraint_index, constraint) in grant.constraints.iter().enumerate() {
             if let Constraint::RequireCumulativeApprovalAbove {
@@ -376,41 +407,29 @@ fn bind_family_roots_with(
                         "cumulative approval family-root issuance requires unbound constraints",
                     ));
                 }
+                validate_amount(threshold)?;
+                validate_approval_budget_id(approval_budget_id)?;
                 if grant.operations.contains(&Operation::Delegate) {
-                    targets.push((
-                        grant_index,
-                        constraint_index,
+                    let binding_body = root_binding_body(
+                        body,
                         root_grant_hash(grant)?,
-                        threshold.clone(),
-                        approval_budget_id.clone(),
+                        threshold,
+                        approval_budget_id,
                         *approval_budget_epoch,
-                    ));
+                        signer_key_epoch,
+                    )?;
+                    markers.push(binding_body.delegation_binding_marker()?);
+                    targets.push((grant_index, constraint_index, binding_body));
                 }
             }
         }
     }
-    if targets.is_empty() {
+    if checked_marker(markers)?.is_none() {
         return Err(violation(
             "cumulative approval family-root issuance found no delegable constraint",
         ));
     }
-    for (
-        grant_index,
-        constraint_index,
-        root_grant_hash,
-        threshold,
-        approval_budget_id,
-        approval_budget_epoch,
-    ) in targets
-    {
-        let binding_body = root_binding_body(
-            body,
-            root_grant_hash,
-            &threshold,
-            &approval_budget_id,
-            approval_budget_epoch,
-            signer_key_epoch,
-        )?;
+    for (grant_index, constraint_index, binding_body) in targets {
         let binding = sign(binding_body)?;
         body.scope
             .grants
@@ -432,12 +451,8 @@ pub(crate) fn validate_cumulative_approval_body(body: &CapabilityTokenBody) -> R
     )
 }
 
-pub(crate) fn validate_cumulative_approval_token(token: &CapabilityToken) -> Result<()> {
-    validate_scope_shape(
-        &token.scope,
-        !token.delegation_chain.is_empty(),
-        token.expires_at,
-    )?;
+pub(crate) fn validate_cumulative_approval_token(token: &CapabilityTokenBody) -> Result<()> {
+    validate_cumulative_approval_body(token)?;
     if token.delegation_chain.is_empty() {
         for grant in &token.scope.grants {
             let grant_hash = root_grant_hash(grant)?;
@@ -478,6 +493,26 @@ pub(crate) fn verify_cumulative_approval_bindings(
         }
     }
     Ok(())
+}
+
+/// Check each independently carried signature before allowing a re-signed
+/// copy of the same binding in a proposed delegation.
+pub(super) fn validate_delegable_scope(
+    parent: &ChioScope,
+    child: &ChioScope,
+    issuer_key: &PublicKey,
+) -> Result<()> {
+    verify_cumulative_approval_bindings(parent, issuer_key)?;
+    verify_cumulative_approval_bindings(child, issuer_key)?;
+    validate_authenticated_attenuation(parent, child)
+}
+
+// Both callers authenticate each binding under the same issuer key first.
+// Keep ordinary scope and unverified witness checks on exact signed copies.
+fn validate_authenticated_attenuation(parent: &ChioScope, child: &ChioScope) -> Result<()> {
+    validate_delegable_attenuation_with(parent, child, |descendant, ancestor| {
+        descendant.is_subset_of_with(ancestor, |left, right| left.body == right.body)
+    })
 }
 
 /// Pass the single Capability key resolved for this token. Token verification
@@ -570,7 +605,7 @@ fn verified_direct(
     token: &CapabilityToken,
     issuer: &PublicKey,
 ) -> Result<Vec<VerifiedCumulativeApprovalConstraint>> {
-    validate_cumulative_approval_token(token)?;
+    validate_cumulative_approval_token(&token.body())?;
     if issuer.id() != token.issuer {
         return Err(violation("cumulative approval root issuer is not trusted"));
     }
@@ -645,14 +680,16 @@ fn verified_descendant(
             "first delegation link carries cumulative approval bindings outside the authenticated root",
         ));
     }
-    validate_cumulative_approval_token(token)?;
+    validate_cumulative_approval_token(&token.body())?;
     let descendant_marker = cumulative_approval_delegation_marker(&token.scope)?;
     if !delegation_marker_is_subset(descendant_marker.as_ref(), root_marker.as_ref()) {
         return Err(violation(
             "descendant cumulative approval bindings do not originate from the authenticated root",
         ));
     }
-    validate_delegable_attenuation(&root.scope, &token.scope)?;
+    // Both token.verify_signature and root.verify_signature above also
+    // independently verified the inner signatures under issuer.
+    validate_authenticated_attenuation(&root.scope, &token.scope)?;
     if token.expires_at > root.expires_at {
         return Err(violation(
             "delegated capability expires after its cumulative approval root",
@@ -740,14 +777,14 @@ fn project_verified(token: &CapabilityToken) -> Result<Vec<VerifiedCumulativeApp
 
 fn validate_binding_matches_root(
     binding: &CumulativeApprovalRootBinding,
-    root: &CapabilityToken,
+    root: &CapabilityTokenBody,
     root_grant_hash: &str,
     threshold: &MonetaryAmount,
     approval_budget_id: &str,
     approval_budget_epoch: u64,
 ) -> Result<()> {
     let expected_scope_hash = unbound_scope_hash(&root.scope)?;
-    let expected_hash = root_commitment_hash(
+    let expected_hash = root_commitment_hash_from_body(
         root,
         root_grant_hash,
         threshold,
@@ -803,29 +840,6 @@ fn root_binding_body(
         threshold: threshold.clone(),
         root_expires_at: body.expires_at,
     })
-}
-
-fn root_commitment_hash(
-    token: &CapabilityToken,
-    root_grant_hash: &str,
-    threshold: &MonetaryAmount,
-    approval_budget_id: &str,
-    approval_budget_epoch: u64,
-    signer_key_epoch: u64,
-) -> Result<String> {
-    root_commitment_hash_parts(
-        &token.id,
-        &token.issuer,
-        &token.subject,
-        &token.scope,
-        token.issued_at,
-        token.expires_at,
-        root_grant_hash,
-        threshold,
-        approval_budget_id,
-        approval_budget_epoch,
-        signer_key_epoch,
-    )
 }
 
 fn root_commitment_hash_from_body(

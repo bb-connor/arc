@@ -355,3 +355,255 @@ fn attenuated_issuance_checks_exact_delegator_keys_before_signing() -> Result<()
     )?;
     Ok(())
 }
+
+mod issuance_preflight {
+    use super::super::attenuation::{
+        compute_attenuation_witness, AttenuationProof, DelegationLink, DelegationLinkBody,
+    };
+    use super::super::tests::{capability_signer, delegator_keys, subject_signer};
+    use super::super::token::CapabilityTokenAttenuationBody;
+    use super::*;
+    use crate::crypto::KeySet;
+
+    fn hop(
+        from: &Arc<Keypair>,
+        to: &PublicKey,
+        id: &str,
+        timestamp: u64,
+    ) -> Result<DelegationLink> {
+        let link = DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: id.into(),
+                delegator: from.public_key().id(),
+                delegatee: to.id(),
+                attenuations: Vec::new(),
+                timestamp,
+                scope_hash: scope_hash(&ChioScope::default())?,
+                aggregate_budget: None,
+                cumulative_approval: None,
+            },
+            &subject_signer(from),
+        )?;
+        assert!(link.verify_signature(&from.public_key())?);
+        Ok(link)
+    }
+
+    fn direct(subject: &PublicKey) -> CapabilityTokenBody {
+        CapabilityTokenBody {
+            id: "child".into(),
+            issuer: IdentitySigner::new(0).original.public_key().id(),
+            subject: subject.id(),
+            scope: ChioScope::default(),
+            issued_at: 20,
+            expires_at: 100,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Expected {
+        Signed,
+        Chain(&'static str),
+        Violation(&'static str),
+    }
+
+    // Independent counters for each constructor. Link and root signatures are
+    // made before entering this helper, outside the outer signer's counter.
+    fn check(
+        body: &CapabilityTokenBody,
+        keys: Option<&KeySet>,
+        expected: [Expected; 2],
+    ) -> Result<()> {
+        let hash = scope_hash(&body.scope)?;
+        let attenuated = CapabilityTokenAttenuationBody {
+            body: body.clone(),
+            caveats: Vec::new(),
+            scope_attenuations: Vec::new(),
+            attenuation_proof: AttenuationProof {
+                parent_scope_hash: hash.clone(),
+                child_scope_hash: hash,
+                normalized_subset_proof: compute_attenuation_witness(&body.scope, &body.scope)?,
+            },
+            budget_share_bps: None,
+        };
+        for (is_attenuated, outcome) in [false, true].into_iter().zip(expected) {
+            let backend = Arc::new(IdentitySigner::new(0));
+            let pin = backend.original.public_key();
+            assert_eq!(body.issuer, pin.id());
+            let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
+            let result = match (is_attenuated, keys) {
+                (false, None) => CapabilityToken::sign(body.clone(), &issuer),
+                (true, None) => CapabilityToken::sign_attenuated(attenuated.clone(), &issuer),
+                (false, Some(table)) => {
+                    CapabilityToken::sign_with_keys(body.clone(), table.clone(), &issuer)
+                }
+                (true, Some(table)) => CapabilityToken::sign_attenuated_with_keys(
+                    attenuated.clone(),
+                    table.clone(),
+                    &issuer,
+                ),
+            };
+            assert_eq!(
+                backend.sign_calls.load(Ordering::SeqCst),
+                usize::from(matches!(outcome, Expected::Signed)),
+                "attenuated={is_attenuated}"
+            );
+            match outcome {
+                Expected::Signed => {
+                    let token = result?;
+                    assert_eq!(token.keys.as_ref(), keys);
+                    assert!(token.verify_signature(&pin)?);
+                }
+                Expected::Chain(want) => assert!(
+                    matches!(&result, Err(Error::DelegationChainBroken { reason }) if reason == want),
+                    "attenuated={is_attenuated}, expected {want}, got {:?}",
+                    result.err()
+                ),
+                Expected::Violation(want) => assert!(
+                    matches!(&result, Err(Error::AttenuationViolation { reason }) if reason == want),
+                    "attenuated={is_attenuated}, expected {want}, got {:?}",
+                    result.err()
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn exact_keys_do_not_authorize_bad_hops_or_wrong_subject() -> Result<()> {
+        use Expected::{Chain, Signed};
+        let a = Arc::new(Keypair::from_seed(&[74; 32]));
+        let b = Arc::new(Keypair::from_seed(&[75; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[a.public_key()]);
+        let mut body = direct(&b.public_key());
+        body.delegation_chain
+            .push(hop(&a, &b.public_key(), "parent", 10)?);
+        check(&body, Some(&keys), [Signed, Signed])?;
+
+        let mut bad = body.clone();
+        bad.delegation_chain[0].signature = hop(&a, &b.public_key(), "other", 10)?.signature;
+        assert!(!bad.delegation_chain[0].verify_signature(&a.public_key())?);
+        check(
+            &bad,
+            Some(&keys),
+            [Chain("signature invalid at link index 0"); 2],
+        )?;
+        body.subject = leaf.id();
+        check(
+            &body,
+            Some(&keys),
+            [Chain("final delegatee does not match token subject"); 2],
+        )?;
+
+        let keys = delegator_keys(&[a.public_key(), b.public_key()]);
+        body.delegation_chain.push(hop(&b, &leaf, "middle", 20)?);
+        check(
+            &body,
+            Some(&keys),
+            [
+                Signed,
+                Chain(
+                    "multi-hop attenuated delegation chains require per-hop child-scope witnesses",
+                ),
+            ],
+        )?;
+        let mut bad = body.clone();
+        bad.delegation_chain[1].signature = hop(&b, &leaf, "other", 20)?.signature;
+        check(
+            &bad,
+            Some(&keys),
+            [Chain("signature invalid at link index 1"); 2],
+        )?;
+        let mut bad = body.clone();
+        bad.delegation_chain[0] = hop(
+            &a,
+            &Keypair::from_seed(&[77; 32]).public_key(),
+            "parent",
+            10,
+        )?;
+        check(
+            &bad,
+            Some(&keys),
+            [Chain("link 1 delegator does not match link 0 delegatee"); 2],
+        )?;
+        body.delegation_chain[1] = hop(&b, &leaf, "middle", 9)?;
+        check(
+            &body,
+            Some(&keys),
+            [Chain("link 1 timestamp (9) precedes link 0 timestamp (10)"); 2],
+        )
+    }
+
+    #[test]
+    fn exact_keys_do_not_authorize_invalid_issuance_time_or_id() -> Result<()> {
+        use Expected::{Chain, Signed, Violation};
+        let parent = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[75; 32]).public_key();
+        let keys = delegator_keys(&[parent.public_key()]);
+        let mut body = direct(&leaf);
+        body.delegation_chain
+            .push(hop(&parent, &leaf, "parent", 20)?);
+        check(&body, Some(&keys), [Signed, Signed])?;
+        let mut early = body.clone();
+        early.issued_at = 19;
+        check(
+            &early,
+            Some(&keys),
+            [Chain("token issuance precedes final delegation link"); 2],
+        )?;
+        for expiry in [19, 20] {
+            let mut expired = body.clone();
+            expired.expires_at = expiry;
+            check(
+                &expired,
+                Some(&keys),
+                [Violation("capability issuance must precede expiry"); 2],
+            )?;
+        }
+        body.id.clear();
+        check(
+            &body,
+            Some(&keys),
+            [Violation("capability id must not be empty"); 2],
+        )
+    }
+
+    #[test]
+    fn valid_inner_signature_cannot_bypass_direct_root_checks_before_outer_signing() -> Result<()> {
+        use Expected::{Signed, Violation};
+        let key = IdentitySigner::new(0).original;
+        let signer = capability_signer(&key);
+        let subject = Keypair::from_seed(&[75; 32]).public_key();
+        let root = CapabilityToken::sign_aggregate_family_root(direct(&subject), 6, &signer)?;
+        assert!(root.verify_signature(&key.public_key())?);
+        let mut body = root.body();
+        check(&body, None, [Signed, Signed])?;
+        let mut changed_max = body.clone();
+        let budget = changed_max
+            .aggregate_invocation_budget
+            .as_mut()
+            .ok_or_else(|| Error::InvalidSignature("missing test budget".into()))?;
+        budget.max_invocations += 1;
+        check(
+            &changed_max,
+            None,
+            [Violation("aggregate budget maximum does not match its root binding"); 2],
+        )?;
+
+        let binding = body
+            .aggregate_invocation_budget
+            .as_mut()
+            .and_then(|budget| budget.root_binding.as_mut())
+            .ok_or_else(|| Error::InvalidSignature("missing test root binding".into()))?;
+        binding.body.root_subject = Keypair::from_seed(&[76; 32]).public_key().id();
+        *binding = AggregateBudgetRootBinding::sign(binding.body.clone(), &signer)?;
+        assert!(binding.verify_signature(&key.public_key())?);
+        check(
+            &body,
+            None,
+            [Violation("aggregate budget root binding does not match the direct root token"); 2],
+        )
+    }
+}

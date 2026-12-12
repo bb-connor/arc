@@ -25,11 +25,27 @@ const ROOT_COMMITMENT_DOMAIN: &[u8] = b"chio.aggregate-budget-root-commitment.v1
 const ROOT_BINDING_DIGEST_DOMAIN: &[u8] = b"chio.aggregate-budget-root-binding-digest.v2\0";
 const FAMILY_KEY_DOMAIN: &[u8] = b"chio.aggregate-budget-family-key.v1\0";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AggregateInvocationScope {
     Capability,
     DelegationFamily,
+}
+
+// Derived unit enums also accept externally tagged objects with null payloads.
+impl<'de> Deserialize<'de> for AggregateInvocationScope {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "capability" => Ok(Self::Capability),
+            "delegation_family" => Ok(Self::DelegationFamily),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["capability", "delegation_family"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,7 +114,7 @@ impl<'de> Deserialize<'de> for AggregateBudgetRootBindingBody {
             root_scope_hash: ScopeHash,
         }
         let wire = JsonObject::<Wire>::deserialize(deserializer)?.0;
-        Ok(Self {
+        let body = Self {
             schema: wire.schema,
             root_capability_id: wire.root_capability_id,
             root_capability_hash: wire.root_capability_hash,
@@ -107,7 +123,9 @@ impl<'de> Deserialize<'de> for AggregateBudgetRootBindingBody {
             max_invocations: wire.max_invocations,
             root_expires_at: wire.root_expires_at,
             root_scope_hash: wire.root_scope_hash,
-        })
+        };
+        body.validate_schema().map_err(serde::de::Error::custom)?;
+        Ok(body)
     }
 }
 
@@ -161,14 +179,16 @@ impl<'de> Deserialize<'de> for AggregateBudgetDelegationMarker {
     }
 }
 
+fn is_lowercase_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 impl AggregateBudgetDelegationMarker {
     pub(crate) fn validate(&self) -> Result<()> {
-        if self.root_binding_digest.len() != 64
-            || !self
-                .root_binding_digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if !is_lowercase_sha256(&self.root_binding_digest) {
             return Err(violation(
                 "aggregate budget root binding digest must be lowercase SHA-256 hex",
             ));
@@ -205,6 +225,21 @@ impl AggregateBudgetRootBindingBody {
                 "unsupported aggregate budget root schema {}",
                 self.schema
             )));
+        }
+        if self.root_capability_id.is_empty() {
+            return Err(violation(
+                "aggregate budget root_capability_id must not be empty",
+            ));
+        }
+        if !is_lowercase_sha256(&self.root_capability_hash) {
+            return Err(violation(
+                "aggregate budget root_capability_hash must be lowercase SHA-256 hex",
+            ));
+        }
+        if !is_lowercase_sha256(&self.root_scope_hash) {
+            return Err(violation(
+                "aggregate budget root_scope_hash must be lowercase SHA-256 hex",
+            ));
         }
         Ok(())
     }
@@ -259,11 +294,21 @@ impl AggregateBudgetRootBinding {
     }
 }
 
+fn validate_aggregate_scope(scope: &ChioScope) -> Result<()> {
+    if scope.has_cumulative_approval() {
+        return Err(violation(
+            "aggregate invocation and cumulative approval budgets cannot be combined without a joint root binding",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn build_family_root_binding(
     body: &CapabilityTokenBody,
     max_invocations: u32,
     signer: &RoleSigner,
 ) -> Result<AggregateBudgetRootBinding> {
+    validate_aggregate_scope(&body.scope)?;
     AggregateBudgetRootBinding::sign(root_binding_body(body, max_invocations)?, signer)
 }
 
@@ -316,7 +361,7 @@ pub fn verify_aggregate_invocation_budget(
     verify_descendant(token, root, issuer)
 }
 
-pub(crate) fn validate_direct_family_binding(token: &CapabilityToken) -> Result<()> {
+pub(crate) fn validate_direct_family_binding(token: &CapabilityTokenBody) -> Result<()> {
     let Some(budget) = token.aggregate_invocation_budget.as_ref() else {
         return Ok(());
     };
@@ -339,11 +384,7 @@ pub(crate) fn validate_aggregate_budget_shape(
     let Some(budget) = budget else {
         return Ok(());
     };
-    if scope.has_cumulative_approval() {
-        return Err(violation(
-            "aggregate invocation and cumulative approval budgets cannot be combined without a joint root binding",
-        ));
-    }
+    validate_aggregate_scope(scope)?;
     match budget.scope {
         AggregateInvocationScope::Capability => {
             if budget.root_binding.is_some() {
@@ -389,7 +430,7 @@ fn verify_direct(
             let binding = budget.root_binding.as_ref().ok_or_else(|| {
                 violation("delegation-family aggregate budget requires a root binding")
             })?;
-            validate_binding_matches_root(binding, token, budget.max_invocations)?;
+            validate_binding_matches_root(binding, &token.body(), budget.max_invocations)?;
             Ok(Some(VerifiedAggregateInvocationBudget {
                 scope: budget.scope,
                 owner_id: binding.family_owner_id()?,
@@ -492,9 +533,11 @@ fn verify_descendant(
             let child_binding = child_budget.root_binding.as_ref().ok_or_else(|| {
                 violation("delegation-family aggregate budget requires a root binding")
             })?;
+            // Each token's verify_signature authenticated its own binding under
+            // the pinned issuer. Hedged signatures can differ for the same body.
             if child_budget.scope != AggregateInvocationScope::DelegationFamily
                 || child_budget.max_invocations != root_budget.max_invocations
-                || canonical_json_bytes(child_binding)? != canonical_json_bytes(root_binding)?
+                || child_binding.body != root_binding.body
             {
                 return Err(violation(
                     "delegated capability changed its family aggregate budget",
@@ -506,7 +549,11 @@ fn verify_descendant(
                 ));
             }
             validate_delegable_attenuation(&root.scope, &token.scope)?;
-            validate_binding_matches_root(child_binding, root, child_budget.max_invocations)?;
+            validate_binding_matches_root(
+                child_binding,
+                &root.body(),
+                child_budget.max_invocations,
+            )?;
             let marker = child_binding.delegation_marker()?;
             for link in &token.delegation_chain {
                 if link.aggregate_budget.as_ref() != Some(&marker) {
@@ -529,20 +576,11 @@ fn verify_descendant(
 
 fn validate_binding_matches_root(
     binding: &AggregateBudgetRootBinding,
-    root: &CapabilityToken,
+    root: &CapabilityTokenBody,
     max_invocations: u32,
 ) -> Result<()> {
-    let expected_scope_hash = scope_hash(&root.scope)?;
-    let expected_hash = root_commitment_hash(root, max_invocations)?;
-    let body = &binding.body;
-    if body.root_capability_id != root.id
-        || body.root_capability_hash != expected_hash
-        || body.root_issuer != root.issuer
-        || body.root_subject != root.subject
-        || body.max_invocations != max_invocations
-        || body.root_expires_at != root.expires_at
-        || body.root_scope_hash != expected_scope_hash
-    {
+    binding.body.validate_schema()?;
+    if binding.body != root_binding_body(root, max_invocations)? {
         return Err(violation(
             "aggregate budget root binding does not match the direct root token",
         ));
@@ -569,18 +607,6 @@ fn root_binding_body(
         root_expires_at: body.expires_at,
         root_scope_hash: scope_hash(&body.scope)?,
     })
-}
-
-fn root_commitment_hash(token: &CapabilityToken, max_invocations: u32) -> Result<String> {
-    root_commitment_hash_parts(
-        &token.id,
-        &token.issuer,
-        &token.subject,
-        &token.scope,
-        token.issued_at,
-        token.expires_at,
-        max_invocations,
-    )
 }
 
 fn root_commitment_hash_from_body(
