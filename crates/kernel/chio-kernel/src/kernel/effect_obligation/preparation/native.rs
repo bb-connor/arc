@@ -125,6 +125,28 @@ impl PostEffectInputs<'_> {
     }
 }
 
+// Require an absent or complete, internally consistent fresh charge before
+// moving the permit. The native signer separately binds both projections to
+// the independently verified capability. This is not a settlement decision.
+fn matches_charge(metadata: &serde_json::Value, index: u32, depth: u32, issuer: &str) -> bool {
+    use chio_core_types::receipt::metadata::{FinancialBlock, FINANCIAL_METADATA_KEY};
+    let Some(financial) = metadata.get(FINANCIAL_METADATA_KEY) else {
+        return true;
+    };
+    if !financial.is_object() {
+        return false;
+    }
+    let Ok(Some(FinancialBlock::Charged(charge))) = FinancialBlock::from_metadata(Some(metadata))
+    else {
+        return false;
+    };
+    charge.grant_index == index
+        && charge.delegation_depth == depth
+        && charge.root_budget_holder == issuer
+        && charge.currency.len() == 3
+        && charge.currency.bytes().all(|b| b.is_ascii_uppercase())
+}
+
 impl DischargeBinding {
     /// Additional pre-signing checks. The terminal validator still checks
     /// the signed receipt before append and supports other terminal outcomes.
@@ -144,27 +166,30 @@ impl DischargeBinding {
         else {
             return false;
         };
-        let index_matches = |block: &serde_json::Value| {
-            block.get("grant_index").and_then(serde_json::Value::as_u64) == Some(u64::from(index))
+        let Some(issuer) = attribution
+            .get("issuer_key")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| chio_core_types::crypto::KeyId::from_hex(id).is_ok())
+        else {
+            return false;
+        };
+        let Some(depth) = attribution
+            .get("delegation_depth")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+        else {
+            return false;
         };
         if attribution.len() != 4
-            || !metadata.get("attribution").is_some_and(index_matches)
-            || metadata
-                .get(chio_core_types::receipt::metadata::FINANCIAL_METADATA_KEY)
-                .is_some_and(|block| !index_matches(block))
             || attribution
-                .get("delegation_depth")
+                .get("grant_index")
                 .and_then(serde_json::Value::as_u64)
-                .and_then(|n| u32::try_from(n).ok())
-                .is_none()
+                != Some(u64::from(index))
             || attribution
                 .get("subject_key")
                 .and_then(serde_json::Value::as_str)
                 != Some(subject.to_hex().as_str())
-            || !attribution
-                .get("issuer_key")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| chio_core_types::crypto::KeyId::from_hex(id).is_ok())
+            || !matches_charge(metadata, index, depth, issuer)
         {
             return false;
         }

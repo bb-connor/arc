@@ -296,8 +296,26 @@ fn unsigned_allow_requires_canonical_attribution_and_consistent_financial_index(
             .ok_or("missing field")?;
         check(metadata, false);
     }
+    let charge = crate::kernel::evaluation::receipt_permit::fresh_charge(
+        KeyId::from_bytes([0xab; 32]),
+        1,
+        0,
+    );
+    for (field, replacement) in [
+        ("root_budget_holder", json!("cd".repeat(32))),
+        ("delegation_depth", json!(1)),
+        ("grant_index", json!(0)),
+        ("currency", json!("usd")),
+        ("currency", json!("USDD")),
+    ] {
+        let mut candidate = base.clone();
+        candidate["financial"] = charge.clone();
+        candidate["financial"][field] = replacement;
+        check(candidate, false);
+    }
     for (value, expected) in [
-        (json!({"grant_index":1}), true),
+        (charge, true),
+        (json!({"grant_index":1}), false),
         (json!({"grant_index":0}), false),
         (json!({"grant_index":"1"}), false),
         (json!({}), false),

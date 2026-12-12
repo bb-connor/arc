@@ -102,6 +102,16 @@ impl Attempt {
         })
     }
 
+    fn charge(&mut self) -> TestResult {
+        let issuer = self
+            .snapshot
+            .authorities()
+            .key_id(AuthorityRole::Capability)
+            .ok_or("missing Capability slot")?;
+        self.metadata()?["financial"] = super::fresh_charge(issuer, 0, 0);
+        Ok(())
+    }
+
     fn metadata(&mut self) -> TestResult<&mut Value> {
         self.body
             .metadata
@@ -165,7 +175,7 @@ fn ordinary_allow_signs_the_exact_verified_body_with_optional_financial_index() 
     for financial in [false, true] {
         let mut attempt = Attempt::new("ordinary")?;
         if financial {
-            attempt.metadata()?["financial"] = json!({"grant_index": 0});
+            attempt.charge()?;
         }
         let expected = attempt.expected()?;
         let receipt = attempt.sign()?;
@@ -218,6 +228,33 @@ fn native_allow_rejects_each_changed_or_missing_context_and_attribution_field() 
 }
 
 #[test]
+fn native_allow_requires_a_complete_charge_with_verified_issuer_depth_and_grant() -> TestResult {
+    for (field, replacement) in [
+        ("grant_index", json!(1)),
+        ("root_budget_holder", json!("ea".repeat(32))),
+        ("delegation_depth", json!(1)),
+        ("currency", json!("usd")),
+    ] {
+        let mut attempt = Attempt::new("changed-charge")?;
+        attempt.charge()?;
+        let value = &mut attempt.metadata()?["financial"][field];
+        assert_ne!(*value, replacement);
+        *value = replacement;
+        attempt.reject(field);
+    }
+    let mut sparse = Attempt::new("sparse-charge")?;
+    sparse.metadata()?["financial"] = json!({"grant_index": 0});
+    sparse.reject("partial charge with a matching index");
+
+    let mut alternate = Attempt::new("changed-depth")?;
+    alternate.charge()?;
+    alternate.metadata()?["financial"]["delegation_depth"] = json!(1);
+    alternate.metadata()?["attribution"]["delegation_depth"] = json!(1);
+    alternate.reject("agreeing projections do not establish a delegation");
+    Ok(())
+}
+
+#[test]
 fn native_allow_rejects_conflicting_or_malformed_grant_indices_and_operations() -> TestResult {
     for financial in [
         json!({"grant_index": 1}),
@@ -231,7 +268,7 @@ fn native_allow_rejects_conflicting_or_malformed_grant_indices_and_operations() 
         attempt.reject("financial.grant_index");
     }
     let mut conflict = Attempt::new("attribution")?;
-    conflict.metadata()?["financial"] = json!({"grant_index": 0});
+    conflict.charge()?;
     conflict.metadata()?["attribution"]["grant_index"] = json!(1);
     conflict.reject("bad attribution beside correct financial index");
 

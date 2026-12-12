@@ -15,6 +15,9 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(in crate::kernel) use tests::fresh_charge;
+
 // Producer boundary deliberately closed until the evaluation path carries
 // original possession evidence and the successful transitions below. No
 // production constructor accepts projected fields in place of those events.
