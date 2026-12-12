@@ -456,7 +456,7 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedCreditFacilityBindV1` | `chio.credit.facility-bind.v1` |
 | `SignedReceivableIou` | `chio.credit.receivable-iou-envelope.v1` |
 | `Finding` | `chio.finding.v1` |
-| Channel signatures, one id per body kind | `chio.channel.open-intent.v1`, `chio.channel.funding-acknowledgement.v1`, `chio.channel.open.v1`, `chio.channel.funding-evidence.v1`, `chio.channel.reservation.v1`, `chio.channel.state.v1`, `chio.channel.close.v1`, `chio.channel.dispute.v1`, `chio.channel.release-authorization.v1` |
+| Channel artifacts (B3 design, CHIO-PQ-1 section 9.37) | `chio.channel.open-intent.v1`, `chio.channel.funding-acknowledgement.v1`, `chio.channel.open.v1`, `chio.channel.funding-evidence.v1`, `chio.channel.reservation.v1` (unsigned), `chio.channel.reservation-payer.v1` and `chio.channel.reservation-authority.v1` (both required), `chio.channel.state.v1`, `chio.channel.close.v1`, `chio.channel.dispute.v1`, `chio.channel.release-authorization.v1` |
 | `SignedAdmissionTerminalProjectionV1` | `chio.signed-admission-terminal-projection.v1` |
 | `SignedAuthorityTransition` | `chio.authority-lifecycle.v1` |
 | `SignedAuthoritySnapshot` | `chio.authority-snapshot.v1` |

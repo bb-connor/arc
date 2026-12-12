@@ -446,7 +446,12 @@ Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
 Subject, QuorumMember, EpochAnchor, SlotAnchor,
 FederationIdentity, ReleaseBuilder, GovernanceAuthority,
 OperatorConfig, ExemptJws, ExemptDsse, SecretBroker, AttestationAuthority,
-ProofBundleIssuer, AuditRunner, TrustServiceAttestation.
+ProofBundleIssuer, AuditRunner, TrustServiceAttestation,
+ChannelFunding, ChannelReservation, ChannelReleasePublisher.
+
+The channel migration targets 39 roles. Its three additional roles are
+a separate change after the recovery checkpoint. Section 9.37 describes
+the channel assignments and the checks required before acceptance.
 
 The recovery validation checkpoint at `9897f9d648` has 36 roles
 (section 9.12), including two exempt formats. It has 287 single-role
@@ -564,13 +569,13 @@ deployments use independent keys per role.
 ## 9. Role table (body freeze target)
 
 This section is the document the wave-1 body freeze delivers against.
-Sections 9.1 to 9.32 and section 9.36 are the roles of section 8, with four
+Sections 9.1 to 9.32 and sections 9.36 to 9.37 are the roles of section 8, with four
 separate authorities in section 9.12. At the freeze each
 row is checked against code and copied into `spec/schemas/registry.json` and
 `SCHEMA_ROLES` (`crates/core/chio-core-types/src/signed_artifact/roles.rs`).
 
 This table applies the ruled role table and the lead rulings of 2026-12-12.
-Every registered id has a role (sections 9.1 to 9.32 and 9.36), is a tag
+Every registered id has a role (sections 9.1 to 9.32 and 9.36 to 9.37), is a tag
 that is never signed (section 9.33), or is deleted (section 9.34). A producer can be removed
 while its schema stays registered (section 9.35).
 
@@ -961,10 +966,8 @@ not a passing run.
 - **Schema ids:** `chio.agent-passport-presentation-response.v1`;
   `chio.broker-request-proof.v1`; `chio.caller-delivery-report.v1`;
   `chio.certify.check.v1`; `chio.channel.close.v1`; `chio.channel.dispute.v1`;
-  `chio.channel.funding-acknowledgement.v1`;
-  `chio.channel.funding-evidence.v1`; `chio.channel.open-intent.v1`;
-  `chio.channel.open.v1`; `chio.channel.release-authorization.v1`;
-  `chio.channel.reservation.v1`; `chio.channel.state.v1`;
+  `chio.channel.open-intent.v1`; `chio.channel.open.v1`;
+  `chio.channel.reservation-payer.v1`; `chio.channel.state.v1`;
   `chio.clearing.atom-transformation.v1`; `chio.clearing.input-manifest.v1`;
   `chio.clearing.netting-round-core.v1`; `chio.clearing.output-manifest.v1`;
   `chio.clearing.participant-acceptance.v1`;
@@ -1415,6 +1418,9 @@ unsigned bodies in the candidate registry. The quorum roster `chio.quorum.roster
 identity is its `rosterDigest`, a digest over the roster body, and members
 accept it by signing `chio.quorum.roster-acceptance.v1` (QuorumMember).
 
+The channel migration moves `chio.channel.reservation.v1` to
+`unsigned-body`. Neither party signs under that id (section 9.37).
+
 ### 9.34 Deleted ids
 
 The role table deletes these ids. They have no role. Until the wave that
@@ -1630,6 +1636,46 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
     the trust-service authority key from the Capability key, and card w1b
     moves the rows.
   - How the trust service loads the key, and how it is generated.
+
+---
+
+### 9.37 Channel migration (B3 design)
+
+The channel protocol survives the cutover. Pin the funding authority,
+reservation authority, release publisher and transacting parties
+independently. These roles have no aliases or fallback. An exact
+implementation and custody review is still required.
+
+#### 9.37.1 ChannelFunding
+
+- **Schema ids:** `chio.channel.funding-evidence.v1`;
+  `chio.channel.funding-acknowledgement.v1`.
+- **Key holder:** The pinned funding authority (`channel_funding`).
+
+#### 9.37.2 ChannelReservation
+
+- **Schema ids:** `chio.channel.reservation-authority.v1`.
+- **Key holder:** The reservation authority (`channel_reservation`).
+  The payer signs under Subject using `chio.channel.reservation-payer.v1`.
+  The two typed wrappers cover identical canonical unsigned reservation
+  bytes including ordered signer bindings. Check each signature separately
+  against its own expected party, key, domain and replay context. Require
+  distinct parties and keys. Refuse a missing half, a swapped domain,
+  a substituted payer, a cross-role key or any difference in body bytes.
+
+#### 9.37.3 ChannelReleasePublisher
+
+- **Schema ids:** `chio.channel.release-authorization.v1`.
+- **Key holder:** The release publisher (`channel_release_publisher`).
+
+Open intent, open, state, close and dispute require the expected pinned
+Subject party. Only the exact Receipt authority for the associated
+receipt can sign `chio.channel.terminal-outcome-commitment.v1`.
+
+Applied alone to the recovery checkpoint, this change projects 288
+single-role rows, 40 unsigned bodies, two custody statements and 121
+pending removals. This projection excludes both the vendor attestation
+and the holder binding. Recount from the reviewed registry at integration.
 
 ---
 
