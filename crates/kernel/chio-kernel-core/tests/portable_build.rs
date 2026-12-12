@@ -10,6 +10,7 @@
 
 use chio_core_types::capability::{
     attenuation::{compute_attenuation_witness, scope_hash, AttenuationProof},
+    features::CapabilityNegotiation,
     scope::{ChioScope, Constraint, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
@@ -17,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use chio_core_types::crypto::{
-    AuthorityRole, Keypair, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
+    AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_core_types::receipt::{
@@ -25,9 +26,11 @@ use chio_core_types::receipt::{
 };
 use chio_kernel_core::receipts::ReceiptSigner;
 use chio_kernel_core::{
-    evaluate, sign_receipt, sign_receipt_relaying_trusted_body, sign_receipt_with_handle,
-    verify_capability, CapabilityError, EvaluateInput, FixedClock, Guard, GuardContext,
-    KernelCoreError, PortableToolCallRequest, ReceiptSigningError, Verdict,
+    evaluate, evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
+    sign_receipt_with_handle, verify_capability, CapabilityError, CapabilityEvidenceContext,
+    CapabilityFeatureContext, EvaluateInput, EvaluationVerdict, FixedClock, Guard, GuardContext,
+    KernelCoreError, NoopBudgetRegistry, PortableToolCallRequest, ReceiptAdmission,
+    ReceiptOperation, ReceiptSigningError, Verdict,
 };
 use serde_json::json;
 
@@ -1209,4 +1212,296 @@ fn two_signatures_over_one_receipt_body_both_verify() {
     let mut swapped = first.clone();
     swapped.signature = second.signature.clone();
     assert!(swapped.verify_signature(&pinned).unwrap());
+}
+
+const RECEIPT_OUTPUT: &[u8] = br#"{"echo":"hello"}"#;
+
+struct ReceiptCase {
+    issuer: Keypair,
+    receipt_key: Keypair,
+    trusted_scope: String,
+    capability: CapabilityToken,
+    request: PortableToolCallRequest,
+}
+
+impl ReceiptCase {
+    fn new(subject: &Keypair) -> Self {
+        let issuer = Keypair::generate();
+        let capability = make_capability(subject, &issuer);
+        Self {
+            issuer,
+            receipt_key: Keypair::generate(),
+            // Pin the issuer's original grant before changing any test inputs.
+            trusted_scope: scope_hash(&capability.scope).unwrap(),
+            capability,
+            request: make_request(subject),
+        }
+    }
+
+    fn evaluate(&self, guard: &dyn Guard) -> (EvaluationVerdict, Option<ReceiptAdmission>) {
+        let issuer_id = self.issuer.public_key().id();
+        let resolver = |id: &KeyId| (*id == issuer_id).then(|| self.trusted_scope.clone());
+        evaluate_for_receipt(
+            EvaluateInput {
+                request: &self.request,
+                capability: &self.capability,
+                keys: &capability_keys(&self.issuer),
+                clock: &FixedClock::new(ISSUED_AT + 1),
+                guards: &[guard],
+                session_filesystem_roots: None,
+            },
+            CapabilityEvidenceContext {
+                features: CapabilityFeatureContext {
+                    peer: &CapabilityNegotiation::v1_default(),
+                    direct_root: None,
+                },
+                ancestors: &[],
+            },
+            &resolver,
+            &mut NoopBudgetRegistry,
+            ReceiptOperation {
+                request_id: &self.request.request_id,
+                tenant_id: Some("tenant-a"),
+                operation_id: None,
+                signer: self.receipt_key.public_key().id(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn admit(&self) -> ReceiptAdmission {
+        let (verdict, admission) = self.evaluate(&AllowGuard);
+        assert!(verdict.is_allow(), "{:?}", verdict.reason);
+        admission.expect("allowed request must have an admission")
+    }
+
+    fn body(&self) -> ChioReceiptBody {
+        ChioReceiptBody {
+            id: "fixed-receipt-nonce".to_string(),
+            timestamp: ISSUED_AT + 1,
+            capability_id: self.capability.id.clone(),
+            tool_server: self.request.server_id.clone(),
+            tool_name: self.request.tool_name.clone(),
+            action: ToolCallAction::from_parameters(self.request.arguments.clone()).unwrap(),
+            decision: Some(Decision::Allow),
+            tenant_id: Some("tenant-a".to_string()),
+            metadata: Some(json!({"receipt_context": {"request_id": self.request.request_id}})),
+            subject: None,
+            ..wysiwys_body(
+                &self.receipt_key,
+                chio_core_types::crypto::sha256_hex(RECEIPT_OUTPUT),
+            )
+        }
+    }
+
+    fn assert_refused(&self, body: ChioReceiptBody, key: &Keypair, expected: ReceiptSigningError) {
+        let counting = CountingSigner::new(key.clone());
+        let role = RoleSigner::new(AuthorityRole::Receipt, counting.clone());
+        let signer = ReceiptSigner::new(&role).unwrap();
+        assert_eq!(
+            self.admit()
+                .sign(body.clone(), &signer, RECEIPT_OUTPUT)
+                .unwrap_err(),
+            expected
+        );
+        let handle = ReceiptSigningHandle::from_content_preimage(RECEIPT_OUTPUT.to_vec());
+        assert_eq!(
+            self.admit()
+                .sign_with_handle(body, &signer, handle)
+                .unwrap_err(),
+            expected
+        );
+        if expected != ReceiptSigningError::SignerKeyMismatch {
+            assert_eq!(counting.public_key_calls(), 0);
+        }
+        assert_eq!(counting.sign_calls(), 0);
+    }
+}
+
+#[test]
+fn receipt_admission_binds_subject_before_id_and_agrees_across_signing_paths() {
+    let first = Keypair::generate();
+    let second = Keypair::generate();
+    let mut case = ReceiptCase::new(&first);
+    let pinned = case.receipt_key.public_key();
+    let role = receipt_role_signer(&case.receipt_key);
+    let signer = ReceiptSigner::new(&role).unwrap();
+    let body = case.body();
+    let direct = case
+        .admit()
+        .sign(body.clone(), &signer, RECEIPT_OUTPUT)
+        .unwrap();
+    let handle = ReceiptSigningHandle::from_content_preimage(RECEIPT_OUTPUT.to_vec());
+    let handled = case
+        .admit()
+        .sign_with_handle(body.clone(), &signer, handle)
+        .unwrap();
+    assert_eq!(direct.id, handled.id);
+    for receipt in [&direct, &handled] {
+        assert!(receipt
+            .verify_signature_for_subject(&pinned, &first.public_key().id())
+            .unwrap());
+        assert!(!receipt
+            .verify_signature_for_subject(&pinned, &second.public_key().id())
+            .unwrap());
+    }
+
+    // Change the authenticated subject but reuse the exact unsigned body, nonce and signer.
+    case.capability = make_capability(&second, &case.issuer);
+    case.request = make_request(&second);
+    let other = case.admit().sign(body, &signer, RECEIPT_OUTPUT).unwrap();
+    assert!(other
+        .verify_signature_for_subject(&pinned, &second.public_key().id())
+        .unwrap());
+    assert_ne!(direct.id, other.id);
+    assert_eq!(direct.metadata, other.metadata);
+    assert_eq!(
+        direct.metadata.as_ref().unwrap()["chio_receipt_signing_nonce"],
+        "fixed-receipt-nonce"
+    );
+}
+
+#[test]
+fn receipt_admission_rejects_subject_and_operation_substitution() {
+    let case = ReceiptCase::new(&Keypair::generate());
+    let reject = |body| {
+        case.assert_refused(
+            body,
+            &case.receipt_key,
+            ReceiptSigningError::AdmissionMismatch,
+        )
+    };
+    let mut body = case.body();
+    body.subject = Some(Keypair::generate().public_key().id());
+    reject(body);
+    let mut body = case.body();
+    body.tenant_id = Some("tenant-b".to_string());
+    reject(body);
+    let mut body = case.body();
+    body.capability_id = "cap-2".to_string();
+    reject(body);
+    let mut body = case.body();
+    body.metadata = Some(json!({"receipt_context": {"request_id": "req-2"}}));
+    reject(body);
+    let mut body = case.body();
+    body.metadata = None;
+    reject(body);
+    // A portable invocation cannot be upgraded to a durable admission by the body.
+    let mut body = case.body();
+    body.metadata.as_mut().unwrap()["admission_operation"] = json!({
+        "request_id": case.request.request_id, "operation_id": "a".repeat(64)
+    });
+    reject(body);
+    let mut body = case.body();
+    body.decision = Some(Decision::Cancelled {
+        reason: "cancelled".to_string(),
+    });
+    reject(body);
+    let mut body = case.body();
+    body.tool_name = "other".to_string();
+    reject(body);
+    let mut body = case.body();
+    body.tool_server = "srv-b".to_string();
+    reject(body);
+}
+
+#[test]
+fn receipt_admission_rejects_action_and_hash_substitution() {
+    let case = ReceiptCase::new(&Keypair::generate());
+    let replacement = ToolCallAction::from_parameters(json!({"msg": "different"})).unwrap();
+    let mut body = case.body();
+    body.action.parameters = replacement.parameters.clone();
+    case.assert_refused(
+        body,
+        &case.receipt_key,
+        ReceiptSigningError::AdmissionMismatch,
+    );
+    let mut body = case.body();
+    body.action.parameter_hash = replacement.parameter_hash.clone();
+    case.assert_refused(
+        body,
+        &case.receipt_key,
+        ReceiptSigningError::AdmissionMismatch,
+    );
+    // Even a self-consistent replacement is not the evaluated action.
+    let mut body = case.body();
+    body.action = replacement;
+    case.assert_refused(
+        body,
+        &case.receipt_key,
+        ReceiptSigningError::AdmissionMismatch,
+    );
+
+    let mut body = case.body();
+    let recomputed = body.content_hash.clone();
+    let claimed = chio_core_types::crypto::sha256_hex(b"null");
+    body.content_hash = claimed.clone();
+    case.assert_refused(
+        body,
+        &case.receipt_key,
+        ReceiptSigningError::ContentHashMismatch {
+            recomputed,
+            claimed,
+        },
+    );
+}
+
+#[test]
+fn receipt_admission_rejects_rotated_signer_even_when_body_follows_rotation() {
+    let case = ReceiptCase::new(&Keypair::generate());
+    let rotated = Keypair::generate();
+    case.assert_refused(
+        case.body(),
+        &rotated,
+        ReceiptSigningError::SignerKeyMismatch,
+    );
+    let mut body = case.body();
+    body.signer = rotated.public_key().id();
+    case.assert_refused(body, &rotated, ReceiptSigningError::SignerKeyMismatch);
+}
+
+#[test]
+fn receipt_admission_is_absent_on_guard_and_subject_denial() {
+    let mut case = ReceiptCase::new(&Keypair::generate());
+    let (verdict, admission) = case.evaluate(&DenyGuard);
+    assert!(verdict.is_deny());
+    assert!(verdict.verified.is_some());
+    assert!(verdict.reason.unwrap().contains("deny-all"));
+    assert!(admission.is_none());
+
+    case.request = make_request(&Keypair::generate());
+    let (verdict, admission) = case.evaluate(&AllowGuard);
+    assert!(verdict.is_deny());
+    assert!(verdict.verified.is_some());
+    assert!(verdict
+        .reason
+        .unwrap()
+        .contains("does not match capability subject"));
+    assert!(admission.is_none());
+}
+
+#[test]
+fn receipt_signing_without_admission_refuses_caller_supplied_subject() {
+    let subject = Keypair::generate();
+    let case = ReceiptCase::new(&subject);
+    let counting = CountingSigner::new(case.receipt_key.clone());
+    let role = RoleSigner::new(AuthorityRole::Receipt, counting.clone());
+    let signer = ReceiptSigner::new(&role).unwrap();
+    let mut body = case.body();
+    body.subject = Some(subject.public_key().id());
+    assert_eq!(
+        sign_receipt(body.clone(), &signer, RECEIPT_OUTPUT).unwrap_err(),
+        ReceiptSigningError::AdmissionMismatch
+    );
+    let handle = ReceiptSigningHandle::from_content_preimage(RECEIPT_OUTPUT.to_vec());
+    assert_eq!(
+        sign_receipt_with_handle(body.clone(), &signer, handle).unwrap_err(),
+        ReceiptSigningError::AdmissionMismatch
+    );
+    assert_eq!(
+        sign_receipt_relaying_trusted_body(body, &signer).unwrap_err(),
+        ReceiptSigningError::AdmissionMismatch
+    );
+    assert_eq!(counting.public_key_calls(), 0);
+    assert_eq!(counting.sign_calls(), 0);
 }

@@ -39,14 +39,14 @@
 //!   key, never under the key the token carries.
 //! - [`ReceiptSigner`] -- a signer bound to the `Receipt` role; the only
 //!   signer the receipt entry points accept.
-//! - [`sign_receipt`] -- WYSIWYS signing: recompute `content_hash` over the
-//!   supplied canonical content inside the trust boundary and refuse on
-//!   mismatch (fail-closed). The production signing primitive.
-//! - [`sign_receipt_with_handle`] -- WYSIWYS signing bound to a one-time,
-//!   move-only signing handle (the strongest API; cannot be replayed).
-//! - [`sign_receipt_relaying_trusted_body`] -- body-only relay that trusts the
-//!   caller `content_hash`; for transport adapters that cannot hold the content
-//!   preimage (mobile/browser/cpp-ffi). Explicit, auditable trust seam.
+//! - [`evaluate_for_receipt`] captures a [`ReceiptAdmission`] only for an
+//!   allowed invocation. Its signing methods bind the verified subject to the
+//!   operation and tenant before computing the receipt id.
+//! - [`sign_receipt`] and [`sign_receipt_with_handle`] recompute `content_hash`
+//!   for subjectless records. The handle is consumed by the signing attempt.
+//! - [`sign_receipt_relaying_trusted_body`] trusts the upstream content hash
+//!   for subjectless records. A relay naming a subject also needs an
+//!   independent expected id and [`ReceiptAdmission::sign_relayed`].
 //! - [`Clock`] -- abstract trait boundary for time so adapters on
 //!   wasm/mobile can inject platform clocks. Entropy comes through
 //!   `chio_core_types::rng::Rng`.
@@ -156,7 +156,8 @@ pub use normalized::{
     NormalizedVerdict, NormalizedVerifiedCapability,
 };
 pub use receipts::{
-    sign_receipt, sign_receipt_relaying_trusted_body, sign_receipt_with_handle, ReceiptSigner,
+    evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
+    sign_receipt_with_handle, ReceiptAdmission, ReceiptOperation, ReceiptSigner,
     ReceiptSigningError,
 };
 #[cfg(feature = "revocation-view")]
