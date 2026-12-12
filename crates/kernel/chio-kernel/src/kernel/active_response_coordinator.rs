@@ -1150,4 +1150,15 @@ impl ChioKernel {
     }
 }
 
-include!("active_response_coordinator/execution_validation.inc");
+mod execution_validation;
+#[cfg(test)]
+pub(super) use execution_validation::verify_active_response_completion_receipt;
+pub(super) use execution_validation::{
+    active_response_denied, active_response_internal, bounded_admission_error,
+    build_active_response_execution_request, digest_hex,
+    validate_active_response_terminal_executor_receipt, validate_executable_response_plan_value,
+};
+use execution_validation::{
+    build_governed_active_response_operation, validate_active_response_execution_evidence,
+    validate_executable_response_plan,
+};

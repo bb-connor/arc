@@ -1,4 +1,6 @@
-fn build_governed_active_response_operation(
+use super::*;
+
+pub(super) fn build_governed_active_response_operation(
     bindings: &VerifiedActiveResponseBindings,
     requirement: &VerifiedActiveResponseRequirement,
     verified_approvals: &VerifiedThresholdApprovalSet,
@@ -41,7 +43,7 @@ fn build_governed_active_response_operation(
     Ok((operation, approval_set))
 }
 
-pub(super) fn build_active_response_execution_request(
+pub(in crate::kernel) fn build_active_response_execution_request(
     request: &ActiveResponseAdmissionRequest,
     executor_authority: ActiveResponseExecutorAuthorityIdentity,
     policy_decision_hash: &str,
@@ -74,7 +76,9 @@ pub(super) fn build_active_response_execution_request(
             ))
         })?;
     let admission_artifact_fingerprint =
-        super::active_response_artifact::active_response_admission_artifact_fingerprint(request)?;
+        super::super::active_response_artifact::active_response_admission_artifact_fingerprint(
+            request,
+        )?;
     let plan_body_hash = digest_hex(&response_plan.plan_hash);
     let dispatch_id = derive_active_response_dispatch_id(crate::ActiveResponseDispatchIdInput {
         response_plan,
@@ -106,7 +110,7 @@ pub(super) fn build_active_response_execution_request(
     )
 }
 
-fn validate_active_response_execution_evidence(
+pub(super) fn validate_active_response_execution_evidence(
     request: &ActiveResponseExecutionRequest,
     evidence: &ActiveResponseExecutionEvidence,
 ) -> Result<(), KernelError> {
@@ -415,7 +419,7 @@ fn verify_active_response_record_readback(
     Ok(snapshot)
 }
 
-pub(super) fn verify_active_response_completion_receipt(
+pub(in crate::kernel) fn verify_active_response_completion_receipt(
     request: &ActiveResponseExecutionRequest,
     evidence: &ActiveResponseExecutionEvidence,
 ) -> Result<ActiveDefenseReceiptBody, KernelError> {
@@ -513,7 +517,7 @@ pub(super) fn verify_active_response_completion_receipt(
     Ok(active_body)
 }
 
-pub(super) fn validate_active_response_terminal_executor_receipt(
+pub(in crate::kernel) fn validate_active_response_terminal_executor_receipt(
     operation: &AdmissionOperation,
     anchor: &ActiveResponseOperationAnchor,
     receipt: &ChioReceipt,
@@ -624,7 +628,7 @@ pub(super) fn validate_active_response_terminal_executor_receipt(
     let expected_dispatch_schema =
         chio_security_types::ports::RESPONSE_DISPATCH_AUTHORIZATION_SCHEMA_VERSION;
     let expected_dispatch_id =
-        super::active_response_executor::derive_active_response_terminal_dispatch_id(
+        super::super::active_response_executor::derive_active_response_terminal_dispatch_id(
             execution_dispatch,
             anchor,
             operation,
@@ -692,7 +696,7 @@ pub(super) fn validate_active_response_terminal_executor_receipt(
     Ok(())
 }
 
-fn validate_executable_response_plan(
+pub(super) fn validate_executable_response_plan(
     request: &ActiveResponseAdmissionRequest,
 ) -> Result<(), KernelError> {
     let plan = request.response_plan();
@@ -701,10 +705,10 @@ fn validate_executable_response_plan(
             "full response plan no longer matches the compact authorization body",
         ));
     }
-    validate_executable_response_plan_value(plan)
+    self::validate_executable_response_plan_value(plan)
 }
 
-pub(super) fn validate_executable_response_plan_value(
+pub(in crate::kernel) fn validate_executable_response_plan_value(
     plan: &ResponsePlan,
 ) -> Result<(), KernelError> {
     plan.validate_shape().map_err(|error| {
@@ -820,11 +824,11 @@ fn domain_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<Digest32, Ker
     Ok(Digest32::new(*sha256(&preimage).as_bytes()))
 }
 
-pub(super) fn digest_hex(digest: &Digest32) -> String {
+pub(in crate::kernel) fn digest_hex(digest: &Digest32) -> String {
     Hash::from_bytes(*digest.as_bytes()).to_hex()
 }
 
-pub(super) fn bounded_admission_error(reason: &str) -> String {
+pub(in crate::kernel) fn bounded_admission_error(reason: &str) -> String {
     let trimmed = reason.trim();
     let source = if trimmed.is_empty() {
         "active-response admission cancelled"
@@ -845,14 +849,14 @@ pub(super) fn bounded_admission_error(reason: &str) -> String {
     }
 }
 
-pub(super) fn active_response_denied(reason: impl Into<String>) -> KernelError {
+pub(in crate::kernel) fn active_response_denied(reason: impl Into<String>) -> KernelError {
     KernelError::GovernedTransactionDenied(format!(
         "active-response admission denied: {}",
         reason.into()
     ))
 }
 
-pub(super) fn active_response_internal(reason: impl Into<String>) -> KernelError {
+pub(in crate::kernel) fn active_response_internal(reason: impl Into<String>) -> KernelError {
     KernelError::Internal(format!(
         "active-response admission failed: {}",
         reason.into()
