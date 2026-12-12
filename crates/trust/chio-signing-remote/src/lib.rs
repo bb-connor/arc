@@ -45,7 +45,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chio_core_types::canonical::UntrustedJsonText;
+use chio_core_types::canonical::{JsonObject, UntrustedJsonText};
 use chio_core_types::crypto::{
     verify_exempt, verify_wrapper, AuthorityRole, ExemptFormat, KeyId, PublicKey, RoleSigner,
     Signature, Signer, SigningMessage, SigningOutcome, SigningWrapper,
@@ -548,7 +548,8 @@ fn read_json<T: DeserializeOwned>(
         return Err(signing_error("remote signer response is too large"));
     }
     UntrustedJsonText::from_wire(&bytes, MAX_RESPONSE_BYTES as usize)
-        .and_then(|input| input.decode_external())
+        .and_then(|input| input.decode_external::<JsonObject<T>>())
+        .map(|JsonObject(value)| value)
         .map_err(|error| Error::UntrustedInput(error.into()))
 }
 

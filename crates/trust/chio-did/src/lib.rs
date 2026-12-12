@@ -10,10 +10,9 @@
 //!
 //! Whether a resolved key is trusted, current, revoked or suspended is the
 //! resolver's and the verifier's question: a resolver that withholds a key
-//! makes the DID unresolved. Production callers resolve through the
-//! status-aware key directory built on `chio-keyring` (card w2a), so a key
-//! revoked or suspended at the artifact's anchored position resolves to
-//! nothing.
+//! makes the DID unresolved. Production callers must supply a status-aware
+//! resolver that withholds keys revoked or suspended at the artifact's
+//! anchored position. This crate checks identity, not lifecycle status.
 //!
 //! A [`BoundDid`] renders a W3C DID document ([`DidDocument`]) for outside
 //! consumers. Its one verification method is a `JsonWebKey` (W3C Controlled
@@ -34,6 +33,7 @@ pub use document::DidDocument;
 use std::fmt;
 use std::str::FromStr;
 
+use chio_core_types::canonical::JsonObject;
 use chio_core_types::crypto::{KeyId, KeyResolver, PublicKey};
 use serde::de::{Deserializer, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
@@ -211,13 +211,33 @@ impl ResolveOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DidService {
     pub id: String,
     #[serde(rename = "type")]
     pub service_type: String,
     #[serde(rename = "serviceEndpoint")]
     pub service_endpoint: String,
+}
+
+impl<'de> Deserialize<'de> for DidService {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct Service {
+            id: String,
+            #[serde(rename = "type")]
+            service_type: String,
+            service_endpoint: String,
+        }
+
+        let JsonObject(service) = JsonObject::<Service>::deserialize(deserializer)?;
+        Ok(Self {
+            id: service.id,
+            service_type: service.service_type,
+            service_endpoint: service.service_endpoint,
+        })
+    }
 }
 
 impl DidService {

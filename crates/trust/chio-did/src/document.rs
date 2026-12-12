@@ -26,11 +26,15 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use chio_core_types::canonical::JsonObject;
 use chio_core_types::crypto::PublicKey;
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::{check_https_endpoint, BoundDid, DidChio, DidError, DidService, ResolveOptions};
+use crate::{
+    check_https_endpoint, BoundDid, DidChio, DidError, DidService, ResolveOptions,
+    VERIFICATION_METHOD_FRAGMENT,
+};
 
 /// The document's `@context`: the DID v1 context, then the W3C Controlled
 /// Identifiers v1 context, which defines `JsonWebKey` and, in its scoped
@@ -174,16 +178,16 @@ impl DidDocument {
         WireDocument {
             context: DidContext,
             id: self.did,
-            verification_method: vec![WireMethod {
+            verification_method: vec![JsonObject(WireMethod {
                 id: method_id.clone(),
                 method_type: JsonWebKeyType,
                 controller: self.did,
-                public_key_jwk: AkpJwk {
+                public_key_jwk: JsonObject(AkpJwk {
                     kty: AkpKeyType,
                     alg: MlDsa87Alg,
                     key: self.key.clone(),
-                },
-            }],
+                }),
+            })],
             authentication: vec![method_id.clone()],
             assertion_method: vec![method_id],
             service: self.services.clone(),
@@ -200,7 +204,7 @@ impl DidDocument {
             service,
         } = wire;
         let method_id = did.verification_method_id();
-        let [method]: [WireMethod; 1] = verification_method
+        let [JsonObject(method)]: [JsonObject<WireMethod>; 1] = verification_method
             .try_into()
             .map_err(|_| DidError::InvalidDocument("expected exactly one verification method"))?;
         if method.id != method_id {
@@ -213,7 +217,7 @@ impl DidDocument {
                 "the verification method's controller is not the DID",
             ));
         }
-        let key = method.public_key_jwk.key;
+        let JsonObject(AkpJwk { key, .. }) = method.public_key_jwk;
         if key.id() != *did.key_id() {
             return Err(DidError::KeyMismatch);
         }
@@ -244,7 +248,7 @@ impl Serialize for DidDocument {
 
 impl<'de> Deserialize<'de> for DidDocument {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = WireDocument::deserialize(deserializer)?;
+        let JsonObject(wire) = JsonObject::<WireDocument>::deserialize(deserializer)?;
         Self::from_wire(wire).map_err(de::Error::custom)
     }
 }
@@ -257,7 +261,8 @@ impl BoundDid {
     ///
     /// [`DidError::ForeignService`] when a service id is not a fragment of
     /// this DID, [`DidError::DuplicateService`] when two services share an
-    /// id, and [`DidError::InvalidServiceEndpoint`] when an endpoint is not
+    /// id, [`DidError::InvalidDocument`] when a service reuses the verification
+    /// method id, and [`DidError::InvalidServiceEndpoint`] when an endpoint is not
     /// an `https` URL (a service built field by field skips that check in
     /// [`DidService::new`]). The document never carries what Chio's reader
     /// would refuse.
@@ -284,6 +289,11 @@ fn check_services(did: &DidChio, services: &[DidService]) -> Result<(), DidError
         if fragment.is_empty() {
             return Err(DidError::ForeignService(service.id.clone()));
         }
+        if fragment == VERIFICATION_METHOD_FRAGMENT {
+            return Err(DidError::InvalidDocument(
+                "service id conflicts with the verification method",
+            ));
+        }
         if !seen.insert(service.id.as_str()) {
             return Err(DidError::DuplicateService(service.id.clone()));
         }
@@ -298,7 +308,7 @@ struct WireDocument {
     #[serde(rename = "@context")]
     context: DidContext,
     id: DidChio,
-    verification_method: Vec<WireMethod>,
+    verification_method: Vec<JsonObject<WireMethod>>,
     authentication: Vec<String>,
     assertion_method: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -312,7 +322,7 @@ struct WireMethod {
     #[serde(rename = "type")]
     method_type: JsonWebKeyType,
     controller: DidChio,
-    public_key_jwk: AkpJwk,
+    public_key_jwk: JsonObject<AkpJwk>,
 }
 
 /// RFC 9964 section 3 `AKP` JWK for one ML-DSA-87 public key. `alg` is
