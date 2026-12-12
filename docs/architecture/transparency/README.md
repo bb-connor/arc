@@ -205,7 +205,11 @@ return `trust_anchored` at all. The label-only, untrusted-signer,
 tampered-root, partial-body, field-smuggling, multiple-candidate, and
 unbound-subject cases are pinned by tests in
 `crates/platform/chio-transaction-passport/tests/transaction_passport.rs`.
-Sequence 1 statements must carry `chain_root`, and later
+Web3 projections use an anchor inclusion proof, an unsigned body that embeds a
+`chio.checkpoint_statement.v1` statement and preserves its optional chain
+commitment. Its trust comes from the signed checkpoint statement it embeds,
+the receipt it proves and the chain anchor. Sequence 1 statements must carry
+`chain_root`, and later
 statements carry a signature-bound chain commitment only when `chain_root` is
 present. Cross-checkpoint consistency requires the checkpoint
 transparency verifier or a consistency proof.

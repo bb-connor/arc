@@ -409,7 +409,7 @@ Rules beside the enum:
   market penalty. It is separate from Capability, so a lease-key holder
   cannot approve its own destructive step.
 - OperatorConfig signs operator-signed configuration, exactly these ids:
-  `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.peer-weights.v1`,
+  `chio.runtime.verifier-trust-bundle.v1`,
   `chio.mcp.cage-launch-policy.v1`, `chio.root-policy.v1`,
   `chio.treaty-epoch.v1`, `chio.process.swarm-profile.v1`,
   `chio.registry.market-fee-schedule.v1`, `chio.bedrock.iam-principals.v1`,
@@ -1058,7 +1058,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
 ### 9.26 OperatorConfig
 
 - **Schema ids:** `chio.runtime.verifier-trust-bundle.v1`;
-  `chio.runtime.peer-weights.v1`; `chio.mcp.cage-launch-policy.v1`;
+  `chio.mcp.cage-launch-policy.v1`;
   `chio.root-policy.v1`; `chio.treaty-epoch.v1`;
   `chio.process.swarm-profile.v1`; `chio.registry.market-fee-schedule.v1`;
   `chio.bedrock.iam-principals.v1` (registered on main by card a8s; the row
@@ -1242,7 +1242,8 @@ refused (section 9.12).
   `chio.pheromone.relay-http-request.v1`,
   `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1`,
   `chio.pheromone.relay-alert-assurance-export-manifest.v1`,
-  `chio.runtime.pheromone-policy.v1`, `chio.pheromone.query-report.v1`. The
+  `chio.runtime.pheromone-policy.v1`, `chio.pheromone.query-report.v1`,
+  `chio.runtime.peer-weights.v1`. The
   command `chio pheromone` (`receive` and `query`), the local pheromone store
   and the relay setup go with them.
 - **Active-response authority flow.**
@@ -1388,6 +1389,7 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 
 | Item | Question | Owner |
 |---|---|---|
+| Registry authority ids | `chio.registry.namespace.v1` and `chio.registry.trust-activation.v1` carry registry authority and are signed by the trust service's public authority key on main. Assign their role: GovernanceAuthority is recommended; TrustServiceAttestation is the other option. | chio-lead |
 | SCIM deprovision receipt | On main the trust service signs it as `chio.receipt.v1` with its authority key. It gets its own id under Capability if a verifier checks it; otherwise it is deleted. Until then it is the only id in `IDS_WITHOUT_ROLE`. | Body freeze |
 | Open holders | Name the key holder for the Dispatch nonce and authorization ids, ActiveResponse, KeyLogWitness custody, Manifest, GuardModule, CaptureFrame, StopRoot, EpochAnchor and SlotAnchor, and the enrolment of Recovery, Subject and QuorumMember keys. | Body freeze |
 | Subject ids not read | Read the signers of the `chio.risk.*` ids, of `chio.credit.capital-authority-step-proof.v1`, `chio.credit.facility-bind.v1`, `chio.credit.iou-envelope.v1` and `chio.credit.receivable-iou-envelope.v1`, and of the `chio.commerce.*` and `chio.risk.*` ids that the trust-market authority key set verifies. Each stays Subject or is deleted. | Body freeze |
@@ -1420,10 +1422,9 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
   `chio.underwriting.decision.v1`; `chio.underwriting.policy-input.v1`;
   `chio.portable-negative-event.v1`; `chio.portable-reputation-summary.v1`;
   `chio.public-discovery-transparency.v1`; `chio.public-issuer-discovery.v1`;
-  `chio.public-verifier-discovery.v1`; `chio.registry.namespace.v1`;
-  `chio.registry.trust-activation.v1`.
+  `chio.public-verifier-discovery.v1`.
   The first 29 are the ids of card `f2-trust-service-capability.md` (F-10,
-  S-TS5). The last seven publish discovery, reputation and registry facts
+  S-TS5). The last five publish discovery and reputation facts
   under the trust service's public authority key and mint nothing (card
   f2-control-plane-registry, sections 3.2 to 3.8). All moved from Capability
   by lead ruling (freeze tranche 2).

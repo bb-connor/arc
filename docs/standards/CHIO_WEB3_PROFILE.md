@@ -71,6 +71,9 @@ The official profile consists of these machine-readable artifacts:
 - `chio.web3-trust-profile.v1`
 - `chio.web3-contract-package.v1`
 - `chio.web3-chain-configuration.v1`
+- the anchor inclusion proof (an unsigned composite of the signed receipt,
+  the signed checkpoint statement and the chain anchor)
+- the oracle conversion evidence (an unsigned body)
 - `chio.web3-qualification-matrix.v1`
 - `chio.anchor-automation-job.v1`
 - `chio.settlement-automation-job.v1`
