@@ -451,6 +451,9 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 rs_merkle = "1.5"
 uuid = "1"
 url = "2"
+# Blocking HTTP client. No `rustls` feature (it bundles a crypto provider and
+# `webpki-roots`): every agent takes its provider and roots from `chio-tls`.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "json"] }
 proptest = "1.10"
 criterion = "0.5"
 dhat = "0.3"

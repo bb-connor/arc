@@ -65,11 +65,24 @@ to reqwest's default TLS. A request refused because the server certificate
 has an unknown issuer carries the `chio_tls::unknown_root_hint` text after
 the error code, so the operator learns how to add a private root.
 
+The blocking agent is ureq 3 with a `chio-tls` crypto provider, never ureq's
+own provider or a process default. Every agent carries a
+`BlockingContractTls`: the `External` profile by default (the Mozilla roots,
+caller roots and the `CHIO_TLS_EXTRA_ROOTS` operator roots), or the `Chio`
+profile (`MLKEM1024` and ML-DSA-87, the caller's roots alone, at least one).
+Both are TLS 1.3 only, because the provider holds no TLS 1.2 cipher suite.
+No caller can pass a rustls configuration. Roots, the client chain and the
+client key are checked when the setting is built, by building the full
+`chio-tls` client configuration once; an unreadable extra-roots file refuses
+the setting and, for the default, the agent. ureq takes roots and a provider
+but not a verifier, so a leaf pin cannot be enforced on this path.
+
 ## Dependencies
 
 `url` parses and normalizes targets. Serde encodes policy data and thiserror
 represents denials. Optional reqwest and Tokio implement asynchronous dispatch,
-and `chio-tls` builds their TLS configuration;
+and optional ureq implements blocking dispatch; `chio-tls` builds the TLS
+configuration of both;
 optional core and JSON dependencies decode untrusted helper responses.
 
 ## Verification
@@ -80,7 +93,9 @@ limits. Feature-gated transport tests use local HTTP fixtures. TLS tests run
 local HTTPS servers on `chio-pki` fixtures: the External handshake succeeds
 under a trusted root, and a classical-only server, a TLS 1.2 server, an
 untrusted root (with the hint) and a plaintext server are all refused before
-any HTTP request is sent.
+any HTTP request is sent. The blocking agent has the same refusals, and
+also refuses a server of the other profile in both directions; the operator
+roots reach only `External` agents, which a separate test process checks.
 
 Run the focused crate suite from the workspace root:
 

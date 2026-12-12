@@ -21,8 +21,7 @@ url = { workspace = true }
 http = { version = "1", optional = true }
 reqwest = { workspace = true, default-features = false, features = ["form", "json", "query", "rustls"], optional = true }
 tokio = { workspace = true, features = ["net"], optional = true }
-ureq = { version = "2.10", optional = true }
-webpki-roots = { version = "0.26", optional = true }
+ureq = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -33,7 +32,7 @@ reqwest-egress = ["dep:chio-tls", "dep:http", "dep:reqwest", "dep:serde_json", "
 # Blocking ureq helper: `BlockingContractAgent` enforces the contract on the
 # request URL, on every resolved address, and on the response size, and never
 # follows redirects.
-ureq-egress = ["dep:ureq", "dep:webpki-roots"]
+ureq-egress = ["dep:chio-tls", "dep:ureq"]
 
 [[test]]
 name = "ureq_proxy_env"
@@ -43,9 +42,16 @@ required-features = ["ureq-egress"]
 name = "external_profile_reqwest"
 required-features = ["reqwest-egress"]
 
+[[test]]
+name = "external_profile_ureq"
+required-features = ["ureq-egress"]
+
+[[test]]
+name = "ureq_extra_roots_env"
+required-features = ["ureq-egress"]
+
 [dev-dependencies]
 chio-pki = { workspace = true, features = ["fixtures"] }
-rcgen = "0.13"
 serde_json = { workspace = true }
 reqwest = { workspace = true, default-features = false, features = ["blocking", "rustls", "http2"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

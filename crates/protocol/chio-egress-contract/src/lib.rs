@@ -833,9 +833,9 @@ pub mod ureq_helper;
 
 #[cfg(feature = "ureq-egress")]
 pub use ureq_helper::{
-    system_lookup, BlockingContractAgent, BlockingContractRequest, BlockingContractResponse,
-    BlockingContractStream, BlockingContractTls, CappedBody, ClientIdentityPem, ContractLookup,
-    InvalidTlsMaterial,
+    system_lookup, ureq_tls_config, BlockingContractAgent, BlockingContractRequest,
+    BlockingContractResponse, BlockingContractStream, BlockingContractTls, CappedBody,
+    ClientIdentityPem, ContractLookup, InvalidTlsMaterial,
 };
 
 #[cfg(feature = "reqwest-egress")]

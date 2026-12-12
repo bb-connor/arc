@@ -2970,8 +2970,8 @@ version = "2.12.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ureq]]
-version = "3.3.0"
-criteria = "safe-to-run"
+version = "3.6.0"
+criteria = "safe-to-deploy"
 
 [[exemptions.ureq-proto]]
 version = "0.6.0"
