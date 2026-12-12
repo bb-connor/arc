@@ -180,7 +180,9 @@ The lead read freeze-README in full, spot-checked f1-key-log and f1-seal, and ch
 Connor's second review remains a hard gate on the cutover PR to main (MASTER-PLAN section 8). The implementation starts when a3 (#2060) merges.
 
 ## Registry row kinds (steward, 2026-12-12, from w1b)
-The shared step of the freeze implementation makes `gen-signed-artifact-schemas.py` emit `kind` on every `registry.json` row, from a closed set: `signed-wrapper`, `exempt-dsse-payload-type`, `unsigned-body`. A row with no kind, or an unknown kind, fails `--check`. w1b's `every_registry_json_signed_row_is_known` then becomes exact in both directions: the `signed-wrapper` ids equal `KNOWN_SIGNED_ARTIFACT_SCHEMAS` minus `UNSIGNED_BODY_SCHEMAS`, the `unsigned-body` ids equal `UNSIGNED_BODY_SCHEMAS`, and the `exempt-dsse-payload-type` ids equal `EXEMPT_PAYLOAD_TYPES`. Require unsigned ids to be known, all three sets to be pairwise disjoint, and every id to occur exactly once. Reject moving an unsigned id to the wrapper set even if counts are preserved. At `4a714068aa`, signed_artifact.rs:417-420 already distinguishes known from wrapper-eligible ids. Membership alone grants no signing authority. That closes the gap where a stale wrapper row filed under a feature label goes unnoticed.
+The shared step of the freeze implementation makes `gen-signed-artifact-schemas.py` emit `kind` on every `registry.json` row, from a closed set: `signed-wrapper`, `exempt-dsse-payload-type`, `unsigned-body`. A signed-artifact row with no kind, or an unknown kind, fails `--check`. w1b's `every_registry_json_signed_row_is_known` then becomes exact in both directions: the `signed-wrapper` ids equal `KNOWN_SIGNED_ARTIFACT_SCHEMAS` minus `UNSIGNED_BODY_SCHEMAS`, the `unsigned-body` ids equal `UNSIGNED_BODY_SCHEMAS`, and the `exempt-dsse-payload-type` ids equal `EXEMPT_PAYLOAD_TYPES`. Require unsigned ids to be known, all three sets to be pairwise disjoint, and every id to occur exactly once. Reject moving an unsigned id to the wrapper set even if counts are preserved. At `4a714068aa`, signed_artifact.rs:417-420 already distinguishes known from wrapper-eligible ids. Membership alone grants no signing authority.
+
+**Intermediate parity.** Before final parity, subtract exactly the metadata-less `PENDING_BODY_FREEZE_IDS` from the expected signed-wrapper set, in addition to subtracting unsigned bodies. Compare the actual missing set in both directions with the Rust test support list. At `4a714068aa` this is the seven ids in X5. Reject a stale entry, an unexpected missing id or an overlap with unsigned. Remove each exception atomically with its metadata or approved deletion. Require zero outstanding exceptions for final parity. A seal-only id uses wrapper bytes but never receives a role. Test every role's refusal and require cold-root verification separately (f1-seal section 6). That closes the gap where a stale wrapper row filed under a feature label goes unnoticed.
 
 ## Body-freeze inputs from w2-trust (B2, steward, 2026-12-12)
 The tranche that owns these bodies must deliver:
@@ -193,7 +195,7 @@ The tranche that owns these bodies must deliver:
 The active-response plan bodies' `submitter` and `operator_capability.executor_subject` hold the KeyId hex, which stays within RecordId's 256 bytes. `ActiveResponseExecutorAuthorityIdentity.authority_id` is derived from the KeyId under its domain string, not from the full public key. This goes into the tranche that owns the active-response plan bodies.
 
 ## Tranche T2-7, credentials (REQUIRED before w3d-2; steward, 2026-12-12)
-The credentials card must freeze:
+The proposed [credentials card](f2-credentials.md) must freeze:
 - Subject-signed `chio.holder-key-binding.v1` binding the separately verified ExemptJws holder key, with key substitution and same-key refusals;
 - the native passport and credential bodies;
 - the proof-type string (no year);

@@ -95,7 +95,7 @@ impl KernelAuthorities {
 | `src/kernel/construction.rs:1526` | `federation_local_kernel_id` fallback becomes `kernel:<KeyId text>` of the Receipt slot. |
 | `src/kernel/construction.rs:1543-1620` | `apply_federation_cosign` checks participants against, and signs DSSE with, the ExemptDsse slot. Missing slot: refused (`FederationCosignUnavailable`). |
 | `src/kernel/construction.rs:1099` | `set_capability_authority` deleted; the Capability slot is the authority. |
-| `src/kernel/threshold_issuance.rs:56` | The proposal is signed with the Capability slot via `sign_wrapped_for_identity(capability, frozen.key_id, ..)`, not the receipt backend. `threshold_proposal_signing_key` reads the Capability slot. `revalidate_pending_threshold_proposal` compares the pending record's frozen Capability `KeyId` with the current snapshot. |
+| `src/kernel/threshold_issuance.rs:56` | The proposal identity binds the policy authority by `KeyId` (3.5). The proposal is signed with the Capability slot via `sign_wrapped_for_identity(capability, frozen.key_id, ..)`, not the receipt backend. `threshold_proposal_signing_key` reads the Capability slot. `revalidate_pending_threshold_proposal` compares the pending record's frozen Capability `KeyId` with the current snapshot. |
 | `src/execution_nonce.rs:153, 356`; `src/admission_operation/execution_nonce/profile.rs:79, 135`; `src/kernel/admission_coordinator/nonce_admission.rs:92-111`; `src/kernel/admission_coordinator/execution_nonce.rs:440-446` | Nonces are signed by the Dispatch slot and verified under the Dispatch `KeyId` of the request's snapshot. |
 | `src/kernel/admission_coordinator/return_context/caller.rs:206, 252, 380`; `.../caller/report.rs:77`; `src/caller_delivery.rs:141, 173-190, 253, 301` | Caller dispatch authorization signed by the Dispatch slot; `kernel_public_key: PublicKey` in `CallerDispatchAuthorizationBodyV1` becomes `signer: KeyId` (section 12 field name); checks compare with the operation's frozen Dispatch identity. `caller_authorization_digest` (:190) becomes body-only (see 3.5). |
 | `src/kernel/admission_coordinator/federation_context.rs:76, 168` | Local public key from the ExemptDsse slot. |
@@ -104,7 +104,7 @@ impl KernelAuthorities {
 | `src/kernel/terminal.rs:1649, 1718`; `src/admission_operation/projection/channel_terminal_authority.rs:240-255` | Channel terminal projection takes `ReceiptSigner`, not `&Keypair`; verified under the frozen Receipt `KeyId`, not the embedded key. |
 | `src/kernel/dispatch.rs:1075`; `src/kernel/evaluation/nested_flow_evaluation.rs:1650`; `src/kernel/governed_validation.rs:346`; `src/kernel/responses/allow_responses.rs:678, 958-973, 995`; `src/kernel/session_ops.rs:616-622`; `src/kernel/effect_obligation/post_effect.rs:60`; `src/kernel/effect_obligation/runtime.rs:82`; `src/kernel/effect_obligation/recovery.rs:575` | `config.keypair` reads replaced by the Receipt slot (receipts, child receipts, lineage statement, session anchor) or the Checkpoint slot (`create_next_receipt_checkpoint`). `child_keypair` becomes the Receipt slot. |
 | `src/kernel/receipt_persistence.rs:49-60` (main) | CR-6: the finding-pool mutation receipt is signed by the FindingPool slot under `chio.finding.pool-mutation-receipt.v1`, no longer under `chio.receipt.v1` by a side `Keypair`. `set_finding_pool_receipt_authority` (`purchase_gate.rs:143`) deleted; the slot is the authority. |
-| `src/authority/replication.rs:192-231, 262-272, 296-342` | CR-7: `sign_change` for `Recover` takes a `RoleSigner` of role Recovery and signs under `chio.authority-recovery.v1`; other changes take the Capability slot and sign under `chio.authority-lifecycle.v1`. `verify_authority_chain` resolves the Recover signer through the pinned recovery root as a Recovery-role key and refuses a lifecycle-id body whose change is `Recover`. `recovery_public_key_hex`, `public_key_hex` become `KeyId`. Commitments become body-only (3.5). |
+| `src/authority/replication.rs:192-231, 262-272, 296-342` | CR-7: `sign_change` for `Recover` takes a `RoleSigner` of role `AuthorityRecovery` and signs under `chio.authority-recovery.v1`; other changes take the Capability slot and sign under `chio.authority-lifecycle.v1`. `verify_authority_chain` resolves the Recover signer through the pinned recovery root in the distinct `AuthorityRecovery` resolver set and refuses a lifecycle-id body whose change is `Recover`. `recovery_public_key_hex`, `public_key_hex` become `KeyId`. Commitments become body-only (3.5). |
 | `src/authority.rs:240-260, 349, 463, 536-581, 590` | `CapabilityAuthority` keeps `authority_key_id`, `trusted_key_ids`, `check_issuer_lifecycle`, issue functions. `LocalCapabilityAuthority` wraps the Capability slot. `GovernedCapabilityAuthority(Arc<dyn SigningBackend>)` becomes `GovernedCapabilityAuthority(RoleSigner)`. `validate_issued_response_at` verifies under the resolved Capability key, not the embedded key. |
 | `src/kernel/validation/capability_evidence.rs:28-110` | `verify_capability_full_typed_with_clock` returns the `VerifiedCapability` (w2c). The twelve callers (`active_response_admission.rs:483`, `collection_context.rs:127, 204`, `recovery_actor.rs:110`, `native_dispatch.rs:210`, `dispatch.rs:747`, `async_evaluation_core.rs:232`, `evaluation_entry.rs:74, 426`, `nested_flow_evaluation.rs:248`, `tool_approval.rs:57`) take it by value and read fields only from it. |
 | `src/kernel/validation/portable.rs:~113`; `src/kernel/validation/issuer_trust.rs` | `trusted_issuer_keys()` is read once per request, into the request context, from the snapshot taken at admission. `portable.rs` uses that value. |
@@ -125,7 +125,7 @@ impl KernelAuthorities {
 | finding_pool | FindingPool | `FindingMarket` profile | `chio.finding.pool-mutation-receipt.v1` (CR-6) | `Option<Keypair>` under `chio.receipt.v1` |
 | exempt_dsse | ExemptDsse | `Federated` profile | bilateral DSSE cosign | `config.keypair` |
 
-Not held: Recovery (the kernel verifies under the pinned recovery root; the recovery key is offline and is passed to `sign_change` by the operator tool only), Subject (approvers, DPoP, caller delivery report), ActiveResponse (signer is in `chio-control-plane`; the kernel verifies). `chio.call_chain_continuation.v1` is DELETE (role-table-part1); the kernel does not sign it.
+Not held: `AuthorityRecovery` (the kernel verifies under the pinned recovery root; the recovery key is offline and is passed to `sign_change` by the operator tool only), Subject (approvers, DPoP, caller delivery report), ActiveResponse (signer is in `chio-control-plane`; the kernel verifies). `chio.call_chain_continuation.v1` is DELETE (role-table-part1); the kernel does not sign it.
 
 ### 3.5 Identity over bodies: every case found in `chio-kernel`
 
@@ -146,7 +146,8 @@ Grep run: `canonical_json_bytes(` over a signed artifact, `digest(self)`, `sha25
 | `stop/config.rs:319-320, 377, 457` `StopOperatorConfig::digest` = digest of `{signature, body}`; chained as `predecessor_digest` | body + signature | w3a: body-only, `chio.stop-operator-config-digest.v2\0`. The signer is an operator root, but the body and chain are in this crate. |
 | `kernel/mod.rs:845-856` `LocalReceiptArtifact::artifact_hash` | full receipt; compared with the continuation token's parent hash | w3b (continuation; id is DELETE per D1, so this goes with it). |
 | `threshold_approval/verification.rs:122` (main) `authorization_capability_hash` | full capability token incl. signature; lands in `authorizing_capability_digest` | w3b: body-only. |
-| `ThresholdApprovalProposal` digest, `checkpoint_digest` | kept on purpose by the plan | Kept. |
+| `ThresholdApprovalProposal` digest | signed proposal | Consume w1a and f1-approval: SHA-256(`chio.threshold-approval-proposal.v1\0` ‖ canonical unsigned proposal body), including `policy_authority: KeyId`. Resolve and verify the Capability signer independently on issuance, validation and reload. |
+| `checkpoint_digest` | signed evidence | Keep only for proof of exact bytes. Never use it as identity. |
 
 `receipt_body_ref(receipt) = SHA-256("chio.kernel.receipt-body-ref.v1\0" ‖ canonical(receipt.body()))` and the same for `ChildRequestReceipt::body()` under `chio.kernel.child-receipt-body-ref.v1\0`. `ChioReceipt::body()` exists at `chio-core-types/src/receipt/body.rs:459`, `ChildRequestReceipt::body()` at `lineage.rs:182`. A reference is always checked together with a signature verify under a resolved key; a body ref alone is never evidence.
 
@@ -179,7 +180,7 @@ Overlaps:
 - Receipt, nonce and checkpoint bodies other than the `signer: KeyId` field and the digest domains named in 3.5.
 - The admission state machine, `OperationConflict` semantics, and the retained-operation store layout other than the frozen identity type.
 - Post-sign self-verification in the signing queue (WS2) stays.
-- `ThresholdApprovalProposal` digest and `checkpoint_digest` stay as they are (plan keeps them).
+- Preserve checkpoint evidence bytes. Reuse the core body-only proposal digest in section 3.5, with no signed-envelope fallback.
 - No crate outside `crates/kernel/chio-kernel` is edited, except the one workflow file above.
 
 ## 7. Tests
@@ -247,6 +248,8 @@ The five names are added to the "Exact boot-gated threshold issuance" `--expecte
 - `capability_key_cannot_sign_authority_recovery` (CR-7, required by w1b).
 - `lifecycle_schema_refuses_recover_transition` (CR-7, required by w1b).
 - `recover_signed_by_previous_head_is_refused`.
+- `authority_recovery_resolver_is_exclusive`: a transition signed by the pinned offline root succeeds. Refuse valid signatures from the other three recovery sets and Capability. Refuse a different root even when it carries a valid signature. Enforce the reverse direction for lifecycle transitions. Reject shared keys on construction and reload, preserving the old resolver after failure.
+- `threshold_proposal_identity_survives_hedged_resigning`: two valid signatures over the same proposal have one digest. Changing `policy_authority` changes identity. Refuse a mismatched signer, a forged signature or the old envelope digest on reload.
 
 ### 7.7 Identity over bodies and hedged signing
 
@@ -331,7 +334,7 @@ Separate card, same wave, after w3a (it needs `KernelKeyResolver`). Size M to L.
 
 - **B1** (seal-delegation id with the body freeze): blocks the archive type (w3b item 7), not w3a.
 - CR-6 and CR-7 ids are named in w1b's rulings; whether they are registered in the frozen schema registry at wave 3 is not checked. If not, 7.6 waits for the body freeze.
-- None from the role table: `role-table-ruled.md` (2026-12-12) keeps the 30 w1b roles and adds 4 (SecretBroker, AttestationAuthority, ProofBundleIssuer, AuditRunner), 34 in all. w3a uses only roles from the original 30 (Receipt, Dispatch, Capability, Checkpoint, FindingPool, ExemptDsse, Recovery, Subject).
+- `4a714068aa` has 33 roles. The recovery split and separate CR-7 role bring the target to 36. Require `AuthorityRecovery` and its registered schema before enabling `Recover`. Never infer it from Capability, lifecycle history or another recovery role.
 - `pq/w1b` is not on the remote; the `RoleSigner`, `RoleKeyResolver`, `KeySet` signatures are from the w1b card.
 - Adapter subject possession: wave owner open (proposed `w3c`).
 - F9 must be taken by the `chio-control-plane` and `chio-cli` cards; without that, production builds keep generating keys outside the kernel.
@@ -356,7 +359,7 @@ Separate card, same wave, after w3a (it needs `KernelKeyResolver`). Size M to L.
 | 6 | Negative test per property | Section 7: each property has a refusal test (two roles, wrong role, missing seed, cross-role resolve, rotation, TOCTOU, CR-6, CR-7, body-only, embedded key, bilateral). |
 | 7 | Illegal states unrepresentable | No `Keypair` in `KernelConfig`; slots typed by role and checked at build; `ReceiptSigner`/`CheckpointSigner` refuse other roles; `VerifiedCapability` by value; `FrozenSignerIdentityV1` carries role and `KeyId`; closed `AuthorityProfile`. |
 | 8 | No TOCTOU | One snapshot per request (D2); pre-admit returns `VerifiedCapability` consumed by value; one trust read per request (7.5); F1 sites verify under the pinned key in one call. |
-| 9 | Replay, downgrade, confused deputy | Retained work frozen to `KeyId` and refused after rotation (D3); nonces and caller dispatch refused after Dispatch rotation (D4); cross-role unions removed (F2, 7.2); receipt key no longer signs proposals, nonces or DSSE (F3); recovery only under the Recovery root and its own id (CR-7). No downgrade path: one suite, no algorithm field checked. |
+| 9 | Replay, downgrade, confused deputy | Retained work frozen to `KeyId` and refused after rotation (D3); nonces and caller dispatch refused after Dispatch rotation (D4); cross-role unions removed (F2, 7.2); receipt key no longer signs proposals, nonces or DSSE (F3); recovery only under the pinned `AuthorityRecovery` root and its own id (CR-7). No downgrade path: one suite, no algorithm field checked. |
 
 ## Steward read (2026-12-12)
 
@@ -383,3 +386,7 @@ The design and the split are accepted. w3a is released at its wave 3 frontier ro
 - **Comptroller rename (from chio-docs).** The unsigned response schema string in chio-kernel becomes `chio.comptroller.surface-report-response.v1`.
 - **The four deletions** (call_chain_continuation, governed-upstream-call-chain-proof, passkey-capability, request_lineage_record) are w3a's (there is no w3b card).
 - **Base:** w3a starts after w3a-0 (mechanical) merges.
+
+
+## Steward correction (2026-12-12, from w3a-0 F-g)
+Section 5: `w2a` is not a dependency (chio-keyring is not a chio-kernel dependency). The owner rows w2e, w2-trust, w2-sweep, w1-sweep and w3-sweep are dependencies too. w3a EXTENDS the `chio-kernel` frontier row that w3a-0 adds; it does not add a second row. w3a's base is w3a-0.
