@@ -410,7 +410,7 @@ Rules:
   the wrapper. No path signs a canonical body directly. Generic signing
   helpers in the SDKs and bindings take the schema id as an argument and
   reject an unregistered id; no helper signs raw caller text.
-- Key-log events (`chio.key-log.event.v1`) are signed under the Recovery
+- Key-log events (`chio.key-log.event.v1`) are signed under the KeyLogRecovery
   role only. A key that approves an event about its own custody (the old key
   of a rotation, the new key's proof of possession) signs
   `chio.key-log.key-authorization.v1`, one of the two schema ids every role

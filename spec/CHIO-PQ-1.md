@@ -435,13 +435,15 @@ serialized names are the snake_case forms. The roles are:
 
 Receipt, Dispatch, Capability, Checkpoint, ActiveResponse, FindingPool,
 Revocation, KeyLogOperator, KeyLogAuditor, KeyLogWitness, KeyLogTimeAnchor,
-Recovery, Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
+KeyLogRecovery, FlowRecovery, SemanticRootRecovery, AuthorityRecovery,
+Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
 Subject, QuorumMember, EpochAnchor, SlotAnchor,
 FederationIdentity, ReleaseBuilder, GovernanceAuthority,
 OperatorConfig, ExemptJws, ExemptDsse, SecretBroker, AttestationAuthority,
 ProofBundleIssuer, AuditRunner, TrustServiceAttestation.
 
-The set is closed at these 33 roles.
+The draft targets 36 roles after the recovery split (section 9.12).
+Registry review and cross-role refusal tests are pending.
 
 Rules beside the enum:
 
@@ -511,7 +513,7 @@ Rules beside the enum:
   (section 4). They never sign a wrapper. The proof-room bundle is a DSSE
   envelope with payloadType `chio.proof-room.bundle.v1`, signed under
   ExemptDsse (section 9.28).
-- Key-log events (`chio.key-log.event.v1`) are signed by Recovery only. The
+- Key-log events (`chio.key-log.event.v1`) are signed by KeyLogRecovery only. The
   KeyLogOperator role signs key-log checkpoints, activation commits and
   enterprise receipts.
 - Exactly two schema ids may be signed by every role:
@@ -553,27 +555,28 @@ deployments use independent keys per role.
 ## 9. Role table (body freeze target)
 
 This section is the document the wave-1 body freeze delivers against.
-Sections 9.1 to 9.32 and section 9.36 are the roles of section 8, in enum
-order. At the freeze each
+Sections 9.1 to 9.32 and section 9.36 are the roles of section 8, with four
+separate authorities in section 9.12. At the freeze each
 row is checked against code and copied into `spec/schemas/registry.json` and
 `SCHEMA_ROLES` (`crates/core/chio-core-types/src/signed_artifact/roles.rs`).
 
 This table applies the ruled role table and the lead rulings of 2026-12-12.
 Every registered id has a role (sections 9.1 to 9.32 and 9.36), is a tag
-that is never signed (section 9.33), or is deleted (section 9.34). The one
-exception is the SCIM deprovision receipt (section 9.35).
+that is never signed (section 9.33), or is deleted (section 9.34). A producer can be removed
+while its schema stays registered (section 9.35).
 
 Rules:
 
 - A role maps exact schema ids, never a prefix or a family.
 - One schema id has exactly one role. One id with two roles is forbidden. The
-  test `every_registered_signed_id_has_exactly_one_home` enforces this, and
-  counts the deleted list of section 9.34 as a home with no signer. The
+  candidate test `every_registered_signed_id_has_exactly_one_home` checks
+  registry coverage and counts the deleted list of section 9.34 as a home with no signer. The
   only exceptions are the two any-role ids of section 8,
   `chio.key-log.key-authorization.v1` and
   `chio.keyring.artifact-signature.v1`. They have no row here.
 - A schema id with no row has no role. Every role signer refuses it.
-- The freeze un-ignores the test `every_registered_schema_has_a_role`.
+- The freeze must review the ignored test `every_registered_schema_has_a_role`
+  against the unsigned-body partition before enabling it.
 - An entry marked "open at the freeze" is open. The freeze fills it.
 - The freeze checks every row that rests on another author's read against
   code, and records the signer and verifier lines in the row.
@@ -594,6 +597,24 @@ verifier gets a role's trusted keys in one of two ways
 (section 7.1): pinned role keys (trust mode A) or the key directory (mode B).
 SDK verifiers take the trusted issuers for each role as a required argument.
 Where a subsection names no other pin, these general rules are the pin rule.
+
+**Registry review baseline.** The source snapshot at `4a714068aa` is
+pre-freeze. Its 286 single-role rows include 20 under the former recovery
+role (section 9.12). Seven other rows still have a signer there despite
+the removal target in section 9.34: the four risk reports under Subject
+and the pheromone policy, peer weights and query report under
+OperatorConfig. Confirm their removals with the owning waves before
+treating the table as final. The 39 unsigned bodies, two own-custody
+exceptions and 121 pending deletions are separate from those 286 rows.
+Removing a producer alone does not remove its schema.
+
+The corresponding test source in that snapshot is
+`crates/core/chio-core-types/tests/role_signer.rs`. Review
+`role_rows_and_lists_partition_the_registry` for classification,
+`producers_deleted_pending_removal_keep_their_schema_home` for live
+schemas and `decision_and_money_ids_stay_on_capability` for the
+decision boundary. These references identify test definitions only.
+The reviewed freeze needs new evidence against its own revision.
 
 ### 9.1 Receipt
 
@@ -663,11 +684,18 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.underwriting.decision.v1`. The last nine move money or decide (they
   set prices, bind cover, award amounts and grant underwriting), so they stay
   on Capability, by lead ruling under the facts-versus-decisions principle
-  (test `money_moving_instructions_stay_on_capability`). Whether decisions
+  (test `decision_and_money_ids_stay_on_capability`). Whether decisions
   and payouts get their own role is owner question 9.
   `chio.authority-lifecycle.v1` covers every transition except `Recover`.
   The trust service's reports, credit records and liability-market records
   that attest facts are TrustServiceAttestation ids (section 9.36).
+- **Threshold proposal identity (review target).** Compute
+  `threshold_proposal_hash` as lowercase hexadecimal SHA-256 over
+  `"chio.threshold-approval-proposal.v1" || 0x00 || canonical unsigned proposal body`.
+  Include the policy authority KeyId. Exclude the signature and envelope
+  key material. Verify the signature and require that the stored policy
+  authorizes this exact Capability signer before accepting a token.
+  Re-signing the same body must preserve its identity and replay state.
 - **Finding-market purchase:** `chio.marketplace.ask-response.v1`, signed
   by the seller (`POST /v1/findings/{id}/purchase`).
 - **Key holder:** The capability authority (the current capability issuer)
@@ -790,11 +818,26 @@ Where a subsection names no other pin, these general rules are the pin rule.
   KeyLogOperator key and the routed artifact key cannot sign a time anchor.
   Not read: which file or KMS handle supplies `artifact_time_backend`.
 
-### 9.12 Recovery
+### 9.12 Recovery authorities
 
-- **Schema ids:** `chio.key-log.event.v1`; `chio.authority-recovery.v1`;
-  `chio.recovery-setup-probe.v1`;
-  `chio.recovery-setup-report.v1`; `chio.recovery.grant.v1`;
+The four authorities below have separate keys and trust sets. The first
+three partition the 20 recovery rows in the wave-1 candidate. CR-7 adds a
+separate authority for the offline kernel root. These assignments are
+requirements for registry review. The reviewed freeze determines the wire
+schemas and enrolment details.
+
+#### 9.12.1 KeyLogRecovery
+
+- **Schema ids:** `chio.key-log.event.v1`.
+- The key-log recovery quorum authorizes `Suspend`, `Recover` and the
+  recovery path of `AbortRotation`. Leaf-key authorizations use
+  `chio.key-log.key-authorization.v1` instead.
+
+#### 9.12.2 FlowRecovery
+
+- **Schema ids:** `chio.recovery-setup-probe.v1`;
+  `chio.recovery-setup-report.v1`;
+  `chio.recovery.grant.v1`;
   `chio.recovery.signed-archive-manifest.v1`;
   `chio.recovery.signed-artifact-certificate.v1`;
   `chio.recovery.signed-authority-coverage.v1`;
@@ -803,25 +846,35 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.recovery.signed-explanation-report.v1`;
   `chio.recovery.signed-explanation-view.v1`;
   `chio.recovery.signed-policy-deployment-change.v1`;
-  `chio.recovery.signed-provider-finality.v1`;
-  `chio.recovery.signed-scoped-endorsement.v1`;
+  `chio.recovery.signed-provider-finality.v1`.
+- Resolve the signer against the configured flow recovery authorities,
+  including for explanation reports and views.
+
+#### 9.12.3 SemanticRootRecovery
+
+- **Schema ids:** `chio.recovery.signed-scoped-endorsement.v1`;
   `chio.recovery.signed-semantic-annotation.v1`;
   `chio.recovery.signed-semantic-audience.v1`;
   `chio.recovery.signed-semantic-deployment.v1`;
   `chio.recovery.signed-semantic-package.v1`;
   `chio.recovery.signed-semantic-prerequisite.v1`;
-  `chio.recovery.signed-semantic-transformation.v1`. Recovery is the only role
-  that signs `chio.key-log.event.v1`. `chio.authority-recovery.v1` is a new id
-  (CR-7, approved 2026-12-12); its row and registration land at the freeze.
-- **Key holder:** The recovery quorum, whose ML-DSA keys sign `Suspend` and
-  `Recover`. The pinned recovery root signs `chio.authority-recovery.v1`.
-- **Enrolment and delegation:** Open at the freeze.
-- **Pin rule:** The recovery root is pinned. The rest is open at the freeze.
-- **Open:** Required tests: a Capability key cannot sign
-  `chio.authority-recovery.v1`; `chio.authority-lifecycle.v1` refuses a
-  `Recover` body. The leaf-key signatures move from `chio.key-log.event.v1` to
-  the any-role `chio.key-log.key-authorization.v1`. Not read: whether the
-  `signed_authority!` recovery artifacts in `src/recovery/` share one holder.
+  `chio.recovery.signed-semantic-transformation.v1`.
+- Resolve the semantic root for the expected route. A valid signature by a
+  root for a different route MUST fail.
+
+#### 9.12.4 AuthorityRecovery
+
+- **Schema ids:** `chio.authority-recovery.v1`.
+- Only the pinned offline kernel recovery root authorizes the authority
+  recovery transition. A Capability key cannot authorize it. Refuse a
+  `Recover` body under `chio.authority-lifecycle.v1`.
+
+**Required refusal matrix.** For each of the four authorities, accept a
+valid fixture under the expected authority and reject it under each of
+the other three. Exercise all 12 ordered mismatches and reject cross-role
+key reuse and unresolved signers. These tests are required before freeze
+approval. Neither a matching key id nor a lifecycle transition grants a
+different role.
 
 ### 9.13 Manifest
 
@@ -1316,10 +1369,11 @@ verdict differs from the recomputed one (test
 Signing any unsigned-body id is refused (test
 `signing_an_unsigned_body_id_is_refused`, card w1b).
 
-The quorum roster `chio.quorum.roster.v1` and the roster link
+The freeze also proposes the following unsigned entries beyond the 39
+unsigned bodies in the candidate registry. The quorum roster `chio.quorum.roster.v1` and the roster link
 `chio.quorum.roster-link.v1`, the verified approval set
 `chio.verified-approval-set.v1` and the key-log sync response
-`chio.key-log.sync-response.v1` are unsigned registry rows too. A roster's
+`chio.key-log.sync-response.v1` remain subject to registry review. A roster's
 identity is its `rosterDigest`, a digest over the roster body, and members
 accept it by signing `chio.quorum.roster-acceptance.v1` (QuorumMember).
 
@@ -1484,8 +1538,8 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 
 | Item | Question | Owner |
 |---|---|---|
-| SCIM deprovision receipt | On main the trust service signs it as `chio.receipt.v1` with its authority key. It gets its own id under Capability if a verifier checks it; otherwise it is deleted. Until then it is the only id in `IDS_WITHOUT_ROLE`. | Body freeze |
-| Open holders | Name the key holder for the Dispatch nonce and authorization ids, ActiveResponse, KeyLogWitness custody, CaptureFrame, StopRoot, EpochAnchor and SlotAnchor, and the enrolment of Recovery, Subject and QuorumMember keys. | Body freeze |
+| SCIM deprovision receipt | On main the trust service signs it as `chio.receipt.v1` with its authority key. The candidate marks this producer for removal and keeps `chio.receipt.v1` exclusive to Receipt. It has no separate schema id in the candidate registry and adds no entry to `IDS_WITHOUT_ROLE`. | Body freeze |
+| Open holders | Name the key holder for the Dispatch nonce and authorization ids, ActiveResponse, KeyLogWitness custody, CaptureFrame, StopRoot, EpochAnchor and SlotAnchor, and the enrolment of the four recovery authorities, Subject and QuorumMember keys. | Body freeze |
 | Subject ids not read | Read the signers of `chio.credit.capital-authority-step-proof.v1`, `chio.credit.facility-bind.v1`, `chio.credit.iou-envelope.v1` and `chio.credit.receivable-iou-envelope.v1`, and of the `chio.commerce.*` ids that the trust-market authority key set verifies. Each stays Subject or is deleted. | Body freeze |
 | Finalized bond snapshot | `chio.finding.finalized-bond-snapshot.v1` carries identity-registry members that card c7 deletes. Decide what identifies the bond's operator key (expected: the operator's `KeyId` from the escrow offer). | Body freeze, consumer wave 3 `chio-settle` |
 | Delegation path | Multi-hop issuance works only within one organisation (CR-9). Whether it should work across organisations is owner question 10. Whether synthetic anchor rows count in reputation scoring. | Body freeze, then the wave that holds `chio-control-plane` |
@@ -1650,7 +1704,7 @@ body name the key the event acts on.
 | `Recover` | `previous_key_id`, `witness_roster_id`, `witness_roster_binding`, `recovery_policy_id`, `recovery_policy_binding` | Recovery quorum, a new-key proof of possession and a witnessed activation commit | Yes | A new key becomes `Active`; the replaced key becomes `Revoked`. |
 
 - Recovery-quorum signatures sign `chio.key-log.event.v1` and the unsigned
-  event body under the Recovery role. They sit in the envelope's `recovery`
+  event body under the KeyLogRecovery role. They sit in the envelope's `recovery`
   slot, ascending by `authorizer_id` with no repeat, at most 64. Key
   authorizations sign `chio.key-log.key-authorization.v1`, which describes the
   signer's own custody only (section 8). Each sits in the envelope slot of its
@@ -1834,7 +1888,9 @@ stores it.
    revocation is a `chio.seal.key-delegation.v1` statement with `action`
    `revoke`, sealed by the pinned cold root, never by the revoked key. It
    names the same key, key class and scope set as the delegation it ends,
-   and names that delegation by its body digest. `action` is a closed enum
+   and names that delegation by `delegation_body_digest`, the SHA-256
+   digest of the original delegation wrapper. Only a revocation carries
+   this field. `action` is a closed enum
    in the signed body; a statement with any other action is refused. A
    verifier refuses a seal over a head at or after the revocation's
    `effective_position`, and a seal over a head before the delegation's
