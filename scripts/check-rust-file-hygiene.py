@@ -386,11 +386,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "cognition-market CLI regression suite with status trust-input migration coverage; capped to current size until split",
         max_lines=2_175,
     ),
-    "crates/platform/chio-store-sqlite/src/serving_owner/tests.rs": allow(
-        "2026-11-30",
-        "serving-owner provisioning test suite with sequenced revocation stream coverage; capped to current size until split",
-        max_lines=2_281,
-    ),
     "crates/protocol/chio-acp-proxy/src/lib.rs": allow(
         "2027-01-31",
         "ACP proxy surface assembled from include! fragments; capped until the fragments become modules",
