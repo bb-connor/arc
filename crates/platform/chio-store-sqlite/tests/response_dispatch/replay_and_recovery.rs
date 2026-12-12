@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn empty_scheduler_claim_replay_rejects_corrupt_commit_time() {
     let directory = chio_test_support::private_tempdir()
@@ -403,7 +405,8 @@ fn simultaneous_two_handle_commit_and_fence_preserve_durable_exclusivity() {
         created_at_unix_ms,
         created_at_unix_ms + 10_000,
     );
-    let pin_store = SqliteSecurityStateStore::open(&path).unwrap_or_else(|error| panic!("pin store: {error}"));
+    let pin_store =
+        SqliteSecurityStateStore::open(&path).unwrap_or_else(|error| panic!("pin store: {error}"));
     pin_automatic_fixture(&pin_store, &dispatch);
     drop(pin_store);
     let fence_request = automatic_fence_request(&dispatch);
@@ -814,7 +817,10 @@ fn historical_governed_commit_is_unclaimable_until_zero_effect_terminalization()
             recovery_id: record_id("historical-dispatch-recovery"),
             lease_owner_id: LeaseOwnerId::new("historical-recovery-worker")
                 .unwrap_or_else(|error| panic!("invalid recovery owner: {error}")),
-            expected_fencing_token: core::num::NonZeroU64::new(committed_record.initial_work.fencing_token).unwrap_or_else(|| panic!("fixture fence is zero")),
+            expected_fencing_token: core::num::NonZeroU64::new(
+                committed_record.initial_work.fencing_token,
+            )
+            .unwrap_or_else(|| panic!("fixture fence is zero")),
             now_unix_ms: trusted_now,
             lease_expires_at_unix_ms: trusted_now.saturating_add(5_000),
         })
@@ -880,7 +886,8 @@ fn exact_dispatch_recovery_is_live_idempotent_and_fenced_after_restart() {
         action_id: request.authorization.body.action_id.clone(),
         recovery_id: record_id("recovery-live"),
         lease_owner_id: initial_work.lease_owner_id.clone(),
-        expected_fencing_token: core::num::NonZeroU64::new(initial_work.fencing_token).unwrap_or_else(|| panic!("fixture fence is zero")),
+        expected_fencing_token: core::num::NonZeroU64::new(initial_work.fencing_token)
+            .unwrap_or_else(|| panic!("fixture fence is zero")),
         now_unix_ms: now_unix_ms(),
         lease_expires_at_unix_ms: initial_work.lease_expires_at_unix_ms,
     };
@@ -937,7 +944,8 @@ fn exact_dispatch_recovery_is_live_idempotent_and_fenced_after_restart() {
         recovery_id: record_id("recovery-takeover"),
         lease_owner_id: LeaseOwnerId::new("recovery-worker")
             .unwrap_or_else(|error| panic!("invalid recovery owner: {error}")),
-        expected_fencing_token: core::num::NonZeroU64::new(initial_work.fencing_token).unwrap_or_else(|| panic!("fixture fence is zero")),
+        expected_fencing_token: core::num::NonZeroU64::new(initial_work.fencing_token)
+            .unwrap_or_else(|| panic!("fixture fence is zero")),
         now_unix_ms: takeover_now,
         lease_expires_at_unix_ms: takeover_now + 5_000,
     };
@@ -1027,7 +1035,8 @@ fn dispatch_recovery_rejects_non_due_work_without_a_live_lease() {
         recovery_id: record_id("recovery-before-due"),
         lease_owner_id: LeaseOwnerId::new("early-recovery-worker")
             .unwrap_or_else(|error| panic!("invalid recovery owner: {error}")),
-        expected_fencing_token: core::num::NonZeroU64::new(initial_work.fencing_token).unwrap_or_else(|| panic!("fixture fence is zero")),
+        expected_fencing_token: core::num::NonZeroU64::new(initial_work.fencing_token)
+            .unwrap_or_else(|| panic!("fixture fence is zero")),
         now_unix_ms: recovery_now,
         lease_expires_at_unix_ms: recovery_now + 5_000,
     };
@@ -1130,17 +1139,29 @@ fn response_receipt_cursor_is_plan_bound_and_exactly_cas_idempotent() {
         Some(next.clone())
     );
     let mut foreign_key = key.clone();
-    foreign_key.tenant_id = TenantId::new("foreign-tenant")
-        .unwrap_or_else(|error| panic!("foreign tenant: {error}"));
-    assert_eq!(store.load_receipt_cursor(&foreign_key)
-        .unwrap_or_else(|error| panic!("foreign cursor: {error}")), None);
+    foreign_key.tenant_id =
+        TenantId::new("foreign-tenant").unwrap_or_else(|error| panic!("foreign tenant: {error}"));
+    assert_eq!(
+        store
+            .load_receipt_cursor(&foreign_key)
+            .unwrap_or_else(|error| panic!("foreign cursor: {error}")),
+        None
+    );
     drop(store);
     let reopened = SqliteSecurityStateStore::open(&path)
         .unwrap_or_else(|error| panic!("reopen cursor: {error}"));
-    assert_eq!(reopened.load_receipt_cursor(&key)
-        .unwrap_or_else(|error| panic!("owned cursor after restart: {error}")), Some(next));
-    assert_eq!(reopened.load_receipt_cursor(&foreign_key)
-        .unwrap_or_else(|error| panic!("foreign cursor after restart: {error}")), None);
+    assert_eq!(
+        reopened
+            .load_receipt_cursor(&key)
+            .unwrap_or_else(|error| panic!("owned cursor after restart: {error}")),
+        Some(next)
+    );
+    assert_eq!(
+        reopened
+            .load_receipt_cursor(&foreign_key)
+            .unwrap_or_else(|error| panic!("foreign cursor after restart: {error}")),
+        None
+    );
 }
 
 #[test]

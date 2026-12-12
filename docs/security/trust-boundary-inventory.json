@@ -12410,7 +12410,7 @@
       "evidence_kind": "exact-tenant-pin-and-replay",
       "tests": [
         {
-          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch_tail.inc",
+          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch/replay_and_recovery.rs",
           "test": "automatic_dispatch_fences_are_tenant_independent"
         },
         {
@@ -12498,11 +12498,11 @@
       "evidence_kind": "exact-tenant-and-replay",
       "tests": [
         {
-          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch_tail.inc",
+          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch/replay_and_recovery.rs",
           "test": "automatic_dispatch_fences_are_tenant_independent"
         },
         {
-          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch_tail.inc",
+          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch/replay_and_recovery.rs",
           "test": "automatic_dispatch_fence_retry_recovers_after_persisted_result_is_lost"
         }
       ]
@@ -12733,7 +12733,7 @@
       "evidence_kind": "exact-tenant-reopen",
       "tests": [
         {
-          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch_tail.inc",
+          "path": "crates/platform/chio-store-sqlite/tests/response_dispatch/replay_and_recovery.rs",
           "test": "response_receipt_cursor_is_plan_bound_and_exactly_cas_idempotent"
         }
       ]
