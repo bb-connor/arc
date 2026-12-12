@@ -311,6 +311,11 @@ type SignedArtifactSchemaSpec = (&'static str, Option<(&'static str, &'static st
 mod schema_specs;
 use schema_specs::{SCHEMA_COUNT, SCHEMA_GROUPS};
 
+#[path = "signed_artifact/roles.rs"]
+mod roles;
+pub(crate) use roles::is_any_role_schema;
+pub use roles::{any_role_schemas, registered_wrapper_schema_role, schema_role_rows};
+
 #[allow(
     clippy::indexing_slicing,
     reason = "Each group index is bounded by its slice length; the output length is the sum of all group lengths."

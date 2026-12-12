@@ -14,13 +14,17 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 
-use super::suite::PUBLIC_KEY_LEN;
+use super::suite::{PUBLIC_KEY_LEN, SEAL_PUBLIC_KEY_LEN};
 
 /// Domain tag that opens every key-id preimage.
 const KEY_ID_DOMAIN: &[u8] = b"chio.key-id.v1\0";
 
 /// Kind constant of an ML-DSA-87 signing public key (`pk1.` text).
 const PUBLIC_KEY_KIND: &[u8] = b"pk1\0";
+
+/// Kind constant of an SLH-DSA-SHA2-256s seal public key (`rpk1.` text). A
+/// seal key and a signing key never share an id, even over equal bytes.
+const SEAL_PUBLIC_KEY_KIND: &[u8] = b"rpk1\0";
 
 /// Length of a key id in lowercase hex.
 const KEY_ID_HEX_LEN: usize = 64;
@@ -120,6 +124,15 @@ pub(crate) fn of_public_key(bytes: &[u8; PUBLIC_KEY_LEN]) -> KeyId {
     let mut hasher = Sha256::new();
     hasher.update(KEY_ID_DOMAIN);
     hasher.update(PUBLIC_KEY_KIND);
+    hasher.update(bytes);
+    KeyId(hasher.finalize().into())
+}
+
+/// The id of an SLH-DSA-SHA2-256s seal public key.
+pub(crate) fn of_seal_public_key(bytes: &[u8; SEAL_PUBLIC_KEY_LEN]) -> KeyId {
+    let mut hasher = Sha256::new();
+    hasher.update(KEY_ID_DOMAIN);
+    hasher.update(SEAL_PUBLIC_KEY_KIND);
     hasher.update(bytes);
     KeyId(hasher.finalize().into())
 }

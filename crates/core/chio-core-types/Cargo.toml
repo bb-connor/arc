@@ -28,6 +28,9 @@ serde_json = { version = "1", default-features = false, features = ["alloc", "fl
 # ML-DSA-87 for no_std and wasm32 builds, and the deterministic KAT signer.
 # Exact pin: `sign_randomized` is the hedged entry point this crate calls.
 ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+# SLH-DSA-SHA2-256s seal verification. Verify only: OpenSSL makes seals on the
+# sealing host, and this crate calls no signing entry point outside tests.
+slh-dsa = { version = "=0.2.0", default-features = false }
 rand_core = { version = "0.6", default-features = false, features = ["getrandom"] }
 hex = { version = "0.4", default-features = false, features = ["alloc"] }
 ryu = { version = "1", default-features = false }

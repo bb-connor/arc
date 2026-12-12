@@ -52,6 +52,16 @@ dependency.
   on any refusal.
 - Public keys are `pk1.` text and signatures `sig1.` text; decoding refuses
   every other spelling. `PublicKey` equality compares its `KeyId`.
+- `KeySet` indexes keys by the `KeyId` this crate recomputes from each key's
+  bytes and refuses the whole set on a claimed id that does not match, two
+  keys under one id, or a repeated entry.
+- `RoleSigner` binds a signer to one of 30 `AuthorityRole`s and refuses,
+  before the inner signer runs, any wrapper schema id whose row in the
+  schema-to-role table names another role or that has no row. Only the two
+  exempt roles sign JWS or DSSE input.
+- `verify_seal` checks an SLH-DSA-SHA2-256s seal (`rpk1.` key, `rsig1.`
+  signature, empty context) over a signing wrapper. The crate verifies seals
+  and never makes them.
 
 ## Status
 

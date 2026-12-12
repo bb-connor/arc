@@ -1,0 +1,337 @@
+//! The schema-to-role table.
+//!
+//! Every wrapper schema id a [`RoleSigner`](crate::crypto::RoleSigner) may
+//! sign has exactly one row here. An id with no row has no role: every
+//! `RoleSigner` refuses it and `ensure_schema_role` refuses it for every role.
+//! The two ids in [`ANY_ROLE_SCHEMAS`] are the only exception to "one id,
+//! one role", and they never have a row.
+
+use crate::crypto::AuthorityRole::{self, *};
+
+/// One row per schema id: the only role that may sign it.
+pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
+    // Receipt: Kernel receipts and the statements bound to them.
+    ("chio.receipt.v1", Receipt),
+    ("chio.child-request-receipt.v1", Receipt),
+    ("chio.receipt_lineage_statement.v1", Receipt),
+    ("chio.session_anchor.v1", Receipt),
+    ("chio.signed-admission-terminal-projection.v1", Receipt),
+    ("chio.channel.terminal-outcome-commitment.v1", Receipt),
+    ("chio.session-compliance-certificate.v1", Receipt),
+    ("chio.factor.assignment-acknowledgement.v1", Receipt),
+    ("chio.factor.assignment-not-applied.v1", Receipt),
+    ("chio.evidence_export_commitment.v1", Receipt),
+    ("chio.compliance.certificate.v1", Receipt),
+    // Dispatch: Execution nonces and caller dispatch authorization.
+    ("chio.execution_nonce.v1", Dispatch),
+    ("chio.operation_execution_nonce.v1", Dispatch),
+    ("chio.caller-dispatch-authorization.v1", Dispatch),
+    // Capability: Capability issuance, its roots and bindings, and the issuer lifecycle.
+    ("chio.capability.v1", Capability),
+    ("chio.aggregate-budget-root.v1", Capability),
+    ("chio.cumulative-approval-root.v1", Capability),
+    ("chio.threshold-approval-proposal.v1", Capability),
+    ("chio.authority-lifecycle.v1", Capability),
+    ("chio.authority-snapshot.v1", Capability),
+    ("chio.budget-snapshot-anchor-commitment.v1", Capability),
+    ("chio.cluster-budget-anchor-signature.v1", Capability),
+    ("chio.capability-lease.v1", Capability),
+    // Checkpoint: Receipt-log checkpoints.
+    ("chio.checkpoint_statement.v1", Checkpoint),
+    // ActiveResponse: Active-response admission and artifact attestation.
+    ("chio.active-response-submission.v1", ActiveResponse),
+    (
+        "chio.active-response-artifact-authority-attestation.v1",
+        ActiveResponse,
+    ),
+    // FindingPool: Finding-pool allocation.
+    ("chio.finding.pool-allocation.v1", FindingPool),
+    // Revocation: Revocation roots, snapshots and checkpoints.
+    ("chio.trust.passport-revocation-root.v1", Revocation),
+    ("chio.trust.revocation-snapshot.v1", Revocation),
+    ("chio.federation.revocation-checkpoint.v1", Revocation),
+    // KeyLogOperator: Key-log operator statements.
+    ("chio.key-log.checkpoint.v1", KeyLogOperator),
+    ("chio.key-log.activation-commit.v1", KeyLogOperator),
+    ("chio.key-log.enterprise-receipt.v1", KeyLogOperator),
+    // KeyLogAuditor: Key-log auditor readiness.
+    ("chio.key-log.audit-readiness.v1", KeyLogAuditor),
+    // KeyLogWitness: Key-log witness statements.
+    ("chio.key-log.witness-statement.v1", KeyLogWitness),
+    ("chio.key-log.witness-readiness.v1", KeyLogWitness),
+    // KeyLogTimeAnchor: Key-log artifact time anchors.
+    ("chio.key-log.artifact-time-anchor.v1", KeyLogTimeAnchor),
+    // Recovery: Key-log events, enterprise migration and the recovery authority artifacts.
+    ("chio.key-log.event.v1", Recovery),
+    ("chio.enterprise-migration-transition.v1", Recovery),
+    ("chio.recovery.grant.v1", Recovery),
+    ("chio.recovery.signed-authority-coverage.v1", Recovery),
+    ("chio.recovery.signed-provider-finality.v1", Recovery),
+    ("chio.recovery.signed-confined-disclosure.v1", Recovery),
+    ("chio.recovery.signed-confined-endorsement.v1", Recovery),
+    ("chio.recovery.signed-explanation-report.v1", Recovery),
+    ("chio.recovery.signed-explanation-view.v1", Recovery),
+    ("chio.recovery.signed-artifact-certificate.v1", Recovery),
+    ("chio.recovery.signed-archive-manifest.v1", Recovery),
+    ("chio.recovery.signed-policy-deployment-change.v1", Recovery),
+    ("chio.recovery-setup-probe.v1", Recovery),
+    ("chio.recovery-setup-report.v1", Recovery),
+    ("chio.recovery.signed-semantic-package.v1", Recovery),
+    ("chio.recovery.signed-semantic-deployment.v1", Recovery),
+    ("chio.recovery.signed-semantic-audience.v1", Recovery),
+    ("chio.recovery.signed-scoped-endorsement.v1", Recovery),
+    ("chio.recovery.signed-semantic-annotation.v1", Recovery),
+    ("chio.recovery.signed-semantic-transformation.v1", Recovery),
+    ("chio.recovery.signed-semantic-prerequisite.v1", Recovery),
+    // Manifest: Tool manifests.
+    ("chio.manifest.v1", Manifest),
+    // GuardModule: WASM guard modules.
+    ("chio.wasm-module.v1", GuardModule),
+    // CaptureFrame: TEE capture frames.
+    ("chio.tee-capture-frame.v1", CaptureFrame),
+    // Swarm: Swarm authority artifacts.
+    ("chio.swarm.task-graph.v1", Swarm),
+    ("chio.swarm.continuation-token.v1", Swarm),
+    ("chio.swarm.delegation-witness-chain.v1", Swarm),
+    ("chio.swarm.join-receipt.v1", Swarm),
+    ("chio.swarm.route-plan-receipt.v1", Swarm),
+    ("chio.swarm.terminal-graph-receipt.v1", Swarm),
+    ("chio.swarm.budget-pool.v1", Swarm),
+    ("chio.swarm.revocation-epoch.v1", Swarm),
+    ("chio.swarm.authority-verifier-report.v1", Swarm),
+    // StopRoot: Stop operator configuration.
+    ("chio.stop-operator-config.v1", StopRoot),
+    // ClusterPeer: Requests between cluster nodes and signer readiness probes.
+    ("chio.cluster.peer-signature.v1", ClusterPeer),
+    ("chio.signer-readiness-probe.v1", ClusterPeer),
+    // Subject: Artifacts a party signs with its own identity key. The economy rows
+    // (from `chio.clearing.*` on) are assumed, not read from their signers; the
+    // body freeze re-derives them.
+    ("chio.delegation-link.v1", Subject),
+    ("chio.dpop_proof.v1", Subject),
+    ("chio.governed-approval-token.v1", Subject),
+    ("chio.caller-delivery-report.v1", Subject),
+    ("chio.stop-operator-config-approval.v1", Subject),
+    ("chio.agent-passport-presentation-response.v1", Subject),
+    (
+        "chio.financial-agent-passport-presentation-response.v1",
+        Subject,
+    ),
+    ("chio.passport-verifier-policy.v1", Subject),
+    ("chio.certify.check.v1", Subject),
+    ("chio.workflow-receipt.v1", Subject),
+    ("chio.key-binding-certificate.v1", Subject),
+    ("chio.clearing.participant-snapshot.v1", Subject),
+    (
+        "chio.clearing.participant-snapshot-acknowledgement.v1",
+        Subject,
+    ),
+    ("chio.clearing.input-manifest.v1", Subject),
+    ("chio.clearing.netting-round-core.v1", Subject),
+    ("chio.clearing.participant-statement.v1", Subject),
+    ("chio.clearing.settlement-intent.v1", Subject),
+    ("chio.clearing.settlement-reconciliation.v1", Subject),
+    ("chio.clearing.round-satisfaction.v1", Subject),
+    ("chio.clearing.zero-intent-reconciliation.v1", Subject),
+    ("chio.clearing.atom-transformation.v1", Subject),
+    ("chio.clearing.output-manifest.v1", Subject),
+    ("chio.clearing.participant-acceptance.v1", Subject),
+    ("chio.clearing.round-finalization.v1", Subject),
+    ("chio.clearing.zero-dispatch-proof.v1", Subject),
+    ("chio.clearing.round-abort.v1", Subject),
+    ("chio.channel.funding-evidence.v1", Subject),
+    ("chio.channel.open-intent.v1", Subject),
+    ("chio.channel.funding-acknowledgement.v1", Subject),
+    ("chio.channel.open.v1", Subject),
+    ("chio.channel.reservation.v1", Subject),
+    ("chio.channel.state.v1", Subject),
+    ("chio.channel.close.v1", Subject),
+    ("chio.channel.dispute.v1", Subject),
+    ("chio.channel.release-authorization.v1", Subject),
+    ("chio.fincred.credit-scorecard.v1", Subject),
+    ("chio.fincred.exposure-history.v1", Subject),
+    ("chio.fincred.settlement-reliability.v1", Subject),
+    ("chio.fincred.premium-history.v1", Subject),
+    ("chio.fincred.loss-history.v1", Subject),
+    ("chio.fincred.source-member.v1", Subject),
+    ("chio.fincred.source-checkpoint.v1", Subject),
+    ("chio.fincred.source-completeness-attestation.v1", Subject),
+    ("chio.finding.v1", Subject),
+    ("chio.finding.admission.v1", Subject),
+    ("chio.finding.audit-epoch.v1", Subject),
+    ("chio.finding.audit-report.v1", Subject),
+    ("chio.finding.audit-round-authorization.v1", Subject),
+    ("chio.finding.authority-status.v1", Subject),
+    ("chio.finding.bond-backing.v1", Subject),
+    ("chio.finding.challenge-enforcement.v1", Subject),
+    ("chio.finding.challenge-outcome.v1", Subject),
+    ("chio.finding.challenge-verifier-profile.v1", Subject),
+    ("chio.finding.challenge.v1", Subject),
+    ("chio.finding.claim-allocation.v1", Subject),
+    ("chio.finding.failed-delivery.v1", Subject),
+    ("chio.finding.finalized-bond-snapshot.v1", Subject),
+    ("chio.finding.key-revocation.v1", Subject),
+    ("chio.finding.liability.v1", Subject),
+    ("chio.finding.status-epoch.v1", Subject),
+    ("chio.finding.market-terms.v1", Subject),
+    ("chio.finding.purchase-record.v1", Subject),
+    ("chio.finding.purchase-result.v1", Subject),
+    ("chio.finding.seller-authorization.v1", Subject),
+    ("chio.finding.verified-fix-submission.v1", Subject),
+    ("chio.finding.verifier-report.v1", Subject),
+    ("chio.finding.voluntary-retraction.v1", Subject),
+    ("chio.fiscal.charter.v1", Subject),
+    ("chio.fiscal.schedule.v1", Subject),
+    ("chio.fiscal.proposal.v1", Subject),
+    ("chio.fiscal.proposal-admission.v1", Subject),
+    ("chio.fiscal.approval.v1", Subject),
+    ("chio.fiscal.activation.v1", Subject),
+    ("chio.fiscal.consumer-readiness.v1", Subject),
+    ("chio.fiscal.continuity-checkpoint.v1", Subject),
+    ("chio.credit.facility-bind.v1", Subject),
+    ("chio.credit.receivable-iou-envelope.v1", Subject),
+    ("chio.factor.assignment-bind-authorization.v1", Subject),
+    ("chio.factor.assignment-agreement.v1", Subject),
+    ("chio.outcome.predicate.v1", Subject),
+    ("chio.outcome.pricing.v1", Subject),
+    ("chio.outcome.sla.v1", Subject),
+    ("chio.outcome.eligibility.v1", Subject),
+    ("chio.outcome.delivery-checkpoint.v1", Subject),
+    ("chio.outcome.delivery-acknowledgement.v1", Subject),
+    ("chio.outcome.delivery-nonacceptance.v1", Subject),
+    ("chio.outcome.output-provenance.v1", Subject),
+    ("chio.outcome.contractual-zero.v1", Subject),
+    ("chio.transaction.evidence-graph.v1", Subject),
+    ("chio.transaction.claim-set.v1", Subject),
+    ("chio.transaction.verifier-policy.v1", Subject),
+    ("chio.transaction.verifier-report.v1", Subject),
+    ("chio.transaction.runtime-security-report.v1", Subject),
+    ("chio.commerce.order-context.v1", Subject),
+    ("chio.commerce.event-log.v1", Subject),
+    ("chio.commerce.payment-lifecycle.v1", Subject),
+    ("chio.commerce.mandate-allowance-ledger.v1", Subject),
+    ("chio.commerce.protocol-payload.v1", Subject),
+    ("chio.commerce.settlement-packet.v1", Subject),
+    ("chio.commerce.provider-passport.v1", Subject),
+    ("chio.commerce.reputation-snapshot.v1", Subject),
+    ("chio.commerce.federation-trust-bundle.v1", Subject),
+    ("chio.commerce.order-passport.v1", Subject),
+    ("chio.commerce.reservation-receipt.v1", Subject),
+    ("chio.commerce.escrow-acceptance.v1", Subject),
+    ("chio.commerce.provider-discovery-snapshot.v1", Subject),
+    ("chio.commerce.provider-selection-report.v1", Subject),
+    ("chio.commerce.sla-commitment.v1", Subject),
+    ("chio.commerce.sla-performance-report.v1", Subject),
+    ("chio.risk.comptroller-report.v1", Subject),
+    ("chio.risk.collateral-position-report.v1", Subject),
+    ("chio.risk.guarantee-decision.v1", Subject),
+    ("chio.risk.adjudication-jurisdiction-receipt.v1", Subject),
+    ("chio.finding.pool-debit-authorization.v1", Subject),
+    ("chio.credit.bond.v1", Subject),
+    ("chio.credit.capital-allocation.v1", Subject),
+    ("chio.credit.capital-authority-step-proof.v1", Subject),
+    ("chio.credit.capital-book.v1", Subject),
+    ("chio.credit.capital-instruction.v1", Subject),
+    ("chio.credit.exposure-ledger.v1", Subject),
+    ("chio.credit.facility.v1", Subject),
+    ("chio.credit.iou-envelope.v1", Subject),
+    ("chio.credit.loss-lifecycle.v1", Subject),
+    ("chio.credit.provider-risk-package.v1", Subject),
+    ("chio.credit.scorecard.v1", Subject),
+    ("chio.finding.anchor-checkpoint-publication.v1", Subject),
+    ("chio.finding.audit-seed-witness.v1", Subject),
+    ("chio.finding.bond-store-snapshot.v1", Subject),
+    ("chio.finding.current-listing-assertion.v1", Subject),
+    ("chio.finding.hosted-api-key-lifecycle.v1", Subject),
+    ("chio.finding.hosted-canary-observation.v1", Subject),
+    ("chio.finding.operator-purchase-job.v1", Subject),
+    ("chio.finding.status-intent-submission.v1", Subject),
+    ("chio.finding.voluntary-retraction-receipt.v1", Subject),
+    ("chio.finding.hosted-principal-lifecycle.v1", Subject),
+    ("chio.finding.hosted.aggregate-checkpoint.v1", Subject),
+    ("chio.finding.hosted-sqlite-import-batch.v1", Subject),
+    ("chio.finding.hosted-replication-event.v1", Subject),
+    (
+        "chio.finding.hosted-principal-replication-event.v1",
+        Subject,
+    ),
+    ("chio.finding.hosted-replication-check.v1", Subject),
+    ("chio.finding.hosted-authority-transition.v1", Subject),
+    ("chio.finding.hosted-journal-checkpoint.v1", Subject),
+    ("chio.finding.hosted-archive-manifest.v1", Subject),
+    ("chio.finding.hosted-legal-hold.v1", Subject),
+    ("chio.finding.hosted-restore-verification.v1", Subject),
+    ("chio.finding.hosted-quota-alert.v1", Subject),
+    ("chio.finding.hosted-gc-receipt.v1", Subject),
+    ("chio.finding.worker-capability.v1", Subject),
+    ("chio.finding.worker-attested-result.v1", Subject),
+    // QuorumMember: One quorum member's signature and its roster consent.
+    ("chio.quorum.authorization.v1", QuorumMember),
+    ("chio.quorum.roster-acceptance.v1", QuorumMember),
+    // EpochAnchor: Quorum epoch checkpoints.
+    ("chio.quorum.epoch-checkpoint.v1", EpochAnchor),
+    // SlotAnchor: Quorum authorization-slot checkpoints.
+    ("chio.quorum.authorization-slot-checkpoint.v1", SlotAnchor),
+    // TransportAuth: Federation transport peer authentication.
+    ("chio.federation.transport.peer-auth.v1", TransportAuth),
+    // FederationIdentity: The organisation's federation identity key.
+    ("chio.federation-kernel-handshake.v1", FederationIdentity),
+    ("chio.iroh.transport-endorsement.v1", FederationIdentity),
+    (
+        "chio.federation-open-admission-policy.v1",
+        FederationIdentity,
+    ),
+    ("chio.federation-policy.v1", FederationIdentity),
+    // DirectoryIssuer: Federation peer directory bundles.
+    (
+        "chio.federation.transport.iroh.peer-directory-bundle.v1",
+        DirectoryIssuer,
+    ),
+    // ReleaseBuilder: Release manifests, signed by the release builder key only.
+    ("chio.release-manifest.v1", ReleaseBuilder),
+    // GovernanceAuthority: Governance receipts.
+    ("chio.governance-receipt.v1", GovernanceAuthority),
+    // OperatorConfig: Operator configuration that checks other roles' keys.
+    ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
+    ("chio.runtime.pheromone-policy.v1", OperatorConfig),
+    ("chio.runtime.peer-weights.v1", OperatorConfig),
+    ("chio.pheromone.query-report.v1", OperatorConfig),
+    ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
+    ("chio.root-policy.v1", OperatorConfig),
+];
+
+/// Schema ids every wrapper role may sign, each only about the custody of
+/// the signing key itself (`ensure_own_custody_statement`). The two exempt
+/// roles refuse them. Neither id has a row in [`SCHEMA_ROLES`].
+pub(crate) const ANY_ROLE_SCHEMAS: &[&str] = &[
+    "chio.key-log.key-authorization.v1",
+    "chio.keyring.artifact-signature.v1",
+];
+
+/// The role that may sign `schema_id`, or `None` when the id has no row.
+/// Returns `None` for the two any-role ids.
+#[must_use]
+pub fn registered_wrapper_schema_role(schema_id: &str) -> Option<AuthorityRole> {
+    SCHEMA_ROLES
+        .iter()
+        .find(|(id, _)| *id == schema_id)
+        .map(|(_, role)| *role)
+}
+
+/// Whether `schema_id` is one of the two any-role ids.
+#[must_use]
+pub(crate) fn is_any_role_schema(schema_id: &str) -> bool {
+    ANY_ROLE_SCHEMAS.contains(&schema_id)
+}
+
+/// Every row of the schema-to-role table, for audits and tests.
+#[must_use]
+pub fn schema_role_rows() -> &'static [(&'static str, AuthorityRole)] {
+    SCHEMA_ROLES
+}
+
+/// The any-role schema ids, for audits and tests.
+#[must_use]
+pub fn any_role_schemas() -> &'static [&'static str] {
+    ANY_ROLE_SCHEMAS
+}

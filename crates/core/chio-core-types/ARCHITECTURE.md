@@ -41,6 +41,15 @@ take the pinned key and the expected schema id from the caller. JWS signing
 inputs and DSSE pre-authentication encoding are the only bytes signed without
 the wrapper, through `SigningMessage::exempt` and `verify_exempt` with a named
 `ExemptFormat`.
+`KeySet` is the verifier's map from `KeyId` to `PublicKey`; it recomputes
+every id and fails closed on any inconsistent entry. `RoleSigner` wraps a
+`Signer` with one `AuthorityRole`. It checks each wrapper's schema digest
+against the role's rows in `signed_artifact/roles.rs` (plus the two any-role
+key-custody schemas) and refuses without calling the inner signer; a verifier
+applies the same table through `ensure_schema_role`. Root seals are
+SLH-DSA-SHA2-256s signatures made off-host; `verify_seal` checks one over a
+wrapper under a pinned `SealPublicKey`, whose `KeyId` uses the `rpk1` kind so
+it never equals a signing key's id.
 Consumers can retain the canonical body without rebuilding it.
 Capability attenuation compares a child scope with the parent scope.
 Delegation-chain helpers additionally operate on signed link sequences.
@@ -66,7 +75,9 @@ Feature selection alone supplies no certification or operational acceptance.
 
 Serde represents typed wire data; serde_json parses and constructs JSON values.
 aws-lc-rs signs and verifies ML-DSA-87 on hosted `std` builds; RustCrypto
-`ml-dsa` does so without `std` and on wasm32. SHA-2 supplies digest operations.
+`ml-dsa` does so without `std` and on wasm32. RustCrypto `slh-dsa` verifies
+SLH-DSA-SHA2-256s seals; no signing entry point of it is called outside tests.
+SHA-2 supplies digest operations.
 Ryu supports canonical number formatting; hex supplies wire digest encoding.
 Zeroize supports secret-buffer handling.
 `chio-security-types` supplies shared security contract types.

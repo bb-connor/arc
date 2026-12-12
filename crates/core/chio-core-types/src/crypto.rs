@@ -31,6 +31,16 @@
 //!
 //! A [`Keypair`] keeps its 32-byte FIPS 204 seed, zeroized on drop, and the
 //! backend key expanded from that seed. The seed is the only exported form.
+//!
+//! # Key sets, roles and seals
+//!
+//! A [`KeySet`] holds keys that travel beside a signed body, indexed by ids
+//! recomputed from their bytes. An [`AuthorityRole`] names one job a key
+//! does; a [`RoleSigner`] signs only the schema ids the schema-to-role table
+//! gives its role, and verifiers check the same table with
+//! [`ensure_schema_role`]. Seals ([`SealPublicKey`], [`SealSignature`]) are
+//! SLH-DSA-SHA2-256s over a wrapper, made by OpenSSL elsewhere and only
+//! verified here ([`verify_seal`]).
 
 #[cfg(not(target_has_atomic = "ptr"))]
 use alloc::boxed::Box as Shared;
@@ -61,6 +71,9 @@ mod encoding;
 #[cfg(feature = "kat")]
 pub mod kat;
 mod key_id;
+mod key_set;
+mod role;
+mod seal;
 mod suite;
 mod wire;
 mod wrapper;
@@ -70,8 +83,17 @@ use backend_awslc as backend;
 #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
 use backend_portable as backend;
 
+pub use crate::signed_artifact::registered_wrapper_schema_role;
 pub use key_id::KeyId;
-pub use suite::{PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEED_LEN, SIGNATURE_LEN, SIGNATURE_TEXT_LEN};
+pub use key_set::{KeyResolver, KeySet};
+pub use role::{
+    ensure_own_custody_statement, ensure_schema_role, AuthorityRole, RoleKeyResolver, RoleSigner,
+};
+pub use seal::{verify_seal, verify_sealed, SealPublicKey, SealSignature};
+pub use suite::{
+    PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEAL_PUBLIC_KEY_LEN, SEAL_PUBLIC_KEY_TEXT_LEN,
+    SEAL_SIGNATURE_LEN, SEAL_SIGNATURE_TEXT_LEN, SEED_LEN, SIGNATURE_LEN, SIGNATURE_TEXT_LEN,
+};
 pub use wrapper::{
     assemble_wrapper, ExemptFormat, SigningMessage, SigningWrapper, SIGNING_WRAPPER_LEN,
     SIGNING_WRAPPER_PREFIX,

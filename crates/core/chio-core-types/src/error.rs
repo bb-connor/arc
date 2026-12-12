@@ -101,6 +101,19 @@ pub enum Error {
 
     #[cfg_attr(feature = "std", error("threshold approval refused: {0}"))]
     ThresholdApprovalRefused(crate::capability::threshold_approval::ThresholdApprovalRefusal),
+
+    /// The role may not sign, or be trusted for, this schema id or exempt
+    /// format.
+    #[cfg_attr(feature = "std", error("role {role} may not sign this schema"))]
+    RoleRefusedSchema { role: crate::crypto::AuthorityRole },
+
+    /// The own-custody check was asked about a schema id outside the two
+    /// any-role key-custody schemas.
+    #[cfg_attr(
+        feature = "std",
+        error("schema id {schema_id} is not an own-custody statement schema")
+    )]
+    NotOwnCustodySchema { schema_id: String },
 }
 
 // `From<serde_json::Error>` is emitted by `#[from]` under the `std` feature.
@@ -161,6 +174,13 @@ impl core::fmt::Display for Error {
             Error::SignerKeyMismatch => write!(f, "signer key does not match the pinned key"),
             Error::ThresholdApprovalRefused(refusal) => {
                 write!(f, "threshold approval refused: {refusal}")
+            }
+            Error::RoleRefusedSchema { role } => write!(f, "role {role} may not sign this schema"),
+            Error::NotOwnCustodySchema { schema_id } => {
+                write!(
+                    f,
+                    "schema id {schema_id} is not an own-custody statement schema"
+                )
             }
         }
     }

@@ -87,10 +87,13 @@ pub use canonical::{
     canonical_json_string_from_str, canonicalize, CanonicalBytes, CanonicalJsonWitness,
 };
 pub use crypto::{
-    sha256_hex, sha256_hex_bytes, sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes,
-    sign_wrapped_for_identity, verify_exempt, verify_wrapped, verify_wrapped_bytes,
-    verify_wrapper, ExemptFormat, KeyId, Keypair, PublicKey, Signature, Signer, SigningMessage,
-    SigningOutcome, SigningWrapper, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEED_LEN, SIGNATURE_LEN,
+    ensure_own_custody_statement, ensure_schema_role, sha256_hex, sha256_hex_bytes,
+    sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity,
+    verify_exempt, verify_seal, verify_sealed, verify_wrapped, verify_wrapped_bytes,
+    verify_wrapper, AuthorityRole, ExemptFormat, KeyId, KeyResolver, KeySet, Keypair, PublicKey,
+    RoleKeyResolver, RoleSigner, SealPublicKey, SealSignature, Signature, Signer, SigningMessage,
+    SigningOutcome, SigningWrapper, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEAL_PUBLIC_KEY_LEN,
+    SEAL_PUBLIC_KEY_TEXT_LEN, SEAL_SIGNATURE_LEN, SEAL_SIGNATURE_TEXT_LEN, SEED_LEN, SIGNATURE_LEN,
     SIGNATURE_TEXT_LEN, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
 };
 pub use declassification::{SignedDeclassificationGrant, CHIO_DECLASSIFICATION_GRANT_SCHEMA};
@@ -144,8 +147,8 @@ pub use session::{
 };
 pub use signed_artifact::{
     built_in_signed_artifact_registry, is_supported_signed_artifact_schema,
-    registered_wrapper_schema, validate_signed_artifact_schema, SignedArtifactSchemaEntry,
-    CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA, CHIO_ANCHOR_BATCH_V1_SCHEMA,
+    registered_wrapper_schema, registered_wrapper_schema_role, validate_signed_artifact_schema,
+    SignedArtifactSchemaEntry, CHIO_AGENT_WEB_PROOF_ENVELOPE_SCHEMA, CHIO_ANCHOR_BATCH_V1_SCHEMA,
     CHIO_ANCHOR_INCLUSION_PROOF_V1_SCHEMA, CHIO_ANCHOR_PROOF_BUNDLE_V1_SCHEMA,
     CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA, CHIO_CREDIT_FACILITY_BIND_V1_SCHEMA,
     CHIO_FACTOR_ASSIGNMENT_ACKNOWLEDGEMENT_V1_SCHEMA, CHIO_FACTOR_ASSIGNMENT_AGREEMENT_V1_SCHEMA,

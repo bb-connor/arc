@@ -1,0 +1,915 @@
+//! `AuthorityRole`, `RoleSigner` and the schema-to-role table.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use chio_core_types::crypto::{
+    ensure_own_custody_statement, ensure_schema_role, registered_wrapper_schema_role, sign_wrapped,
+    AuthorityRole, ExemptFormat, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
+    SigningOutcome,
+};
+use chio_core_types::signed_artifact::{any_role_schemas, schema_role_rows};
+use chio_core_types::{Error, Result, KNOWN_SIGNED_ARTIFACT_SCHEMAS};
+use chio_test_support::prelude::*;
+
+const KEY_AUTHORIZATION: &str = "chio.key-log.key-authorization.v1";
+const KEYRING_ARTIFACT_SIGNATURE: &str = "chio.keyring.artifact-signature.v1";
+const JWS: &[u8] = b"eyJhbGciOiJNTC1EU0EtODcifQ.aGVsbG8gY2hpbw";
+const PAE: &[u8] = b"DSSEv1 4 type 2 {}";
+
+/// `chio.bedrock.iam-principals.v1` joins this list, as a seventh row, in
+/// the change after main registers it.
+const OPERATOR_CONFIG_SCHEMAS: [&str; 6] = [
+    "chio.runtime.verifier-trust-bundle.v1",
+    "chio.runtime.pheromone-policy.v1",
+    "chio.runtime.peer-weights.v1",
+    "chio.pheromone.query-report.v1",
+    "chio.mcp.cage-launch-policy.v1",
+    "chio.root-policy.v1",
+];
+
+/// A signer that counts how often it is asked to sign.
+struct Counting {
+    key: Keypair,
+    calls: AtomicUsize,
+}
+
+impl Counting {
+    fn new(seed: u8) -> Arc<Self> {
+        Arc::new(Self {
+            key: Keypair::from_seed(&[seed; 32]),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl Signer for Counting {
+    fn public_key(&self) -> Result<PublicKey> {
+        Ok(self.key.public_key())
+    }
+
+    fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Signer::sign(&self.key, message)
+    }
+}
+
+fn role_signer(role: AuthorityRole) -> (RoleSigner, Arc<Counting>) {
+    let inner = Counting::new(0x42);
+    let shared: Arc<dyn Signer> = inner.clone();
+    (RoleSigner::new(role, shared), inner)
+}
+
+/// Whether `role` signs a wrapper under `schema_id`. Any error other than
+/// the role refusal fails the test.
+fn signs(role: AuthorityRole, schema_id: &str) -> bool {
+    let (signer, inner) = role_signer(role);
+    assert_eq!(signer.role(), role);
+    match sign_wrapped(&signer, schema_id, &serde_json::json!({"k": 1})) {
+        Ok((outcome, _)) => {
+            assert_eq!(outcome.public_key, inner.key.public_key());
+            assert_eq!(inner.calls(), 1);
+            true
+        }
+        Err(Error::RoleRefusedSchema { role: refused }) => {
+            assert_eq!(refused, role);
+            assert_eq!(
+                inner.calls(),
+                0,
+                "a refused schema never reaches the signer"
+            );
+            false
+        }
+        Err(error) => panic!("{role} under {schema_id}: unexpected error {error}"),
+    }
+}
+
+/// Whether `role` signs `bytes` of the exempt `format`.
+fn signs_exempt(role: AuthorityRole, format: ExemptFormat, bytes: &[u8]) -> bool {
+    let (signer, inner) = role_signer(role);
+    let message = SigningMessage::exempt(format, bytes).test_unwrap();
+    match signer.sign(message) {
+        Ok(_) => {
+            assert_eq!(inner.calls(), 1);
+            true
+        }
+        Err(Error::RoleRefusedSchema { role: refused }) => {
+            assert_eq!(refused, role);
+            assert_eq!(inner.calls(), 0);
+            false
+        }
+        Err(error) => panic!("{role} over {format:?}: unexpected error {error}"),
+    }
+}
+
+fn wrapper_roles() -> impl Iterator<Item = AuthorityRole> {
+    AuthorityRole::ALL
+        .into_iter()
+        .filter(|role| !role.is_exempt())
+}
+
+fn exempt_roles() -> [AuthorityRole; 2] {
+    [AuthorityRole::ExemptJws, AuthorityRole::ExemptDsse]
+}
+
+/// The schema ids `role` has a row for.
+fn rows_of(role: AuthorityRole) -> BTreeSet<&'static str> {
+    schema_role_rows()
+        .iter()
+        .filter(|(_, row_role)| *row_role == role)
+        .map(|(schema_id, _)| *schema_id)
+        .collect()
+}
+
+/// Assert `schema_id` has no row: no role signs it and no role is trusted
+/// for it.
+fn assert_no_role(schema_id: &str) {
+    assert_eq!(
+        registered_wrapper_schema_role(schema_id),
+        None,
+        "{schema_id}"
+    );
+    for role in AuthorityRole::ALL {
+        assert!(
+            matches!(
+                ensure_schema_role(schema_id, role),
+                Err(Error::RoleRefusedSchema { role: refused }) if refused == role
+            ),
+            "{role} is trusted for {schema_id}"
+        );
+    }
+    if KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id) {
+        for role in AuthorityRole::ALL {
+            assert!(!signs(role, schema_id), "{role} signs {schema_id}");
+        }
+    }
+}
+
+#[test]
+fn role_signs_its_own_schema() {
+    assert!(signs(AuthorityRole::Receipt, "chio.receipt.v1"));
+    assert!(signs(AuthorityRole::Capability, "chio.capability.v1"));
+    assert!(signs(
+        AuthorityRole::Checkpoint,
+        "chio.checkpoint_statement.v1"
+    ));
+    assert!(signs(AuthorityRole::Manifest, "chio.manifest.v1"));
+    for (schema_id, role) in schema_role_rows() {
+        assert_eq!(ensure_schema_role(schema_id, *role).ok(), Some(()));
+        assert_eq!(registered_wrapper_schema_role(schema_id), Some(*role));
+    }
+}
+
+#[test]
+fn role_refuses_another_roles_schema_without_calling_the_inner_signer() {
+    assert!(!signs(AuthorityRole::Receipt, "chio.capability.v1"));
+    assert!(!signs(AuthorityRole::Capability, "chio.receipt.v1"));
+    assert!(!signs(
+        AuthorityRole::Subject,
+        "chio.checkpoint_statement.v1"
+    ));
+    assert!(matches!(
+        ensure_schema_role("chio.capability.v1", AuthorityRole::Receipt),
+        Err(Error::RoleRefusedSchema {
+            role: AuthorityRole::Receipt
+        })
+    ));
+}
+
+#[test]
+fn role_refuses_a_schema_with_no_row() {
+    // Registered ids the body freeze has not assigned yet.
+    for schema_id in [
+        "chio.anchor_batch.v1",
+        "chio.frost.authorization.v1",
+        "chio.passkey-capability.v1",
+        "chio.policy.bundle.v1",
+    ] {
+        assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id));
+        assert_no_role(schema_id);
+    }
+}
+
+#[test]
+fn receipt_role_refuses_execution_nonce_schemas() {
+    for schema_id in [
+        "chio.execution_nonce.v1",
+        "chio.operation_execution_nonce.v1",
+        "chio.caller-dispatch-authorization.v1",
+    ] {
+        assert!(!signs(AuthorityRole::Receipt, schema_id), "{schema_id}");
+    }
+}
+
+#[test]
+fn dispatch_role_signs_them() {
+    let expected: BTreeSet<&str> = [
+        "chio.execution_nonce.v1",
+        "chio.operation_execution_nonce.v1",
+        "chio.caller-dispatch-authorization.v1",
+    ]
+    .into_iter()
+    .collect();
+    for schema_id in &expected {
+        assert!(signs(AuthorityRole::Dispatch, schema_id), "{schema_id}");
+    }
+    assert_eq!(rows_of(AuthorityRole::Dispatch), expected);
+}
+
+#[test]
+fn exempt_roles_refuse_every_wrapper() {
+    for role in exempt_roles() {
+        assert!(rows_of(role).is_empty());
+        for schema_id in [
+            "chio.receipt.v1",
+            "chio.capability.v1",
+            "chio.dpop_proof.v1",
+        ] {
+            assert!(!signs(role, schema_id), "{role} signs {schema_id}");
+        }
+        for schema_id in KNOWN_SIGNED_ARTIFACT_SCHEMAS {
+            assert!(ensure_schema_role(schema_id, role).is_err());
+        }
+    }
+}
+
+#[test]
+fn wrapper_roles_refuse_exempt_formats() {
+    for role in wrapper_roles() {
+        assert!(
+            !signs_exempt(role, ExemptFormat::JwsSigningInput, JWS),
+            "{role}"
+        );
+        assert!(!signs_exempt(role, ExemptFormat::DssePae, PAE), "{role}");
+    }
+}
+
+#[test]
+fn exempt_jws_role_refuses_dsse_and_the_reverse() {
+    assert!(signs_exempt(
+        AuthorityRole::ExemptJws,
+        ExemptFormat::JwsSigningInput,
+        JWS
+    ));
+    assert!(!signs_exempt(
+        AuthorityRole::ExemptJws,
+        ExemptFormat::DssePae,
+        PAE
+    ));
+    assert!(signs_exempt(
+        AuthorityRole::ExemptDsse,
+        ExemptFormat::DssePae,
+        PAE
+    ));
+    assert!(!signs_exempt(
+        AuthorityRole::ExemptDsse,
+        ExemptFormat::JwsSigningInput,
+        JWS
+    ));
+}
+
+#[test]
+fn release_builder_refuses_tool_manifests_and_manifest_refuses_release_manifests() {
+    assert!(signs(
+        AuthorityRole::ReleaseBuilder,
+        "chio.release-manifest.v1"
+    ));
+    assert!(!signs(AuthorityRole::ReleaseBuilder, "chio.manifest.v1"));
+    assert!(signs(AuthorityRole::Manifest, "chio.manifest.v1"));
+    assert!(!signs(AuthorityRole::Manifest, "chio.release-manifest.v1"));
+}
+
+#[test]
+fn transport_auth_and_cluster_peer_refuse_each_others_schema() {
+    let peer_auth = "chio.federation.transport.peer-auth.v1";
+    let cluster = "chio.cluster.peer-signature.v1";
+    assert!(signs(AuthorityRole::TransportAuth, peer_auth));
+    assert!(!signs(AuthorityRole::TransportAuth, cluster));
+    assert!(signs(AuthorityRole::ClusterPeer, cluster));
+    assert!(!signs(AuthorityRole::ClusterPeer, peer_auth));
+}
+
+#[test]
+fn epoch_anchor_and_slot_anchor_refuse_each_others_schema() {
+    let epoch = "chio.quorum.epoch-checkpoint.v1";
+    let slot = "chio.quorum.authorization-slot-checkpoint.v1";
+    assert!(signs(AuthorityRole::EpochAnchor, epoch));
+    assert!(!signs(AuthorityRole::EpochAnchor, slot));
+    assert!(signs(AuthorityRole::SlotAnchor, slot));
+    assert!(!signs(AuthorityRole::SlotAnchor, epoch));
+}
+
+#[test]
+fn anchors_refuse_checkpoint_statements() {
+    for role in [AuthorityRole::EpochAnchor, AuthorityRole::SlotAnchor] {
+        assert!(!signs(role, "chio.checkpoint_statement.v1"), "{role}");
+        assert!(!signs(role, "chio.key-log.checkpoint.v1"), "{role}");
+    }
+}
+
+#[test]
+fn key_log_operator_signs_exactly_its_three_schemas() {
+    let expected: BTreeSet<&str> = [
+        "chio.key-log.checkpoint.v1",
+        "chio.key-log.activation-commit.v1",
+        "chio.key-log.enterprise-receipt.v1",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(rows_of(AuthorityRole::KeyLogOperator), expected);
+    for schema_id in &expected {
+        assert!(
+            signs(AuthorityRole::KeyLogOperator, schema_id),
+            "{schema_id}"
+        );
+    }
+    for schema_id in [
+        "chio.key-log.event.v1",
+        "chio.key-log.audit-readiness.v1",
+        "chio.key-log.witness-readiness.v1",
+    ] {
+        assert!(
+            !signs(AuthorityRole::KeyLogOperator, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn key_log_auditor_signs_audit_readiness_only() {
+    let expected: BTreeSet<&str> = ["chio.key-log.audit-readiness.v1"].into_iter().collect();
+    assert_eq!(rows_of(AuthorityRole::KeyLogAuditor), expected);
+    assert!(signs(
+        AuthorityRole::KeyLogAuditor,
+        "chio.key-log.audit-readiness.v1"
+    ));
+    for schema_id in [
+        "chio.key-log.checkpoint.v1",
+        "chio.key-log.witness-readiness.v1",
+        "chio.key-log.event.v1",
+    ] {
+        assert!(
+            !signs(AuthorityRole::KeyLogAuditor, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn recovery_signs_the_key_log_event_and_operator_does_not() {
+    assert!(signs(AuthorityRole::Recovery, "chio.key-log.event.v1"));
+    assert!(!signs(
+        AuthorityRole::KeyLogOperator,
+        "chio.key-log.event.v1"
+    ));
+    assert_eq!(
+        registered_wrapper_schema_role("chio.key-log.event.v1"),
+        Some(AuthorityRole::Recovery)
+    );
+}
+
+#[test]
+fn federation_identity_signs_handshake_and_transport_endorsement() {
+    for schema_id in [
+        "chio.federation-kernel-handshake.v1",
+        "chio.iroh.transport-endorsement.v1",
+    ] {
+        assert!(
+            signs(AuthorityRole::FederationIdentity, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn federation_identity_and_transport_auth_refuse_each_others_schema() {
+    assert!(!signs(
+        AuthorityRole::FederationIdentity,
+        "chio.federation.transport.peer-auth.v1"
+    ));
+    for schema_id in [
+        "chio.federation-kernel-handshake.v1",
+        "chio.iroh.transport-endorsement.v1",
+    ] {
+        assert!(
+            !signs(AuthorityRole::TransportAuth, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn every_wrapper_role_signs_the_key_authorization() {
+    for role in wrapper_roles() {
+        assert!(signs(role, KEY_AUTHORIZATION), "{role}");
+        assert_eq!(ensure_schema_role(KEY_AUTHORIZATION, role).ok(), Some(()));
+    }
+}
+
+#[test]
+fn exempt_roles_refuse_the_key_authorization() {
+    for role in exempt_roles() {
+        assert!(!signs(role, KEY_AUTHORIZATION), "{role}");
+        assert!(ensure_schema_role(KEY_AUTHORIZATION, role).is_err());
+    }
+}
+
+#[test]
+fn every_wrapper_role_signs_the_keyring_artifact_signature() {
+    for role in wrapper_roles() {
+        assert!(signs(role, KEYRING_ARTIFACT_SIGNATURE), "{role}");
+        assert_eq!(
+            ensure_schema_role(KEYRING_ARTIFACT_SIGNATURE, role).ok(),
+            Some(())
+        );
+    }
+}
+
+#[test]
+fn exempt_roles_refuse_the_keyring_artifact_signature() {
+    for role in exempt_roles() {
+        assert!(!signs(role, KEYRING_ARTIFACT_SIGNATURE), "{role}");
+        assert!(ensure_schema_role(KEYRING_ARTIFACT_SIGNATURE, role).is_err());
+    }
+}
+
+#[test]
+fn any_role_set_has_exactly_two_schemas_and_no_table_row() {
+    assert_eq!(
+        any_role_schemas(),
+        &[KEY_AUTHORIZATION, KEYRING_ARTIFACT_SIGNATURE]
+    );
+    for schema_id in any_role_schemas() {
+        assert_eq!(registered_wrapper_schema_role(schema_id), None);
+        assert!(schema_role_rows().iter().all(|(id, _)| id != schema_id));
+        assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(schema_id));
+    }
+}
+
+#[test]
+fn own_custody_key_authorization_refuses_another_keys_id() {
+    let signer = Keypair::from_seed(&[1; 32]).public_key();
+    let other = Keypair::from_seed(&[2; 32]).public_key();
+    assert_eq!(
+        ensure_own_custody_statement(KEY_AUTHORIZATION, &signer.id(), &signer).ok(),
+        Some(())
+    );
+    assert!(matches!(
+        ensure_own_custody_statement(KEY_AUTHORIZATION, &other.id(), &signer),
+        Err(Error::SignerKeyMismatch)
+    ));
+}
+
+#[test]
+fn own_custody_artifact_signature_refuses_another_keys_id() {
+    let signer = Keypair::from_seed(&[3; 32]).public_key();
+    let other = Keypair::from_seed(&[4; 32]).public_key();
+    assert_eq!(
+        ensure_own_custody_statement(KEYRING_ARTIFACT_SIGNATURE, &signer.id(), &signer).ok(),
+        Some(())
+    );
+    assert!(matches!(
+        ensure_own_custody_statement(KEYRING_ARTIFACT_SIGNATURE, &other.id(), &signer),
+        Err(Error::SignerKeyMismatch)
+    ));
+}
+
+#[test]
+fn own_custody_helper_refuses_a_schema_outside_the_set() {
+    let signer = Keypair::from_seed(&[5; 32]).public_key();
+    // One id with a row, one registered without a row, one unregistered.
+    for schema_id in [
+        "chio.receipt.v1",
+        "chio.anchor_batch.v1",
+        "chio.not-registered.v1",
+    ] {
+        assert!(
+            matches!(
+                ensure_own_custody_statement(schema_id, &signer.id(), &signer),
+                Err(Error::NotOwnCustodySchema { schema_id: ref refused }) if refused == schema_id
+            ),
+            "{schema_id}"
+        );
+    }
+    assert_eq!(
+        registered_wrapper_schema_role("chio.receipt.v1"),
+        Some(AuthorityRole::Receipt)
+    );
+    assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&"chio.anchor_batch.v1"));
+    assert_eq!(registered_wrapper_schema_role("chio.anchor_batch.v1"), None);
+    assert!(!KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&"chio.not-registered.v1"));
+}
+
+/// CR-6 (ruled): the finding-pool mutation receipt is signed today as
+/// `chio.receipt.v1` with the finding-pool key. It gets its own schema id
+/// under FindingPool in a later wave; until then FindingPool may not sign
+/// the receipt schema, so that signing path is refused.
+#[test]
+fn finding_pool_refuses_the_receipt_schema_cr6() {
+    assert!(!signs(AuthorityRole::FindingPool, "chio.receipt.v1"));
+    assert_eq!(
+        registered_wrapper_schema_role("chio.receipt.v1"),
+        Some(AuthorityRole::Receipt)
+    );
+    assert!(!rows_of(AuthorityRole::FindingPool).contains("chio.receipt.v1"));
+}
+
+/// CR-7 (ruled): the Recover transition is signed today as
+/// `chio.authority-lifecycle.v1` by the recovery root. It gets its own
+/// schema id under Recovery in a later wave; until then the lifecycle id
+/// stays with Capability and Recovery may not sign it.
+#[test]
+fn recovery_refuses_the_authority_lifecycle_schema_cr7() {
+    assert!(!signs(
+        AuthorityRole::Recovery,
+        "chio.authority-lifecycle.v1"
+    ));
+    assert_eq!(
+        registered_wrapper_schema_role("chio.authority-lifecycle.v1"),
+        Some(AuthorityRole::Capability)
+    );
+}
+
+#[test]
+fn capability_refuses_the_governance_receipt_and_governance_authority_refuses_capability_schemas() {
+    assert!(!signs(
+        AuthorityRole::Capability,
+        "chio.governance-receipt.v1"
+    ));
+    for schema_id in rows_of(AuthorityRole::Capability) {
+        assert!(
+            !signs(AuthorityRole::GovernanceAuthority, schema_id),
+            "{schema_id}"
+        );
+    }
+    assert!(rows_of(AuthorityRole::Capability).contains("chio.capability-lease.v1"));
+    assert!(!signs(
+        AuthorityRole::GovernanceAuthority,
+        "chio.capability-lease.v1"
+    ));
+}
+
+#[test]
+fn governance_authority_signs_only_the_governance_receipt() {
+    let expected: BTreeSet<&str> = ["chio.governance-receipt.v1"].into_iter().collect();
+    assert_eq!(rows_of(AuthorityRole::GovernanceAuthority), expected);
+    assert!(signs(
+        AuthorityRole::GovernanceAuthority,
+        "chio.governance-receipt.v1"
+    ));
+}
+
+#[test]
+fn operator_config_signs_exactly_its_schemas() {
+    let expected: BTreeSet<&str> = OPERATOR_CONFIG_SCHEMAS.into_iter().collect();
+    assert_eq!(rows_of(AuthorityRole::OperatorConfig), expected);
+    for schema_id in OPERATOR_CONFIG_SCHEMAS {
+        assert!(
+            signs(AuthorityRole::OperatorConfig, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn capability_and_receipt_roles_refuse_each_operator_config_schema() {
+    for schema_id in OPERATOR_CONFIG_SCHEMAS {
+        for role in [AuthorityRole::Capability, AuthorityRole::Receipt] {
+            assert!(!signs(role, schema_id), "{role} signs {schema_id}");
+        }
+    }
+}
+
+#[test]
+fn operator_config_refuses_the_receipt_schema() {
+    assert!(!signs(AuthorityRole::OperatorConfig, "chio.receipt.v1"));
+}
+
+#[test]
+fn federation_identity_signs_the_two_federation_policy_schemas() {
+    for schema_id in [
+        "chio.federation-open-admission-policy.v1",
+        "chio.federation-policy.v1",
+    ] {
+        assert!(
+            signs(AuthorityRole::FederationIdentity, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn subject_signs_passport_presentation_responses_and_verifier_policy() {
+    for schema_id in [
+        "chio.agent-passport-presentation-response.v1",
+        "chio.financial-agent-passport-presentation-response.v1",
+        "chio.passport-verifier-policy.v1",
+    ] {
+        assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
+    }
+}
+
+#[test]
+fn subject_signs_the_key_binding_certificate() {
+    assert!(signs(
+        AuthorityRole::Subject,
+        "chio.key-binding-certificate.v1"
+    ));
+}
+
+#[test]
+fn portable_agent_passport_and_evidence_export_bundle_have_no_role() {
+    for schema_id in [
+        "chio.portable-agent-passport.v1",
+        "chio.enterprise.evidence-export-bundle.v1",
+    ] {
+        assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id));
+        assert_no_role(schema_id);
+    }
+}
+
+#[test]
+fn web3_settlement_dispatch_and_execution_receipt_have_no_role() {
+    for schema_id in [
+        "chio.web3-settlement-dispatch.v1",
+        "chio.web3-settlement-execution-receipt.v1",
+    ] {
+        assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id));
+        assert_no_role(schema_id);
+    }
+}
+
+#[test]
+fn receipt_role_signs_export_commitment_and_compliance_certificate() {
+    for schema_id in [
+        "chio.evidence_export_commitment.v1",
+        "chio.compliance.certificate.v1",
+    ] {
+        assert!(signs(AuthorityRole::Receipt, schema_id), "{schema_id}");
+    }
+}
+
+#[test]
+fn subject_signs_certify_check_and_workflow_receipt_and_receipt_role_refuses_the_workflow_receipt()
+{
+    assert!(signs(AuthorityRole::Subject, "chio.certify.check.v1"));
+    assert!(signs(AuthorityRole::Subject, "chio.workflow-receipt.v1"));
+    assert!(!signs(AuthorityRole::Receipt, "chio.workflow-receipt.v1"));
+}
+
+#[test]
+fn unsigned_tags_from_the_freeze_read_have_no_role() {
+    for schema_id in [
+        "chio.finding.effect.fee.v1",
+        "chio.finding.effect.seller-impair.v1",
+        "chio.finding.effect.challenge-bond.v1",
+        "chio.finding.effect.root-intent.v1",
+        "chio.finding.effect.retraction.v1",
+        "chio.finding.effect.anchor-evidence.v1",
+        "chio.evidence_export_manifest.v1",
+        "chio.certify.registry.v1",
+        "chio.certify.discovery-network.v1",
+        "chio.certify.discovery-metadata.v1",
+        "chio.certify.search.v1",
+        "chio.certify.transparency.v1",
+        "chio.certify.consume.v1",
+    ] {
+        assert_no_role(schema_id);
+    }
+}
+
+#[test]
+fn key_log_time_anchor_signs_only_its_schema() {
+    let expected: BTreeSet<&str> = ["chio.key-log.artifact-time-anchor.v1"]
+        .into_iter()
+        .collect();
+    assert_eq!(rows_of(AuthorityRole::KeyLogTimeAnchor), expected);
+    assert!(signs(
+        AuthorityRole::KeyLogTimeAnchor,
+        "chio.key-log.artifact-time-anchor.v1"
+    ));
+    assert!(!signs(
+        AuthorityRole::KeyLogTimeAnchor,
+        "chio.key-log.checkpoint.v1"
+    ));
+}
+
+#[test]
+fn directory_issuer_signs_only_its_schema() {
+    let bundle = "chio.federation.transport.iroh.peer-directory-bundle.v1";
+    let expected: BTreeSet<&str> = [bundle].into_iter().collect();
+    assert_eq!(rows_of(AuthorityRole::DirectoryIssuer), expected);
+    assert!(signs(AuthorityRole::DirectoryIssuer, bundle));
+}
+
+#[test]
+fn directory_issuer_and_federation_identity_refuse_each_others_schema() {
+    let bundle = "chio.federation.transport.iroh.peer-directory-bundle.v1";
+    assert!(!signs(AuthorityRole::FederationIdentity, bundle));
+    for schema_id in rows_of(AuthorityRole::FederationIdentity) {
+        assert!(
+            !signs(AuthorityRole::DirectoryIssuer, schema_id),
+            "{schema_id}"
+        );
+    }
+}
+
+#[test]
+fn unsigned_envelope_tags_have_no_role() {
+    for schema_id in [
+        "chio.key-log.audit-response.v1",
+        "chio.key-log.audit-ipc-response.v1",
+        "chio.key-log.witness-response.v1",
+        "chio.key-log.witness-ipc-response.v1",
+    ] {
+        assert!(!KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id));
+        assert_no_role(schema_id);
+    }
+}
+
+#[test]
+fn role_table_matches_the_card() {
+    use AuthorityRole::*;
+    let expected: BTreeMap<AuthorityRole, usize> = [
+        (Receipt, 11),
+        (Dispatch, 3),
+        (Capability, 9),
+        (Checkpoint, 1),
+        (ActiveResponse, 2),
+        (FindingPool, 1),
+        (Revocation, 3),
+        (KeyLogOperator, 3),
+        (KeyLogAuditor, 1),
+        (KeyLogWitness, 2),
+        (KeyLogTimeAnchor, 1),
+        (Recovery, 21),
+        (Manifest, 1),
+        (GuardModule, 1),
+        (CaptureFrame, 1),
+        (Swarm, 9),
+        (StopRoot, 1),
+        (ClusterPeer, 2),
+        (Subject, 149),
+        (QuorumMember, 2),
+        (EpochAnchor, 1),
+        (SlotAnchor, 1),
+        (TransportAuth, 1),
+        (FederationIdentity, 4),
+        (DirectoryIssuer, 1),
+        (ReleaseBuilder, 1),
+        (GovernanceAuthority, 1),
+        (OperatorConfig, 6),
+        (ExemptJws, 0),
+        (ExemptDsse, 0),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(expected.len(), AuthorityRole::ALL.len());
+    let mut actual: BTreeMap<AuthorityRole, usize> = AuthorityRole::ALL
+        .into_iter()
+        .map(|role| (role, 0))
+        .collect();
+    for (_, role) in schema_role_rows() {
+        *actual.entry(*role).or_default() += 1;
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(schema_role_rows().len(), 240);
+}
+
+#[test]
+fn role_signer_refuses_an_outcome_from_another_key() {
+    /// Reports one key as its identity and signs with another.
+    struct Swapping {
+        advertised: Keypair,
+        actual: Keypair,
+    }
+
+    impl Signer for Swapping {
+        fn public_key(&self) -> Result<PublicKey> {
+            Ok(self.advertised.public_key())
+        }
+
+        fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome> {
+            Signer::sign(&self.actual, message)
+        }
+    }
+
+    let inner: Arc<dyn Signer> = Arc::new(Swapping {
+        advertised: Keypair::from_seed(&[7; 32]),
+        actual: Keypair::from_seed(&[8; 32]),
+    });
+    let signer = RoleSigner::new(AuthorityRole::Receipt, inner);
+    assert!(matches!(
+        sign_wrapped(&signer, "chio.receipt.v1", &serde_json::json!({"k": 1})),
+        Err(Error::SignerKeyMismatch)
+    ));
+}
+
+#[test]
+fn no_schema_id_has_two_roles() {
+    let mut seen = BTreeMap::new();
+    for (schema_id, role) in schema_role_rows() {
+        if let Some(previous) = seen.insert(*schema_id, *role) {
+            panic!("{schema_id} has two rows: {previous} and {role}");
+        }
+    }
+    for schema_id in any_role_schemas() {
+        assert!(!seen.contains_key(schema_id), "{schema_id} is in both sets");
+    }
+}
+
+#[test]
+fn role_rows_name_registered_schema_ids_only() {
+    for (schema_id, role) in schema_role_rows() {
+        assert!(
+            KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(schema_id),
+            "{role} row names unregistered {schema_id}"
+        );
+    }
+    for schema_id in any_role_schemas() {
+        assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(schema_id));
+    }
+}
+
+#[test]
+#[ignore = "pq-cutover-freeze: role assignment for every schema id"]
+fn every_registered_schema_has_a_role() {
+    let missing: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS
+        .iter()
+        .copied()
+        .filter(|schema_id| {
+            registered_wrapper_schema_role(schema_id).is_none()
+                && !any_role_schemas().contains(schema_id)
+        })
+        .collect();
+    assert!(missing.is_empty(), "schema ids with no role: {missing:?}");
+}
+
+#[test]
+fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
+    let names = [
+        "receipt",
+        "dispatch",
+        "capability",
+        "checkpoint",
+        "active_response",
+        "finding_pool",
+        "revocation",
+        "key_log_operator",
+        "key_log_auditor",
+        "key_log_witness",
+        "key_log_time_anchor",
+        "recovery",
+        "manifest",
+        "guard_module",
+        "capture_frame",
+        "swarm",
+        "stop_root",
+        "cluster_peer",
+        "subject",
+        "quorum_member",
+        "epoch_anchor",
+        "slot_anchor",
+        "transport_auth",
+        "federation_identity",
+        "directory_issuer",
+        "release_builder",
+        "governance_authority",
+        "operator_config",
+        "exempt_jws",
+        "exempt_dsse",
+    ];
+    assert_eq!(names.len(), 30);
+    assert_eq!(AuthorityRole::ALL.len(), names.len());
+    let distinct: BTreeSet<AuthorityRole> = AuthorityRole::ALL.into_iter().collect();
+    assert_eq!(distinct.len(), 30);
+    for (role, name) in AuthorityRole::ALL.into_iter().zip(names) {
+        let json = format!("\"{name}\"");
+        assert_eq!(serde_json::to_string(&role).test_unwrap(), json);
+        assert_eq!(
+            serde_json::from_str::<AuthorityRole>(&json).test_unwrap(),
+            role
+        );
+        assert_eq!(role.as_str(), name);
+        assert_eq!(role.to_string(), name);
+    }
+    for unknown in [
+        "\"Receipt\"",
+        "\"root_seal\"",
+        "\"pki\"",
+        "\"exempt\"",
+        "\"receipt \"",
+        "\"\"",
+        "0",
+    ] {
+        assert!(
+            serde_json::from_str::<AuthorityRole>(unknown).is_err(),
+            "{unknown}"
+        );
+    }
+}
