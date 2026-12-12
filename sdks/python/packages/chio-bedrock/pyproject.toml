@@ -31,7 +31,7 @@ dependencies = [
 dev = [
     "mypy-boto3-bedrock-runtime>=1.40,<2",
     "mypy-boto3-marketplace-entitlement>=1.40,<2",
-    "mypy-boto3-marketplace-metering>=1.40,<2",
+    "mypy-boto3-meteringmarketplace>=1.40,<2",
 ]
 
 [tool.hatch.build.targets.wheel]
