@@ -71,6 +71,8 @@ A key, once listed, stays in every later version. `chio release directory seal -
 
 ### 3.3 High-water mark state file (shared with c9 and c11)
 
+For a release state record apply the exact C9 section 3.1 release-line grammar. Preserve the ASCII colon inside the npm or pypi field. The directory character rule is unchanged.
+
 One text file, default `${XDG_STATE_HOME:-$HOME/.local/state}/chio/release-state`, overridable by `--state <path>`. Line grammar, one record per line, LF, no blank lines, sorted by the first two fields:
 
 ```
@@ -91,7 +93,7 @@ release <root_key_id> <release_line> <sequence> <manifest_digest>
 |---|---|
 | `Cargo.toml` | `name = "chio-release"`, `publish = false`, workspace version, edition, rust-version, license, `[lints] workspace = true`, in the shape of `crates/tooling/chio-release-evidence/Cargo.toml` [V path exists]. Dependencies: `chio-core-types` (path), `serde`, `serde_json`, `thiserror`, `hex`, `sha2` (all workspace). Dev-dependencies: `chio-test-support`, `slh-dsa = "=0.2.0"` with its signing feature for test seals only (w1b section 7 does the same in test code), `proptest`, `tempfile`. No `openssl` crate (banned by `deny.toml` per master plan 8). |
 | `src/lib.rs` | `#![forbid(unsafe_code)]`; modules; re-exports. |
-| `src/text.rs` | The character rule of 3.1 and the strict grammar check shared by the directory and the manifest: `fn check_shipped_bytes(bytes) -> Result<(), ReleaseError>` = valid UTF-8, no byte outside the rule inside strings, and `canonical_json_bytes_from_str(text)? == bytes` (duplicate keys, non-I-JSON numbers and any non-canonical layout fail there [V `canonical.rs:140-175`]). |
+| `src/text.rs` | The character rule of 3.1 and the strict grammar check shared by the directory and the manifest: `fn check_shipped_bytes(bytes) -> Result<(), ReleaseError>` = valid UTF-8, no byte outside the rule inside strings (only manifest `release_line` has the separate C9 grammar), and `canonical_json_bytes_from_str(text)? == bytes` (duplicate keys, non-I-JSON numbers and any non-canonical layout fail there [V `canonical.rs:140-175`]). |
 | `src/directory.rs` | Types and verification below. |
 | `src/state.rs` | The state file of 3.3: `ReleaseState::load(path)`, `StagedStateUpdate`, `commit(self)`. |
 | `src/reason.rs` | `ReasonId`, a closed enum whose `as_str()` is the first token of every refusal message. The list is shared with c9 and c11 and is normative there. This card adds: `project_root_unpinned`, `input_missing`, `state_invalid`, `directory_not_canonical`, `directory_root_mismatch`, `directory_seal_invalid`, `directory_invalid`, `directory_rollback`, `directory_equivocation`. |

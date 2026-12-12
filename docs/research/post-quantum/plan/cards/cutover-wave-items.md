@@ -125,7 +125,7 @@ For the wave 3 card that holds `chio-settle` (master plan section 6, row 3). Wri
 
 ## Body freeze: acceptance additions (recorded by the plan steward, 2026-12-12)
 
-- The test-support list `PENDING_BODY_FREEZE_IDS` (introduced by w1b: four quorum ids, peer-auth, release-manifest, key-log key-authorization) is empty and deleted. Until then three registry parity tests skip only the ids in that list, and a fourth test asserts the list equals the set of known ids without a registry entry.
+- The test-support list `PENDING_BODY_FREEZE_IDS` (introduced by w1b: four quorum ids, peer-auth, release-manifest, key-log key-authorization) is empty and deleted. Clear peer-auth through the joint W4i removal and the release-manifest exception through C9 section 3.1 before W8. Require all ten dispositions in [X5](freeze-README.md). Until then three registry parity tests skip only the ids in that list, and a fourth test asserts the list equals the set of known ids without a registry entry.
 
 ## Body freeze: two questions from the w1b worker (read by the core author on `origin/main` `2949907fc5`, 2026-12-12)
 

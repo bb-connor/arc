@@ -4,6 +4,8 @@ Master plan section 6, Phase C ("release signing"), and section 5.6 (manifest, b
 
 Evidence tags as in card c8: **[V]** read on arc `origin/main` at `2949907fc5`; **[P]** plan or card file; **[U]** not verified. Nothing was built.
 
+**00:01 ET ruling.** Deliver section 3.1 schema, registry metadata, synthetic captures and role controls in the pre-W8 freeze. The branch below covers the remaining Phase C work only. Keep the production verifier, signing, ceremony and publication paused.
+
 ## 1. Goal
 
 On this branch `chio-release` defines the release manifest `chio.release-manifest.v1`: an RFC 8785 body that lists every artifact of one release with its SHA-256, SHA-512 and size, names its release line and a sequence number, and names the builder key, the seal key and the directory version it was made under. A release is valid only with two signatures over the manifest's own 152-byte wrapper: an ML-DSA-87 signature by an enrolled `release-builder` key and an SLH-DSA-SHA2-256s seal by an enrolled `release-seal` key, both looked up in a project key directory (card c8) that verifies under the pinned cold root. `chio release verify` refuses a manifest whose sequence is below the newest it has accepted for that release line, persisting that high-water mark. `chio release seal` can seal only a manifest that has already passed every other check, refuses a sequence the sealer has already sealed past, and verifies its own seal before writing it. A vector set covers every accept and refuse case, and card c11's shell verifier must agree with this one on every vector.
@@ -30,7 +32,7 @@ Members, in canonical order; no other member:
 | `builder_key_id` | 64 lowercase hex. The key that made `builder-sig`. |
 | `key_directory_version` | Integer `>= 1`. The directory version the release workflow read. The verifier requires the supplied directory's `version >= key_directory_version` (else `directory_stale`) and evaluates key status at this version (c8 3.1). |
 | `release_line` | `binaries`, `cpp`, or `npm:<slug>` / `pypi:<slug>` where `<slug>` is `fleet` or `[a-z0-9]+(-[a-z0-9]+)*`. Closed grammar. It names the sequence a release belongs to: one CLI, one SDK package, or one fleet. |
-| `release_tag` | The exact git tag, matching the tag grammar of `scripts/verify-release-identity.py:23-35` [V] for the line (`v<semver>`, `ts/[slug-]v<semver>`, `py/[slug-]v<semver>`, `cpp/v<semver>`). Must agree with `release_line` and `version`. |
+| `release_tag` | The exact git tag. At `2949907fc5`, `scripts/verify-release-identity.py:23-35` covers binaries, npm and pypi. C9 additionally defines the cpp form (`v<semver>`, `ts/[slug-]v<semver>`, `py/[slug-]v<semver>`, `cpp/v<semver>`). Must agree with `release_line` and `version`. |
 | `seal_key_id` | 64 lowercase hex. The key that must have made `seal`. |
 | `sequence` | Integer `1 <= sequence <= 2^53 - 1`. Strictly increasing per `release_line` over every manifest the project seals. |
 | `source_repository` | `bb-connor/arc` in the first release; pattern `[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+`. Signed text; verifiers do not compare it with anything. |
@@ -39,7 +41,11 @@ Members, in canonical order; no other member:
 
 Artifact entry members: `kind` (closed: `archive`, `homebrew-formula`, `sbom`, `sbom-report`, `native-report`, `oci-image-manifest`, `npm-tarball`, `wheel`, `sdist`, `cpp-archive`, `conan-archive`), `name` (the file name as attached to the GitHub release; for `oci-image-manifest`, `<registry>/<owner>/<image>` with no tag), `sha256` (64 hex; for `oci-image-manifest` the OCI manifest digest without `sha256:`), `sha512` (128 hex), `size` (integer `0 <= size <= 2^53 - 1`).
 
-The character rule of c8 3.1 applies to every string (`[A-Za-z0-9._+/-]*`), so c11 can check the grammar without a JSON parser. Artifact names on main already fit it: the draft checker refuses any other asset name [V `scripts/check-release-draft-assets.py:85-86`, regex `[A-Za-z0-9_.+-]+`].
+Apply the C8 ASCII character rule to all string values except the exact `release_line` field. Its full grammar is `(binaries|cpp|(npm|pypi):[a-z0-9]+(-[a-z0-9]+)*)`. Require a full byte match and exactly one ASCII colon for npm and pypi. Reject whitespace, NUL, Unicode substitutes and escapes. Do not widen other strings or directory fields. The state record must preserve the same line literally.
+
+**Shared controls for C9 and C11.** Read [line cases](../tools/release-line-cases.json) as ordered triples of line, tag and version. Use the declared version to construct the exact expected tag. Binary and C++ prefixes are empty and `cpp/`. For npm and pypi use `ts/` and `py/`. Append `<slug>-` only for a single package, then `v<version>`. Reserve `fleet` for the no-slug tag, following `release-npm.yml:8-9` and `release-pypi.yml:8-9` at the pinned base. Refuse a package named fleet that would share that line.
+
+Pre-W8 run `python3 -IBO docs/research/post-quantum/plan/tools/check-release-lines.py` from the repo root. This exercises the isolated grammar. In Phase C inject each triple into an otherwise valid canonical manifest and require both implementations to agree at step 8 before checking signatures. Mutate each other string member with a colon, including nested artifact fields, and reject. Test escaped and duplicate fields, unexpected keys, unsorted artifacts, trailing LF and noncanonical input separately. Keep all refusal paths free of state writes.
 
 Why `builder_key_id` and `seal_key_id` are in the body: the two signatures are over the same wrapper, so without them nothing ties a release to one builder key and one seal key, and any enrolled key's signature would do. With them, the keys are part of what both signatures cover, and the verifier checks each signature only under the key the body names (identity over bodies, never over signatures).
 
@@ -315,5 +321,5 @@ git grep -n $'\u2014' -- crates/tooling/chio-release   # prints nothing
 ## Steward rulings on the paused draft (2026-12-12)
 
 - **C9-1: accepted.** One sequence and high-water mark per release line, and a second manifest with the same sequence on that line is refused. The test `older_line_cannot_move_a_newer_lines_high_water_mark` pins that lines are independent.
-- This card stays a paused draft until Phase C resumes.
+- The production portion stays paused until Phase C. Apply the pre-W8 exception above.
 - **Added for security-properties row 40 (steward, 2026-12-12):** `manifest_without_a_builder_signature_or_without_a_seal_is_refused`, where either signature absent gives a refusal with its own reason id.

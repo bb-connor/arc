@@ -157,13 +157,18 @@ The generated schema on main admits `fixture` and `n` because `captured-4.json` 
 - delete `bbs_projection_version`, `bbs_signature` and `$defs/bbsReceiptSignature` (BBS deleted by lead ruling [R]);
 - no `disclosure` member (the ASSUMPTIONS ruling supersedes MASTER-PLAN 5.2's `disclosure { projection_version, message_count, root }` [R]).
 
-The receipt id is over `ChioReceiptIdInput`, which holds `kernel_key` and not the signature [V]; it now holds `signer`. Its domain is unchanged.
+The receipt ID uses `ChioReceiptIdInput` with `signer` replacing `kernel_key` and excludes the signature. Its domain is unchanged.
+
+**[N6](f2-disclosure.md) approved design, 00:01 ET.** For every N6-eligible receipt require `subject` as a KeyId in the flat record, signed body and `ChioReceiptIdInput`. Copy it from the verified effective `capability.subject` at issuance. The Receipt signer remains distinct in purpose. A capability ID, actor or metadata cannot supply a missing subject. Never backfill legacy records or grant presentation authority to subjectless receipts. Freeze presence rules for other receipt kinds with the producer owner before generating examples. The override below constrains the type only. Enforce N6 eligibility separately at issuance and verification.
+
+Test the same operation with two verified subjects and require different IDs. Reject a changed subject with stale ID or signature, including after persistence and reload. At presentation require the complete ordered recomputed receipt set, one independently pinned Subject proof, verified workflow and grant, audience and a short-lived verifier nonce with atomic durable single use. Reject mixed subjects, duplicates, subsets, reorder and replay. Hold buyer acceptance until these checks pass. The wire details and ordering convention remain proposals in N6.
 
 `receipt/receipt-body.schema.json` (Gen, 4,944 lines on main): the captured examples put whole tool-call parameter payloads, including old-format capability tokens, into the closed schema [V]. Overrides:
 
 ```json
 "overrides": {
   "/body/signer": {"$ref": "record.schema.json#/$defs/keyId"},
+  "/body/subject": {"$ref": "record.schema.json#/$defs/keyId"},
   "/body/action": {"$ref": "record.schema.json#/$defs/toolCallAction"},
   "/body/decision": {"$ref": "record.schema.json#/$defs/decision"},
   "/body/evidence/*": {"$ref": "record.schema.json#/$defs/guardEvidence"},
