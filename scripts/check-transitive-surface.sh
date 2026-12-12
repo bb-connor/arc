@@ -169,6 +169,7 @@ modules = [
     "django",
     "fastapi",
     "httpx",
+    "mcp",
     "pure25519",
     "pydantic",
     "pytest",
@@ -200,6 +201,7 @@ if [[ "${install_deps}" == "1" ]]; then
     "django>=5.2,<6" \
     "fastapi>=0.116,<1" \
     "httpx>=0.28,<1" \
+    "mcp>=1.28,<2" \
     "pure25519>=0.0.1" \
     "pydantic>=2.5,<3" \
     "pytest>=9.0.3,<10" \
