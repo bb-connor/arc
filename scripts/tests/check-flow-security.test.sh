@@ -87,7 +87,7 @@ def parse(source: str) -> dict[str, tuple[bool, list[str], list[str]]]:
 expected_counts = {
     "live admission ownership": 5,
     "frozen federation context": 18,
-    "frozen dispatch participant context": 48,
+    "frozen dispatch participant context": 51,
     "durable caller participant persistence": 3,
     "native compiled catalog identity": 2,
     "native post-join policy": 171,
@@ -302,6 +302,35 @@ required_native_commands = {
 }
 
 
+def module_tests(path: Path) -> list[str]:
+    root = path.parent
+    source = path.read_text(encoding="utf-8")
+    pattern = r"#\[test\]\s*fn\s+(\w+)\s*\("
+    names = re.findall(pattern, source)
+    for fragment, module in re.findall(
+        r'(?m)^#\[path = "([^"]+\.rs)"\]\s*\nmod (\w+);', source
+    ):
+        names.extend(module + "::" + name for name in module_tests(root / fragment))
+    return names
+
+
+def validate_return_context(calls: dict[str, tuple[bool, list[str], list[str]]]) -> None:
+    kernel = Path("crates/kernel/chio-kernel/src/kernel")
+    expected = []
+    for tree in ("admission_coordinator", "tests/durable_admission"):
+        prefix = "kernel::" + tree.replace("/", "::") + "::return_context::"
+        expected.extend(prefix + name for name in module_tests(kernel / tree / "return_context.rs"))
+
+    signing_prefix = "kernel::tests::durable_admission::return_context::signing::"
+    signing = [name for name in expected if name.startswith(signing_prefix)]
+    for label, names in (
+        ("frozen dispatch participant context", expected),
+        ("frozen durable receipt signing", signing),
+    ):
+        if sorted(calls[label][1]) != sorted(names):
+            raise SystemExit(f"{label}: return context inventory differs from source")
+
+
 def validate(calls: dict[str, tuple[bool, list[str], list[str]]]) -> None:
     observed_counts = {label: len(value[1]) for label, value in calls.items()}
     if observed_counts != expected_counts:
@@ -312,6 +341,7 @@ def validate(calls: dict[str, tuple[bool, list[str], list[str]]]) -> None:
     for label, (allow_filtered, _, _) in calls.items():
         if allow_filtered == (label in unfiltered):
             raise SystemExit(f"{label}: incorrect filtered-test policy")
+    validate_return_context(calls)
     for label, package in required_adapter_commands.items():
         command = calls[label][2]
         if "-p" not in command or command[command.index("-p") + 1] != package:
@@ -422,5 +452,14 @@ rejects(
     ),
     "incorrect filtered-test policy",
 )
+for case in (
+    "completed_replay_returns_the_retained_decision_model_witness",
+    "caller_return_wire_pins_its_v1_schema_identity",
+):
+    rejects(
+        f"substituted return context case {case}",
+        source.replace(case, "unregistered_return_context_case"),
+        "frozen dispatch participant context: return context inventory differs from source",
+    )
 print(f"Flow security gate contract passed ({len(expected_counts)} exact inventories)")
 PY
