@@ -1919,3 +1919,101 @@ fn cumulative_descendant_requires_independent_parent_and_signed_origin() -> Test
     ));
     Ok(())
 }
+
+#[test]
+fn cumulative_descendant_cannot_drop_parent_share_or_security_binding() -> TestResult {
+    use super::caveat::{CapabilitySecurityBinding, CAPABILITY_SECURITY_BINDING_SCHEMA};
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
+    let signer = capability_signer(&issuer);
+    let pin = issuer.public_key();
+    let pins = core::slice::from_ref(&pin);
+    let root = family_root(&issuer, &subject)?;
+    let anchor = scope_hash(&root.scope)?;
+    let keys = delegator_keys(&[subject.public_key()]);
+    let body = delegated_body(
+        &root,
+        &subject,
+        &delegatee,
+        bound_tool_scope(&root, false, 80)?,
+        &issuer,
+    )?;
+    let issue = |parent: &CapabilityToken| {
+        CapabilityToken::sign_cumulative_descendant(
+            body.clone(),
+            keys.clone(),
+            DelegationParent {
+                token: parent,
+                issuer_key: &pin,
+                trusted_scope_hash: &anchor,
+            },
+            &signer,
+        )
+    };
+
+    // This exact signed link and child succeed under the unrestricted root.
+    let child = issue(&root)?;
+    assert!(child.verify_signature(&pin)?);
+    assert!(child.budget_share_bps.is_none());
+    assert!(child.security_binding()?.is_none());
+    let baseline = verify_cumulative_approval_constraints(&child, pins, Some(&root))?;
+    assert_eq!(baseline[0].threshold.units, 80);
+
+    // Only the authenticated parent envelope changes. Neither a bad
+    // signature nor an unrelated root can account for these refusals.
+    let check_loss = |parent: &CapabilityToken, reason: &str| -> TestResult {
+        assert_eq!(
+            canonical_json_bytes(&parent.body())?,
+            canonical_json_bytes(&root.body())?
+        );
+        assert!(parent.verify_signature(&pin)?);
+        parent.validate_chain_binding(&anchor)?;
+        let direct = verify_cumulative_approval_constraints(parent, pins, None)?;
+        assert_eq!(direct[0].owner_id, baseline[0].owner_id);
+        refused_with(issue(parent), reason)?;
+        refused_with(
+            verify_cumulative_approval_constraints(&child, pins, Some(parent)),
+            reason,
+        )?;
+        Ok(())
+    };
+
+    let mut reduced = narrowed_body(&root, root.body())?;
+    reduced.budget_share_bps = Some(4_000);
+    let limited = CapabilityToken::sign_attenuated(reduced, &signer)?;
+    assert_eq!(limited.budget_share_bps, Some(4_000));
+    check_loss(&limited, "child budget_share_bps 10000 exceeds parent budget_share_bps 4000; a delegated share cannot widen the parent's remaining budget")?;
+
+    // A genuine proof carrying the parent's reduced share remains valid.
+    let mut retained = narrowed_body(&limited, body.clone())?;
+    retained.budget_share_bps = limited.budget_share_bps;
+    let retained_child =
+        CapabilityToken::sign_attenuated_with_keys(retained, keys.clone(), &signer)?;
+    assert_eq!(retained_child.budget_share_bps, Some(4_000));
+    assert!(retained_child.verify_signature(&pin)?);
+    retained_child.validate_chain_binding(&anchor)?;
+    let verified = verify_cumulative_approval_constraints(&retained_child, pins, Some(&limited))?;
+    assert_eq!(verified[0].owner_id, baseline[0].owner_id);
+
+    let binding = CapabilitySecurityBinding {
+        schema: CAPABILITY_SECURITY_BINDING_SCHEMA.into(),
+        tenant_id: "tenant".into(),
+        lineage_id: "lineage".into(),
+        session_id: "session".into(),
+        principal_id: "principal".into(),
+        isolation_epoch_id: "epoch".into(),
+        context_generation: 1,
+        workload_id: "workload".into(),
+        server_id: "server".into(),
+        workload_signer_public_key: Keypair::generate().public_key().to_text(),
+    };
+    let secured =
+        CapabilityToken::sign_with_security_binding(root.body(), binding.clone(), &signer)?;
+    assert_eq!(secured.security_binding()?, Some(binding));
+    check_loss(
+        &secured,
+        "delegation cannot preserve the parent security binding",
+    )?;
+    Ok(())
+}

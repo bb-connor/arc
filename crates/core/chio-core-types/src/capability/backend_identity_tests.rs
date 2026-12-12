@@ -818,4 +818,103 @@ mod issuance_preflight {
         ));
         Ok(())
     }
+
+    #[test]
+    fn cumulative_family_checks_signed_expiry_before_outer_signing() -> Result<()> {
+        use super::super::attenuation::DelegationParent;
+        use super::super::cumulative_approval::{
+            bind_family_roots, cumulative_approval_delegation_marker,
+            verify_cumulative_approval_constraints,
+        };
+        use super::super::scope::Constraint;
+
+        let key = IdentitySigner::new(0).original;
+        let pin = key.public_key();
+        let authority = capability_signer(&key);
+        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[subject.public_key()]);
+
+        // Bind the authorized policy and pin its scope before issuing the
+        // parent. Neither the received token nor a link supplies the anchor.
+        let mut policy = direct(&subject.public_key());
+        policy.id = "family-root".into();
+        policy.issued_at = 5;
+        policy.expires_at = 100;
+        policy.scope = capped_scope(8);
+        let [grant] = policy.scope.grants.as_mut_slice() else {
+            return Err(Error::InvalidSignature("expected one test grant".into()));
+        };
+        grant
+            .constraints
+            .push(Constraint::RequireCumulativeApprovalAbove {
+                threshold: MonetaryAmount {
+                    units: 100,
+                    currency: "USD".into(),
+                },
+                approval_budget_id: "budget-1".into(),
+                approval_budget_epoch: 7,
+                cumulative_approval_root_binding: None,
+            });
+        bind_family_roots(&mut policy, 0, &authority)?;
+        let anchor = scope_hash(&policy.scope)?;
+        let mut child = direct(&leaf);
+        child.expires_at = 90;
+        child.scope = policy.scope.clone();
+        let [grant] = child.scope.grants.as_mut_slice() else {
+            return Err(Error::InvalidSignature("expected one child grant".into()));
+        };
+        grant.operations = vec![Operation::Invoke];
+        let marker = cumulative_approval_delegation_marker(&child.scope)?;
+        assert!(marker.is_some());
+        let root = CapabilityToken::sign(policy, &authority)?;
+        let trusted = core::slice::from_ref(&pin);
+        assert_eq!(
+            verify_cumulative_approval_constraints(&root, trusted, None)?.len(),
+            1
+        );
+        let parent = DelegationParent {
+            token: &root,
+            issuer_key: &pin,
+            trusted_scope_hash: &anchor,
+        };
+
+        // Every candidate carries a newly signed declaration. Only the bound
+        // changes, keeping the actual child expiry and family marker fixed.
+        for (new_expires_at, refusal) in [
+            (90, None),
+            (89, Some("declared ShortenExpiry step (89) is not reflected in the child; child expires_at 90 is later than the declared bound")),
+            (101, Some("attenuation step extends expiry to 101, beyond parent expires_at 100")),
+        ] {
+            let link = DelegationLink::sign(
+                DelegationLinkBody {
+                    capability_id: "family-root".into(),
+                    delegator: subject.public_key().id(),
+                    delegatee: leaf.id(),
+                    attenuations: vec![Attenuation::ShortenExpiry { new_expires_at }],
+                    timestamp: 10,
+                    scope_hash: anchor.clone(),
+                    aggregate_budget: None,
+                    cumulative_approval: marker.clone(),
+                },
+                &subject_signer(&subject),
+            )?;
+            assert!(link.verify_signature(&subject.public_key())?);
+            let mut candidate = child.clone();
+            candidate.delegation_chain = vec![link];
+            let backend = Arc::new(IdentitySigner::new(0));
+            let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
+            let issued = CapabilityToken::sign_cumulative_descendant(candidate, keys.clone(), parent, &issuer);
+            assert_eq!(backend.sign_calls.load(Ordering::SeqCst), usize::from(refusal.is_none()), "declared expiry {new_expires_at}");
+            if let Some(want) = refusal {
+                assert!(matches!(&issued, Err(Error::AttenuationViolation { reason }) if reason == want), "expected {want}, got {:?}", issued.err());
+            } else {
+                let token = issued?;
+                assert_eq!(token.keys.as_ref(), Some(&keys));
+                assert!(token.verify_signature(&pin)?);
+                assert_eq!(verify_cumulative_approval_constraints(&token, trusted, Some(&root))?.len(), 1);
+            }
+        }
+        Ok(())
+    }
 }
