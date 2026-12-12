@@ -200,6 +200,8 @@ New unsigned carrier `chio-wire/v1/finding/status-intent-request.schema.json`: `
 
 **Decision.** The id gets its own body, so it no longer re-signs a foreign, signature-holding type (F6, F7):
 
+**00:47 ET review hold.** The following candidate alone cannot authorize a debit. Reconcile the [S-3 evidence proposal](../s3-purchase-evidence-proposal.md) before freezing versions or fields. Preserve separate buyer acceptance and payer mandate even for one principal.
+
 **(b) Body `FindingBuyerAskAcceptance`** (new, TC; generated from SAS overrides on row :1929).
 
 | Member | JSON type | Bound | Req | Change from main | Cited |

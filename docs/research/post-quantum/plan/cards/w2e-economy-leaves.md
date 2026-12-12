@@ -180,7 +180,7 @@ Each block gives (1) the signer, verifier and key sites, (2) roles kept and DELE
      - The ask resolves through `verify_as(finding.issuer or authorization.seller)` under `Capability`. The token offer issuer must equal it.
      - The bid and the accepted bid resolve through `verify_as(ask.token_offer.subject)` under `Subject`.
      - The reservation resolves through the pinned `FindingPool` resolver at `OM/purchase_verification.rs:102,379`. Reject substituting the Subject record signer, an unverified status or missing consent. Coordinate the split with `TC/finding_purchase_coordinator.rs:1179,1618`.
-   - Every `*_digest` link in the chain (`bid_digest`, `ask_digest`, the admission bindings) is a body digest or a `SignedBodyRef`. The bid and ask body digests (`:322-325, 341-343`) already exclude signatures and stay.
+   - Every `*_digest` link in the chain (`bid_digest`, `ask_digest`, the admission bindings) is a body digest or a `SignedBodyRef`. At `23b56d176c`, the ask body at `OM/bidding.rs:174–188` embeds the signed token. Hashing it at `OM/purchase_verification.rs:341–343` still includes signature bytes. Hold the replacement identity and carrier on the [S-3 evidence proposal](../s3-purchase-evidence-proposal.md). Verify original signatures separately.
    - `payer_key_hex` (`:404`) becomes `payer: KeyId`.
    - Self-test (F12): `verify_fiscal_fee_schedule_binding` splits into `fee_schedule_binding_matches(body, binding, ..)`, which is pure, and the verified wrapper. `self_test_fiscal_open_market_penalty_gate` calls only the pure function. The `[41; 32]` seed and its signature are deleted.
    - `recovery.rs`: the original capability is verified under the resolved issuer, and the receipt under the pinned `Receipt` resolver, through w2c's `VerifiedCapability` and receipt API [R w2c].
@@ -328,7 +328,7 @@ The freeze tranche 2 rows T2-1 (`chio-economy/`, `chio-wire/v1/economy/`), T2-8 
 
 - The economic rules: clearing netting, factor assignment eligibility, IOU minting amounts, fiscal timelocks, thresholds and lifecycle order, finding admission and slash arithmetic, open-market penalties and fee schedules, and the Kani harnesses `CR/formal_economy.rs`, `W3/settlement.rs`, `OM/finding_slash_amount.rs` (`formal/proof-manifest.toml:65, 85-88` [V]).
 - Every fail-closed path on main stays fail-closed. That includes `LocalCreditAccount::new` minting nothing (`CR/local_account.rs:57-67`), `receivable_iou` refusing an untrusted kernel, and `settlement_proof.rs:1046` refusing an empty set.
-- Body ids that already exclude signatures: `compute_finding_id` (`FD/validate.rs:337-343`), the bid and ask body digests (`OM/purchase_verification.rs:322-325, 341-343`), `chio_receipt_id`, and `domain_digest(IOU_BODY_DIGEST_DOMAIN, ..)` (`CR/receivable_iou.rs:636`).
+- Body ids that already exclude signatures: `compute_finding_id` (`FD/validate.rs:337-343`), the bid body digest (`OM/purchase_verification.rs:322–325`), `chio_receipt_id`, and `domain_digest(IOU_BODY_DIGEST_DOMAIN, ..)` (`CR/receivable_iou.rs:636`).
 - The finding venue's purchase route, its idempotent replay ("the same ask and payer returns the same signed receipt", `TC/finding_purchase_coordinator.rs:700-705`), and the six live ids.
 - Unsigned settlement execution records.
 - No feature flag, compatibility reader or migration for old envelopes, old digests or stored hex keys.
