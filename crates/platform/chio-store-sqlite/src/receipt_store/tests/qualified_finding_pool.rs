@@ -480,8 +480,13 @@ fn qualified_receipt_sink_anchors_standalone_checkpoint_commits(
     drop(connection);
     std::fs::copy(&database, &snapshot)?;
 
-    let report =
-        store.create_next_receipt_checkpoint(1, &super::support::receipt_test_keypair())?;
+    let report = store.create_next_receipt_checkpoint(
+        1,
+        &super::support::receipt_test_keypair(),
+        &chio_kernel::TrustedKernelKeys::single(
+            super::support::receipt_test_keypair().public_key(),
+        ),
+    )?;
     assert!(report.created);
     let connection = rusqlite::Connection::open(&database)?;
     connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -562,7 +567,11 @@ fn qualified_receipt_sink_anchors_checkpoint_publication_bindings(
     let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path())?;
     let receipt = super::support::sample_receipt_with_id("anchored-publication-binding");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
-    let report = store.create_next_receipt_checkpoint(1, &receipt_test_keypair())?;
+    let report = store.create_next_receipt_checkpoint(
+        1,
+        &receipt_test_keypair(),
+        &chio_kernel::TrustedKernelKeys::single(receipt_test_keypair().public_key()),
+    )?;
     let checkpoint_seq = report
         .checkpoint_seq
         .ok_or("qualified receipt store did not create a checkpoint")?;

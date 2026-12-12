@@ -77,6 +77,8 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         authority_replication_max_future_skew_seconds: 0,
         roster_policy: None,
         capital_authority: None,
+        trusted_kernel_keys:
+            crate::trust_control::receipt_admission::tests::test_trusted_kernel_keys(),
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         finding_market: None,
     };

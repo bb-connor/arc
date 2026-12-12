@@ -3,9 +3,13 @@
 use super::*;
 
 impl SqliteReceiptStore {
+    /// Shared evidence references over local receipts under a currently
+    /// trusted kernel key. Every selected receipt is re-verified under its
+    /// enrolled key; one that fails refuses the report.
     pub fn query_shared_evidence_report(
         &self,
         query: &SharedEvidenceQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<SharedEvidenceReferenceReport, ReceiptStoreError> {
         require_admin_receipt_read_context(query.read_context.as_ref(), "shared evidence report")?;
         let limit = query.limit_or_default();
@@ -23,12 +27,14 @@ impl SqliteReceiptStore {
         let agent_subject = query.agent_subject.as_deref();
         let issuer = query.issuer.as_deref();
         let partner = query.partner.as_deref();
+        let trusted_kernel_ids = trusted.id_json_array();
 
         let rows = self
             .connection()?
             .prepare(
                 r#"
-                SELECT r.receipt_id, r.timestamp, r.capability_id, r.decision_kind
+                SELECT r.receipt_id, r.timestamp, r.capability_id, r.decision_kind,
+                       r.seq, r.kernel_key_id, r.raw_json
                 FROM chio_tool_receipts r
                 LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
                 WHERE (?1 IS NULL OR r.capability_id = ?1)
@@ -37,6 +43,7 @@ impl SqliteReceiptStore {
                   AND (?4 IS NULL OR r.timestamp >= ?4)
                   AND (?5 IS NULL OR r.timestamp <= ?5)
                   AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+                  AND r.kernel_key_id IN (SELECT value FROM json_each(?7))
                 ORDER BY r.seq ASC
                 "#,
             )?
@@ -47,7 +54,8 @@ impl SqliteReceiptStore {
                     tool_name,
                     since,
                     until,
-                    agent_subject
+                    agent_subject,
+                    trusted_kernel_ids
                 ],
                 |row| {
                     Ok((
@@ -55,10 +63,31 @@ impl SqliteReceiptStore {
                         u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or_default(),
                         row.get::<_, String>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
                     ))
                 },
             )?
             .collect::<Result<Vec<_>, _>>()?;
+        let rows = rows
+            .into_iter()
+            .map(
+                |(receipt_id, timestamp, capability_id, decision, seq, kernel_key_id, raw_json)| {
+                    decode_trusted_indexed_chio_receipt(
+                        &raw_json,
+                        &kernel_key_id,
+                        "shared evidence receipt",
+                        Some(sqlite_positive_u64(
+                            seq,
+                            "shared evidence receipt sequence",
+                        )?),
+                        trusted,
+                    )?;
+                    Ok((receipt_id, timestamp, capability_id, decision))
+                },
+            )
+            .collect::<Result<Vec<_>, ReceiptStoreError>>()?;
 
         let mut share_cache = BTreeMap::<String, Option<FederatedEvidenceShareSummary>>::new();
         let mut references = BTreeMap::<(String, String), SharedEvidenceReferenceRow>::new();

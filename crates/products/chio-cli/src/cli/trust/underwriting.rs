@@ -71,6 +71,7 @@ pub(crate) fn cmd_trust_underwriting_input_export(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_signed_underwriting_policy_input(
             &receipt_store,
@@ -79,6 +80,7 @@ pub(crate) fn cmd_trust_underwriting_input_export(
             backend.authority_db_path,
             backend.certification_registry_file,
             &query,
+            &trusted,
         )?
     };
 
@@ -141,14 +143,14 @@ pub(crate) fn cmd_trust_underwriting_decision_evaluate(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_underwriting_decision_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
             &query,
-            &trusted_kernel_keys,
+            &trusted,
         )?
     };
 
@@ -199,14 +201,14 @@ pub(crate) fn cmd_trust_underwriting_decision_simulate(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_underwriting_simulation_report(
             &receipt_store,
             backend.budget_db_path,
             backend.certification_registry_file,
             &request,
-            &trusted_kernel_keys,
+            &trusted,
         )?
     };
 
@@ -326,6 +328,7 @@ pub(crate) fn cmd_trust_underwriting_decision_issue(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -339,6 +342,7 @@ pub(crate) fn cmd_trust_underwriting_decision_issue(
             backend.certification_registry_file,
             &request.query,
             request.supersedes_decision_id.as_deref(),
+            &trusted,
         )?
     };
 

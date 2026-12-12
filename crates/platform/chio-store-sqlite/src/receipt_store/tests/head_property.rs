@@ -57,7 +57,7 @@ proptest! {
                         .map_err(|error| TestCaseError::fail(error.to_string()))?;
                     if appended > 0 {
                         store
-                            .create_next_receipt_checkpoint(u64::from(*max_batch), &keypair)
+                            .create_next_receipt_checkpoint(u64::from(*max_batch), &keypair, &chio_kernel::TrustedKernelKeys::single(keypair.public_key()))
                             .map_err(|error| TestCaseError::fail(error.to_string()))?;
                     }
                 }

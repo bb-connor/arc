@@ -839,10 +839,16 @@ pub(crate) fn build_checkpoint_after_frontier_cache_miss_with_hook(
                 ReceiptStoreError::Conflict("checkpoint batch sequence overflow".into())
             })?;
         ensure_claim_log_range_contiguous(tx, start_seq, end_seq, "checkpoint range")?;
-        let receipt_bytes = load_claim_tree_canonical_bytes_range(tx, start_seq, end_seq)?
-            .into_iter()
-            .map(|(_, bytes)| bytes)
-            .collect::<Vec<_>>();
+        // A background checkpoint signs only over receipts of its own kernel.
+        let receipt_bytes = load_trusted_claim_tree_canonical_bytes_range(
+            tx,
+            start_seq,
+            end_seq,
+            &chio_kernel::TrustedKernelKeys::single(signer.keypair.public_key()),
+        )?
+        .into_iter()
+        .map(|(_, bytes)| bytes)
+        .collect::<Vec<_>>();
         let checkpoint_seq = staged_head
             .checkpoint_seq()
             .checked_add(1)
@@ -1168,12 +1174,13 @@ pub(crate) fn create_checkpoint_anchored(
     connection: &mut Connection,
     max_batch: u64,
     keypair: &Keypair,
+    trusted: &chio_kernel::TrustedKernelKeys,
     rollback_anchor: Option<&chio_rollback_anchor::RollbackGenerationAnchor>,
     clock: &crate::store_clock::StoreClock,
 ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
     checkpoint_guarded_anchored_immediate(connection, rollback_anchor, |tx| {
         validate_claim_receipt_log_entries_in_transaction(tx)?;
-        create_next_receipt_checkpoint_tx(tx, max_batch, keypair, clock)
+        create_next_receipt_checkpoint_tx(tx, max_batch, keypair, trusted, clock)
     })
 }
 
@@ -1181,6 +1188,7 @@ fn create_next_receipt_checkpoint_tx(
     connection: &Connection,
     max_batch: u64,
     keypair: &Keypair,
+    trusted: &chio_kernel::TrustedKernelKeys,
     clock: &crate::store_clock::StoreClock,
 ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
     let previous_checkpoint = verify_checkpoint_chain_integrity(connection)?;
@@ -1199,11 +1207,15 @@ fn create_next_receipt_checkpoint_tx(
         });
     };
 
-    let receipt_bytes =
-        load_claim_tree_canonical_bytes_range(connection, range.start_seq, range.end_seq)?
-            .into_iter()
-            .map(|(_, bytes)| bytes)
-            .collect::<Vec<_>>();
+    let receipt_bytes = load_trusted_claim_tree_canonical_bytes_range(
+        connection,
+        range.start_seq,
+        range.end_seq,
+        trusted,
+    )?
+    .into_iter()
+    .map(|(_, bytes)| bytes)
+    .collect::<Vec<_>>();
     let checkpoint_seq = previous_checkpoint.as_ref().map_or(Ok(1), |checkpoint| {
         checkpoint
             .body

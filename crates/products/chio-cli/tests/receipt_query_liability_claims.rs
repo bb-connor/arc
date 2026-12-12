@@ -487,6 +487,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
             "--roster-policy-file",
             roster_policy_path.to_str().expect("roster policy path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run liability adjudication CLI");
     assert!(
@@ -584,6 +585,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
                 .to_str()
                 .expect("payout capital instruction path"),
         ])
+        .args(trusted_kernel_key_args())
         .args(capital_authority_key_args())
         .output()
         .expect("run payout capital instruction CLI");
@@ -626,6 +628,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
             "--roster-policy-file",
             roster_policy_path.to_str().expect("roster policy path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run payout instruction CLI");
     assert!(
@@ -664,6 +667,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
                 .to_str()
                 .expect("payout receipt input path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run payout receipt CLI");
     assert!(
@@ -718,6 +722,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
             "--roster-policy-file",
             roster_policy_path.to_str().expect("roster policy path"),
         ])
+        .args(trusted_kernel_key_args())
         .args(capital_authority_key_args())
         .output()
         .expect("run stale settlement instruction CLI");
@@ -773,6 +778,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
             "--roster-policy-file",
             roster_policy_path.to_str().expect("roster policy path"),
         ])
+        .args(trusted_kernel_key_args())
         .args(capital_authority_key_args())
         .output()
         .expect("run settlement instruction CLI");
@@ -813,6 +819,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
                 .to_str()
                 .expect("mismatched settlement receipt input path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run mismatched settlement receipt CLI");
     assert!(
@@ -855,6 +862,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
                 .to_str()
                 .expect("settlement receipt input path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run settlement receipt CLI");
     assert!(
@@ -883,6 +891,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
                 .to_str()
                 .expect("payout receipt input path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run duplicate payout receipt CLI");
     assert!(
@@ -903,6 +912,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
             "--policy-number",
             "POL-CLAIMS-1",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run liability claims list CLI");
     assert!(

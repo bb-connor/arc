@@ -1512,99 +1512,6 @@ pub(crate) fn bind_scim_capability_to_identity(
     registry.save(path)
 }
 
-pub(crate) fn build_scim_deprovision_receipt(
-    config: &TrustServiceConfig,
-    record: &crate::scim_lifecycle::ScimLifecycleUserRecord,
-    revoked_capability_ids: &[String],
-    now: u64,
-) -> Result<ChioReceipt, CliError> {
-    let tenant_id = record
-        .enterprise_identity
-        .tenant_id
-        .clone()
-        .ok_or_else(|| {
-            CliError::cli_other_error(
-                "scim deprovision receipts require an enterprise tenant_id".to_string(),
-            )
-        })?;
-    let keypair = load_behavioral_feed_signing_keypair(
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    )?;
-    let action = ToolCallAction::from_parameters(json!({
-        "providerId": record.provider_id,
-        "userId": record.user_id,
-        "userName": record.scim_user.user_name,
-        "subjectKey": record.enterprise_identity.subject_key,
-        "revokedCapabilityIds": revoked_capability_ids,
-    }))?;
-    let content_hash = sha256_hex(&canonical_json_bytes(&json!({
-        "providerId": record.provider_id,
-        "userId": record.user_id,
-        "subjectKey": record.enterprise_identity.subject_key,
-        "revokedCapabilityIds": revoked_capability_ids,
-    }))?);
-    let policy_hash = sha256_hex(
-        format!(
-            "chio.scim-lifecycle-delete.v1:{}:{}",
-            record.provider_id, record.enterprise_identity.subject_key
-        )
-        .as_bytes(),
-    );
-    Ok(ChioReceipt::sign(
-        ChioReceiptBody {
-            id: format!(
-                "scim-deprovision-{}",
-                sha256_hex(format!("{}:{}:{now}", record.provider_id, record.user_id).as_bytes())
-            ),
-            timestamp: now,
-            capability_id: format!("scim-user:{}", record.user_id),
-            tool_server: "chio.scim".to_string(),
-            tool_name: "delete_user".to_string(),
-            action,
-            decision: Some(Decision::Allow),
-            receipt_kind: chio_core::receipt::kinds::ReceiptKind::MediatedDecision,
-            boundary_class: chio_core::receipt::kinds::BoundaryClass::Prevent,
-            observation_outcome: None,
-            tool_origin: chio_core::receipt::kinds::ToolOrigin::CallerExecuted,
-            redaction_mode: chio_core::receipt::kinds::RedactionMode::None,
-            actor_chain: Vec::new(),
-            content_hash,
-            policy_hash,
-            evidence: Vec::new(),
-            metadata: Some(json!({
-                "attribution": ReceiptAttributionMetadata {
-                    subject_key: record.enterprise_identity.subject_key.clone(),
-                    issuer_key: keypair.public_key().to_hex(),
-                    delegation_depth: 0,
-                    grant_index: None,
-                },
-                "scimLifecycle": {
-                    "providerId": record.provider_id,
-                    "providerRecordId": record.enterprise_identity.provider_record_id,
-                    "principal": record.enterprise_identity.principal,
-                    "subjectKey": record.enterprise_identity.subject_key,
-                    "userId": record.user_id,
-                    "userName": record.scim_user.user_name,
-                    "revokedCapabilityIds": revoked_capability_ids,
-                    "entitlements": record
-                        .scim_user
-                        .entitlements
-                        .iter()
-                        .map(|value| value.value.clone())
-                        .collect::<Vec<_>>(),
-                    "receiptKind": "deprovisioning",
-                }
-            })),
-            trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
-            tenant_id: Some(tenant_id),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
-        },
-        &keypair,
-    )?)
-}
-
 #[cfg(test)]
 mod config_and_public_tests {
     use super::*;
@@ -1646,6 +1553,8 @@ mod config_and_public_tests {
             authority_replication_max_future_skew_seconds: 0,
             roster_policy: None,
             capital_authority: None,
+            trusted_kernel_keys:
+                crate::trust_control::receipt_admission::tests::test_trusted_kernel_keys(),
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             finding_market: None,
         }

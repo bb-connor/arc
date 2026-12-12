@@ -253,7 +253,11 @@ mod tests {
             )
             .test_unwrap();
         store
-            .create_next_receipt_checkpoint(1, &state.signer_keypair)
+            .create_next_receipt_checkpoint(
+                1,
+                &state.signer_keypair,
+                &chio_kernel::TrustedKernelKeys::single(state.signer_keypair.public_key()),
+            )
             .test_unwrap();
         // Changing the archive after committing a watermark cannot erase the
         // retained prefix. A scheduled failure must remain visible in readiness.

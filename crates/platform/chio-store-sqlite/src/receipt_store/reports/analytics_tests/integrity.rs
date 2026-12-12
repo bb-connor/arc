@@ -31,7 +31,10 @@ fn reports_reject_projection_drift_after_external_mutation_and_reopen(
                 let original = store
                     .as_ref()
                     .test_expect("open store")
-                    .query_receipt_analytics(&admin_query())?;
+                    .query_receipt_analytics(
+                        &admin_query(),
+                        &chio_kernel::TrustedKernelKeys::single(receipt.kernel_key.clone()),
+                    )?;
                 assert_eq!(original.summary.total_cost_charged, 11);
                 assert_eq!(original.summary.total_attempted_cost, 22);
                 if reopen {
@@ -58,7 +61,10 @@ fn reports_reject_projection_drift_after_external_mutation_and_reopen(
                     "receipt analytics cost projection differs from signed receipt {}",
                     receipt.id
                 );
-                let outcome = store.query_receipt_analytics(&admin_query());
+                let outcome = store.query_receipt_analytics(
+                    &admin_query(),
+                    &store.trust_every_stored_kernel_for_test(),
+                );
                 assert!(
                     matches!(&outcome,
                         Err(ReceiptStoreError::Conflict(reason))
@@ -103,16 +109,18 @@ fn sparse_subject_queries_have_a_sql_work_budget() -> Result<(), Box<dyn std::er
         agent_subject: Some("no-matching-subject".to_owned()),
         ..admin_query()
     };
-    let original = store.query_receipt_analytics(&query)?;
+    let original =
+        store.query_receipt_analytics(&query, &store.trust_every_stored_kernel_for_test())?;
     assert_eq!(original.summary.total_receipts, 0);
     assert!(
-        matches!(store.receipt_analytics_with_limits(&query, 8, 1_000),
+        matches!(store.receipt_analytics_with_limits(&query, &store.trust_every_stored_kernel_for_test(), 8, 1_000),
             Err(ReceiptStoreError::ReadBoundary(reason))
                 if reason == "receipt analytics report exhausted its SQL work budget"
         )
     );
     // The interrupted report must release its snapshot and progress callback.
-    let retry = store.query_receipt_analytics(&query)?;
+    let retry =
+        store.query_receipt_analytics(&query, &store.trust_every_stored_kernel_for_test())?;
     assert_eq!(retry, original);
     Ok(())
 }
@@ -152,7 +160,10 @@ fn selected_report_projection_corruption_is_not_a_successful_report(
         store.append_chio_receipt(&receipt)?;
         assert_eq!(
             store
-                .query_receipt_analytics(&admin_query())?
+                .query_receipt_analytics(
+                    &admin_query(),
+                    &store.trust_every_stored_kernel_for_test()
+                )?
                 .summary
                 .total_receipts,
             1
@@ -161,7 +172,8 @@ fn selected_report_projection_corruption_is_not_a_successful_report(
         drop_transparency_projection_guards(&external)?;
         external.execute(&format!("UPDATE chio_tool_receipts SET {replacement}"), [])?;
         ensure_transparency_projection_guards(&external)?;
-        let result = store.query_receipt_analytics(&admin_query());
+        let result = store
+            .query_receipt_analytics(&admin_query(), &store.trust_every_stored_kernel_for_test());
         assert!(
             matches!(result, Err(ReceiptStoreError::Conflict(_))),
             "selected {replacement} corruption produced {result:?}"

@@ -208,7 +208,11 @@ async fn strict_nonce_subprocess() -> Result {
         i64::try_from(custody.verified_at_unix_ms / 1000)?,
     )?;
     let receipts = chio_store_sqlite::SqliteReceiptStore::open(directory.join("receipts.db"))?;
-    receipts.create_next_receipt_checkpoint(1024, &support::issuer())?;
+    receipts.create_next_receipt_checkpoint(
+        1024,
+        &support::issuer(),
+        &chio_kernel::TrustedKernelKeys::single(support::issuer().public_key()),
+    )?;
     let bundle = receipts.build_evidence_export_bundle(
         &chio_core_types::receipt::evidence::EvidenceExportQuery::admin_all(),
     )?;

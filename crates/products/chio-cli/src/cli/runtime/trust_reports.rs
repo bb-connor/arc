@@ -154,9 +154,10 @@ pub(crate) fn cmd_trust_evidence_share_list(
         trust_control::service_runtime::client::build_client(url, token)?
             .shared_evidence_report(&query)?
     } else {
+        let trusted = backend.require_trusted_kernel_keys()?;
         let path = require_receipt_db_path(backend.receipt_db_path)?;
         let store = chio_store_sqlite::SqliteReceiptStore::open(path)?;
-        store.query_shared_evidence_report(&query)?
+        store.query_shared_evidence_report(&query, &trusted)?
     };
 
     if backend.json_output {
@@ -446,6 +447,7 @@ pub(crate) fn cmd_trust_behavioral_feed_export(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::reports::build_signed_behavioral_feed(
             &receipt_store,
@@ -453,6 +455,7 @@ pub(crate) fn cmd_trust_behavioral_feed_export(
             backend.authority_seed_path,
             backend.authority_db_path,
             &query,
+            &trusted,
         )?
     };
 
@@ -512,12 +515,14 @@ pub(crate) fn cmd_trust_exposure_ledger_export(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::reports::build_signed_exposure_ledger_report(
             &receipt_store,
             backend.authority_seed_path,
             backend.authority_db_path,
             &query,
+            &trusted,
         )?
     };
 
@@ -584,6 +589,7 @@ pub(crate) fn cmd_trust_credit_scorecard_export(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::reports::build_signed_credit_scorecard_report(
             &receipt_store,
@@ -591,6 +597,7 @@ pub(crate) fn cmd_trust_credit_scorecard_export(
             backend.authority_seed_path,
             backend.authority_db_path,
             &query,
+            &trusted,
         )?
     };
 
@@ -658,12 +665,14 @@ pub(crate) fn cmd_trust_capital_book_export(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::reports::build_signed_capital_book_report(
             &receipt_store,
             backend.authority_seed_path,
             backend.authority_db_path,
             &query,
+            &trusted,
         )?
     };
 
@@ -719,6 +728,7 @@ pub(crate) fn cmd_trust_capital_instruction_issue(
     control_url: Option<&str>,
     control_token: Option<&str>,
     capital_authority_keys: &[String],
+    trusted_kernel_keys: &[String],
 ) -> Result<(), CliError> {
     let request: trust_control::CapitalExecutionInstructionRequest = load_json_or_yaml(input_file)?;
 
@@ -734,6 +744,7 @@ pub(crate) fn cmd_trust_capital_instruction_issue(
             )
         })?;
         let capital_authority = require_local_capital_authority(capital_authority_keys)?;
+        let trusted = trust_control::require_trusted_kernel_keys(trusted_kernel_keys)?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             authority_seed_path,
@@ -745,6 +756,7 @@ pub(crate) fn cmd_trust_capital_instruction_issue(
             authority_db_path,
             &request,
             &capital_authority,
+            &trusted,
         )?
     };
 
@@ -792,6 +804,7 @@ pub(crate) fn cmd_trust_capital_allocation_issue(
             )
         })?;
         let capital_authority = require_local_capital_authority(capital_authority_keys)?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -805,6 +818,7 @@ pub(crate) fn cmd_trust_capital_allocation_issue(
             backend.certification_registry_file,
             &request,
             &capital_authority,
+            &trusted,
         )?
     };
 
@@ -851,7 +865,7 @@ pub(crate) fn cmd_trust_credit_facility_evaluate(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_credit_facility_report(
             &receipt_store,
@@ -859,7 +873,7 @@ pub(crate) fn cmd_trust_credit_facility_evaluate(
             backend.certification_registry_file,
             None,
             &query,
-            &trusted_kernel_keys,
+            &trusted,
         )?
     };
 
@@ -913,6 +927,7 @@ pub(crate) fn cmd_trust_credit_facility_issue(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -926,6 +941,7 @@ pub(crate) fn cmd_trust_credit_facility_issue(
             certification_registry_file: backend.certification_registry_file,
             issuance_policy: None,
             query: &request.query,
+            trusted: &trusted,
             supersedes_artifact_id: request.supersedes_facility_id.as_deref(),
         })?
     };
@@ -1036,7 +1052,7 @@ pub(crate) fn cmd_trust_credit_bond_evaluate(
                     .to_string(),
             )
         })?;
-        let trusted_kernel_keys = trusted_kernel_keys_from_authority(backend.authority_seed_path)?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         trust_control::build_credit_bond_report(
             &receipt_store,
@@ -1044,7 +1060,7 @@ pub(crate) fn cmd_trust_credit_bond_evaluate(
             backend.certification_registry_file,
             None,
             &query,
-            &trusted_kernel_keys,
+            &trusted,
         )?
     };
 
@@ -1098,6 +1114,7 @@ pub(crate) fn cmd_trust_credit_bond_issue(
                     .to_string(),
             )
         })?;
+        let trusted = backend.query.require_trusted_kernel_keys()?;
         let receipt_store = chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path)?;
         crate::trust_commands_cli::provision_local_issuance_authority(
             backend.authority_seed_path,
@@ -1111,6 +1128,7 @@ pub(crate) fn cmd_trust_credit_bond_issue(
             certification_registry_file: backend.certification_registry_file,
             issuance_policy: None,
             query: &request.query,
+            trusted: &trusted,
             supersedes_artifact_id: request.supersedes_bond_id.as_deref(),
         })?
     };

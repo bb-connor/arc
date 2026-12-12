@@ -16,7 +16,11 @@ fn batch_fixture(
         store.append_chio_receipt(receipt)?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(count as u64, &keypair)?;
+    store.create_next_receipt_checkpoint(
+        count as u64,
+        &keypair,
+        &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+    )?;
     Ok((directory, store, receipts))
 }
 

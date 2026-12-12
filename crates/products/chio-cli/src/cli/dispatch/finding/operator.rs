@@ -1223,6 +1223,8 @@ fn trust_config(
         authority_replication_max_future_skew_seconds: 0,
         roster_policy: None,
         capital_authority: None,
+        // No receipt database and no peers: this service admits no receipts.
+        trusted_kernel_keys: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         finding_market: Some(profile.market.clone()),
     })

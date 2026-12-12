@@ -9,6 +9,7 @@ pub(crate) fn dispatch_receipt(
     receipt_db: Option<PathBuf>,
     control_url: Option<String>,
     control_token: Option<String>,
+    trusted_kernel_keys: Vec<String>,
 ) -> Result<(), CliError> {
     match command {
         ReceiptCommands::Verify {
@@ -77,6 +78,7 @@ pub(crate) fn dispatch_receipt(
                 receipt_db_path: receipt_db.as_deref(),
                 control_url: control_url.as_deref(),
                 control_token: control_token.as_deref(),
+                trusted_kernel_keys: &trusted_kernel_keys,
             },
         ),
         ReceiptCommands::Health => cmd_receipt_health(QueryBackend {
@@ -84,6 +86,7 @@ pub(crate) fn dispatch_receipt(
             receipt_db_path: receipt_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
+            trusted_kernel_keys: &trusted_kernel_keys,
         }),
         ReceiptCommands::Audit { repair } => cmd_receipt_audit(
             repair,
@@ -92,6 +95,7 @@ pub(crate) fn dispatch_receipt(
                 receipt_db_path: receipt_db.as_deref(),
                 control_url: control_url.as_deref(),
                 control_token: control_token.as_deref(),
+                trusted_kernel_keys: &trusted_kernel_keys,
             },
         ),
         ReceiptCommands::Retention { command } => match command {
@@ -102,6 +106,7 @@ pub(crate) fn dispatch_receipt(
                     receipt_db_path: receipt_db.as_deref(),
                     control_url: control_url.as_deref(),
                     control_token: control_token.as_deref(),
+                    trusted_kernel_keys: &trusted_kernel_keys,
                 },
             ),
         },
@@ -112,6 +117,7 @@ pub(crate) fn dispatch_receipt(
                 receipt_db_path: receipt_db.as_deref(),
                 control_url: control_url.as_deref(),
                 control_token: control_token.as_deref(),
+                trusted_kernel_keys: &trusted_kernel_keys,
             },
         ),
         ReceiptCommands::Checkpoint { command } => match command {
@@ -122,6 +128,7 @@ pub(crate) fn dispatch_receipt(
                     receipt_db_path: receipt_db.as_deref(),
                     control_url: control_url.as_deref(),
                     control_token: control_token.as_deref(),
+                    trusted_kernel_keys: &trusted_kernel_keys,
                 },
             ),
             ReceiptCheckpointCommands::Create {
@@ -135,6 +142,7 @@ pub(crate) fn dispatch_receipt(
                     receipt_db_path: receipt_db.as_deref(),
                     control_url: control_url.as_deref(),
                     control_token: control_token.as_deref(),
+                    trusted_kernel_keys: &trusted_kernel_keys,
                 },
             ),
         },
@@ -163,6 +171,7 @@ pub(crate) fn dispatch_receipt(
                 receipt_db_path: receipt_db.as_deref(),
                 control_url: control_url.as_deref(),
                 control_token: control_token.as_deref(),
+                trusted_kernel_keys: &trusted_kernel_keys,
             },
         ),
     }

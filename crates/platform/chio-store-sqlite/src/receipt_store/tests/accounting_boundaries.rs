@@ -24,7 +24,10 @@ fn cost_attribution_refuses_charged_and_attempted_overflow() -> TestResult {
             let signed = ChioReceipt::sign(body, &key)?;
             store.append_chio_receipt_returning_seq(&signed)?;
             if index == 0 {
-                let report = store.query_cost_attribution_report(&query)?;
+                let report = store.query_cost_attribution_report(
+                    &query,
+                    &store.trust_every_stored_kernel_for_test(),
+                )?;
                 assert_eq!(
                     if attempted {
                         report.summary.total_attempted_cost
@@ -42,7 +45,7 @@ fn cost_attribution_refuses_charged_and_attempted_overflow() -> TestResult {
         };
         let expected = format!("cost attribution {field} total exceeds the reportable u64 range");
         assert!(matches!(
-            store.query_cost_attribution_report(&query),
+            store.query_cost_attribution_report(&query, &store.trust_every_stored_kernel_for_test()),
             Err(ReceiptStoreError::ReadBoundary(message)) if message == expected
         ));
         // A report failure must leave both original signed receipts intact.
@@ -101,10 +104,13 @@ fn cost_attribution_propagates_corrupt_lineage_instead_of_reporting_a_gap() -> T
         [],
     )?;
     assert!(store.get_combined_delegation_chain("cap-cost").is_err());
-    let result = store.query_cost_attribution_report(&CostAttributionQuery {
-        read_context: Some(ReceiptReadContext::local_operator_admin_all()),
-        ..CostAttributionQuery::default()
-    });
+    let result = store.query_cost_attribution_report(
+        &CostAttributionQuery {
+            read_context: Some(ReceiptReadContext::local_operator_admin_all()),
+            ..CostAttributionQuery::default()
+        },
+        &store.trust_every_stored_kernel_for_test(),
+    );
     let error = result.err().ok_or("corrupt lineage reported a gap")?;
     assert!(
         format!("{error:?}").contains(
@@ -125,19 +131,25 @@ fn reports_refuse_an_oversized_signed_row_even_with_one_returned_receipt() -> Te
     }))?;
     store.append_chio_receipt(&ChioReceipt::sign(body, &receipt_test_keypair())?)?;
     let context = ReceiptReadContext::local_operator_admin_all();
-    let attribution = store.query_cost_attribution_report(&CostAttributionQuery {
-        limit: Some(1),
-        read_context: Some(context.clone()),
-        ..CostAttributionQuery::default()
-    });
+    let attribution = store.query_cost_attribution_report(
+        &CostAttributionQuery {
+            limit: Some(1),
+            read_context: Some(context.clone()),
+            ..CostAttributionQuery::default()
+        },
+        &store.trust_every_stored_kernel_for_test(),
+    );
     assert!(
         matches!(attribution, Err(ReceiptStoreError::ReadBoundary(_))),
         "oversized attribution succeeded"
     );
-    let analytics = store.query_receipt_analytics(&ReceiptAnalyticsQuery {
-        read_context: Some(context),
-        ..ReceiptAnalyticsQuery::default()
-    });
+    let analytics = store.query_receipt_analytics(
+        &ReceiptAnalyticsQuery {
+            read_context: Some(context),
+            ..ReceiptAnalyticsQuery::default()
+        },
+        &store.trust_every_stored_kernel_for_test(),
+    );
     assert!(
         matches!(analytics, Err(ReceiptStoreError::ReadBoundary(_))),
         "oversized analytics succeeded"
@@ -217,14 +229,20 @@ fn utf16_public_reports_check_actual_utf8_record_bytes_at_exact_and_one_over_bou
         };
         assert_eq!(
             store
-                .query_receipt_analytics(&analytics_query)?
+                .query_receipt_analytics(
+                    &analytics_query,
+                    &store.trust_every_stored_kernel_for_test()
+                )?
                 .summary
                 .total_cost_charged,
             22
         );
         assert_eq!(
             store
-                .query_cost_attribution_report(&attribution_query)?
+                .query_cost_attribution_report(
+                    &attribution_query,
+                    &store.trust_every_stored_kernel_for_test()
+                )?
                 .summary
                 .total_cost_charged,
             22
@@ -244,10 +262,10 @@ fn utf16_public_reports_check_actual_utf8_record_bytes_at_exact_and_one_over_bou
             "UTF-16 metadata must undercount this CJK UTF-8 payload"
         );
         assert!(
-            matches!(store.query_receipt_analytics(&analytics_query), Err(ReceiptStoreError::ReadBoundary(reason)) if reason.contains("raw record byte limit"))
+            matches!(store.query_receipt_analytics(&analytics_query, &store.trust_every_stored_kernel_for_test()), Err(ReceiptStoreError::ReadBoundary(reason)) if reason.contains("raw record byte limit"))
         );
         assert!(
-            matches!(store.query_cost_attribution_report(&attribution_query), Err(ReceiptStoreError::ReadBoundary(reason)) if reason.contains("raw record byte limit"))
+            matches!(store.query_cost_attribution_report(&attribution_query, &store.trust_every_stored_kernel_for_test()), Err(ReceiptStoreError::ReadBoundary(reason)) if reason.contains("raw record byte limit"))
         );
     }
     Ok(())

@@ -273,6 +273,16 @@ extensions:
     policy_path
 }
 
+/// `--trusted-kernel-key` for the kernel every receipt fixture here signs
+/// with. Nothing is enrolled implicitly, so trust serve and every local
+/// report command need it.
+pub(crate) fn trusted_kernel_key_args() -> [String; 2] {
+    [
+        "--trusted-kernel-key".to_string(),
+        test_kernel_keypair().public_key().to_hex(),
+    ]
+}
+
 pub(crate) fn trust_service_authority_seed_path(receipt_db_path: &Path) -> PathBuf {
     receipt_db_path.with_file_name("authority-seed.hex")
 }
@@ -319,6 +329,7 @@ pub(crate) fn spawn_trust_service(
             policy_path.to_str().expect("policy path"),
         ])
         .args(capital_authority_key_args())
+        .args(trusted_kernel_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -666,7 +677,7 @@ pub(crate) fn make_receipt(
     timestamp: u64,
     cost: Option<u64>,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = cost.map(|c| {
         serde_json::json!({
             "financial": {
@@ -725,7 +736,7 @@ pub(crate) fn make_financial_receipt(
     delegation_depth: u32,
 ) -> ChioReceipt {
     make_financial_receipt_signed_by(
-        &Keypair::generate(),
+        &test_kernel_keypair(),
         id,
         capability_id,
         subject_key,
@@ -849,7 +860,7 @@ pub(crate) fn make_financial_receipt_with_budget_authority(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -935,7 +946,7 @@ pub(crate) fn make_financial_receipt_with_settlement_status(
     settlement_status: SettlementStatus,
     payment_reference: Option<&str>,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let budget_authority = FinancialBudgetAuthorityReceiptMetadata {
         guarantee_level: "ha_quorum_commit".to_string(),
         authority_profile: "authoritative_hold_event".to_string(),
@@ -1116,7 +1127,7 @@ pub(crate) fn make_governed_receipt(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -1680,7 +1691,7 @@ pub(crate) fn make_governed_x402_receipt(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -1767,7 +1778,7 @@ pub(crate) fn make_governed_acp_receipt(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,

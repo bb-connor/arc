@@ -28,6 +28,8 @@ Options:
           Optional file path for a persistent capability-authority seed
       --authority-db <AUTHORITY_DB>
           Optional SQLite database path for shared capability-authority state
+      --trusted-kernel-key <PUBLIC_KEY_HEX>
+          Enrolled kernel public key (hex). Repeat for each key. `trust serve` admits and counts only receipts signed by an enrolled key, and a local command that reads stored receipts into a report or signed artifact requires at least one. Nothing is enrolled implicitly
       --budget-db <BUDGET_DB>
           Optional SQLite database path for durable shared capability budget state
       --session-db <SESSION_DB>

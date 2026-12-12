@@ -595,6 +595,8 @@ fn market_state(
         authority_replication_max_future_skew_seconds: 0,
         roster_policy: None,
         capital_authority: None,
+        trusted_kernel_keys:
+            crate::trust_control::receipt_admission::tests::test_trusted_kernel_keys(),
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         finding_market: Some(config),
     };
@@ -3215,7 +3217,11 @@ fn buyer_memory_write(
         &deployment.receipt_db,
     )?);
     receipts.append_chio_receipt(delivery_receipt)?;
-    receipts.create_next_receipt_checkpoint(u64::MAX, &keypair(40))?;
+    receipts.create_next_receipt_checkpoint(
+        u64::MAX,
+        &keypair(40),
+        &chio_kernel::TrustedKernelKeys::single(keypair(40).public_key()),
+    )?;
     let buyer_kernel_keypair = keypair(41);
     let mut config = kernel_config(buyer_kernel_keypair.clone(), Vec::new());
     config.checkpoint_batch_size = 0;
@@ -3351,7 +3357,11 @@ fn buyer_memory_write(
         .as_deref()
         .unwrap_or_default()
         .contains("differs from the authenticated delivery"));
-    receipts.create_next_receipt_checkpoint(100, &buyer_kernel_keypair)?;
+    receipts.create_next_receipt_checkpoint(
+        100,
+        &buyer_kernel_keypair,
+        &chio_kernel::TrustedKernelKeys::single(buyer_kernel_keypair.public_key()),
+    )?;
     Ok(())
 }
 // ---------------------------------------------------------------------------

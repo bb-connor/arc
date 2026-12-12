@@ -309,11 +309,9 @@ pub(crate) async fn handle_fiscal_marketplace_credit_limit(
             "trust control service requires --receipt-db for marketplace credit limits",
         );
     };
-    let trusted_kernel_keys = match trusted_kernel_keys_from_service_config(&state.config) {
-        Ok(keys) => keys.unwrap_or_default(),
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
     };
     let inspection = match issuance::inspect_local_reputation_with_store(
         &request.tenant_id,
@@ -322,7 +320,7 @@ pub(crate) async fn handle_fiscal_marketplace_credit_limit(
         None,
         None,
         state.config.issuance_policy.as_ref(),
-        &trusted_kernel_keys,
+        &trusted.to_hex_keys(),
         &principal.receipt_read_context(),
     ) {
         Ok(inspection) => inspection,

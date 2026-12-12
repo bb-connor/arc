@@ -268,35 +268,29 @@ pub(crate) async fn handle_scim_delete_user(
             }
         }
     }
-    let receipt_store = match state.receipt_store() {
-        Ok(store) => store,
-        Err(response) => return response,
+    // Deprovisioning is the trust service's own audit event, not a kernel
+    // tool receipt: the tool receipt store holds only kernel-signed receipts.
+    info!(
+        event = "scim_deprovision",
+        provider_id = %record.provider_id,
+        user_id = %record.user_id,
+        subject_key = %record.enterprise_identity.subject_key,
+        revoked_capabilities = revoked_capability_ids.len(),
+        deprovisioned_at = now,
+        "scim user deprovisioned"
+    );
+    let updated = match registry.deactivate(&user_id, now, &revoked_capability_ids) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return scim_error_response(
+                StatusCode::NOT_FOUND,
+                &format!("scim user `{user_id}` was not found"),
+            );
+        }
+        Err(error) => {
+            return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
     };
-    let receipt = match build_scim_deprovision_receipt(
-        &state.config,
-        &record,
-        &revoked_capability_ids,
-        now,
-    ) {
-        Ok(receipt) => receipt,
-        Err(error) => return scim_error_response(StatusCode::CONFLICT, &error.to_string()),
-    };
-    if let Err(error) = receipt_store.append_chio_receipt(&receipt) {
-        return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    let updated =
-        match registry.deactivate(&user_id, now, &revoked_capability_ids, Some(&receipt.id)) {
-            Ok(Some(record)) => record,
-            Ok(None) => {
-                return scim_error_response(
-                    StatusCode::NOT_FOUND,
-                    &format!("scim user `{user_id}` was not found"),
-                );
-            }
-            Err(error) => {
-                return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-            }
-        };
     if let Err(error) = registry.save(&path) {
         return scim_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }

@@ -182,7 +182,11 @@ fn checkpoint_predecessor_is_typed_constrained_and_checked_on_read() -> TestResu
         store.append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
             "checkpoint-{index}"
         )))?;
-        store.create_next_receipt_checkpoint(1, &key)?;
+        store.create_next_receipt_checkpoint(
+            1,
+            &key,
+            &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+        )?;
     }
     let connection = Connection::open(&path)?;
     let checkpoints = load_all_persisted_checkpoint_rows(&connection)?;
@@ -218,7 +222,11 @@ fn seed_checkpoint_chain(path: &Path) -> TestResult {
     let store = SqliteReceiptStore::open(path)?;
     for index in 0..2 {
         store.append_chio_receipt(&sample_receipt_with_id(&format!("upgrade-{index}")))?;
-        store.create_next_receipt_checkpoint(1, &receipt_test_keypair())?;
+        store.create_next_receipt_checkpoint(
+            1,
+            &receipt_test_keypair(),
+            &chio_kernel::TrustedKernelKeys::single(receipt_test_keypair().public_key()),
+        )?;
     }
     Ok(())
 }

@@ -61,7 +61,11 @@ fn long_session_generates_and_fully_verifies_then_refuses_incomplete_input(
     for sequence in 1..=4_097 {
         store.append_chio_receipt_returning_seq(&receipt(&signer, sequence))?;
     }
-    store.create_next_receipt_checkpoint(4_097, &signer)?;
+    store.create_next_receipt_checkpoint(
+        4_097,
+        &signer,
+        &chio_kernel::TrustedKernelKeys::single(signer.public_key()),
+    )?;
     let generate = |path: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "--authority-seed-file"])
@@ -149,7 +153,11 @@ fn explicit_profile_checks_are_bound_at_the_binary_entrypoint(
         details: None,
     }];
     store.append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &signer)?)?;
-    store.create_next_receipt_checkpoint(1, &signer)?;
+    store.create_next_receipt_checkpoint(
+        1,
+        &signer,
+        &chio_kernel::TrustedKernelKeys::single(signer.public_key()),
+    )?;
     let write_profile = |server: &str| {
         std::fs::write(&profile, json!({"budget_limit":1,"required_guards":["required-guard"],"tool_targets":[{"server_id":server,"tool_name":"read"}]}).to_string())
     };

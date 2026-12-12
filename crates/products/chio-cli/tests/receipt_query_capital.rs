@@ -311,6 +311,7 @@ fn test_capital_book_report_export_surfaces() {
             "--loss-event-limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run capital book CLI");
     assert!(
@@ -663,6 +664,7 @@ fn test_capital_instruction_issue_surfaces() {
             "--input-file",
             input_file.to_str().expect("capital instruction input file"),
         ])
+        .args(trusted_kernel_key_args())
         .args(capital_authority_key_args())
         .output()
         .expect("run capital instruction CLI");
@@ -1113,6 +1115,7 @@ fn test_capital_allocation_issue_surfaces() {
             "--input-file",
             input_file.to_str().expect("capital allocation input file"),
         ])
+        .args(trusted_kernel_key_args())
         .args(capital_authority_key_args())
         .output()
         .expect("run capital allocation CLI");

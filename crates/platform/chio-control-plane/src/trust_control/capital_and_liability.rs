@@ -8,6 +8,7 @@ pub use liability::*;
 pub(crate) fn build_capital_book_report_from_store(
     receipt_store: &SqliteReceiptStore,
     query: &CapitalBookQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<CapitalBookReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let normalized = query.normalized();
@@ -17,7 +18,8 @@ pub(crate) fn build_capital_book_report_from_store(
         .clone()
         .ok_or_else(|| TrustHttpError::bad_request("capital book requires --agent-subject"))?;
 
-    let exposure = build_exposure_ledger_report(receipt_store, &normalized.exposure_query())?;
+    let exposure =
+        build_exposure_ledger_report(receipt_store, &normalized.exposure_query(), trusted)?;
     validate_capital_book_receipts(&exposure.receipts, &subject_key)?;
 
     let facility_report = receipt_store
@@ -625,13 +627,15 @@ pub(crate) fn build_capital_execution_instruction_artifact_from_store(
     receipt_store: &SqliteReceiptStore,
     request: &CapitalExecutionInstructionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    trusted: &TrustedKernelKeys,
 ) -> Result<CapitalExecutionInstructionArtifact, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let issued_at = clock_now;
     let transfer_governed_receipt_id =
         validate_capital_execution_instruction_request(request, issued_at, capital_authority)?;
 
-    let capital_book = build_capital_book_report_from_store(receipt_store, &request.query)?;
+    let capital_book =
+        build_capital_book_report_from_store(receipt_store, &request.query, trusted)?;
     let source = capital_book
         .sources
         .iter()
@@ -1141,7 +1145,7 @@ pub fn build_credit_facility_report(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditFacilityReport, CliError> {
     build_credit_facility_report_from_store(
         receipt_store,
@@ -1149,7 +1153,7 @@ pub fn build_credit_facility_report(
         certification_registry_file,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1163,6 +1167,8 @@ pub struct CreditIssuanceArgs<'a> {
     pub issuance_policy: Option<&'a crate::policy::ReputationIssuancePolicy>,
     pub query: &'a ExposureLedgerQuery,
     pub supersedes_artifact_id: Option<&'a str>,
+    /// Enrolled kernel keys the underlying receipt reads are pinned to.
+    pub trusted: &'a TrustedKernelKeys,
 }
 
 pub fn issue_signed_credit_facility(
@@ -1186,7 +1192,7 @@ pub fn build_credit_bond_report(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditBondReport, CliError> {
     build_credit_bond_report_from_store(
         receipt_store,
@@ -1194,7 +1200,7 @@ pub fn build_credit_bond_report(
         certification_registry_file,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1225,8 +1231,10 @@ pub fn build_credit_bonded_execution_simulation_report(
 pub fn build_credit_loss_lifecycle_report(
     receipt_store: &SqliteReceiptStore,
     query: &CreditLossLifecycleQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditLossLifecycleReport, CliError> {
-    build_credit_loss_lifecycle_report_from_store(receipt_store, query).map_err(CliError::from)
+    build_credit_loss_lifecycle_report_from_store(receipt_store, query, trusted)
+        .map_err(CliError::from)
 }
 
 pub fn issue_signed_credit_loss_lifecycle(
@@ -1235,6 +1243,7 @@ pub fn issue_signed_credit_loss_lifecycle(
     authority_db_path: Option<&Path>,
     request: &CreditLossLifecycleIssueRequest,
     capital_authority: Option<&TrustedCapitalAuthority>,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCreditLossLifecycle, CliError> {
     issue_signed_credit_loss_lifecycle_detailed(
         receipt_store,
@@ -1242,6 +1251,7 @@ pub fn issue_signed_credit_loss_lifecycle(
         authority_db_path,
         request,
         capital_authority,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1261,7 +1271,7 @@ pub fn build_credit_backtest_report(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditBacktestQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditBacktestReport, CliError> {
     build_credit_backtest_report_from_store(
         receipt_store,
@@ -1269,7 +1279,7 @@ pub fn build_credit_backtest_report(
         certification_registry_file,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -1282,6 +1292,7 @@ pub fn build_signed_credit_provider_risk_package(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditProviderRiskPackageQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCreditProviderRiskPackage, CliError> {
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
     let package = build_credit_provider_risk_package_from_store(
@@ -1292,6 +1303,7 @@ pub fn build_signed_credit_provider_risk_package(
         &keypair,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
+        trusted,
     )
     .map_err(CliError::from)?;
     SignedCreditProviderRiskPackage::sign(package, &keypair).map_err(Into::into)
@@ -1303,7 +1315,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditBacktestQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditBacktestReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let normalized = query.normalized();
@@ -1350,7 +1362,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
         }
         .exposure_query()
         .normalized();
-        let exposure = match build_exposure_ledger_report(receipt_store, &exposure_query) {
+        let exposure = match build_exposure_ledger_report(receipt_store, &exposure_query, trusted) {
             Ok(report) => report,
             Err(error) if error.status == StatusCode::CONFLICT => continue,
             Err(error) => return Err(error),
@@ -1360,7 +1372,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
             budget_db_path,
             issuance_policy,
             &exposure_query,
-            trusted_kernel_keys,
+            trusted,
         )?;
         let facility = build_credit_facility_report_from_store(
             receipt_store,
@@ -1368,7 +1380,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
             certification_registry_file,
             issuance_policy,
             &exposure_query,
-            trusted_kernel_keys,
+            trusted,
         )?;
         let simulated_terms = facility
             .terms

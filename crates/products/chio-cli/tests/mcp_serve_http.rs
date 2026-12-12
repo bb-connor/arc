@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::too_many_arguments, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 #[path = "support/trust_health.rs"]
@@ -284,12 +286,14 @@ fn spawn_http_server_with_policy_path_and_session_lifecycle(
     let session_db_path = session_db_path.unwrap_or(&default_session_db_path);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     command.args([
         "mcp",
         "serve-http",
@@ -336,12 +340,14 @@ fn spawn_http_server_with_policy_path_and_jwt_auth(
     let session_db_path = session_db_path.unwrap_or(&default_session_db_path);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     command.args([
         "mcp",
         "serve-http",
@@ -411,7 +417,8 @@ fn spawn_http_server_with_shared_owner(
             "--admin-token",
             EDGE_ADMIN_TOKEN,
             "--shared-hosted-owner",
-        ]);
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     spawn_secured_http_command(command, dir, &script_path, "spawn chio mcp serve-http")
 }
@@ -428,26 +435,28 @@ fn spawn_http_server_with_authority_db(
     let session_db_path = default_session_db_path(dir, listen);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-db",
-        authority_db_path.to_str().expect("authority db path"),
-        "mcp",
-        "serve-http",
-        "--policy",
-        policy_path.to_str().expect("policy path"),
-        "--server-id",
-        "wrapped-http-mock",
-        "--server-name",
-        "Wrapped HTTP Mock",
-        "--listen",
-        &listen.to_string(),
-        "--auth-token",
-        token,
-        "--admin-token",
-        EDGE_ADMIN_TOKEN,
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-db",
+            authority_db_path.to_str().expect("authority db path"),
+            "mcp",
+            "serve-http",
+            "--policy",
+            policy_path.to_str().expect("policy path"),
+            "--server-id",
+            "wrapped-http-mock",
+            "--server-name",
+            "Wrapped HTTP Mock",
+            "--listen",
+            &listen.to_string(),
+            "--auth-token",
+            token,
+            "--admin-token",
+            EDGE_ADMIN_TOKEN,
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     spawn_secured_http_command(command, dir, &script_path, "spawn chio mcp serve-http")
 }
@@ -486,33 +495,35 @@ fn spawn_http_server_with_shared_owner_and_jwt_auth(
     let session_db_path = default_session_db_path(dir, listen);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-        "mcp",
-        "serve-http",
-        "--policy",
-        policy_path.to_str().expect("policy path"),
-        "--server-id",
-        "wrapped-http-mock",
-        "--server-name",
-        "Wrapped HTTP Mock",
-        "--listen",
-        &listen.to_string(),
-        "--auth-jwt-public-key",
-        jwt_public_key_hex,
-        "--auth-jwt-issuer",
-        issuer,
-        "--auth-jwt-audience",
-        audience,
-        "--auth-scope",
-        "mcp:invoke",
-        "--admin-token",
-        admin_token,
-        "--shared-hosted-owner",
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+            "mcp",
+            "serve-http",
+            "--policy",
+            policy_path.to_str().expect("policy path"),
+            "--server-id",
+            "wrapped-http-mock",
+            "--server-name",
+            "Wrapped HTTP Mock",
+            "--listen",
+            &listen.to_string(),
+            "--auth-jwt-public-key",
+            jwt_public_key_hex,
+            "--auth-jwt-issuer",
+            issuer,
+            "--auth-jwt-audience",
+            audience,
+            "--auth-scope",
+            "mcp:invoke",
+            "--admin-token",
+            admin_token,
+            "--shared-hosted-owner",
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     spawn_secured_http_command(
         command,
@@ -538,32 +549,34 @@ fn spawn_http_server_with_jwt_auth_and_identity_federation(
     let session_db_path = default_session_db_path(dir, listen);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-        "mcp",
-        "serve-http",
-        "--policy",
-        policy_path.to_str().expect("policy path"),
-        "--server-id",
-        "wrapped-http-mock",
-        "--server-name",
-        "Wrapped HTTP Mock",
-        "--listen",
-        &listen.to_string(),
-        "--auth-jwt-public-key",
-        jwt_public_key_hex,
-        "--auth-jwt-issuer",
-        issuer,
-        "--auth-jwt-audience",
-        audience,
-        "--auth-scope",
-        "mcp:invoke",
-        "--admin-token",
-        admin_token,
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+            "mcp",
+            "serve-http",
+            "--policy",
+            policy_path.to_str().expect("policy path"),
+            "--server-id",
+            "wrapped-http-mock",
+            "--server-name",
+            "Wrapped HTTP Mock",
+            "--listen",
+            &listen.to_string(),
+            "--auth-jwt-public-key",
+            jwt_public_key_hex,
+            "--auth-jwt-issuer",
+            issuer,
+            "--auth-jwt-audience",
+            audience,
+            "--auth-scope",
+            "mcp:invoke",
+            "--admin-token",
+            admin_token,
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     if let Some(path) = identity_federation_seed_path {
         command.args([
@@ -592,40 +605,42 @@ fn spawn_http_server_with_jwt_auth_and_local_discovery(
     let session_db_path = default_session_db_path(dir, listen);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-        "mcp",
-        "serve-http",
-        "--policy",
-        policy_path.to_str().expect("policy path"),
-        "--server-id",
-        "wrapped-http-mock",
-        "--server-name",
-        "Wrapped HTTP Mock",
-        "--listen",
-        &listen.to_string(),
-        "--auth-jwt-public-key",
-        jwt_public_key_hex,
-        "--auth-jwt-issuer",
-        issuer,
-        "--auth-jwt-audience",
-        audience,
-        "--admin-token",
-        admin_token,
-        "--public-base-url",
-        &public_base_url,
-        "--auth-server",
-        issuer,
-        "--auth-authorization-endpoint",
-        authorization_endpoint,
-        "--auth-token-endpoint",
-        token_endpoint,
-        "--auth-scope",
-        "mcp:invoke",
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+            "mcp",
+            "serve-http",
+            "--policy",
+            policy_path.to_str().expect("policy path"),
+            "--server-id",
+            "wrapped-http-mock",
+            "--server-name",
+            "Wrapped HTTP Mock",
+            "--listen",
+            &listen.to_string(),
+            "--auth-jwt-public-key",
+            jwt_public_key_hex,
+            "--auth-jwt-issuer",
+            issuer,
+            "--auth-jwt-audience",
+            audience,
+            "--admin-token",
+            admin_token,
+            "--public-base-url",
+            &public_base_url,
+            "--auth-server",
+            issuer,
+            "--auth-authorization-endpoint",
+            authorization_endpoint,
+            "--auth-token-endpoint",
+            token_endpoint,
+            "--auth-scope",
+            "mcp:invoke",
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     spawn_secured_http_command(command, dir, &script_path, "spawn chio mcp serve-http")
 }
@@ -825,30 +840,32 @@ fn spawn_http_server_with_oidc_discovery_and_identity_federation(
     let session_db_path = default_session_db_path(dir, listen);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-        "mcp",
-        "serve-http",
-        "--policy",
-        policy_path.to_str().expect("policy path"),
-        "--server-id",
-        "wrapped-http-mock",
-        "--server-name",
-        "Wrapped HTTP Mock",
-        "--listen",
-        &listen.to_string(),
-        "--auth-jwt-discovery-url",
-        discovery_url,
-        "--auth-jwt-audience",
-        audience,
-        "--auth-scope",
-        "mcp:invoke",
-        "--admin-token",
-        admin_token,
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+            "mcp",
+            "serve-http",
+            "--policy",
+            policy_path.to_str().expect("policy path"),
+            "--server-id",
+            "wrapped-http-mock",
+            "--server-name",
+            "Wrapped HTTP Mock",
+            "--listen",
+            &listen.to_string(),
+            "--auth-jwt-discovery-url",
+            discovery_url,
+            "--auth-jwt-audience",
+            audience,
+            "--auth-scope",
+            "mcp:invoke",
+            "--admin-token",
+            admin_token,
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     if let Some(profile) = provider_profile {
         command.args(["--auth-jwt-provider-profile", profile]);
@@ -885,36 +902,38 @@ fn spawn_http_server_with_token_introspection_and_identity_federation(
     let session_db_path = default_session_db_path(dir, listen);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-        "mcp",
-        "serve-http",
-        "--policy",
-        policy_path.to_str().expect("policy path"),
-        "--server-id",
-        "wrapped-http-mock",
-        "--server-name",
-        "Wrapped HTTP Mock",
-        "--listen",
-        &listen.to_string(),
-        "--auth-introspection-url",
-        introspection_url,
-        "--auth-introspection-client-id",
-        introspection_client_id,
-        "--auth-introspection-client-secret",
-        introspection_client_secret,
-        "--auth-jwt-issuer",
-        issuer,
-        "--auth-jwt-audience",
-        audience,
-        "--auth-scope",
-        "mcp:invoke",
-        "--admin-token",
-        admin_token,
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+            "mcp",
+            "serve-http",
+            "--policy",
+            policy_path.to_str().expect("policy path"),
+            "--server-id",
+            "wrapped-http-mock",
+            "--server-name",
+            "Wrapped HTTP Mock",
+            "--listen",
+            &listen.to_string(),
+            "--auth-introspection-url",
+            introspection_url,
+            "--auth-introspection-client-id",
+            introspection_client_id,
+            "--auth-introspection-client-secret",
+            introspection_client_secret,
+            "--auth-jwt-issuer",
+            issuer,
+            "--auth-jwt-audience",
+            audience,
+            "--auth-scope",
+            "mcp:invoke",
+            "--admin-token",
+            admin_token,
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     add_remote_session_state(&mut command, dir, &session_db_path);
     if let Some(path) = identity_federation_seed_path {
         command.args([
@@ -965,6 +984,7 @@ fn spawn_trust_control_service(
                 }],
             ),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -988,6 +1008,8 @@ fn spawn_http_server_with_control_plane(
     let policy_path = write_policy(dir);
     let script_path = write_mock_server_script(dir);
     let session_db_path = default_session_db_path(dir, listen);
+    // The control service admits only receipts from an enrolled kernel.
+    kernel_trust::provision_enrolled_durable_admission_kernel(&session_db_path);
     let kernel_host_token = trust_access::kernel_host_token(control_token);
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));

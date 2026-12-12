@@ -213,9 +213,12 @@ impl SqliteReceiptStore {
         Ok(updated_at)
     }
 
+    /// Metered billing reconciliation over receipts under a currently trusted
+    /// kernel key. Every returned receipt is re-verified under its enrolled key.
     pub fn query_metered_billing_reconciliation_report(
         &self,
         query: &OperatorReportQuery,
+        trusted: &chio_kernel::TrustedKernelKeys,
     ) -> Result<MeteredBillingReconciliationReport, ReceiptStoreError> {
         require_admin_receipt_read_context(
             query.read_context.as_ref(),
@@ -235,7 +238,9 @@ impl SqliteReceiptStore {
         let agent_subject = query.agent_subject.as_deref();
         let row_limit = query.metered_limit_or_default();
 
-        let summary = self.query_metered_billing_summary(query)?;
+        let connection = self.connection()?;
+        let summary = Self::query_metered_billing_summary(&connection, query, trusted)?;
+        let trusted_kernel_ids = trusted.id_json_array();
 
         let rows_sql = r#"
             SELECT
@@ -251,7 +256,8 @@ impl SqliteReceiptStore {
                 mbr.recorded_at,
                 COALESCE(mbr.reconciliation_state, 'open'),
                 mbr.note,
-                mbr.updated_at
+                mbr.updated_at,
+                r.kernel_key_id
             FROM chio_tool_receipts r
             LEFT JOIN capability_lineage cl ON r.capability_id = cl.capability_id
             LEFT JOIN metered_billing_reconciliations mbr ON r.receipt_id = mbr.receipt_id
@@ -262,11 +268,11 @@ impl SqliteReceiptStore {
               AND (?4 IS NULL OR r.timestamp >= ?4)
               AND (?5 IS NULL OR r.timestamp <= ?5)
               AND (?6 IS NULL OR COALESCE(r.subject_key, cl.subject_key) = ?6)
+              AND r.kernel_key_id IN (SELECT value FROM json_each(?8))
             ORDER BY r.timestamp DESC, r.seq DESC
             LIMIT ?7
         "#;
 
-        let connection = self.connection()?;
         let mut stmt = connection.prepare(rows_sql)?;
         let rows = stmt.query_map(
             params![
@@ -276,7 +282,8 @@ impl SqliteReceiptStore {
                 since,
                 until,
                 agent_subject,
-                crate::integer::checked::<_, i64>(row_limit)?
+                crate::integer::checked::<_, i64>(row_limit)?,
+                trusted_kernel_ids
             ],
             |row| {
                 Ok((
@@ -293,6 +300,7 @@ impl SqliteReceiptStore {
                     row.get::<_, String>(10)?,
                     row.get::<_, Option<String>>(11)?,
                     row.get::<_, Option<i64>>(12)?,
+                    row.get::<_, String>(13)?,
                 ))
             },
         )?;
@@ -313,11 +321,14 @@ impl SqliteReceiptStore {
                 reconciliation_state_text,
                 note,
                 updated_at,
+                kernel_key_id,
             ) = row?;
-            let receipt = decode_verified_chio_receipt(
+            let receipt = decode_trusted_indexed_chio_receipt(
                 &raw_json,
+                &kernel_key_id,
                 "persisted tool receipt",
                 Some(u64::try_from(seq.max(0)).unwrap_or_default()),
+                trusted,
             )?;
             let governed = extract_governed_transaction_metadata(&receipt).ok_or_else(|| {
                 ReceiptStoreError::Canonical(format!(

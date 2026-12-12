@@ -7,6 +7,8 @@ mod enterprise_provider_fixtures;
 mod evidence_fixtures;
 use evidence_fixtures::{create_evidence_federation_policy, write_kernel_trust_file};
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/private_fixture.rs"]
 mod private_fixture;
 #[path = "support/trust_access.rs"]
@@ -94,24 +96,27 @@ fn spawn_trust_service_with_verifier(
     verifier_challenge_db: Option<&Path>,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.current_dir(workspace_root()).args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--revocation-db",
-        revocation_db_path.to_str().expect("revocation db path"),
-        "--authority-seed-file",
-        authority_seed_path.to_str().expect("authority seed path"),
-        "--budget-db",
-        budget_db_path.to_str().expect("budget db path"),
-        "trust",
-        "serve",
-        "--listen",
-        &listen.to_string(),
-        "--advertise-url",
-        advertise_url,
-        "--access-config",
-        &trust_access::write_access_config(service_token, &[]),
-    ]);
+    command
+        .current_dir(workspace_root())
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--revocation-db",
+            revocation_db_path.to_str().expect("revocation db path"),
+            "--authority-seed-file",
+            authority_seed_path.to_str().expect("authority seed path"),
+            "--budget-db",
+            budget_db_path.to_str().expect("budget db path"),
+            "trust",
+            "serve",
+            "--listen",
+            &listen.to_string(),
+            "--advertise-url",
+            advertise_url,
+            "--access-config",
+            &trust_access::write_access_config(service_token, &[]),
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     if let Some(path) = enterprise_providers_file {
         command.args([
             "--enterprise-providers-file",
@@ -331,20 +336,22 @@ fn create_passport_with_enterprise_identity(
 ) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root());
-    command.args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--budget-db",
-        budget_db_path.to_str().expect("budget db path"),
-        "passport",
-        "create",
-        "--subject-public-key",
-        subject_hex,
-        "--output",
-        passport_path.to_str().expect("passport path"),
-        "--signing-seed-file",
-        signing_seed_path.to_str().expect("signing seed path"),
-    ]);
+    command
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--budget-db",
+            budget_db_path.to_str().expect("budget db path"),
+            "passport",
+            "create",
+            "--subject-public-key",
+            subject_hex,
+            "--output",
+            passport_path.to_str().expect("passport path"),
+            "--signing-seed-file",
+            signing_seed_path.to_str().expect("signing seed path"),
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     if let Some(enterprise_identity_path) = enterprise_identity_path {
         command.args([
             "--enterprise-identity",
@@ -1662,6 +1669,7 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
                 .to_str()
                 .expect("federation policy path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run evidence export");
     assert!(

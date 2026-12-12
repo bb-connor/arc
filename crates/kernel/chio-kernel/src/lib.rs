@@ -127,6 +127,8 @@ pub mod receipt_store;
 #[cfg(not(loom))]
 mod receipt_support;
 #[cfg(not(loom))]
+pub mod receipt_trust;
+#[cfg(not(loom))]
 pub mod recovery;
 #[cfg(not(loom))]
 mod replay_retention;
@@ -602,6 +604,8 @@ pub use receipt_store::{
     StoredToolReceipt, ThresholdApprovalReplayReservationV1,
     ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND,
 };
+#[cfg(not(loom))]
+pub use receipt_trust::{KernelKeyId, ReceiptTrustError, TrustedKernelKeys};
 #[cfg(not(loom))]
 pub use revocation_runtime::{InMemoryRevocationStore, RevocationObservation, RevocationStore};
 #[cfg(not(loom))]

@@ -946,6 +946,11 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 policy_hash TEXT NOT NULL,
                 content_hash TEXT NOT NULL,
                 raw_json TEXT NOT NULL,
+                kernel_key_id TEXT NOT NULL CHECK (
+                    typeof(kernel_key_id) = 'text' AND
+                    length(kernel_key_id) = 64 AND
+                    kernel_key_id NOT GLOB '*[^0-9a-f]*'
+                ),
                 tenant_id TEXT,
                 cost_currency TEXT CHECK (
                     cost_currency IS NULL OR (
@@ -983,6 +988,8 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 ON chio_tool_receipts(decision_kind);
             CREATE INDEX IF NOT EXISTS idx_chio_tool_receipts_tenant
                 ON chio_tool_receipts(tenant_id);
+            CREATE INDEX IF NOT EXISTS idx_chio_tool_receipts_kernel_key
+                ON chio_tool_receipts(kernel_key_id, timestamp);
 
             CREATE TABLE IF NOT EXISTS chio_security_evidence_index (
                 evidence_id TEXT NOT NULL PRIMARY KEY,

@@ -9,6 +9,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
     keypair: &Keypair,
     query: &CreditProviderRiskPackageQuery,
     read_context: chio_kernel::ReceiptReadContext,
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditProviderRiskPackage, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let normalized = query.normalized();
@@ -40,20 +41,17 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         receipt_store,
         &exposure_query,
         read_context.clone(),
+        trusted,
     )?;
     let signed_exposure = SignedExposureLedgerReport::sign(exposure_report.clone(), keypair)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    // Anchor the reputation scoring trust set to this signer's public key so
-    // locally signed receipts are not silently filtered out (see
-    // chio-reputation::receipt_integrity_valid).
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let scorecard_report = build_credit_scorecard_report_with_context(
         receipt_store,
         budget_db_path,
         issuance_policy,
         &exposure_query,
         read_context.clone(),
-        &trusted_kernel_keys,
+        trusted,
     )?;
     let signed_scorecard = SignedCreditScorecardReport::sign(scorecard_report.clone(), keypair)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
@@ -64,7 +62,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         issuance_policy,
         &exposure_query,
         read_context.clone(),
-        &trusted_kernel_keys,
+        trusted,
     )?;
     let underwriting_input = build_underwriting_policy_input(
         receipt_store,
@@ -72,7 +70,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         certification_registry_file,
         &underwriting_input_query_from_exposure_query(&exposure_query),
         read_context.clone(),
-        &trusted_kernel_keys,
+        trusted,
     )?;
     let latest_facility = latest_credit_facility_snapshot(
         receipt_store,
@@ -152,7 +150,7 @@ pub(crate) fn build_credit_scorecard_report(
     budget_db_path: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditScorecardReport, TrustHttpError> {
     build_credit_scorecard_report_with_context(
         receipt_store,
@@ -160,7 +158,7 @@ pub(crate) fn build_credit_scorecard_report(
         issuance_policy,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        trusted,
     )
 }
 
@@ -174,7 +172,7 @@ pub(crate) fn build_credit_scorecard_report_with_context(
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditScorecardReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let normalized_query = query.normalized();
@@ -192,6 +190,7 @@ pub(crate) fn build_credit_scorecard_report_with_context(
         receipt_store,
         &normalized_query,
         read_context.clone(),
+        trusted,
     )?;
     if exposure.summary.matching_receipts == 0 {
         return Err(TrustHttpError::new(
@@ -207,7 +206,7 @@ pub(crate) fn build_credit_scorecard_report_with_context(
         normalized_query.since,
         normalized_query.until,
         issuance_policy,
-        trusted_kernel_keys,
+        &trusted.to_hex_keys(),
         &read_context,
     )
     .map_err(|error| TrustHttpError::internal(error.to_string()))?;
@@ -293,7 +292,7 @@ pub(crate) fn build_credit_facility_report_from_store(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditFacilityReport, TrustHttpError> {
     build_credit_facility_report_from_store_with_context(
         receipt_store,
@@ -302,7 +301,7 @@ pub(crate) fn build_credit_facility_report_from_store(
         issuance_policy,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        trusted,
     )
 }
 
@@ -313,7 +312,7 @@ fn build_credit_facility_report_from_store_with_context(
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditFacilityReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let scorecard = build_credit_scorecard_report_with_context(
@@ -322,7 +321,7 @@ fn build_credit_facility_report_from_store_with_context(
         issuance_policy,
         query,
         read_context.clone(),
-        trusted_kernel_keys,
+        trusted,
     )?;
     let underwriting_input = build_underwriting_policy_input(
         receipt_store,
@@ -330,7 +329,7 @@ fn build_credit_facility_report_from_store_with_context(
         certification_registry_file,
         &underwriting_input_query_from_exposure_query(&scorecard.filters),
         read_context,
-        trusted_kernel_keys,
+        trusted,
     )?;
     let minimum_runtime_assurance_tier =
         credit_facility_minimum_runtime_assurance_tier(scorecard.summary.band);
@@ -412,7 +411,7 @@ pub(crate) fn build_credit_bond_report_from_store(
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<CreditBondReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let scorecard = build_credit_scorecard_report(
@@ -420,9 +419,9 @@ pub(crate) fn build_credit_bond_report_from_store(
         budget_db_path,
         issuance_policy,
         query,
-        trusted_kernel_keys,
+        trusted,
     )?;
-    let exposure = build_exposure_ledger_report(receipt_store, &scorecard.filters)?;
+    let exposure = build_exposure_ledger_report(receipt_store, &scorecard.filters, trusted)?;
     if exposure.summary.mixed_currency_book || exposure.positions.len() != 1 {
         return Err(TrustHttpError::new(
             StatusCode::CONFLICT,
@@ -436,7 +435,7 @@ pub(crate) fn build_credit_bond_report_from_store(
         certification_registry_file,
         &underwriting_input_query_from_exposure_query(&scorecard.filters),
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
-        trusted_kernel_keys,
+        trusted,
     )?;
 
     let facility_policy = build_credit_facility_report_from_store(
@@ -445,7 +444,7 @@ pub(crate) fn build_credit_bond_report_from_store(
         certification_registry_file,
         issuance_policy,
         &scorecard.filters,
-        trusted_kernel_keys,
+        trusted,
     )?;
     let latest_facility = latest_active_granted_credit_facility(
         receipt_store,
@@ -576,19 +575,17 @@ pub(crate) fn issue_signed_credit_bond_detailed(
         issuance_policy,
         query,
         supersedes_artifact_id,
+        trusted,
     } = args;
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set; reuse it to sign the bond artifact below.
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let report = build_credit_bond_report_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         issuance_policy,
         query,
-        &trusted_kernel_keys,
+        trusted,
     )?;
     let latest_facility_expires_at = latest_active_granted_credit_facility(
         receipt_store,
@@ -1112,19 +1109,17 @@ pub(crate) fn issue_signed_credit_facility_detailed(
         issuance_policy,
         query,
         supersedes_artifact_id,
+        trusted,
     } = args;
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set; reuse it to sign the facility artifact.
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let report = build_credit_facility_report_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         issuance_policy,
         query,
-        &trusted_kernel_keys,
+        trusted,
     )?;
     let issued_at = clock_now;
     let artifact = build_credit_facility_artifact(

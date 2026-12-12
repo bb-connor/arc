@@ -85,7 +85,11 @@ fn append(f: &Fixture, count: u64) -> Result<(), Box<dyn std::error::Error>> {
         f.store
             .append_chio_receipt_returning_seq(&receipt(&f.key, sequence))?;
     }
-    f.store.create_next_receipt_checkpoint(count, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        count,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     Ok(())
 }
 
@@ -139,7 +143,11 @@ fn certificate_collection_isolates_unrelated_oversized_receipt_bodies() -> TestR
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &f.key)?)?;
     f.store
         .append_chio_receipt_returning_seq(&receipt(&f.key, 2))?;
-    f.store.create_next_receipt_checkpoint(2, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        2,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     let snapshot = load_session_receipts(&f.path, "target_%", &f.key.public_key(), None)?;
     assert_eq!(snapshot.receipts().len(), 1);
     assert!(load_session_receipts(&f.path, "another-session", &f.key.public_key(), None).is_err());
@@ -186,7 +194,11 @@ fn certificate_collection_reports_private_row_context_and_preserves_gaps() -> Te
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(other, &f.key)?)?;
     f.store
         .append_chio_receipt_returning_seq(&receipt(&f.key, 3))?;
-    f.store.create_next_receipt_checkpoint(3, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        3,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     let snapshot = load_session_receipts(&f.path, "target_%", &f.key.public_key(), None)?;
     assert_eq!(
         snapshot
@@ -214,7 +226,11 @@ fn session_receipts_cli_preserves_interleaved_archived_and_live_history() -> Tes
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(other, &f.key)?)?;
     f.store
         .append_chio_receipt_returning_seq(&receipt(&f.key, 3))?;
-    f.store.create_next_receipt_checkpoint(3, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        3,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     let archive = f._directory.path().join("archive.sqlite3");
     assert_eq!(
         f.store
@@ -223,7 +239,11 @@ fn session_receipts_cli_preserves_interleaved_archived_and_live_history() -> Tes
     );
     f.store
         .append_chio_receipt_returning_seq(&receipt(&f.key, 4))?;
-    f.store.create_next_receipt_checkpoint(1, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        1,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     let snapshot = load_session_receipts(&f.path, "target_%", &f.key.public_key(), None)?;
     assert_eq!(
         snapshot
@@ -297,7 +317,11 @@ fn session_receipts_changed_current_snapshot_requires_a_fresh_certificate() -> T
     generate(&f)?;
     f.store
         .append_chio_receipt_returning_seq(&receipt(&f.key, 2))?;
-    f.store.create_next_receipt_checkpoint(1, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        1,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     assert!(cmd_cert_verify(&f.output, true, Some(&f.path), &f.public_key, true).is_err());
     Ok(())
 }
@@ -319,7 +343,11 @@ fn session_receipts_explicit_profile_checks_real_tool_targets_and_guard_evidence
     }];
     f.store
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &f.key)?)?;
-    f.store.create_next_receipt_checkpoint(1, &f.key)?;
+    f.store.create_next_receipt_checkpoint(
+        1,
+        &f.key,
+        &chio_kernel::TrustedKernelKeys::single(f.key.public_key()),
+    )?;
     let profile_path = f._directory.path().join("profile.json");
     std::fs::write(&profile_path, json!({"budget_limit":1,"required_guards":["required-guard"],"tool_targets":[{"server_id":"acp-proxy","tool_name":"read"}]}).to_string())?;
     cmd_cert_generate_with_profile(CertificateGenerateOptions {

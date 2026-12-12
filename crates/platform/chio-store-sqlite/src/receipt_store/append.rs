@@ -45,7 +45,7 @@ pub(super) fn append_chio_receipt_tx_with_insert_status(
     let source_seq = tx
         .query_row(
             r#"
-        INSERT INTO chio_tool_receipts (receipt_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, tenant_id, raw_json, cost_currency, cost_charged_be, attempted_cost_be) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(receipt_id) DO NOTHING RETURNING seq
+        INSERT INTO chio_tool_receipts (receipt_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, tenant_id, raw_json, kernel_key_id, cost_currency, cost_charged_be, attempted_cost_be) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(receipt_id) DO NOTHING RETURNING seq
         "#,
             params![
                 receipt.id.as_str(),
@@ -61,6 +61,7 @@ pub(super) fn append_chio_receipt_tx_with_insert_status(
                 receipt.content_hash.as_str(),
                 receipt.tenant_id.as_deref(),
                 raw_json,
+                chio_kernel::KernelKeyId::of(&receipt.kernel_key).to_hex(),
                 cost.currency.as_deref(),
                 cost.charged.as_deref(),
                 cost.attempted.as_deref(),

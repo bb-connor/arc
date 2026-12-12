@@ -20,6 +20,8 @@ mod head_property;
 mod indexed_retention;
 #[path = "tests/insert.rs"]
 mod insert;
+#[path = "tests/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "tests/liability.rs"]
 mod liability;
 #[path = "tests/lineage.rs"]

@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -193,20 +195,23 @@ fn spawn_trust_service_with_public_registry(
     authority_db_path: &Path,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
-    command.current_dir(workspace_root()).args([
-        "--receipt-db",
-        receipt_db_path.to_str().expect("receipt db path"),
-        "--authority-db",
-        authority_db_path.to_str().expect("authority db path"),
-        "trust",
-        "serve",
-        "--listen",
-        &listen.to_string(),
-        "--access-config",
-        &trust_access::write_access_config(service_token, &[]),
-        "--advertise-url",
-        advertise_url,
-    ]);
+    command
+        .current_dir(workspace_root())
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-db",
+            authority_db_path.to_str().expect("authority db path"),
+            "trust",
+            "serve",
+            "--listen",
+            &listen.to_string(),
+            "--access-config",
+            &trust_access::write_access_config(service_token, &[]),
+            "--advertise-url",
+            advertise_url,
+        ])
+        .args(kernel_trust::enrolled_kernel_args());
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
             "--certification-registry-file",
@@ -459,6 +464,7 @@ fn issue_local_liability_provider(
             "--input-file",
             provider_file.to_str().expect("provider input path"),
         ])
+        .args(kernel_trust::enrolled_kernel_args())
         .output()
         .expect("run liability provider issue");
     assert!(

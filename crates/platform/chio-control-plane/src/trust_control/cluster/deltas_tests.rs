@@ -440,3 +440,40 @@ mod deltas_tests {
         let _ = std::fs::remove_file(&db);
     }
 }
+
+#[cfg(test)]
+mod receipt_admission_tests {
+    use super::*;
+
+    /// A replicated receipt outside the local enrolled set stops the peer's
+    /// page as a protocol failure, like a non-advancing page. It is never
+    /// skipped.
+    #[test]
+    fn replicated_receipt_from_an_unenrolled_kernel_stops_the_page() {
+        let refused = admit_replicated(
+            Err(ReceiptTrustError::UnenrolledKernelKey {
+                receipt_id: "rcpt-peer".to_string(),
+            }),
+            7,
+        );
+        assert!(matches!(
+            refused,
+            Err(PullError::Protocol(
+                PeerProtocolError::UnenrolledKernelReceipt { seq: 7 }
+            ))
+        ));
+        let bad_signature = admit_replicated(
+            Err(ReceiptTrustError::InvalidSignature {
+                receipt_id: "rcpt-peer".to_string(),
+            }),
+            8,
+        );
+        assert!(matches!(
+            bad_signature,
+            Err(PullError::Protocol(
+                PeerProtocolError::UnenrolledKernelReceipt { seq: 8 }
+            ))
+        ));
+        assert!(admit_replicated(Ok(()), 9).is_ok());
+    }
+}

@@ -1193,6 +1193,7 @@ fn test_liability_market_auto_bind_rejects_stale_provider_and_out_of_envelope_qu
             "--input-file",
             stale_input_path.to_str().expect("stale input path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run stale auto-bind CLI");
     assert!(

@@ -147,22 +147,32 @@ pub(crate) fn ensure_child_receipt_verified_with_context(
     Ok(())
 }
 
-pub(crate) fn decode_verified_chio_receipt(
+/// Decode only. Private: every caller verifies the receipt before returning
+/// it, under the embedded key or under the trusted kernel set.
+fn decode_stored_receipt<T: serde::de::DeserializeOwned>(
     raw_json: &str,
     receipt_kind: &str,
     seq: Option<u64>,
-) -> Result<ChioReceipt, ReceiptStoreError> {
+) -> Result<T, ReceiptStoreError> {
     let value = decode_stored_json(raw_json)?;
     let receipt_id = value
         .get("id")
         .and_then(|field| field.as_str())
         .map(str::to_string);
-    let receipt: ChioReceipt = serde_json::from_value(value).map_err(|error| {
+    serde_json::from_value(value).map_err(|error| {
         ReceiptStoreError::Conflict(format!(
             "{} failed to decode: {error}",
             format_receipt_context(receipt_kind, receipt_id.as_deref(), seq)
         ))
-    })?;
+    })
+}
+
+pub(crate) fn decode_verified_chio_receipt(
+    raw_json: &str,
+    receipt_kind: &str,
+    seq: Option<u64>,
+) -> Result<ChioReceipt, ReceiptStoreError> {
+    let receipt: ChioReceipt = decode_stored_receipt(raw_json, receipt_kind, seq)?;
     ensure_chio_receipt_verified_with_context(&receipt, receipt_kind, seq)?;
     Ok(receipt)
 }
@@ -172,19 +182,106 @@ pub(crate) fn decode_verified_child_receipt(
     receipt_kind: &str,
     seq: Option<u64>,
 ) -> Result<ChildRequestReceipt, ReceiptStoreError> {
-    let value = decode_stored_json(raw_json)?;
-    let receipt_id = value
-        .get("id")
-        .and_then(|field| field.as_str())
-        .map(str::to_string);
-    let receipt: ChildRequestReceipt = serde_json::from_value(value).map_err(|error| {
-        ReceiptStoreError::Conflict(format!(
-            "{} failed to decode: {error}",
-            format_receipt_context(receipt_kind, receipt_id.as_deref(), seq)
-        ))
-    })?;
+    let receipt: ChildRequestReceipt = decode_stored_receipt(raw_json, receipt_kind, seq)?;
     ensure_child_receipt_verified_with_context(&receipt, receipt_kind, seq)?;
     Ok(receipt)
+}
+
+/// Decode a stored tool receipt and verify it under the trusted kernel set:
+/// its kernel key must be enrolled, and its signature and parameter hash must
+/// verify under the ENROLLED key. A failure is a
+/// [`chio_kernel::ReceiptTrustError`] naming the receipt, never the key.
+pub(crate) fn decode_trusted_chio_receipt(
+    raw_json: &str,
+    receipt_kind: &str,
+    seq: Option<u64>,
+    trusted: &chio_kernel::TrustedKernelKeys,
+) -> Result<ChioReceipt, ReceiptStoreError> {
+    let receipt: ChioReceipt = decode_stored_receipt(raw_json, receipt_kind, seq)?;
+    trusted.verify_tool_receipt(&receipt)?;
+    Ok(receipt)
+}
+
+/// Decode a stored child receipt and verify it under the trusted kernel set.
+pub(crate) fn decode_trusted_child_receipt(
+    raw_json: &str,
+    receipt_kind: &str,
+    seq: Option<u64>,
+    trusted: &chio_kernel::TrustedKernelKeys,
+) -> Result<ChildRequestReceipt, ReceiptStoreError> {
+    let receipt: ChildRequestReceipt = decode_stored_receipt(raw_json, receipt_kind, seq)?;
+    trusted.verify_child_receipt(&receipt)?;
+    Ok(receipt)
+}
+
+/// SQL predicate admitting only `r` rows whose `kernel_key_id` is in the
+/// trusted kernel set bound at `?{param}` as
+/// [`chio_kernel::TrustedKernelKeys::id_json_array`].
+///
+/// The column only makes membership cheap to filter. It is never trusted on
+/// its own: every consumer that counts or signs over a row re-verifies the row
+/// under the enrolled key.
+pub(crate) fn trusted_kernel_key_predicate(param: usize) -> String {
+    format!("r.kernel_key_id IN (SELECT value FROM json_each(?{param}))")
+}
+
+/// Decode a `chio_tool_receipts` row and verify it under the trusted kernel
+/// set. The stored `kernel_key_id` must also be the index identity of the
+/// receipt's own kernel key, so a row cannot be filtered in under another id.
+pub(crate) fn decode_trusted_indexed_chio_receipt(
+    raw_json: &str,
+    stored_kernel_key_id: &str,
+    receipt_kind: &str,
+    seq: Option<u64>,
+    trusted: &chio_kernel::TrustedKernelKeys,
+) -> Result<ChioReceipt, ReceiptStoreError> {
+    let receipt = decode_trusted_chio_receipt(raw_json, receipt_kind, seq, trusted)?;
+    if chio_kernel::KernelKeyId::of(&receipt.kernel_key).to_hex() != stored_kernel_key_id {
+        return Err(chio_kernel::ReceiptTrustError::InvalidSignature {
+            receipt_id: receipt.id,
+        }
+        .into());
+    }
+    Ok(receipt)
+}
+
+/// A receipt that fails trust verification refuses a signed artifact (the
+/// behavioral feed or a checkpoint) as a whole.
+pub(crate) fn signed_artifact_refusal(error: ReceiptStoreError) -> ReceiptStoreError {
+    match error {
+        ReceiptStoreError::ReceiptTrust(error) => {
+            ReceiptStoreError::ReceiptTrust(error.in_signed_artifact())
+        }
+        other => other,
+    }
+}
+
+/// Re-verify every tool receipt `sql` selects under the trusted kernel set.
+///
+/// `sql` must select `r.seq, r.kernel_key_id, r.raw_json` in that order. The
+/// first receipt that fails refuses the whole read.
+pub(crate) fn verify_trusted_tool_rows(
+    connection: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+    receipt_kind: &str,
+    trusted: &chio_kernel::TrustedKernelKeys,
+) -> Result<(), ReceiptStoreError> {
+    let mut statement = connection.prepare(sql)?;
+    let mut rows = statement.query(params)?;
+    while let Some(row) = rows.next()? {
+        let seq = sqlite_positive_u64(row.get(0)?, "trusted receipt sequence")?;
+        let kernel_key_id: String = row.get(1)?;
+        let raw_json: String = row.get(2)?;
+        decode_trusted_indexed_chio_receipt(
+            &raw_json,
+            &kernel_key_id,
+            receipt_kind,
+            Some(seq),
+            trusted,
+        )?;
+    }
+    Ok(())
 }
 
 /// Preserve both typed JSON and canonical writer encodings, including

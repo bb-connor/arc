@@ -27,31 +27,32 @@ pub(crate) fn build_operator_report(
     receipt_store: &SqliteReceiptStore,
     budget_store: &SqliteBudgetStore,
     query: &OperatorReportQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<OperatorReport, Response> {
     let clock_now = unix_timestamp_now()
         .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()))?;
     let activity = receipt_store
-        .query_receipt_analytics(&query.to_receipt_analytics_query())
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_receipt_analytics(&query.to_receipt_analytics_query(), trusted)
+        .map_err(receipt_consumer_error)?;
     let cost_attribution = receipt_store
-        .query_cost_attribution_report(&query.to_cost_attribution_query())
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_cost_attribution_report(&query.to_cost_attribution_query(), trusted)
+        .map_err(receipt_consumer_error)?;
     let budget_utilization = build_budget_utilization_report(receipt_store, budget_store, query)?;
     let compliance = receipt_store
-        .query_compliance_report(query)
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_compliance_report(query, trusted)
+        .map_err(receipt_consumer_error)?;
     let settlement_reconciliation = receipt_store
         .query_settlement_reconciliation_report(query)
         .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
     let metered_billing_reconciliation = receipt_store
-        .query_metered_billing_reconciliation_report(query)
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_metered_billing_reconciliation_report(query, trusted)
+        .map_err(receipt_consumer_error)?;
     let authorization_context = receipt_store
         .query_authorization_context_report(query)
         .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
     let shared_evidence = receipt_store
-        .query_shared_evidence_report(&query.to_shared_evidence_query())
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_shared_evidence_report(&query.to_shared_evidence_query(), trusted)
+        .map_err(receipt_consumer_error)?;
 
     Ok(OperatorReport {
         generated_at: clock_now,
@@ -75,6 +76,7 @@ pub(crate) fn build_comptroller_surface_report(
     receipt_store: &SqliteReceiptStore,
     budget_store: &SqliteBudgetStore,
     query: &OperatorReportQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ComptrollerSurfaceReport, Response> {
     let read_context = query.read_context.clone().ok_or_else(|| {
         plain_http_error(
@@ -82,11 +84,12 @@ pub(crate) fn build_comptroller_surface_report(
             "comptroller surface report requires a resolved read context",
         )
     })?;
-    let operator = build_operator_report(receipt_store, budget_store, query)?;
+    let operator = build_operator_report(receipt_store, budget_store, query, trusted)?;
     let exposure = build_exposure_ledger_report_with_context(
         receipt_store,
         &query.to_exposure_ledger_query(),
         read_context,
+        trusted,
     )
     .map_err(|error| error.into_response())?;
     let report = ComptrollerSurfaceReport::from_parts(&operator, &exposure);
@@ -106,15 +109,13 @@ pub fn build_signed_behavioral_feed(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     query: &BehavioralFeedQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedBehavioralFeed, CliError> {
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set (chio-reputation::receipt_integrity_valid
-    // fails closed on an empty set).
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
-    let report =
-        build_behavioral_feed_report(receipt_store, budget_db_path, query, &trusted_kernel_keys)
-            .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
+    // Every receipt the feed covers is re-verified under its enrolled kernel
+    // key before the feed is signed.
+    let report = build_behavioral_feed_report(receipt_store, budget_db_path, query, trusted)
+        .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
     SignedBehavioralFeed::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -215,24 +216,24 @@ fn build_behavioral_feed_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
     query: &BehavioralFeedQuery,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<BehavioralFeedReport, Response> {
     let clock_now = unix_timestamp_now()
         .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()))?;
     let normalized_query = query.normalized();
     let operator_query = normalized_query.to_operator_report_query();
     let activity = receipt_store
-        .query_receipt_analytics(&operator_query.to_receipt_analytics_query())
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_receipt_analytics(&operator_query.to_receipt_analytics_query(), trusted)
+        .map_err(receipt_consumer_error)?;
     let compliance = receipt_store
-        .query_compliance_report(&operator_query)
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_compliance_report(&operator_query, trusted)
+        .map_err(receipt_consumer_error)?;
     let shared_evidence = receipt_store
-        .query_shared_evidence_report(&operator_query.to_shared_evidence_query())
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_shared_evidence_report(&operator_query.to_shared_evidence_query(), trusted)
+        .map_err(receipt_consumer_error)?;
     let (settlements, governed_actions, metered_billing, selection) = receipt_store
-        .query_behavioral_feed_receipts(&normalized_query)
-        .map_err(|error| plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        .query_behavioral_feed_receipts(&normalized_query, trusted)
+        .map_err(receipt_consumer_error)?;
     let generated_at = clock_now;
     let reputation = match normalized_query.agent_subject.as_deref() {
         Some(subject_key) => Some(
@@ -243,7 +244,7 @@ fn build_behavioral_feed_report(
                 normalized_query.since,
                 normalized_query.until,
                 generated_at,
-                trusted_kernel_keys,
+                &trusted.to_hex_keys(),
             )
             .map_err(|error| {
                 plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
@@ -298,8 +299,10 @@ pub fn build_signed_exposure_ledger_report(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     query: &ExposureLedgerQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedExposureLedgerReport, CliError> {
-    let report = build_exposure_ledger_report(receipt_store, query).map_err(CliError::from)?;
+    let report =
+        build_exposure_ledger_report(receipt_store, query, trusted).map_err(CliError::from)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
     SignedExposureLedgerReport::sign(report, &keypair).map_err(Into::into)
 }
@@ -322,11 +325,13 @@ pub(crate) fn build_economic_completion_flow_report(
 pub(crate) fn build_exposure_ledger_report(
     receipt_store: &SqliteReceiptStore,
     query: &ExposureLedgerQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ExposureLedgerReport, TrustHttpError> {
     build_exposure_ledger_report_with_context(
         receipt_store,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
+        trusted,
     )
 }
 
@@ -334,6 +339,7 @@ pub(crate) fn build_exposure_ledger_report_with_context(
     receipt_store: &SqliteReceiptStore,
     query: &ExposureLedgerQuery,
     read_context: chio_kernel::ReceiptReadContext,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ExposureLedgerReport, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let normalized_query = query.normalized();
@@ -352,8 +358,8 @@ pub(crate) fn build_exposure_ledger_report_with_context(
         read_context: Some(read_context),
     };
     let (_, _, _, selection) = receipt_store
-        .query_behavioral_feed_receipts(&behavioral_query)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+        .query_behavioral_feed_receipts(&behavioral_query, trusted)
+        .map_err(receipt_consumer_http_error)?;
     let decision_report = receipt_store
         .query_underwriting_decisions(&UnderwritingDecisionQuery {
             decision_id: None,
@@ -489,19 +495,11 @@ pub fn build_signed_credit_scorecard_report(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     query: &ExposureLedgerQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCreditScorecardReport, CliError> {
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set.
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
-    let report = build_credit_scorecard_report(
-        receipt_store,
-        budget_db_path,
-        None,
-        query,
-        &trusted_kernel_keys,
-    )
-    .map_err(CliError::from)?;
+    let report = build_credit_scorecard_report(receipt_store, budget_db_path, None, query, trusted)
+        .map_err(CliError::from)?;
     SignedCreditScorecardReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -510,9 +508,10 @@ pub fn build_signed_capital_book_report(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     query: &CapitalBookQuery,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCapitalBookReport, CliError> {
-    let report =
-        build_capital_book_report_from_store(receipt_store, query).map_err(CliError::from)?;
+    let report = build_capital_book_report_from_store(receipt_store, query, trusted)
+        .map_err(CliError::from)?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
     SignedCapitalBookReport::sign(report, &keypair).map_err(Into::into)
 }
@@ -523,6 +522,7 @@ pub fn issue_signed_capital_execution_instruction(
     authority_db_path: Option<&Path>,
     request: &CapitalExecutionInstructionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCapitalExecutionInstruction, CliError> {
     issue_signed_capital_execution_instruction_detailed(
         receipt_store,
@@ -530,6 +530,7 @@ pub fn issue_signed_capital_execution_instruction(
         authority_db_path,
         request,
         capital_authority,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -540,11 +541,13 @@ pub(crate) fn issue_signed_capital_execution_instruction_detailed(
     authority_db_path: Option<&Path>,
     request: &CapitalExecutionInstructionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCapitalExecutionInstruction, TrustHttpError> {
     let artifact = build_capital_execution_instruction_artifact_from_store(
         receipt_store,
         request,
         capital_authority,
+        trusted,
     )?;
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
     SignedCapitalExecutionInstruction::sign(artifact, &keypair)
@@ -559,6 +562,7 @@ pub fn issue_signed_capital_allocation_decision(
     certification_registry_file: Option<&Path>,
     request: &CapitalAllocationDecisionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCapitalAllocationDecision, CliError> {
     issue_signed_capital_allocation_decision_detailed(
         receipt_store,
@@ -568,6 +572,7 @@ pub fn issue_signed_capital_allocation_decision(
         certification_registry_file,
         request,
         capital_authority,
+        trusted,
     )
     .map_err(CliError::from)
 }
@@ -580,18 +585,16 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
     certification_registry_file: Option<&Path>,
     request: &CapitalAllocationDecisionRequest,
     capital_authority: &TrustedCapitalAuthority,
+    trusted: &TrustedKernelKeys,
 ) -> Result<SignedCapitalAllocationDecision, TrustHttpError> {
-    // Load the signing keypair up front so its public key anchors the
-    // reputation scoring trust set, then reuse it to sign the artifact.
     let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
-    let trusted_kernel_keys = vec![keypair.public_key().to_hex()];
     let artifact = build_capital_allocation_decision_artifact_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         request,
-        &trusted_kernel_keys,
+        trusted,
         capital_authority,
     )?;
     SignedCapitalAllocationDecision::sign(artifact, &keypair)
@@ -607,7 +610,7 @@ fn build_capital_allocation_decision_artifact_from_store(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     request: &CapitalAllocationDecisionRequest,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
     capital_authority: &TrustedCapitalAuthority,
 ) -> Result<CapitalAllocationDecisionArtifact, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
@@ -635,8 +638,8 @@ fn build_capital_allocation_decision_artifact_from_store(
         read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
     };
     let (_, _, _, selection) = receipt_store
-        .query_behavioral_feed_receipts(&behavioral_query)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+        .query_behavioral_feed_receipts(&behavioral_query, trusted)
+        .map_err(receipt_consumer_http_error)?;
     let governed_receipt =
         select_capital_allocation_receipt(&selection.receipts, request.receipt_id.as_deref())?;
     let governed_metadata = governed_receipt.governed.as_ref().ok_or_else(|| {
@@ -658,8 +661,10 @@ fn build_capital_allocation_decision_artifact_from_store(
         )
     })?;
     let exposure_receipt = build_exposure_ledger_receipt_entry(governed_receipt)?;
-    let exposure = build_exposure_ledger_report(receipt_store, &normalized_query.exposure_query())?;
-    let capital_book = build_capital_book_report_from_store(receipt_store, &normalized_query)?;
+    let exposure =
+        build_exposure_ledger_report(receipt_store, &normalized_query.exposure_query(), trusted)?;
+    let capital_book =
+        build_capital_book_report_from_store(receipt_store, &normalized_query, trusted)?;
     let active_facility = latest_active_granted_credit_facility(
         receipt_store,
         normalized_query.capability_id.as_deref(),
@@ -674,7 +679,7 @@ fn build_capital_allocation_decision_artifact_from_store(
             certification_registry_file,
             None,
             &normalized_query.exposure_query(),
-            trusted_kernel_keys,
+            trusted,
         )?)
     } else {
         None

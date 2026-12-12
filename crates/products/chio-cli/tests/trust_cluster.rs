@@ -34,6 +34,8 @@ use authority_fixture::provision_cluster_authorities;
 
 #[path = "trust_cluster/health.rs"]
 mod health;
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[allow(dead_code)]
 #[path = "support/trust_health.rs"]
 mod trust_health;
@@ -131,6 +133,7 @@ fn spawn_trust_service(
         "--cluster-sync-interval-ms".to_string(),
         "2000".to_string(),
     ];
+    args.extend(kernel_trust::enrolled_kernel_args());
     if let Some(policy_path) = policy_path {
         args.push("--policy".to_string());
         args.push(policy_path.to_str().expect("policy path").to_string());
@@ -633,7 +636,8 @@ fn wait_for_internal_cluster_status(
 }
 
 fn sample_receipt(id: &str, capability_id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    // Admission and replication take only receipts from an enrolled kernel.
+    let keypair = kernel_trust::enrolled_kernel();
     let action = ToolCallAction::from_parameters(json!({"message": "cluster"}))
         .expect("hash receipt parameters");
     ChioReceipt::sign(
@@ -666,7 +670,7 @@ fn sample_receipt(id: &str, capability_id: &str) -> ChioReceipt {
 }
 
 fn sample_child_receipt(id: &str, request_suffix: &str) -> ChildRequestReceipt {
-    let keypair = Keypair::generate();
+    let keypair = kernel_trust::enrolled_kernel();
     ChildRequestReceipt::sign(
         ChildRequestReceiptBody {
             id: id.to_string(),

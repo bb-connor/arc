@@ -6,7 +6,7 @@ pub(crate) fn build_underwriting_policy_input(
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
-    trusted_kernel_keys: &[String],
+    trusted: &TrustedKernelKeys,
 ) -> Result<UnderwritingPolicyInput, TrustHttpError> {
     let clock_now = unix_timestamp_now()?;
     let normalized_query = query.normalized();
@@ -26,14 +26,14 @@ pub(crate) fn build_underwriting_policy_input(
     };
     let operator_query = behavioral_query.to_operator_report_query();
     let activity = receipt_store
-        .query_receipt_analytics(&operator_query.to_receipt_analytics_query())
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+        .query_receipt_analytics(&operator_query.to_receipt_analytics_query(), trusted)
+        .map_err(receipt_consumer_http_error)?;
     let shared_evidence = receipt_store
-        .query_shared_evidence_report(&operator_query.to_shared_evidence_query())
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+        .query_shared_evidence_report(&operator_query.to_shared_evidence_query(), trusted)
+        .map_err(receipt_consumer_http_error)?;
     let (settlements, governed_actions, metered_billing, selection) = receipt_store
-        .query_behavioral_feed_receipts(&behavioral_query)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+        .query_behavioral_feed_receipts(&behavioral_query, trusted)
+        .map_err(receipt_consumer_http_error)?;
     let generated_at = clock_now;
     let reputation = match normalized_query.agent_subject.as_deref() {
         Some(subject_key) => Some(
@@ -44,7 +44,7 @@ pub(crate) fn build_underwriting_policy_input(
                 normalized_query.since,
                 normalized_query.until,
                 generated_at,
-                trusted_kernel_keys,
+                &trusted.to_hex_keys(),
             )
             .map(underwriting_reputation_from_behavioral_summary)
             .map_err(|error| TrustHttpError::internal(error.to_string()))?,
@@ -76,8 +76,8 @@ pub(crate) fn build_underwriting_policy_input(
         .as_deref()
         .map(|subject_key| {
             receipt_store
-                .query_compliance_report(&operator_query)
-                .map_err(|error| TrustHttpError::internal(error.to_string()))
+                .query_compliance_report(&operator_query, trusted)
+                .map_err(receipt_consumer_http_error)
                 .and_then(|report| {
                     build_underwriting_compliance_evidence(
                         subject_key,
@@ -570,6 +570,7 @@ pub(crate) fn trust_http_error_from_receipt_store(error: ReceiptStoreError) -> T
         ReceiptStoreError::ReadBoundary(message) => {
             TrustHttpError::new(StatusCode::FORBIDDEN, message)
         }
+        ReceiptStoreError::ReceiptTrust(error) => receipt_trust_http_error(error),
         other => TrustHttpError::internal(other.to_string()),
     }
 }
@@ -682,31 +683,6 @@ pub(crate) fn load_behavioral_feed_signing_keypair(
             "behavioral feed export requires --authority-seed-file or --authority-db so the export can be signed"
                 .to_string(),
         )),
-    }
-}
-
-/// Derive a trusted-kernel-key list from a trust service's configured authority
-/// material. Returns the local kernel's public key when an authority source is
-/// configured and loadable, or `Ok(None)` when neither a seed file nor
-/// authority db is present. Returns `Err(..)` when an authority source IS
-/// configured but cannot be loaded (missing file, malformed YAML, unreadable
-/// sqlite, etc.) so that operators see misconfigured trust roots at startup
-/// rather than discovering them later as silently-empty reputation scores.
-///
-/// Plumbing this into reputation scoring prevents an empty trust set from
-/// silently filtering out every locally signed receipt (see
-/// `chio-reputation::receipt_integrity_valid`).
-pub(crate) fn trusted_kernel_keys_from_service_config(
-    config: &TrustServiceConfig,
-) -> Result<Option<Vec<String>>, CliError> {
-    let seed = config.authority_seed_path.as_deref();
-    let db = config.authority_db_path.as_deref();
-    match (seed, db) {
-        (None, None) => Ok(None),
-        (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) => {
-            let keypair = load_behavioral_feed_signing_keypair(seed, db)?;
-            Ok(Some(vec![keypair.public_key().to_hex()]))
-        }
     }
 }
 

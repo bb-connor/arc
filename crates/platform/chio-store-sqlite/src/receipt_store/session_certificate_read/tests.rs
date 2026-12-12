@@ -51,7 +51,11 @@ fn fixture(
             .test_unwrap();
     }
     store
-        .create_next_receipt_checkpoint(count, &key)
+        .create_next_receipt_checkpoint(
+            count,
+            &key,
+            &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+        )
         .test_unwrap();
     (directory, path, store, key)
 }
@@ -227,7 +231,11 @@ fn session_certificate_later_checkpointed_append_cannot_change_the_pinned_snapsh
         SessionReadLimits::default(),
         |_| {
             store.append_chio_receipt_returning_seq(&receipt(&key, 2))?;
-            store.create_next_receipt_checkpoint(1, &key)?;
+            store.create_next_receipt_checkpoint(
+                1,
+                &key,
+                &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+            )?;
             Ok(())
         },
     )
@@ -297,7 +305,13 @@ fn session_certificate_preserves_source_and_claim_sequences_across_child_interle
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 2))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(2, &key).test_unwrap();
+    store
+        .create_next_receipt_checkpoint(
+            2,
+            &key,
+            &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+        )
+        .test_unwrap();
     let collected = collect(&path, &key, SessionReadLimits::default()).test_unwrap();
     assert_eq!(
         collected
@@ -329,7 +343,13 @@ fn session_certificate_commits_nonauthorizing_protocol_refusal_rows() {
     store
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &key).test_unwrap())
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, &key).test_unwrap();
+    store
+        .create_next_receipt_checkpoint(
+            1,
+            &key,
+            &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+        )
+        .test_unwrap();
     let collected = collect(&path, &key, SessionReadLimits::default()).test_unwrap();
     assert_eq!(collected.receipts.len(), 2);
     assert_eq!(collected.receipts[1].receipt.decision, None);

@@ -196,6 +196,56 @@ Forwarded authority mutations also carry `x-chio-forwarded-authority-term`.
 The service does not convert other configuration formats. Each deployment
 writes its access configuration once.
 
+## Enrolled kernel keys
+
+Receipt admission pins the enrolled kernel key set. Name each kernel whose
+receipts the service accepts with `--trusted-kernel-key <hex public key>`. The
+flag is repeatable, and nothing is enrolled implicitly: the authority signing
+key is trusted only when it is named.
+
+```bash
+chio --receipt-db /var/lib/chio/receipts.sqlite \
+  --trusted-kernel-key "$KERNEL_A_PUBLIC_KEY" \
+  --trusted-kernel-key "$KERNEL_B_PUBLIC_KEY" \
+  trust serve --listen 127.0.0.1:8710 --access-config /etc/chio/trust-access.toml
+```
+
+- A service with a receipt database, or with cluster peers, and no enrolled
+  key refuses to start with:
+
+  ```text
+  receipt admission and cluster replication require at least one --trusted-kernel-key
+  ```
+
+- An appended tool or child receipt must verify under an enrolled key. Any
+  other receipt is refused with `403` and the fixed body
+  `receipt is not signed by an enrolled kernel key`. Nothing is stored.
+- A replicated page or snapshot that holds a receipt outside the local
+  enrolled set is refused whole, and none of its receipts are stored.
+- Reports, the behavioral feed, shared evidence, underwriting, credit,
+  capital, reputation and checkpoints count a stored receipt only when it
+  verifies under a key in the set the service holds now. Removing a key drops
+  its receipts from later reports. A signed artifact or checkpoint that would
+  cover an unverified receipt is refused, not filtered.
+- Local commands that read stored receipts into a report or a signed
+  artifact (`chio trust ... export`, `evaluate` and `issue`, `chio reputation
+  local` and `compare`, and `chio receipt checkpoint create`) need the same
+  flag. Without it they stop before reading, with:
+
+  ```text
+  reading stored receipts requires at least one --trusted-kernel-key
+  ```
+
+Security property: stored receipts count only under a currently trusted
+kernel key. A row written straight into the database under any other key is
+absent from every consumer. The test
+`receipt_inserted_directly_under_an_unenrolled_key_is_absent_from_every_consumer`
+(`crates/platform/chio-store-sqlite/src/receipt_store/tests/kernel_trust.rs`)
+covers this.
+
+The `kernel_key_id` column is part of the receipt table. A receipt database
+created before it fails the schema check and refuses to open; recreate it.
+
 ## Writing the configuration
 
 Create one credential per caller, each from the narrowest role preset that

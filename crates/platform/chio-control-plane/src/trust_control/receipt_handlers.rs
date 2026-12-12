@@ -125,6 +125,11 @@ pub(crate) async fn handle_append_tool_receipt(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReceiptsAppend) {
         return response;
     }
+    // Admission before any forward or write: the receipt must be signed by an
+    // enrolled kernel key, verified under the enrolled key.
+    if let Err(error) = admit_tool_receipt(&state.config, &receipt) {
+        return admission_refusal(&error);
+    }
     match forward_post_to_leader(&state, &headers, TOOL_RECEIPTS_PATH, &receipt).await {
         Ok(Some(response)) => return response,
         Ok(None) => {}
@@ -342,9 +347,13 @@ pub(crate) async fn handle_receipt_analytics(
         Ok(store) => store,
         Err(response) => return response,
     };
-    match store.query_receipt_analytics(&query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match store.query_receipt_analytics(&query, &trusted) {
         Ok(response) => Json::<ReceiptAnalyticsResponse>(response).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => receipt_consumer_error(error),
     }
 }
 
@@ -483,9 +492,13 @@ pub(crate) async fn handle_cost_attribution_report(
         Ok(store) => store,
         Err(response) => return response,
     };
-    match store.query_cost_attribution_report(&query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match store.query_cost_attribution_report(&query, &trusted) {
         Ok(report) => Json::<CostAttributionReport>(report).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => receipt_consumer_error(error),
     }
 }
 
@@ -506,9 +519,13 @@ pub(crate) async fn handle_shared_evidence_report(
         Ok(store) => store,
         Err(response) => return response,
     };
-    match store.query_shared_evidence_report(&query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match store.query_shared_evidence_report(&query, &trusted) {
         Ok(report) => Json::<SharedEvidenceReferenceReport>(report).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => receipt_consumer_error(error),
     }
 }
 
@@ -532,7 +549,11 @@ pub(crate) async fn handle_operator_report(
         Err(response) => return response,
     };
 
-    match build_operator_report(&receipt_store, &budget_store, &query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match build_operator_report(&receipt_store, &budget_store, &query, &trusted) {
         Ok(report) => Json::<OperatorReport>(report).into_response(),
         Err(response) => response,
     }
@@ -558,7 +579,11 @@ pub(crate) async fn handle_comptroller_surface_report(
         Err(response) => return response,
     };
 
-    match build_comptroller_surface_report(&receipt_store, &budget_store, &query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match build_comptroller_surface_report(&receipt_store, &budget_store, &query, &trusted) {
         Ok(report) => Json::<ComptrollerSurfaceReport>(report).into_response(),
         Err(response) => response,
     }
@@ -588,12 +613,17 @@ pub(crate) async fn handle_behavioral_feed_report(
         }
     };
 
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
     match build_signed_behavioral_feed(
         receipt_store,
         state.config.budget_db_path.as_deref(),
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
         &query,
+        &trusted,
     ) {
         Ok(feed) => Json::<SignedBehavioralFeed>(feed).into_response(),
         Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -685,9 +715,13 @@ pub(crate) async fn handle_metered_billing_report(
         Err(response) => return response,
     };
 
-    match receipt_store.query_metered_billing_reconciliation_report(&query) {
+    let trusted = match state.enrolled_kernel_keys() {
+        Ok(trusted) => trusted,
+        Err(response) => return response,
+    };
+    match receipt_store.query_metered_billing_reconciliation_report(&query, &trusted) {
         Ok(report) => Json::<MeteredBillingReconciliationReport>(report).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => receipt_consumer_error(error),
     }
 }
 
@@ -1007,6 +1041,9 @@ pub(crate) async fn handle_append_child_receipt(
 ) -> Response {
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReceiptsAppend) {
         return response;
+    }
+    if let Err(error) = admit_child_receipt(&state.config, &receipt) {
+        return admission_refusal(&error);
     }
     match forward_post_to_leader(&state, &headers, CHILD_RECEIPTS_PATH, &receipt).await {
         Ok(Some(response)) => return response,

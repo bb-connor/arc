@@ -42,6 +42,11 @@ pub(crate) enum PeerProtocolError {
     InvalidAbandonedSequence {
         seq: u64,
     },
+    /// A replicated receipt is not signed by a kernel key in the local
+    /// enrolled set, verified under the enrolled key.
+    UnenrolledKernelReceipt {
+        seq: u64,
+    },
 }
 
 impl std::fmt::Display for PeerProtocolError {
@@ -82,6 +87,10 @@ impl std::fmt::Display for PeerProtocolError {
             Self::InvalidAbandonedSequence { seq } => write!(
                 f,
                 "peer returned non-canonical or live-overlapping abandoned sequence {seq}"
+            ),
+            Self::UnenrolledKernelReceipt { seq } => write!(
+                f,
+                "peer returned receipt seq {seq} that is not signed by an enrolled kernel key"
             ),
         }
     }

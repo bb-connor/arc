@@ -325,7 +325,11 @@ fn concurrent_create_next_receipt_checkpoint_produces_one_checkpoint() {
         handles.push(thread::spawn(move || {
             barrier.wait();
             store
-                .create_next_receipt_checkpoint(10, &receipt_test_keypair())
+                .create_next_receipt_checkpoint(
+                    10,
+                    &receipt_test_keypair(),
+                    &chio_kernel::TrustedKernelKeys::single(receipt_test_keypair().public_key()),
+                )
                 .test_unwrap()
         }));
     }

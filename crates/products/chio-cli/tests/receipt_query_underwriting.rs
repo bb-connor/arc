@@ -139,6 +139,7 @@ fn test_underwriting_policy_input_export_surfaces() {
             "--receipt-limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run underwriting input CLI");
     assert!(
@@ -296,6 +297,7 @@ fn test_underwriting_decision_report_surfaces() {
             "--receipt-limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run underwriting decision CLI");
     assert!(
@@ -609,6 +611,7 @@ fn test_underwriting_simulation_report_surfaces() {
             "--policy-file",
             policy_file.to_str().expect("policy path"),
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run underwriting simulation CLI");
     assert!(
@@ -766,6 +769,7 @@ fn test_underwriting_decision_issue_and_list_surfaces() {
             "--supersedes-decision-id",
             &remote_decision.body.decision_id,
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run underwriting decision issue CLI");
     assert!(
@@ -794,6 +798,7 @@ fn test_underwriting_decision_issue_and_list_surfaces() {
             "--limit",
             "10",
         ])
+        .args(trusted_kernel_key_args())
         .output()
         .expect("run underwriting decision list CLI");
     assert!(

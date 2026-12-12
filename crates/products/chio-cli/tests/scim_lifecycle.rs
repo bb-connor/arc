@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "support/kernel_trust.rs"]
+mod kernel_trust;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 
@@ -90,7 +92,9 @@ fn spawn_trust_service(
             .expect("scim lifecycle file path"),
     ]);
     if let Some(path) = receipt_db_path {
-        command.args(["--receipt-db", path.to_str().expect("receipt db path")]);
+        command
+            .args(["--receipt-db", path.to_str().expect("receipt db path")])
+            .args(kernel_trust::enrolled_kernel_args());
     }
     if let Some(path) = revocation_db_path {
         command.args([
@@ -329,11 +333,11 @@ fn trust_service_scim_post_users_creates_chio_identity_with_attributes_and_entit
     assert_eq!(health["federation"]["scimLifecycle"]["count"], 1);
 }
 
+/// Deprovisioning deactivates the identity and revokes its capabilities. It
+/// writes no kernel receipt: the trust service holds no kernel key.
 #[test]
-fn trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and_emits_receipt() {
-    if skip_when_loopback_bind_denied(
-        "trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and_emits_receipt",
-    ) {
+fn scim_deprovision_does_not_write_a_kernel_receipt() {
+    if skip_when_loopback_bind_denied("scim_deprovision_does_not_write_a_kernel_receipt") {
         return;
     }
 
@@ -423,7 +427,6 @@ fn trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and
     let record = registry.get(user_id).expect("stored deactivated user");
     assert!(!record.active());
     assert_eq!(record.revoked_capability_ids, vec![capability_id.clone()]);
-    assert!(record.deprovision_receipt_id.is_some());
 
     let revocations: Value = client
         .get(format!(
@@ -446,14 +449,12 @@ fn trust_service_scim_delete_users_deactivates_identity_revokes_capabilities_and
         .expect("query receipts")
         .json()
         .expect("decode receipts");
-    assert_eq!(receipts["count"], 1, "{receipts}");
-    assert_eq!(
-        receipts["receipts"][0]["metadata"]["scimLifecycle"]["userId"],
-        user_id
-    );
-    assert_eq!(
-        receipts["receipts"][0]["metadata"]["scimLifecycle"]["revokedCapabilityIds"][0],
-        capability_id
-    );
-    assert_eq!(receipts["receipts"][0]["tenant_id"], "tenant-123");
+    assert_eq!(receipts["count"], 0, "{receipts}");
+    let receipt_rows: i64 = rusqlite::Connection::open(&receipt_db_path)
+        .expect("open receipt db")
+        .query_row("SELECT COUNT(*) FROM chio_tool_receipts", [], |row| {
+            row.get(0)
+        })
+        .expect("count tool receipts");
+    assert_eq!(receipt_rows, 0);
 }

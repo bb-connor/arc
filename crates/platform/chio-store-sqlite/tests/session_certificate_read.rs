@@ -74,7 +74,13 @@ fn session_certificate_reads_authenticated_interleaved_archive_and_live_history(
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 5, "target_%", 200))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, &key).test_unwrap();
+    store
+        .create_next_receipt_checkpoint(
+            1,
+            &key,
+            &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+        )
+        .test_unwrap();
     let next = store.load_checkpoint_by_seq(2).test_unwrap().test_unwrap();
 
     let collected = collect_retained_session_receipts_read_only(
@@ -322,7 +328,11 @@ fn session_certificate_refuses_an_untrusted_foreign_session_checkpoint() {
         .append_chio_receipt_returning_seq(&receipt(&foreign, 2, "foreign", 200))
         .test_unwrap();
     store
-        .create_next_receipt_checkpoint(1, &foreign)
+        .create_next_receipt_checkpoint(
+            1,
+            &foreign,
+            &chio_kernel::TrustedKernelKeys::single(foreign.public_key()),
+        )
         .test_unwrap();
     assert!(collect_retained_session_receipts_read_only(
         &path,
@@ -524,7 +534,13 @@ fn session_certificate_actual_store_accepts_128_mib_and_refuses_one_more_selecte
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 130, "target", 100))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, &key).test_unwrap();
+    store
+        .create_next_receipt_checkpoint(
+            1,
+            &key,
+            &chio_kernel::TrustedKernelKeys::single(key.public_key()),
+        )
+        .test_unwrap();
     let error = collect_retained_session_receipts_read_only(
         &path,
         "target",

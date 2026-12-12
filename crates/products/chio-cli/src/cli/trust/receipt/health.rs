@@ -122,9 +122,13 @@ pub(crate) fn cmd_receipt_checkpoint_create(
     max_batch: u64,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
-    let store = local_receipt_store(&backend, "receipt checkpoint create")?;
+    local_receipt_db_path(&backend, "receipt checkpoint create")?;
     let keypair = load_existing_kernel_checkpoint_keypair(kernel_seed_file)?;
-    let report = store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    // The set is required before any receipt is read. Every receipt the
+    // checkpoint covers is re-verified under its enrolled key before signing.
+    let trusted = backend.require_trusted_kernel_keys()?;
+    let store = local_receipt_store(&backend, "receipt checkpoint create")?;
+    let report = store.create_next_receipt_checkpoint(max_batch, &keypair, &trusted)?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_CHECKPOINT_CREATE_SCHEMA, &report)?;
     } else {
@@ -332,11 +336,20 @@ mod receipt_operator_tests {
         receipt_db_path: Option<&'a Path>,
         control_url: Option<&'a str>,
     ) -> QueryBackend<'a> {
+        trusted_backend(receipt_db_path, control_url, &[])
+    }
+
+    fn trusted_backend<'a>(
+        receipt_db_path: Option<&'a Path>,
+        control_url: Option<&'a str>,
+        trusted_kernel_keys: &'a [String],
+    ) -> QueryBackend<'a> {
         QueryBackend {
             json_output: true,
             receipt_db_path,
             control_url,
             control_token: None,
+            trusted_kernel_keys,
         }
     }
 
@@ -515,6 +528,7 @@ mod receipt_operator_tests {
             receipt_db_path: Some(path.as_path()),
             control_url: None,
             control_token: None,
+            trusted_kernel_keys: &[],
         };
         let error = match cmd_receipt_retention_repair(&archive, human_backend) {
             Ok(()) => panic!("human retention repair must fail closed on a not-writable store"),
@@ -694,8 +708,52 @@ mod receipt_operator_tests {
         cmd_receipt_health(backend(Some(&db_path), None))?;
         cmd_receipt_flush(5000, backend(Some(&db_path), None))?;
         cmd_receipt_checkpoint_status(10, backend(Some(&db_path), None))?;
-        cmd_receipt_checkpoint_create(&seed_path, 10, backend(Some(&db_path), None))?;
+        let enrolled = [keypair.public_key().to_hex()];
+        cmd_receipt_checkpoint_create(
+            &seed_path,
+            10,
+            trusted_backend(Some(&db_path), None, &enrolled),
+        )?;
         cmd_receipt_audit(false, backend(Some(&db_path), None))?;
+
+        let _ = std::fs::remove_file(db_path);
+        let _ = std::fs::remove_file(seed_path);
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_checkpoint_create_without_a_trusted_kernel_key_is_refused(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let db_path = unique_temp_path("receipt-checkpoint-untrusted", "sqlite3");
+        let seed_path = unique_temp_path("receipt-checkpoint-untrusted-kernel", "seed");
+        let keypair = chio_core::crypto::Keypair::generate();
+        let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
+        store.append_chio_receipt(&operator_sample_receipt_with_keypair(&keypair)?)?;
+        drop(store);
+        std::fs::write(&seed_path, keypair.seed_hex())?;
+
+        let error =
+            match cmd_receipt_checkpoint_create(&seed_path, 10, backend(Some(&db_path), None)) {
+                Ok(()) => panic!("checkpoint create must require --trusted-kernel-key"),
+                Err(error) => error,
+            };
+        assert!(
+            error
+                .to_string()
+                .contains(trust_control::LOCAL_READ_REQUIRES_KERNEL_KEYS),
+            "unexpected error: {error}"
+        );
+
+        // A set that does not enroll the receipt's signer refuses the range.
+        let other = [chio_core::crypto::Keypair::generate().public_key().to_hex()];
+        assert!(cmd_receipt_checkpoint_create(
+            &seed_path,
+            10,
+            trusted_backend(Some(&db_path), None, &other),
+        )
+        .is_err());
+        let store = chio_store_sqlite::SqliteReceiptStore::open_existing(&db_path)?;
+        assert!(chio_kernel::ReceiptStore::load_latest_checkpoint(&store)?.is_none());
 
         let _ = std::fs::remove_file(db_path);
         let _ = std::fs::remove_file(seed_path);
@@ -833,7 +891,11 @@ mod receipt_operator_tests {
         let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
         store.append_chio_receipt(&operator_sample_receipt_with_keypair(&keypair)?)?;
         store.flush_receipt_writes()?;
-        store.create_next_receipt_checkpoint(10, &keypair)?;
+        store.create_next_receipt_checkpoint(
+            10,
+            &keypair,
+            &chio_kernel::TrustedKernelKeys::single(keypair.public_key()),
+        )?;
         drop(store);
 
         // Tamper the persisted checkpoint out of band: change a body field so
