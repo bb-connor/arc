@@ -447,10 +447,11 @@ Subject, QuorumMember, EpochAnchor, SlotAnchor,
 FederationIdentity, ReleaseBuilder, GovernanceAuthority,
 OperatorConfig, ExemptJws, ExemptDsse, SecretBroker, AttestationAuthority,
 ProofBundleIssuer, AuditRunner, TrustServiceAttestation,
-ChannelFunding, ChannelReservation, ChannelReleasePublisher.
+ChannelFunding, ChannelReservation, ChannelReleasePublisher, EconomicAnchor.
 
-The channel migration targets 39 roles. Its three additional roles are
-a separate change after the recovery checkpoint. Section 9.37 describes
+The channel checkpoint at `c18fb537ed` has 39 roles. The separate
+economic anchor change targets 40 (section 9.38). The channel migration
+follows the recovery checkpoint. Section 9.37 describes
 the channel assignments and the checks required before acceptance.
 
 The recovery validation checkpoint at `9897f9d648` has 36 roles
@@ -569,13 +570,13 @@ deployments use independent keys per role.
 ## 9. Role table (body freeze target)
 
 This section is the document the wave-1 body freeze delivers against.
-Sections 9.1 to 9.32 and sections 9.36 to 9.37 are the roles of section 8, with four
+Sections 9.1 to 9.32 and sections 9.36 to 9.38 are the roles of section 8, with four
 separate authorities in section 9.12. At the freeze each
 row is checked against code and copied into `spec/schemas/registry.json` and
 `SCHEMA_ROLES` (`crates/core/chio-core-types/src/signed_artifact/roles.rs`).
 
 This table applies the ruled role table and the lead rulings of 2026-12-12.
-Every registered id has a role (sections 9.1 to 9.32 and 9.36 to 9.37), is a tag
+Every registered id has a role (sections 9.1 to 9.32 and 9.36 to 9.38), is a tag
 that is never signed (section 9.33), or is deleted (section 9.34). A producer can be removed
 while its schema stays registered (section 9.35).
 
@@ -1566,9 +1567,7 @@ refused (section 9.12).
 - **Web3 settlement and anchoring.**
   `chio.settlement-closure.v1`,
   `chio.anchor_batch.v1`.
-- **Economic continuity and obligation status.**
-  `chio.economy.anchor-view.v1`, `chio.economy.effect-dispatch-commit.v1`,
-  `chio.economy.state-batch.v1`, `chio.obligation.status-proof.v1`.
+- **Obligation status.** `chio.obligation.status-proof.v1`.
 - **Conformance report.**
   `chio.econsim.qualification-matrix.v1`.
 - **Open marketplace and parametric insurance.**
@@ -1720,6 +1719,41 @@ Applied alone to the recovery checkpoint, this change projects 288
 single-role rows, 40 unsigned bodies, two custody statements and 121
 pending removals. This projection excludes both the vendor attestation
 and the holder binding. Recount from the reviewed registry at integration.
+
+### 9.38 EconomicAnchor
+
+- **Schema ids:** `chio.economy.anchor-view.v1`,
+  `chio.economy.state-batch.v1`, `chio.economy.effect-dispatch-commit.v1`.
+- **Key holder:** The configured economic state anchor. Use a distinct
+  key from dispatch, receipt, channel funding and channel quorum keys.
+- **Pin rule:** Before signature verification, match the anchor id,
+  namespace, KeyId and positive key epoch against independent pins.
+  Resolve only under `economic_anchor`. Retain authenticated historical
+  epochs. A replay descriptor or service response cannot supply trust.
+
+A signed view attests observed state. A signed batch proposes a change.
+Only a verified dispatch commit with the matching committed view proves
+that the specific effect was committed. Require the expected schema for
+each check and reverify the signed evidence during replay.
+
+Recompute roots and batch id from validated fields. Use the canonical
+unsigned batch signing preimage including the batch id and excluding
+the checkpoint digest and signature. Compute the checkpoint as lowercase
+hex SHA-256 over UTF-8(`chio.economy.state-batch.checkpoint.v2`), one
+zero byte and the RFC 8785 encoding of that preimage, in that order.
+Sign the preimage separately under the state-batch schema. Never include
+nested signatures in identity. Verify referenced evidence independently.
+
+Require the next sequence and exact predecessor in a single-use atomic
+compare-and-swap. Two concurrent attempts on one predecessor can have
+at most one winner. Reject a stale predecessor, replay, changed effect,
+wrong pin or substitution of a batch for a commit. Re-signing the same
+body must preserve its checkpoint and cannot authorize another effect.
+
+Relative to `c18fb537ed`, move exactly these three existing ids from
+pending removal to single-role. This isolated design projects 291
+single-role rows, 118 pending removals, 40 unsigned bodies and two
+custody statements. Other migrations require their own reconciliation.
 
 ---
 
