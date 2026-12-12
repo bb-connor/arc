@@ -2,9 +2,9 @@ use crate::crypto::{sha256_hex, Keypair};
 use crate::error::Error;
 
 use super::governance::{
-    verify_approvals, ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
-    GovernedApprovalTokenBody, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
-    VerifiedApprovals, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+    verify_approvals, ApprovalSetBody, ApprovalSetBodyWire, GovernedApprovalDecision,
+    GovernedApprovalToken, GovernedApprovalTokenBody, ThresholdApprovalProposal,
+    ThresholdApprovalProposalBody, VerifiedApprovals, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
 };
 use super::threshold_approval::{
     ThresholdApprovalRefusal, ThresholdApprovalRequirement, ThresholdApproverIdentity,
@@ -188,7 +188,7 @@ fn two_distinct_keys_count_two() {
     );
     let forward_set = ApprovalSetBody::new(&forward, &fixture.proposal).unwrap();
     let reverse_set = ApprovalSetBody::new(&reverse, &fixture.proposal).unwrap();
-    assert_eq!(forward_set.token_digests.len(), 2);
+    assert_eq!(forward_set.token_digests().len(), 2);
     assert_eq!(forward_set, reverse_set);
     assert_eq!(
         forward_set.approval_set_hash().unwrap(),
@@ -380,4 +380,38 @@ fn one_token_id_from_two_approvers_is_refused() {
         verify(&fixture, &tokens),
         ThresholdApprovalRefusal::DuplicateTokenId,
     );
+}
+
+#[test]
+fn a_stored_set_decodes_only_as_its_wire_form() {
+    let fixture = fixture(2, 2);
+    let tokens = [
+        sign(&fixture, &fixture.approvers[0], "approval-a"),
+        sign(&fixture, &fixture.approvers[1], "approval-b"),
+    ];
+    let set = ApprovalSetBody::new(&verify(&fixture, &tokens).unwrap(), &fixture.proposal).unwrap();
+    let stored = serde_json::to_value(&set).unwrap();
+    assert_eq!(stored, serde_json::to_value(set.to_wire()).unwrap());
+
+    let decoded: ApprovalSetBodyWire = serde_json::from_value(stored.clone()).unwrap();
+    let rebuilt =
+        ApprovalSetBody::new(&verify(&fixture, &tokens).unwrap(), &fixture.proposal).unwrap();
+    assert_eq!(rebuilt.to_wire(), decoded);
+    assert_eq!(
+        rebuilt.approval_set_hash().unwrap(),
+        set.approval_set_hash().unwrap()
+    );
+    assert_eq!(rebuilt.threshold(), 2);
+    assert_eq!(rebuilt.subject(), &fixture.proposal.body.subject);
+
+    let mut forged = decoded;
+    forged.token_digests.pop();
+    assert_ne!(rebuilt.to_wire(), forged);
+
+    let mut unknown = stored;
+    unknown
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".to_string(), serde_json::json!(true));
+    assert!(serde_json::from_value::<ApprovalSetBodyWire>(unknown).is_err());
 }

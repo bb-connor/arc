@@ -1983,12 +1983,61 @@ fn refused(refusal: ThresholdApprovalRefusal) -> Error {
     Error::ThresholdApprovalRefused(refusal)
 }
 
-/// Approval-set data, built by [`ApprovalSetBody::new`] from verified
-/// approvals. A deserialized body is not verification evidence: rebuild it
-/// from re-verified approvals before reservation or use.
+/// A verified approval set. [`ApprovalSetBody::new`] over
+/// [`VerifiedApprovals`] is its only constructor, so the fields are private
+/// and the type does not deserialize. Stored or received set data decodes
+/// as [`ApprovalSetBodyWire`], which has no path back here except through
+/// [`verify_approvals`].
+///
+/// A struct literal from another crate does not build:
+///
+/// ```compile_fail
+/// use chio_core_types::capability::governance::ApprovalSetBody;
+/// let _forged = ApprovalSetBody {
+///     token_digests: Vec::new(),
+///     policy_hash: String::new(),
+///     threshold: 1,
+///     eligible_set_digest: String::new(),
+///     request_id: String::new(),
+///     governed_intent_hash: String::new(),
+///     subject: unreachable!(),
+///     authorizing_capability_digest: String::new(),
+///     threshold_proposal_hash: String::new(),
+///     proposal_id: String::new(),
+///     proposal_created_at: 0,
+///     proposal_deadline: 1,
+/// };
+/// ```
+///
+/// Neither does decoding one:
+///
+/// ```compile_fail
+/// use chio_core_types::capability::governance::ApprovalSetBody;
+/// let _forged: ApprovalSetBody = serde_json::from_str("{}").unwrap();
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApprovalSetBody {
+    token_digests: Vec<String>,
+    policy_hash: String,
+    threshold: u32,
+    eligible_set_digest: String,
+    request_id: String,
+    governed_intent_hash: String,
+    subject: PublicKey,
+    authorizing_capability_digest: String,
+    threshold_proposal_hash: String,
+    proposal_id: String,
+    proposal_created_at: u64,
+    proposal_deadline: u64,
+}
+
+/// Approval-set data as stored or received. It is not verification
+/// evidence and cannot become an [`ApprovalSetBody`]: re-verify the tokens
+/// with [`verify_approvals`], build the set with [`ApprovalSetBody::new`],
+/// and compare that set's [`ApprovalSetBody::to_wire`] with this value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ApprovalSetBody {
+pub struct ApprovalSetBodyWire {
     pub token_digests: Vec<String>,
     pub policy_hash: String,
     pub threshold: u32,
@@ -2034,6 +2083,86 @@ impl ApprovalSetBody {
 
     pub fn approval_set_hash(&self) -> Result<String> {
         domain_separated_digest(VERIFIED_APPROVAL_SET_DIGEST_DOMAIN, self)
+    }
+
+    #[must_use]
+    pub fn token_digests(&self) -> &[String] {
+        &self.token_digests
+    }
+
+    #[must_use]
+    pub fn policy_hash(&self) -> &str {
+        &self.policy_hash
+    }
+
+    #[must_use]
+    pub fn threshold(&self) -> u32 {
+        self.threshold
+    }
+
+    #[must_use]
+    pub fn eligible_set_digest(&self) -> &str {
+        &self.eligible_set_digest
+    }
+
+    #[must_use]
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    #[must_use]
+    pub fn governed_intent_hash(&self) -> &str {
+        &self.governed_intent_hash
+    }
+
+    #[must_use]
+    pub fn subject(&self) -> &PublicKey {
+        &self.subject
+    }
+
+    #[must_use]
+    pub fn authorizing_capability_digest(&self) -> &str {
+        &self.authorizing_capability_digest
+    }
+
+    #[must_use]
+    pub fn threshold_proposal_hash(&self) -> &str {
+        &self.threshold_proposal_hash
+    }
+
+    #[must_use]
+    pub fn proposal_id(&self) -> &str {
+        &self.proposal_id
+    }
+
+    #[must_use]
+    pub fn proposal_created_at(&self) -> u64 {
+        self.proposal_created_at
+    }
+
+    #[must_use]
+    pub fn proposal_deadline(&self) -> u64 {
+        self.proposal_deadline
+    }
+
+    /// The wire form of this verified set, for storage and for comparison
+    /// with a decoded [`ApprovalSetBodyWire`].
+    #[must_use]
+    pub fn to_wire(&self) -> ApprovalSetBodyWire {
+        ApprovalSetBodyWire {
+            token_digests: self.token_digests.clone(),
+            policy_hash: self.policy_hash.clone(),
+            threshold: self.threshold,
+            eligible_set_digest: self.eligible_set_digest.clone(),
+            request_id: self.request_id.clone(),
+            governed_intent_hash: self.governed_intent_hash.clone(),
+            subject: self.subject.clone(),
+            authorizing_capability_digest: self.authorizing_capability_digest.clone(),
+            threshold_proposal_hash: self.threshold_proposal_hash.clone(),
+            proposal_id: self.proposal_id.clone(),
+            proposal_created_at: self.proposal_created_at,
+            proposal_deadline: self.proposal_deadline,
+        }
     }
 }
 
