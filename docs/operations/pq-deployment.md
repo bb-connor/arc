@@ -31,12 +31,12 @@ refuse at startup.
 
 ### 1.1 Rules that apply to every key
 
-- Every Chio signing key is ML-DSA-87. It is stored only as its 32-byte seed
+- Every Chio role signing key is ML-DSA-87. It is stored only as its 32-byte seed
   (card w1a; security-properties section 2).
 - TLS private keys from `chio pki` are the 54-byte seed-only PKCS#8 form
   (card a7b section 3). They are TLS keys only and never sign a Chio
   artifact (card a7b section 6).
-- Every key is enrolled for exactly one role. A key enrolled for one role
+- Each role key is enrolled for exactly one role. A key enrolled for one role
   never verifies an artifact of another role (CHIO-PQ-1 section 8).
 - The cold root and the seal keys are SLH-DSA-SHA2-256s. They have no role
   and never act as a role signer (CHIO-PQ-1 section 7.2).
@@ -50,9 +50,9 @@ refuse at startup.
   (CHIO-PQ-1 section 8.1). Pending: the command that performs the
   derivation; no card names one.
 - `chio key generate --role <ROLE> --out <PATH>` generates a role-key seed
-  file (card w8k). `--role` takes one of the 33 role names in their
-  `snake_case` form (for example `receipt`, `capability`, `checkpoint`,
-  `key_log_operator`, `recovery`), or `key_log_bootstrap` for the bootstrap
+  file (card w8k). `--role` takes a role name from CHIO-PQ-1 section 8 in
+  `snake_case` (for example `receipt`, `capability`, `checkpoint`,
+  `key_log_operator`), or `key_log_bootstrap` for the bootstrap
   key. Any other value is refused (card w8k).
 - `generate` never creates the parent directory and never overwrites. An
   existing path, including a dangling symlink, is refused with
@@ -69,7 +69,7 @@ refuse at startup.
   material. It stops a seed from being loaded into another role's slot. The
   parser is exact: CRLF, a trailing space, upper-case hex, a second line or a
   missing newline is refused as malformed (card w8k).
-- A seed comes only from a file named by an option ending in `-seed-file`.
+- For `chio key` operations that take a seed directly, pass its file path.
   No `chio key` command takes a seed from an argument value, an environment
   variable or standard input. A seed file with any group or other mode bit,
   a symlink, more than one link or another owner is refused before a byte is
@@ -93,13 +93,28 @@ PROTOCOL section 4.6):
 
 | Event | Authorised by | Sealed | Effect |
 |---|---|---|---|
-| `Genesis` | Bootstrap key authorization | No | The first key becomes `Active`. |
+| `Genesis` | Bootstrap key authorization | No | Creates the log at size 1 after verifying operator enrolment. |
 | `Rotate` | Old-key and new-key key authorizations | No | The new key becomes `Pending`. A witnessed activation commit makes it `Active`. |
 | `AbortRotation` | Both the active and the pending key, or the recovery quorum | No | The pending rotation ends. |
 | `Retire` | Active-key key authorization | No, provisional | The named key becomes `Retired`. |
 | `Revoke` | Active-key key authorization | No, provisional | The named key becomes `Revoked`. |
 | `Suspend` | Recovery quorum only | No | The active key becomes `Suspended`. |
 | `Recover` | Recovery quorum, a new-key proof of possession and a witnessed activation commit | Yes | A new key becomes `Active`. The replaced key becomes `Revoked`. |
+
+**Bootstrap order (K7).** Pin the cold root independently. Before accepting
+the first entry, verify the following in order.
+
+1. Check the role and derive the log id from the canonical unsigned Genesis
+   body. Genesis does not carry a log id.
+2. Verify the cold root's operator enrolment against the derived id and
+   the policy's `bootstrap_key`. This statement lives outside the log.
+   It has no enrolment position and adds no leaf.
+3. Verify the bootstrap slot signature over `event_body_hash` under the
+   enrolled bootstrap key. Only then accept Genesis at tree size 1.
+
+Stop if trust is missing or revoked, if the role, key or log id differs,
+or if identities are duplicated. The checkpoint operator must use a
+distinct key.
 
 - A leaf key is enrolled by the operator key (`Genesis`, bootstrap slot). It
   is rotated with old-key and new-key key authorizations and no seal. There
@@ -203,16 +218,29 @@ Source: card w8k, event table. Until the seal delegation id lands (section
   answers 409 and points to `chio key rotate`. The keyring-backed authority
   keeps its live admin rotation route (card w8k).
 
-The procedure, from card w8k:
+These are separate command examples from card w8k. Replace `pk1....` with
+the public key printed by the corresponding generation command. The
+cold-root ceremony remains pending (section 3.2).
 
 ```
 # New role key (on the host that will hold it)
 chio key generate --role receipt --out /etc/chio/seeds/receipt.seed
-# Enrol it (bootstrap key holder; the log is created on the first enrol)
+# Prepare Genesis on the log host
 chio key enrol --keyring-config receipt-log.json --public-key pk1.... --out enrol.json
+```
+
+Obtain and verify the cold-root enrolment for the derived log id and
+bootstrap key before proceeding. Stop if it cannot be verified.
+
+```
 chio key authorize --event enrol.json --policy receipt-policy.json --slot bootstrap --seed-file bootstrap.seed --out enrol.bootstrap.json
 chio key append --keyring-config receipt-log.json --event enrol.json --authorization enrol.bootstrap.json --provision
 chio key witness --keyring-config receipt-log.json
+```
+
+For a log that already has a verified operator enrolment:
+
+```
 # Rotate: old and new key holders each authorize; no operator co-signature
 chio key generate --role receipt --out /etc/chio/seeds/receipt.next.seed
 chio key rotate --keyring-config receipt-log.json --public-key pk1.... --out rotate.json
@@ -221,7 +249,14 @@ chio key authorize --event rotate.json --policy receipt-policy.json --slot new-k
 chio key append --keyring-config receipt-log.json --event rotate.json --authorization rotate.old.json --authorization rotate.new.json
 chio key witness --keyring-config receipt-log.json
 # then point the kernel's receipt seed at receipt.next.seed and reload (w3a atomic reload)
-# Emergency: each recovery member, on its own host
+```
+
+For an emergency suspension, prepare the event on the log host. Send the
+prepared file to each quorum member for authorization on their own host:
+
+```
+chio key suspend --keyring-config receipt-log.json --reason "suspected compromise" --out suspend.json
+# Example for one recovery member
 chio key authorize --event suspend.json --policy receipt-policy.json --slot recovery --authorizer-id r1 --seed-file r1.seed --out suspend.r1.json
 ```
 
@@ -254,8 +289,8 @@ chio key authorize --event suspend.json --policy receipt-policy.json --slot reco
 | Control listener TLS key | None (X.509) | ML-DSA-87 | `--tls-key` file, mode 0600 (cards a7b, a7c) | `chio pki issue-leaf` under a root from `chio pki init-root` (card a7b) | Re-issue within 7 days (card a7b section 4) |
 | Internal listener TLS key | None (X.509) | ML-DSA-87 | Pending: the certificate option for `internal_listen`; card a7i names the listener, not its certificate | `chio pki issue-leaf` (card a7i section 3, `docs/security/http-transport.md` row) | Re-issue within 7 days |
 | Web listener TLS key | None (X.509) | P-384 (classical, register row 12) | `--web-tls-key` (card a7i) | `chio pki public-csr`, then a public CA signs the request (cards a7b, a7c) | Pending: no source states a rotation procedure |
-| Capability authority key | Capability | ML-DSA-87 | Trust service authority seed or authority database | `chio key generate --role capability` (card w8k) | Key-log events. Pending: role-table re-read (card role-table-part1, Q1) |
-| Trust-service attestation key | TrustServiceAttestation (reports, credit records and liability-market records; CHIO-PQ-1 section 9.36) | ML-DSA-87 | Trust service: the trust-service authority key (`load_behavioral_feed_signing_keypair`). It is not the Capability authority key | Pending: no source names how it is generated or loaded | Key-log events |
+| Capability authority key | Capability | ML-DSA-87 | `--authority-seed-file` for the seed-file backend (card w8k section 3.3) | `chio key generate --role capability` (card w8k) | Key-log events (section 1.2) |
+| Trust-service attestation key | TrustServiceAttestation (reports, credit records and liability-market records; CHIO-PQ-1 section 9.36) | ML-DSA-87 | Trust service, separate from the Capability authority key. Pending: how the service loads this key | `chio key generate --role trust_service_attestation` (card w8k, CHIO-PQ-1 section 8) | Key-log events |
 | Revocation key | Revocation | ML-DSA-87 | Trust service, a dedicated key that is not the authority key (CHIO-PQ-1 section 9.7) | `chio key generate --role <role>` (card w8k) | Key-log events. Partners pin it by `KeyId` (CHIO-PQ-1 section 9.7). `TODO(pq-code)`: specified, not built. |
 | Cluster peer key | ClusterPeer | ML-DSA-87 | Each cluster node (CHIO-PQ-1 section 9.18) | `chio key generate --role <role>` (card w8k) | Key-log events |
 
@@ -336,7 +371,8 @@ Section 2 covers the sealer.
 | Key-log auditor, not the operator | Auditor key | KeyLogAuditor | CHIO-PQ-1 section 9.9 |
 | Key-log witness | Witness key. Pending: custody | KeyLogWitness | CHIO-PQ-1 section 9.10 |
 | Time signer | Dedicated time-anchor key, pinned in `artifact_time_public_keys` | KeyLogTimeAnchor | CHIO-PQ-1 section 9.11 |
-| Recovery quorum | Recovery keys; a pinned recovery root signs `chio.authority-recovery.v1` | Recovery | CHIO-PQ-1 section 9.12 |
+| Key-log recovery quorum | Independent quorum member keys for key-log events | KeyLogRecovery (pending registry review) | CHIO-PQ-1 section 9.12 |
+| Authority recovery root | Pinned offline key for authority recovery | AuthorityRecovery (pending registry review) | Card w3a, CR-7 |
 | Operator | Operator key, ML-DSA-87, may be in a KMS or HSM. It is the key-log bootstrap key; its seed binding is `key_log_bootstrap`, not a role (card w8k) | None stated | CHIO-PQ-1 section 7.2 |
 | Local operator | Configuration signing keys | OperatorConfig | CHIO-PQ-1 section 9.26 |
 | Approver of a consequential action | Governance key | GovernanceAuthority | CHIO-PQ-1 section 9.25 |
@@ -346,8 +382,8 @@ Section 2 covers the sealer.
 - The operator key is enrolled under the cold root by a
   `chio.seal.operator-enrolment.v1` statement (B2), registered at the body
   freeze (CHIO-PQ-1 section 3.1). `TODO(pq-code)`: its body, from the
-  freeze. Until it is built, the key-log policy
-  pins the operator key directly (CHIO-PQ-1 section 11, delegations item 7).
+  freeze. A direct pin of the bootstrap key alone cannot establish the
+  cold-root enrolment required by section 1.2.
 - Signing commands that read a seed file:
   - `chio runtime model-card sign --body <card.json> --signing-seed-file <path> --out <file>`
     (cutover-wave-items, Sigstore item (a)).
@@ -718,7 +754,7 @@ not raised (card a8a, "Lifetime"; card a8a-2). The setting is
 | `--trusted-bedrock-iam-principals-key` (`trusted_iam_principals_keys`) | OperatorConfig, `chio.bedrock.iam-principals.v1` | The host binary of the Bedrock adapter | Refuses before any file is read | card a8s |
 | `--trusted-guard-module-key` (`trusted_guard_module_keys`) | GuardModule, `chio.wasm-module.v1` | The guard host | Refuses: `guard_module_trusted_signers_unconfigured`. A guard with no pinned signer does not load. | cutover-wave-items, Sigstore item (c) |
 | `--trusted-deployment-approval-key` | GovernanceAuthority, `chio.web3.deployment-promotion-approval.v1` | `chio web3 deployment-approval verify` | Refuses before the approval file is opened: `deployment_approval_trusted_signers_unconfigured` | cutover-wave-items, CR-8 |
-| `--trusted-kernel-key` (repeatable, with a config-file equivalent) | The kernel keys whose tool receipts the trust service accepts. The service's own authority key is in the set only if listed. | `chio trust serve`: receipt append (`POST /v1/receipts/tools`), cluster replication, and every receipt consumer (receipt analytics, shared evidence, the behavioral feed, underwriting input). `chio trust receipt checkpoint create` requires the flag too. | Consumers return `TrustedKernelSetEmpty`, never an empty report. Start is refused if append or replication is enabled (`EmptyTrustSet`). | card a8ab |
+| `--trusted-kernel-key` (repeatable) | The kernel keys whose tool receipts the trust service accepts. The service's own authority key is in the set only if listed. | `chio trust serve`: receipt append (`POST /v1/receipts/tools`), cluster replication, and every receipt consumer (receipt analytics, shared evidence, the behavioral feed, underwriting input). `chio trust receipt checkpoint create` requires the flag too. | Consumers return `TrustedKernelSetEmpty`. A receipt store or cluster replication requires at least one enrolled key at startup (section 7). | card a8ab |
 | `--trusted-anchor-kernel-key` (`trusted_kernel_keys`) | The kernel key that signed the bundle's receipt and checkpoint | Pending: a host binary. Card a8u names the flag and adds none, because no binary calls the verifier. | The library refuses every bundle: `anchor_kernel_trusted_signers_unconfigured` | card a8u |
 | `trusted_verifier_keys` (runtime admission hook) | OperatorConfig: `chio.runtime.verifier-trust-bundle.v1` | The runtime admission hook. Pending: how a process host loads them (OWNER-QUESTIONS item 8) | Construction fails: `runtime_trusted_verifier_keys_unconfigured` | card a8r; CHIO-PQ-1 section 9.26 |
 
@@ -774,9 +810,19 @@ specified and not yet built unless its card says otherwise.
   settings with exit 64 (card a7i).
 - [ ] The admission webhook without `TLS_CERT_FILE` and `TLS_KEY_FILE`
   refuses to start: `webhook_tls_unconfigured` (card a8v).
-- [ ] `chio trust serve` with receipt append or cluster replication enabled
-  and no `--trusted-kernel-key` refuses to start: `EmptyTrustSet` (card
-  a8ab).
+- [ ] Refuse Genesis if the bootstrap key and checkpoint operator key
+  are swapped or identical, the log id or role has changed, or the
+  cold-root enrolment is missing or revoked (K7).
+- [ ] Reject a key-log recovery authorization signed by the authority
+  recovery root, and the converse. Neither a Capability key nor an ordinary
+  lifecycle signature authorizes authority recovery (CR-7).
+- [ ] Configure a receipt store or cluster replication on `chio trust serve`
+  without `--trusted-kernel-key`. Startup must fail with
+  `receipt admission and cluster replication require at least one --trusted-kernel-key`
+  (card a8ab, `TRUSTED_KERNEL_KEYS_REQUIRED`).
+- [ ] Start a reporting kernel with `--control-url` and neither source of
+  stable key material. Expect `EphemeralKernelKeyWithControlUrl`. Supply
+  both sources and expect `SeedFileWithDurableAdmission` (card a8ab).
 - [ ] `chio api protect` with `--declared-replicas` above 1 refuses to
   start: `handle_store_single_replica_only` (card a8n).
 - [ ] A handle database that cannot be opened, or is of another schema,
@@ -823,16 +869,51 @@ These refuse at use, not at startup. A process starts with them in place:
 
 ## Receipt trust on the trust service
 
-Card a8ab, on `main` once it merges. A stored tool receipt counts only when
-its kernel key is in the trust service's current `--trusted-kernel-key` set.
+### Provision the kernel and enrol its public key
 
-- Receipt append and cluster replication refuse, before storage, a receipt
-  whose kernel key is not in the set. The signature is verified under the
-  enrolled key, not under the key the receipt embeds.
-- Every consumer filters by the current set at query time. A kernel
-  removed from the set drops out of every later report. Receipts stored
-  under keys outside the set, including those stored before this change,
-  are excluded with no migration.
-- Before the behavioral feed or a checkpoint is signed, each included
-  receipt's signature is verified again under its trusted key.
+The following checks describe the a8ab implementation branch. Recheck the
+key encoding at cutover. The branch takes hex public keys on
+`--trusted-kernel-key`. The seed format in section 1.1 is a cutover target.
+
+1. For `chio check`, `chio run`, `chio mcp serve` and `chio mcp serve-http`
+   reporting to `--control-url`, choose exactly one source of the receipt
+   signing key. Either enable durable admission or supply the global
+   `--kernel-seed-file <PATH>` pointing at an existing private file owned by
+   the service user, mode 0600. The process host binds its stores to
+   `--state` and refuses this override.
+2. On `chio trust serve`, repeat `--trusted-kernel-key` for each enrolled
+   kernel **public** key. The service never adds its authority key
+   implicitly. Never transfer a kernel seed to the trust service.
+3. Supply the set to local reports that read stored receipts and to
+   `chio trust receipt checkpoint create` too. Without it the local read
+   fails before accessing receipts. A service consumer with an empty set
+   returns HTTP 409.
+4. Before switching stores, preserve any required records externally.
+   Card a8ab requires a fresh receipt database for the changed catalog.
+   There is no backfill for an old catalog.
+
+### What happens when the set changes
+
+- Append and replication check signatures against enrolled keys before
+  storage. Append refuses an unenrolled key or invalid signature with
+  HTTP 403.
+- Reports filter by the current set. Removing a key excludes its historical
+  receipts from later reports without deleting the stored records.
+- The behavioral feed and checkpoint builder recheck signatures. One
+  untrusted receipt invalidates the entire checkpoint range. A checkpoint
+  cannot skip a row to make the range pass.
 - The SCIM deprovision path no longer writes a kernel receipt.
+
+### Implementation evidence
+
+These are source references on the a8ab branch at `5e272f204b`. They identify tests to run
+when validating a build. They do not establish a passing run.
+
+| Check | Source under `crates/platform/` | Test |
+|---|---|---|
+| Missing stable key | `chio-control-plane/src/kernel_signing_key_tests.rs` | `control_url_without_a_stable_kernel_key_refuses_to_start` |
+| Conflicting key sources | `chio-control-plane/src/kernel_signing_key_tests.rs` | `kernel_seed_file_beside_durable_admission_is_refused` |
+| Empty set at startup | `chio-control-plane/src/trust_control/service_types/config.rs` | `append_route_and_replication_refuse_to_start_with_an_empty_kernel_set` |
+| Local report without keys | `chio-control-plane/src/trust_control/receipt_admission_tests.rs` | `local_report_without_a_trusted_kernel_key_is_refused` |
+| Untrusted row inserted outside admission | `chio-store-sqlite/src/receipt_store/tests/kernel_trust.rs` | `receipt_inserted_directly_under_an_unenrolled_key_is_absent_from_every_consumer` |
+| All-or-nothing checkpoint | `chio-store-sqlite/src/receipt_store/tests/kernel_trust.rs` | `checkpoint_range_with_one_untrusted_receipt_is_refused_whole` |
