@@ -128,6 +128,7 @@ The primary live release documents. Auditors and operators start here.
 - [Session report receipts](security/session-report-receipts.md) - kernel-owned failure observations, persisted conflict denials and execution-authority separation
 - [Cryptographic wire decoding](security/crypto-wire-decoding.md) - single-suite (chio-pq-1) wire grammar: `pk1.`/`sig1.`/`rpk1.`/`rsig1.` decoding and size bounds
 - [Threat coverage](security/threat-coverage.md) - mapped threats and mitigations
+- [Security properties](security/security-properties.md) - each chio-pq-1 security property with the test, card or CI gate that enforces it, and the claims with no test
 - [Active defense rollout](security/active-defense-rollout.md) - shadow evidence, staged promotion, and fail-closed rollback contract
 - [Committed Linux evidence](security/committed-linux-evidence.md) - trusted capture, publication, revocation, and merge-authority contract
 - [Expected signer identity](security/expected-identity-migration.md) - how a verifier trusts a signer by KeyId and role
