@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn agent_web_interop_rejects_cloudevents_specversion_mismatch() {
     let bundle = agent_web_bundle(AgentWebCase::CloudEventsSpecVersionMismatch);

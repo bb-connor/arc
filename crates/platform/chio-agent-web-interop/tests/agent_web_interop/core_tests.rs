@@ -1591,7 +1591,8 @@ fn agent_web_interop_keeps_replay_marker_at_max_age_boundary() {
     assert!(error.to_string().contains("replayed Standard Webhooks id"));
 }
 
-include!("projection_tests.rs");
+#[path = "projection_tests.rs"]
+mod projection_tests;
 
 #[path = "original_input.rs"]
 mod original_boundary_tests;
