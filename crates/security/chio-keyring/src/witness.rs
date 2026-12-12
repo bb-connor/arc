@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chio_core_types::{canonical_json_bytes, Hash, SigningBackend};
+use chio_core_types::{canonical_json_bytes, AuthorityRole, Hash, RoleSigner, Signer};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
@@ -100,7 +100,9 @@ pub struct SqliteKeyLogWitness {
     connection: Mutex<Connection>,
     policy: KeyLogPolicy,
     witness_id: WitnessId,
-    backend: Box<dyn SigningBackend>,
+    /// Shared so the witness service can sign readiness proofs with the
+    /// same role-bound key.
+    backend: Arc<RoleSigner>,
     clock: Arc<dyn Clock>,
     storage_file: crate::DurableSqliteFile,
 }
@@ -120,7 +122,7 @@ impl SqliteKeyLogWitness {
         path: impl AsRef<Path>,
         policy: KeyLogPolicy,
         witness_id: WitnessId,
-        backend: Box<dyn SigningBackend>,
+        backend: impl Into<Arc<RoleSigner>>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self> {
         let path = path.as_ref();
@@ -138,13 +140,15 @@ impl SqliteKeyLogWitness {
         path: impl AsRef<Path>,
         policy: KeyLogPolicy,
         witness_id: WitnessId,
-        backend: Box<dyn SigningBackend>,
+        backend: impl Into<Arc<RoleSigner>>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self> {
+        let backend = backend.into();
         let configured = policy
             .witness_keys
             .get(&witness_id)
             .ok_or(KeyringError::InvalidSignature)?;
+        crate::signing::require_role(&backend, AuthorityRole::KeyLogWitness)?;
         if backend.public_key()? != *configured {
             return Err(KeyringError::InvalidSignature);
         }
@@ -337,8 +341,7 @@ impl SqliteKeyLogWitness {
             ));
         }
 
-        let signature =
-            WitnessSignature::sign(candidate, self.witness_id.clone(), self.backend.as_ref())?;
+        let signature = WitnessSignature::sign(candidate, self.witness_id.clone(), &self.backend)?;
         persist_verified_log(&transaction, &verified)?;
         transaction.execute(
             "INSERT INTO witness_decisions (checkpoint_sequence, tree_size, checkpoint_hash, canonical_signature) VALUES (?1, ?2, ?3, ?4)",

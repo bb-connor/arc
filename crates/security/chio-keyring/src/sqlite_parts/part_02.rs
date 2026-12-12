@@ -64,7 +64,7 @@ fn validate_enterprise_receipts(
 
 fn load_events_from(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {
     let mut statement = connection.prepare(
-        "SELECT sequence, event_id, CASE WHEN length(canonical_envelope) <= 1048576 THEN canonical_envelope END, envelope_hash, leaf_hash, operation FROM key_events ORDER BY sequence",
+        "SELECT sequence, event_id, CASE WHEN length(canonical_envelope) <= 1048576 THEN canonical_envelope END, event_hash, leaf_hash, operation FROM key_events ORDER BY sequence",
     )?;
     let rows = statement.query_map([], |row| {
         Ok((
@@ -83,7 +83,7 @@ fn load_events_from(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {
     drop(statement);
 
     let mut events = Vec::with_capacity(records.len());
-    for (sequence, event_id, canonical, envelope_hash, leaf_hash, operation) in records {
+    for (sequence, event_id, canonical, event_hash, leaf_hash, operation) in records {
         let canonical = canonical.ok_or(KeyringError::StateInvariant(
             "stored event exceeds canonical byte limit",
         ))?;
@@ -91,7 +91,7 @@ fn load_events_from(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {
         if canonical_json_bytes(&event)? != canonical
             || to_i64(event.body.sequence)? != sequence
             || event.body.event_id.as_str() != event_id
-            || event.envelope_hash()?.to_string() != envelope_hash
+            || event.event_hash()?.to_string() != event_hash
             || event.merkle_leaf_hash()?.to_string() != leaf_hash
             || event.body.operation.name() != operation
         {
@@ -240,16 +240,10 @@ fn verify_artifact_anchor_context(
     connection: &Connection,
     anchor: &SignedArtifactTimeAnchor,
 ) -> Result<()> {
-    let (checkpoint_sequence, checkpoint_hash) = match &anchor.body.anchor {
-        ArtifactTimeAnchorKind::KeyLogCheckpoint {
-            checkpoint_sequence,
-            checkpoint_hash,
-        } => (checkpoint_sequence, checkpoint_hash),
-        ArtifactTimeAnchorKind::External { .. } => return Ok(()),
-        ArtifactTimeAnchorKind::ReceiptCheckpoint { .. } => {
-            return Err(KeyringError::InvalidArtifactTimeEvidence);
-        }
-    };
+    let ArtifactTimeAnchorKind::KeyLogCheckpoint {
+        checkpoint_sequence,
+        checkpoint_hash,
+    } = &anchor.body.anchor;
     let stored = load_checkpoints_from(connection)?
         .into_iter()
         .find(|stored| stored.checkpoint.body.checkpoint_sequence == *checkpoint_sequence)
@@ -358,12 +352,9 @@ struct StoredCheckpointRow {
     stage: String,
 }
 
-fn load_checkpoints_from(connection: &Connection) -> Result<Vec<StoredCheckpoint>> {
-    let mut statement = connection.prepare(
-        "SELECT checkpoint_sequence, checkpoint_hash, tree_size, root_hash, CASE WHEN length(canonical_body) <= 1048576 THEN canonical_body END, operator_key_id, operator_signature, stage FROM key_checkpoints ORDER BY checkpoint_sequence",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(StoredCheckpointRow {
+impl StoredCheckpointRow {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
             sequence: row.get(0)?,
             checkpoint_hash: row.get(1)?,
             tree_size: row.get(2)?,
@@ -373,57 +364,70 @@ fn load_checkpoints_from(connection: &Connection) -> Result<Vec<StoredCheckpoint
             operator_signature: row.get(6)?,
             stage: row.get(7)?,
         })
-    })?;
+    }
+}
+
+fn load_checkpoints_from(connection: &Connection) -> Result<Vec<StoredCheckpoint>> {
+    let mut statement = connection.prepare(
+        "SELECT checkpoint_sequence, checkpoint_hash, tree_size, root_hash, CASE WHEN length(canonical_body) <= 1048576 THEN canonical_body END, operator_key_id, operator_signature, stage FROM key_checkpoints ORDER BY checkpoint_sequence",
+    )?;
+    let rows = statement.query_map([], StoredCheckpointRow::read)?;
     let mut records = Vec::new();
     for row in rows {
         records.push(row?);
     }
     drop(statement);
 
-    let mut checkpoints = Vec::with_capacity(records.len());
-    for row in records {
-        let StoredCheckpointRow {
-            sequence,
-            checkpoint_hash,
-            tree_size,
-            root_hash,
-            canonical_body,
-            operator_key_id,
-            operator_signature,
-            stage,
-        } = row;
-        let canonical_body = canonical_body.ok_or(KeyringError::StateInvariant(
-            "stored checkpoint exceeds canonical byte limit",
-        ))?;
-        let body = KeyLogCheckpointBody::from_canonical_bytes(&canonical_body)?;
-        let checkpoint_hash_value = Hash::from_hex(&checkpoint_hash)?;
-        let mut checkpoint = SignedKeyLogCheckpoint {
-            body,
-            operator_key_id: KeyId::from_hash(Hash::from_hex(&operator_key_id)?),
-            operator_signature: Signature::from_hex(&operator_signature)?,
-            witness_signatures: load_witnesses_from(connection, &checkpoint_hash_value)?,
-        };
-        checkpoint
-            .witness_signatures
-            .sort_by(|left, right| left.witness_id.cmp(&right.witness_id));
-        if canonical_json_bytes(&checkpoint.body)? != canonical_body
-            || to_i64(checkpoint.body.checkpoint_sequence)? != sequence
-            || to_i64(checkpoint.body.tree_size)? != tree_size
-            || checkpoint.body.root_hash.to_string() != root_hash
-            || checkpoint.checkpoint_hash()? != checkpoint_hash_value
-        {
-            return Err(KeyringError::StateInvariant(
-                "stored checkpoint metadata or canonical bytes are inconsistent",
-            ));
-        }
-        checkpoints.push(StoredCheckpoint {
-            checkpoint,
-            stage: CheckpointStage::parse(&stage).ok_or(KeyringError::InvalidCheckpoint(
-                "checkpoint stage is invalid",
-            ))?,
-        });
+    records
+        .into_iter()
+        .map(|row| decode_stored_checkpoint(connection, row))
+        .collect()
+}
+
+fn decode_stored_checkpoint(
+    connection: &Connection,
+    row: StoredCheckpointRow,
+) -> Result<StoredCheckpoint> {
+    let StoredCheckpointRow {
+        sequence,
+        checkpoint_hash,
+        tree_size,
+        root_hash,
+        canonical_body,
+        operator_key_id,
+        operator_signature,
+        stage,
+    } = row;
+    let canonical_body = canonical_body.ok_or(KeyringError::StateInvariant(
+        "stored checkpoint exceeds canonical byte limit",
+    ))?;
+    let body = KeyLogCheckpointBody::from_canonical_bytes(&canonical_body)?;
+    let checkpoint_hash_value = Hash::from_hex(&checkpoint_hash)?;
+    let mut checkpoint = SignedKeyLogCheckpoint {
+        body,
+        operator_key_id: KeyId::from_hex(&operator_key_id)?,
+        operator_signature: Signature::from_text(&operator_signature)?,
+        witness_signatures: load_witnesses_from(connection, &checkpoint_hash_value)?,
+    };
+    checkpoint
+        .witness_signatures
+        .sort_by(|left, right| left.witness_id.cmp(&right.witness_id));
+    if canonical_json_bytes(&checkpoint.body)? != canonical_body
+        || to_i64(checkpoint.body.checkpoint_sequence)? != sequence
+        || to_i64(checkpoint.body.tree_size)? != tree_size
+        || checkpoint.body.root_hash.to_string() != root_hash
+        || checkpoint.checkpoint_hash()? != checkpoint_hash_value
+    {
+        return Err(KeyringError::StateInvariant(
+            "stored checkpoint metadata or canonical bytes are inconsistent",
+        ));
     }
-    Ok(checkpoints)
+    Ok(StoredCheckpoint {
+        checkpoint,
+        stage: CheckpointStage::parse(&stage).ok_or(KeyringError::InvalidCheckpoint(
+            "checkpoint stage is invalid",
+        ))?,
+    })
 }
 
 fn load_witnesses_from(
@@ -431,21 +435,31 @@ fn load_witnesses_from(
     checkpoint_hash: &Hash,
 ) -> Result<Vec<WitnessSignature>> {
     let mut statement = connection.prepare(
-        "SELECT witness_id, signature FROM key_checkpoint_witnesses WHERE checkpoint_hash = ?1 ORDER BY witness_id LIMIT ?2",
+        "SELECT CASE WHEN length(CAST(witness_id AS BLOB)) <= ?3 THEN witness_id END,
+                CASE WHEN length(CAST(signature AS BLOB)) <= ?3 THEN signature END
+         FROM key_checkpoint_witnesses WHERE checkpoint_hash = ?1 ORDER BY witness_id LIMIT ?2",
     )?;
     let query_limit = crate::MAX_WITNESS_SIGNATURES
         .checked_add(1)
         .and_then(|value| i64::try_from(value).ok())
         .ok_or(KeyringError::NumericRange)?;
-    let rows = statement.query_map(params![checkpoint_hash.to_string(), query_limit], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
+    // Cap text allocations before conversion. WitnessId enforces its own
+    // stricter identifier limit and alphabet after the bounded read.
+    let rows = statement.query_map(
+        params![
+            checkpoint_hash.to_string(),
+            query_limit,
+            i64::try_from(chio_core_types::crypto::SIGNATURE_TEXT_LEN)
+                .map_err(|_| KeyringError::NumericRange)?
+        ],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
     let mut witnesses = Vec::new();
     for row in rows {
         let (witness_id, signature) = row?;
         witnesses.push(WitnessSignature {
             witness_id: WitnessId::new(witness_id)?,
-            signature: Signature::from_hex(&signature)?,
+            signature: Signature::from_text(&signature)?,
         });
     }
     if witnesses.len() > crate::MAX_WITNESS_SIGNATURES {
@@ -466,18 +480,19 @@ fn checkpoint_by_hash(
 fn load_head_from(connection: &Connection) -> Result<Option<KeyLogHead>> {
     let row = connection
         .query_row(
-            "SELECT active_key_id, pending_key_id, pending_event_id, signing_epoch, last_sequence, last_event_hash, tree_size, root_hash FROM key_state WHERE singleton = 1",
+            "SELECT active_key_id, selector_suspended, pending_key_id, pending_event_id, signing_epoch, last_sequence, last_event_hash, tree_size, root_hash FROM key_state WHERE singleton = 1",
             [],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(1)?,
                     row.get::<_, Option<String>>(2)?,
-                    row.get::<_, i64>(3)?,
+                    row.get::<_, Option<String>>(3)?,
                     row.get::<_, i64>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)?,
-                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             },
         )
@@ -485,6 +500,7 @@ fn load_head_from(connection: &Connection) -> Result<Option<KeyLogHead>> {
     row.map(
         |(
             active_key_id,
+            suspended,
             pending_key_id,
             pending_event_id,
             signing_epoch,
@@ -494,9 +510,10 @@ fn load_head_from(connection: &Connection) -> Result<Option<KeyLogHead>> {
             root_hash,
         )| {
             Ok(KeyLogHead {
-                active_key_id: KeyId::from_hash(Hash::from_hex(&active_key_id)?),
+                active_key_id: KeyId::from_hex(&active_key_id)?,
+                suspended,
                 pending_key_id: pending_key_id
-                    .map(|value| Hash::from_hex(&value).map(KeyId::from_hash))
+                    .map(|value| KeyId::from_hex(&value))
                     .transpose()?,
                 pending_event_id: pending_event_id.map(EventId::new).transpose()?,
                 signing_epoch: from_i64(signing_epoch)?,
@@ -519,12 +536,13 @@ fn derive_head(
         "cannot derive head for an empty event log",
     ))?;
     Ok(KeyLogHead {
-        active_key_id: state.active_signing_key()?.key_id,
+        active_key_id: state.current_key()?.key_id,
+        suspended: state.is_suspended()?,
         pending_key_id: state.pending_rotation_key().map(|record| record.key_id),
         pending_event_id: state.pending_event_id().cloned(),
         signing_epoch: state.signing_epoch(),
         last_sequence: last.body.sequence,
-        last_event_hash: last.envelope_hash()?,
+        last_event_hash: last.event_hash()?,
         tree_size: u64::try_from(events.len()).map_err(|_| KeyringError::NumericRange)?,
         root_hash,
     })
@@ -533,7 +551,7 @@ fn derive_head(
 fn canonical_event_leaves(events: &[SignedKeyLogEvent]) -> Result<Vec<Vec<u8>>> {
     events
         .iter()
-        .map(SignedKeyLogEvent::canonical_envelope_bytes)
+        .map(SignedKeyLogEvent::merkle_leaf_input)
         .collect()
 }
 

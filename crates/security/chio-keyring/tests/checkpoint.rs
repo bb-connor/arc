@@ -1,68 +1,34 @@
 use chio_test_support::prelude::*;
 
-use chio_core_types::crypto::{ExemptFormat, SigningMessage};
-
 use std::collections::BTreeMap;
 
 use chio_core_types::canonical::UntrustedJsonError;
-use chio_core_types::{sha256, Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend};
+use chio_core_types::{sha256, AuthorityRole, RoleSigner, Signer};
 use chio_keyring::{
-    derive_key_id, KeyLogCheckpointExpectation, KeyringError, LogId, SignedKeyLogCheckpoint,
-    WitnessId, WitnessSignature, KEY_LOG_CHECKPOINT_SCHEMA, MAX_WITNESS_SIGNATURES,
+    KeyLogCheckpointExpectation, KeyringError, LogId, SignedKeyLogCheckpoint, WitnessId,
+    WitnessSignature, KEY_LOG_CHECKPOINT_SCHEMA, MAX_WITNESS_SIGNATURES,
 };
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+mod support;
+
+fn operator(seed: u8) -> RoleSigner {
+    support::role_signer(AuthorityRole::KeyLogOperator, seed)
 }
 
-#[test]
-fn review_checkpoint_rejects_universal_operator_and_witness_signatures() {
-    let mut bytes = [0_u8; 32];
-    bytes[0] = 1;
-    let weak = PublicKey::from_bytes(&bytes).test_unwrap();
-    let mut signature_bytes = [0x66_u8; 64];
-    signature_bytes[0] = 0x58;
-    signature_bytes[32..].fill(0);
-    signature_bytes[32] = 1;
-    let signature = Signature::from_bytes(&signature_bytes);
-    let mut signed = checkpoint(&backend(10));
-    signed.operator_key_id = derive_key_id(weak.algorithm(), &weak).test_unwrap();
-    signed.operator_signature = signature.clone();
-    let operator_result = signed.verify_operator(&weak);
-    let witness = WitnessSignature {
-        witness_id: WitnessId::new("witness.weak").test_unwrap(),
-        signature,
-    };
-    let witness_result = witness.verify(&signed, &weak);
-    signed.witness_signatures = vec![witness];
-    let quorum_result = signed.verify_witnesses(&BTreeMap::from([(
-        WitnessId::new("witness.weak").test_unwrap(),
-        weak,
-    )]));
-    assert!(
-        matches!(operator_result, Err(KeyringError::InvalidSignature)),
-        "universal operator signature was accepted: {operator_result:?}"
-    );
-    assert!(
-        matches!(witness_result, Err(KeyringError::InvalidSignature)),
-        "universal witness signature was accepted: {witness_result:?}"
-    );
-    assert!(
-        matches!(quorum_result, Err(KeyringError::InvalidSignature)),
-        "weak witness reached quorum: {quorum_result:?}"
-    );
+fn witness(seed: u8) -> RoleSigner {
+    support::role_signer(AuthorityRole::KeyLogWitness, seed)
 }
 
 #[test]
 fn checkpoint_deserialization_rejects_oversized_witness_vectors() {
-    let operator = backend(10);
+    let operator = operator(10);
     let mut checkpoint = checkpoint(&operator);
     checkpoint.witness_signatures = (0..=MAX_WITNESS_SIGNATURES)
         .map(|index| {
             WitnessSignature::sign(
                 &checkpoint,
                 WitnessId::new(format!("witness.{index:03}")).test_unwrap(),
-                &backend(u8::try_from(index + 50).test_unwrap()),
+                &witness(u8::try_from(index + 50).test_unwrap()),
             )
             .test_unwrap()
         })
@@ -82,7 +48,11 @@ fn checkpoint_deserialization_rejects_oversized_witness_vectors() {
     );
 }
 
-fn checkpoint(operator: &Ed25519Backend) -> SignedKeyLogCheckpoint {
+fn checkpoint(operator: &RoleSigner) -> SignedKeyLogCheckpoint {
+    checkpoint_issued_at(operator, 1_000)
+}
+
+fn checkpoint_issued_at(operator: &RoleSigner, issued_at: u64) -> SignedKeyLogCheckpoint {
     SignedKeyLogCheckpoint::sign(
         chio_keyring::KeyLogCheckpointBody {
             schema: KEY_LOG_CHECKPOINT_SCHEMA.to_string(),
@@ -91,7 +61,7 @@ fn checkpoint(operator: &Ed25519Backend) -> SignedKeyLogCheckpoint {
             tree_size: 1,
             root_hash: sha256(b"root"),
             previous_checkpoint_hash: None,
-            issued_at: 1_000,
+            issued_at,
         },
         operator,
     )
@@ -100,7 +70,7 @@ fn checkpoint(operator: &Ed25519Backend) -> SignedKeyLogCheckpoint {
 
 #[test]
 fn checkpoint_operator_signature_and_identity_are_canonical() {
-    let operator = backend(10);
+    let operator = operator(10);
     let checkpoint = checkpoint(&operator);
     let canonical = checkpoint.canonical_body_bytes().test_unwrap();
     let restored_body: chio_keyring::KeyLogCheckpointBody =
@@ -110,19 +80,19 @@ fn checkpoint_operator_signature_and_identity_are_canonical() {
     checkpoint
         .verify_operator(&operator.public_key().test_unwrap())
         .test_unwrap();
-    let result = checkpoint.verify_operator(&backend(11).public_key().test_unwrap());
+    let result = checkpoint.verify_operator(&support::keypair(11).public_key());
     assert!(
-        matches!(result, Err(KeyringError::AlgorithmMismatch)),
+        matches!(result, Err(KeyringError::InvalidSignature)),
         "{result:?}"
     );
 }
 
 #[test]
 fn witness_signatures_bind_checkpoint_hash_and_require_distinct_known_quorum() {
-    let operator = backend(10);
-    let witness_a = backend(20);
-    let witness_b = backend(21);
-    let witness_c = backend(22);
+    let operator = operator(10);
+    let witness_a = witness(20);
+    let witness_b = witness(21);
+    let witness_c = witness(22);
     let mut checkpoint = checkpoint(&operator);
     let identity_before = checkpoint.checkpoint_hash().test_unwrap();
     checkpoint.witness_signatures = vec![
@@ -158,12 +128,8 @@ fn witness_signatures_bind_checkpoint_hash_and_require_distinct_known_quorum() {
     assert_eq!(checkpoint.verify_witnesses(&keys).test_unwrap().len(), 2);
 
     let mut altered_operator_envelope = checkpoint.clone();
-    altered_operator_envelope.operator_signature = operator
-        .sign_bytes(SigningMessage::exempt(
-            ExemptFormat::JwsSigningInput,
-            b"other statement",
-        ))
-        .test_unwrap();
+    altered_operator_envelope.operator_signature =
+        checkpoint_issued_at(&operator, 2_000).operator_signature;
     let result = altered_operator_envelope.verify_witness_signatures(&keys);
     assert!(
         matches!(result, Err(KeyringError::InvalidSignature)),
@@ -211,7 +177,7 @@ fn witness_signatures_bind_checkpoint_hash_and_require_distinct_known_quorum() {
 
 #[test]
 fn checkpoint_validation_rejects_root_size_sequence_and_predecessor_mismatch() {
-    let operator = backend(10);
+    let operator = operator(10);
     let checkpoint = checkpoint(&operator);
     checkpoint
         .validate(KeyLogCheckpointExpectation {

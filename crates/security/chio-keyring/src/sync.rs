@@ -1,5 +1,5 @@
 use chio_core_types::merkle::MerkleConsistencyProof;
-use chio_core_types::Hash;
+use chio_core_types::{canonical_json_bytes, Hash, MerkleTree};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -9,6 +9,10 @@ use crate::{
     SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessedActivationSet,
 };
 
+/// The most checkpoints, events or activation commits one synchronization
+/// page carries. A page is bounded by bytes first: it holds whole events up
+/// to [`crate::MAX_CANONICAL_RECORD_BYTES`], and the reader resumes from the
+/// page's last checkpoint. This cap applies to each page, never to the log.
 pub const MAX_SYNC_ITEMS: usize = 4_096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,6 +321,243 @@ fn verify_sync_update_inner(verification: SyncVerification<'_>) -> Result<Verifi
     })
 }
 
+/// The next synchronization page after `base`, or from genesis without one.
+///
+/// The page carries whole events with their checkpoints, as many as fit in
+/// [`crate::MAX_CANONICAL_RECORD_BYTES`] and at most [`MAX_SYNC_ITEMS`]. Its
+/// last checkpoint is the cursor: the reader pins it and asks again. With no
+/// event left after `base`, the page carries only the activation commits
+/// the reader lacks. One record that does not fit alone in a page is
+/// refused. The caller has verified the history; this only cuts it.
+pub(crate) fn synchronization_page(
+    base: Option<&KeyLogPin>,
+    events: &[SignedKeyLogEvent],
+    checkpoints: &[SignedKeyLogCheckpoint],
+    activation_commits: &[SignedKeyActivationCommit],
+) -> Result<KeyLogSyncResponse> {
+    if events.is_empty() || events.len() != checkpoints.len() {
+        return Err(KeyringError::StateInvariant(
+            "key log cannot produce a synchronization response",
+        ));
+    }
+    let (checkpoint_start, event_start, commit_start, base_checkpoint_hash) = match base {
+        Some(pin) => {
+            let checkpoint_index =
+                usize::try_from(pin.checkpoint_sequence).map_err(|_| KeyringError::NumericRange)?;
+            let checkpoint =
+                checkpoints
+                    .get(checkpoint_index)
+                    .ok_or(KeyringError::InvalidCheckpoint(
+                        "synchronization pin is unknown",
+                    ))?;
+            let expected_signing_epoch = u64::try_from(
+                activation_commits
+                    .iter()
+                    .filter(|commit| commit.body.checkpoint_sequence <= pin.checkpoint_sequence)
+                    .count(),
+            )
+            .map_err(|_| KeyringError::NumericRange)?;
+            if checkpoint.checkpoint_hash()? != pin.checkpoint_hash
+                || checkpoint.body.tree_size != pin.tree_size
+                || checkpoint.body.root_hash != pin.root_hash
+                || pin.signing_epoch > expected_signing_epoch
+            {
+                return Err(KeyringError::InvalidCheckpoint(
+                    "synchronization pin does not match durable history",
+                ));
+            }
+            (
+                checkpoint_index
+                    .checked_add(1)
+                    .ok_or(KeyringError::NumericRange)?,
+                usize::try_from(pin.tree_size).map_err(|_| KeyringError::NumericRange)?,
+                usize::try_from(pin.signing_epoch).map_err(|_| KeyringError::NumericRange)?,
+                Some(pin.checkpoint_hash),
+            )
+        }
+        None => (0, 0, 0, None),
+    };
+
+    let maximum_page_end = synchronization_page_end(event_start, events.len())?;
+    if maximum_page_end <= event_start {
+        return commit_only_page(base_checkpoint_hash, activation_commits, commit_start);
+    }
+    // Whole events and their checkpoints, while their own bytes fit. The
+    // response adds framing, the consistency proof and activation commits,
+    // so this end is an upper bound; bisection below it finds the largest
+    // end whose response fits. The page size grows with its end.
+    let mut record_bytes = 0_usize;
+    let mut upper = event_start;
+    while upper < maximum_page_end {
+        let checkpoint_index = checkpoint_start
+            .checked_add(upper - event_start)
+            .ok_or(KeyringError::NumericRange)?;
+        let event = events.get(upper).ok_or(KeyringError::NumericRange)?;
+        let checkpoint = checkpoints
+            .get(checkpoint_index)
+            .ok_or(KeyringError::NumericRange)?;
+        let event_bytes = canonical_json_bytes(event)?.len();
+        let checkpoint_bytes = canonical_json_bytes(checkpoint)?.len();
+        record_bytes = record_bytes
+            .checked_add(event_bytes)
+            .and_then(|total| total.checked_add(checkpoint_bytes))
+            .ok_or(KeyringError::NumericRange)?;
+        if record_bytes > crate::MAX_CANONICAL_RECORD_BYTES {
+            break;
+        }
+        upper += 1;
+    }
+    let tree = if event_start > 0 {
+        Some(MerkleTree::from_hashes(
+            events
+                .get(..upper)
+                .ok_or(KeyringError::NumericRange)?
+                .iter()
+                .map(SignedKeyLogEvent::merkle_leaf_hash)
+                .collect::<Result<Vec<_>>>()?,
+        )?)
+    } else {
+        None
+    };
+    let mut lower = event_start
+        .checked_add(1)
+        .ok_or(KeyringError::NumericRange)?;
+    let mut response = None;
+    while lower <= upper {
+        let candidate_end = lower + (upper - lower) / 2;
+        let candidate = build_sync_response_page(
+            events,
+            checkpoints,
+            activation_commits,
+            tree.as_ref(),
+            SyncPageWindow {
+                checkpoint_start,
+                event_start,
+                commit_start,
+                base_checkpoint_hash,
+                page_end: candidate_end,
+            },
+        )?;
+        if canonical_json_bytes(&candidate)?.len() <= crate::MAX_CANONICAL_RECORD_BYTES {
+            response = Some(candidate);
+            lower = candidate_end
+                .checked_add(1)
+                .ok_or(KeyringError::NumericRange)?;
+        } else {
+            upper = candidate_end.saturating_sub(1);
+        }
+    }
+    let response = response.ok_or_else(|| {
+        KeyringError::Canonical(
+            "one key-log synchronization record exceeds the 1048576-byte page limit".to_string(),
+        )
+    })?;
+    response.validate_bounds()?;
+    Ok(response)
+}
+
+/// The page for a reader that holds every event: the activation commits it
+/// lacks, as many as fit.
+fn commit_only_page(
+    base_checkpoint_hash: Option<Hash>,
+    activation_commits: &[SignedKeyActivationCommit],
+    commit_start: usize,
+) -> Result<KeyLogSyncResponse> {
+    let mut commit_end = commit_start
+        .checked_add(MAX_SYNC_ITEMS)
+        .map_or(activation_commits.len(), |end| {
+            end.min(activation_commits.len())
+        });
+    loop {
+        if commit_end == commit_start && commit_start < activation_commits.len() {
+            return Err(KeyringError::Canonical(
+                "one key-log activation commit exceeds the 1048576-byte page limit".to_string(),
+            ));
+        }
+        let response = KeyLogSyncResponse {
+            base_checkpoint_hash,
+            checkpoints: Vec::new(),
+            event_envelopes: Vec::new(),
+            activation_commits: activation_commits
+                .get(commit_start..commit_end)
+                .ok_or(KeyringError::NumericRange)?
+                .to_vec(),
+            consistency_proof: None,
+        };
+        if canonical_json_bytes(&response)?.len() <= crate::MAX_CANONICAL_RECORD_BYTES {
+            response.validate_bounds()?;
+            return Ok(response);
+        }
+        commit_end = commit_start + (commit_end - commit_start) / 2;
+    }
+}
+
+struct SyncPageWindow {
+    checkpoint_start: usize,
+    event_start: usize,
+    commit_start: usize,
+    base_checkpoint_hash: Option<Hash>,
+    page_end: usize,
+}
+
+/// One candidate page. `tree` covers at least the candidate's events and is
+/// present whenever the page extends a base.
+fn build_sync_response_page(
+    events: &[SignedKeyLogEvent],
+    checkpoints: &[SignedKeyLogCheckpoint],
+    activation_commits: &[SignedKeyActivationCommit],
+    tree: Option<&MerkleTree>,
+    window: SyncPageWindow,
+) -> Result<KeyLogSyncResponse> {
+    let SyncPageWindow {
+        checkpoint_start,
+        event_start,
+        commit_start,
+        base_checkpoint_hash,
+        page_end,
+    } = window;
+    let checkpoint_end = checkpoint_start
+        .checked_add(page_end.saturating_sub(event_start))
+        .ok_or(KeyringError::NumericRange)?;
+    let candidate_checkpoint_sequence = checkpoints
+        .get(checkpoint_end.saturating_sub(1))
+        .ok_or(KeyringError::InvalidCheckpoint(
+            "synchronization candidate is absent",
+        ))?
+        .body
+        .checkpoint_sequence;
+    let commit_end = activation_commits
+        .partition_point(|commit| commit.body.checkpoint_sequence <= candidate_checkpoint_sequence);
+    let consistency_proof = if event_start > 0 && event_start < page_end {
+        let tree = tree.ok_or(KeyringError::StateInvariant(
+            "a page after a base needs the event tree",
+        ))?;
+        Some(MerkleConsistencyProof {
+            old_size: u64::try_from(event_start).map_err(|_| KeyringError::NumericRange)?,
+            new_size: u64::try_from(page_end).map_err(|_| KeyringError::NumericRange)?,
+            audit_path: tree.consistency_proof_between(event_start, page_end)?,
+        })
+    } else {
+        None
+    };
+    Ok(KeyLogSyncResponse {
+        base_checkpoint_hash,
+        checkpoints: checkpoints
+            .get(checkpoint_start..checkpoint_end)
+            .ok_or(KeyringError::NumericRange)?
+            .to_vec(),
+        event_envelopes: events
+            .get(event_start..page_end)
+            .ok_or(KeyringError::NumericRange)?
+            .to_vec(),
+        activation_commits: activation_commits
+            .get(commit_start..commit_end)
+            .ok_or(KeyringError::NumericRange)?
+            .to_vec(),
+        consistency_proof,
+    })
+}
+
 fn synchronization_shape_is_valid(
     retained_event_count: usize,
     retained_checkpoint_count: usize,
@@ -336,6 +577,10 @@ pub(crate) fn synchronization_page_end(start: usize, total: usize) -> Result<usi
         .ok_or(KeyringError::NumericRange)
         .map(|end| end.min(total))
 }
+
+#[cfg(test)]
+#[path = "sync_paging_tests.rs"]
+mod paging_tests;
 
 #[cfg(test)]
 mod tests {

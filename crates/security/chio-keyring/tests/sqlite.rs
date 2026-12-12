@@ -6,31 +6,39 @@ use std::sync::{Arc, Barrier};
 
 use chio_core_types::crypto::SigningMessage;
 use chio_core_types::{
-    Ed25519Backend, Keypair, PublicKey, Result as CoreResult, Signature, SigningBackend,
+    AuthorityRole, Keypair, PublicKey, Result as CoreResult, RoleSigner, Signer, SigningOutcome,
 };
 use chio_keyring::{
-    derive_key_id, durable_storage_identity, AnchorId, AuthorityId, BootstrapAuthorization,
-    CheckpointStage, EventId, EventReason, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation,
-    KeyLogPolicy, KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization,
-    RecoveryPolicyId, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore, WitnessId,
-    WitnessRosterId, WitnessSignature, KEY_LOG_EVENT_SCHEMA,
+    durable_storage_identity, AnchorId, AuthorityId, BootstrapAuthorization, CheckpointStage,
+    EventId, EventReason, KeyLogAuthorizations, KeyLogEventBody, KeyLogOperation, KeyLogPolicy,
+    KeyLogPolicyConfig, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
+    SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore, WitnessId, WitnessRosterId,
+    WitnessSignature, KEY_LOG_EVENT_SCHEMA,
 };
 
 mod support;
 
 use support::{private_tempdir, trusted_temp_path};
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+fn key(seed: u8) -> Arc<Keypair> {
+    support::keypair(seed)
+}
+
+fn public_key(seed: u8) -> PublicKey {
+    key(seed).public_key()
+}
+
+fn witness(seed: u8) -> RoleSigner {
+    support::role_signer(AuthorityRole::KeyLogWitness, seed)
 }
 
 struct Fixture {
-    bootstrap: Ed25519Backend,
-    operator: Ed25519Backend,
-    old: Ed25519Backend,
-    witness_a: Ed25519Backend,
-    witness_b: Ed25519Backend,
-    witness_c: Ed25519Backend,
+    bootstrap: Arc<Keypair>,
+    operator: Arc<RoleSigner>,
+    old: Arc<Keypair>,
+    witness_a: RoleSigner,
+    witness_b: RoleSigner,
+    witness_c: RoleSigner,
 }
 
 struct FixedClock(u64);
@@ -74,20 +82,22 @@ impl chio_security_types::clock::Clock for MutableClock {
 impl Fixture {
     fn new() -> Self {
         Self {
-            bootstrap: backend(1),
-            operator: backend(10),
-            old: backend(2),
-            witness_a: backend(20),
-            witness_b: backend(21),
-            witness_c: backend(22),
+            bootstrap: key(1),
+            operator: Arc::new(support::role_signer(AuthorityRole::KeyLogOperator, 10)),
+            old: key(2),
+            witness_a: witness(20),
+            witness_b: witness(21),
+            witness_c: witness(22),
         }
     }
 
     fn policy_without_auditors(&self) -> KeyLogPolicy {
         KeyLogPolicy::new(KeyLogPolicyConfig {
+            role: support::LOG_ROLE,
+            cold_root: support::cold_root(),
             log_id: LogId::new("log.enterprise.test").test_unwrap(),
             authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
-            bootstrap_key: self.bootstrap.public_key().test_unwrap(),
+            bootstrap_key: self.bootstrap.public_key(),
             operator_key: self.operator.public_key().test_unwrap(),
             witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
             witness_keys: BTreeMap::from([
@@ -115,14 +125,8 @@ impl Fixture {
     fn policy(&self) -> KeyLogPolicy {
         self.policy_without_auditors()
             .with_auditor_roots(BTreeMap::from([
-                (
-                    "audit.a".to_string(),
-                    backend(80).public_key().test_unwrap(),
-                ),
-                (
-                    "audit.b".to_string(),
-                    backend(81).public_key().test_unwrap(),
-                ),
+                ("audit.a".to_string(), public_key(80)),
+                ("audit.b".to_string(), public_key(81)),
             ]))
             .test_unwrap()
     }
@@ -135,13 +139,8 @@ impl Fixture {
             event_id: EventId::new("event.genesis").test_unwrap(),
             previous_event_hash: None,
             authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
-            key_id: derive_key_id(
-                self.old.public_key().test_unwrap().algorithm(),
-                &self.old.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: self.old.public_key().test_unwrap().algorithm(),
-            public_key: self.old.public_key().test_unwrap(),
+            key_id: self.old.public_key().id(),
+            public_key: self.old.public_key(),
             operation: KeyLogOperation::Genesis,
             effective_at: 1_000,
             verify_until: None,
@@ -150,7 +149,7 @@ impl Fixture {
         };
         SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
-                BootstrapAuthorization::sign(&body, &self.bootstrap).test_unwrap(),
+                BootstrapAuthorization::sign(&body, self.bootstrap.as_ref()).test_unwrap(),
             ),
             body,
         }
@@ -159,7 +158,7 @@ impl Fixture {
     fn rotation(
         &self,
         genesis: &SignedKeyLogEvent,
-        new: &Ed25519Backend,
+        new: &Keypair,
         event_id: &str,
     ) -> SignedKeyLogEvent {
         let body = KeyLogEventBody {
@@ -167,15 +166,10 @@ impl Fixture {
             log_id: genesis.body.log_id.clone(),
             sequence: 1,
             event_id: EventId::new(event_id).test_unwrap(),
-            previous_event_hash: Some(genesis.envelope_hash().test_unwrap()),
+            previous_event_hash: Some(genesis.event_hash().test_unwrap()),
             authority_id: genesis.body.authority_id.clone(),
-            key_id: derive_key_id(
-                new.public_key().test_unwrap().algorithm(),
-                &new.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: new.public_key().test_unwrap().algorithm(),
-            public_key: new.public_key().test_unwrap(),
+            key_id: new.public_key().id(),
+            public_key: new.public_key(),
             operation: KeyLogOperation::Rotate {
                 previous_key_id: genesis.body.key_id,
                 witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
@@ -188,7 +182,7 @@ impl Fixture {
         };
         SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::rotation(
-                OldKeyAuthorization::sign(&body, &self.old).test_unwrap(),
+                OldKeyAuthorization::sign(&body, self.old.as_ref()).test_unwrap(),
                 NewKeyProofOfPossession::sign(&body, new).test_unwrap(),
             ),
             body,
@@ -206,16 +200,15 @@ fn durable_store_rejects_changed_security_configuration() {
     drop(SqliteKeyLogStore::open(&path, policy).test_unwrap());
 
     let changed_policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        role: support::LOG_ROLE,
+        cold_root: support::cold_root(),
         log_id: LogId::new("log.enterprise.test").test_unwrap(),
         authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
-        bootstrap_key: fixture.bootstrap.public_key().test_unwrap(),
+        bootstrap_key: fixture.bootstrap.public_key(),
         operator_key: fixture.operator.public_key().test_unwrap(),
         witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
         witness_keys: BTreeMap::from([
-            (
-                WitnessId::new("witness.a").test_unwrap(),
-                backend(90).public_key().test_unwrap(),
-            ),
+            (WitnessId::new("witness.a").test_unwrap(), public_key(90)),
             (
                 WitnessId::new("witness.b").test_unwrap(),
                 fixture.witness_b.public_key().test_unwrap(),
@@ -237,7 +230,7 @@ fn durable_store_rejects_changed_security_configuration() {
         .policy()
         .with_artifact_time_roots(BTreeMap::from([(
             AnchorId::new("timestamp.enterprise.v1").test_unwrap(),
-            backend(91).public_key().test_unwrap(),
+            public_key(91),
         )]))
         .test_unwrap();
     assert!(SqliteKeyLogStore::open(&path, changed_artifact_time_policy).is_err());
@@ -245,22 +238,18 @@ fn durable_store_rejects_changed_security_configuration() {
     let changed_auditor_policy = fixture
         .policy_without_auditors()
         .with_auditor_roots(BTreeMap::from([
-            (
-                "audit.a".to_string(),
-                backend(80).public_key().test_unwrap(),
-            ),
-            (
-                "audit.b".to_string(),
-                backend(82).public_key().test_unwrap(),
-            ),
+            ("audit.a".to_string(), public_key(80)),
+            ("audit.b".to_string(), public_key(82)),
         ]))
         .test_unwrap();
     assert!(SqliteKeyLogStore::open(&path, changed_auditor_policy).is_err());
 
     let changed_skew_policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+        role: support::LOG_ROLE,
+        cold_root: support::cold_root(),
         log_id: LogId::new("log.enterprise.test").test_unwrap(),
         authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
-        bootstrap_key: fixture.bootstrap.public_key().test_unwrap(),
+        bootstrap_key: fixture.bootstrap.public_key(),
         operator_key: fixture.operator.public_key().test_unwrap(),
         witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
         witness_keys: BTreeMap::from([
@@ -293,7 +282,7 @@ fn append_checkpoint_witness_activation_and_reopen_are_transactional() {
     let fixture = Fixture::new();
     let policy = fixture.policy();
     let genesis = fixture.genesis();
-    let new = backend(3);
+    let new = key(3);
     let rotation = fixture.rotation(&genesis, &new, "event.rotation.1");
 
     {
@@ -473,9 +462,12 @@ fn write_and_signing_failures_leave_no_partial_event_checkpoint_or_state() {
         .execute_batch("DROP TRIGGER fail_key_state;")
         .test_unwrap();
     let store = SqliteKeyLogStore::open(&path, policy).test_unwrap();
-    let failing = FailingBackend {
-        public: fixture.operator.public_key().test_unwrap(),
-    };
+    let failing = RoleSigner::new(
+        AuthorityRole::KeyLogOperator,
+        Arc::new(FailingSigner {
+            public: fixture.operator.public_key().test_unwrap(),
+        }),
+    );
     assert!(store.append_event(&genesis, &failing).is_err());
     assert!(store.load_events().test_unwrap().is_empty());
     assert!(store.load_checkpoints().test_unwrap().is_empty());
@@ -492,13 +484,13 @@ fn concurrent_rotation_proposals_commit_exactly_one_head() {
     store
         .append_event(&genesis, &fixture.operator)
         .test_unwrap();
-    let first = fixture.rotation(&genesis, &backend(3), "event.rotation.a");
-    let second = fixture.rotation(&genesis, &backend(4), "event.rotation.b");
+    let first = fixture.rotation(&genesis, &key(3), "event.rotation.a");
+    let second = fixture.rotation(&genesis, &key(4), "event.rotation.b");
     let barrier = Arc::new(Barrier::new(2));
     let mut threads = Vec::new();
     for event in [first, second] {
         let store = Arc::clone(&store);
-        let operator = fixture.operator.clone();
+        let operator = Arc::clone(&fixture.operator);
         let barrier = Arc::clone(&barrier);
         threads.push(std::thread::spawn(move || {
             barrier.wait();
@@ -570,7 +562,7 @@ fn activation_rejects_clock_rollback_and_preserves_pending_selector() {
     )
     .test_unwrap();
     let genesis = fixture.genesis();
-    let rotation = fixture.rotation(&genesis, &backend(3), "event.rotation.rollback");
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.rollback");
     store
         .append_event(&genesis, &fixture.operator)
         .test_unwrap();
@@ -696,17 +688,17 @@ fn key_log_store_rejects_untrusted_parent_directory_swap_boundary() {
     assert!(!path.exists());
 }
 
-struct FailingBackend {
+struct FailingSigner {
     public: PublicKey,
 }
 
-impl SigningBackend for FailingBackend {
-    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+impl Signer for FailingSigner {
+    fn public_key(&self) -> CoreResult<PublicKey> {
         Ok(self.public.clone())
     }
 
-    fn sign_bytes(&self, _message: SigningMessage<'_>) -> CoreResult<Signature> {
-        Err(chio_core_types::Error::InvalidSignature(
+    fn sign(&self, _message: SigningMessage<'_>) -> CoreResult<SigningOutcome> {
+        Err(chio_core_types::Error::SigningFailed(
             "injected signing failure".to_string(),
         ))
     }

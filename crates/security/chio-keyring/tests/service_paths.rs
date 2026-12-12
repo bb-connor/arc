@@ -11,7 +11,7 @@ use std::os::unix::net::UnixListener;
 use std::thread;
 use std::time::Instant;
 
-use chio_core_types::{Ed25519Backend, Hash, Keypair, SigningBackend};
+use chio_core_types::Hash;
 use chio_keyring::{
     open_or_provision_once, KeyringError, UnixKeyLogWitnessClient, WitnessId,
     KEY_LOG_IPC_REQUEST_DEADLINE,
@@ -362,9 +362,7 @@ fn unreachable_witness_client(socket: &Path) -> UnixKeyLogWitnessClient {
     UnixKeyLogWitnessClient::new(
         socket.to_path_buf(),
         WitnessId::new("witness.fake").test_unwrap(),
-        Ed25519Backend::new(Keypair::from_seed(&[7; 32]))
-            .public_key()
-            .test_unwrap(),
+        support::keypair(7).public_key(),
         chio_core_types::sha256(b"chio.key-log.fake-service.binding"),
     )
     .test_unwrap()

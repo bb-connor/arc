@@ -3,18 +3,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chio_core_types::{
-    canonical_json_bytes, Hash, MerkleTree, Signature, SigningBackend,
+    canonical_json_bytes, AuthorityRole, Hash, KeyId, MerkleTree, RoleSigner, Signature,
+    SigningWrapper,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use crate::{
     AnchorId, ArtifactTimeAnchorBody, ArtifactTimeAnchorKind, CheckpointStage, Clock, EventId,
-    KeyActivationCommitBody, KeyEnterpriseReceiptStage, KeyId, KeyLogCheckpointBody, KeyLogHead,
-    KeyLogPin, KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyringArtifactSignature,
-    KeyringError, Result, SignedArtifactTimeAnchor, SignedKeyActivationCommit,
-    SignedKeyEnterpriseReceipt, SignedKeyLogCheckpoint, SignedKeyLogEvent, SigningTopology,
-    StoredCheckpoint, SystemClock, WitnessId, WitnessSignature, WitnessedActivationSet,
-    ARTIFACT_TIME_ANCHOR_SCHEMA, KEY_ACTIVATION_COMMIT_SCHEMA, KEY_LOG_CHECKPOINT_SCHEMA,
+    KeyActivationCommitBody, KeyEnterpriseReceiptStage, KeyLogCheckpointBody, KeyLogHead,
+    KeyLogPin, KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyStatusVerification,
+    KeyringArtifactSignature, KeyringError, Result, SealedKeyLogHead, SignedArtifactTimeAnchor,
+    SignedKeyActivationCommit, SignedKeyEnterpriseReceipt, SignedKeyLogCheckpoint,
+    SignedKeyLogEvent, SigningTopology, StoredCheckpoint, SystemClock, WitnessId, WitnessSignature,
+    WitnessedActivationSet, ARTIFACT_TIME_ANCHOR_SCHEMA, KEY_ACTIVATION_COMMIT_SCHEMA,
+    KEY_LOG_CHECKPOINT_SCHEMA,
 };
 
 const SCHEMA: &str = r#"
@@ -30,13 +32,14 @@ CREATE TABLE IF NOT EXISTS key_events (
     sequence INTEGER PRIMARY KEY,
     event_id TEXT NOT NULL UNIQUE,
     canonical_envelope BLOB NOT NULL CHECK (typeof(canonical_envelope) = 'blob' AND length(canonical_envelope) <= 1048576),
-    envelope_hash TEXT NOT NULL,
+    event_hash TEXT NOT NULL,
     leaf_hash TEXT NOT NULL,
     operation TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS key_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     active_key_id TEXT NOT NULL,
+    selector_suspended INTEGER NOT NULL CHECK (selector_suspended IN (0, 1)),
     pending_key_id TEXT,
     pending_event_id TEXT,
     signing_epoch INTEGER NOT NULL CHECK (signing_epoch >= 0),
@@ -218,6 +221,47 @@ impl SqliteKeyLogStore {
         self.policy.clone()
     }
 
+    /// The authority role this log's keys sign for.
+    #[must_use]
+    pub fn role(&self) -> AuthorityRole {
+        self.policy.role
+    }
+
+    /// Sealer hook (master plan 5.1, sealer rule): the wrapper a seal over
+    /// the head at `checkpoint_sequence` signs, read from this local store
+    /// after its operator signature and witness set are verified. A sealer
+    /// never takes a head from a received message.
+    pub fn checkpoint_wrapper_for_sealing(
+        &self,
+        checkpoint_sequence: u64,
+    ) -> Result<SigningWrapper> {
+        let stored = load_checkpoints_from(&*self.connection()?)?
+            .into_iter()
+            .find(|stored| stored.checkpoint.body.checkpoint_sequence == checkpoint_sequence)
+            .ok_or(KeyringError::InvalidCheckpoint(
+                "head to seal is not in the local key-log store",
+            ))?;
+        stored
+            .checkpoint
+            .verify_operator(&self.policy.operator_key)?;
+        stored
+            .checkpoint
+            .verify_witnesses(&self.policy.witness_keys)?;
+        stored.checkpoint.seal_wrapper()
+    }
+
+    /// Verifies `head` against the local checkpoint it names before storing
+    /// it. Every seal is refused until seal delegations exist (w2a B1).
+    pub fn attach_seal(&self, head: SealedKeyLogHead) -> Result<()> {
+        let stored = load_checkpoints_from(&*self.connection()?)?
+            .into_iter()
+            .find(|stored| stored.checkpoint.body.checkpoint_sequence == head.checkpoint_sequence)
+            .ok_or(KeyringError::SealRejected(
+                "seal names a checkpoint the local store does not hold",
+            ))?;
+        head.verify(&stored.checkpoint, &self.policy.cold_root)
+    }
+
     #[must_use]
     pub fn storage_identity(&self) -> Hash {
         self.storage_file.identity()
@@ -226,7 +270,7 @@ impl SqliteKeyLogStore {
     pub fn append_event(
         &self,
         event: &SignedKeyLogEvent,
-        operator: &dyn SigningBackend,
+        operator: &RoleSigner,
     ) -> Result<SignedKeyLogCheckpoint> {
         if operator.public_key()? != self.policy.operator_key {
             return Err(KeyringError::InvalidCheckpoint(
@@ -382,7 +426,7 @@ impl SqliteKeyLogStore {
             )
             .optional()?;
         if let Some(signature) = existing {
-            if signature != witness.signature.to_hex() {
+            if signature != witness.signature.to_text() {
                 return Err(KeyringError::InvalidSignature);
             }
         } else if stored.stage != CheckpointStage::Activated {
@@ -394,7 +438,7 @@ impl SqliteKeyLogStore {
                 params![
                     checkpoint_hash.to_string(),
                     witness.witness_id.as_str(),
-                    witness.signature.to_hex(),
+                    witness.signature.to_text(),
                 ],
             )?;
         }
@@ -425,7 +469,7 @@ impl SqliteKeyLogStore {
         &self,
         event_id: &EventId,
         checkpoint_hash: &Hash,
-        operator: &dyn SigningBackend,
+        operator: &RoleSigner,
     ) -> Result<KeyLogState> {
         if operator.public_key()? != self.policy.operator_key {
             return Err(KeyringError::InvalidCheckpoint(
@@ -778,7 +822,7 @@ impl SqliteKeyLogStore {
         &self,
         artifact_hash: Hash,
         anchor_id: &AnchorId,
-        signer: &dyn SigningBackend,
+        signer: &RoleSigner,
     ) -> Result<SignedArtifactTimeAnchor> {
         self.validate_artifact_time_signer(anchor_id, &signer.public_key()?)?;
         let connection = self.connection()?;
@@ -829,7 +873,7 @@ impl SqliteKeyLogStore {
         artifact: &[u8],
         expected_issuer: &chio_core_types::PublicKey,
         expected_signature: &Signature,
-    ) -> Result<chio_core_types::PublicKey> {
+    ) -> Result<KeyStatusVerification> {
         let connection = self.connection()?;
         let events = load_events_from(&connection)?;
         let checkpoints = load_checkpoints_from(&connection)?
@@ -871,15 +915,15 @@ impl SqliteKeyLogStore {
             self.policy.max_checkpoint_future_skew,
         )?;
         let time_evidence = verifier.verify(&signed_anchor)?;
-        let record = state.verification_key_for_artifact(
+        let verification = state.verification_key_for_artifact(
             &evidence.key_id,
             &artifact_hash,
             &time_evidence,
         )?;
-        if record.public_key != *expected_issuer {
+        if verification.key().record().public_key != *expected_issuer {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
-        Ok(record.public_key.clone())
+        Ok(verification)
     }
 
     pub fn persist_artifact_time_anchor(
@@ -1206,72 +1250,14 @@ impl SqliteKeyLogStore {
     }
 }
 
-struct SyncPageWindow {
-    checkpoint_start: usize,
-    event_start: usize,
-    commit_start: usize,
-    base_checkpoint_hash: Option<Hash>,
-    page_end: usize,
-}
-
-fn build_sync_response_page(
-    events: &[SignedKeyLogEvent],
-    checkpoints: &[SignedKeyLogCheckpoint],
-    activation_commits: &[SignedKeyActivationCommit],
-    window: SyncPageWindow,
-) -> Result<KeyLogSyncResponse> {
-    let SyncPageWindow {
-        checkpoint_start,
-        event_start,
-        commit_start,
-        base_checkpoint_hash,
-        page_end,
-    } = window;
-    let checkpoint_end = checkpoint_start
-        .checked_add(page_end.saturating_sub(event_start))
-        .ok_or(KeyringError::NumericRange)?;
-    let candidate_checkpoint_sequence = checkpoints
-        .get(checkpoint_end.saturating_sub(1))
-        .ok_or(KeyringError::InvalidCheckpoint(
-            "synchronization candidate is absent",
-        ))?
-        .body
-        .checkpoint_sequence;
-    let commit_end = activation_commits
-        .partition_point(|commit| commit.body.checkpoint_sequence <= candidate_checkpoint_sequence);
-    let consistency_proof = if event_start > 0 && event_start < page_end {
-        let leaves =
-            canonical_event_leaves(events.get(..page_end).ok_or(KeyringError::NumericRange)?)?;
-        Some(MerkleTree::from_leaves(&leaves)?.consistency_proof_record(event_start)?)
-    } else {
-        None
-    };
-    Ok(KeyLogSyncResponse {
-        base_checkpoint_hash,
-        checkpoints: checkpoints
-            .get(checkpoint_start..checkpoint_end)
-            .ok_or(KeyringError::NumericRange)?
-            .to_vec(),
-        event_envelopes: events
-            .get(event_start..page_end)
-            .ok_or(KeyringError::NumericRange)?
-            .to_vec(),
-        activation_commits: activation_commits
-            .get(commit_start..commit_end)
-            .ok_or(KeyringError::NumericRange)?
-            .to_vec(),
-        consistency_proof,
-    })
-}
-
 fn insert_event(connection: &Connection, event: &SignedKeyLogEvent) -> Result<()> {
     connection.execute(
-        "INSERT INTO key_events (sequence, event_id, canonical_envelope, envelope_hash, leaf_hash, operation) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO key_events (sequence, event_id, canonical_envelope, event_hash, leaf_hash, operation) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             to_i64(event.body.sequence)?,
             event.body.event_id.as_str(),
             event.canonical_envelope_bytes()?,
-            event.envelope_hash()?.to_string(),
+            event.event_hash()?.to_string(),
             event.merkle_leaf_hash()?.to_string(),
             event.body.operation.name(),
         ],
@@ -1293,7 +1279,7 @@ fn insert_checkpoint(
             checkpoint.body.root_hash.to_string(),
             checkpoint.canonical_body_bytes()?,
             checkpoint.operator_key_id.to_string(),
-            checkpoint.operator_signature.to_hex(),
+            checkpoint.operator_signature.to_text(),
             stage.as_str(),
         ],
     )?;

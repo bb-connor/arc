@@ -2,10 +2,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use chio_core_types::RoleSigner;
+
 #[cfg(unix)]
 use chio_keyring::bind_private_unix_listener;
 use chio_keyring::{
-    load_key_log_policy, load_witness_seed_backend, load_witness_service_config,
+    load_key_log_policy, load_witness_seed_signer, load_witness_service_config,
     read_single_canonical_frame, write_canonical_frame, Clock, KeyringError, SqliteKeyLogWitness,
     SystemClock, WitnessId, WitnessServiceOperation, WitnessServiceReadinessBody,
     WitnessServiceReadinessProof, WitnessServiceRequest, WitnessServiceResponse,
@@ -30,8 +32,10 @@ fn run() -> chio_keyring::Result<()> {
     let policy = load_key_log_policy(&config.policy_path)?;
     let configuration_binding = policy.configuration_binding()?;
     let witness_id = WitnessId::new(config.witness_id)?;
-    let backend = load_witness_seed_backend(&config.seed_file_path)?;
-    let readiness_backend = backend.clone();
+    // One witness-bound signer: the store signs witness statements with it,
+    // and the service signs readiness proofs with it.
+    let signer = Arc::new(load_witness_seed_signer(&config.seed_file_path)?);
+    let backend = Arc::clone(&signer);
     let clock = Arc::new(SystemClock);
     let started_at = clock
         .unix_millis()
@@ -45,17 +49,11 @@ fn run() -> chio_keyring::Result<()> {
                     &config.database_path,
                     policy,
                     witness_id,
-                    Box::new(backend),
+                    backend,
                     clock,
                 )
             } else {
-                SqliteKeyLogWitness::open(
-                    &config.database_path,
-                    policy,
-                    witness_id,
-                    Box::new(backend),
-                    clock,
-                )
+                SqliteKeyLogWitness::open(&config.database_path, policy, witness_id, backend, clock)
             }
         },
         SqliteKeyLogWitness::storage_identity,
@@ -75,7 +73,7 @@ fn run() -> chio_keyring::Result<()> {
                     handle_connection(
                         &mut stream,
                         &witness,
-                        &readiness_backend,
+                        &signer,
                         configuration_binding,
                         storage_identity,
                         started_at,
@@ -106,7 +104,7 @@ fn run() -> chio_keyring::Result<()> {
 fn handle_connection(
     stream: &mut chio_keyring::DeadlineUnixStream,
     witness: &SqliteKeyLogWitness,
-    readiness_backend: &dyn chio_core_types::SigningBackend,
+    readiness_signer: &RoleSigner,
     configuration_binding: chio_core_types::Hash,
     storage_identity: chio_core_types::Hash,
     started_at: u64,
@@ -130,7 +128,7 @@ fn handle_connection(
                     conflict_count: witness.conflicts()?.len(),
                     gossip_observation_count: witness.service_gossip_observations()?.len(),
                 },
-                readiness_backend,
+                readiness_signer,
             )?;
             WitnessServiceResult::Readiness { proof }
         }
@@ -168,7 +166,7 @@ fn handle_connection(
                     conflict_count,
                     gossip_observation_count: observations.len(),
                 },
-                readiness_backend,
+                readiness_signer,
             )?;
             let (gossip, next_cursor) = chio_keyring::gossip_page(&observations, after.as_ref());
             WitnessServiceResult::State {

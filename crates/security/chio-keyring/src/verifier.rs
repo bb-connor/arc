@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chio_core_types::{canonical_json_bytes, Hash};
+use chio_core_types::crypto::{ensure_schema_role, SigningWrapper};
+use chio_core_types::{canonical_json_bytes, Hash, KeyId};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use sha2::{Digest, Sha512};
 
 use crate::{
     verify_retained_history, verify_sync_update, ArtifactTimeAnchorKind, ArtifactTimeEvidence,
-    CheckpointConflictKind, CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyId,
-    KeyLogPin, KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyRecord, KeyringArtifactSignature,
-    KeyringError, Result, SignedArtifactTimeAnchor, SignedKeyActivationCommit,
+    CheckpointConflictKind, CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin,
+    KeyLogPolicy, KeyLogState, KeyLogSyncResponse, KeyStatusVerification, KeyringArtifactSignature,
+    KeyringError, Result, SealedKeyLogHead, SignedArtifactTimeAnchor, SignedKeyActivationCommit,
     SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessId, CHECKPOINT_EQUIVOCATION_SCHEMA,
 };
 
@@ -218,7 +220,7 @@ impl SqlitePinnedKeyLogVerifier {
         key_id: &KeyId,
         artifact_hash: &Hash,
         time_evidence: &ArtifactTimeEvidence,
-    ) -> Result<KeyRecord> {
+    ) -> Result<KeyStatusVerification> {
         let connection = self.connection()?;
         let state = rebuild_state(
             &connection,
@@ -227,21 +229,41 @@ impl SqlitePinnedKeyLogVerifier {
                 .unix_millis()
                 .map(chio_security_types::clock::UnixMillis::get)?,
         )?;
-        Ok(state
-            .verification_key_for_artifact(key_id, artifact_hash, time_evidence)?
-            .clone())
+        state.verification_key_for_artifact(key_id, artifact_hash, time_evidence)
+    }
+
+    /// Imports a seal over a retained checkpoint. The seal is verified
+    /// against the retained head before anything is stored, and every seal is
+    /// refused until seal delegations exist (w2a B1).
+    pub fn import_seal(&self, head: &SealedKeyLogHead) -> Result<()> {
+        let checkpoint = load_checkpoints(&*self.connection()?)?
+            .into_iter()
+            .find(|checkpoint| checkpoint.body.checkpoint_sequence == head.checkpoint_sequence)
+            .ok_or(KeyringError::SealRejected(
+                "seal names a checkpoint this verifier does not retain",
+            ))?;
+        head.verify(&checkpoint, &self.policy.cold_root)
     }
 
     /// Verify the complete router evidence for exact artifact bytes against a
-    /// single retained verifier snapshot. This binds the artifact signature,
-    /// router fence, trusted-time signature, referenced checkpoint, signing
-    /// epoch, and historical key-validity interval in one operation.
+    /// single retained verifier snapshot. This binds the artifact's schema id
+    /// and the log's role, the artifact signature, router fence,
+    /// trusted-time signature, referenced checkpoint, signing epoch, and the
+    /// key's status at the anchored key-log position in one operation.
     pub fn verify_artifact_signing_evidence(
         &self,
+        schema_id: &str,
         artifact: &[u8],
         signature_evidence: &KeyringArtifactSignature,
         signed_time_anchor: &SignedArtifactTimeAnchor,
-    ) -> Result<KeyRecord> {
+    ) -> Result<KeyStatusVerification> {
+        let wrapper =
+            SigningWrapper::from_bytes(artifact).map_err(|_| KeyringError::InvalidSignature)?;
+        let schema_digest: [u8; 64] = Sha512::digest(schema_id.as_bytes()).into();
+        if wrapper.schema_digest() != &schema_digest {
+            return Err(KeyringError::InvalidSignature);
+        }
+        ensure_schema_role(schema_id, self.policy.role)?;
         let now = self
             .clock
             .unix_millis()
@@ -282,15 +304,15 @@ impl SqlitePinnedKeyLogVerifier {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
         signature_evidence.verify_artifact_bytes(&epoch_key.body.public_key, artifact)?;
-        let record = verified.state.verification_key_for_artifact(
+        let verification = verified.state.verification_key_for_artifact(
             &signature_evidence.key_id,
             &artifact_hash,
             &time_evidence,
         )?;
-        if record.public_key != epoch_key.body.public_key {
+        if verification.key().record().public_key != epoch_key.body.public_key {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
-        Ok(record.clone())
+        Ok(verification)
     }
 
     pub fn pin(&self) -> Result<Option<KeyLogPin>> {
@@ -462,16 +484,10 @@ fn verify_verifier_artifact_anchor_context(
     checkpoints: &[SignedKeyLogCheckpoint],
     anchor: &SignedArtifactTimeAnchor,
 ) -> Result<()> {
-    let (checkpoint_sequence, checkpoint_hash) = match &anchor.body.anchor {
-        ArtifactTimeAnchorKind::KeyLogCheckpoint {
-            checkpoint_sequence,
-            checkpoint_hash,
-        } => (checkpoint_sequence, checkpoint_hash),
-        ArtifactTimeAnchorKind::External { .. } => return Ok(()),
-        ArtifactTimeAnchorKind::ReceiptCheckpoint { .. } => {
-            return Err(KeyringError::InvalidArtifactTimeEvidence);
-        }
-    };
+    let ArtifactTimeAnchorKind::KeyLogCheckpoint {
+        checkpoint_sequence,
+        checkpoint_hash,
+    } = &anchor.body.anchor;
     let checkpoint = checkpoints
         .iter()
         .find(|checkpoint| checkpoint.body.checkpoint_sequence == *checkpoint_sequence)

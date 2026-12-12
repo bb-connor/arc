@@ -1,9 +1,11 @@
-use chio_core_types::{canonical_json_bytes, sha256, Hash, PublicKey, Signature, SigningBackend};
+use chio_core_types::{
+    canonical_json_bytes, sha256, AuthorityRole, Hash, KeyId, PublicKey, RoleSigner, Signature,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::signing::{sign_wrapped_value, verify_wrapped_value};
+use crate::signing::{sign_role_value, verify_role_value};
 use crate::{
-    derive_key_id, EventId, KeyId, KeyLogPolicy, KeyringError, LogId, RecoveryAuthorizerId, Result,
+    EventId, KeyLogPolicy, KeyringError, LogId, RecoveryAuthorizerId, Result,
     SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessRosterId,
     WitnessSignature, MAX_CANONICAL_RECORD_BYTES, MAX_WITNESS_SIGNATURES,
 };
@@ -45,6 +47,7 @@ pub enum KeyEventSignerId {
     Bootstrap { key_id: KeyId },
     OldKey { key_id: KeyId },
     NewKey { key_id: KeyId },
+    ActiveKey { key_id: KeyId },
     Recovery { authorizer_id: RecoveryAuthorizerId },
 }
 
@@ -58,7 +61,9 @@ pub struct KeyEnterpriseReceiptBody {
     pub log_id: LogId,
     pub event_id: EventId,
     pub event_sequence: u64,
-    pub event_envelope_hash: Hash,
+    /// [`SignedKeyLogEvent::event_hash`]: the body digest, so a re-signed
+    /// event keeps its receipt identity.
+    pub event_hash: Hash,
     pub event_signers: Vec<KeyEventSignerId>,
     pub stage: KeyEnterpriseReceiptStage,
     pub tree_size: u64,
@@ -172,8 +177,9 @@ impl SignedKeyEnterpriseReceipt {
     pub fn verify_operator(&self, operator_key: &PublicKey) -> Result<()> {
         self.body.validate()?;
         if self.operator_key_id != self.body.operator_key_id
-            || derive_key_id(operator_key.algorithm(), operator_key)? != self.operator_key_id
-            || verify_wrapped_value(
+            || operator_key.id() != self.operator_key_id
+            || verify_role_value(
+                AuthorityRole::KeyLogOperator,
                 operator_key,
                 KEY_ENTERPRISE_RECEIPT_SCHEMA,
                 &self.body,
@@ -202,7 +208,7 @@ impl SignedKeyEnterpriseReceipt {
             || self.body.log_id != policy.log_id
             || self.body.event_id != event.body.event_id
             || self.body.event_sequence != event.body.sequence
-            || self.body.event_envelope_hash != event.envelope_hash()?
+            || self.body.event_hash != event.event_hash()?
             || self.body.event_signers != event_signers
             || self.body.tree_size != checkpoint.body.tree_size
             || self.body.root_hash != checkpoint.body.root_hash
@@ -261,7 +267,7 @@ impl SignedKeyEnterpriseReceipt {
         checkpoint: &SignedKeyLogCheckpoint,
         policy: &KeyLogPolicy,
         source_receipt_ids: Vec<String>,
-        operator: &dyn SigningBackend,
+        operator: &RoleSigner,
     ) -> Result<Self> {
         let transaction_id = transaction_id(event)?;
         let checkpoint_hash = checkpoint.checkpoint_hash()?;
@@ -277,7 +283,7 @@ impl SignedKeyEnterpriseReceipt {
             log_id: event.body.log_id.clone(),
             event_id: event.body.event_id.clone(),
             event_sequence: event.body.sequence,
-            event_envelope_hash: event.envelope_hash()?,
+            event_hash: event.event_hash()?,
             event_signers: event_signers(event),
             stage: KeyEnterpriseReceiptStage::Pending,
             tree_size: checkpoint.body.tree_size,
@@ -303,7 +309,7 @@ impl SignedKeyEnterpriseReceipt {
         activation: &SignedKeyActivationCommit,
         policy: &KeyLogPolicy,
         source_receipt_ids: Vec<String>,
-        operator: &dyn SigningBackend,
+        operator: &RoleSigner,
     ) -> Result<Self> {
         let transaction_id = transaction_id(event)?;
         let checkpoint_hash = checkpoint.checkpoint_hash()?;
@@ -319,7 +325,7 @@ impl SignedKeyEnterpriseReceipt {
             log_id: event.body.log_id.clone(),
             event_id: event.body.event_id.clone(),
             event_sequence: event.body.sequence,
-            event_envelope_hash: event.envelope_hash()?,
+            event_hash: event.event_hash()?,
             event_signers: event_signers(event),
             stage: KeyEnterpriseReceiptStage::Active,
             tree_size: checkpoint.body.tree_size,
@@ -339,12 +345,17 @@ impl SignedKeyEnterpriseReceipt {
         Ok(receipt)
     }
 
-    fn sign(body: KeyEnterpriseReceiptBody, operator: &dyn SigningBackend) -> Result<Self> {
+    fn sign(body: KeyEnterpriseReceiptBody, operator: &RoleSigner) -> Result<Self> {
         body.validate()?;
-        let outcome = sign_wrapped_value(operator, KEY_ENTERPRISE_RECEIPT_SCHEMA, &body)?;
-        let operator_key_id = derive_key_id(outcome.public_key.algorithm(), &outcome.public_key)?;
+        let outcome = sign_role_value(
+            operator,
+            AuthorityRole::KeyLogOperator,
+            KEY_ENTERPRISE_RECEIPT_SCHEMA,
+            &body,
+        )?;
+        let operator_key_id = outcome.public_key.id();
         if operator_key_id != body.operator_key_id {
-            return Err(KeyringError::AlgorithmMismatch);
+            return Err(KeyringError::InvalidSignature);
         }
         Ok(Self {
             body,
@@ -371,6 +382,11 @@ fn event_signers(event: &SignedKeyLogEvent) -> Vec<KeyEventSignerId> {
             key_id: authorization.key_id,
         });
     }
+    if let Some(authorization) = &event.authorizations.active_key {
+        signers.push(KeyEventSignerId::ActiveKey {
+            key_id: authorization.key_id,
+        });
+    }
     signers.extend(event.authorizations.recovery.iter().map(|authorization| {
         KeyEventSignerId::Recovery {
             authorizer_id: authorization.authorizer_id.clone(),
@@ -381,7 +397,7 @@ fn event_signers(event: &SignedKeyLogEvent) -> Vec<KeyEventSignerId> {
 }
 
 fn transaction_id(event: &SignedKeyLogEvent) -> Result<String> {
-    let hash = domain_hash(TRANSACTION_ID_DOMAIN, &event.canonical_envelope_bytes()?)?;
+    let hash = domain_hash(TRANSACTION_ID_DOMAIN, event.event_hash()?.as_bytes())?;
     Ok(format!("key-tx:{}", hash.to_hex()))
 }
 

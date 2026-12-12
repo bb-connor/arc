@@ -1,12 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use chio_core_types::{canonical_json_bytes, sha256, Hash, PublicKey, Signature, SigningBackend};
+use chio_core_types::{
+    canonical_json_bytes, sha256, AuthorityRole, CanonicalBytes, Hash, KeyId, PublicKey,
+    RoleSigner, Signature, SigningWrapper,
+};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::signing::{sign_wrapped_value, verify_wrapped_value};
-use crate::{derive_key_id, KeyId, KeyringError, LogId, Result, WitnessId};
+use crate::signing::{sign_role_value, verify_role_value};
+use crate::{KeyringError, LogId, Result, WitnessId};
 
 pub const KEY_LOG_CHECKPOINT_SCHEMA: &str = "chio.key-log.checkpoint.v1";
 pub const KEY_ACTIVATION_COMMIT_SCHEMA: &str = "chio.key-log.activation-commit.v1";
@@ -189,12 +192,17 @@ impl SignedKeyLogCheckpoint {
         crate::from_bounded_json(bytes)
     }
 
-    pub fn sign(body: KeyLogCheckpointBody, operator: &dyn SigningBackend) -> Result<Self> {
-        let outcome = sign_wrapped_value(operator, KEY_LOG_CHECKPOINT_SCHEMA, &body)?;
-        let operator_key_id = derive_key_id(outcome.public_key.algorithm(), &outcome.public_key)?;
+    /// `operator` must be bound to [`AuthorityRole::KeyLogOperator`].
+    pub fn sign(body: KeyLogCheckpointBody, operator: &RoleSigner) -> Result<Self> {
+        let outcome = sign_role_value(
+            operator,
+            AuthorityRole::KeyLogOperator,
+            KEY_LOG_CHECKPOINT_SCHEMA,
+            &body,
+        )?;
         Ok(Self {
             body,
-            operator_key_id,
+            operator_key_id: outcome.public_key.id(),
             operator_signature: outcome.signature,
             witness_signatures: Vec::new(),
         })
@@ -213,6 +221,15 @@ impl SignedKeyLogCheckpoint {
         domain_hash(CHECKPOINT_HASH_DOMAIN, &canonical)
     }
 
+    /// The 152-byte signing wrapper of the checkpoint body under
+    /// `chio.key-log.checkpoint.v1`: what a seal over this head signs.
+    pub fn seal_wrapper(&self) -> Result<SigningWrapper> {
+        Ok(SigningWrapper::new(
+            KEY_LOG_CHECKPOINT_SCHEMA,
+            &CanonicalBytes::from_serializable(&self.body)?,
+        )?)
+    }
+
     pub fn checkpoint_body_hash(&self) -> Result<Hash> {
         let canonical = canonical_json_bytes(&self.body)?;
         domain_hash(CHECKPOINT_BODY_HASH_DOMAIN, &canonical)
@@ -224,10 +241,11 @@ impl SignedKeyLogCheckpoint {
     }
 
     pub fn verify_operator(&self, operator_key: &PublicKey) -> Result<()> {
-        if derive_key_id(operator_key.algorithm(), operator_key)? != self.operator_key_id {
-            return Err(KeyringError::AlgorithmMismatch);
+        if operator_key.id() != self.operator_key_id {
+            return Err(KeyringError::InvalidSignature);
         }
-        verify_wrapped_value(
+        verify_role_value(
+            AuthorityRole::KeyLogOperator,
             operator_key,
             KEY_LOG_CHECKPOINT_SCHEMA,
             &self.body,
@@ -271,7 +289,8 @@ impl SignedKeyLogCheckpoint {
             let key = witness_keys
                 .get(&witness.witness_id)
                 .ok_or(KeyringError::InvalidSignature)?;
-            verify_wrapped_value(
+            verify_role_value(
+                AuthorityRole::KeyLogWitness,
                 key,
                 KEY_LOG_WITNESS_STATEMENT_SCHEMA,
                 &statement,
@@ -320,20 +339,26 @@ impl SignedKeyActivationCommit {
         crate::from_bounded_json(bytes)
     }
 
-    pub fn sign(body: KeyActivationCommitBody, operator: &dyn SigningBackend) -> Result<Self> {
-        let outcome = sign_wrapped_value(operator, KEY_ACTIVATION_COMMIT_SCHEMA, &body)?;
-        let operator_key_id = derive_key_id(outcome.public_key.algorithm(), &outcome.public_key)?;
+    /// `operator` must be bound to [`AuthorityRole::KeyLogOperator`].
+    pub fn sign(body: KeyActivationCommitBody, operator: &RoleSigner) -> Result<Self> {
+        let outcome = sign_role_value(
+            operator,
+            AuthorityRole::KeyLogOperator,
+            KEY_ACTIVATION_COMMIT_SCHEMA,
+            &body,
+        )?;
         Ok(Self {
             body,
-            operator_key_id,
+            operator_key_id: outcome.public_key.id(),
             operator_signature: outcome.signature,
         })
     }
 
     pub fn verify_operator(&self, operator_key: &PublicKey) -> Result<()> {
         if self.body.schema != KEY_ACTIVATION_COMMIT_SCHEMA
-            || derive_key_id(operator_key.algorithm(), operator_key)? != self.operator_key_id
-            || verify_wrapped_value(
+            || operator_key.id() != self.operator_key_id
+            || verify_role_value(
+                AuthorityRole::KeyLogOperator,
                 operator_key,
                 KEY_ACTIVATION_COMMIT_SCHEMA,
                 &self.body,
@@ -355,10 +380,11 @@ impl WitnessSignature {
     pub fn sign(
         checkpoint: &SignedKeyLogCheckpoint,
         witness_id: WitnessId,
-        witness: &dyn SigningBackend,
+        witness: &RoleSigner,
     ) -> Result<Self> {
-        let outcome = sign_wrapped_value(
+        let outcome = sign_role_value(
             witness,
+            AuthorityRole::KeyLogWitness,
             KEY_LOG_WITNESS_STATEMENT_SCHEMA,
             &witness_statement(checkpoint)?,
         )?;
@@ -373,7 +399,8 @@ impl WitnessSignature {
         checkpoint: &SignedKeyLogCheckpoint,
         witness_key: &PublicKey,
     ) -> Result<()> {
-        verify_wrapped_value(
+        verify_role_value(
+            AuthorityRole::KeyLogWitness,
             witness_key,
             KEY_LOG_WITNESS_STATEMENT_SCHEMA,
             &witness_statement(checkpoint)?,

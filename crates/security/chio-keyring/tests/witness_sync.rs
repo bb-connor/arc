@@ -4,23 +4,25 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use chio_core_types::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_keyring::{
-    derive_key_id, durable_storage_identity, AuthorityId, BootstrapAuthorization, CheckpointGossip,
-    EventId, EventReason, KeyLogAuditMonitor, KeyLogAuthorizations, KeyLogCheckpointBody,
-    KeyLogEventBody, KeyLogOperation, KeyLogPolicy, KeyLogPolicyConfig, KeyLogSyncResponse,
-    KeyringError, LogId, NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId,
-    SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent, SigningTopology,
-    SqliteKeyLogStore, SqliteKeyLogWitness, SqlitePinnedKeyLogVerifier, WitnessId, WitnessRosterId,
-    WitnessSignature, KEY_LOG_EVENT_SCHEMA, MAX_SYNC_ITEMS,
+    durable_storage_identity, AuthorityId, BootstrapAuthorization, CheckpointGossip, EventId,
+    EventReason, KeyLogAuditMonitor, KeyLogAuthorizations, KeyLogCheckpointBody, KeyLogEventBody,
+    KeyLogOperation, KeyLogPolicy, KeyLogPolicyConfig, KeyLogSyncResponse, KeyringError, LogId,
+    NewKeyProofOfPossession, OldKeyAuthorization, RecoveryPolicyId, SignedKeyActivationCommit,
+    SignedKeyLogCheckpoint, SignedKeyLogEvent, SigningTopology, SqliteKeyLogStore,
+    SqliteKeyLogWitness, SqlitePinnedKeyLogVerifier, WitnessId, WitnessRosterId, WitnessSignature,
+    KEY_LOG_EVENT_SCHEMA, MAX_SYNC_ITEMS,
 };
 
 mod support;
 
-use support::{private_tempdir, trusted_temp_path};
+use support::{cold_root, keypair, private_tempdir, role_signer, trusted_temp_path, LOG_ROLE};
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+/// Seed of witness `index`; [`Fixture::witness_signer`] rebuilds its
+/// signer, which a `SqliteKeyLogWitness` takes by value.
+fn witness_seed(index: usize) -> u8 {
+    20 + u8::try_from(index).test_unwrap()
 }
 
 struct FixedClock(u64);
@@ -40,11 +42,11 @@ impl chio_security_types::clock::Clock for FixedClock {
 }
 
 struct Fixture {
-    bootstrap: Ed25519Backend,
-    operator: Ed25519Backend,
-    old: Ed25519Backend,
-    new: Ed25519Backend,
-    witnesses: [Ed25519Backend; 3],
+    bootstrap: Arc<Keypair>,
+    operator: RoleSigner,
+    old: Arc<Keypair>,
+    new: Arc<Keypair>,
+    witnesses: [RoleSigner; 3],
     policy: KeyLogPolicy,
 }
 
@@ -54,15 +56,17 @@ impl Fixture {
     }
 
     fn with_log_id(log_id: &str) -> Self {
-        let bootstrap = backend(1);
-        let operator = backend(10);
-        let old = backend(2);
-        let new = backend(3);
-        let witnesses = [backend(20), backend(21), backend(22)];
+        let bootstrap = keypair(1);
+        let operator = role_signer(AuthorityRole::KeyLogOperator, 10);
+        let old = keypair(2);
+        let new = keypair(3);
+        let witnesses = [0, 1, 2].map(Self::witness_signer);
         let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
+            role: LOG_ROLE,
+            cold_root: cold_root(),
             log_id: LogId::new(log_id).test_unwrap(),
             authority_id: AuthorityId::new("authority.witness.test").test_unwrap(),
-            bootstrap_key: bootstrap.public_key().test_unwrap(),
+            bootstrap_key: bootstrap.public_key(),
             operator_key: operator.public_key().test_unwrap(),
             witness_roster_id: WitnessRosterId::new("roster.witness.v1").test_unwrap(),
             witness_keys: BTreeMap::from([
@@ -95,6 +99,10 @@ impl Fixture {
         }
     }
 
+    fn witness_signer(index: usize) -> RoleSigner {
+        role_signer(AuthorityRole::KeyLogWitness, witness_seed(index))
+    }
+
     fn genesis(&self) -> SignedKeyLogEvent {
         let body = KeyLogEventBody {
             schema: KEY_LOG_EVENT_SCHEMA.to_string(),
@@ -103,13 +111,8 @@ impl Fixture {
             event_id: EventId::new("event.genesis").test_unwrap(),
             previous_event_hash: None,
             authority_id: self.policy.authority_id().clone(),
-            key_id: derive_key_id(
-                self.old.public_key().test_unwrap().algorithm(),
-                &self.old.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: self.old.public_key().test_unwrap().algorithm(),
-            public_key: self.old.public_key().test_unwrap(),
+            key_id: self.old.public_key().id(),
+            public_key: self.old.public_key(),
             operation: KeyLogOperation::Genesis,
             effective_at: 1_000,
             verify_until: None,
@@ -118,7 +121,7 @@ impl Fixture {
         };
         SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
-                BootstrapAuthorization::sign(&body, &self.bootstrap).test_unwrap(),
+                BootstrapAuthorization::sign(&body, &*self.bootstrap).test_unwrap(),
             ),
             body,
         }
@@ -130,15 +133,10 @@ impl Fixture {
             log_id: genesis.body.log_id.clone(),
             sequence: 1,
             event_id: EventId::new("event.rotation.1").test_unwrap(),
-            previous_event_hash: Some(genesis.envelope_hash().test_unwrap()),
+            previous_event_hash: Some(genesis.event_hash().test_unwrap()),
             authority_id: genesis.body.authority_id.clone(),
-            key_id: derive_key_id(
-                self.new.public_key().test_unwrap().algorithm(),
-                &self.new.public_key().test_unwrap(),
-            )
-            .test_unwrap(),
-            algorithm: self.new.public_key().test_unwrap().algorithm(),
-            public_key: self.new.public_key().test_unwrap(),
+            key_id: self.new.public_key().id(),
+            public_key: self.new.public_key(),
             operation: KeyLogOperation::Rotate {
                 previous_key_id: genesis.body.key_id,
                 witness_roster_id: WitnessRosterId::new("roster.witness.v1").test_unwrap(),
@@ -151,8 +149,8 @@ impl Fixture {
         };
         SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::rotation(
-                OldKeyAuthorization::sign(&body, &self.old).test_unwrap(),
-                NewKeyProofOfPossession::sign(&body, &self.new).test_unwrap(),
+                OldKeyAuthorization::sign(&body, &*self.old).test_unwrap(),
+                NewKeyProofOfPossession::sign(&body, &*self.new).test_unwrap(),
             ),
             body,
         }
@@ -181,7 +179,7 @@ impl Fixture {
                 path,
                 self.policy.clone(),
                 witness_id,
-                Box::new(self.witnesses[index].clone()),
+                Self::witness_signer(index),
                 Arc::new(FixedClock(5_000)),
             )
             .test_unwrap()
@@ -190,7 +188,7 @@ impl Fixture {
                 path,
                 self.policy.clone(),
                 witness_id,
-                Box::new(self.witnesses[index].clone()),
+                Self::witness_signer(index),
                 Arc::new(FixedClock(5_000)),
             )
             .test_unwrap()
@@ -510,7 +508,7 @@ fn review_witness_startup_rejects_gossip_conflicting_with_own_checkpoint() {
             &path,
             fixture.policy,
             WitnessId::new("witness.a").test_unwrap(),
-            Box::new(fixture.witnesses[0].clone()),
+            Fixture::witness_signer(0),
             Arc::new(FixedClock(5_000)),
         ),
         Err(KeyringError::EquivocationDetected)
@@ -887,7 +885,7 @@ fn witness_and_verifier_open_require_preprovisioned_durable_files() {
         &missing_witness,
         fixture.policy.clone(),
         WitnessId::new("witness.a").test_unwrap(),
-        Box::new(fixture.witnesses[0].clone()),
+        Fixture::witness_signer(0),
         Arc::new(FixedClock(5_000)),
     )
     .is_err());
@@ -906,7 +904,7 @@ fn witness_and_verifier_open_require_preprovisioned_durable_files() {
         ":memory:",
         fixture.policy.clone(),
         WitnessId::new("witness.a").test_unwrap(),
-        Box::new(fixture.witnesses[0].clone()),
+        Fixture::witness_signer(0),
         Arc::new(FixedClock(5_000)),
     )
     .is_err());
@@ -933,7 +931,7 @@ fn witness_and_audit_storage_identities_survive_database_path_swap() {
         &witness_path,
         fixture.policy.clone(),
         WitnessId::new("witness.a").test_unwrap(),
-        Box::new(fixture.witnesses[0].clone()),
+        Fixture::witness_signer(0),
         Arc::new(FixedClock(5_000)),
     )
     .test_unwrap();
@@ -1245,7 +1243,7 @@ fn review_namespace_witness_reopens_with_foreign_archive_without_poison() {
         &path,
         fixture.a.policy.clone(),
         WitnessId::new("witness.a").test_unwrap(),
-        Box::new(fixture.a.witnesses[0].clone()),
+        Fixture::witness_signer(0),
         Arc::new(FixedClock(5_000)),
     );
     assert!(

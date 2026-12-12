@@ -1,21 +1,27 @@
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use chio_core_types::{
-    canonical_json_bytes, leaf_hash, sha256, CanonicalBytes, Hash, PublicKey, Signature,
-    SigningAlgorithm, SigningBackend,
+    canonical_json_bytes, leaf_hash, sha256, AuthorityRole, CanonicalBytes, Hash, KeyId, PublicKey,
+    RoleSigner, Signature, Signer,
 };
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::signing::{sign_wrapped_canonical, verify_wrapped_canonical};
+use crate::signing::{
+    sign_own_custody_value, sign_role_canonical, verify_own_custody_value, verify_role_canonical,
+};
 use crate::{KeyringError, Result};
 
+/// Recovery-quorum authorizations over the unsigned event body. Signed by
+/// [`AuthorityRole::KeyLogRecovery`] only.
 pub const KEY_LOG_EVENT_SCHEMA: &str = "chio.key-log.event.v1";
-const KEY_ID_SCHEMA: &str = "chio.key-log.key-id.v1";
-const KEY_ID_DOMAIN: &[u8] = b"chio.key-log.key-id.v1\0";
-const EVENT_ENVELOPE_HASH_DOMAIN: &[u8] = b"chio.key-log.event-envelope.v1\0";
+/// A key's statement about its own custody that it authorizes one event
+/// in one slot. Any wrapper role may sign it, for its own key only.
+pub const KEY_AUTHORIZATION_SCHEMA: &str = "chio.key-log.key-authorization.v1";
+/// Domain of [`SignedKeyLogEvent::event_hash`]: the identity of an event,
+/// over its unsigned body only, so re-signing never changes it.
+const EVENT_BODY_DIGEST_DOMAIN: &[u8] = b"chio.key-log.event-body-digest.v1\0";
 const MAX_IDENTIFIER_LENGTH: usize = 128;
 const MAX_REASON_LENGTH: usize = 512;
 pub const MAX_RECOVERY_AUTHORIZATIONS: usize = 64;
@@ -106,40 +112,6 @@ fn validate_identifier(value: &str, kind: &'static str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct KeyId(Hash);
-
-impl KeyId {
-    #[must_use]
-    pub fn from_hash(hash: Hash) -> Self {
-        Self(hash)
-    }
-
-    #[must_use]
-    pub fn hash(&self) -> Hash {
-        self.0
-    }
-}
-
-impl fmt::Display for KeyId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl PartialOrd for KeyId {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for KeyId {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.as_bytes().cmp(other.0.as_bytes())
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct EventReason(String);
@@ -191,26 +163,6 @@ impl<'de> Deserialize<'de> for EventReason {
     }
 }
 
-#[derive(Serialize)]
-#[serde(deny_unknown_fields)]
-struct KeyIdInput<'a> {
-    schema: &'static str,
-    algorithm: SigningAlgorithm,
-    public_key: &'a PublicKey,
-}
-
-pub fn derive_key_id(algorithm: SigningAlgorithm, public_key: &PublicKey) -> Result<KeyId> {
-    if public_key.algorithm() != algorithm {
-        return Err(KeyringError::AlgorithmMismatch);
-    }
-    let canonical = canonical_json_bytes(&KeyIdInput {
-        schema: KEY_ID_SCHEMA,
-        algorithm,
-        public_key,
-    })?;
-    Ok(KeyId(domain_hash(KEY_ID_DOMAIN, &canonical)?))
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeyLogOperation {
@@ -229,6 +181,12 @@ pub enum KeyLogOperation {
     },
     Retire,
     Revoke,
+    /// Stops the current key being honoured until a sealed `Recover`.
+    /// Authorized by the recovery quorum alone.
+    Suspend {
+        recovery_policy_id: RecoveryPolicyId,
+        recovery_policy_binding: Hash,
+    },
     Recover {
         previous_key_id: KeyId,
         witness_roster_id: WitnessRosterId,
@@ -247,6 +205,7 @@ impl KeyLogOperation {
             Self::AbortRotation { .. } => "abort_rotation",
             Self::Retire => "retire",
             Self::Revoke => "revoke",
+            Self::Suspend { .. } => "suspend",
             Self::Recover { .. } => "recover",
         }
     }
@@ -263,7 +222,6 @@ pub struct KeyLogEventBody {
     pub previous_event_hash: Option<Hash>,
     pub authority_id: AuthorityId,
     pub key_id: KeyId,
-    pub algorithm: SigningAlgorithm,
     pub public_key: PublicKey,
     pub operation: KeyLogOperation,
     pub effective_at: u64,
@@ -275,15 +233,69 @@ pub struct KeyLogEventBody {
 }
 
 impl KeyLogEventBody {
-    /// Canonical body every authorization role signs under
-    /// `chio.key-log.event.v1`.
+    /// Canonical unsigned body: the recovery quorum signs it under
+    /// `chio.key-log.event.v1`, and the event's identity, leaf and key
+    /// authorizations all bind it.
     pub fn signing_body(&self) -> Result<CanonicalBytes> {
         Ok(CanonicalBytes::from_serializable(self)?)
+    }
+
+    /// SHA-256(`chio.key-log.event-body-digest.v1\0` || canonical unsigned
+    /// body). The body carries the log id, the sequence and the previous
+    /// event hash, so this names one position in one log. No signature
+    /// byte is an input.
+    pub fn body_digest(&self) -> Result<Hash> {
+        domain_hash(EVENT_BODY_DIGEST_DOMAIN, self.signing_body()?.as_bytes())
+    }
+}
+
+/// The slot a key authorization fills. The verifier rebuilds the statement
+/// from the event and the slot it reads it from, so an authorization made
+/// for one slot never verifies in another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyAuthorizationSlot {
+    /// The pinned bootstrap key authorizes `Genesis`.
+    Bootstrap,
+    /// The replaced key authorizes `Rotate`, or the active key co-signs
+    /// `AbortRotation`.
+    OldKey,
+    /// The new key proves possession in `Rotate` and `Recover`, or the
+    /// pending key co-signs `AbortRotation`.
+    NewKey,
+    /// The active key authorizes `Retire` or `Revoke` of another key.
+    ActiveKey,
+}
+
+/// Body of `chio.key-log.key-authorization.v1`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyAuthorizationStatement {
+    pub schema: String,
+    pub log_id: LogId,
+    pub event_body_hash: Hash,
+    pub authorizer_key_id: KeyId,
+    pub slot: KeyAuthorizationSlot,
+}
+
+impl KeyAuthorizationStatement {
+    fn for_event(
+        body: &KeyLogEventBody,
+        authorizer_key_id: KeyId,
+        slot: KeyAuthorizationSlot,
+    ) -> Result<Self> {
+        Ok(Self {
+            schema: KEY_AUTHORIZATION_SCHEMA.to_string(),
+            log_id: body.log_id.clone(),
+            event_body_hash: body.body_digest()?,
+            authorizer_key_id,
+            slot,
+        })
     }
 }
 
 macro_rules! key_authorization {
-    ($name:ident) => {
+    ($name:ident, $slot:expr) => {
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(deny_unknown_fields)]
         pub struct $name {
@@ -292,22 +304,43 @@ macro_rules! key_authorization {
         }
 
         impl $name {
-            pub fn sign(body: &KeyLogEventBody, backend: &dyn SigningBackend) -> Result<Self> {
-                let outcome =
-                    sign_wrapped_canonical(backend, KEY_LOG_EVENT_SCHEMA, &body.signing_body()?)?;
-                let key_id = derive_key_id(outcome.public_key.algorithm(), &outcome.public_key)?;
+            /// The slot this authorization fills.
+            pub const SLOT: KeyAuthorizationSlot = $slot;
+
+            /// `signer` states that its own key authorizes `body` in this
+            /// slot, under `chio.key-log.key-authorization.v1`.
+            pub fn sign(body: &KeyLogEventBody, signer: &dyn Signer) -> Result<Self> {
+                let key_id = signer.public_key()?.id();
+                let statement = KeyAuthorizationStatement::for_event(body, key_id, Self::SLOT)?;
+                let outcome = sign_own_custody_value(signer, KEY_AUTHORIZATION_SCHEMA, &statement)?;
+                if outcome.public_key.id() != key_id {
+                    return Err(KeyringError::InvalidSignature);
+                }
                 Ok(Self {
                     key_id,
                     signature: outcome.signature,
                 })
             }
+
+            fn verify(&self, body: &KeyLogEventBody, slot_key: &PublicKey) -> Result<()> {
+                let statement =
+                    KeyAuthorizationStatement::for_event(body, self.key_id, Self::SLOT)?;
+                verify_own_custody_value(
+                    slot_key,
+                    &statement.authorizer_key_id,
+                    KEY_AUTHORIZATION_SCHEMA,
+                    &statement,
+                    &self.signature,
+                )
+            }
         }
     };
 }
 
-key_authorization!(BootstrapAuthorization);
-key_authorization!(OldKeyAuthorization);
-key_authorization!(NewKeyProofOfPossession);
+key_authorization!(BootstrapAuthorization, KeyAuthorizationSlot::Bootstrap);
+key_authorization!(OldKeyAuthorization, KeyAuthorizationSlot::OldKey);
+key_authorization!(NewKeyProofOfPossession, KeyAuthorizationSlot::NewKey);
+key_authorization!(ActiveKeyAuthorization, KeyAuthorizationSlot::ActiveKey);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -317,12 +350,20 @@ pub struct RecoveryAuthorization {
 }
 
 impl RecoveryAuthorization {
+    /// A recovery-quorum member signs the unsigned body under
+    /// `chio.key-log.event.v1`. `signer` must be bound to
+    /// [`AuthorityRole::KeyLogRecovery`].
     pub fn sign(
         body: &KeyLogEventBody,
         authorizer_id: RecoveryAuthorizerId,
-        backend: &dyn SigningBackend,
+        signer: &RoleSigner,
     ) -> Result<Self> {
-        let outcome = sign_wrapped_canonical(backend, KEY_LOG_EVENT_SCHEMA, &body.signing_body()?)?;
+        let outcome = sign_role_canonical(
+            signer,
+            AuthorityRole::KeyLogRecovery,
+            KEY_LOG_EVENT_SCHEMA,
+            &body.signing_body()?,
+        )?;
         Ok(Self {
             authorizer_id,
             signature: outcome.signature,
@@ -339,6 +380,8 @@ pub struct KeyLogAuthorizations {
     pub old_key: Option<OldKeyAuthorization>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_key: Option<NewKeyProofOfPossession>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_key: Option<ActiveKeyAuthorization>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery: Vec<RecoveryAuthorization>,
 }
@@ -362,6 +405,28 @@ impl KeyLogAuthorizations {
     }
 
     #[must_use]
+    pub fn active_key(authorization: ActiveKeyAuthorization) -> Self {
+        Self {
+            active_key: Some(authorization),
+            ..Self::default()
+        }
+    }
+
+    /// The recovery quorum alone; `new_key` is the new key's proof of
+    /// possession, which `Recover` requires and `Suspend` and
+    /// `AbortRotation` refuse.
+    #[must_use]
+    pub fn recovery_with_new_key(
+        authorizations: Vec<RecoveryAuthorization>,
+        new_key: NewKeyProofOfPossession,
+    ) -> Self {
+        Self {
+            new_key: Some(new_key),
+            ..Self::recovery(authorizations)
+        }
+    }
+
+    #[must_use]
     pub fn recovery(mut authorizations: Vec<RecoveryAuthorization>) -> Self {
         authorizations.sort_by(|left, right| left.authorizer_id.cmp(&right.authorizer_id));
         Self {
@@ -374,6 +439,7 @@ impl KeyLogAuthorizations {
         self.bootstrap.is_some()
             && self.old_key.is_none()
             && self.new_key.is_none()
+            && self.active_key.is_none()
             && self.recovery.is_empty()
     }
 
@@ -381,19 +447,22 @@ impl KeyLogAuthorizations {
         self.bootstrap.is_none()
             && self.old_key.is_some()
             && self.new_key.is_some()
+            && self.active_key.is_none()
             && self.recovery.is_empty()
     }
 
     fn is_active_key_only(&self) -> bool {
         self.bootstrap.is_none()
-            && self.old_key.is_some()
+            && self.old_key.is_none()
             && self.new_key.is_none()
+            && self.active_key.is_some()
             && self.recovery.is_empty()
     }
 
     fn is_recovery_authorized(&self, requires_new_key_proof: bool) -> bool {
         self.bootstrap.is_none()
             && self.old_key.is_none()
+            && self.active_key.is_none()
             && self.new_key.is_some() == requires_new_key_proof
             && !self.recovery.is_empty()
     }
@@ -408,6 +477,8 @@ struct KeyLogAuthorizationsWire {
     old_key: Option<OldKeyAuthorization>,
     #[serde(default)]
     new_key: Option<NewKeyProofOfPossession>,
+    #[serde(default)]
+    active_key: Option<ActiveKeyAuthorization>,
     #[serde(default, deserialize_with = "deserialize_recovery_authorizations")]
     recovery: Vec<RecoveryAuthorization>,
 }
@@ -431,6 +502,7 @@ impl<'de> Deserialize<'de> for KeyLogAuthorizations {
             bootstrap: wire.bootstrap,
             old_key: wire.old_key,
             new_key: wire.new_key,
+            active_key: wire.active_key,
             recovery: wire.recovery,
         })
     }
@@ -499,15 +571,22 @@ impl SignedKeyLogEvent {
         Ok(canonical_json_bytes(self)?)
     }
 
-    pub fn envelope_hash(&self) -> Result<Hash> {
-        domain_hash(
-            EVENT_ENVELOPE_HASH_DOMAIN,
-            &self.canonical_envelope_bytes()?,
-        )
+    /// The event's identity: [`KeyLogEventBody::body_digest`]. The next
+    /// event's `previous_event_hash` names it. Two signings of one body have
+    /// one identity, because hedged ML-DSA signatures differ every time.
+    pub fn event_hash(&self) -> Result<Hash> {
+        self.body.body_digest()
     }
 
+    /// The bytes the key-log Merkle tree hashes as this event's leaf:
+    /// `chio.key-log.leaf.key-event.v1\0` || canonical unsigned body.
+    pub fn merkle_leaf_input(&self) -> Result<Vec<u8>> {
+        crate::KeyLogLeafKind::KeyEvent.leaf_input(self.body.signing_body()?.as_bytes())
+    }
+
+    /// SHA-256(`0x00` || leaf input).
     pub fn merkle_leaf_hash(&self) -> Result<Hash> {
-        Ok(leaf_hash(&self.canonical_envelope_bytes()?))
+        Ok(leaf_hash(&self.merkle_leaf_input()?))
     }
 
     pub fn validate_common(
@@ -543,13 +622,7 @@ impl SignedKeyLogEvent {
         {
             return Err(KeyringError::InvalidTimeOrdering);
         }
-        if self.body.public_key.algorithm() != self.body.algorithm {
-            return Err(KeyringError::AlgorithmMismatch);
-        }
-        if self.body.public_key.is_weak_ed25519() {
-            return Err(KeyringError::WeakKey);
-        }
-        if derive_key_id(self.body.algorithm, &self.body.public_key)? != self.body.key_id {
+        if self.body.public_key.id() != self.body.key_id {
             return Err(KeyringError::KeyIdMismatch);
         }
         Ok(())
@@ -561,17 +634,11 @@ impl SignedKeyLogEvent {
         {
             return Err(KeyringError::InvalidAuthorizationSet);
         }
-        let authorization = self
-            .authorizations
+        self.authorizations
             .bootstrap
             .as_ref()
-            .ok_or(KeyringError::InvalidAuthorizationSet)?;
-        verify_key_authorization(
-            bootstrap_key,
-            authorization.key_id,
-            &authorization.signature,
-            &self.body.signing_body()?,
-        )
+            .ok_or(KeyringError::InvalidAuthorizationSet)?
+            .verify(&self.body, bootstrap_key)
     }
 
     pub fn verify_rotation(&self, old_key: &PublicKey) -> Result<()> {
@@ -581,53 +648,26 @@ impl SignedKeyLogEvent {
         else {
             return Err(KeyringError::InvalidAuthorizationSet);
         };
-        if !self.authorizations.is_rotation_only()
-            || derive_key_id(old_key.algorithm(), old_key)? != *previous_key_id
-        {
+        if old_key.id() != *previous_key_id {
             return Err(KeyringError::InvalidAuthorizationSet);
         }
-        let body = self.body.signing_body()?;
-        let old_authorization = self
-            .authorizations
-            .old_key
-            .as_ref()
-            .ok_or(KeyringError::InvalidAuthorizationSet)?;
-        verify_key_authorization(
-            old_key,
-            old_authorization.key_id,
-            &old_authorization.signature,
-            &body,
-        )?;
-        let new_authorization = self
-            .authorizations
-            .new_key
-            .as_ref()
-            .ok_or(KeyringError::InvalidAuthorizationSet)?;
-        verify_key_authorization(
-            &self.body.public_key,
-            new_authorization.key_id,
-            &new_authorization.signature,
-            &body,
-        )
+        self.verify_dual_key_authorization(old_key, &self.body.public_key)
     }
 
+    /// `Retire` and `Revoke`: the active key alone, in the `active_key` slot.
     pub(crate) fn verify_active_key_authorization(&self, active_key: &PublicKey) -> Result<()> {
         if !self.authorizations.is_active_key_only() {
             return Err(KeyringError::InvalidAuthorizationSet);
         }
-        let authorization = self
-            .authorizations
-            .old_key
+        self.authorizations
+            .active_key
             .as_ref()
-            .ok_or(KeyringError::InvalidAuthorizationSet)?;
-        verify_key_authorization(
-            active_key,
-            authorization.key_id,
-            &authorization.signature,
-            &self.body.signing_body()?,
-        )
+            .ok_or(KeyringError::InvalidAuthorizationSet)?
+            .verify(&self.body, active_key)
     }
 
+    /// `Rotate` and the unsealed `AbortRotation`: the old (active) key in the
+    /// `old_key` slot and the new (pending) key in the `new_key` slot.
     pub(crate) fn verify_dual_key_authorization(
         &self,
         old_key: &PublicKey,
@@ -636,31 +676,22 @@ impl SignedKeyLogEvent {
         if !self.authorizations.is_rotation_only() {
             return Err(KeyringError::InvalidAuthorizationSet);
         }
-        let body = self.body.signing_body()?;
-        let old_authorization = self
-            .authorizations
+        self.authorizations
             .old_key
             .as_ref()
-            .ok_or(KeyringError::InvalidAuthorizationSet)?;
-        verify_key_authorization(
-            old_key,
-            old_authorization.key_id,
-            &old_authorization.signature,
-            &body,
-        )?;
-        let new_authorization = self
-            .authorizations
+            .ok_or(KeyringError::InvalidAuthorizationSet)?
+            .verify(&self.body, old_key)?;
+        self.authorizations
             .new_key
             .as_ref()
-            .ok_or(KeyringError::InvalidAuthorizationSet)?;
-        verify_key_authorization(
-            new_key,
-            new_authorization.key_id,
-            &new_authorization.signature,
-            &body,
-        )
+            .ok_or(KeyringError::InvalidAuthorizationSet)?
+            .verify(&self.body, new_key)
     }
 
+    /// The recovery quorum over the unsigned body under
+    /// `chio.key-log.event.v1` (role `KeyLogRecovery`). `Recover` also needs the
+    /// new key's proof of possession; `Suspend` and `AbortRotation` refuse
+    /// one.
     pub(crate) fn verify_recovery(
         &self,
         recovery_keys: &BTreeMap<RecoveryAuthorizerId, PublicKey>,
@@ -692,37 +723,26 @@ impl SignedKeyLogEvent {
             let key = recovery_keys
                 .get(&authorization.authorizer_id)
                 .ok_or(KeyringError::InvalidSignature)?;
-            verify_signature(key, &authorization.signature, &body)?;
+            verify_role_canonical(
+                AuthorityRole::KeyLogRecovery,
+                key,
+                KEY_LOG_EVENT_SCHEMA,
+                &body,
+                &authorization.signature,
+            )?;
         }
         if verified.len() < threshold {
             return Err(KeyringError::InvalidSignature);
         }
         if requires_new_key_proof {
-            let proof = self
-                .authorizations
+            self.authorizations
                 .new_key
                 .as_ref()
-                .ok_or(KeyringError::InvalidAuthorizationSet)?;
-            verify_key_authorization(&self.body.public_key, proof.key_id, &proof.signature, &body)?;
+                .ok_or(KeyringError::InvalidAuthorizationSet)?
+                .verify(&self.body, &self.body.public_key)?;
         }
         Ok(())
     }
-}
-
-fn verify_key_authorization(
-    key: &PublicKey,
-    claimed_key_id: KeyId,
-    signature: &Signature,
-    body: &CanonicalBytes,
-) -> Result<()> {
-    if derive_key_id(key.algorithm(), key)? != claimed_key_id {
-        return Err(KeyringError::InvalidSignature);
-    }
-    verify_signature(key, signature, body)
-}
-
-fn verify_signature(key: &PublicKey, signature: &Signature, body: &CanonicalBytes) -> Result<()> {
-    verify_wrapped_canonical(key, KEY_LOG_EVENT_SCHEMA, body, signature)
 }
 
 fn domain_hash(domain: &[u8], bytes: &[u8]) -> Result<Hash> {
