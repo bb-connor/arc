@@ -94,11 +94,6 @@ def allow(
 # fewest declarations first: a single misspelled domain is a rename, a value
 # declared in four places has four call sites to reconcile first.
 DEBT: dict[str, DomainDebt] = {
-    r"CHIO-CHANNEL-TERMINAL-OUTCOME-COMMITMENT-V1\0": allow(
-        "2026-10-31",
-        "channel terminal outcome signing domain, uppercase convention; retires with a versioned rename",
-        shape=True,
-    ),
     r"chio-decoy-arm-operation-v1": allow(
         "2026-10-31",
         "decoy registry hyphen convention, unterminated; retires with the decoy domain migration",
@@ -154,11 +149,6 @@ DEBT: dict[str, DomainDebt] = {
         "decoy registry hyphen convention, unterminated; retires with the decoy domain migration",
         shape=True,
     ),
-    r"chio-revocation-oracle:v1:epoch-root": allow(
-        "2026-11-30",
-        "revocation oracle epoch root, trailing payload after the version, unterminated; retires with a versioned rename",
-        shape=True,
-    ),
     r"chio.bbs.header.v1": allow(
         "2026-11-30",
         "BBS selective-disclosure domain, unterminated; retires with a terminator and a schema bump",
@@ -167,11 +157,6 @@ DEBT: dict[str, DomainDebt] = {
     r"chio.bbs.message.v1": allow(
         "2026-11-30",
         "BBS selective-disclosure domain, unterminated; retires with a terminator and a schema bump",
-        shape=True,
-    ),
-    r"chio.lineage.frontier-signature/v1\0": allow(
-        "2026-11-30",
-        "lineage frontier signature domain separates the version with a slash; retires with a versioned rename",
         shape=True,
     ),
     r"chio:active-defense-evidence-id:v1": allow(
