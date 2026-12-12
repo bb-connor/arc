@@ -2,7 +2,7 @@
 
 Freeze tranche 1, kernel signed artifacts. Size M (6 hand-written schema files edited, 1 added; 6 generator-owned bodies changed through examples and overrides; about 45 example files). Rules, commands and the shared step are in `freeze-README.md`.
 
-Status: freeze tranche 1, final per author; not yet reviewed by the steward.
+Status: S-S4 design amendment at 23:27 ET. Implementation and wire acceptance pending.
 
 Sources: MASTER-PLAN 5.2 (signer fields are `KeyId`: `signer` in receipts and checkpoints; `issuer`, `subject`, `delegator`, `delegatee` in capabilities) [R]; w2c sections 3.1, 9 (B2: `keys` placement for tokens and checkpoints) and its steward read [R]; w3a D6 [R]; w1a (root-binding digests v2) [R]; ASSUMPTIONS "Selective disclosure, final" (BBS deleted; no `disclosure` member) [R]; role-table-ruled [R]. Facts about main are [V] at `2949907fc5`; Rust types are read on `origin/pq/w1a` (`a8dbaf718b`) where named.
 
@@ -181,13 +181,26 @@ The receipt id is over `ChioReceiptIdInput`, which holds `kernel_key` and not th
 ```json
 "overrides": {
   "/signer": {"$ref": "checkpoint.schema.json#/$defs/keyId"},
+  "/receipt_key_log": {
+    "type": "object", "additionalProperties": false,
+    "required": ["log_id", "checkpoint_hash", "tree_size"],
+    "properties": {
+      "log_id": {"type": "string", "minLength": 66, "maxLength": 66, "pattern": "^0x[0-9a-f]{64}$"},
+      "checkpoint_hash": {"type": "string", "minLength": 66, "maxLength": 66, "pattern": "^0x[0-9a-f]{64}$"},
+      "tree_size": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+    }
+  },
   "/merkle_root": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-  "/chain_root": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "RFC 6962 root over leaves SHA-256(0x00 || \"chio.checkpoint-chain-leaf.v1\" || 0x00 || canonical checkpoint body) (w2c)."},
+  "/chain_root": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "RFC 6962 root over leaves SHA-256(0x00 || \"chio.checkpoint-chain-leaf.v1\" || 0x00 || canonical checkpoint chain leaf JSON) (w2c)."},
   "/previous_checkpoint_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256(\"chio.checkpoint-body-digest.v1\" || 0x00 || canonical previous checkpoint body) (w2c)."}
 }
 ```
 
-Body members after: `schema`, `checkpoint_seq`, `batch_start_seq`, `batch_end_seq`, `tree_size`, `merkle_root`, `issued_at`, `signer` (was `kernel_key`), optional `previous_checkpoint_sha256`, optional `chain_root`. The `merkle_root` leaves are the canonical receipt bytes as on main (`chio-kernel/src/checkpoint.rs:40-56` [V]); a receipt's canonical bytes include its signature, which is a commitment to one exact signed receipt, not an identity used for dedup (the same reason as the kept exceptions, freeze-README rule 5). Recorded here for the steward (S-K4).
+Body members after: `schema`, `checkpoint_seq`, `batch_start_seq`, `batch_end_seq`, `tree_size`, `merkle_root`, `issued_at`, `signer` (was `kernel_key`), `receipt_key_log`, optional `previous_checkpoint_sha256`, optional `chain_root`. The `merkle_root` leaves are the canonical receipt bytes as on main (`chio-kernel/src/checkpoint.rs:40-56` [V]); a receipt's canonical bytes include its signature, which is a commitment to one exact signed receipt, not an identity used for dedup (the same reason as the kept exceptions, freeze-README rule 5). Recorded here for the steward (S-K4).
+
+**S-S4 (lead 23:27 ET).** Require `receipt_key_log` in every positive example and in the generated body's required list. The freeze implementation also updates `crates/core/chio-core-types/src/receipt/checkpoint.rs` (`KernelCheckpointBody`) with the same closed, non-null type. This is the trusted Receipt-role key-log checkpoint at issuance. Verify `log_id` from K7 Genesis, `checkpoint_hash` from the complete unsigned key-log checkpoint body using f1-key-log's `chio.key-log.checkpoint-body.v1` domain, and `tree_size` against that witnessed checkpoint. Outer `tree_size` counts only receipts in the batch. A Checkpoint-role ML-DSA signature and an SLH-DSA seal each cover the same wrapper v2 of `chio.checkpoint_statement.v1` and this complete canonical body. No sidecar can override the binding. The seal stays outside the signed body. Apply f1-seal section 10 before any archive claim.
+
+Keep the existing nonrecursive chain leaf projection (`checkpoint_seq`, `batch_start_seq`, `batch_end_seq`, `merkle_root`, w2c `2cf155dc0e` evidence_verify.rs:204-246). That projection proves batch continuity only. It cannot establish the signed key-log binding. Require the exact checkpoint body and both signatures. The previous checkpoint body digest includes the entire predecessor including `receipt_key_log`.
 
 New `kernel/checkpoint.schema.json`, matching `KernelCheckpoint { body, signature }` (`checkpoint.rs:158-205` [V]):
 
@@ -219,7 +232,7 @@ All in `spec/schemas/signed-artifact-schemas.json`, entries `chio.capability.v1`
 
 Placeholders: key ids 64 hex (distinct per key), `"pk1." + "A" * 3456`, `"sig1." + "A" * 6170`.
 
-Signed-artifact examples (unsigned bodies): `chio.capability.v1/freeze-1.json` (root token, no chain), `freeze-2.json` (two-link chain with attenuations of every variant, caveat, aggregate budget, attenuation proof), `freeze-3.json` (cumulative approval constraint), `anchored-root.json` (rewritten keys); `chio.delegation-link.v1/freeze-1.json` (attenuations), `freeze-2.json` (aggregate budget marker), `freeze-3.json` (cumulative approval marker); every link example carries `scope_hash`, so the generated body requires it, as the token schema does; `chio.aggregate-budget-root.v1/freeze-1.json`; `chio.cumulative-approval-root.v1/freeze-1.json`; `chio.receipt.v1/freeze-1.json` (mediated decision), `freeze-2.json` (trace observation with `observation_outcome`, `actor_chain`, `tenant_id`, `metadata`, `evidence`); `chio.checkpoint_statement.v1/freeze-1.json` (first, no previous, no chain root), `freeze-2.json` (with both).
+Signed-artifact examples (unsigned bodies): `chio.capability.v1/freeze-1.json` (root token, no chain), `freeze-2.json` (two-link chain with attenuations of every variant, caveat, aggregate budget, attenuation proof), `freeze-3.json` (cumulative approval constraint), `anchored-root.json` (rewritten keys); `chio.delegation-link.v1/freeze-1.json` (attenuations), `freeze-2.json` (aggregate budget marker), `freeze-3.json` (cumulative approval marker); every link example carries `scope_hash`, so the generated body requires it, as the token schema does; `chio.aggregate-budget-root.v1/freeze-1.json`; `chio.cumulative-approval-root.v1/freeze-1.json`; `chio.receipt.v1/freeze-1.json` (mediated decision), `freeze-2.json` (trace observation with `observation_outcome`, `actor_chain`, `tenant_id`, `metadata`, `evidence`); `chio.checkpoint_statement.v1/freeze-1.json` (first, no previous, with chain root), `freeze-2.json` (with both), `freeze-3.json` (detached, later, without chain root). All three carry `receipt_key_log`. Use unequal outer and inner tree sizes.
 
 Valid (`examples/valid/` of each family): `capability/examples/valid/token.root.json`, `token.delegated.json`, `aggregate-budget-root.json`, `cumulative-approval-root.json`; `receipt/examples/valid/record.json`; `kernel/examples/valid/checkpoint.first.json`, `checkpoint.chained.json`.
 
@@ -246,6 +259,12 @@ Invalid, pinned `{path, keyword}`:
 | `kernel/.../checkpoint.smuggled.json` | `/body` | `additionalProperties` |
 | `kernel/.../checkpoint.previous-null.json` | `/body/previous_checkpoint_sha256` | `type` |
 | `kernel/.../checkpoint.without-seq.json` | `/body` | `required` |
+| `kernel/.../checkpoint.missing-receipt-key-log.json` | `/body` | `required` |
+| `kernel/.../checkpoint.null-receipt-key-log.json` | `/body/receipt_key_log` | `type` |
+| `kernel/.../checkpoint.key-log-extra-member.json` | `/body/receipt_key_log` | `additionalProperties` |
+| `kernel/.../checkpoint.key-log-missing-hash.json` | `/body/receipt_key_log` | `required` |
+| `kernel/.../checkpoint.key-log-free-text.json` (66 letters) | `/body/receipt_key_log/log_id` | `pattern` |
+| `kernel/.../checkpoint.key-log-zero-size.json` | `/body/receipt_key_log/tree_size` | `minimum` |
 | `kernel/.../checkpoint.keys-member.json` | `` | `additionalProperties` |
 
 Rust tests belong to w2c and w3a. This card names three that pin section 3 and must exist in w2c: `token_issuer_listed_in_keys_is_refused`, `token_keys_with_an_extra_entry_is_refused`, `link_signature_verifies_only_under_the_keys_entry_of_its_delegator`.

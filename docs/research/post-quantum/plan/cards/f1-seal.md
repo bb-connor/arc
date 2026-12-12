@@ -64,7 +64,7 @@ Merge the following shared definitions into the body files' root `$defs` before 
  "description": "Sealed by the pinned cold root. Delegates (or revokes) one SLH-DSA seal key for exactly the scope set of its key class.",
  "oneOf": [
   {"type": "object", "additionalProperties": false,
-   "required": ["schema", "action", "key_class", "seal_key", "scopes", "effective_position", "issued_at"],
+   "required": ["schema", "action", "key_class", "seal_key", "scopes", "log_id", "effective_position", "issued_at"],
    "properties": {
      "schema": {"const": "chio.seal.key-delegation.v1"},
      "action": {"enum": ["delegate", "revoke"]},
@@ -72,6 +72,7 @@ Merge the following shared definitions into the body files' root `$defs` before 
      "key_class": {"const": "checkpoint_seal"},
      "seal_key": {"$ref": "#/$defs/sealPublicKey"},
      "scopes": {"const": ["chio.checkpoint_statement.v1", "chio.key-log.checkpoint.v1"]},
+     "log_id": {"$ref": "#/$defs/logId"},
      "effective_position": {"$ref": "#/$defs/position", "description": "delegate: the first key-log position whose heads this key may seal. revoke: seals over heads at or after this position are refused."},
      "issued_at": {"$ref": "#/$defs/u53"}}},
   {"type": "object", "additionalProperties": false,
@@ -94,9 +95,9 @@ Scope sets are `const` arrays in ascending byte order, which is the canonical or
 
 `seal_key` carries the key itself, not its `KeyId`: the verifier needs the 64 bytes, and the id is derived (`"rpk1"` || 0x00 kind) so it is not carried twice. A revocation names the same key, class and scope set as the delegation it ends; it is the cold root's way to revoke a seal key (MASTER-PLAN 5.1 item 2: "revoked by the cold root like any seal key") without a fourth cold-root statement kind.
 
-**Revocation binding (steward ruling 9).** Both branches require `delegation_body_digest` exactly when `action` is `revoke`. Rust checks this even if code generation loses the conditional. Encode the section 5.2 identity as `0x` plus 64 lowercase hex digits of SHA-256(wrapper v2 of `chio.seal.key-delegation.v1` and the complete canonical original `delegate` body). The original body has no digest member. Include its original `issued_at` and, for checkpoint keys, its original `effective_position`. The signed revoke carries the digest and its own issue time and applicable position. Verify both cold-root seals, resolve exactly that delegation and compare key, class and scope set byte for byte. Reject an unknown target, a target whose action is revoke, a signature by the delegated key, or a mismatch. Two seals on the same body identify one target. Never fall back to revoking by key alone.
+**Revocation binding (steward ruling 9).** Both branches require `delegation_body_digest` exactly when `action` is `revoke`. Rust checks this even if code generation loses the conditional. Encode the section 5.2 identity as `0x` plus 64 lowercase hex digits of SHA-256(wrapper v2 of `chio.seal.key-delegation.v1` and the complete canonical original `delegate` body). The original body has no digest member. Include its original `issued_at` and, for checkpoint keys, its original `log_id` and `effective_position`. The signed revoke carries the digest and its own issue time and applicable position. Verify both cold-root seals, resolve exactly that delegation and compare key, class, scope set and (for checkpoints) log id byte for byte. Reject an unknown target, a target whose action is revoke, a signature by the delegated key, or a mismatch. Two seals on the same body identify one target. Never fall back to revoking by key alone.
 
-The release-seal branch has no position: release manifests are not in the key log. Its consumer is Phase C (c9, c10); the branch is frozen here so the scope table is complete (MASTER-PLAN 5.6, w3s ruling on release scopes [R]).
+The closed release-seal branch forbids both `log_id` and `effective_position` on delegate and revoke: release manifests are not in the key log. Its consumer is Phase C (c9, c10); the branch is frozen here so the scope table is complete (MASTER-PLAN 5.6, w3s ruling on release scopes [R]).
 
 ### 5.2 Sealed statement envelopes
 
@@ -174,6 +175,8 @@ Invalid, pinned `{path, keyword}`:
 | `seal-key-delegation-body.checkpoint-class-release-scope.json` | `` | `oneOf` |
 | `seal-key-delegation-body.cold-root-class.json` (`key_class: "cold_root"`) | `` | `oneOf` |
 | `seal-key-delegation-body.seal-key-ml-dsa.json` (`pk1.` text) | `` | `oneOf` |
+| `seal-key-delegation-body.checkpoint-{delegate,revoke}-without-log-id.json` | `` | `oneOf` |
+| `seal-key-delegation-body.release-{delegate,revoke}-with-log-id.json` | `` | `oneOf` |
 | `seal-key-delegation-body.checkpoint-without-position.json` | `` | `oneOf` |
 | `seal-key-delegation-body.role-member.json` (`"role": "checkpoint"`) | `` | `oneOf` |
 | `seal-key-delegation.seal-ml-dsa-signature.json` (`sig1.` text) | `/seal` | `minLength` |
@@ -188,9 +191,13 @@ The `oneOf` pins sit at the root because each branch is closed; the harness repo
 
 Rust tests (owners, not this card): w2a's held seal tests (`seal_delegation_scope_set_is_exactly_the_two_checkpoint_kinds`, `seal_delegation_with_any_other_scope_is_refused`, `seal_delegation_not_signed_by_the_pinned_cold_root_is_refused`, `operator_enrolment_not_signed_by_the_pinned_cold_root_is_refused`, `seal_by_a_key_revoked_before_the_subjects_position_is_refused`, `seal_by_a_key_delegated_after_the_subjects_position_is_refused`, `cold_root_signature_over_a_statement_other_than_delegation_enrolment_or_succession_is_refused`) lose `#[ignore = "pq-cutover-freeze: seal delegation id"]` when w2a's seal half lands on this card. w3s's `cold_root_sealer_seals_a_seal_key_delegation_read_from_a_local_file` and `cold_root_sealer_seals_an_operator_enrolment_read_from_a_local_file` likewise. `suite_succession_not_signed_by_the_pinned_cold_root_is_refused` stays held until T2-0.
 
-**Independent digest controls.** For each exact class and scope array above, use the body `schema="chio.seal.key-delegation.v1"`, `action="delegate"`, `key_class`, `scopes`, `seal_key` encoded from 64 zero bytes, `issued_at=1` and only for checkpoint seals `effective_position=1`. Expected `delegation_body_digest` for checkpoint is `0x5ea879b60973ccc4b14db7f0401d6fc630e349eda016fdecee9efe1e07d7625c` and for release is `0xe0dc78b79de3c4fdb32cc2c17e8fa11ebe789cb602be92b39a45ac4a7015c117`. These synthetic bytes test hashing only.
+**Independent digest controls.** For each exact class and scope array above, use the body `schema="chio.seal.key-delegation.v1"`, `action="delegate"`, `key_class`, `scopes`, `seal_key` encoded from 64 zero bytes, `issued_at=1` and only for checkpoint seals `effective_position=1` and `log_id="0x9d0edbafb2fd45fe4977d3a494294fd0ef63a1d8f87cfa09eb8d459f76cf9f1b"` from the f1-key-log receipt Genesis vector. Expected `delegation_body_digest` for checkpoint is `0x006a201c2a34cc146ea687c2bf46676d0c7e1dc8b23963577a7cefa24440e041` and for release is `0xe0dc78b79de3c4fdb32cc2c17e8fa11ebe789cb602be92b39a45ac4a7015c117`. These synthetic bytes test hashing only.
+
+For a second Receipt log B change only the f1-key-log Genesis `authority_id` from `a` to `b`. Its derived id is `0xd154067c3b2dd6b520cce97fa3b219374c530ccf6ff56086bafd56e11af9f925`. Replace only `log_id` in the checkpoint delegation. Its digest is `0x3c62690f0eefcd504295ca6e5331bd38c1d99fd003a7a807193dd964d0e12c3c`. For each log make a revoke from its own grant by setting `action="revoke"`, `issued_at=2`, `effective_position=2` and adding that log's original grant digest as `delegation_body_digest`. SHA-256 of each revoke wrapper is `0x72872df798ce757fc909ac1413dea76d74ec24776d480ea55c5e6c132e4b963e` (A) and `0x21c3728174281a956514455a540377c9f752ac0d24a18418889f4d231b828733` (B). These last two hashes identify the test inputs only and are never the revocation targets.
 
 Additional w2a tests with real test keys:
+
+- `checkpoint_grant_and_revoke_are_log_scoped_even_at_equal_size`: with one seal key and two independently pinned Receipt logs A and B of identical size, verify each own grant and head, then refuse an A grant for B and vice versa. Re-sign a revoke with B's id and A's digest, then swap only the target digest. Reject each without mutating either log. A valid revoke of A denies A at the boundary and leaves B valid under B's grant. Refuse both missing ids and any grant/head pair that agrees internally but differs from the independent policy pin.
 
 - `enrolled_bootstrap_authorizes_genesis_without_an_enrolment_leaf`: verify the pinned root's out-of-log enrolment, then the matching bootstrap slot, then Genesis at size 1. Check the first checkpoint id binding and distinct KeyLogOperator. A positive witness path must succeed.
 - `genesis_rejects_invalid_enrolment_before_append`: remove the enrolment, swap role, log id, bootstrap key or root, substitute the checkpoint key, reuse the bootstrap key as leaf, duplicate identities, self-enrol or supply a revoked pair in either order. Re-sign changed inputs with the corresponding test key so each assertion isolates the intended check. Reject on initial append and replay with no state advancement.
@@ -202,6 +209,12 @@ Additional w2a tests with real test keys:
 - `python3 scripts/check-schema-examples.py` matches section 8.
 - `git grep -n 'role' HEAD -- spec/schemas/chio-wire/v1/seal/*.schema.json` prints nothing except the description text naming the binding.
 
-## 10. Remaining cross-card dependency
+## 10. S-S4 position binding (lead design rulings, 23:27 and 23:28 ET)
 
-- **S-S4. Position for receipt-log heads.** `effective_position` is a key-log position. A delegation's position applies directly to key-log heads; for receipt-log heads (`chio.checkpoint_statement.v1`) w2c must map a head to a key-log position (through its time anchor) before it can apply the rule. w2c does not say how.
+Checkpoint-seal delegation and revocation both bind one K7 `log_id`. Before comparing positions require byte equality of the independently trusted policy log id (verified from Genesis), the exact witnessed key-log checkpoint id field `log_id`, the original grant log id and the matching revoke log id if present. For receipt heads also compare the signed `receipt_key_log.log_id`. Reject any mismatch even for the same seal key and equal tree sizes. Verify the exact delegation's scope set, cold-root signature and authoritative revocation state. Refuse unknown or conflicting state. For a key-log checkpoint use its authenticated `log_id` and `tree_size`. For a receipt checkpoint use its signed `receipt_key_log` defined by f1-kernel-artifacts section 5.6. Require the pinned Receipt-role log. The outer receipt batch size, receipt sequence, local display id and wall clock cannot name a key-log position.
+
+Let p be the tree size of that exact witnessed key-log checkpoint. Convert zero-based checkpoint sequence i to p by checked i + 1 and require equality to the carried size. The interval is `grant.effective_position <= p` and, when revoked, `p < revoke.effective_position`. Revocation at p denies that head. The comparison applies independently to each head being verified. A later grant cannot rehabilitate an earlier seal.
+
+The Checkpoint-role signature and checkpoint seal each cover wrapper v2 over the same complete receipt checkpoint body. At sealing w3s checks the exact latest trusted local Receipt head. On historical verification w2c and w3b require proof of that exact head on the same witnessed, consistent, sealed history. A later sealed descendant may authenticate the original only through verified history including the exact original checkpoint hash. Never substitute its size or a detached time anchor. Also require p no later than the artifact's verified anchor in this log, plus independent key-status and receipt-inclusion proofs (w3a section 11 item 7). Archive promotion stays disabled until these checks land.
+
+Tests for both scopes exercise one position below grant, grant, one below revoke, revoke and one above. Reject a correct-sized log with a different id, a different body at p, a revoke for a different log, a stale head at signing, and proof of a later head alone. A valid historical seal survives later revocation only with the original pre-revocation head proven.

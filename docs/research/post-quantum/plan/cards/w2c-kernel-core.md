@@ -67,14 +67,14 @@ pub fn sign_receipt_with_handle(body: ChioReceiptBody, signer: &ReceiptSigner<'_
 // evidence_verify.rs
 pub struct CheckpointSigner<'a>(/* &'a RoleSigner whose role() is Checkpoint; cfg(kani) model variant */);
 impl<'a> CheckpointSigner<'a> { pub fn new(signer: &'a RoleSigner) -> Result<Self, CheckpointError>; }
-pub struct CheckpointSigningContext<'a> { pub signer: CheckpointSigner<'a>, pub issued_at: UnixMillis }
+pub struct CheckpointSigningContext<'a> { pub signer: CheckpointSigner<'a>, pub issued_at: UnixMillis, pub receipt_key_log: ReceiptKeyLog }
 pub struct SignatureVerifiedCheckpoint<'a> { checkpoint: &'a KernelCheckpoint }   // was VerifiedCheckpoint
 pub struct IntegrityOnlyCheckpoint<'a> { checkpoint: &'a KernelCheckpoint }       // new; never converts to the type above
-pub struct SealedCheckpoint<'a> { checkpoint: SignatureVerifiedCheckpoint<'a>, seal_key: KeyId }  // new; held (B1)
+pub struct SealedCheckpoint<'a> { checkpoint: SignatureVerifiedCheckpoint<'a>, seal_key: KeyId }  // new; held (B1 and S-S4)
 pub fn verify_checkpoint_signature<'a>(checkpoint: &'a KernelCheckpoint, keys: &dyn RoleKeyResolver) -> Result<SignatureVerifiedCheckpoint<'a>, CheckpointError>;
 pub fn validate_checkpoint<'a>(checkpoint: &'a KernelCheckpoint, keys: &dyn RoleKeyResolver) -> Result<SignatureVerifiedCheckpoint<'a>, CheckpointError>;
 pub fn verify_checkpoint_integrity<'a>(checkpoint: &'a KernelCheckpoint, keys: &dyn KeyResolver) -> Result<IntegrityOnlyCheckpoint<'a>, CheckpointError>;
-pub fn verify_checkpoint_seal<'a>(checkpoint: SignatureVerifiedCheckpoint<'a>, seal: &SealSignature) -> Result<SealedCheckpoint<'a>, CheckpointError>;  // refuses every seal until B1
+pub fn verify_checkpoint_seal<'a>(checkpoint: SignatureVerifiedCheckpoint<'a>, seal: &SealSignature) -> Result<SealedCheckpoint<'a>, CheckpointError>;  // interim only; refuses until B1 and S-S4
 pub fn checkpoint_log_id(checkpoint: &KernelCheckpoint) -> String;   // "local-log-" + signer KeyId hex
 // Every other public function of evidence_verify.rs that takes `trusted_kernel_keys: &[PublicKey]` takes `keys: &dyn RoleKeyResolver`.
 // Deleted: verify_integrity_embedded_key, verify_integrity_embedded_key_set, verify_integrity_embedded_key_predecessor.
@@ -98,7 +98,11 @@ Rules behind the API.
 - **Post-verify steps read only the verified value.** `finish_verified_evaluation` reads the security-binding flag, the aggregate and cumulative flags and the delegated-budget admission from `VerifiedCapability`, which `verify_capability_base` fills from the same token value it verified. `admit_delegated_budget` takes `&VerifiedCapability`.
 - **Identity over bodies.** `lineage.rs` compares the negotiated root and the delegation prefix by the canonical bytes of the signing bodies (`signing_body()`, `DelegationLink::body()`), not the whole signed values; each copy's signature is still verified on its own path.
 - **Domain-separated digests owned by this crate.** `checkpoint_body_sha256` becomes SHA-256(`"chio.checkpoint-body-digest.v1\0"` ‖ canonical body); the chain leaf becomes the RFC 6962 leaf hash of (`"chio.checkpoint-chain-leaf.v1\0"` ‖ canonical leaf JSON). Both change signed fields (`previous_checkpoint_sha256`, `chain_root`), so the body freeze records the two domains (the hedged-signing rule in `cutover-wave-items.md` asks the freeze to record changed digest domains). If the freeze owner refuses either, the worker stops and asks.
-- **Two results for checkpoints.** No function returns a bare success for a signature-only check: `SignatureVerifiedCheckpoint` names its level, `IntegrityOnlyCheckpoint` names a check under an untrusted key table, and `SealedCheckpoint` is the only route to archive evidence. Until B1 lands, `verify_checkpoint_seal` returns `SealDelegationUnavailable` for every seal and does not call `verify_sealed`, so the crate takes no `slh-dsa` path in its portable build yet.
+- **Two results for checkpoints.** No function returns a bare success for a signature-only check: `SignatureVerifiedCheckpoint` names its level, `IntegrityOnlyCheckpoint` names a check under an untrusted key table, and `SealedCheckpoint` is the only route to archive evidence. Until B1 and S-S4 land, `verify_checkpoint_seal` returns `SealDelegationUnavailable` for every seal and does not call `verify_sealed`, so the crate takes no `slh-dsa` path in its portable build yet.
+
+**S-S4, lead 23:27 and 23:28 ET.** The freeze supplies the core `ReceiptKeyLog` wire type and required `KernelCheckpointBody.receipt_key_log` (f1-kernel-artifacts section 5.6). Copy the full binding into the canonical body before the Checkpoint-role signature. The SLH-DSA checkpoint seal covers the very same wrapper. The enclosing receipt `tree_size` remains the batch count (`2cf155dc0e` evidence_verify.rs:1665-1674). The local display id and chain-leaf projection (lines 204-246) do not prove the binding.
+
+The two-argument seal verifier above is a refusal stub (`2cf155dc0e`:1614-1619). Replace it when enabled with a verifier requiring independent policy pins and evidence for the binding. No bare position, deserialized verification flag or caller-selected log is sufficient. Keep the portable verifier free of SQLite. Validate the signed closed tuple against the independently trusted Receipt log, the exact witnessed key-log checkpoint body hash and its checked tree size. Verify cold-root delegation, authoritative revocation state, both signatures, and the exact history proof per f1-seal section 10 before constructing `SealedCheckpoint`. Use portable proof validation with private constructors. The host supplies evidence bytes, never a verdict. A later seal can cover the exact bound checkpoint through a verified chain of checkpoint body digests and consistent Merkle history. A later tree root by itself cannot prove the earlier checkpoint body. Leave all constructors closed until the checks exist. Wave 3 still owns the artifact-level comparison and both-proof result.
 
 ### 3.2 crates/kernel/chio-kernel-core/src
 
@@ -188,7 +192,7 @@ Manifest and gates (`.kani/harnesses.toml` [V lines 49-200]):
 3. The three `verify_integrity_embedded_key*` checkpoint functions are deleted; an integrity-only check needs an explicit key table and returns a type that cannot stand in for a verified checkpoint. Callers in `chio-kernel` (wave 3) and `chio-store-sqlite` (wave 5; 15 call sites [V grep]) move to a resolver.
 4. `VerifiedCapability` carries every token value that evaluation reads after verification.
 5. `agent_id` is the subject's `KeyId` in strict hex.
-6. Log id is `local-log-<KeyId hex>`.
+6. The receipt display id is `local-log-<KeyId hex>`. The independent Receipt key-log id is derived by K7.
 7. The two checkpoint digests gain domain strings (proposed names in 3.1), recorded at the body freeze.
 8. `tests/dudect/mac_eq.rs` is deleted: it times equality of public signatures, which are not secrets, and calls the result a MAC compare. Kernel-core holds no secret and no MAC [V grep for hmac, ct_eq, subtle, zeroize, secret: none].
 9. Kani harness names stay; accept harnesses stop comparing signature bytes.
@@ -211,7 +215,7 @@ Manifest and gates (`.kani/harnesses.toml` [V lines 49-200]):
 - Checkpoint rules: statement validation (`evidence_verify.rs:1441-1507`), successor position, continuity, consistency anchoring, equivocation detection over body digests, inclusion proofs.
 - `no_std + alloc` and the wasm32 build; `#![forbid(unsafe_code)]`; the clippy denies in `lib.rs:1-14`.
 - The `revocation-view`, `fuzz`, `kani`, `std` features keep their meaning; `dudect` keeps `scope_subset`.
-- Schema ids and the content of signed bodies other than the two digest domains of 3.1.
+- Schema ids and the content of signed bodies beyond the freeze changes, including the required S-S4 `receipt_key_log` binding, signer key id and the two digest domains of 3.1.
 - No old name survives: no alias for `VerifiedCheckpoint`, `KernelKeyMismatch`, `subject_hex`, `issuer_hex`, `trusted_issuers`.
 
 ## 7. Tests
@@ -257,7 +261,9 @@ Every security property has a named negative test. A counting `Signer` double (r
 - `checkpoint_body_digest_is_domain_separated` and `checkpoint_chain_leaf_is_domain_separated` (expected values recomputed in the test with `sha2`)
 - `resigned_checkpoint_over_the_same_body_is_not_an_equivocation`
 - `integrity_check_refuses_a_key_table_entry_whose_id_does_not_match` (through w1b `KeySet`)
-- `checkpoint_seal_is_refused_until_seal_delegation_exists` (B1 interim; renamed when B1 lands)
+- `checkpoint_seal_is_refused_until_seal_delegation_exists` (B1 and S-S4 interim; replace only when both land)
+- `checkpoint_signatures_bind_the_same_receipt_key_log`: change each tuple field independently and re-sign only one of the two signatures in turn. Reject each case.
+- `checkpoint_seal_refuses_cross_log_or_unproven_history`: cover f1-seal sections 8 and 10, including same seal key and same size across two logs, swapped revoke, missing log id, stale grant, same-size fork, later head alone, wrong role and receipt batch count substitution. A valid tuple with an unequal batch count passes.
 - doc test `compile_fail`: an `IntegrityOnlyCheckpoint` cannot be passed where `SignatureVerifiedCheckpoint` is required
 
 `tests/passport_verify.rs`
@@ -313,7 +319,7 @@ The frontier workflow's `frontier` and `kani` jobs are green with the `chio-kern
 
 **Blocked on the role table or registry (w1b names no id for these; none is invented here):**
 
-- **B1. Seal-delegation statement** (same item as w2a B1). Checkpoint seals verify under a seal key the cold root delegated with scope `chio.checkpoint_statement.v1` (master plan 5.1 item 2, as ruled for w2a B3). The delegation statement has no registered id. Until it does, `verify_checkpoint_seal` refuses every seal, nothing in this crate is archive-verified, and the sealed-head inclusion type has no successful constructor.
+- **B1. Seal-delegation statement** (same item as w2a B1). Checkpoint seals verify under a seal key the cold root delegated for this exact log with scope set `{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}` (master plan 5.1 item 2, as ruled for w2a B3). B1 registration alone cannot clear S-S4. Until both checks land, `verify_checkpoint_seal` refuses every seal, nothing in this crate is archive-verified, and the sealed-head inclusion type has no successful constructor.
 - **B2. `keys` placement for capability tokens and checkpoints** (body freeze). Once delegation links carry `delegator` as a `KeyId`, the link signature (role `Subject`) can only be verified under a key from the envelope's `keys` table, re-hashed by `KeySet`. Until the freeze places that table, link verification keeps w1a's carried-key path inside `chio-core-types` (`validate_delegation_chain`, `origin/pq/w1a:.../capability/attenuation.rs:248-284` [V]), which this crate calls unchanged.
 - **B3. `chio.portable-agent-passport.v1`.** w1b refuses it with no row; no role exists to resolve its issuer. Interim in this card: pinned list, id match, verify under the pinned key, no role check. Author recommendation to the lead: delete `passport_verify.rs` and the mobile `verify_passport` binding (no production signer exists on main), or assign a role. Until ruled, the `check-self-key-verify.py` row stays as the script requires.
 
@@ -365,10 +371,10 @@ The frontier workflow's `frontier` and `kani` jobs are green with the `chio-kern
 
 ## Steward read (2026-12-12)
 
-The design is accepted. F1 to F14, the hedging findings and the author decisions are confirmed, including moving the two-proof archive type to wave 3 (kernel-core is `no_std`, and `chio-keyring` is not). The card is released to a worker when its frontier row opens; seals stay held on B1.
+The design is accepted. F1 to F14, the hedging findings and the author decisions are confirmed, including moving the two-proof archive type to wave 3 (kernel-core is `no_std`, and `chio-keyring` is not). The card is released to a worker when its frontier row opens; seals stay held on B1 and S-S4.
 
 **Rulings on the blocks:**
-- **B1.** Per the lead (2026-12-12), the seal-delegation statement is a seal-schema registration made by the cold root, not an `AuthorityRole`. Its id comes with the body freeze. Until then `verify_checkpoint_seal` refuses every seal, as written.
+- **B1.** Per the lead (2026-12-12), the seal-delegation statement is a seal-schema registration made by the cold root, not an `AuthorityRole`. Its id comes with the body freeze. Both B1 and S-S4 are required before enabling `verify_checkpoint_seal`.
 - **B2.** A body-freeze item, unchanged. Until the freeze places the `keys` table, link verification refuses, as written.
 - **B3.** `chio.portable-agent-passport.v1` falls under the lead's D1 and D2 rulings on the role table (no production signer, so delete the id and its verifier). `cards/role-table-ruled.md` carries the row. If that table classes it DELETE, this card deletes `passport_verify.rs` and the mobile `verify_passport` binding, in place of the interim. F11 then needs no fix.
 
