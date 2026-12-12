@@ -101,7 +101,7 @@ expected_counts = {
     "native global journal catalog": 10,
     "native nonce issuance custody": 1,
     "native policy clock bounds": 1,
-    "security types library": 30,
+    "security types library": 37,
     "security capability-set suspension types": 4,
     "security egress-restriction types": 2,
     "security event types": 3,
@@ -309,6 +309,13 @@ def validate(calls: dict[str, tuple[bool, list[str], list[str]]]) -> None:
             "flow exact inventory labels/counts changed without updating the contract: "
             f"expected={expected_counts!r} observed={observed_counts!r}"
         )
+    work = Path("crates/security/chio-security-types/src/work.rs").read_text(encoding="utf-8")
+    work_tests = sorted(
+        f"work::tests::{name}" for name in re.findall(r"#\[test\]\s+fn (\w+)", work)
+    )
+    declared = calls["security types library"][1]
+    if not work_tests or sorted(n for n in declared if n.startswith("work::")) != work_tests:
+        raise SystemExit("work budget tests differ from source")
     for label, (allow_filtered, _, _) in calls.items():
         if allow_filtered == (label in unfiltered):
             raise SystemExit(f"{label}: incorrect filtered-test policy")
@@ -365,6 +372,11 @@ def rejects(name: str, source: str, expected_error: str) -> None:
 
 # Run mutations through the same parser and validator as the actual script.
 # Do not replace the validator with a separate missing-label predicate.
+rejects(
+    "renamed work budget test",
+    source.replace("work::tests::errors_render_stable_codes", "work::tests::stale_name"),
+    "work budget tests differ from source",
+)
 rejects(
     "premature flow success",
     'echo "Flow security gate passed"\n' + source.replace('echo "Flow security gate passed"', ""),

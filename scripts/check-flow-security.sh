@@ -77,6 +77,13 @@ run_exact_target --label "security types library" --expected \
   recovery::identifiers::tests::effect_route_wrappers_use_the_record_identity_codec \
   recovery::product::setup_report_tests::setup_report_still_requires_ordered_time_and_a_different_writer \
   recovery::product::setup_report_tests::setup_writer_reattestation_may_outlive_the_initial_probe \
+  work::tests::a_charge_past_remaining_exhausts_and_errors \
+  work::tests::charges_subtract_exactly_and_zero_is_free_while_live \
+  work::tests::construction_accepts_one_and_exactly_the_cap \
+  work::tests::construction_rejects_zero_and_units_over_the_cap \
+  work::tests::errors_map_to_the_recovery_work_budget_category \
+  work::tests::errors_render_stable_codes \
+  work::tests::spending_the_last_unit_exhausts_and_refuses_a_zero_charge \
   -- cargo test -p chio-security-types --lib
 
 run_exact_target --label "security capability-set suspension types" --expected \
