@@ -65,6 +65,10 @@ on `main` for that preview.
 
 ### Security
 
+- `chio-fastapi`: removed the `chio_approval` decorator. It was documented as
+  requiring human approval but accepted any non-empty `X-Chio-Approval` header
+  value. Use the sidecar approval flow (`POST /approvals/submit`, then redeem
+  the returned `approval_id` in the `POST /v1/evaluate` body).
 - The emergency admin token is compared in constant time, and x402 settlement
   fails closed (#1234).
 - Receipt identity is signed at the producing boundary, and retained child

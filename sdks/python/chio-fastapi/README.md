@@ -38,9 +38,8 @@ error response.
 
 ## What is in the box
 
-- Decorators -- `chio_requires` (capability enforcement on a route),
-  `chio_approval` (human-in-the-loop approval gating), and `chio_budget`
-  (monetary or quota budget enforcement).
+- Decorators -- `chio_requires` (capability enforcement on a route) and
+  `chio_budget` (monetary or quota budget enforcement).
 - Dependencies -- `get_chio_client`, `get_chio_passthrough`,
   `get_chio_receipt`, and `get_caller_identity` for use with FastAPI's
   `Depends(...)`.

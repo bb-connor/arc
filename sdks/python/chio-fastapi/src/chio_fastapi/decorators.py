@@ -1,22 +1,15 @@
 """FastAPI route decorators for Chio capability enforcement.
 
-These decorators wrap FastAPI route handlers to evaluate Chio capabilities,
-approval requirements, and budget limits via the sidecar before the handler
-executes.
+These decorators wrap FastAPI route handlers to evaluate Chio capabilities
+and budget limits via the sidecar before the handler executes.
 
 Usage::
 
-    from chio_fastapi import chio_requires, chio_approval, chio_budget
+    from chio_fastapi import chio_requires, chio_budget
 
     @app.post("/tools/deploy")
     @chio_requires("deploy-server", "deploy", ["invoke"])
     async def deploy(request: Request):
-        ...
-
-    @app.post("/tools/transfer")
-    @chio_approval(threshold_cents=10000)
-    @chio_requires("payments", "transfer", ["invoke"])
-    async def transfer(request: Request):
         ...
 
     @app.post("/tools/query")
@@ -176,71 +169,6 @@ def chio_requires(
             "server_id": server_id,
             "tool_name": tool_name,
             "operations": ops,
-        }
-        return wrapper
-
-    return decorator
-
-
-def chio_approval(
-    threshold_cents: int = 0,
-    currency: str = "USD",
-) -> Callable[..., Any]:
-    """Decorator that requires human approval above a monetary threshold.
-
-    Must be combined with ``@chio_requires``. If the request's cost exceeds
-    ``threshold_cents``, the sidecar will require an approval token.
-
-    Parameters
-    ----------
-    threshold_cents:
-        Cost threshold in minor currency units above which approval is
-        required. Default 0 means always require approval.
-    currency:
-        ISO 4217 currency code.
-    """
-
-    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-        @functools.wraps(func)
-        async def wrapper(*args: Any, **kwargs: Any) -> Any:
-            request: Request | None = kwargs.get("request")
-            if request is None:
-                for arg in args:
-                    if isinstance(arg, Request):
-                        request = arg
-                        break
-
-            if request is None:
-                return chio_error_response(
-                    500,
-                    ChioErrorCode.INTERNAL_ERROR,
-                    "Request object not found in handler arguments",
-                )
-
-            # Check for approval token
-            approval_token = request.headers.get("x-chio-approval")
-            if not approval_token:
-                return chio_error_response(
-                    403,
-                    ChioErrorCode.APPROVAL_REQUIRED,
-                    f"Approval required for operations above {threshold_cents} {currency}",
-                    details={
-                        "threshold_cents": threshold_cents,
-                        "currency": currency,
-                    },
-                )
-
-            # Store approval metadata for downstream handlers
-            request.state.chio_approval = {
-                "token": approval_token,
-                "threshold_cents": threshold_cents,
-                "currency": currency,
-            }
-            return await func(*args, **kwargs)
-
-        wrapper._chio_approval = {  # type: ignore[attr-defined]
-            "threshold_cents": threshold_cents,
-            "currency": currency,
         }
         return wrapper
 
