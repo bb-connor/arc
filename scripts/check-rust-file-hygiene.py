@@ -355,11 +355,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=7_502,
         max_fragments=3,
     ),
-    "crates/platform/chio-store-sqlite/src/finding_market_store.rs": allow(
-        "2026-11-30",
-        "cognition finding market authority store with atomic status and sales-blocked participation fences; capped to current size until split",
-        max_lines=2_287,
-    ),
     "crates/platform/chio-store-sqlite/src/finding_challenge_store_tests.rs": allow(
         "2027-01-31",
         "cognition challenge authority store regression suite; capped to current size until split",
