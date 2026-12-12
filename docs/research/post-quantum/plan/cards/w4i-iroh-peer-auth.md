@@ -12,16 +12,21 @@ The only production mount of the iroh crate was the pheromone lane (`dispatch/ph
 - **Docs:** boundary register row 11 is deleted (MASTER-PLAN §7), and §1 and CHIO-PQ-1 §16 name two classical keys. Security-properties rows 24 to 26 close as "no iroh lane exists", pinned by the gate test.
 - **The PR body** lists every removed command, route, example and crate.
 - The cut is in OWNER-QUESTIONS item 19.
-- **QUIC after Iroh (register row 18, partial evidence).** The pruned root lock retains `quinn 0.11.9` through `reqwest 0.12.28` and `0.13.2`. The saved locked, offline Cargo trees at `6e50d02eabe1688973efac1b963c6355b139ed6c` show no active Quinn dependency in the four default-feature selections below.
+### Register row 18 | QUIC after Iroh
 
-| Package | Manifest used | Linux musl targets |
-|---|---|---|
-| `chio-cli` | `deploy/docker/chio-workspace/Cargo.toml` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
-| `chio-proof-room` | Repository root `Cargo.toml` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
+**No active Quinn dependency appeared in 12 default-feature selections** on temporary combined tree `64189963a98da98e8054e1b79717a4465ae20773`. The root lock still lists `quinn 0.11.9` through two reqwest versions. Both architectures (`aarch64` and `x86_64`) were checked for each Linux ABI below.
 
-For all four selections, inverse normal, build and feature queries for `quinn@0.11.9` exited 0 with empty stdout. The corresponding `reqwest@0.13.2` controls reached the selected package. Forward normal and build trees contained no Quinn, h3 or Iroh packages and no reqwest HTTP/3 feature.
+| Workspace | Package selection | Linux ABI | Selections |
+|---|---|---|---:|
+| CLI Docker template | `chio-cli` | musl | 2 |
+| Repository root | `chio-cli` | musl and GNU | 4 |
+| Repository root | `chio-proof-room` | musl | 2 |
+| Repository root | `chio-tee` | musl | 2 |
+| Repository root | `chio-finding-market-server` and `chio-finding-market-migrator` together | GNU | 2 |
 
-**Keep row 18 open** for the integrated graph, other targets and other feature selections. The Proof Room result covers the root workspace only. Require matching deployment evidence and steward review of any active consumer before closing the row.
+W4C checked all 36 saved locked, offline Cargo tree receipts. Every inverse query for `quinn@0.11.9` exited 0 with empty stdout. Each inverse `serde@1.0.228` control reached every selected package. Forward normal and build trees contained no Quinn, h3 or Iroh packages and no reqwest HTTP/3 feature. The earlier four musl selections at `6e50d02eab` used `reqwest@0.13.2` controls and are separate evidence.
+
+**Keep row 18 open** for the final deployment graph and untested workspaces, targets and feature sets. Proof Room used the root manifest only. The market pair ran together. Require matching deployment evidence and steward review of any active consumer before closing the row.
 
 ### Integration evidence required
 
