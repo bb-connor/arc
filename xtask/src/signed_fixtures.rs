@@ -246,7 +246,7 @@ pub(crate) const STEPS: &[Step] = &[
             "-p",
             "chio-core-types",
             "--test",
-            "protocol_primitives_generated",
+            "protocol_primitives_regenerate",
             "--",
             "--ignored",
             "--exact",
