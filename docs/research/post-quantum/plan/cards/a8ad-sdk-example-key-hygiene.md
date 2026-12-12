@@ -48,3 +48,11 @@ Second commit, the same class and the same example:
 - The unused `uuid` import is removed.
 - **Third commit (steward, 2026-12-12):** in `incident_network`, `capabilities.py` `verify_approval` verifies under the token's own `approver` key, and `executor.py:119` and `verify.py:159` pin nothing. Both consumers require a configured `trusted_approver_pk` from an independent configuration source. Neither a request nor the evidence bundle supplies the pin. Exercise both paths with a valid pinned token, a missing pin and a different signer (`approval_from_an_untrusted_approver_is_refused`).
 - **Gate widened** to all of `examples/**`. The `hello-django` `SECRET_KEY` and `internet_web3` `chio_cli.py:24` `PASSPORT_ISSUER_SEED_HEX` (a seed derived from a public string) are fixed: both come from the environment, with no default, and the code refuses to start without them. Extend `scripts/check-sdk-example-key-hygiene.py` (a507e4e539) to check `SECRET_KEY` and `*_SEED_HEX`. Regression fixtures must reject both a literal and the public-string derivation and accept a required environment lookup. Update the example launchers and docs to provision fresh values. Test missing and empty values without logging the secrets.
+
+## Bedrock development dependency review, 05:49 ET
+
+The Bedrock step on A8AD `3d9fe70715` exited 1 during dependency resolution. [Draft #2142](https://github.com/bb-connor/arc/pull/2142) at `322fb3a195` replaces only the development stub requirement with `mypy-boto3-meteringmarketplace>=1.40,<2`. The runtime dependencies are unchanged.
+
+W4C matched all eight tracked package files in each Mac archive to the corresponding Git tree. The saved CPython 3.13.5 runs passed 19 tests on #2142 and 22 on combined tree `242c37b62b`. Both resolved metering stubs 1.44.1. The combined suite adds five test names and removes two relative to standalone.
+
+W4D owns the isolated workstation follow-up after the original run finishes. Preserve the original failure. Require all 22 names from the combined test source in the XML result with no failures, errors or skips. The Mac results cover local package tests only.

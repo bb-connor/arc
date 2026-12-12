@@ -97,6 +97,21 @@ W4D's queue audit lists each of these six revisions once. Match results by commi
 
 Of 80 changed paths, 77 belong to one draft each and match the rehearsal, including deletions. Integration must preserve the combined hygiene allowlist, formal coverage changes from #2104, #2105, #2108 and #2109, and trust inventory changes from #2105, #2107, #2118 and #2133. Recheck those three shared files on the integrated revision.
 
+### Review through #2143, 05:49 ET
+
+All 35 reviewed hygiene heads match their remote PR refs. The combined rehearsal removes 38 distinct exceptions from `2949907fc5` and leaves 50 entries with unchanged caps and dates. The saved full check still exits 1. The **three expired entries** are `chio-reputation/src/lib.rs` and `creusot-core/src/lib.rs` from October, plus `chio-keyring/src/sqlite.rs` from November. Another 23 expire December 31, leaving 26 of 64 targets outside these drafts.
+
+| Draft | Independent static review | Runtime evidence pending with W4D |
+|---|---|---|
+| #2139 | All three challenge tests match. All 16 saved merge trees preserve the overlapping changes. | All 12 `federated_issue` cases with output checked for loopback skips |
+| #2140 | Both denial tests retain their bodies and gain the `deception_dispatch::` prefix. All six merges preserve the selectors. | All 10 `active_defense` cases |
+| #2141 | All 48 exports and four signed payload implementations match. The JSON witness resolves to the artifact definition. All 56 merged roots have 993 lines. | All 62 `chio-credit` library tests |
+| #2143 | All 16 helpers match after visibility and path changes. Five recovery calls and one simulation call add six trust edges with no removals. | All eight `kernel::active_response_proof::cross_binding_tests::` cases |
+
+For #2140 the standalone deception contract still fails on the same missing watermark selector as the base. Separate archive contracts passed with #2103 and D1. Neither receipt clears the standalone failure.
+
+For #2143 the 92 saved merges include 82 clean trees, nine prior conflicts and one adjacent allowlist conflict with #2133. **Keep both deletions.** On that pair alone either order gives checker SHA-256 `37fb7c5a3ee313b111ecfd9a3c92d754b4e54c9bbb998028f159126fb9b9be77`. Add #2143 to the combined trust inventory review above. The final rehearsal trust check passed. All 94 single-draft paths among 97 changed paths match the rehearsal, including deletions.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -128,7 +143,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/security/chio-cage/src/lib.rs` | 1975 / 0 | chio-cage | 2026-10-31 | no | [Draft #2109](https://github.com/bb-connor/arc/pull/2109), removal verified at `254709af57` |
 | `crates/economy/chio-settle/src/channel/tests/support.rs` | 2030 / 0 | chio-settle | 2026-10-31 | no | [Draft #2108](https://github.com/bb-connor/arc/pull/2108), removal verified at `71122123fa` |
 | `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | [Draft #2128](https://github.com/bb-connor/arc/pull/2128), removal verified at `8872de608d` |
-| `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | pending |
+| `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | [Draft #2143](https://github.com/bb-connor/arc/pull/2143), removal verified at `28bd2767e3` |
 | `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | [Draft #2130](https://github.com/bb-connor/arc/pull/2130), removal verified at `7cc146324f` |
 | `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | [Draft #2125](https://github.com/bb-connor/arc/pull/2125), removal verified at `81a9891ac3` |
 | `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | [Draft #2137](https://github.com/bb-connor/arc/pull/2137), removal verified at `de7f128bee` |
@@ -140,7 +155,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | [Draft #2138](https://github.com/bb-connor/arc/pull/2138), removal verified at `4d079c7ac7` |
 | `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | [Draft #2126](https://github.com/bb-connor/arc/pull/2126), removal verified at `d1c5c5f3c2` |
 | `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2121](https://github.com/bb-connor/arc/pull/2121), removal verified at `b4f7ca0e95` |
-| `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | pending |
+| `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | [Draft #2139](https://github.com/bb-connor/arc/pull/2139), removal verified at `9dbba4785d` |
 | `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | [Draft #2124](https://github.com/bb-connor/arc/pull/2124), removal verified at `7c4ee1ac19` |
 | `crates/platform/chio-store-sqlite/src/finding_market_store.rs` | 2287 / 0 | chio-store-sqlite | 2026-11-30 | no | [Draft #2136](https://github.com/bb-connor/arc/pull/2136), removal verified at `bbfdd3d6c2` |
 | `crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs` | 2322 / 0 | chio-transaction-passport | 2026-11-30 | no | [Draft #2132](https://github.com/bb-connor/arc/pull/2132), removal verified at `7177188d5a` |
@@ -171,7 +186,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/products/chio-cli/src/cli/chio/dispatch/pheromone/iroh_mount.rs` | 3375 / 0 | chio-cli | 2026-12-31 | yes | pending |
 | `crates/products/chio-api-protect/src/proxy/tests.rs` | 3456 / 0 | chio-api-protect | 2026-12-31 | no | pending |
 | `crates/products/chio-cli/src/cli/dispatch/proof.rs` | 3484 / 0 | chio-cli | 2026-12-31 | no | pending |
-| `crates/economy/chio-credit/src/lib.rs` | base / 1 | chio-credit | 2026-10-31 | yes | pending |
+| `crates/economy/chio-credit/src/lib.rs` | base / 1 | chio-credit | 2026-10-31 | yes | [Draft #2141](https://github.com/bb-connor/arc/pull/2141), removal verified at `e0673fc50e` |
 | `crates/guards/chio-policy/src/evaluate.rs` | base / 4 | chio-policy | 2026-12-31 | no | pending |
 | `crates/kernel/chio-kernel/src/budget_store.rs` | base / 1 | chio-kernel | 2026-10-31 | no | [Draft #2127](https://github.com/bb-connor/arc/pull/2127), removal verified at `cf3f2788e6` |
 | `crates/platform/chio-store-sqlite/src/budget_store/composite/caller_resume_tests.rs` | base / 1 | chio-store-sqlite | 2026-10-31 | no | [Draft #2119](https://github.com/bb-connor/arc/pull/2119), removal verified at `00653a32f1` |
@@ -180,7 +195,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/protocol/chio-cross-protocol/src/tests.rs` | base / 1 | chio-cross-protocol | 2026-10-31 | no | [Draft #2110](https://github.com/bb-connor/arc/pull/2110), removal verified at `6d5d139707` |
 | `crates/protocol/chio-mcp-edge/src/runtime/runtime_tests/authorization.rs` | base / 1 | chio-mcp-edge | 2026-10-31 | no | [Draft #2110](https://github.com/bb-connor/arc/pull/2110), removal verified at `6d5d139707` |
 | `crates/security/chio-quarantine/tests/state_machine.rs` | base / 1 | chio-quarantine | 2026-10-31 | no | [Draft #2117](https://github.com/bb-connor/arc/pull/2117), removal verified at `2ab749b04f` |
-| `crates/tooling/chio-conformance/tests/active_defense.rs` | base / 1 | chio-conformance | 2026-10-31 | no | pending |
+| `crates/tooling/chio-conformance/tests/active_defense.rs` | base / 1 | chio-conformance | 2026-10-31 | no | [Draft #2140](https://github.com/bb-connor/arc/pull/2140), removal verified at `fc0cd36dc4` |
 | `formal/rust-verification/creusot-core/src/lib.rs` | base / 1 | chio-creusot-core-contracts | 2026-10-31 | yes | pending |
 
 ## 5. Acceptance (per PR)
