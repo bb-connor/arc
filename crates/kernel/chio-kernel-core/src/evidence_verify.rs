@@ -7,13 +7,21 @@
 //!
 //! Statement schema: "chio.checkpoint_statement.v1"
 //!
+//! Every signature check resolves the signer's key under the `Checkpoint`
+//! role through a [`RoleKeyResolver`] and verifies under the resolved key,
+//! never under the key the statement carries. Results name their level:
+//! [`SignatureVerifiedCheckpoint`] (a trusted `Checkpoint` key signed it),
+//! [`IntegrityOnlyCheckpoint`] (a key from an untrusted table signed it), and
+//! [`SealedCheckpoint`] (the only route to archive evidence; refused until
+//! seal delegation exists). None converts into another.
+//!
 //! A caller cannot assert checkpoint verification by construction:
 //!
 //! ```compile_fail,E0451
 //! use chio_core_types::receipt::checkpoint::KernelCheckpoint;
-//! use chio_kernel_core::evidence_verify::VerifiedCheckpoint;
-//! fn assert_verified(checkpoint: &KernelCheckpoint) -> VerifiedCheckpoint<'_> {
-//!     VerifiedCheckpoint { checkpoint }
+//! use chio_kernel_core::evidence_verify::SignatureVerifiedCheckpoint;
+//! fn assert_verified(checkpoint: &KernelCheckpoint) -> SignatureVerifiedCheckpoint<'_> {
+//!     SignatureVerifiedCheckpoint { checkpoint }
 //! }
 //! ```
 
@@ -24,7 +32,10 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes};
-use chio_core_types::crypto::{verify_wrapped_bytes, PublicKey};
+use chio_core_types::crypto::{
+    ensure_schema_role, verify_wrapped_bytes, AuthorityRole, KeyId, KeyResolver, PublicKey,
+    RoleKeyResolver, RoleSigner, SealSignature, Signer,
+};
 use chio_core_types::hashing::sha256_hex;
 use chio_core_types::hashing::Hash;
 use chio_core_types::merkle::{leaf_hash, verify_consistency_proof, MerkleTree};
@@ -58,7 +69,18 @@ pub enum CheckpointError {
     Serialization(String),
     Invalid(String),
     InvalidSignature,
-    UntrustedKernelKey,
+    /// No `Checkpoint` role key (or, for an integrity check, no key in the
+    /// supplied table) is enrolled under the signer's key id.
+    UntrustedSigner,
+    /// The [`RoleSigner`] offered to [`CheckpointSigner::new`] is bound to
+    /// another role, or refused the checkpoint schema at signing.
+    RoleMismatch {
+        /// The role the signer is bound to.
+        role: AuthorityRole,
+    },
+    /// No seal-delegation statement is registered yet, so no checkpoint seal
+    /// can be verified and nothing is archive-verified.
+    SealDelegationUnavailable,
     Continuity(String),
 }
 
@@ -72,9 +94,17 @@ impl fmt::Display for CheckpointError {
             Self::InvalidSignature => {
                 formatter.write_str("checkpoint signature verification failed")
             }
-            Self::UntrustedKernelKey => {
-                formatter.write_str("checkpoint kernel key is not a trusted kernel key")
+            Self::UntrustedSigner => {
+                formatter.write_str("checkpoint signer is not a trusted checkpoint key")
             }
+            Self::RoleMismatch { role } => {
+                write!(
+                    formatter,
+                    "checkpoint signer is bound to role {role}, not checkpoint"
+                )
+            }
+            Self::SealDelegationUnavailable => formatter
+                .write_str("checkpoint seals cannot be verified: no seal delegation is registered"),
             Self::Continuity(reason) => write!(formatter, "checkpoint continuity error: {reason}"),
         }
     }
@@ -116,13 +146,12 @@ fn checkpoint_equivocation_inspection_count_for_test() -> usize {
     test_counters::CHECKPOINT_EQUIVOCATION_INSPECTION_COUNT.with(core::cell::Cell::get)
 }
 
+/// Local log identity of a checkpoint: `local-log-` followed by the
+/// signer's key id in hex. The key id is already a domain-separated digest
+/// of the key.
 #[must_use]
 pub fn checkpoint_log_id(checkpoint: &KernelCheckpoint) -> String {
-    let log_key_bytes: Vec<u8> = match checkpoint.body.kernel_key.ed25519_bytes() {
-        Ok(bytes) => bytes.to_vec(),
-        Err(_) => checkpoint.body.kernel_key.to_hex().into_bytes(),
-    };
-    format!("local-log-{}", sha256_hex(&log_key_bytes))
+    format!("local-log-{}", checkpoint.body.kernel_key.id().to_hex())
 }
 
 #[must_use]
@@ -142,11 +171,34 @@ fn checkpoint_batch_entry_count(body: &KernelCheckpointBody) -> Result<u64, Chec
         })
 }
 
-/// Return the canonical SHA-256 digest for a checkpoint body.
+/// Domain prefix of [`checkpoint_body_sha256`]. Recorded at the body freeze:
+/// `previous_checkpoint_sha256` is a signed field over this digest.
+pub const CHECKPOINT_BODY_DIGEST_DOMAIN: &[u8] = b"chio.checkpoint-body-digest.v1\0";
+
+/// Domain prefix of the checkpoint-chain leaf, hashed inside the RFC 6962
+/// leaf hash. Recorded at the body freeze: `chain_root` is a signed field
+/// over these leaves.
+pub const CHECKPOINT_CHAIN_LEAF_DOMAIN: &[u8] = b"chio.checkpoint-chain-leaf.v1\0";
+
+/// Concatenate `domain` and `bytes` into one preimage.
+fn domain_separated(domain: &[u8], bytes: &[u8]) -> Vec<u8> {
+    let mut preimage = Vec::with_capacity(domain.len().saturating_add(bytes.len()));
+    preimage.extend_from_slice(domain);
+    preimage.extend_from_slice(bytes);
+    preimage
+}
+
+/// Return the domain-separated SHA-256 digest of a checkpoint body:
+/// SHA-256([`CHECKPOINT_BODY_DIGEST_DOMAIN`] || canonical body), lowercase hex.
+/// The digest covers the body only, never the signature, so two signatures
+/// over one body give one digest.
 pub fn checkpoint_body_sha256(body: &KernelCheckpointBody) -> Result<String, CheckpointError> {
     let body_bytes =
         canonical_json_bytes(body).map_err(|e| CheckpointError::Serialization(e.to_string()))?;
-    Ok(sha256_hex(&body_bytes))
+    Ok(sha256_hex(&domain_separated(
+        CHECKPOINT_BODY_DIGEST_DOMAIN,
+        &body_bytes,
+    )))
 }
 
 /// Canonical leaf content for the checkpoint-chain commitment.
@@ -162,7 +214,8 @@ struct CheckpointChainLeaf {
     merkle_root: Hash,
 }
 
-/// RFC 6962 leaf hash of one checkpoint's chain-commitment leaf.
+/// RFC 6962 leaf hash of one checkpoint's chain-commitment leaf, over
+/// [`CHECKPOINT_CHAIN_LEAF_DOMAIN`] || canonical leaf JSON.
 pub fn checkpoint_chain_leaf_hash_from_parts(
     checkpoint_seq: u64,
     batch_start_seq: u64,
@@ -177,7 +230,10 @@ pub fn checkpoint_chain_leaf_hash_from_parts(
     };
     let leaf_bytes =
         canonical_json_bytes(&leaf).map_err(|e| CheckpointError::Serialization(e.to_string()))?;
-    Ok(leaf_hash(&leaf_bytes))
+    Ok(leaf_hash(&domain_separated(
+        CHECKPOINT_CHAIN_LEAF_DOMAIN,
+        &leaf_bytes,
+    )))
 }
 
 /// RFC 6962 leaf hash of a checkpoint body's chain-commitment leaf.
@@ -273,9 +329,9 @@ pub fn checkpoint_chain_root(chain_leaf_hashes: &[Hash]) -> Result<Hash, Checkpo
 /// Build a deterministic publication record from a signed checkpoint.
 pub fn build_checkpoint_publication(
     checkpoint: &KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointPublication, CheckpointError> {
-    let checkpoint = validate_checkpoint(checkpoint, trusted_kernel_keys)?.checkpoint();
+    let checkpoint = validate_checkpoint(checkpoint, keys)?.checkpoint();
     Ok(CheckpointPublication {
         log_id: checkpoint_log_id(checkpoint),
         schema: CHECKPOINT_PUBLICATION_SCHEMA.to_string(),
@@ -324,12 +380,12 @@ fn bind_checkpoint_publication_trust_anchor_after_validation(
 pub fn build_trust_anchored_checkpoint_publication(
     checkpoint: &KernelCheckpoint,
     trust_anchor_binding: CheckpointPublicationTrustAnchorBinding,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointPublication, CheckpointError> {
     trust_anchor_binding
         .validate()
         .map_err(|error| CheckpointError::Invalid(error.to_string()))?;
-    let publication = build_checkpoint_publication(checkpoint, trusted_kernel_keys)?;
+    let publication = build_checkpoint_publication(checkpoint, keys)?;
     bind_checkpoint_publication_trust_anchor_after_validation(publication, trust_anchor_binding)
 }
 
@@ -337,11 +393,10 @@ pub fn build_trust_anchored_checkpoint_publication(
 pub fn build_checkpoint_witness(
     checkpoint: &KernelCheckpoint,
     witness_checkpoint: &KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointWitness, CheckpointError> {
-    let checkpoint = validate_checkpoint(checkpoint, trusted_kernel_keys)?.checkpoint();
-    let witness_checkpoint =
-        validate_checkpoint(witness_checkpoint, trusted_kernel_keys)?.checkpoint();
+    let checkpoint = validate_checkpoint(checkpoint, keys)?.checkpoint();
+    let witness_checkpoint = validate_checkpoint(witness_checkpoint, keys)?.checkpoint();
 
     let checkpoint_sha256 = checkpoint_body_sha256(&checkpoint.body)?;
     let witness_checkpoint_sha256 = checkpoint_body_sha256(&witness_checkpoint.body)?;
@@ -464,9 +519,9 @@ fn build_checkpoint_consistency_proof_from_tree(
     current: &KernelCheckpoint,
     chain_leaf_hashes: &[Hash],
     chain_tree: &MerkleTree,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointConsistencyProof, CheckpointError> {
-    let (previous, current) = validate_checkpoint_pair(previous, current, trusted_kernel_keys)?;
+    let (previous, current) = validate_checkpoint_pair(previous, current, keys)?;
     let previous = ValidatedCheckpoint::after_validation(previous)?;
     let current = ValidatedCheckpoint::after_validation(current)?;
     build_checkpoint_consistency_proof_from_validated(
@@ -541,7 +596,7 @@ pub fn build_checkpoint_consistency_proof(
     previous: &KernelCheckpoint,
     current: &KernelCheckpoint,
     chain_leaf_hashes: &[Hash],
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointConsistencyProof, CheckpointError> {
     let to_size = chain_tree_size(current)?;
     if chain_leaf_hashes.len() != to_size {
@@ -553,13 +608,7 @@ pub fn build_checkpoint_consistency_proof(
         )));
     }
     let tree = MerkleTree::from_hashes(chain_leaf_hashes.to_vec())?;
-    build_checkpoint_consistency_proof_from_tree(
-        previous,
-        current,
-        chain_leaf_hashes,
-        &tree,
-        trusted_kernel_keys,
-    )
+    build_checkpoint_consistency_proof_from_tree(previous, current, chain_leaf_hashes, &tree, keys)
 }
 
 /// Verify a genesis-anchored consistency proof against two signed checkpoints.
@@ -571,14 +620,14 @@ pub fn verify_checkpoint_consistency_proof(
     previous: &KernelCheckpoint,
     current: &KernelCheckpoint,
     proof: &CheckpointConsistencyProof,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<bool, CheckpointError> {
     verify_checkpoint_consistency_proof_with_anchor(
         previous,
         current,
         proof,
         CheckpointConsistencyAnchor::Genesis,
-        trusted_kernel_keys,
+        keys,
     )
 }
 
@@ -596,9 +645,9 @@ pub fn verify_checkpoint_consistency_proof_with_anchor(
     current: &KernelCheckpoint,
     proof: &CheckpointConsistencyProof,
     anchor: CheckpointConsistencyAnchor<'_>,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<bool, CheckpointError> {
-    validate_checkpoint_predecessor(previous, current, trusted_kernel_keys)?;
+    validate_checkpoint_predecessor(previous, current, keys)?;
     let previous_log_id = checkpoint_log_id(previous);
     let current_log_id = checkpoint_log_id(current);
     if previous_log_id != current_log_id {
@@ -721,12 +770,14 @@ struct ValidatedCheckpoint<'a> {
 impl<'a> ValidatedCheckpoint<'a> {
     fn validate(
         checkpoint: &'a KernelCheckpoint,
-        trusted_kernel_keys: &[PublicKey],
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Self, CheckpointError> {
-        Self::after_validation(validate_checkpoint(checkpoint, trusted_kernel_keys)?)
+        Self::after_validation(validate_checkpoint(checkpoint, keys)?)
     }
 
-    fn after_validation(checkpoint: VerifiedCheckpoint<'a>) -> Result<Self, CheckpointError> {
+    fn after_validation(
+        checkpoint: SignatureVerifiedCheckpoint<'a>,
+    ) -> Result<Self, CheckpointError> {
         let checkpoint = checkpoint.checkpoint();
         Ok(Self {
             checkpoint,
@@ -808,10 +859,10 @@ fn detect_checkpoint_equivocation_from_validated(
 pub fn detect_checkpoint_equivocation(
     first: &KernelCheckpoint,
     second: &KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<Option<CheckpointEquivocation>, CheckpointError> {
-    let first = ValidatedCheckpoint::validate(first, trusted_kernel_keys)?;
-    let second = ValidatedCheckpoint::validate(second, trusted_kernel_keys)?;
+    let first = ValidatedCheckpoint::validate(first, keys)?;
+    let second = ValidatedCheckpoint::validate(second, keys)?;
     Ok(detect_checkpoint_equivocation_from_validated(
         &first, &second,
     ))
@@ -946,11 +997,11 @@ struct DerivedCheckpointTransparency<'a> {
 )]
 fn derive_checkpoint_transparency<'a>(
     checkpoints: &'a [KernelCheckpoint],
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<DerivedCheckpointTransparency<'a>, CheckpointError> {
     let checkpoints = checkpoints
         .iter()
-        .map(|checkpoint| ValidatedCheckpoint::validate(checkpoint, trusted_kernel_keys))
+        .map(|checkpoint| ValidatedCheckpoint::validate(checkpoint, keys))
         .collect::<Result<Vec<_>, _>>()?;
     let mut publications = checkpoints
         .iter()
@@ -1130,9 +1181,9 @@ fn derive_checkpoint_transparency<'a>(
 /// Derive publication, witness, and equivocation records from a checkpoint set.
 pub fn build_checkpoint_transparency(
     checkpoints: &[KernelCheckpoint],
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointTransparencySummary, CheckpointError> {
-    Ok(derive_checkpoint_transparency(checkpoints, trusted_kernel_keys)?.summary)
+    Ok(derive_checkpoint_transparency(checkpoints, keys)?.summary)
 }
 
 /// Validate that a checkpoint set is transparency-safe, fork-free, and
@@ -1147,7 +1198,7 @@ pub fn build_checkpoint_transparency(
 )]
 pub fn validate_checkpoint_transparency(
     checkpoints: &[KernelCheckpoint],
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointTransparencySummary, CheckpointError> {
     let mut checkpoint_seqs = BTreeSet::new();
     for checkpoint in checkpoints {
@@ -1159,7 +1210,7 @@ pub fn validate_checkpoint_transparency(
         }
     }
 
-    let derived = derive_checkpoint_transparency(checkpoints, trusted_kernel_keys)?;
+    let derived = derive_checkpoint_transparency(checkpoints, keys)?;
     let transparency = derived.summary;
     if let Some(equivocation) = transparency.equivocations.first() {
         return Err(CheckpointError::Continuity(format!(
@@ -1220,9 +1271,9 @@ pub fn validate_checkpoint_transparency(
 pub fn verify_checkpoint_transparency_records(
     checkpoints: &[KernelCheckpoint],
     supplied: &CheckpointTransparencySummary,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<CheckpointTransparencySummary, CheckpointError> {
-    let derived = validate_checkpoint_transparency(checkpoints, trusted_kernel_keys)?;
+    let derived = validate_checkpoint_transparency(checkpoints, keys)?;
     let derived_publications = derived
         .publications
         .iter()
@@ -1300,9 +1351,9 @@ pub fn verify_checkpoint_transparency_records(
 pub fn verify_checkpoint_continuity(
     previous: &KernelCheckpoint,
     current: &KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<bool, CheckpointError> {
-    match validate_checkpoint_predecessor(previous, current, trusted_kernel_keys) {
+    match validate_checkpoint_predecessor(previous, current, keys) {
         Ok(()) => Ok(true),
         Err(CheckpointError::Continuity(_)) => Ok(false),
         Err(error) => Err(error),
@@ -1326,17 +1377,78 @@ pub fn build_inclusion_proof(
     })
 }
 
-/// A checkpoint whose body carries a valid signature by its `kernel_key`.
+/// Signs checkpoint statements with a key bound to the `Checkpoint` role.
+///
+/// [`CheckpointSigner::new`] refuses a [`RoleSigner`] whose role is not
+/// [`AuthorityRole::Checkpoint`] before any key read. The `RoleSigner` also
+/// refuses, by schema digest, every wrapper outside its role at signing, so
+/// the role is checked twice by design.
+#[derive(Clone, Copy)]
+pub struct CheckpointSigner<'a> {
+    signer: &'a dyn Signer,
+}
+
+impl<'a> CheckpointSigner<'a> {
+    /// Bind `signer` for checkpoint signing. Refuses any role but
+    /// `Checkpoint`.
+    ///
+    /// # Errors
+    ///
+    /// [`CheckpointError::RoleMismatch`] when `signer.role()` is not
+    /// [`AuthorityRole::Checkpoint`].
+    pub fn new(signer: &'a RoleSigner) -> Result<Self, CheckpointError> {
+        match signer.role() {
+            AuthorityRole::Checkpoint => Ok(Self { signer }),
+            role => Err(CheckpointError::RoleMismatch { role }),
+        }
+    }
+
+    /// The signing key's public key.
+    ///
+    /// # Errors
+    ///
+    /// [`CheckpointError::Serialization`] when the signer cannot report its
+    /// key.
+    pub fn public_key(&self) -> Result<PublicKey, CheckpointError> {
+        self.signer
+            .public_key()
+            .map_err(|error| CheckpointError::Serialization(error.to_string()))
+    }
+
+    fn as_signer(&self) -> &'a dyn Signer {
+        self.signer
+    }
+}
+
+impl fmt::Debug for CheckpointSigner<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("CheckpointSigner")
+    }
+}
+
+/// A checkpoint whose body carries a valid signature by a key the caller
+/// pinned for the `Checkpoint` role.
 ///
 /// Only [`verify_checkpoint_signature`] and [`validate_checkpoint`] construct
-/// one, so a consumer that takes a `VerifiedCheckpoint` never sees an
-/// unverified statement.
+/// one, so a consumer that takes a `SignatureVerifiedCheckpoint` never sees
+/// an unverified statement. This is signature verification only: it is not
+/// archive evidence, which only a [`SealedCheckpoint`] carries.
+///
+/// An integrity-only result cannot stand in for it:
+///
+/// ```compile_fail,E0308
+/// use chio_kernel_core::evidence_verify::{IntegrityOnlyCheckpoint, SignatureVerifiedCheckpoint};
+/// fn consume(_: SignatureVerifiedCheckpoint<'_>) {}
+/// fn misuse(checkpoint: IntegrityOnlyCheckpoint<'_>) {
+///     consume(checkpoint);
+/// }
+/// ```
 #[derive(Debug, Clone, Copy)]
-pub struct VerifiedCheckpoint<'a> {
+pub struct SignatureVerifiedCheckpoint<'a> {
     checkpoint: &'a KernelCheckpoint,
 }
 
-impl<'a> VerifiedCheckpoint<'a> {
+impl<'a> SignatureVerifiedCheckpoint<'a> {
     /// The verified checkpoint statement.
     #[must_use]
     pub fn checkpoint(&self) -> &'a KernelCheckpoint {
@@ -1344,7 +1456,7 @@ impl<'a> VerifiedCheckpoint<'a> {
     }
 }
 
-impl core::ops::Deref for VerifiedCheckpoint<'_> {
+impl core::ops::Deref for SignatureVerifiedCheckpoint<'_> {
     type Target = KernelCheckpoint;
 
     fn deref(&self) -> &KernelCheckpoint {
@@ -1352,90 +1464,159 @@ impl core::ops::Deref for VerifiedCheckpoint<'_> {
     }
 }
 
-/// Verify the signature on a KernelCheckpoint.
+/// A checkpoint whose signature verified under a key from an untrusted key
+/// table (for example a `KeySet` built from the envelope's `keys` table).
 ///
-/// The signature is checked under the member of `trusted_kernel_keys` equal to
-/// the carried `kernel_key`; a carried key outside that set is refused with
-/// [`CheckpointError::UntrustedKernelKey`] before any signature check. A
-/// signature that is not over the `chio.checkpoint_statement.v1` signing
-/// wrapper of the canonical body fails with
-/// [`CheckpointError::InvalidSignature`].
-pub fn verify_checkpoint_signature<'a>(
+/// Integrity only: the table is not a trust source, so the signer is not
+/// known to be a trusted `Checkpoint` key. No conversion leads from this type
+/// to [`SignatureVerifiedCheckpoint`] or [`SealedCheckpoint`].
+#[derive(Debug, Clone, Copy)]
+pub struct IntegrityOnlyCheckpoint<'a> {
     checkpoint: &'a KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
-) -> Result<VerifiedCheckpoint<'a>, CheckpointError> {
-    #[cfg(test)]
-    test_counters::CHECKPOINT_SIGNATURE_VERIFICATION_COUNT.with(|count| {
-        count.set(count.get().saturating_add(1));
-    });
-    let trusted_kernel_key = trusted_kernel_keys
-        .iter()
-        .find(|key| **key == checkpoint.body.kernel_key)
-        .ok_or(CheckpointError::UntrustedKernelKey)?;
+}
+
+impl<'a> IntegrityOnlyCheckpoint<'a> {
+    /// The statement whose integrity was checked.
+    #[must_use]
+    pub fn checkpoint(&self) -> &'a KernelCheckpoint {
+        self.checkpoint
+    }
+}
+
+/// A signature-verified checkpoint whose seal verified under a delegated seal
+/// key: the only route to archive evidence for the receipt log.
+///
+/// [`verify_checkpoint_seal`] is its only constructor, and it refuses every
+/// seal until the seal-delegation statement is registered. Pinned role keys
+/// alone never produce one:
+///
+/// ```compile_fail,E0308
+/// use chio_core_types::crypto::RoleKeyResolver;
+/// use chio_core_types::receipt::checkpoint::KernelCheckpoint;
+/// use chio_kernel_core::evidence_verify::{validate_checkpoint, SealedCheckpoint};
+/// fn archive<'a>(
+///     checkpoint: &'a KernelCheckpoint,
+///     keys: &dyn RoleKeyResolver,
+/// ) -> SealedCheckpoint<'a> {
+///     match validate_checkpoint(checkpoint, keys) {
+///         Ok(verified) => verified,
+///         Err(_) => unreachable!(),
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct SealedCheckpoint<'a> {
+    checkpoint: SignatureVerifiedCheckpoint<'a>,
+    seal_key: KeyId,
+}
+
+impl<'a> SealedCheckpoint<'a> {
+    /// The signature-verified checkpoint the seal covers.
+    #[must_use]
+    pub fn checkpoint(&self) -> SignatureVerifiedCheckpoint<'a> {
+        self.checkpoint
+    }
+
+    /// Key id of the seal key that sealed the checkpoint.
+    #[must_use]
+    pub fn seal_key(&self) -> KeyId {
+        self.seal_key
+    }
+}
+
+/// Resolve the checkpoint signer's key under the `Checkpoint` role. A miss,
+/// or a resolver that answers with a key enrolled under another id, is
+/// [`CheckpointError::UntrustedSigner`].
+fn resolve_checkpoint_signer(
+    checkpoint: &KernelCheckpoint,
+    keys: &dyn RoleKeyResolver,
+) -> Result<PublicKey, CheckpointError> {
+    let signer_id = checkpoint.body.kernel_key.id();
+    keys.resolve(AuthorityRole::Checkpoint, &signer_id)
+        .filter(|key| key.id() == signer_id)
+        .ok_or(CheckpointError::UntrustedSigner)
+}
+
+/// Verify the statement's signature under `key`, the key the caller's table
+/// resolved, never under the key the statement carries.
+fn verify_statement_signature_under(
+    checkpoint: &KernelCheckpoint,
+    key: &PublicKey,
+) -> Result<(), CheckpointError> {
     let canonical = CanonicalBytes::from_serializable(&checkpoint.body)
         .map_err(|e| CheckpointError::Serialization(e.to_string()))?;
-    match verify_wrapped_bytes(
-        trusted_kernel_key,
-        CHECKPOINT_SCHEMA,
-        &canonical,
-        &checkpoint.signature,
-    ) {
-        Ok(()) => Ok(VerifiedCheckpoint { checkpoint }),
+    match verify_wrapped_bytes(key, CHECKPOINT_SCHEMA, &canonical, &checkpoint.signature) {
+        Ok(()) => Ok(()),
         Err(chio_core_types::Error::SignatureRejected) => Err(CheckpointError::InvalidSignature),
         Err(error) => Err(CheckpointError::Serialization(error.to_string())),
     }
 }
 
-/// Validate a single checkpoint statement signed by a trusted kernel key.
+/// Verify the signature on a KernelCheckpoint.
+///
+/// The signer's key id is resolved under the `Checkpoint` role through
+/// `keys`; a miss is refused with [`CheckpointError::UntrustedSigner`]
+/// before any signature check. The signature is then checked under the
+/// resolved key. A signature that is not over the
+/// `chio.checkpoint_statement.v1` signing wrapper of the canonical body fails
+/// with [`CheckpointError::InvalidSignature`].
+pub fn verify_checkpoint_signature<'a>(
+    checkpoint: &'a KernelCheckpoint,
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignatureVerifiedCheckpoint<'a>, CheckpointError> {
+    #[cfg(test)]
+    test_counters::CHECKPOINT_SIGNATURE_VERIFICATION_COUNT.with(|count| {
+        count.set(count.get().saturating_add(1));
+    });
+    let resolved = resolve_checkpoint_signer(checkpoint, keys)?;
+    ensure_schema_role(CHECKPOINT_SCHEMA, AuthorityRole::Checkpoint)
+        .map_err(|error| CheckpointError::Invalid(error.to_string()))?;
+    verify_statement_signature_under(checkpoint, &resolved)?;
+    Ok(SignatureVerifiedCheckpoint { checkpoint })
+}
+
+/// Validate a single checkpoint statement signed by a trusted `Checkpoint`
+/// role key.
 pub fn validate_checkpoint<'a>(
     checkpoint: &'a KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
-) -> Result<VerifiedCheckpoint<'a>, CheckpointError> {
+    keys: &dyn RoleKeyResolver,
+) -> Result<SignatureVerifiedCheckpoint<'a>, CheckpointError> {
     validate_checkpoint_statement(checkpoint)?;
-    verify_checkpoint_signature(checkpoint, trusted_kernel_keys)
+    verify_checkpoint_signature(checkpoint, keys)
 }
 
-/// Validates the statement under the kernel key it carries. Integrity only:
-/// the carried key is never a trust source, so a caller that acts on the
-/// result binds `body.kernel_key` to a trusted kernel key first.
-pub fn verify_integrity_embedded_key(
-    checkpoint: &KernelCheckpoint,
-) -> Result<VerifiedCheckpoint<'_>, CheckpointError> {
-    validate_checkpoint(
-        checkpoint,
-        core::slice::from_ref(&checkpoint.body.kernel_key),
-    )
+/// Validate the statement and verify its signature under the key `keys`
+/// holds for the signer's id. Integrity only: `keys` is an untrusted table
+/// (for example a `KeySet` built from the envelope's `keys` table, which
+/// re-hashes every key to its id), so the result says the statement is
+/// intact and signed by the named key, not that the key is trusted.
+pub fn verify_checkpoint_integrity<'a>(
+    checkpoint: &'a KernelCheckpoint,
+    keys: &dyn KeyResolver,
+) -> Result<IntegrityOnlyCheckpoint<'a>, CheckpointError> {
+    validate_checkpoint_statement(checkpoint)?;
+    let signer_id = checkpoint.body.kernel_key.id();
+    let key = keys
+        .resolve(&signer_id)
+        .filter(|key| key.id() == signer_id)
+        .ok_or(CheckpointError::UntrustedSigner)?;
+    verify_statement_signature_under(checkpoint, &key)?;
+    Ok(IntegrityOnlyCheckpoint { checkpoint })
 }
 
-/// Validates every checkpoint under the kernel key it carries and returns the
-/// distinct carried keys. Integrity only: a caller that acts on the result
-/// binds the returned keys to trusted kernel keys first.
-pub fn verify_integrity_embedded_key_set(
-    checkpoints: &[KernelCheckpoint],
-) -> Result<Vec<PublicKey>, CheckpointError> {
-    let mut carried: Vec<PublicKey> = Vec::new();
-    for checkpoint in checkpoints {
-        verify_integrity_embedded_key(checkpoint)?;
-        if !carried.contains(&checkpoint.body.kernel_key) {
-            carried.push(checkpoint.body.kernel_key.clone());
-        }
-    }
-    Ok(carried)
-}
-
-/// Validates a predecessor link with each checkpoint verified under the kernel
-/// key it carries, so a link across a kernel key rotation is accepted.
-/// Integrity only: a caller that acts on the result binds both carried keys
-/// to trusted kernel keys first.
-pub fn verify_integrity_embedded_key_predecessor(
-    predecessor: &KernelCheckpoint,
-    checkpoint: &KernelCheckpoint,
-) -> Result<(), CheckpointError> {
-    let carried = [
-        predecessor.body.kernel_key.clone(),
-        checkpoint.body.kernel_key.clone(),
-    ];
-    validate_checkpoint_predecessor(predecessor, checkpoint, &carried)
+/// Verify a checkpoint seal and return archive evidence.
+///
+/// A seal verifies under a seal key the cold root delegated for
+/// `chio.checkpoint_statement.v1`. That delegation statement has no
+/// registered id yet, so this function refuses every seal with
+/// [`CheckpointError::SealDelegationUnavailable`] and verifies nothing.
+/// Until it changes, nothing in this crate is archive-verified.
+pub fn verify_checkpoint_seal<'a>(
+    checkpoint: SignatureVerifiedCheckpoint<'a>,
+    seal: &SealSignature,
+) -> Result<SealedCheckpoint<'a>, CheckpointError> {
+    let _ = (checkpoint, seal);
+    Err(CheckpointError::SealDelegationUnavailable)
 }
 
 fn validate_checkpoint_statement(checkpoint: &KernelCheckpoint) -> Result<(), CheckpointError> {
@@ -1554,18 +1735,24 @@ fn validate_checkpoint_successor_position(
 pub fn validate_checkpoint_predecessor(
     predecessor: &KernelCheckpoint,
     checkpoint: &KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CheckpointError> {
-    validate_checkpoint_pair(predecessor, checkpoint, trusted_kernel_keys).map(|_| ())
+    validate_checkpoint_pair(predecessor, checkpoint, keys).map(|_| ())
 }
 
 fn validate_checkpoint_pair<'a>(
     predecessor: &'a KernelCheckpoint,
     checkpoint: &'a KernelCheckpoint,
-    trusted_kernel_keys: &[PublicKey],
-) -> Result<(VerifiedCheckpoint<'a>, VerifiedCheckpoint<'a>), CheckpointError> {
-    let predecessor = validate_checkpoint(predecessor, trusted_kernel_keys)?;
-    let checkpoint = validate_checkpoint(checkpoint, trusted_kernel_keys)?;
+    keys: &dyn RoleKeyResolver,
+) -> Result<
+    (
+        SignatureVerifiedCheckpoint<'a>,
+        SignatureVerifiedCheckpoint<'a>,
+    ),
+    CheckpointError,
+> {
+    let predecessor = validate_checkpoint(predecessor, keys)?;
+    let checkpoint = validate_checkpoint(checkpoint, keys)?;
     let predecessor_sha256 = checkpoint_body_sha256(&predecessor.body)?;
     validate_checkpoint_predecessor_link(&predecessor, &predecessor_sha256, &checkpoint)?;
     Ok((predecessor, checkpoint))

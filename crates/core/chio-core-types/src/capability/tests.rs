@@ -1695,7 +1695,6 @@ fn attenuation_serde_roundtrip() {
 
 // ----- `delegate` mint helper -----------------------------------
 
-#[cfg(feature = "delegation")]
 fn delegate_parent_token(
     parent_kp: &Arc<Keypair>,
     subject_kp: &Keypair,
@@ -1714,6 +1713,177 @@ fn delegate_parent_token(
         aggregate_invocation_budget: None,
     };
     CapabilityToken::sign(body, &capability_signer(parent_kp)).unwrap()
+}
+
+// Authenticate deliberately inconsistent inputs without relying on the
+// issuance API, which refuses to mint them.
+fn resign_and_verify_capability_body(
+    issuer: &Arc<Keypair>,
+    token: &mut CapabilityToken,
+) -> Result<()> {
+    use crate::crypto::{sign_wrapped_for_identity, verify_wrapped};
+
+    let pin = issuer.public_key();
+    let body = token.signing_body();
+    let (outcome, _) = sign_wrapped_for_identity(
+        &capability_signer(issuer),
+        &pin,
+        CHIO_CAPABILITY_SCHEMA,
+        &body,
+    )?;
+    token.signature = outcome.signature;
+    verify_wrapped(&pin, CHIO_CAPABILITY_SCHEMA, &body, &token.signature)
+}
+
+#[test]
+fn signed_header_checks_follow_signature_verification() -> Result<()> {
+    let (issuer, original) = bac573_capability_token(100, 200);
+    let pin = issuer.public_key();
+    assert!(original.verify_signature_at(&pin, 150)?);
+    for (id, issued_at, expires_at, expected) in [
+        ("", 100, 200, "capability id must not be empty"),
+        (
+            original.id.as_str(),
+            160,
+            160,
+            "capability issuance must precede expiry",
+        ),
+        (
+            original.id.as_str(),
+            160,
+            155,
+            "capability issuance must precede expiry",
+        ),
+    ] {
+        let mut token = original.clone();
+        token.id = id.to_string();
+        token.issued_at = issued_at;
+        token.expires_at = expires_at;
+        assert!(!token.verify_signature(&pin)?);
+        assert!(!token.verify_signature_at(&pin, 150)?);
+
+        resign_and_verify_capability_body(&issuer, &mut token)?;
+        assert!(matches!(
+            token.validate_ordinary_delegation(),
+            Err(Error::AttenuationViolation { reason }) if reason == expected
+        ));
+        for result in [
+            token.verify_signature(&pin),
+            token.verify_signature_at(&pin, 150),
+        ] {
+            assert!(
+                matches!(result, Err(Error::AttenuationViolation { reason }) if reason == expected)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ordinary_scope_requires_the_independent_pin_for_direct_and_plain_linked_tokens() -> Result<()> {
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Keypair::generate();
+    let authorized = plain_delegation_scope();
+    let pin = scope_hash(&authorized)?;
+    let other = scope_hash(&ChioScope::default())?;
+    let direct = delegate_parent_token(&issuer, &subject, authorized.clone(), 100, 200);
+    let linked = sign_plain_delegation(&issuer, &subject.public_key(), authorized)?;
+    assert!(matches!(
+        direct.validate_hop_declarations(&direct),
+        Err(Error::DelegationChainBroken { reason }) if reason == "a signed transition requires a delegation link"
+    ));
+    for token in [direct, linked] {
+        assert!(token.verify_signature(&issuer.public_key())?);
+        token.validate_ordinary_scope(&pin)?;
+        assert!(matches!(
+            token.validate_ordinary_scope(&other),
+            Err(Error::AttenuationViolation { reason }) if reason.contains("pinned issuer scope")
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_hop_checks_both_expiry_declarations_against_parent_and_child() -> Result<()> {
+    let issuer = Arc::new(Keypair::generate());
+    let delegator = Arc::new(Keypair::generate());
+    let subject = Keypair::generate().public_key().id();
+    let authorized = plain_delegation_scope();
+    let pin = scope_hash(&authorized)?;
+    let parent = delegate_parent_token(&issuer, &delegator, authorized, 100, 200);
+    assert!(parent.verify_signature(&issuer.public_key())?);
+    parent.validate_ordinary_scope(&pin)?;
+    let scope = make_scope(vec![make_grant("srv", "tool", vec![Operation::Invoke])]);
+    let proof = AttenuationProof {
+        parent_scope_hash: pin.clone(),
+        child_scope_hash: scope_hash(&scope)?,
+        normalized_subset_proof: compute_attenuation_witness(&parent.scope, &scope)?,
+    };
+    let steps = |new_expires_at| vec![Attenuation::ShortenExpiry { new_expires_at }];
+    let link = |bound| {
+        DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: parent.id.clone(),
+                delegator: parent.subject,
+                delegatee: subject,
+                attenuations: steps(bound),
+                timestamp: 120,
+                scope_hash: pin.clone(),
+                aggregate_budget: None,
+                cumulative_approval: None,
+            },
+            &subject_signer(&delegator),
+        )
+    };
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body: CapabilityTokenBody {
+                id: "cap-child".to_string(),
+                issuer: parent.issuer,
+                subject,
+                scope,
+                issued_at: 120,
+                expires_at: 180,
+                delegation_chain: vec![link(180)?],
+                aggregate_invocation_budget: None,
+            },
+            caveats: vec![],
+            scope_attenuations: steps(200),
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        },
+        delegator_keys(&[delegator.public_key()]),
+        &capability_signer(&issuer),
+    )?;
+    assert!(child.verify_signature(&issuer.public_key())?);
+    child.validate_ordinary_scope(&pin)?;
+    assert!(matches!(
+        child.validate_ordinary_scope(&scope_hash(&child.scope)?),
+        Err(Error::DelegationChainBroken { reason }) if reason.contains("scope_hash does not match trust root")
+    ));
+    child.validate_hop_declarations(&parent)?;
+
+    // One party's valid declaration cannot excuse the other party's
+    // bound below the signed child expiry or above the parent expiry.
+    for (bound, expected) in [
+        (179, "declared ShortenExpiry step"),
+        (201, "attenuation step extends expiry"),
+    ] {
+        for (link_bound, leaf_bound) in [(bound, 180), (200, bound)] {
+            let mut candidate = child.clone();
+            let signed_link = link(link_bound)?;
+            assert!(signed_link.verify_signature(&delegator.public_key())?);
+            candidate.delegation_chain = vec![signed_link];
+            candidate.scope_attenuations = Some(steps(leaf_bound));
+            resign_and_verify_capability_body(&issuer, &mut candidate)?;
+            assert!(candidate.verify_signature(&issuer.public_key())?);
+            assert!(matches!(
+                candidate.validate_hop_declarations(&parent),
+                Err(Error::AttenuationViolation { reason }) if reason.contains(expected)
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "delegation")]

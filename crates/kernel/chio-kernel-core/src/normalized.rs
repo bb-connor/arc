@@ -15,6 +15,7 @@ use chio_core_types::capability::{
     },
     token::CapabilityToken,
 };
+use chio_core_types::crypto::KeyId;
 use serde::{Deserialize, Serialize};
 
 use crate::capability_verify::VerifiedCapability;
@@ -301,8 +302,10 @@ impl NormalizedScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NormalizedCapability {
     pub id: String,
-    pub issuer_hex: String,
-    pub subject_hex: String,
+    /// Issuer key id.
+    pub issuer: KeyId,
+    /// Subject key id.
+    pub subject: KeyId,
     pub scope: NormalizedScope,
     pub issued_at: u64,
     pub expires_at: u64,
@@ -350,8 +353,8 @@ impl TryFrom<&CapabilityToken> for NormalizedCapability {
     fn try_from(capability: &CapabilityToken) -> Result<Self, Self::Error> {
         Ok(Self {
             id: capability.id.clone(),
-            issuer_hex: capability.issuer.to_hex(),
-            subject_hex: capability.subject.to_hex(),
+            issuer: capability.issuer,
+            subject: capability.subject,
             scope: NormalizedScope::try_from(&capability.scope)?,
             issued_at: capability.issued_at,
             expires_at: capability.expires_at,
@@ -366,8 +369,8 @@ impl TryFrom<&VerifiedCapability> for NormalizedVerifiedCapability {
         Ok(Self {
             capability: NormalizedCapability {
                 id: verified.id().to_string(),
-                issuer_hex: verified.issuer_hex().to_string(),
-                subject_hex: verified.subject_hex().to_string(),
+                issuer: verified.issuer(),
+                subject: verified.subject(),
                 scope: NormalizedScope::try_from(verified.scope())?,
                 issued_at: verified.issued_at(),
                 expires_at: verified.expires_at(),
@@ -676,7 +679,12 @@ fn unsupported_constraint_name(constraint: &Constraint) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_has_atomic = "ptr"))]
+    use alloc::boxed::Box as Shared;
+    #[cfg(target_has_atomic = "ptr")]
+    use alloc::sync::Arc as Shared;
     use alloc::vec;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 
     fn grant(constraints: Vec<Constraint>) -> ToolGrant {
         ToolGrant {
@@ -834,12 +842,14 @@ mod tests {
             agent_id: "agent-1".to_string(),
             arguments: serde_json::json!({"path":"/tmp/demo.txt"}),
         };
-        let issuer = chio_core_types::Keypair::generate();
+        let issuer = Keypair::generate();
+        let issuer_pin = issuer.public_key();
+        let subject = Keypair::generate().public_key().id();
         let token = chio_core_types::capability::token::CapabilityToken::sign(
             chio_core_types::capability::token::CapabilityTokenBody {
                 id: "cap-1".to_string(),
-                subject: chio_core_types::Keypair::generate().public_key(),
-                issuer: issuer.public_key(),
+                subject,
+                issuer: issuer_pin.id(),
                 scope: ChioScope {
                     grants: vec![grant(vec![Constraint::PathPrefix("/tmp".to_string())])],
                     resource_grants: vec![],
@@ -850,12 +860,18 @@ mod tests {
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            &issuer,
+            &RoleSigner::new(AuthorityRole::Capability, Shared::new(issuer)),
         )
         .expect("signed fixture");
-        let verified =
-            crate::verify_capability(&token, &[issuer.public_key()], &crate::FixedClock::new(15))
-                .expect("verified fixture");
+        let keys = crate::test_keys::PinnedRoleKeys::pinned(
+            AuthorityRole::Capability,
+            [issuer_pin.clone()],
+        );
+        let verified = crate::verify_capability(&token, &keys, &crate::FixedClock::new(15))
+            .expect("verified fixture");
+        let projected = NormalizedCapability::try_from(&token).expect("token projection");
+        assert_eq!(projected.issuer, issuer_pin.id());
+        assert_eq!(projected.subject, subject);
         let verdict = EvaluationVerdict {
             verdict: Verdict::Allow,
             reason: None,
@@ -868,6 +884,14 @@ mod tests {
 
         assert_eq!(normalized.request.request_id, "req-1");
         assert_eq!(normalized.verdict, NormalizedVerdict::Allow);
+        assert_eq!(
+            normalized
+                .verified
+                .as_ref()
+                .expect("verified projection")
+                .capability,
+            projected
+        );
         assert_eq!(
             normalized
                 .verified

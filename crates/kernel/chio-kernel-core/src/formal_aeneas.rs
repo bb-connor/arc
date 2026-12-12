@@ -185,20 +185,42 @@ pub fn inclusion_step(index: u64, size: u64) -> InclusionStep {
     }
 }
 
+/// Seconds an issuer's clock may run ahead of the verifier's clock.
+///
+/// Applied to not-before (`issued_at`) only, never to expiry: a token is
+/// accepted from `issued_at - NOT_BEFORE_SKEW_SECS` and refused at or after
+/// `expires_at`. It is a fixed protocol constant, not a setting. Aeneas
+/// extracts it, and the Creusot contracts, the Kani reference predicates and
+/// the Lean model state the same value (30).
+pub const NOT_BEFORE_SKEW_SECS: u64 = 30;
+
+// The contracts below write `now.saturating_add(NOT_BEFORE_SKEW_SECS)` out as
+// `min(now + 30, u64::MAX)`.
 #[cfg_attr(
     chio_creusot_contracts,
-    ensures(now@ < issued_at@ ==> result == 1u8)
+    ensures(
+        (if now@ + 30 <= u64::MAX@ { now@ + 30 } else { u64::MAX@ }) < issued_at@
+            ==> result == 1u8
+    )
 )]
 #[cfg_attr(
     chio_creusot_contracts,
-    ensures(issued_at@ <= now@ && expires_at@ <= now@ ==> result == 2u8)
+    ensures(
+        issued_at@ <= (if now@ + 30 <= u64::MAX@ { now@ + 30 } else { u64::MAX@ })
+            && expires_at@ <= now@
+            ==> result == 2u8
+    )
 )]
 #[cfg_attr(
     chio_creusot_contracts,
-    ensures(issued_at@ <= now@ && now@ < expires_at@ ==> result == 0u8)
+    ensures(
+        issued_at@ <= (if now@ + 30 <= u64::MAX@ { now@ + 30 } else { u64::MAX@ })
+            && now@ < expires_at@
+            ==> result == 0u8
+    )
 )]
 pub fn classify_time_window_code(now: u64, issued_at: u64, expires_at: u64) -> u8 {
-    if now < issued_at {
+    if now.saturating_add(NOT_BEFORE_SKEW_SECS) < issued_at {
         1
     } else if now >= expires_at {
         2
@@ -209,7 +231,10 @@ pub fn classify_time_window_code(now: u64, issued_at: u64, expires_at: u64) -> u
 
 #[cfg_attr(
     chio_creusot_contracts,
-    ensures(result == (issued_at@ <= now@ && now@ < expires_at@))
+    ensures(result == (
+        issued_at@ <= (if now@ + 30 <= u64::MAX@ { now@ + 30 } else { u64::MAX@ })
+            && now@ < expires_at@
+    ))
 )]
 pub fn time_window_valid(now: u64, issued_at: u64, expires_at: u64) -> bool {
     classify_time_window_code(now, issued_at, expires_at) == 0
@@ -442,5 +467,57 @@ mod reservation_ledger_tests {
             retained: 0,
         };
         assert_eq!(ledger_apply(invalid_input, 2, 1), (invalid_input, false));
+    }
+}
+
+#[cfg(test)]
+mod time_window_tests {
+    use super::*;
+
+    const ISSUED_AT: u64 = 1000;
+    const EXPIRES_AT: u64 = 2000;
+
+    #[test]
+    fn not_before_skew_is_thirty_seconds() {
+        assert_eq!(NOT_BEFORE_SKEW_SECS, 30);
+    }
+
+    #[test]
+    fn token_is_valid_within_the_not_before_skew() {
+        assert_eq!(classify_time_window_code(970, ISSUED_AT, EXPIRES_AT), 0);
+        assert_eq!(classify_time_window_code(999, ISSUED_AT, EXPIRES_AT), 0);
+        assert!(time_window_valid(970, ISSUED_AT, EXPIRES_AT));
+    }
+
+    #[test]
+    fn token_is_refused_beyond_the_not_before_skew() {
+        assert_eq!(classify_time_window_code(969, ISSUED_AT, EXPIRES_AT), 1);
+        assert_eq!(classify_time_window_code(0, ISSUED_AT, EXPIRES_AT), 1);
+        assert!(!time_window_valid(969, ISSUED_AT, EXPIRES_AT));
+    }
+
+    #[test]
+    fn expiry_gets_no_skew() {
+        assert_eq!(classify_time_window_code(1999, ISSUED_AT, EXPIRES_AT), 0);
+        assert_eq!(classify_time_window_code(2000, ISSUED_AT, EXPIRES_AT), 2);
+        assert_eq!(classify_time_window_code(2001, ISSUED_AT, EXPIRES_AT), 2);
+        assert!(!time_window_valid(2000, ISSUED_AT, EXPIRES_AT));
+    }
+
+    #[test]
+    fn not_before_skew_saturates_at_u64_max() {
+        assert_eq!(classify_time_window_code(u64::MAX, u64::MAX, u64::MAX), 2);
+        assert_eq!(
+            classify_time_window_code(u64::MAX - 30, u64::MAX, u64::MAX),
+            0
+        );
+        assert_eq!(
+            classify_time_window_code(u64::MAX - 31, u64::MAX, u64::MAX),
+            1
+        );
+        assert_eq!(
+            classify_time_window_code(u64::MAX - 1, u64::MAX, u64::MAX),
+            0
+        );
     }
 }

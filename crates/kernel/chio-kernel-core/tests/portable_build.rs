@@ -13,17 +13,37 @@ use chio_core_types::capability::{
     scope::{ChioScope, Constraint, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use chio_core_types::crypto::{
+    AuthorityRole, Keypair, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
+};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_core_types::receipt::{
     body::ChioReceiptBody, decision::Decision, decision::ToolCallAction, kinds::TrustLevel,
 };
+use chio_kernel_core::receipts::ReceiptSigner;
 use chio_kernel_core::{
     evaluate, sign_receipt, sign_receipt_relaying_trusted_body, sign_receipt_with_handle,
     verify_capability, CapabilityError, EvaluateInput, FixedClock, Guard, GuardContext,
     KernelCoreError, PortableToolCallRequest, ReceiptSigningError, Verdict,
 };
 use serde_json::json;
+
+#[path = "support/role_keys.rs"]
+mod role_keys;
+use role_keys::{capability_signer, PinnedRoleKeys};
+
+/// A `Receipt`-role signer over `keypair`.
+fn receipt_role_signer(keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone()))
+}
+
+/// The issuer pinned for the `Capability` role.
+fn capability_keys(issuer: &Keypair) -> PinnedRoleKeys {
+    PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()])
+}
 
 const ISSUED_AT: u64 = 1_700_000_000;
 const EXPIRES_AT: u64 = 1_700_100_000;
@@ -53,15 +73,15 @@ fn make_capability_with_constraints(
     };
     let body = CapabilityTokenBody {
         id: "cap-1".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at: ISSUED_AT,
         expires_at: EXPIRES_AT,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer).unwrap()
+    CapabilityToken::sign(body, &capability_signer(issuer)).unwrap()
 }
 
 fn make_attenuated_capability(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
@@ -100,8 +120,8 @@ fn make_attenuated_capability(subject: &Keypair, issuer: &Keypair) -> Capability
     };
     let body = CapabilityTokenBody {
         id: "cap-attenuated-evaluate".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child_scope,
         issued_at: ISSUED_AT,
         expires_at: EXPIRES_AT,
@@ -116,7 +136,7 @@ fn make_attenuated_capability(subject: &Keypair, issuer: &Keypair) -> Capability
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .unwrap()
 }
@@ -126,7 +146,7 @@ fn make_request(subject: &Keypair) -> PortableToolCallRequest {
         request_id: "req-1".to_string(),
         tool_name: "echo".to_string(),
         server_id: "srv-a".to_string(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         arguments: serde_json::json!({"msg": "hello"}),
     }
 }
@@ -182,14 +202,14 @@ fn evaluate_allow_path() {
     let capability = make_capability(&subject, &issuer);
     let request = make_request(&subject);
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let allow_guard = AllowGuard;
     let guards: Vec<&dyn Guard> = vec![&allow_guard];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -207,13 +227,13 @@ fn evaluate_rejects_attenuated_capability_without_trust_root_binding() {
     let capability = make_attenuated_capability(&subject, &issuer);
     let request = make_request(&subject);
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -233,14 +253,14 @@ fn evaluate_deny_on_guard() {
     let capability = make_capability(&subject, &issuer);
     let request = make_request(&subject);
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let deny_guard = DenyGuard;
     let guards: Vec<&dyn Guard> = vec![&deny_guard];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -258,14 +278,14 @@ fn evaluate_deny_on_guard_error() {
     let capability = make_capability(&subject, &issuer);
     let request = make_request(&subject);
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let error_guard = ErrorGuard;
     let guards: Vec<&dyn Guard> = vec![&error_guard];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -285,13 +305,13 @@ fn evaluate_out_of_scope() {
     let mut request = make_request(&subject);
     request.tool_name = "unknown-tool".to_string();
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -314,13 +334,13 @@ fn evaluate_enforces_path_prefix_constraint() {
     let mut request = make_request(&subject);
     request.arguments = serde_json::json!({"path": "/workspace/unsafe/file.txt"});
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -346,13 +366,13 @@ fn evaluate_rejects_path_traversal_against_path_prefix_constraint() {
     let mut request = make_request(&subject);
     request.arguments = serde_json::json!({"path": "/workspace/safe/../secret.txt"});
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -373,13 +393,13 @@ fn evaluate_rejects_sibling_prefix_match_for_path_constraint() {
     let mut request = make_request(&subject);
     request.arguments = serde_json::json!({"path": "/workspace/safeX/file.txt"});
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -401,13 +421,13 @@ fn evaluate_fails_closed_on_unsupported_constraint() {
     );
     let request = make_request(&subject);
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -432,8 +452,8 @@ fn resolve_matching_grants_fails_closed_when_target_match_has_unsupported_constr
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![
                     ToolGrant {
@@ -467,7 +487,7 @@ fn resolve_matching_grants_fails_closed_when_target_match_has_unsupported_constr
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
 
@@ -497,8 +517,8 @@ fn resolve_matching_grants_ignores_unsupported_constraints_on_unrelated_grants()
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![
                     ToolGrant {
@@ -532,7 +552,7 @@ fn resolve_matching_grants_ignores_unsupported_constraints_on_unrelated_grants()
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
 
@@ -555,13 +575,13 @@ fn evaluate_expired_capability() {
     let capability = make_capability(&subject, &issuer);
     let request = make_request(&subject);
     let clock = FixedClock::new(EXPIRES_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -578,15 +598,15 @@ fn evaluate_subject_mismatch() {
     let issuer = Keypair::generate();
     let capability = make_capability(&subject, &issuer);
     let mut request = make_request(&subject);
-    request.agent_id = Keypair::generate().public_key().to_hex();
+    request.agent_id = Keypair::generate().public_key().id().to_hex();
     let clock = FixedClock::new(ISSUED_AT + 1);
-    let trusted = [issuer.public_key()];
+    let keys = capability_keys(&issuer);
     let guards: Vec<&dyn Guard> = vec![];
 
     let verdict = evaluate(EvaluateInput {
         request: &request,
         capability: &capability,
-        trusted_issuers: &trusted,
+        keys: &keys,
         clock: &clock,
         guards: &guards,
         session_filesystem_roots: None,
@@ -605,14 +625,16 @@ fn verify_capability_untrusted_issuer() {
     let capability = make_capability(&subject, &issuer);
     let clock = FixedClock::new(ISSUED_AT + 1);
 
-    let err = verify_capability(&capability, &[other.public_key()], &clock).unwrap_err();
+    let keys = capability_keys(&other);
+    let err = verify_capability(&capability, &keys, &clock).unwrap_err();
     assert_eq!(err, CapabilityError::UntrustedIssuer);
 }
 
 #[test]
-fn sign_receipt_with_backend() {
+fn sign_receipt_with_receipt_role_signer() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     let body = ChioReceiptBody {
         id: "rcpt-1".to_string(),
@@ -634,18 +656,19 @@ fn sign_receipt_with_backend() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
 
-    let receipt = sign_receipt_relaying_trusted_body(body, &backend).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    let receipt = sign_receipt_relaying_trusted_body(body, &signer).unwrap();
+    assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
 }
 
 #[test]
 fn sign_receipt_preserves_signed_body_fields() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     let body = ChioReceiptBody {
         id: "rcpt-preserve-1".to_string(),
@@ -670,13 +693,13 @@ fn sign_receipt_preserves_signed_body_fields() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: Some("tenant-a".to_string()),
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
 
-    let receipt = sign_receipt_relaying_trusted_body(body.clone(), &backend).unwrap();
+    let receipt = sign_receipt_relaying_trusted_body(body.clone(), &signer).unwrap();
 
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
     // body.id is the content-addressed hash assigned by signing (verify_signature
     // re-derives and checks it); the caller-supplied id becomes the signing nonce.
     assert_eq!(receipt.body().capability_id, body.capability_id);
@@ -688,10 +711,11 @@ fn sign_receipt_preserves_signed_body_fields() {
 }
 
 #[test]
-fn sign_receipt_rejects_kernel_key_mismatch() {
+fn sign_receipt_rejects_signer_key_mismatch() {
     let keypair = Keypair::generate();
     let other_keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair);
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     let body = ChioReceiptBody {
         id: "rcpt-mismatch-1".to_string(),
@@ -713,23 +737,19 @@ fn sign_receipt_rejects_kernel_key_mismatch() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: other_keypair.public_key(),
-        bbs_projection_version: None,
+        signer: other_keypair.public_key().id(),
+        subject: None,
     };
 
-    let error = sign_receipt_relaying_trusted_body(body, &backend).unwrap_err();
+    let error = sign_receipt_relaying_trusted_body(body, &signer).unwrap_err();
     assert_eq!(
         error,
-        chio_kernel_core::ReceiptSigningError::KernelKeyMismatch
+        chio_kernel_core::ReceiptSigningError::SignerKeyMismatch
     );
 }
 
-#[test]
-fn sign_receipt_signature_changes_when_economic_authorization_changes() {
-    let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
-
-    let mut body = ChioReceiptBody {
+fn economic_body(keypair: &Keypair, cost_charged: u64) -> ChioReceiptBody {
+    ChioReceiptBody {
         id: "rcpt-economic-1".to_string(),
         timestamp: ISSUED_AT,
         capability_id: "cap-economic-1".to_string(),
@@ -753,8 +773,8 @@ fn sign_receipt_signature_changes_when_economic_authorization_changes() {
                     "economic_mode": "metered_hold_capture",
                     "budget": {
                         "currency": "USD",
-                        "cost_charged": 230,
-                        "budget_remaining": 770,
+                        "cost_charged": cost_charged,
+                        "budget_remaining": 1000 - cost_charged,
                         "budget_total": 1000
                     }
                 }
@@ -762,30 +782,39 @@ fn sign_receipt_signature_changes_when_economic_authorization_changes() {
         })),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
-    };
+        signer: keypair.public_key().id(),
+        subject: None,
+    }
+}
 
-    let original = sign_receipt_relaying_trusted_body(body.clone(), &backend).unwrap();
-    body.metadata = Some(json!({
-        "governed_transaction": {
-            "economic_authorization": {
-                "version": "v1",
-                "economic_mode": "metered_hold_capture",
-                "budget": {
-                    "currency": "USD",
-                    "cost_charged": 231,
-                    "budget_remaining": 769,
-                    "budget_total": 1000
-                }
-            }
-        }
-    }));
-    let changed = sign_receipt_relaying_trusted_body(body, &backend).unwrap();
+/// Two receipts that differ only in their economic authorization each verify
+/// over their own body, and neither signature verifies over the other body.
+#[test]
+fn receipt_signature_verifies_only_over_its_own_body() {
+    let keypair = Keypair::generate();
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
+    let pinned = keypair.public_key();
 
-    assert!(original.verify_integrity_embedded_key().unwrap());
-    assert!(changed.verify_integrity_embedded_key().unwrap());
-    assert_ne!(original.signature.to_hex(), changed.signature.to_hex());
+    let original =
+        sign_receipt_relaying_trusted_body(economic_body(&keypair, 230), &signer).unwrap();
+    let changed =
+        sign_receipt_relaying_trusted_body(economic_body(&keypair, 231), &signer).unwrap();
+
+    assert!(original.verify_signature(&pinned).unwrap());
+    assert!(changed.verify_signature(&pinned).unwrap());
+
+    let mut original_body_changed_signature = original.clone();
+    original_body_changed_signature.signature = changed.signature.clone();
+    assert!(!original_body_changed_signature
+        .verify_signature(&pinned)
+        .unwrap_or(false));
+
+    let mut changed_body_original_signature = changed.clone();
+    changed_body_original_signature.signature = original.signature.clone();
+    assert!(!changed_body_original_signature
+        .verify_signature(&pinned)
+        .unwrap_or(false));
 }
 
 /// Build a money-touching receipt body whose `content_hash` field is set
@@ -812,8 +841,8 @@ fn wysiwys_body(keypair: &Keypair, content_hash: String) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     }
 }
 
@@ -826,7 +855,8 @@ fn wysiwys_body(keypair: &Keypair, content_hash: String) -> ChioReceiptBody {
 #[test]
 fn sign_receipt_with_handle_rejects_render_a_sign_b() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     // Content A is what was actually evaluated and shown to the human.
     let content_a = json!({"transfer": {"to": "alice", "amount": 5}});
@@ -842,7 +872,7 @@ fn sign_receipt_with_handle_rejects_render_a_sign_b() {
     );
     let body = wysiwys_body(&keypair, hash_b.clone());
 
-    let error = sign_receipt_with_handle(body, &backend, handle).unwrap_err();
+    let error = sign_receipt_with_handle(body, &signer, handle).unwrap_err();
     match error {
         ReceiptSigningError::ContentHashMismatch {
             recomputed,
@@ -866,7 +896,8 @@ fn sign_receipt_with_handle_rejects_render_a_sign_b() {
 #[test]
 fn sign_receipt_with_handle_accepts_matching_content_and_binds_recomputed_hash() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     let content = json!({"transfer": {"to": "alice", "amount": 5}});
     let handle = ReceiptSigningHandle::from_content(&content).unwrap();
@@ -875,11 +906,11 @@ fn sign_receipt_with_handle_accepts_matching_content_and_binds_recomputed_hash()
     // Honest caller: the body's content_hash is the hash of the real content.
     let body = wysiwys_body(&keypair, recomputed.clone());
 
-    let receipt = sign_receipt_with_handle(body, &backend, handle).unwrap();
+    let receipt = sign_receipt_with_handle(body, &signer, handle).unwrap();
 
     // The signature verifies and the signed receipt carries exactly the
     // recomputed hash -- the signed bytes correspond to the canonical content.
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
     assert_eq!(receipt.content_hash, recomputed);
     let expected = chio_core_types::crypto::sha256_hex(
         &chio_core_types::canonical::canonical_json_bytes(&content).unwrap(),
@@ -892,7 +923,8 @@ fn sign_receipt_with_handle_accepts_matching_content_and_binds_recomputed_hash()
 #[test]
 fn sign_receipt_with_handle_is_fail_closed_on_any_mismatch() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     let content = json!({"ok": true});
     let handle = ReceiptSigningHandle::from_content(&content).unwrap();
@@ -900,7 +932,7 @@ fn sign_receipt_with_handle_is_fail_closed_on_any_mismatch() {
     // Body claims an all-zero hash that does not match the real content.
     let body = wysiwys_body(&keypair, "0".repeat(64));
 
-    let error = sign_receipt_with_handle(body, &backend, handle).unwrap_err();
+    let error = sign_receipt_with_handle(body, &signer, handle).unwrap_err();
     assert!(matches!(
         error,
         ReceiptSigningError::ContentHashMismatch { .. }
@@ -918,7 +950,8 @@ fn sign_receipt_with_handle_is_fail_closed_on_any_mismatch() {
 #[test]
 fn sign_receipt_production_path_rejects_render_a_sign_b() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     // Content A is what was actually evaluated/rendered to the human; the
     // production signer is handed the exact canonical bytes of A.
@@ -937,7 +970,7 @@ fn sign_receipt_production_path_rejects_render_a_sign_b() {
     // canonical content of A.
     let body = wysiwys_body(&keypair, hash_b.clone());
 
-    let error = sign_receipt(body, &backend, &canonical_a).unwrap_err();
+    let error = sign_receipt(body, &signer, &canonical_a).unwrap_err();
     match error {
         ReceiptSigningError::ContentHashMismatch {
             recomputed,
@@ -959,7 +992,8 @@ fn sign_receipt_production_path_rejects_render_a_sign_b() {
 #[test]
 fn sign_receipt_production_path_accepts_matching_content() {
     let keypair = Keypair::generate();
-    let backend = chio_core_types::crypto::Ed25519Backend::new(keypair.clone());
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
 
     let content = json!({"transfer": {"to": "alice", "amount": 5}});
     let canonical = chio_core_types::canonical::canonical_json_bytes(&content).unwrap();
@@ -968,8 +1002,211 @@ fn sign_receipt_production_path_accepts_matching_content() {
     // Honest caller: the body's content_hash is the hash of the real content.
     let body = wysiwys_body(&keypair, recomputed.clone());
 
-    let receipt = sign_receipt(body, &backend, &canonical).unwrap();
+    let receipt = sign_receipt(body, &signer, &canonical).unwrap();
 
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
     assert_eq!(receipt.content_hash, recomputed);
+}
+
+/// A `Signer` double that counts every call and signs with a real key.
+struct CountingSigner {
+    inner: Keypair,
+    public_key_calls: AtomicUsize,
+    sign_calls: AtomicUsize,
+}
+
+impl CountingSigner {
+    fn new(inner: Keypair) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            public_key_calls: AtomicUsize::new(0),
+            sign_calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn public_key_calls(&self) -> usize {
+        self.public_key_calls.load(Ordering::SeqCst)
+    }
+
+    fn sign_calls(&self) -> usize {
+        self.sign_calls.load(Ordering::SeqCst)
+    }
+}
+
+impl Signer for CountingSigner {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        self.public_key_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.inner.public_key())
+    }
+
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+        self.sign_calls.fetch_add(1, Ordering::SeqCst);
+        Signer::sign(&self.inner, message)
+    }
+}
+
+#[test]
+fn receipt_signer_with_a_non_receipt_role_is_refused_before_signing() {
+    for role in [
+        AuthorityRole::Dispatch,
+        AuthorityRole::Capability,
+        AuthorityRole::Checkpoint,
+    ] {
+        let counting = CountingSigner::new(Keypair::generate());
+        let role_signer = RoleSigner::new(role, counting.clone());
+
+        let error = ReceiptSigner::new(&role_signer).unwrap_err();
+
+        assert_eq!(error, ReceiptSigningError::RoleMismatch { role });
+        assert_eq!(counting.public_key_calls(), 0, "role {role}");
+        assert_eq!(counting.sign_calls(), 0, "role {role}");
+    }
+}
+
+#[test]
+fn receipt_content_mismatch_precedes_key_lookup_on_direct_and_handle_paths() {
+    let keypair = Keypair::generate();
+    let counting = CountingSigner::new(keypair.clone());
+    let role_signer = RoleSigner::new(AuthorityRole::Receipt, counting.clone());
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
+    let other = Keypair::generate();
+
+    let content = json!({"amount": 5});
+    let canonical = chio_core_types::canonical::canonical_json_bytes(&content).unwrap();
+    let handle = || ReceiptSigningHandle::from_content(&content).unwrap();
+    let hash = chio_core_types::crypto::sha256_hex(&canonical);
+    let claimed = chio_core_types::crypto::sha256_hex(br#"{"amount":6}"#);
+    let mismatch = ReceiptSigningError::ContentHashMismatch {
+        recomputed: hash.clone(),
+        claimed: claimed.clone(),
+    };
+
+    // Both fields are wrong. Neither entry point may contact the signer.
+    let bad_body = || wysiwys_body(&other, claimed.clone());
+    assert_eq!(
+        sign_receipt(bad_body(), &signer, &canonical).unwrap_err(),
+        mismatch
+    );
+    assert_eq!(
+        sign_receipt_with_handle(bad_body(), &signer, handle()).unwrap_err(),
+        mismatch
+    );
+    assert_eq!(counting.public_key_calls(), 0);
+    assert_eq!(counting.sign_calls(), 0);
+
+    // Correcting only the hash permits key lookup, but no signature.
+    let wrong_key = wysiwys_body(&other, hash.clone());
+    assert_eq!(
+        sign_receipt_with_handle(wrong_key, &signer, handle()).unwrap_err(),
+        ReceiptSigningError::SignerKeyMismatch
+    );
+    assert!(counting.public_key_calls() > 0);
+    assert_eq!(counting.sign_calls(), 0);
+
+    let body = wysiwys_body(&keypair, hash);
+    let receipt = sign_receipt_with_handle(body, &signer, handle()).unwrap();
+    assert_eq!(counting.sign_calls(), 1);
+    assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
+}
+
+#[test]
+fn receipt_body_naming_another_signer_is_refused_before_signing() {
+    let counting = CountingSigner::new(Keypair::generate());
+    let role_signer = RoleSigner::new(AuthorityRole::Receipt, counting.clone());
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
+    let other = Keypair::generate();
+
+    let content = json!({"transfer": {"to": "alice", "amount": 5}});
+    let canonical = chio_core_types::canonical::canonical_json_bytes(&content).unwrap();
+    let hash = chio_core_types::crypto::sha256_hex(&canonical);
+
+    let error = sign_receipt(wysiwys_body(&other, hash.clone()), &signer, &canonical).unwrap_err();
+    assert_eq!(error, ReceiptSigningError::SignerKeyMismatch);
+
+    let error =
+        sign_receipt_relaying_trusted_body(wysiwys_body(&other, hash), &signer).unwrap_err();
+    assert_eq!(error, ReceiptSigningError::SignerKeyMismatch);
+
+    assert_eq!(counting.sign_calls(), 0);
+}
+
+/// The relay path is reachable only through a `ReceiptSigner`, which a
+/// non-`Receipt` role cannot become; and the role signer itself refuses the
+/// receipt schema for every other role, so the core signing path refuses too.
+#[test]
+fn relay_path_refuses_a_non_receipt_role() {
+    let keypair = Keypair::generate();
+    for role in [
+        AuthorityRole::Dispatch,
+        AuthorityRole::Capability,
+        AuthorityRole::Checkpoint,
+    ] {
+        let counting = CountingSigner::new(keypair.clone());
+        let role_signer = RoleSigner::new(role, counting.clone());
+
+        assert_eq!(
+            ReceiptSigner::new(&role_signer).unwrap_err(),
+            ReceiptSigningError::RoleMismatch { role }
+        );
+
+        let body = economic_body(&keypair, 230);
+        let error = chio_core_types::receipt::body::ChioReceipt::sign(body, &role_signer)
+            .expect_err("a non-receipt role signer must not sign a receipt");
+        assert!(
+            matches!(
+                error,
+                chio_core_types::Error::RoleRefusedSchema { role: refused } if refused == role
+            ),
+            "role {role}: {error:?}"
+        );
+        assert_eq!(counting.sign_calls(), 0, "role {role}");
+    }
+}
+
+#[test]
+fn sign_receipt_returns_a_signature_that_verifies_under_the_signer() {
+    let keypair = Keypair::generate();
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
+
+    let content = json!({"transfer": {"to": "alice", "amount": 5}});
+    let canonical = chio_core_types::canonical::canonical_json_bytes(&content).unwrap();
+    let hash = chio_core_types::crypto::sha256_hex(&canonical);
+
+    let receipt = sign_receipt(wysiwys_body(&keypair, hash), &signer, &canonical).unwrap();
+
+    assert_eq!(receipt.signer, keypair.public_key().id());
+    assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
+    let other = Keypair::generate();
+    assert!(matches!(
+        receipt.verify_signature(&other.public_key()),
+        Err(chio_core_types::Error::SignerKeyMismatch)
+    ));
+}
+
+/// Hedged signing: two signatures over one body are both valid. Identity is
+/// the body, never the signature bytes.
+#[test]
+fn two_signatures_over_one_receipt_body_both_verify() {
+    let keypair = Keypair::generate();
+    let role_signer = receipt_role_signer(&keypair);
+    let signer = ReceiptSigner::new(&role_signer).unwrap();
+    let pinned = keypair.public_key();
+
+    let first = sign_receipt_relaying_trusted_body(economic_body(&keypair, 230), &signer).unwrap();
+    let second = sign_receipt_relaying_trusted_body(economic_body(&keypair, 230), &signer).unwrap();
+
+    assert!(first.verify_signature(&pinned).unwrap());
+    assert!(second.verify_signature(&pinned).unwrap());
+    assert_eq!(first.id, second.id);
+    assert_eq!(
+        chio_core_types::canonical::canonical_json_bytes(&first.body()).unwrap(),
+        chio_core_types::canonical::canonical_json_bytes(&second.body()).unwrap()
+    );
+
+    // Each signature also verifies over the other copy, because the bodies
+    // are the same body.
+    let mut swapped = first.clone();
+    swapped.signature = second.signature.clone();
+    assert!(swapped.verify_signature(&pinned).unwrap());
 }
