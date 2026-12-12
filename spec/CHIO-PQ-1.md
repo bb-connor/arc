@@ -655,10 +655,19 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.threshold-approval-proposal.v1`;
   `chio.budget-snapshot-anchor-commitment.v1`;
   `chio.cluster-budget-anchor-signature.v1`; `chio.broker-capability.v1`;
-  `chio.reputation-credential.v1`.
+  `chio.reputation-credential.v1`; `chio.market.claim-payout-instruction.v1`;
+  `chio.market.claim-settlement-instruction.v1`;
+  `chio.credit.capital-instruction.v1`; `chio.credit.capital-allocation.v1`;
+  `chio.credit.loss-lifecycle.v1`; `chio.market.pricing-authority.v1`;
+  `chio.market.auto-bind.v1`; `chio.market.claim-adjudication.v1`;
+  `chio.underwriting.decision.v1`. The last nine move money or decide (they
+  set prices, bind cover, award amounts and grant underwriting), so they stay
+  on Capability, by lead ruling under the facts-versus-decisions principle
+  (test `money_moving_instructions_stay_on_capability`). Whether decisions
+  and payouts get their own role is owner question 9.
   `chio.authority-lifecycle.v1` covers every transition except `Recover`.
   The trust service's reports, credit records and liability-market records
-  are TrustServiceAttestation ids (section 9.36).
+  that attest facts are TrustServiceAttestation ids (section 9.36).
 - **Finding-market purchase:** `chio.marketplace.ask-response.v1`, signed
   by the seller (`POST /v1/findings/{id}/purchase`).
 - **Key holder:** The capability authority (the current capability issuer)
@@ -896,11 +905,9 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.clearing.settlement-reconciliation.v1`;
   `chio.clearing.zero-dispatch-proof.v1`;
   `chio.clearing.zero-intent-reconciliation.v1`;
-  `chio.commerce.escrow-acceptance.v1`; `chio.commerce.event-log.v1`;
+  `chio.commerce.escrow-acceptance.v1`;
   `chio.commerce.federation-trust-bundle.v1`;
-  `chio.commerce.mandate-allowance-ledger.v1`;
-  `chio.commerce.order-context.v1`; `chio.commerce.order-passport.v1`;
-  `chio.commerce.payment-lifecycle.v1`; `chio.commerce.protocol-payload.v1`;
+  `chio.commerce.payment-lifecycle.v1`;
   `chio.commerce.provider-discovery-snapshot.v1`;
   `chio.commerce.provider-passport.v1`;
   `chio.commerce.provider-selection-report.v1`;
@@ -968,10 +975,6 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.outcome.pricing.v1`; `chio.outcome.sla.v1`;
   `chio.passport-verifier-policy.v1`; `chio.registry.listing.v1`;
   `chio.release-qualification-manifest.v1`; `chio.sd.presentation.v1`; `chio.stop-operator-config-approval.v1`;
-  `chio.transaction.claim-set.v1`; `chio.transaction.evidence-graph.v1`;
-  `chio.transaction.runtime-security-report.v1`;
-  `chio.transaction.verifier-policy.v1`;
-  `chio.transaction.verifier-report.v1`;
   `chio.web3-bond-release-key-offer.v1`;
   `chio.web3-escrow-release-key-offer.v1`.
   `chio.sd.presentation.v1`, `chio.web3-escrow-release-key-offer.v1` and
@@ -1125,7 +1128,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
     single-use nonce is durable before the grant, its action class is a closed
     enum, and it expires at most 15 minutes after `issued_at`, with the
     30-second not-before allowance and no allowance on expiry. One key signs it;
-    a quorum is owner question 20. Until that gate is built, destructive
+    a quorum is owner question 22. Until that gate is built, destructive
     admission refuses with `DestructiveAdmissionGateUnavailable`.
   - The cage policy trust root, and the pinned root policy key.
   - `chio.treaty-epoch.v1`: the authority key pinned for that verifier and
@@ -1271,6 +1274,48 @@ evidence that `chio proof`, the proof room, selective disclosure, the
 transaction passport and agent web interop read. `chio.lineage.signed-subgraph.v1`
 keeps its name; its body carries no signature member.
 
+The following ids are also registry kind `unsigned-body`, by lead ruling
+(freeze tranche 2): their bodies survive and nothing signs them.
+
+- Agent web: `chio.agent-web.external-projection-manifest.v1`,
+  `chio.agent-web.interop-verifier-report.v1`.
+- Anchoring and settlement: `chio.anchor-inclusion-proof.v1`,
+  `chio.anchor-proof-bundle.v1`, `chio.public-settlement-verifier-report.v1`,
+  `chio.web3-settlement-dispatch.v1`,
+  `chio.web3-settlement-execution-receipt.v1`,
+  `chio.oracle-conversion-evidence.v1`. An anchor inclusion proof is a
+  composite of a signed receipt, a signed checkpoint statement and a chain
+  anchor; its trust comes from those members.
+- Enterprise export: `chio.enterprise.control-evidence-map.v1`,
+  `chio.enterprise.data-governance-report.v1`,
+  `chio.enterprise.telemetry-projection.v1`.
+- Proof room and proof evidence: `chio.proof-room.fixture-catalog.v1`,
+  `chio.proof-room.fixture-root-catalog.v1`,
+  `chio.proof-room.verifier-report.v1`,
+  `chio.proof.docker-quickstart-evidence.v1`,
+  `chio.proof.first-run.command-log.v1`, `chio.proof.release-truth.v1`.
+- Policy, digests and transparency: `chio.policy.bundle.v1`,
+  `chio.request.digest.v1`, `chio.response.digest.v1`,
+  `chio.transparency.receipt-inclusion-proof.v1`.
+- Workflow preflight: `chio.workflow.preflight-plan.v1`,
+  `chio.workflow.preflight-report.v1`.
+- Transaction passport: `chio.transaction.claim-set.v1`,
+  `chio.transaction.evidence-graph.v1`,
+  `chio.transaction.verifier-policy.v1`,
+  `chio.transaction.verifier-report.v1`,
+  `chio.transaction.runtime-security-report.v1`.
+- Commerce: `chio.commerce.order-context.v1`, `chio.commerce.event-log.v1`,
+  `chio.commerce.mandate-allowance-ledger.v1`,
+  `chio.commerce.protocol-payload.v1`, `chio.commerce.order-passport.v1`.
+
+An unsigned body is never evidence of a signed fact. A verifier report's
+`verdict` member is display only: a consumer re-runs verification over the
+signed members it covers and uses that result, and refuses a report whose
+verdict differs from the recomputed one (test
+`tampered_verdict_in_an_unsigned_report_is_not_trusted`, per consumer).
+Signing any unsigned-body id is refused (test
+`signing_an_unsigned_body_id_is_refused`, card w1b).
+
 The quorum roster `chio.quorum.roster.v1` and the roster link
 `chio.quorum.roster-link.v1`, the verified approval set
 `chio.verified-approval-set.v1` and the key-log sync response
@@ -1289,7 +1334,6 @@ signer and verifier code of each id is removed with it.
 A body of `chio.authority-lifecycle.v1` with transition `Recover` is also
 refused (section 9.12).
 
-- **Price oracle evidence.** `chio.oracle-conversion-evidence.v1`.
 - **Signed security events and decoy watermarks.**
   `chio.signed-security-event.v1`, `chio.signed-watermark-envelope.v1`.
 - **Trace observation.** `chio.trace-observation.v1`. The command
@@ -1334,12 +1378,7 @@ refused (section 9.12).
 - **Capability proof, guard decision and proof-room evidence.**
   `chio.capability.proof.v1`, `chio.proof.first-run.capability-proof.v1`,
   `chio.guard.decision.v1`, `chio.proof.first-run.guard-report.v1`,
-  `chio.proof-room.receipt-evidence.v1`, `chio.trust.root.v1`,
-  `chio.proof-room.fixture-catalog.v1`,
-  `chio.proof-room.fixture-root-catalog.v1`,
-  `chio.proof-room.verifier-report.v1`,
-  `chio.proof.docker-quickstart-evidence.v1`,
-  `chio.proof.first-run.command-log.v1`, `chio.proof.release-truth.v1`. The
+  `chio.proof-room.receipt-evidence.v1`, `chio.trust.root.v1`. The
   governed action graph keeps only its trust-roots node (section 9.31). The
   proof room survives: its receipt coverage uses `chio.receipt.v1` under the
   trusted Receipt set (section 9.1).
@@ -1374,12 +1413,9 @@ refused (section 9.12).
   `chio.iroh.revocation-signer-endorsement.v1`,
   `chio.iroh.transport-endorsement.v1`. Chio has no iroh transport, and the
   dependency gates ban the iroh packages (section 14).
-- **Web3 settlement and anchoring.** `chio.web3-settlement-dispatch.v1`,
-  `chio.web3-settlement-execution-receipt.v1`,
-  `chio.web3-settlement-proof-bundle.v1`,
-  `chio.public-settlement-verifier-report.v1`, `chio.settlement-closure.v1`,
-  `chio.anchor_batch.v1`, `chio.anchor-inclusion-proof.v1`,
-  `chio.anchor-proof-bundle.v1`.
+- **Web3 settlement and anchoring.**
+  `chio.web3-settlement-proof-bundle.v1`, `chio.settlement-closure.v1`,
+  `chio.anchor_batch.v1`.
 - **Economic continuity and obligation status.**
   `chio.economy.anchor-view.v1`, `chio.economy.effect-dispatch-commit.v1`,
   `chio.economy.state-batch.v1`, `chio.obligation.status-proof.v1`.
@@ -1401,19 +1437,17 @@ refused (section 9.12).
   `chio.attest.selective-disclosure-proof.v1`,
   `chio.bbs-projection.manifest.v1`, `chio.crypto.verification-context.v1`,
   `chio.lineage.frontier-signature.v1`,
-  `chio.transparency.inclusion-proof.v1`,
-  `chio.transparency.receipt-inclusion-proof.v1`, `chio.trust.key-state.v1`.
-  Their replacement is the live id `chio.sd.presentation.v1`, signed under
+  `chio.transparency.inclusion-proof.v1`, `chio.trust.key-state.v1`.
+  `chio.crypto.verification-context.v1`, `chio.trust.key-state.v1` and
+  `chio.transparency.inclusion-proof.v1` become unsigned bodies instead if
+  their bodies survive the BBS deletion in `chio-selective-disclosure`
+  (card w3-sweep, Step 1). Their replacement is the live id `chio.sd.presentation.v1`, signed under
   Subject (section 9.19).
 - **Enterprise and regulatory export.** `chio.enterprise.approval-case.v1`,
-  `chio.enterprise.control-evidence-map.v1`,
-  `chio.enterprise.data-governance-report.v1`,
   `chio.enterprise.evidence-export-bundle.v1`,
-  `chio.enterprise.telemetry-projection.v1`,
   `chio.regulatory.receipt-export.v1`, `chio.comptroller.surface-report.v1`.
 - **Agent web and AG-UI.** `chio.agent-web-proof-envelope.v1`,
-  `chio.agent-web.external-projection-manifest.v1`,
-  `chio.agent-web.interop-verifier-report.v1`, `chio.ag-ui-receipt.v1`.
+  `chio.ag-ui-receipt.v1`.
 - **Trust market.** `chio.trust.reputation-import-report.v1`,
   `chio.trust.scorecard-snapshot.v1`.
 - **Runtime attestation descriptors and replay audit.**
@@ -1438,11 +1472,8 @@ refused (section 9.12).
   `chio.risk.comptroller-report.v1`, `chio.risk.guarantee-decision.v1`
   (D2: verified in production, signed only by the proof fixture generator).
   The `chio proof verify` branches that check them go with them.
-- **Policy, digest, lineage, revocation-request and workflow preflight tags.**
-  `chio.policy.bundle.v1`, `chio.request.digest.v1`,
-  `chio.response.digest.v1`, `chio.request_lineage_record.v1`,
-  `chio.revocation-request.v1`, `chio.workflow.preflight-plan.v1`,
-  `chio.workflow.preflight-report.v1`.
+- **Lineage record and revocation-request tags.**
+  `chio.request_lineage_record.v1`, `chio.revocation-request.v1`.
 
 **Exempt payload types.** `chio.proof-room.bundle.v1` is not a wrapper schema
 id and has no signed-registry row. It is the DSSE payloadType of the
@@ -1469,28 +1500,25 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 - **Schema ids:** `chio.behavioral-feed.v1`;
   `chio.credit.exposure-ledger.v1`; `chio.credit.scorecard.v1`;
   `chio.credit.bond.v1`; `chio.credit.facility.v1`;
-  `chio.credit.loss-lifecycle.v1`; `chio.credit.provider-risk-package.v1`;
-  `chio.credit.capital-book.v1`; `chio.credit.capital-instruction.v1`;
-  `chio.credit.capital-allocation.v1`; `chio.market.auto-bind.v1`;
-  `chio.market.bound-coverage.v1`; `chio.market.claim-adjudication.v1`;
-  `chio.market.claim-dispute.v1`; `chio.market.claim-package.v1`;
-  `chio.market.claim-payout-instruction.v1`;
-  `chio.market.claim-payout-receipt.v1`; `chio.market.claim-response.v1`;
-  `chio.market.claim-settlement-instruction.v1`;
-  `chio.market.claim-settlement-receipt.v1`; `chio.market.placement.v1`;
-  `chio.market.pricing-authority.v1`; `chio.market.provider.v1`;
+  `chio.credit.provider-risk-package.v1`; `chio.credit.capital-book.v1`;
+  `chio.market.bound-coverage.v1`; `chio.market.claim-dispute.v1`;
+  `chio.market.claim-package.v1`; `chio.market.claim-payout-receipt.v1`;
+  `chio.market.claim-response.v1`; `chio.market.claim-settlement-receipt.v1`;
+  `chio.market.placement.v1`; `chio.market.provider.v1`;
   `chio.market.quote-request.v1`; `chio.market.quote-response.v1`;
   `chio.runtime-attestation.appraisal-report.v1`;
   `chio.runtime-attestation.appraisal-result.v1`;
-  `chio.underwriting.decision.v1`; `chio.underwriting.policy-input.v1`;
+  `chio.underwriting.policy-input.v1`;
   `chio.portable-negative-event.v1`; `chio.portable-reputation-summary.v1`;
   `chio.public-discovery-transparency.v1`; `chio.public-issuer-discovery.v1`;
   `chio.public-verifier-discovery.v1`.
-  The first 29 are the ids of card `f2-trust-service-capability.md` (F-10,
-  S-TS5). The last five publish discovery and reputation facts
-  under the trust service's public authority key and mint nothing (card
-  f2-control-plane-registry, sections 3.2 to 3.8). All moved from Capability
-  by lead ruling (freeze tranche 2).
+  These 25 ids are attesting facts: 20 from card
+  `f2-trust-service-capability.md` (F-10, S-TS5) and five discovery and
+  reputation facts published under the trust service's public authority key
+  (card f2-control-plane-registry, sections 3.2 to 3.8). All moved from
+  Capability by lead ruling (freeze tranche 2). Ids that move money or
+  decide (prices, cover, awards, underwriting) stay on Capability (section
+  9.3).
 - **Key holder:** The trust-service authority key
   (`load_behavioral_feed_signing_keypair`). The role signs the trust
   service's signed facts: reports, credit records and the liability-market
@@ -2146,7 +2174,7 @@ rules are [HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 6.1 and
 The following are not part of Chio. An implementation MUST refuse them where
 they could appear, and MUST NOT contain code that reads them.
 
-- Ed25519 keys and signatures (except boundary row 11).
+- Ed25519 keys and signatures, with no exception.
 - The Ed25519 + ML-DSA-65 hybrid and every `hybrid:` encoding.
 - ML-DSA-44 and ML-DSA-65.
 - ECDSA P-256 and P-384 signatures by Chio keys (except boundary row 12).
