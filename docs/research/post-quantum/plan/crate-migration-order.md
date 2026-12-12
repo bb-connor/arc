@@ -33,12 +33,12 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 | `w3e` | 3 | 3 | 50 | S | card written |
 | `w3r` | 3 | 1 | 65 | M | card written |
 | `w3x` | 3 | 2 | 74 | M | card written |
-| `w4-guards` | 4 | 5 | 123 | M | to write |
-| `w4-kernel` | 4 | 2 | 111 | M | to write |
-| `w4-platform` | 4 | 10 | 235 | M | to write |
-| `w4-protocol` | 4 | 20 | 370 | L | to write |
-| `w4-sweep` | 4 | 16 | 172 | M | to write |
-| `w4-trust` | 4 | 5 | 62 | M | to write |
+| `w4-guards` | 4 | 5 | 123 | M | card written |
+| `w4-kernel` | 4 | 2 | 111 | M | card written |
+| `w4-platform` | 4 | 10 | 235 | M | card written |
+| `w4-protocol` | 4 | 20 | 370 | L | card written |
+| `w4-sweep` | 4 | 16 | 172 | M | card written |
+| `w4-trust` | 4 | 5 | 62 | M | card written |
 | `w4i` | 4 | 1 | 62 | M | card written |
 | `w5-control-plane` | 5 | 1 | 695 | L | to write |
 | `w5-security` | 5 | 1 | 249 | M | to write |
@@ -48,7 +48,7 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 | `w6-cli` | 6 | 1 | 544 | L | to write |
 | `w6-products` | 6 | 6 | 94 | M | to write |
 | `w6-protocol` | 6 | 2 | 109 | M | to write |
-| `w6-sweep` | 6 | 2 | 11 | XS | to write |
+| `w6-sweep` | 6 | 2 | 11 | XS | card written |
 
 ## Crates in topological order
 

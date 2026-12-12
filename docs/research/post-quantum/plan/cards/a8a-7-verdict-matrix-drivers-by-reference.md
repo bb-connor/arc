@@ -111,7 +111,7 @@ These are the fields the cross-language test sets [V `verdict_matrix_cross_langu
 
 A shorter forward window would turn a slow but legal run into `CapabilityExpired` denials that look like conformance failures. A longer one buys nothing.
 
-**`crates/tooling/chio-conformance/src/bin/chio_verdict_matrix_issue.rs` (new)**, registered in `crates/tooling/chio-conformance/Cargo.toml` as `[[bin]] name = "chio-verdict-matrix-issue"`. It includes `#[path = "../../verdict_matrix/src/issuance.rs"] mod issuance;`. Move `chio-control-plane` from `[dev-dependencies]` (where it is today) to `[dependencies]` for `read_private_signing_custody` [V `crates/platform/chio-control-plane/src/lib.rs:503`]. Argument parsing follows the crate's other binaries [U: whether they use `clap`; no `clap` is in the crate's `[dependencies]` V `Cargo.toml:74-89`].
+**`crates/tooling/chio-conformance/src/bin/chio_verdict_matrix_issue.rs` (new)**, registered in `crates/tooling/chio-conformance/Cargo.toml` as `[[bin]] name = "chio-verdict-matrix-issue"`. It includes `#[path = "../../verdict_matrix/src/issuance.rs"] mod issuance;`. Keep `chio-control-plane` dev-only. At `2949907fc5`, control-plane already depends on conformance (`Cargo.toml:23,66`), so promoting the reverse edge at conformance `Cargo.toml:123,155` would create a normal dependency cycle. Extract the existing bounded reader from `crates/platform/chio-control-plane/src/signing_custody.rs:29-128` into `crates/core/chio-file-custody` first. Share it between both callers, with typed low-level errors translated at the boundary. Add zeroize and the necessary target-specific rustix features to the leaf crate. Keep key parsing and CLI errors outside it. Check the graph and the package's publish policy before integration. Argument parsing follows the crate's other binaries [U: whether they use `clap`; no `clap` is in the crate's `[dependencies]` V `Cargo.toml:74-89`].
 
 Three subcommands. None takes a seed value or a credential as an argument, and none opens a network connection.
 
@@ -128,7 +128,7 @@ Loading the issuer seed, in order, before anything else:
 1. No option and no variable: exit 3, stdout `{"unsupported":"no conformance issuer seed file is configured (CHIO_VERDICT_MATRIX_ISSUER_SEED_FILE is unset)"}`.
 2. The path does not exist: exit 3, stdout `{"unsupported":"conformance issuer seed file does not exist"}`. The path itself is not printed.
 3. On Unix, `symlink_metadata(path).mode() & 0o7777 != 0o600`: exit 1, stderr `conformance issuer seed file must have mode 0600`. 0400, 0640, 0644 and 0700 are all refused. On other platforms: exit 1, `conformance issuer seed file mode cannot be checked on this platform`.
-4. `chio_control_plane::read_private_signing_custody(path, 256)`: regular file, not a symlink, one link, owned by the effective user, opened `O_NOFOLLOW`, identity checked again after open [V `signing_custody.rs:29-60, 98-118`]. Then UTF-8, trim, `Keypair::from_seed_hex` [V `crates/core/chio-core-types/src/crypto.rs:162`]. Any failure: exit 1; the message never contains the file's bytes.
+4. `chio_file_custody::read_private_signing_custody(path, 256)`: regular file, not a symlink, one link, owned by the effective user, opened `O_NOFOLLOW`, identity checked again after open [V `signing_custody.rs:29-60, 98-118`]. Then UTF-8, trim, `Keypair::from_seed_hex` [V `crates/core/chio-core-types/src/crypto.rs:162`]. Any failure: exit 1; the message never contains the file's bytes.
 
 `issue` then:
 
@@ -441,7 +441,7 @@ Other unverified points:
 - Where each driver writes its summary, for the key id line.
 - Which test file the TypeScript driver and the lambda driver use for unit tests.
 - Whether a8a-2 or a8i-2 export path constants for the two `/chio/` routes.
-- Whether moving `chio-control-plane` to `[dependencies]` of `chio-conformance` adds build time worth avoiding; the alternative is a local copy of the 0600 and `O_NOFOLLOW` checks, which duplicates custody code and is not preferred.
+- Require `cargo tree --locked -p chio-conformance -e normal,build` to succeed without a control-plane dependency. Run custody and issuer refusal tests for over-limit input, nonregular files, symlink, extra hard link, wrong ownership or mode and identity drift during read. Verify zeroizing buffers and fixed redacted errors. The lower-layer reader must retain the existing platform-specific checks.
 - Whether `Keypair::generate()` is the right nonce source for capability ids, or the crate has a plainer CSPRNG helper.
 
 ## Steward read (2026-12-12)

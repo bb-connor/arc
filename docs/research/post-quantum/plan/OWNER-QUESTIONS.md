@@ -58,7 +58,7 @@ In short, three features are removed whole because nothing in production reaches
 | Pheromone transit (`chio pheromone receive`, the relay setup, 5 ids) | Production verifies the inputs, but nothing produces them | Signing commands plus ids, after the cutover |
 | iroh P2P transport (all lanes, gossip, blobs, both endorsements; iroh leaves the lock) | Its only production mount was pheromone | The PeerAuthV1 design kept in card `w4i` |
 | Vault Transit remote-signing backend | Its ML-DSA mode is unverified and it has no named user | A new card proving pure, hedged ML-DSA-87 |
-| Active-response request and response flow | No production signer | A production client and ids |
+| Active-response authority daemon, CLI and request/response protocol | The daemon signs replies, but the identified client constructor is test-only. Q-E retires the dedicated flow. | Explicitly approved replacement client and protocol |
 | Runtime-security signature checks (8 ids plus the terminal receipt) | Only fixture signers | A production attester |
 | Financial passport presentation flow | Library code nothing reaches | A production producer |
 | Signed nodes of the minimal governed action graph, except trust roots | No production producer of `chio.capability.proof.v1` | A production proof producer |
