@@ -1,14 +1,13 @@
 # Cryptographic wire decoding
 
-`chio-core-types` decodes public keys, signatures, seals, key ids and seeds from
-untrusted text. A successful parse creates transport material, not verified
-authority. Callers must still verify signatures, identity, role, time, scope
-and policy at their authorization boundary.
-
-This page is a guide to the single-suite (`chio-pq-1`) wire grammar. The
-normative rules are in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 6
-(encodings) and section 5 (key identity). Where this page and the spec differ,
-the spec wins.
+This guide describes the proposed `chio-pq-1` cutover. The source review
+below uses the local candidate
+`9897f9d648e72783ecd9c9e227a20cc382255b0a`. Paths are relative to
+`crates/core/chio-core-types/` at that revision unless stated otherwise.
+The [suite specification](../../spec/CHIO-PQ-1.md) sections 5 and 6 govern
+key identity and encodings. A successful parse establishes only the wire
+shape. Callers must still check signatures, identity, role, time, scope
+and policy.
 
 ## One grammar, one shape per value
 
@@ -25,25 +24,28 @@ value it is, and the position in the artifact says which label is expected.
 | `rpk1.` | SLH-DSA-SHA2-256s public key | 64 | 91 |
 | `rsig1.` | SLH-DSA-SHA2-256s signature (seal) | 29,792 | 39,729 |
 
-Hex values:
+### Hex values in the candidate
 
-| Value | Text form |
-| --- | --- |
-| `KeyId` | Exactly 64 lowercase hexadecimal characters, no prefix (32 bytes) |
-| Signing seed | The 32-byte FIPS 204 seed, as 64 hexadecimal characters |
-| Digest | SHA-256, as 64 lowercase hexadecimal characters |
+| Rust entry point | Accepted input | Output |
+| --- | --- | --- |
+| `KeyId::from_hex` | Exactly 64 lowercase hexadecimal characters without a prefix | `KeyId::to_hex` emits the same form. |
+| `Keypair::from_seed_hex` | Exactly 64 ASCII hex digits of either case, optionally preceded by `0x` | The signer consumes 32 seed bytes. Never emit these in logs. |
+| `Hash::from_hex` | Exactly 64 hex digits of either case, optionally preceded by `0x` | JSON serialization emits `0x` and 64 lowercase digits. `Hash::to_hex` omits the prefix. |
 
-A `KeyId` is the SHA-256 of a domain string, a private kind constant and the
-raw key bytes ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5). The kind
-constant is a hash input only. It does not appear in any text or binary form.
-An uppercase hex digit, a `0x` prefix or any length other than 64 characters
-is refused. `TODO(pq-code)`: confirm the seed and digest parsers apply the
-same lowercase-only rule as `KeyId`.
+A `KeyId` hashes a domain string, a private kind constant and the raw key
+bytes with SHA-256. The kind constant appears only in the hash input. A
+generic hash parser would accept spellings that a key identifier must
+refuse. Use the parser for the field and retain any stricter rule of the
+artifact family. The seed parser above describes a Rust helper, not the
+format of an operator seed file.
+
+See `src/crypto/key_id.rs`, `src/crypto/wire.rs` (`seed_from_hex`) and
+`src/hashing.rs` (`Hash` and `hash_serde`).
 
 ## Decoding order
 
-Each value is decoded in this order. Every step fails closed, and a later step
-never runs after an earlier one fails:
+Section 6 specifies this order for the four labeled text forms. Stop at
+the first failed check.
 
 1. **Label.** The label matches the label expected at that position. A
    `pk1.` value where `rpk1.` is expected, or the reverse, is refused, and so
@@ -57,33 +59,32 @@ never runs after an earlier one fails:
 5. **Key check.** A public key passes the FIPS 204 or FIPS 205 public-key
    decoding check.
 
-A signature or seal that passes these steps is still only bytes. The
-cryptographic verifier applies the full FIPS 204 or FIPS 205 checks, and the
-caller decides whether the key is trusted for the expected role
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8).
+**Open implementation difference.** The candidate checks total byte
+length before the label for all four forms. Both checks precede base64url
+decoding. The text constructors build typed bytes. For example,
+`SealPublicKey::from_text` computes the key ID and `verify_seal` later
+constructs the SLH-DSA verifying key. A text parse alone does not establish
+cryptographic validity or trust. `TODO(pq-code)` Reconcile the order with
+section 6 and verify where each public-key check runs at cutover.
 
 ## Allocation bounds
 
-Every accepted value has one exact length, so the parser needs no scan and no
-growable buffer:
+The candidate decodes into a fixed-length destination. No decoder grows
+that destination in response to input. `src/crypto/base64url.rs` checks
+the encoded length against the destination size in `decode_exact` and
+validates the alphabet and unused bits as it decodes.
 
-- The parser checks the exact text length (step 2) before it decodes. An
-  oversized or undersized value is refused without decoding any of it.
-- Each value decodes directly into a fixed-size array of the raw length.
-- There is no nested or composite value, so there is no recursion and no
-  recursion depth to bound.
-- The largest text value Chio decodes is an `rsig1.` seal at 39,729
-  characters. The largest raw value is the 29,792-byte seal.
+| Text | Decoder | Destination |
+| --- | --- | --- |
+| `pk1.` | `src/crypto/wire.rs`, `decode_public_key_text` | 2,592-byte array |
+| `sig1.` | `src/crypto/wire.rs`, `decode_signature_text` | 4,627-byte array |
+| `rpk1.` | `src/crypto/seal.rs`, `SealPublicKey::from_text` | 64-byte array |
+| `rsig1.` | `src/crypto/seal.rs`, `SealSignature::from_text` | 29,792-byte vector converted to shared storage |
 
-`TODO(pq-code)`: confirm the private module name (today `crypto::wire`) and
-that every label decodes into a fixed-size array with no intermediate vector.
-
-These bounds cover the work the key, signature and hash parsers do. They do
-not cover an enclosing transport buffer or a JSON deserializer's
-escape-processing scratch buffer. Endpoints must keep their own body-size and
-read-time limits. Parsing an artifact that carries many keys or signatures,
-such as a delegation chain or a `keys` side table, needs an artifact-level
-limit as well (see [sizes](#sizes)).
+These sizes describe the destination for one value. They exclude copies,
+shared storage, transport buffers and a JSON deserializer's scratch space.
+Endpoints must bound body size, read time, delegation depth and the size
+of any `keys` table separately.
 
 ## Binary forms
 
@@ -94,19 +95,22 @@ columns. A BLOB of any other length is refused on read.
 
 ## Keys carried beside an artifact
 
-Signed bodies carry key ids, never full public keys. A full key travels in
-pinned configuration, in the key directory, or in an unsigned `keys` side
-table on the transport envelope. The side table is untrusted. The verifier
-decodes each entry as a `pk1.` value, recomputes its `KeyId` from the bytes,
-and refuses the whole table if two different keys produce one `KeyId`. An
-entry never names its own id. [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section
-5.2 gives the exact procedure. A key found in the side table proves which bytes
-a key id names. It grants no trust.
+A verifier can resolve a key ID from pinned configuration, the key
+directory or an unsigned `keys` table on the transport envelope. The
+table maps claimed key IDs to `pk1.` values. Recompute each ID from the
+decoded key and compare it with the member name. Reject the entire table
+on a mismatch or repeated member, even if the repeated value is identical.
+Index the result by recomputed ID. The candidate implements these checks
+in `src/crypto/key_set.rs` (`KeySetVisitor` and `from_untrusted_entries`).
+
+The table supplies key bytes. Trust still requires a pin or enrollment
+for the role expected by the verifier. See
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 5.2 and 8.
 
 ## What the parser refuses
 
-Any value that is not one of the four labels above is refused at step 1. This
-includes:
+For a key, signature or seal, the expected label is mandatory. Refuse
+all other spellings, including
 
 - bare hex keys and signatures of any length,
 - `p256:` and `p384:` DER hex,
@@ -127,25 +131,25 @@ ML-DSA-87 values are large, so artifact sizes grow. Typical sizes from
 | Capability at delegation depth 3 | about 25 KB |
 | Sealed checkpoint head | about 46 KB |
 
-A capability token does not fit in an HTTP header. It is presented once in a
-request body and referenced afterwards by a random 32-byte handle bound to the
-session that presented it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section
-17). DPoP proofs travel in the request body.
+The planned HTTP interface presents a token in a request body and returns
+a random 32-byte handle. The server binds the handle to the presenting
+peer certificate, proof of possession under the subject key, or both.
+A session alone cannot bind a handle. See
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17.
 
 ## Regression evidence
 
-The wire tests cover, for each label:
+These are source references at the candidate revision, without execution
+results. The signing and seal tests live in separate files.
 
-- each step of the decoding order, with a value that fails only that step,
-- a label swap in each direction (`pk1.` and `rpk1.`, `sig1.` and `rsig1.`),
-- padding, a non-alphabet character and non-zero trailing bits,
-- a value one character short and one character long, refused before
-  decoding,
-- borrowed and owned string deserialization, and non-string JSON values,
-- canonical round trips of real keys, signatures and seals,
-- a `keys` side table with two different keys for one `KeyId` (conformance
-  negative vector 9 in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 19).
+| File | Tests and scope |
+| --- | --- |
+| `src/crypto.rs` | `key_id_hex_is_strict` checks case, length, whitespace and prefix rejection. |
+| `tests/crypto_wire_bounds.rs` | `oversized_text_is_refused_before_decoding`, `wrong_label_padding_whitespace_and_case_are_refused` and `nonzero_trailing_bits_are_refused` exercise ML-DSA text. `serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy` covers string inputs and invalid JSON types. `hash_serde_borrows_input_and_preserves_prefixed_wire_format` checks generic hash spelling. |
+| `tests/seal.rs` | `seal_text_round_trips_and_strict_decoding_holds` covers both SLH-DSA labels, JSON, the alphabet and trailing bits. `ml_dsa_signature_is_not_a_seal` rejects a signing key or signature used as seal material. |
+| `tests/key_set.rs` | `one_id_with_two_keys_rejects_the_whole_set` supplies a false claimed ID. It does not construct a SHA-256 collision. `deserialize_refuses_repeated_member_and_bad_id_text` covers duplicate names and malformed IDs. |
 
-`TODO(pq-code)`: name the test files and the fuzz target once the wave-1
-parser lands, and confirm the existing `tests/crypto_wire_bounds.rs` is
-rewritten for the four labels.
+The repository target `fuzz/fuzz_targets/capability_receipt.rs` exercises
+typed token and receipt parsing. It does not directly exercise all four
+decoders. `TODO(pq-code)` Confirm fuzz coverage of each label and replay
+the final conformance vectors against the reviewed implementation.
