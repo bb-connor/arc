@@ -1,13 +1,16 @@
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
+use crate::canonical::{canonical_json_bytes, JsonObject};
+use crate::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_for_identity, verify_wrapped, wrapped_verdict,
+    AuthorityRole, KeyId, KeySet, PublicKey, RoleSigner, Signature, Signer,
+};
 use crate::error::{Error, Result};
-use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::aggregate_invocation::AggregateBudgetDelegationMarker;
 use super::caveat::GrantSubsetRelation;
@@ -28,14 +31,39 @@ pub type ScopeHash = String;
 pub struct AttenuationWitness {
     pub normalized_parent_scope: String,
     pub normalized_child_scope: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "subset_relations"
+    )]
     pub subset_relations: Vec<GrantSubsetRelation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restricted_predicates: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub aggregate_budget: Option<AggregateBudgetDelegationMarker>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cumulative_approval: Option<CumulativeApprovalDelegationMarker>,
+}
+
+fn subset_relations<'de, D: Deserializer<'de>>(
+    d: D,
+) -> core::result::Result<Vec<GrantSubsetRelation>, D::Error> {
+    let entries = Vec::<JsonObject<GrantSubsetRelation>>::deserialize(d)?;
+    Ok(entries.into_iter().map(|entry| entry.0).collect())
+}
+
+fn witness_object<'de, D: Deserializer<'de>>(
+    d: D,
+) -> core::result::Result<AttenuationWitness, D::Error> {
+    JsonObject::<AttenuationWitness>::deserialize(d).map(|witness| witness.0)
 }
 
 /// Wire proof carried by `CapabilityToken.attenuation_proof`.
@@ -44,6 +72,7 @@ pub struct AttenuationWitness {
 pub struct AttenuationProof {
     pub parent_scope_hash: ScopeHash,
     pub child_scope_hash: ScopeHash,
+    #[serde(deserialize_with = "witness_object")]
     pub normalized_subset_proof: AttenuationWitness,
 }
 
@@ -51,35 +80,27 @@ pub struct AttenuationProof {
 /// narrowed capability to `delegatee`.
 ///
 /// Delegation chain-binding: `scope_hash` records the hash of the canonical scope
-/// that the delegator authorized at this step. When set, it ties the
+/// that the delegator authorized at this step. It ties the
 /// delegation chain to the underlying capability lineage so a verifier
 /// can check `proof.parent_scope_hash == chain.last().scope_hash` and
 /// reject inflated parent-scope claims.
-///
-/// Links omit `scope_hash`; verifiers must reject attenuated tokens
-/// whose chain links lack this field via
-/// [`validate_delegation_chain_with_trust_root`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "JsonObject<LinkWire>")]
 pub struct DelegationLink {
     /// Capability ID of the ancestor token delegated at this step.
     pub capability_id: String,
-    /// Public key of the agent that delegated.
-    pub delegator: PublicKey,
-    /// Public key of the agent that received the delegation.
-    pub delegatee: PublicKey,
+    /// Key id of the agent that delegated.
+    pub delegator: KeyId,
+    /// Key id of the agent that received the delegation.
+    pub delegatee: KeyId,
     /// How the scope was narrowed in this delegation step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attenuations: Vec<Attenuation>,
     /// Unix timestamp of the delegation.
     pub timestamp: u64,
     /// Delegation chain-binding: SHA-256 hash of the canonical scope authorized
-    /// at this hop. Absent on older links; verifiers can enforce presence via
-    /// feature gate. Verifiers gated behind the `delegation_chain_binding`
-    /// feature flag enforce that this matches the parent_scope_hash carried by
-    /// the next hop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope_hash: Option<ScopeHash>,
+    /// at this hop.
+    pub scope_hash: ScopeHash,
     /// Authenticated preservation marker for a delegation-family invocation budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aggregate_budget: Option<AggregateBudgetDelegationMarker>,
@@ -93,17 +114,16 @@ pub struct DelegationLink {
 
 /// The body of a delegation link, used as the signing input.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "JsonObject<LinkWire>")]
 pub struct DelegationLinkBody {
     pub capability_id: String,
-    pub delegator: PublicKey,
-    pub delegatee: PublicKey,
+    pub delegator: KeyId,
+    pub delegatee: KeyId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attenuations: Vec<Attenuation>,
     pub timestamp: u64,
     /// Delegation chain-binding: see [`DelegationLink::scope_hash`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope_hash: Option<ScopeHash>,
+    pub scope_hash: ScopeHash,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aggregate_budget: Option<AggregateBudgetDelegationMarker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,29 +133,119 @@ pub struct DelegationLinkBody {
 /// Signing-wrapper schema id of a delegation link.
 pub const CHIO_DELEGATION_LINK_SCHEMA: &str = "chio.delegation-link.v1";
 
+// Both shapes use the same closed object. A missing signature is legal only
+// for a signing body. Present members must decode as their non-null type.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkWire {
+    capability_id: String,
+    delegator: KeyId,
+    delegatee: KeyId,
+    #[serde(default)]
+    attenuations: Vec<JsonObject<Attenuation>>,
+    timestamp: u64,
+    scope_hash: ScopeHash,
+    #[serde(default, deserialize_with = "present")]
+    aggregate_budget: Option<JsonObject<AggregateBudgetDelegationMarker>>,
+    #[serde(default, deserialize_with = "present")]
+    cumulative_approval: Option<JsonObject<CumulativeApprovalDelegationMarker>>,
+    #[serde(default, deserialize_with = "present")]
+    signature: Option<Signature>,
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> core::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl TryFrom<JsonObject<LinkWire>> for DelegationLinkBody {
+    type Error = Error;
+
+    fn try_from(JsonObject(wire): JsonObject<LinkWire>) -> Result<Self> {
+        if wire.signature.is_some() {
+            return Err(Error::InvalidSignature(
+                "delegation link body contains a signature".into(),
+            ));
+        }
+        let body = Self {
+            capability_id: wire.capability_id,
+            delegator: wire.delegator,
+            delegatee: wire.delegatee,
+            attenuations: wire.attenuations.into_iter().map(|step| step.0).collect(),
+            timestamp: wire.timestamp,
+            scope_hash: wire.scope_hash,
+            aggregate_budget: wire.aggregate_budget.map(|marker| marker.0),
+            cumulative_approval: wire.cumulative_approval.map(|marker| marker.0),
+        };
+        body.validate()?;
+        Ok(body)
+    }
+}
+
+impl TryFrom<JsonObject<LinkWire>> for DelegationLink {
+    type Error = Error;
+
+    fn try_from(JsonObject(mut wire): JsonObject<LinkWire>) -> Result<Self> {
+        let signature = wire
+            .signature
+            .take()
+            .ok_or_else(|| Error::InvalidSignature("delegation link lacks a signature".into()))?;
+        Ok(Self::from_parts(
+            DelegationLinkBody::try_from(JsonObject(wire))?,
+            signature,
+        ))
+    }
+}
+
+impl DelegationLinkBody {
+    fn validate(&self) -> Result<()> {
+        if self.capability_id.is_empty() {
+            return Err(Error::DelegationChainBroken {
+                reason: "delegation link lacks a capability id".into(),
+            });
+        }
+        if self.scope_hash.len() != 64
+            || !self
+                .scope_hash
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(Error::DelegationChainBroken {
+                reason: "delegation scope hash must be lowercase SHA-256 hex".into(),
+            });
+        }
+        if let Some(marker) = &self.aggregate_budget {
+            marker.validate()?;
+        }
+        if let Some(marker) = &self.cumulative_approval {
+            marker.validate()?;
+        }
+        Ok(())
+    }
+}
+
 impl DelegationLink {
-    /// Sign a delegation link body.
-    pub fn sign(body: DelegationLinkBody, signer: &dyn Signer) -> Result<Self> {
-        ensure_signer_matches_embedded_key(
-            signer,
-            &body.delegator,
-            "delegation link",
-            "delegator",
-        )?;
-        if let Some(marker) = body.aggregate_budget.as_ref() {
-            marker.validate()?;
+    /// Sign a delegation link with the subject that authorized this hop.
+    pub fn sign(body: DelegationLinkBody, signer: &RoleSigner) -> Result<Self> {
+        ensure_schema_role(CHIO_DELEGATION_LINK_SCHEMA, AuthorityRole::Subject)?;
+        if signer.role() != AuthorityRole::Subject {
+            return Err(Error::RoleRefusedSchema {
+                role: signer.role(),
+            });
         }
-        if let Some(marker) = body.cumulative_approval.as_ref() {
-            marker.validate()?;
+        let key = signer.public_key()?;
+        if key.id() != body.delegator {
+            return Err(Error::SignerKeyMismatch);
         }
-        let signature = sign_wrapped_for_embedded_key(
-            &body.delegator,
-            signer,
-            CHIO_DELEGATION_LINK_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?
-        .signature;
-        Ok(Self {
+        body.validate()?;
+        let (outcome, _) =
+            sign_wrapped_for_identity(signer, &key, CHIO_DELEGATION_LINK_SCHEMA, &body)?;
+        Ok(Self::from_parts(body, outcome.signature))
+    }
+
+    fn from_parts(body: DelegationLinkBody, signature: Signature) -> Self {
+        Self {
             capability_id: body.capability_id,
             delegator: body.delegator,
             delegatee: body.delegatee,
@@ -145,7 +255,7 @@ impl DelegationLink {
             aggregate_budget: body.aggregate_budget,
             cumulative_approval: body.cumulative_approval,
             signature,
-        })
+        }
     }
 
     /// Extract the signable body.
@@ -153,8 +263,8 @@ impl DelegationLink {
     pub fn body(&self) -> DelegationLinkBody {
         DelegationLinkBody {
             capability_id: self.capability_id.clone(),
-            delegator: self.delegator.clone(),
-            delegatee: self.delegatee.clone(),
+            delegator: self.delegator,
+            delegatee: self.delegatee,
             attenuations: self.attenuations.clone(),
             timestamp: self.timestamp,
             scope_hash: self.scope_hash.clone(),
@@ -163,30 +273,21 @@ impl DelegationLink {
         }
     }
 
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
+    /// Verify this hop under the key identified by its delegator. This does
+    /// not establish the token issuer or the scope of its authority.
     pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.delegator, pinned)?;
-        if let Some(marker) = self.aggregate_budget.as_ref() {
-            marker.validate()?;
+        ensure_schema_role(CHIO_DELEGATION_LINK_SCHEMA, AuthorityRole::Subject)?;
+        if self.delegator != pinned.id() {
+            return Err(Error::SignerKeyMismatch);
         }
-        if let Some(marker) = self.cumulative_approval.as_ref() {
-            marker.validate()?;
-        }
+        let body = self.body();
+        body.validate()?;
         wrapped_verdict(verify_wrapped(
             pinned,
             CHIO_DELEGATION_LINK_SCHEMA,
-            &self.body(),
+            &body,
             &self.signature,
         ))
-    }
-
-    /// Verify this link's signature against the delegator's key.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.delegator)
     }
 }
 
@@ -233,11 +334,44 @@ pub enum Attenuation {
     },
 }
 
+/// The unsigned table supplies link keys only. The issuer is independently
+/// resolved for the token and cannot appear even as a delegator.
+pub(super) fn validate_delegation_keys(
+    chain: &[DelegationLink],
+    issuer: &KeyId,
+    keys: Option<&KeySet>,
+) -> Result<()> {
+    let Some(keys) = keys else {
+        return if chain.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidKeyId("delegation chain requires keys".into()))
+        };
+    };
+    if chain.is_empty() {
+        return Err(Error::InvalidKeyId(
+            "empty delegation chain forbids keys".into(),
+        ));
+    }
+    if keys.get(issuer).is_some() {
+        return Err(Error::InvalidKeyId(
+            "issuer cannot appear in delegation keys".into(),
+        ));
+    }
+    let delegators: BTreeSet<_> = chain.iter().map(|link| link.delegator).collect();
+    if keys.len() != delegators.len() || delegators.iter().any(|id| keys.get(id).is_none()) {
+        return Err(Error::InvalidKeyId(
+            "keys must contain exactly the distinct delegators".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Validate an entire delegation chain.
 ///
 /// Checks that:
-/// 1. Each link's signature is valid.
-/// 2. Adjacent links are connected (link[i].delegatee == link[i+1].delegator).
+/// 1. The table names exactly the delegators, excludes the issuer, and each link verifies.
+/// 2. Adjacent links are connected (`link[i].delegatee == link[i+1].delegator`).
 /// 3. Timestamps are non-decreasing.
 /// 4. The chain length does not exceed `max_depth` (if provided).
 ///
@@ -245,7 +379,12 @@ pub enum Attenuation {
 /// `parent_scope_hash` invariant). Callers verifying attenuated tokens must
 /// use [`validate_delegation_chain_with_trust_root`], which refuses inflated
 /// parent-scope claims.
-pub fn validate_delegation_chain(chain: &[DelegationLink], max_depth: Option<u32>) -> Result<()> {
+pub fn validate_delegation_chain(
+    chain: &[DelegationLink],
+    max_depth: Option<u32>,
+    issuer: &KeyId,
+    keys: Option<&KeySet>,
+) -> Result<()> {
     if let Some(max) = max_depth {
         let len = u32::try_from(chain.len()).unwrap_or(u32::MAX);
         if len > max {
@@ -253,8 +392,13 @@ pub fn validate_delegation_chain(chain: &[DelegationLink], max_depth: Option<u32
         }
     }
 
+    ensure_schema_role(CHIO_DELEGATION_LINK_SCHEMA, AuthorityRole::Subject)?;
+    validate_delegation_keys(chain, issuer, keys)?;
     for (i, link) in chain.iter().enumerate() {
-        let sig_valid = link.verify_integrity_embedded_key()?;
+        let pinned = keys
+            .and_then(|table| table.get(&link.delegator))
+            .ok_or_else(|| Error::InvalidKeyId(format!("missing delegator at link {i}")))?;
+        let sig_valid = link.verify_signature(pinned)?;
         if !sig_valid {
             return Err(Error::DelegationChainBroken {
                 reason: format!("signature invalid at link index {i}"),
@@ -314,12 +458,10 @@ pub fn validate_delegation_chain_with_trust_root(
     chain: &[DelegationLink],
     max_depth: Option<u32>,
     trust_root_scope_hash: &ScopeHash,
+    issuer: &KeyId,
+    keys: Option<&KeySet>,
 ) -> Result<()> {
-    validate_delegation_chain(chain, max_depth)?;
-
-    if chain.is_empty() {
-        return Ok(());
-    }
+    validate_delegation_chain(chain, max_depth, issuer, keys)?;
 
     if chain.len() > 1 {
         return Err(Error::DelegationChainBroken {
@@ -328,23 +470,14 @@ pub fn validate_delegation_chain_with_trust_root(
         });
     }
 
-    for (i, link) in chain.iter().enumerate() {
-        let Some(link_hash) = link.scope_hash.as_ref() else {
-            return Err(Error::DelegationChainBroken {
-                reason: format!(
-                    "delegation chain link {i} omits scope_hash; Chio delegation requires every hop to bind its authorized scope"
-                ),
-            });
-        };
-
-        if i == 0 && link_hash != trust_root_scope_hash {
+    if let Some(link) = chain.first() {
+        if &link.scope_hash != trust_root_scope_hash {
             return Err(Error::DelegationChainBroken {
                 reason: "delegation chain link 0 scope_hash does not match trust root scope hash"
                     .to_string(),
             });
         }
     }
-
     Ok(())
 }
 
@@ -996,10 +1129,20 @@ pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioSco
     Ok(())
 }
 
+/// Parent input to [`delegate`]. The issuer key must come from independent
+/// Capability policy. The mint helper verifies the token before using it.
+#[derive(Clone, Copy)]
+pub struct DelegationParent<'a> {
+    pub token: &'a CapabilityToken,
+    pub issuer_key: &'a PublicKey,
+}
+
 /// Recursive-delegation mint helper.
 ///
+/// The caller supplies the independently resolved Capability issuer key.
+///
 /// `delegate` wraps [`DelegationLink::sign`] with fail-closed attenuation
-/// enforcement and emits a [`DelegationReceipt`] alongside the signed
+/// enforcement and emits a [`crate::delegation_receipt::DelegationReceipt`] alongside the signed
 /// link. Returns `Err` (denying the mint) when any of:
 ///
 /// * The parent token's scope does not explicitly authorize
@@ -1027,7 +1170,7 @@ pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioSco
 ///   an omitted child share as a no-op.
 /// * The requested `child_expires_at` is greater than the parent's
 ///   `expires_at` (rejected as an [`Error::AttenuationViolation`]).
-/// * `delegator.public_key()? != parent.subject` (the mint helper
+/// * `delegator.public_key()?.id() != parent.subject` (the mint helper
 ///   is fail-closed: only the parent capability's bound subject may
 ///   delegate further).
 ///
@@ -1035,19 +1178,44 @@ pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioSco
 /// callers pass `signed_at` and `nonce` explicitly so unit tests, replay
 /// proofs, and proptest-driven invariants stay deterministic.
 ///
-/// This function is gated behind the `delegation` feature flag. Callers
-/// must opt in explicitly.
+/// The receipt carries no key table. The child token must supply the
+/// distinct delegator keys for its complete chain.
 pub fn delegate(
-    parent: &CapabilityToken,
+    parent: DelegationParent<'_>,
     child_scope: &ChioScope,
-    delegator: &dyn Signer,
+    delegator: &RoleSigner,
     delegatee: &PublicKey,
     attenuation: crate::delegation_receipt::ScopeAttenuation,
     signed_at: u64,
     nonce: [u8; 16],
 ) -> Result<crate::delegation_receipt::DelegationReceipt> {
-    if !parent.verify_integrity_embedded_key()? {
+    let DelegationParent {
+        token: parent,
+        issuer_key,
+    } = parent;
+    if !parent.verify_signature(issuer_key)? {
         return Err(Error::SignatureVerificationFailed);
+    }
+    validate_delegation_chain(
+        &parent.delegation_chain,
+        None,
+        &parent.issuer,
+        parent.keys.as_ref(),
+    )?;
+    if let Some(last) = parent.delegation_chain.last() {
+        if last.delegatee != parent.subject {
+            return Err(Error::DelegationChainBroken {
+                reason: "final delegatee does not match parent subject".into(),
+            });
+        }
+        if signed_at < last.timestamp {
+            return Err(Error::DelegationChainBroken {
+                reason: "delegation timestamp precedes parent link".into(),
+            });
+        }
+    }
+    if parent.subject == parent.issuer {
+        return Err(Error::InvalidKeyId("issuer cannot be a delegator".into()));
     }
     if signed_at < parent.issued_at {
         return Err(Error::CapabilityNotYetValid {
@@ -1055,12 +1223,12 @@ pub fn delegate(
         });
     }
     let delegator_key = delegator.public_key()?;
-    if delegator_key != parent.subject {
+    if delegator_key.id() != parent.subject {
         return Err(Error::AttenuationViolation {
             reason: alloc::format!(
                 "delegator key {} does not match parent capability subject {}",
                 delegator_key.id().to_hex(),
-                parent.subject.id().to_hex()
+                parent.subject.to_hex()
             ),
         });
     }
@@ -1153,11 +1321,11 @@ pub fn delegate(
     }
     let body = DelegationLinkBody {
         capability_id: parent.id.clone(),
-        delegator: parent.subject.clone(),
-        delegatee: delegatee.clone(),
+        delegator: parent.subject,
+        delegatee: delegatee.id(),
         attenuations: attenuation.steps.clone(),
         timestamp: signed_at,
-        scope_hash: Some(parent_scope_hash),
+        scope_hash: parent_scope_hash,
         aggregate_budget: aggregate_budget.clone(),
         cumulative_approval: cumulative_approval.clone(),
     };

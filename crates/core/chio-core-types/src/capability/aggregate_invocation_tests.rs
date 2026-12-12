@@ -8,14 +8,20 @@ use super::aggregate_invocation::{
     verify_aggregate_invocation_budget, AggregateBudgetRootBinding, AggregateInvocationBudget,
     AggregateInvocationScope,
 };
-use super::attenuation::{delegate, scope_hash, DelegationLink, DelegationLinkBody};
+use super::attenuation::{
+    delegate, scope_hash, DelegationLink, DelegationLinkBody, DelegationParent,
+};
 use super::scope::{ChioScope, Operation, PromptGrant, ResourceGrant, ToolGrant};
+use super::tests::{capability_signer, delegator_keys, subject_signer};
 use super::token::{
     CapabilityToken, CapabilityTokenBody, CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA,
 };
 use crate::canonical::canonical_json_bytes;
+use crate::crypto::KeyId;
 use crate::crypto::{Keypair, PublicKey};
 use crate::delegation_receipt::ScopeAttenuation;
+use crate::error::Error;
+use alloc::sync::Arc;
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -47,8 +53,8 @@ fn token_body(
 ) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: id.to_string(),
-        issuer: issuer.clone(),
-        subject: subject.clone(),
+        issuer: issuer.id(),
+        subject: subject.id(),
         scope,
         issued_at: 100,
         expires_at: 1_000,
@@ -59,8 +65,8 @@ fn token_body(
 
 fn signed_family_root(
     id: &str,
-    issuer: &Keypair,
-    subject: &Keypair,
+    issuer: &Arc<Keypair>,
+    subject: &Arc<Keypair>,
     max_invocations: u32,
 ) -> crate::error::Result<CapabilityToken> {
     CapabilityToken::sign_aggregate_family_root(
@@ -71,36 +77,36 @@ fn signed_family_root(
             tool_scope(true),
         ),
         max_invocations,
-        issuer,
+        &capability_signer(issuer),
     )
 }
 
 fn signed_link(
     root: &CapabilityToken,
-    subject: &Keypair,
+    subject: &Arc<Keypair>,
     delegatee: &PublicKey,
     aggregate_budget: Option<super::aggregate_invocation::AggregateBudgetDelegationMarker>,
 ) -> crate::error::Result<DelegationLink> {
     DelegationLink::sign(
         DelegationLinkBody {
             capability_id: root.id.clone(),
-            delegator: root.subject.clone(),
-            delegatee: delegatee.clone(),
+            delegator: root.subject,
+            delegatee: delegatee.id(),
             attenuations: vec![],
             timestamp: 200,
-            scope_hash: Some(scope_hash(&root.scope)?),
+            scope_hash: scope_hash(&root.scope)?,
             aggregate_budget,
             cumulative_approval: None,
         },
-        subject,
+        &subject_signer(subject),
     )
 }
 
 #[test]
 fn delegation_marker_rejects_noncanonical_root_digest() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-invalid-marker", &issuer, &subject, 2)?;
     let marker = super::aggregate_invocation::AggregateBudgetDelegationMarker {
         root_binding_digest: "root-binding-digest".to_string(),
@@ -113,7 +119,8 @@ fn delegation_marker_rejects_noncanonical_root_digest() -> TestResult {
 
 fn descendant(
     id: &str,
-    issuer: &Keypair,
+    issuer: &Arc<Keypair>,
+    delegator: &PublicKey,
     delegatee: &PublicKey,
     link: DelegationLink,
     aggregate_invocation_budget: Option<AggregateInvocationBudget>,
@@ -122,13 +129,17 @@ fn descendant(
     body.issued_at = link.timestamp;
     body.delegation_chain = vec![link];
     body.aggregate_invocation_budget = aggregate_invocation_budget;
-    CapabilityToken::sign(body, issuer)
+    CapabilityToken::sign_with_keys(
+        body,
+        delegator_keys(core::slice::from_ref(delegator)),
+        &capability_signer(issuer),
+    )
 }
 
 fn resign_root_binding(
     root: &CapabilityToken,
-    issuer: &Keypair,
-    binding_signer: &Keypair,
+    issuer: &Arc<Keypair>,
+    binding_signer: &Arc<Keypair>,
     max_invocations: u32,
     mutate: impl FnOnce(&mut super::aggregate_invocation::AggregateBudgetRootBindingBody),
 ) -> crate::error::Result<CapabilityToken> {
@@ -148,15 +159,16 @@ fn resign_root_binding(
     mutate(&mut binding.body);
     budget.max_invocations = max_invocations;
     binding.body.max_invocations = max_invocations;
-    *binding = AggregateBudgetRootBinding::sign(binding.body.clone(), binding_signer)?;
-    CapabilityToken::sign(body, issuer)
+    *binding =
+        AggregateBudgetRootBinding::sign(binding.body.clone(), &capability_signer(binding_signer))?;
+    CapabilityToken::sign(body, &capability_signer(issuer))
 }
 
 #[derive(Serialize)]
 struct LegacyBody<'a> {
     id: &'a str,
-    issuer: &'a PublicKey,
-    subject: &'a PublicKey,
+    issuer: &'a KeyId,
+    subject: &'a KeyId,
     scope: &'a ChioScope,
     issued_at: u64,
     expires_at: u64,
@@ -211,8 +223,8 @@ fn aggregate_invocation_absent_field_preserves_signing_bytes() -> TestResult {
 
 #[test]
 fn aggregate_invocation_zero_limit_round_trips_and_verifies() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-zero", &issuer, &subject, 0)?;
     let bytes = canonical_json_bytes(&root)?;
     let decoded: CapabilityToken = serde_json::from_slice(&bytes)?;
@@ -226,8 +238,8 @@ fn aggregate_invocation_zero_limit_round_trips_and_verifies() -> TestResult {
 
 #[test]
 fn aggregate_invocation_capability_scope_rejects_all_delegation_grants() {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let tool = tool_scope(true);
     let resource = ChioScope {
         resource_grants: vec![ResourceGrant {
@@ -256,15 +268,15 @@ fn aggregate_invocation_capability_scope_rejects_all_delegation_grants() {
             max_invocations: 1,
             root_binding: None,
         });
-        assert!(CapabilityToken::sign(body, &issuer).is_err());
+        assert!(CapabilityToken::sign(body, &capability_signer(&issuer)).is_err());
     }
 }
 
 #[test]
 fn aggregate_invocation_family_root_and_descendant_share_owner() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-family", &issuer, &root_subject, 9)?;
     let budget = root.aggregate_invocation_budget.clone();
     let binding = budget
@@ -280,6 +292,7 @@ fn aggregate_invocation_family_root_and_descendant_share_owner() -> TestResult {
     let child = descendant(
         "cap-family-child",
         &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         link,
         budget,
@@ -300,9 +313,9 @@ fn aggregate_invocation_family_root_and_descendant_share_owner() -> TestResult {
 
 #[test]
 fn aggregate_invocation_rejects_widened_or_predated_descendant() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-descendant-bounds", &issuer, &root_subject, 9)?;
     let budget = root
         .aggregate_invocation_budget
@@ -330,7 +343,11 @@ fn aggregate_invocation_rejects_widened_or_predated_descendant() -> TestResult {
     widened_body.issued_at = widened_link.timestamp;
     widened_body.delegation_chain = vec![widened_link];
     widened_body.aggregate_invocation_budget = Some(budget.clone());
-    let widened = CapabilityToken::sign(widened_body, &issuer)?;
+    let widened = CapabilityToken::sign_with_keys(
+        widened_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
     assert!(
         verify_aggregate_invocation_budget(&widened, &[issuer.public_key()], Some(&root),).is_err()
     );
@@ -345,7 +362,11 @@ fn aggregate_invocation_rejects_widened_or_predated_descendant() -> TestResult {
     predating_body.issued_at = predating_link.timestamp.saturating_sub(1);
     predating_body.delegation_chain = vec![predating_link];
     predating_body.aggregate_invocation_budget = Some(budget);
-    let predating = CapabilityToken::sign(predating_body, &issuer)?;
+    let predating = CapabilityToken::sign_with_keys(
+        predating_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
     assert!(
         verify_aggregate_invocation_budget(&predating, &[issuer.public_key()], Some(&root),)
             .is_err()
@@ -355,9 +376,9 @@ fn aggregate_invocation_rejects_widened_or_predated_descendant() -> TestResult {
 
 #[test]
 fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = CapabilityToken::sign(
         token_body(
             "cap-ordinary-root",
@@ -365,7 +386,7 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
             &root_subject.public_key(),
             tool_scope(true),
         ),
-        &issuer,
+        &capability_signer(&issuer),
     )?;
 
     let widened_link = signed_link(&root, &root_subject, &delegatee.public_key(), None)?;
@@ -379,7 +400,11 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
     );
     widened_body.issued_at = widened_link.timestamp;
     widened_body.delegation_chain = vec![widened_link];
-    let widened = CapabilityToken::sign(widened_body, &issuer)?;
+    let widened = CapabilityToken::sign_with_keys(
+        widened_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
     assert!(
         verify_aggregate_invocation_budget(&widened, &[issuer.public_key()], Some(&root),).is_err()
     );
@@ -391,7 +416,7 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
             &root_subject.public_key(),
             tool_scope(false),
         ),
-        &issuer,
+        &capability_signer(&issuer),
     )?;
     let unauthorized_link = signed_link(
         &nondelegable_root,
@@ -402,6 +427,7 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
     let unauthorized = descendant(
         "cap-ordinary-unauthorized",
         &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         unauthorized_link,
         None,
@@ -423,7 +449,11 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
     overlong_body.issued_at = overlong_link.timestamp;
     overlong_body.expires_at = root.expires_at.saturating_add(1);
     overlong_body.delegation_chain = vec![overlong_link];
-    let overlong = CapabilityToken::sign(overlong_body, &issuer)?;
+    let overlong = CapabilityToken::sign_with_keys(
+        overlong_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
     assert!(
         verify_aggregate_invocation_budget(&overlong, &[issuer.public_key()], Some(&root),)
             .is_err()
@@ -433,14 +463,15 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
 
 #[test]
 fn aggregate_invocation_root_evidence_detects_first_hop_omission() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-omission", &issuer, &root_subject, 4)?;
     let link = signed_link(&root, &root_subject, &delegatee.public_key(), None)?;
     let child = descendant(
         "cap-omission-child",
         &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         link,
         None,
@@ -454,9 +485,9 @@ fn aggregate_invocation_root_evidence_detects_first_hop_omission() -> TestResult
 
 #[test]
 fn aggregate_invocation_rejects_descendant_maximum_changes_and_scope_conversion() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-immutable", &issuer, &root_subject, 4)?;
     let root_budget = root
         .aggregate_invocation_budget
@@ -480,6 +511,7 @@ fn aggregate_invocation_rejects_descendant_maximum_changes_and_scope_conversion(
         let child = descendant(
             &format!("cap-max-{changed_max}"),
             &issuer,
+            &root_subject.public_key(),
             &delegatee.public_key(),
             link,
             Some(changed),
@@ -491,6 +523,7 @@ fn aggregate_invocation_rejects_descendant_maximum_changes_and_scope_conversion(
     let converted = descendant(
         "cap-converted",
         &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         link,
         Some(AggregateInvocationBudget {
@@ -505,17 +538,18 @@ fn aggregate_invocation_rejects_descendant_maximum_changes_and_scope_conversion(
 
 #[test]
 fn aggregate_invocation_rejects_family_creation_below_unbound_root() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root_body = token_body(
         "cap-unbound",
         &issuer.public_key(),
         &root_subject.public_key(),
         tool_scope(true),
     );
-    let unbound_root = CapabilityToken::sign(root_body.clone(), &issuer)?;
-    let bound_root = CapabilityToken::sign_aggregate_family_root(root_body, 5, &issuer)?;
+    let unbound_root = CapabilityToken::sign(root_body.clone(), &capability_signer(&issuer))?;
+    let bound_root =
+        CapabilityToken::sign_aggregate_family_root(root_body, 5, &capability_signer(&issuer))?;
     let budget = bound_root.aggregate_invocation_budget.clone();
     let binding = budget
         .as_ref()
@@ -530,6 +564,7 @@ fn aggregate_invocation_rejects_family_creation_below_unbound_root() -> TestResu
     let child = descendant(
         "cap-created-family",
         &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         link,
         budget,
@@ -546,10 +581,10 @@ fn aggregate_invocation_rejects_family_creation_below_unbound_root() -> TestResu
 
 #[test]
 fn aggregate_invocation_rejects_changed_maximum_and_binding_graft() -> TestResult {
-    let issuer = Keypair::generate();
-    let first_subject = Keypair::generate();
-    let second_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let first_subject = Arc::new(Keypair::generate());
+    let second_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let first = signed_family_root("cap-first", &issuer, &first_subject, 3)?;
     let second = signed_family_root("cap-second", &issuer, &second_subject, 3)?;
     let mut changed = first
@@ -571,6 +606,7 @@ fn aggregate_invocation_rejects_changed_maximum_and_binding_graft() -> TestResul
     assert!(descendant(
         "cap-changed-maximum",
         &issuer,
+        &second_subject.public_key(),
         &delegatee.public_key(),
         link.clone(),
         Some(changed),
@@ -579,6 +615,7 @@ fn aggregate_invocation_rejects_changed_maximum_and_binding_graft() -> TestResul
     let child = descendant(
         "cap-grafted",
         &issuer,
+        &second_subject.public_key(),
         &delegatee.public_key(),
         link,
         first.aggregate_invocation_budget.clone(),
@@ -592,8 +629,8 @@ fn aggregate_invocation_rejects_changed_maximum_and_binding_graft() -> TestResul
 
 #[test]
 fn aggregate_invocation_rejects_forged_root_fields() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-forged", &issuer, &subject, 6)?;
     let mut body = root.body();
     let budget = body
@@ -604,18 +641,18 @@ fn aggregate_invocation_rejects_forged_root_fields() -> TestResult {
         .root_binding
         .as_mut()
         .ok_or_else(|| std::io::Error::other("root binding missing"))?;
-    binding.body.root_subject = Keypair::generate().public_key();
-    *binding = AggregateBudgetRootBinding::sign(binding.body.clone(), &issuer)?;
-    assert!(CapabilityToken::sign(body, &issuer).is_err());
+    binding.body.root_subject = Keypair::generate().public_key().id();
+    *binding = AggregateBudgetRootBinding::sign(binding.body.clone(), &capability_signer(&issuer))?;
+    assert!(CapabilityToken::sign(body, &capability_signer(&issuer)).is_err());
     Ok(())
 }
 
 #[test]
 fn aggregate_invocation_rejects_each_changed_root_commitment_field() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-root-fields", &issuer, &subject, 6)?;
-    let wrong_issuer = Keypair::generate();
+    let wrong_issuer = Arc::new(Keypair::generate());
     let forged = [
         resign_root_binding(&root, &issuer, &issuer, 6, |body| {
             body.root_capability_id = "cap-other".to_string();
@@ -624,7 +661,7 @@ fn aggregate_invocation_rejects_each_changed_root_commitment_field() -> TestResu
             body.root_capability_hash = "00".repeat(32);
         }),
         resign_root_binding(&root, &issuer, &issuer, 6, |body| {
-            body.root_subject = Keypair::generate().public_key();
+            body.root_subject = Keypair::generate().public_key().id();
         }),
         resign_root_binding(&root, &issuer, &issuer, 6, |body| {
             body.root_expires_at = body.root_expires_at.saturating_sub(1);
@@ -639,7 +676,7 @@ fn aggregate_invocation_rejects_each_changed_root_commitment_field() -> TestResu
     }
     assert!(
         resign_root_binding(&root, &issuer, &wrong_issuer, 6, |body| body.root_issuer =
-            wrong_issuer.public_key(),)
+            wrong_issuer.public_key().id(),)
         .is_err()
     );
     Ok(())
@@ -647,8 +684,8 @@ fn aggregate_invocation_rejects_each_changed_root_commitment_field() -> TestResu
 
 #[test]
 fn aggregate_invocation_rejects_wrong_root_binding_signature() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let mut root = signed_family_root("cap-root-signature", &issuer, &subject, 6)?;
     let other = signed_family_root("cap-other-signature", &issuer, &Keypair::generate(), 6)?;
     let other_signature = other
@@ -663,15 +700,15 @@ fn aggregate_invocation_rejects_wrong_root_binding_signature() -> TestResult {
         .and_then(|budget| budget.root_binding.as_mut())
         .ok_or_else(|| std::io::Error::other("root binding missing"))?
         .signature = other_signature;
-    assert!(CapabilityToken::sign(root.body(), &issuer).is_err());
+    assert!(CapabilityToken::sign(root.body(), &capability_signer(&issuer)).is_err());
     Ok(())
 }
 
 #[test]
 fn aggregate_invocation_rejects_untrusted_root_and_tampered_chain() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-chain", &issuer, &root_subject, 6)?;
     assert!(verify_aggregate_invocation_budget(&root, &[], None).is_err());
 
@@ -689,6 +726,7 @@ fn aggregate_invocation_rejects_untrusted_root_and_tampered_chain() -> TestResul
     let child = descendant(
         "cap-chain-child",
         &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         link,
         Some(budget),
@@ -702,11 +740,11 @@ fn aggregate_invocation_rejects_untrusted_root_and_tampered_chain() -> TestResul
 
 #[test]
 fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
-    let wrong_subject = Keypair::generate();
-    let rogue_issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
+    let wrong_subject = Arc::new(Keypair::generate());
+    let rogue_issuer = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-leaf-root", &issuer, &root_subject, 6)?;
     let budget = root
         .aggregate_invocation_budget
@@ -726,6 +764,7 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
     let mismatched = descendant(
         "cap-subject-mismatch",
         &issuer,
+        &root_subject.public_key(),
         &wrong_subject.public_key(),
         link,
         Some(budget.clone()),
@@ -736,13 +775,34 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
     );
 
     let rogue_link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
-    let untrusted = descendant(
+    // Normal issuance rejects the root binding under the rogue issuer.
+    assert!(matches!(
+        descendant(
+            "cap-untrusted-leaf",
+            &rogue_issuer,
+            &root_subject.public_key(),
+            &delegatee.public_key(),
+            rogue_link.clone(),
+            Some(budget.clone())
+        ),
+        Err(Error::SignerKeyMismatch)
+    ));
+    // Also exercise verifier rejection with a real signature from that issuer.
+    let mut untrusted = descendant(
         "cap-untrusted-leaf",
-        &rogue_issuer,
+        &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
         rogue_link,
         Some(budget),
     )?;
+    untrusted.issuer = rogue_issuer.public_key().id();
+    untrusted.signature = crate::crypto::sign_wrapped_bytes(
+        &capability_signer(&rogue_issuer),
+        CHIO_CAPABILITY_SCHEMA,
+        &crate::canonical::CanonicalBytes::from_serializable(&untrusted.signing_body())?,
+    )?
+    .signature;
     assert!(
         verify_aggregate_invocation_budget(&untrusted, &[issuer.public_key()], Some(&root),)
             .is_err()
@@ -752,8 +812,8 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
 
 #[test]
 fn aggregate_invocation_plain_body_signature_is_refused() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let mut body = token_body(
         "cap-no-fallback",
         &issuer.public_key(),
@@ -765,10 +825,12 @@ fn aggregate_invocation_plain_body_signature_is_refused() -> TestResult {
         max_invocations: 2,
         root_binding: None,
     });
-    let signature = issuer.sign_wrapped(
+    let signature = crate::crypto::sign_wrapped_bytes(
+        &capability_signer(&issuer),
         CHIO_CAPABILITY_SCHEMA,
         &crate::canonical::CanonicalBytes::from_serializable(&body)?,
-    )?;
+    )?
+    .signature;
     let token = CapabilityToken {
         schema: CHIO_CAPABILITY_SCHEMA.to_string(),
         id: body.id,
@@ -783,10 +845,11 @@ fn aggregate_invocation_plain_body_signature_is_refused() -> TestResult {
         scope_attenuations: None,
         attenuation_proof: None,
         budget_share_bps: None,
+        keys: None,
         signature,
     };
 
-    assert!(!token.verify_integrity_embedded_key()?);
+    assert!(!token.verify_signature(&issuer.public_key())?);
     Ok(())
 }
 
@@ -804,9 +867,9 @@ fn aggregate_invocation_nested_shapes_reject_unknown_fields() -> TestResult {
 
 #[test]
 fn aggregate_invocation_signer_binding_survives_root_round_trip() -> TestResult {
-    let signer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let signer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = CapabilityToken::sign_aggregate_family_root(
         token_body(
             "cap-signer-root",
@@ -815,7 +878,7 @@ fn aggregate_invocation_signer_binding_survives_root_round_trip() -> TestResult 
             tool_scope(true),
         ),
         8,
-        &signer,
+        &capability_signer(&signer),
     )?;
     let round_trip_root: CapabilityToken = serde_json::from_slice(&canonical_json_bytes(&root)?)?;
     let budget = root
@@ -842,7 +905,11 @@ fn aggregate_invocation_signer_binding_survives_root_round_trip() -> TestResult 
     child_body.issued_at = link.timestamp;
     child_body.delegation_chain = vec![link];
     child_body.aggregate_invocation_budget = Some(budget);
-    let child = CapabilityToken::sign(child_body, &signer)?;
+    let child = CapabilityToken::sign_with_keys(
+        child_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&signer),
+    )?;
 
     assert!(verify_aggregate_invocation_budget(
         &child,
@@ -855,9 +922,9 @@ fn aggregate_invocation_signer_binding_survives_root_round_trip() -> TestResult 
 
 #[test]
 fn aggregate_invocation_root_helper_rejects_delegated_body() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = CapabilityToken::sign(
         token_body(
             "cap-helper-parent",
@@ -865,7 +932,7 @@ fn aggregate_invocation_root_helper_rejects_delegated_body() -> TestResult {
             &root_subject.public_key(),
             tool_scope(true),
         ),
-        &issuer,
+        &capability_signer(&issuer),
     )?;
     let link = signed_link(&root, &root_subject, &delegatee.public_key(), None)?;
     let mut body = token_body(
@@ -876,16 +943,18 @@ fn aggregate_invocation_root_helper_rejects_delegated_body() -> TestResult {
     );
     body.delegation_chain = vec![link];
 
-    assert!(CapabilityToken::sign_aggregate_family_root(body, 1, &issuer).is_err());
+    assert!(
+        CapabilityToken::sign_aggregate_family_root(body, 1, &capability_signer(&issuer)).is_err()
+    );
     Ok(())
 }
 
 #[test]
 fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let intermediate = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let intermediate = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let mut root_body = token_body(
         "cap-multi-root",
         &issuer.public_key(),
@@ -893,7 +962,8 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
         tool_scope(true),
     );
     root_body.scope.grants[0].server_id = "*".to_string();
-    let root = CapabilityToken::sign_aggregate_family_root(root_body, 7, &issuer)?;
+    let root =
+        CapabilityToken::sign_aggregate_family_root(root_body, 7, &capability_signer(&issuer))?;
     let budget = root
         .aggregate_invocation_budget
         .clone()
@@ -906,9 +976,12 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
     let mut intermediate_scope = tool_scope(true);
     intermediate_scope.grants[0].server_id = "server-a".to_string();
     let first_receipt = delegate(
-        &root,
+        DelegationParent {
+            token: &root,
+            issuer_key: &issuer.public_key(),
+        },
         &intermediate_scope,
-        &root_subject,
+        &subject_signer(&root_subject),
         &intermediate.public_key(),
         ScopeAttenuation::empty(),
         200,
@@ -923,22 +996,26 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
     intermediate_body.issued_at = 250;
     intermediate_body.delegation_chain = first_receipt.complete_chain();
     intermediate_body.aggregate_invocation_budget = Some(budget.clone());
-    let intermediate_token = CapabilityToken::sign(intermediate_body, &issuer)?;
+    let intermediate_token = CapabilityToken::sign_with_keys(
+        intermediate_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
 
     let make_leaf =
         |id: &str, mut scope: ChioScope, timestamp: u64| -> crate::error::Result<CapabilityToken> {
             let second = DelegationLink::sign(
                 DelegationLinkBody {
                     capability_id: intermediate_token.id.clone(),
-                    delegator: intermediate.public_key(),
-                    delegatee: delegatee.public_key(),
+                    delegator: intermediate.public_key().id(),
+                    delegatee: delegatee.public_key().id(),
                     attenuations: vec![],
                     timestamp,
-                    scope_hash: Some(scope_hash(&intermediate_token.scope)?),
+                    scope_hash: scope_hash(&intermediate_token.scope)?,
                     aggregate_budget: Some(marker.clone()),
                     cumulative_approval: None,
                 },
-                &intermediate,
+                &subject_signer(&intermediate),
             )?;
             scope.grants[0]
                 .operations
@@ -952,7 +1029,11 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
                 .chain(core::iter::once(second))
                 .collect();
             body.aggregate_invocation_budget = Some(budget.clone());
-            CapabilityToken::sign(body, &issuer)
+            CapabilityToken::sign_with_keys(
+                body,
+                delegator_keys(&[root_subject.public_key(), intermediate.public_key()]),
+                &capability_signer(&issuer),
+            )
         };
 
     let mut pivot_scope = tool_scope(false);
@@ -982,15 +1063,18 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
 
 #[test]
 fn aggregate_invocation_delegate_projects_marker_across_hops() -> TestResult {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let intermediate = Keypair::generate();
-    let delegatee = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let root_subject = Arc::new(Keypair::generate());
+    let intermediate = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-delegate-root", &issuer, &root_subject, 7)?;
     let first = delegate(
-        &root,
+        DelegationParent {
+            token: &root,
+            issuer_key: &issuer.public_key(),
+        },
         &tool_scope(true),
-        &root_subject,
+        &subject_signer(&root_subject),
         &intermediate.public_key(),
         ScopeAttenuation::empty(),
         200,
@@ -1009,11 +1093,18 @@ fn aggregate_invocation_delegate_projects_marker_across_hops() -> TestResult {
     intermediate_body.issued_at = first.link.timestamp;
     intermediate_body.delegation_chain = first.complete_chain();
     intermediate_body.aggregate_invocation_budget = root.aggregate_invocation_budget.clone();
-    let intermediate_token = CapabilityToken::sign(intermediate_body, &issuer)?;
+    let intermediate_token = CapabilityToken::sign_with_keys(
+        intermediate_body,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(&issuer),
+    )?;
     let second = delegate(
-        &intermediate_token,
+        DelegationParent {
+            token: &intermediate_token,
+            issuer_key: &issuer.public_key(),
+        },
         &tool_scope(false),
-        &intermediate,
+        &subject_signer(&intermediate),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         300,
@@ -1028,8 +1119,13 @@ fn aggregate_invocation_delegate_projects_marker_across_hops() -> TestResult {
 
 #[test]
 fn aggregate_invocation_all_nested_shapes_reject_unknown_fields() -> TestResult {
-    let issuer = Keypair::generate();
-    let root = signed_family_root("cap-strict-shapes", &issuer, &Keypair::generate(), 2)?;
+    let issuer = Arc::new(Keypair::generate());
+    let root = signed_family_root(
+        "cap-strict-shapes",
+        &issuer,
+        &Arc::new(Keypair::generate()),
+        2,
+    )?;
     let binding = root
         .aggregate_invocation_budget
         .as_ref()
@@ -1071,8 +1167,8 @@ fn aggregate_invocation_all_nested_shapes_reject_unknown_fields() -> TestResult 
 
 #[test]
 fn identical_aggregate_root_bindings_signed_twice_share_one_marker() -> TestResult {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let root = signed_family_root("cap-resigned-root", &issuer, &subject, 4)?;
     let body = root
         .aggregate_invocation_budget
@@ -1081,12 +1177,136 @@ fn identical_aggregate_root_bindings_signed_twice_share_one_marker() -> TestResu
         .ok_or_else(|| std::io::Error::other("root binding missing"))?
         .body
         .clone();
-    let first = AggregateBudgetRootBinding::sign(body.clone(), &issuer)?;
-    let second = AggregateBudgetRootBinding::sign(body, &issuer)?;
+    let first = AggregateBudgetRootBinding::sign(body.clone(), &capability_signer(&issuer))?;
+    let second = AggregateBudgetRootBinding::sign(body, &capability_signer(&issuer))?;
     assert_ne!(first.signature, second.signature);
-    assert!(first.verify_integrity_embedded_key()?);
-    assert!(second.verify_integrity_embedded_key()?);
+    assert!(first.verify_signature(&issuer.public_key())?);
+    assert!(second.verify_signature(&issuer.public_key())?);
     assert_eq!(first.digest()?, second.digest()?);
     assert_eq!(first.delegation_marker()?, second.delegation_marker()?);
+    Ok(())
+}
+
+#[test]
+fn aggregate_invocation_binding_requires_capability_role_and_one_pinned_issuer() -> TestResult {
+    use crate::crypto::AuthorityRole;
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let root = signed_family_root("cap-map-root", &issuer, &subject, 4)?;
+    let budget = root
+        .aggregate_invocation_budget
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("missing budget"))?;
+    let bound = budget
+        .root_binding
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("missing binding"))?;
+    let pin = issuer.public_key();
+    let wrong = subject.public_key();
+    assert_eq!(bound.body.root_issuer, pin.id());
+    assert_eq!(bound.body.root_subject, wrong.id());
+    assert!(bound.verify_signature(&pin)?);
+    assert!(matches!(
+        bound.verify_signature(&wrong),
+        Err(Error::SignerKeyMismatch)
+    ));
+    assert!(matches!(
+        AggregateBudgetRootBinding::sign(bound.body.clone(), &subject_signer(&issuer)),
+        Err(Error::RoleRefusedSchema {
+            role: AuthorityRole::Subject
+        })
+    ));
+    assert!(matches!(
+        AggregateBudgetRootBinding::sign(bound.body.clone(), &capability_signer(&subject)),
+        Err(Error::SignerKeyMismatch)
+    ));
+    let mut edited = bound.clone();
+    edited.body.root_expires_at += 1;
+    assert!(!edited.verify_signature(&pin)?);
+    let ambiguous = verify_aggregate_invocation_budget(&root, &[pin, wrong], None);
+    assert!(matches!(
+        ambiguous,
+        Err(Error::AttenuationViolation { reason })
+            if reason == "expected exactly one resolved capability issuer"
+    ));
+    Ok(())
+}
+
+#[test]
+fn aggregate_invocation_binding_requires_closed_object_forms() -> TestResult {
+    use serde_json::{json, Value};
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let root = signed_family_root("cap-map-root", &issuer, &subject, 4)?;
+    let budget = root
+        .aggregate_invocation_budget
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("missing budget"))?;
+    let bound = budget
+        .root_binding
+        .as_ref()
+        .ok_or_else(|| std::io::Error::other("missing binding"))?;
+    let wire = serde_json::to_value(bound)?;
+    let decoded: AggregateBudgetRootBinding = serde_json::from_value(wire.clone())?;
+    assert_eq!(&decoded, bound);
+    assert!(decoded.verify_signature(&issuer.public_key())?);
+    let body = &wire["body"];
+    assert_eq!(body["root_issuer"], issuer.public_key().id().to_hex());
+    assert_eq!(body["root_subject"], subject.public_key().id().to_hex());
+    let mut extra = wire.clone();
+    extra["keys"] = json!({});
+    let mut extra_body = wire.clone();
+    extra_body["body"]["signature"] = wire["signature"].clone();
+    let mut carried = wire.clone();
+    carried["body"]["root_issuer"] = json!(issuer.public_key().to_text());
+    let mut carried_subject = wire.clone();
+    carried_subject["body"]["root_subject"] = json!(subject.public_key().to_text());
+    let mut sequence = wire.clone();
+    sequence["body"] = json!([
+        body["schema"],
+        body["root_capability_id"],
+        body["root_capability_hash"],
+        body["root_issuer"],
+        body["root_subject"],
+        body["max_invocations"],
+        body["root_expires_at"],
+        body["root_scope_hash"]
+    ]);
+    for malformed in [
+        json!([body, wire["signature"]]),
+        sequence,
+        extra,
+        extra_body,
+        carried,
+        carried_subject,
+    ] {
+        assert!(
+            matches!(serde_json::from_value::<AggregateBudgetRootBinding>(malformed), Err(error) if error.is_data())
+        );
+    }
+    let duplicate = format!(
+        r#"{{"body":{0},"signature":{1},"body":{0}}}"#,
+        body, wire["signature"]
+    );
+    assert!(
+        matches!(serde_json::from_str::<AggregateBudgetRootBinding>(&duplicate), Err(error) if error.is_data())
+    );
+    use super::aggregate_invocation::AggregateBudgetDelegationMarker;
+    let marker = bound.delegation_marker()?;
+    let round_trip: AggregateBudgetDelegationMarker =
+        serde_json::from_value(serde_json::to_value(&marker)?)?;
+    assert_eq!(round_trip, marker);
+    let marker_seq = json!([marker.root_binding_digest, marker.max_invocations]);
+    assert!(
+        matches!(serde_json::from_value::<AggregateBudgetDelegationMarker>(marker_seq),Err(error) if error.is_data())
+    );
+    let budget_seq = json!([budget.scope, budget.max_invocations, bound]);
+    let explicit_null =
+        json!({"scope":"capability","max_invocations":4,"root_binding":Value::Null});
+    for malformed in [budget_seq, explicit_null] {
+        assert!(
+            matches!(serde_json::from_value::<AggregateInvocationBudget>(malformed),Err(error) if error.is_data())
+        );
+    }
     Ok(())
 }

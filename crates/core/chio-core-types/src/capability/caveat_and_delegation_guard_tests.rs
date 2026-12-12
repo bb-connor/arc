@@ -1,10 +1,13 @@
-#[cfg(feature = "delegation")]
-use super::attenuation::delegate;
+use alloc::sync::Arc;
+
 use super::attenuation::{compute_attenuation_witness, scope_hash, AttenuationProof};
+#[cfg(feature = "delegation")]
+use super::attenuation::{delegate, DelegationParent};
 use super::caveat::{
     CapabilitySecurityBinding, Caveat, CaveatKind, CAPABILITY_SECURITY_BINDING_SCHEMA,
 };
 use super::scope::{ChioScope, Operation, ToolGrant};
+use super::tests::capability_signer;
 use super::token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody};
 use crate::crypto::Keypair;
 use crate::error::Error;
@@ -27,8 +30,8 @@ fn security_binding(issuer: &Keypair) -> CapabilitySecurityBinding {
 fn direct_body(issuer: &Keypair, subject: &Keypair) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: "cap-security-bound".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: make_scope(vec![make_grant("srv", "tool", vec![Operation::Invoke])]),
         issued_at: 10,
         expires_at: 20,
@@ -39,28 +42,56 @@ fn direct_body(issuer: &Keypair, subject: &Keypair) -> CapabilityTokenBody {
 
 #[test]
 fn security_binding_is_canonical_signed_and_strict() {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let binding = security_binding(&issuer);
     let token = CapabilityToken::sign_with_security_binding(
         direct_body(&issuer, &subject),
         binding.clone(),
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
 
-    assert!(token.verify_integrity_embedded_key().unwrap());
+    assert!(token.keys.is_none());
+    assert!(token.verify_signature(&issuer.public_key()).unwrap());
     assert_eq!(token.security_binding().unwrap(), Some(binding));
     assert_eq!(token.caveats.len(), 1);
     assert_eq!(token.caveats[0].kind, CaveatKind::BindSecurityContext);
 
     let mut noncanonical = token.clone();
     noncanonical.caveats[0].predicate = format!(" {}", noncanonical.caveats[0].predicate);
-    assert!(noncanonical.validate_schema().is_err());
+    assert!(matches!(
+        noncanonical.validate_schema(),
+        Err(Error::AttenuationViolation { reason }) if reason.contains("not canonical JSON")
+    ));
 
-    let mut detached = token.clone();
-    detached.caveats[0].sig = Some(token.signature.clone());
-    assert!(detached.validate_schema().is_err());
+    let wire = serde_json::to_value(&token).unwrap();
+    assert!(wire["caveats"][0].get("sig").is_none());
+    let restored: CapabilityToken = serde_json::from_value(wire.clone()).unwrap();
+    assert!(restored.verify_signature(&issuer.public_key()).unwrap());
+
+    // A detached signature is forbidden even if its value is explicitly null.
+    for sig in [
+        serde_json::to_value(&token.signature).unwrap(),
+        serde_json::Value::Null,
+    ] {
+        let mut detached = wire.clone();
+        detached["caveats"][0]["sig"] = sig;
+        let err = serde_json::from_value::<CapabilityToken>(detached).unwrap_err();
+        assert!(
+            err.is_data() && err.to_string().contains("unknown field `sig`"),
+            "{err}"
+        );
+    }
+    for kind in [
+        serde_json::json!("restrict_audience"),
+        serde_json::json!({"bind_security_context": null}),
+    ] {
+        let mut unsupported = wire.clone();
+        unsupported["caveats"][0]["kind"] = kind;
+        let err = serde_json::from_value::<CapabilityToken>(unsupported).unwrap_err();
+        assert!(err.is_data(), "{err}");
+    }
 
     let mut unknown = serde_json::to_value(token.security_binding().unwrap().unwrap()).unwrap();
     unknown
@@ -70,7 +101,10 @@ fn security_binding_is_canonical_signed_and_strict() {
     let mut unknown_token = token;
     unknown_token.caveats[0].predicate =
         String::from_utf8(crate::canonical_json_bytes(&unknown).unwrap()).unwrap();
-    assert!(unknown_token.validate_schema().is_err());
+    assert!(matches!(
+        unknown_token.validate_schema(),
+        Err(Error::Json(error)) if error.to_string().contains("unknown field `unexpected`")
+    ));
 }
 
 #[test]
@@ -101,22 +135,24 @@ fn security_binding_requires_canonical_workload_key_spelling() {
 
 #[test]
 fn security_binding_mutation_invalidates_capability_signature() {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let token = CapabilityToken::sign_with_security_binding(
         direct_body(&issuer, &subject),
         security_binding(&issuer),
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
+    assert!(token.verify_signature(&issuer.public_key()).unwrap());
     let mut mutated = token.clone();
     let mut binding = mutated.security_binding().unwrap().unwrap();
     binding.context_generation += 1;
     mutated.caveats = vec![Caveat::bind_security_context(&binding).unwrap()];
-    assert!(!mutated.verify_integrity_embedded_key().unwrap());
+    assert!(!mutated.verify_signature(&issuer.public_key()).unwrap());
 
-    let plain = CapabilityToken::sign(direct_body(&issuer, &subject), &issuer).unwrap();
-    assert!(plain.verify_integrity_embedded_key().unwrap());
+    let plain =
+        CapabilityToken::sign(direct_body(&issuer, &subject), &capability_signer(&issuer)).unwrap();
+    assert!(plain.verify_signature(&issuer.public_key()).unwrap());
     assert_eq!(plain.security_binding().unwrap(), None);
 }
 
@@ -142,7 +178,7 @@ fn make_scope(grants: Vec<ToolGrant>) -> ChioScope {
 
 #[test]
 fn capability_caveats_reject_fail_closed_until_admission_enforces_them() {
-    let issuer = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let parent = make_scope(vec![make_grant(
         "srv",
@@ -157,8 +193,8 @@ fn capability_caveats_reject_fail_closed_until_admission_enforces_them() {
     };
     let body = CapabilityTokenBody {
         id: "cap-caveated".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child,
         issued_at: 10,
         expires_at: 20,
@@ -168,7 +204,6 @@ fn capability_caveats_reject_fail_closed_until_admission_enforces_them() {
     let caveat = Caveat {
         kind: CaveatKind::RestrictAudience,
         predicate: "session:abc".to_string(),
-        sig: None,
     };
 
     let err = CapabilityToken::sign_attenuated(
@@ -179,7 +214,7 @@ fn capability_caveats_reject_fail_closed_until_admission_enforces_them() {
             attenuation_proof: proof.clone(),
             budget_share_bps: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap_err();
     assert!(matches!(err, Error::AttenuationViolation { .. }));
@@ -193,16 +228,21 @@ fn capability_caveats_reject_fail_closed_until_admission_enforces_them() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
+    assert!(token.verify_signature(&issuer.public_key()).unwrap());
     token.caveats = vec![caveat];
-    assert!(token.verify_integrity_embedded_key().is_err());
+    assert!(matches!(
+        token.verify_signature(&issuer.public_key()),
+        Err(Error::AttenuationViolation { reason })
+            if reason.contains("only one enforced security-context capability caveat")
+    ));
 }
 
 #[cfg(feature = "delegation")]
 fn delegate_parent_token(
-    parent_kp: &Keypair,
+    parent_kp: &Arc<Keypair>,
     subject_kp: &Keypair,
     scope: ChioScope,
     issued_at: u64,
@@ -210,24 +250,25 @@ fn delegate_parent_token(
 ) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: "cap-parent".to_string(),
-        issuer: parent_kp.public_key(),
-        subject: subject_kp.public_key(),
+        issuer: parent_kp.public_key().id(),
+        subject: subject_kp.public_key().id(),
         scope,
         issued_at,
         expires_at,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, parent_kp).unwrap()
+    CapabilityToken::sign(body, &capability_signer(parent_kp)).unwrap()
 }
 
 #[cfg(feature = "delegation")]
 #[test]
 fn delegate_rejects_child_grant_without_delegate_on_covering_parent_grant() {
+    use super::tests::subject_signer;
     use crate::delegation_receipt::ScopeAttenuation;
 
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
     let delegatee = Keypair::generate();
     let parent_scope = make_scope(vec![
         make_grant("srv-a", "tool-x", vec![Operation::Invoke]),
@@ -237,9 +278,12 @@ fn delegate_rejects_child_grant_without_delegate_on_covering_parent_grant() {
     let child_scope = make_scope(vec![make_grant("srv-a", "tool-x", vec![Operation::Invoke])]);
 
     let err = delegate(
-        &parent,
+        DelegationParent {
+            token: &parent,
+            issuer_key: &issuer.public_key(),
+        },
         &child_scope,
-        &subject,
+        &subject_signer(&subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         1500,

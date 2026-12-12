@@ -4,10 +4,12 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
+use crate::canonical::{canonical_json_bytes, JsonObject};
+use crate::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_for_identity, verify_wrapped, wrapped_verdict,
+    AuthorityRole, KeyId, PublicKey, RoleSigner, Signature, Signer,
+};
 use crate::error::{Error, Result};
-use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::attenuation::{
     scope_hash, validate_delegable_attenuation, validate_delegation_chain, ScopeHash,
@@ -30,7 +32,7 @@ pub enum AggregateInvocationScope {
     DelegationFamily,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateInvocationBudget {
     pub scope: AggregateInvocationScope,
@@ -39,31 +41,124 @@ pub struct AggregateInvocationBudget {
     pub root_binding: Option<AggregateBudgetRootBinding>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl<'de> Deserialize<'de> for AggregateInvocationBudget {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            scope: AggregateInvocationScope,
+            max_invocations: u32,
+            #[serde(default, deserialize_with = "present_root_binding")]
+            root_binding: Option<AggregateBudgetRootBinding>,
+        }
+        let wire = JsonObject::<Wire>::deserialize(deserializer)?.0;
+        Ok(Self {
+            scope: wire.scope,
+            max_invocations: wire.max_invocations,
+            root_binding: wire.root_binding,
+        })
+    }
+}
+
+fn present_root_binding<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> core::result::Result<Option<AggregateBudgetRootBinding>, D::Error> {
+    AggregateBudgetRootBinding::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateBudgetRootBindingBody {
     pub schema: String,
     pub root_capability_id: String,
     pub root_capability_hash: String,
-    pub root_issuer: PublicKey,
-    pub root_subject: PublicKey,
+    pub root_issuer: KeyId,
+    pub root_subject: KeyId,
     pub max_invocations: u32,
     pub root_expires_at: u64,
     pub root_scope_hash: ScopeHash,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl<'de> Deserialize<'de> for AggregateBudgetRootBindingBody {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            schema: String,
+            root_capability_id: String,
+            root_capability_hash: String,
+            root_issuer: KeyId,
+            root_subject: KeyId,
+            max_invocations: u32,
+            root_expires_at: u64,
+            root_scope_hash: ScopeHash,
+        }
+        let wire = JsonObject::<Wire>::deserialize(deserializer)?.0;
+        Ok(Self {
+            schema: wire.schema,
+            root_capability_id: wire.root_capability_id,
+            root_capability_hash: wire.root_capability_hash,
+            root_issuer: wire.root_issuer,
+            root_subject: wire.root_subject,
+            max_invocations: wire.max_invocations,
+            root_expires_at: wire.root_expires_at,
+            root_scope_hash: wire.root_scope_hash,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateBudgetRootBinding {
     pub body: AggregateBudgetRootBindingBody,
     pub signature: Signature,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl<'de> Deserialize<'de> for AggregateBudgetRootBinding {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            body: AggregateBudgetRootBindingBody,
+            signature: Signature,
+        }
+        let wire = JsonObject::<Wire>::deserialize(deserializer)?.0;
+        Ok(Self {
+            body: wire.body,
+            signature: wire.signature,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateBudgetDelegationMarker {
     pub root_binding_digest: String,
     pub max_invocations: u32,
+}
+
+impl<'de> Deserialize<'de> for AggregateBudgetDelegationMarker {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> core::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            root_binding_digest: String,
+            max_invocations: u32,
+        }
+        let wire = JsonObject::<Wire>::deserialize(deserializer)?.0;
+        Ok(Self {
+            root_binding_digest: wire.root_binding_digest,
+            max_invocations: wire.max_invocations,
+        })
+    }
 }
 
 impl AggregateBudgetDelegationMarker {
@@ -94,8 +189,8 @@ pub struct VerifiedAggregateInvocationBudget {
 #[serde(deny_unknown_fields)]
 struct AggregateBudgetRootCommitment {
     root_capability_id: String,
-    root_issuer: PublicKey,
-    root_subject: PublicKey,
+    root_issuer: KeyId,
+    root_subject: KeyId,
     root_scope_hash: ScopeHash,
     root_issued_at: u64,
     root_expires_at: u64,
@@ -103,46 +198,47 @@ struct AggregateBudgetRootCommitment {
     max_invocations: u32,
 }
 
-impl AggregateBudgetRootBinding {
-    pub fn sign(body: AggregateBudgetRootBindingBody, signer: &dyn Signer) -> Result<Self> {
-        ensure_signer_matches_embedded_key(
-            signer,
-            &body.root_issuer,
-            "aggregate budget root binding",
-            "root_issuer",
-        )?;
-        let signature = sign_wrapped_for_embedded_key(
-            &body.root_issuer,
-            signer,
-            AGGREGATE_BUDGET_ROOT_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?
-        .signature;
-        Ok(Self { body, signature })
-    }
-
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
-    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.body.root_issuer, pinned)?;
-        if self.body.schema != AGGREGATE_BUDGET_ROOT_SCHEMA {
+impl AggregateBudgetRootBindingBody {
+    fn validate_schema(&self) -> Result<()> {
+        if self.schema != AGGREGATE_BUDGET_ROOT_SCHEMA {
             return Err(violation(format!(
                 "unsupported aggregate budget root schema {}",
-                self.body.schema
+                self.schema
             )));
         }
+        Ok(())
+    }
+}
+
+impl AggregateBudgetRootBinding {
+    pub fn sign(body: AggregateBudgetRootBindingBody, signer: &RoleSigner) -> Result<Self> {
+        ensure_schema_role(AGGREGATE_BUDGET_ROOT_SCHEMA, signer.role())?;
+        body.validate_schema()?;
+        let key = signer.public_key()?;
+        if key.id() != body.root_issuer {
+            return Err(Error::SignerKeyMismatch);
+        }
+        let (outcome, _) =
+            sign_wrapped_for_identity(signer, &key, AGGREGATE_BUDGET_ROOT_SCHEMA, &body)?;
+        Ok(Self {
+            body,
+            signature: outcome.signature,
+        })
+    }
+
+    /// Verify under the issuer key independently resolved for the Capability role.
+    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
+        ensure_schema_role(AGGREGATE_BUDGET_ROOT_SCHEMA, AuthorityRole::Capability)?;
+        if self.body.root_issuer != pinned.id() {
+            return Err(Error::SignerKeyMismatch);
+        }
+        self.body.validate_schema()?;
         wrapped_verdict(verify_wrapped(
             pinned,
             AGGREGATE_BUDGET_ROOT_SCHEMA,
             &self.body,
             &self.signature,
         ))
-    }
-
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.body.root_issuer)
     }
 
     /// Digest of the signed body only. Callers must verify the signature
@@ -166,19 +262,36 @@ impl AggregateBudgetRootBinding {
 pub(crate) fn build_family_root_binding(
     body: &CapabilityTokenBody,
     max_invocations: u32,
-    signer: &dyn Signer,
+    signer: &RoleSigner,
 ) -> Result<AggregateBudgetRootBinding> {
     AggregateBudgetRootBinding::sign(root_binding_body(body, max_invocations)?, signer)
 }
 
+pub(crate) fn verify_aggregate_binding(
+    budget: Option<&AggregateInvocationBudget>,
+    pinned: &PublicKey,
+) -> Result<()> {
+    if let Some(binding) = budget.and_then(|budget| budget.root_binding.as_ref()) {
+        if !binding.verify_signature(pinned)? {
+            return Err(Error::SignatureVerificationFailed);
+        }
+    }
+    Ok(())
+}
+
+/// Pass the single Capability key resolved for this token. Token verification
+/// authenticates each carried root binding under that same key.
 pub fn verify_aggregate_invocation_budget(
     token: &CapabilityToken,
     trusted_issuers: &[PublicKey],
     direct_root: Option<&CapabilityToken>,
 ) -> Result<Option<VerifiedAggregateInvocationBudget>> {
-    let Some(issuer) = trusted_issuers.iter().find(|key| **key == token.issuer) else {
-        return Err(violation("aggregate capability issuer is not trusted"));
+    let [issuer] = trusted_issuers else {
+        return Err(violation("expected exactly one resolved capability issuer"));
     };
+    if issuer.id() != token.issuer {
+        return Err(violation("aggregate capability issuer is not trusted"));
+    }
     if !token.verify_signature(issuer)? {
         return Err(Error::SignatureVerificationFailed);
     }
@@ -188,14 +301,19 @@ pub fn verify_aggregate_invocation_budget(
                 "direct aggregate capability received unexpected root evidence",
             ));
         }
-        return verify_direct(token, trusted_issuers);
+        return verify_direct(token, issuer);
     }
 
-    validate_delegation_chain(&token.delegation_chain, None)?;
+    validate_delegation_chain(
+        &token.delegation_chain,
+        None,
+        &token.issuer,
+        token.keys.as_ref(),
+    )?;
     let root = direct_root.ok_or_else(|| {
         violation("delegated capability requires an authenticated direct-root token")
     })?;
-    verify_descendant(token, root, trusted_issuers)
+    verify_descendant(token, root, issuer)
 }
 
 pub(crate) fn validate_direct_family_binding(token: &CapabilityToken) -> Result<()> {
@@ -211,7 +329,7 @@ pub(crate) fn validate_direct_family_binding(token: &CapabilityToken) -> Result<
         .root_binding
         .as_ref()
         .ok_or_else(|| violation("delegation-family aggregate budget requires a root binding"))?;
-    verify_binding_matches_root(binding, token, budget.max_invocations)
+    validate_binding_matches_root(binding, token, budget.max_invocations)
 }
 
 pub(crate) fn validate_aggregate_budget_shape(
@@ -240,11 +358,10 @@ pub(crate) fn validate_aggregate_budget_shape(
             }
         }
         AggregateInvocationScope::DelegationFamily => {
-            if budget.root_binding.is_none() {
-                return Err(violation(
-                    "delegation-family aggregate budget requires a root binding",
-                ));
-            }
+            let binding = budget.root_binding.as_ref().ok_or_else(|| {
+                violation("delegation-family aggregate budget requires a root binding")
+            })?;
+            binding.body.validate_schema()?;
         }
     }
     Ok(())
@@ -252,10 +369,10 @@ pub(crate) fn validate_aggregate_budget_shape(
 
 fn verify_direct(
     token: &CapabilityToken,
-    trusted_root_issuers: &[PublicKey],
+    issuer: &PublicKey,
 ) -> Result<Option<VerifiedAggregateInvocationBudget>> {
     validate_aggregate_budget_shape(&token.scope, token.aggregate_invocation_budget.as_ref())?;
-    if !trusted_root_issuers.contains(&token.issuer) {
+    if issuer.id() != token.issuer {
         return Err(violation("aggregate capability root issuer is not trusted"));
     }
     let Some(budget) = token.aggregate_invocation_budget.as_ref() else {
@@ -272,7 +389,7 @@ fn verify_direct(
             let binding = budget.root_binding.as_ref().ok_or_else(|| {
                 violation("delegation-family aggregate budget requires a root binding")
             })?;
-            verify_binding_matches_root(binding, token, budget.max_invocations)?;
+            validate_binding_matches_root(binding, token, budget.max_invocations)?;
             Ok(Some(VerifiedAggregateInvocationBudget {
                 scope: budget.scope,
                 owner_id: binding.family_owner_id()?,
@@ -286,17 +403,17 @@ fn verify_direct(
 fn verify_descendant(
     token: &CapabilityToken,
     root: &CapabilityToken,
-    trusted_root_issuers: &[PublicKey],
+    issuer: &PublicKey,
 ) -> Result<Option<VerifiedAggregateInvocationBudget>> {
     if !root.delegation_chain.is_empty() {
         return Err(violation(
             "aggregate budget root evidence is not a direct token",
         ));
     }
-    let Some(root_issuer) = trusted_root_issuers.iter().find(|key| **key == root.issuer) else {
+    if issuer.id() != root.issuer {
         return Err(violation("aggregate capability root issuer is not trusted"));
-    };
-    if !root.verify_signature(root_issuer)? {
+    }
+    if !root.verify_signature(issuer)? {
         return Err(Error::SignatureVerificationFailed);
     }
     let first = token
@@ -318,7 +435,7 @@ fn verify_descendant(
         ));
     }
     let root_scope_hash = scope_hash(&root.scope)?;
-    if first.scope_hash.as_ref() != Some(&root_scope_hash) {
+    if first.scope_hash != root_scope_hash {
         return Err(violation(
             "first delegation link scope hash does not match the authenticated root token",
         ));
@@ -334,7 +451,7 @@ fn verify_descendant(
         ));
     }
 
-    let verified_root = verify_direct(root, trusted_root_issuers)?;
+    let verified_root = verify_direct(root, issuer)?;
     if token.delegation_chain.len() > 1
         && (verified_root.is_some()
             || token.aggregate_invocation_budget.is_some()
@@ -389,7 +506,7 @@ fn verify_descendant(
                 ));
             }
             validate_delegable_attenuation(&root.scope, &token.scope)?;
-            verify_binding_matches_root(child_binding, root, child_budget.max_invocations)?;
+            validate_binding_matches_root(child_binding, root, child_budget.max_invocations)?;
             let marker = child_binding.delegation_marker()?;
             for link in &token.delegation_chain {
                 if link.aggregate_budget.as_ref() != Some(&marker) {
@@ -410,14 +527,11 @@ fn verify_descendant(
     }
 }
 
-fn verify_binding_matches_root(
+fn validate_binding_matches_root(
     binding: &AggregateBudgetRootBinding,
     root: &CapabilityToken,
     max_invocations: u32,
 ) -> Result<()> {
-    if !binding.verify_signature(&root.issuer)? {
-        return Err(Error::SignatureVerificationFailed);
-    }
     let expected_scope_hash = scope_hash(&root.scope)?;
     let expected_hash = root_commitment_hash(root, max_invocations)?;
     let body = &binding.body;
@@ -449,8 +563,8 @@ fn root_binding_body(
         schema: AGGREGATE_BUDGET_ROOT_SCHEMA.to_string(),
         root_capability_id: body.id.clone(),
         root_capability_hash: root_commitment_hash_from_body(body, max_invocations)?,
-        root_issuer: body.issuer.clone(),
-        root_subject: body.subject.clone(),
+        root_issuer: body.issuer,
+        root_subject: body.subject,
         max_invocations,
         root_expires_at: body.expires_at,
         root_scope_hash: scope_hash(&body.scope)?,
@@ -486,8 +600,8 @@ fn root_commitment_hash_from_body(
 
 fn root_commitment_hash_parts(
     id: &str,
-    issuer: &PublicKey,
-    subject: &PublicKey,
+    issuer: &KeyId,
+    subject: &KeyId,
     scope: &ChioScope,
     issued_at: u64,
     expires_at: u64,
@@ -495,8 +609,8 @@ fn root_commitment_hash_parts(
 ) -> Result<String> {
     let commitment = AggregateBudgetRootCommitment {
         root_capability_id: id.to_string(),
-        root_issuer: issuer.clone(),
-        root_subject: subject.clone(),
+        root_issuer: *issuer,
+        root_subject: *subject,
         root_scope_hash: scope_hash(scope)?,
         root_issued_at: issued_at,
         root_expires_at: expires_at,
