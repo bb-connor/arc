@@ -27,10 +27,24 @@ roster for votes) and refuses a key enrolled for any other role
 the shape of `ThresholdApprovalVerificationInput` once
 `allowed_signing_algorithms` is deleted.
 
-A threshold approval is a quorum certificate: exactly `t` independent ML-DSA-87
-signatures from distinct approvers, in ascending key-id order. Signatures are
-never aggregated. `TODO(pq-code)`: confirm whether approval sets reuse the
-`chio.quorum.authorization.v1` certificate layout or keep their own schema id.
+A governed approval requires at least the policy threshold of distinct
+eligible approvers. Verify every vote, including any beyond the threshold.
+A duplicate approver or token id invalidates the set. In contrast, a
+federation certificate requires exactly the registered signature count.
+
+The Capability signer must be the authority authorized by the stored
+policy. Subject keys sign the individual votes. Hash the canonical
+unsigned proposal including the authority KeyId, and each unsigned
+vote under its own digest domain. The verified set orders votes by token
+digest. Decoding the unsigned set cannot establish approval.
+
+At `4a714068aa`, `crates/core/chio-core-types/src/capability/` contains
+`threshold_approval_tests.rs`. See `two_distinct_keys_count_two`,
+`threshold_minus_one_keys_plus_a_duplicate_is_refused` and
+`a_stored_set_decodes_only_as_its_wire_form`. The proposal digest in
+`governance.rs` at that revision still hashes the envelope. The cutover
+must prove that re-signing preserves the proposal digest and replay state
+and that a changed policy authority invalidates the original binding.
 
 Both entrypoints preserve the original signed artifacts, canonical approval-set
 hash and replay membership. Replay token IDs must fit the existing 512-byte,

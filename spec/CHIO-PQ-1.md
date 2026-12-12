@@ -1116,10 +1116,46 @@ not a passing run.
 - **Key holder:** A federation roster member. Member keys are roster keys,
   distinct from every kernel key.
 - **Enrolment and delegation:** Open at the freeze.
-- **Pin rule:** A quorum certificate holds exactly `t` signatures from
-  distinct members of the roster. The rest is open at the freeze.
-- **Open:** None for the role. The roster and the roster link are unsigned
-  bodies (section 9.33); the roster chain adds no other signed statement.
+- **Pin rule:** Resolve each signer against its own roster entry.
+  Reject duplicate member identifiers, repeated keys and an unknown
+  member. Require exactly the registered threshold of independent
+  signatures. Neither an extra valid signature nor an extra roster
+  member is allowed.
+
+**Action cardinalities.** The action registry determines both the
+threshold `t` and roster size `n`. Require `2 <= t <= n <= 255` and
+`t > n / 2`. Verify the roster, signed counts and all permitted domains
+against the registered pair. Reject a roster mixing different pairs.
+
+| Action | Required signatures | Roster size |
+|---|---:|---:|
+| `settle.commitment` | 2 | 3 |
+| `clearing.round_finalize` | 2 | 3 |
+| `channel.close` | 2 | 3 |
+| `pouncer.revoke_credential` | 2 | 3 |
+| `credentials.passport_revoke` | 2 | 3 |
+| `governance.case_enforce_sanction` | 3 | 5 |
+| `governance.roster_rotate` | 3 | 5 |
+
+**Roster and link.** Require distinct schema tags on the roster and its
+unsigned link. Recompute the roster digest excluding only its digest
+member. Commit the complete canonical unsigned roster, including its tag
+and validated digest, as the roster-link leaf. At every verification,
+including cache hits, check the key table, all member acceptances and the
+rotation certificate independently. Resolve the rotation authority at
+the successor's log position. Re-signing a valid acceptance preserves
+the leaf. A changed key, bad acceptance or invalid rotation must fail.
+
+**Slot continuity.** Recompute the message hash from the authorization
+wrapper and the session identifier from the verified inputs. Enforce
+continuity from binding to completion or burn. The durable sign-once
+identity is the slot and member. Changing session cannot reset it.
+An availability receipt identifier alone proves nothing.
+
+**Integration hold.** Review the economic binding and bilateral DSSE
+predicate before accepting dependent federation rows. Account for all
+six retired FROST ids (section 9.34), including the pending-removal
+entries. The number of example directories is not a registry count.
 
 ### 9.21 EpochAnchor
 

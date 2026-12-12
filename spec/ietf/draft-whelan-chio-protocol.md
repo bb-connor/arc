@@ -932,7 +932,12 @@ independent, so rogue-key attacks on aggregated signatures do not
 apply. `TODO(pq-code)`: the authorization body members, as fixed at
 the implementation's body freeze.
 
-Rosters, their chain in the receipt log, and the actions that quorum
+Member keys MUST be distinct. The action registry fixes both the
+threshold and the roster size. The verifier MUST check both values and
+independently verify all acceptances and the rotation certificate at the
+successor position, including when the roster is cached.
+
+Rosters, their chain in the key log, and the actions that quorum
 certificates authorize are federation mechanisms, which are companion
 work ({{related-work}}). Threshold approval ({{threshold-approval}})
 also counts independent signatures, under its own schema ids.
@@ -2467,8 +2472,8 @@ The approver signs the signing wrapper ({{signing-wrapper}}) of the
 canonical JSON of the token without `signature` under
 `chio.governed-approval-token.v1`.
 The token digest is the lowercase hexadecimal SHA-256 digest of the
-ASCII bytes `chio.governed-approval-token.v1`, one zero byte, and the
-canonical JSON of the whole token, `signature` included.
+ASCII bytes `chio.governed-approval-token-digest.v2`, one zero byte,
+and the canonical JSON of the unsigned token body.
 
 The following token is taken from the schema fixtures of the reference
 implementation. Its hashes, KeyIds, and signature are placeholders. The
@@ -2602,7 +2607,9 @@ canonical JSON of the proposal without `signature` under
 `chio.threshold-approval-proposal.v1`. The proposal digest is the
 SHA-256 digest, in lowercase hexadecimal, of the ASCII bytes
 `chio.threshold-approval-proposal.v1`, one zero byte, and the canonical
-JSON of the whole proposal, `signature` included.
+JSON of the unsigned proposal body, including the policy authority
+KeyId. Exclude signatures and envelope key material. Re-signing the
+same proposal MUST preserve the digest and replay identity.
 
 The following proposal is taken from the schema fixtures of the
 reference implementation; its digests, KeyIds, and signature are
@@ -2646,9 +2653,9 @@ The kernel MUST verify a threshold set as follows, at the current time
 2. `threshold_approval_proposal` is present, its members are valid as
    stated above, and `proposal_created_at <= now < proposal_deadline`.
 
-3. `policy_authority` is the kernel's own key, a configured capability-
-   authority key, or another issuer key trusted by the kernel
-   ({{capability-verification}}), and the signature verifies.
+3. The stored policy authorizes this exact `policy_authority` signer
+   under Capability ({{capability-verification}}), and its signature
+   verifies before any vote is accepted.
 
 4. `request_id`, `governed_intent_hash`, and `subject` match the call as
    for a singular token. `authorizing_capability_digest` matches the

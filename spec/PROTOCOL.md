@@ -788,41 +788,30 @@ The federation quorum substrate registers these signed artifact schemas:
 - `chio.quorum.authorization-slot-checkpoint.v1`: the slot anchor's
   statement of a bound or completed authorization slot.
 
-`TODO(pq-code)`: confirm these ids and their roles at the wave-1 body freeze.
-Section 4.5 lists only `chio.quorum.authorization.v1` so far.
+The target roles are QuorumMember for authorization and acceptance,
+EpochAnchor for epoch checkpoints and SlotAnchor for slot checkpoints.
+See [the quorum rules](CHIO-PQ-1.md#920-quorummember) for the seven
+action-specific thresholds. The wire definitions await reviewed freeze.
 
-A quorum certificate authorizes one federation action. It holds exactly `t`
-ML-DSA-87 signatures, where `t` is the roster threshold. Each signature is made
-by a distinct roster member over the same 152-byte wrapper under
-`chio.quorum.authorization.v1`, and each entry names its signer by
-`member_id`. Entries are in strictly ascending `member_id` order. A verifier
-refuses a certificate with more or fewer than `t` entries, a duplicate or
-out-of-order `member_id`, a `member_id` that is not in the roster, or any
-signature that does not verify under the key the roster names for that
-member. The signatures are independent and never aggregated, so rogue-key
-attacks do not apply. The authorization body binds the roster digest, the key
-epoch, the domain, the action digest and the resource, so a certificate
-cannot be replayed under another roster, epoch or action.
+A quorum certificate authorizes one federation action. Require exactly
+`t` independent ML-DSA-87 signatures over the same authorization wrapper.
+Match both threshold and roster size to the registered action. Entries
+are strictly ordered by roster member identifier. A member identifier
+selects a roster entry, which supplies the KeyId. Reject duplicate
+members, reused keys, unknown members and invalid signatures. The
+authorization binds the roster digest, key epoch, domain, action digest
+and resource.
 
-A roster names its members by `KeyId`. The full member keys travel once, in
-an unsigned `keys` side table beside the roster, and the verifier re-hashes
-them (section 4.4). Every member signs a roster acceptance before the roster
-is valid. A member key signs only the `chio.quorum.*` schemas above.
-`roster_digest` is a SHA-256 digest. No key is distributed in confidence and
-nothing is sealed to a recipient key, so the substrate has no key-generation
-ceremony and no encrypted share transport.
+The witnessed key log commits the roster, epoch checkpoints and
+completed-slot checkpoints. For each supplied link, including a cache
+hit, a historical verifier MUST:
 
-The roster chain is in the log. Epoch checkpoints and completed-slot
-checkpoints are leaves of the witnessed receipt log, so they fall under its
-sealed checkpoint heads (section 6.5). A verifier that walks the chain, or
-verifies a historical authorization, MUST require for each link:
-
-- an inclusion proof for the link in the log
-- that the predecessor link precedes its successor in the log
-- that the rotation certificate's `issued_at` falls inside the predecessor
-  roster's validity window
-- that the successor is authorized by a quorum certificate from the roster
-  then active for the predecessor's rotation scope
+- Check distinct roster and link tags and recompute the roster digest.
+- Prove inclusion of the complete canonical unsigned roster with its
+  validated digest, and prove that the predecessor precedes the successor.
+- Recompute every side-table KeyId and verify all member acceptances.
+- Check rotation within the predecessor's validity window and verify the
+  certificate under the rotation authority active at the successor position.
 
 A member that a rotation removes has its key id recorded as retired in the
 link and is refused afterwards. Every roster has a maximum lifetime. The
