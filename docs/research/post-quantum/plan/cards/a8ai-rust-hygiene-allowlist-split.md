@@ -16,6 +16,14 @@ Lead owns the split and integration. W4C independently verified the parent `2949
 - Restored one indentation level to nonblank test lines and the inline module braces. Rebuilt bytes equal the original 1,103-line root, SHA-256 `e701b6f168bf9c214ae1353cadfc2859b01ec138e999dd6faff3d43aa978355f`. All 22 distinct test names are unchanged.
 - The hygiene script differs only by deletion of the HTTP session exception. The two modules pass its size checks at 613 and 490 lines. Running each pinned allowlist validator reduced entries from 88 to 87 and expirations from 41 to 40 (20 October and 20 November remain). The full gate still fails. Require worker test execution and fresh integration evidence before acceptance.
 
+### Second split review, 00:21 ET
+
+W4C verified the remote [#2093](https://github.com/bb-connor/arc/pull/2093) head `e151aa7d4a5aac426c2f23b6e9336c40674d3f46` directly against its parent `2949907fc5`. This draft is independent of #2091.
+
+- Reviewed `git diff --color-moved=dimmed-zebra 2949907fc5 e151aa7d4a`. The old root lines 44 through 212 became 86 constants in the private `constants` module. Each uses `pub(super)` and the root imports them privately. All initializer tokens, including 14 manifest-relative schema includes, are unchanged.
+- Removing only the added visibility, formatting the declarations and restoring the block in place reproduced the original root byte-for-byte, SHA-256 `cd9c336e0285331c21844d66e0f3c640ac5ad513385bbca6837ee15654a911f4`. Root and module pass the size checks at 976 and 184 lines. The separate `build.rs` exception remains.
+- The script loses only this root's October exception. Independent validator results are 88 to 87 entries and 41 to 40 expired. The combined tree `bc947891034ef5a1481fffcbbbfa32b4d993404f` is the exact union of both drafts. It has 86 entries and 39 expired. The full hygiene gate remains red. Require `cargo test --locked -p chio-proof-room` on the exact draft and integration evidence before acceptance.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -38,7 +46,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | Path | Cap (lines / fragments) | Crate | Original expiry | Stack-modified | PR and result |
 |---|---|---|---|---|---|
 | `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | [Draft #2091](https://github.com/bb-connor/arc/pull/2091), move verified at `7ba01d6d98`, runtime pending |
-| `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | pending |
+| `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | [Draft #2093](https://github.com/bb-connor/arc/pull/2093), move verified at `e151aa7d4a`, runtime pending |
 | `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | pending |
 | `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | pending |
 | `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | pending |

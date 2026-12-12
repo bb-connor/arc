@@ -84,6 +84,17 @@ Preserve envelope bounds, canonical decoding, verifier-owned trust, transaction 
 | R `src/treaty_epoch/update.rs`, `tests/runtime_treaty.rs` | `operator_config_signs_the_treaty_epoch`, `receipt_and_capability_roles_refuse_the_treaty_epoch`, `epoch_rejects_duplicate_participant_key`, `epoch_pin_swap_and_rollback_are_refused_on_reload`. Test exact limit and over-limit, cache hit and canonical re-sign. |
 | R `tests/runtime_buyer_review.rs` (#2054), `tests/runtime_admission.rs` | `buyer_rejects_foreign_receipt_with_matching_wire_hash`, `bilateral_requires_two_distinct_exempt_dsse_pins` plus wrong subject, participant swap, missing vendor, bad vendor threshold and valid buyer controls. Replace deleted BBS and workflow fixtures only after w3-sweep evidence. |
 
+### Runtime policy selector review on the Phase A base
+
+W4C verified [draft #2092](https://github.com/bb-connor/arc/pull/2092) at `c7e2f251db150b88f406be63d3ee51bf01d170d9` against its parent `2949907fc5`. The sole change in `ci-gates/runtime.toml:74-75` replaces two missing integration targets with `--lib`. The CLI selector, filters and all other bytes are unchanged. Do not import unrelated expiry changes from the earlier combined branch.
+
+In `crates/kernel/chio-runtime-core/src`, the library loads `admission::preparation::tests` under `cfg(test)`. Require these exact matches on this base.
+
+- `pheromone_policy.rs:138` in the tests directory supplies `chio_native_runtime_policy_material_emits_chio_decision`.
+- `trust.rs:362,437,528,671` in the same directory supplies `runtime_trust_floor_rejects_rollback_after_restart`, `runtime_trust_floor_rejects_same_version_conflict_without_advancing_state`, `runtime_trust_floor_commit_propagates_store_error` and `runtime_trust_floor_store_reads_existing_json_and_normalizes_on_write`.
+
+Static selection passed. Require W4D's negative-only run with all five tests and the unchanged CLI filter. The runner rejects zero matches (`xtask/src/fixtures.rs:831-857`). Full policy acceptance separately requires schema checks and the runtime spine (`xtask/src/fixtures_runtime.rs:705-726`). Reconcile selectors again when the Wave 4 pheromone cut changes the policy surface.
+
 ## 8. Acceptance evidence
 
 Record exact commit, dependency SHAs, build-lane log, command exits and executed test counts. No Mac builds. Wave 4 committed-tree checks on the worker lane:
