@@ -177,6 +177,8 @@ mod decision_model_witness;
 mod guard_pipeline;
 #[path = "tests/hot_path_deadlines.rs"]
 mod hot_path_deadlines;
+#[path = "tests/settlement_rotation.rs"]
+mod settlement_rotation;
 #[path = "tests/settlement_routing.rs"]
 mod settlement_routing;
 use hot_path_deadlines::HangingToolServer;

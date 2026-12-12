@@ -34,6 +34,8 @@ pub enum KernelBuildError {
     InvalidDeadlineConfig(String),
     #[error("invalid kernel authorities: {0}")]
     Authority(#[from] KernelAuthoritiesError),
+    #[error(transparent)]
+    SettlementRuntimeConfig(#[from] crate::SettlementRuntimeConfigError),
     #[error("the original authority snapshot is no longer current")]
     Stale,
 }
@@ -269,6 +271,17 @@ impl ChioKernel {
         capability_trust_roots: &BTreeMap<KeyId, ScopeHash>,
     ) -> Result<Arc<KernelAuthoritySnapshot>, KernelBuildError> {
         validate_authority_requirements(&authorities, self.checkpoint_batch_size)?;
+        // Apply the installation rule to the candidate's frozen Receipt slot.
+        // Historical verification keys cannot stand in for that slot.
+        if let Some(runtime) = self.settlement_observer.as_ref() {
+            let drain_keys = runtime.drain_keys();
+            if !authorities
+                .slot_keys()
+                .any(|(role, key)| role == AuthorityRole::Receipt && drain_keys.contains(key))
+            {
+                return Err(crate::SettlementRuntimeConfigError::MissingCurrentReceiptKey.into());
+            }
+        }
         publish_next(
             &self.authorities,
             original,
