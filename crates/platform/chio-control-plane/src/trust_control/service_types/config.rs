@@ -93,6 +93,17 @@ pub struct TrustServiceConfig {
     pub federation_policies_file: Option<PathBuf>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
+    /// Signer keys a federation open-admission policy must carry to be
+    /// stored or evaluated. Empty: every one is refused.
+    pub trusted_federation_admission_policy_keys:
+        crate::federation_policy::TrustedFederationAdmissionPolicyKeys,
+    /// Signer keys a federation policy must carry to bound an evidence
+    /// export. Empty: every export with a federation policy is refused.
+    pub trusted_federation_policy_keys: crate::evidence_export::TrustedFederationPolicyKeys,
+    /// Signer keys a registry passport verifier policy must carry to be
+    /// stored or applied. Empty: every one is refused.
+    pub trusted_passport_verifier_policy_keys:
+        crate::passport_verifier::TrustedPassportVerifierPolicyKeys,
     pub verifier_challenge_db_path: Option<PathBuf>,
     pub passport_statuses_file: Option<PathBuf>,
     /// Revocation partner registry. Every passport door re-reads it, and the
@@ -359,6 +370,9 @@ mod service_config_tests {
             federation_policies_file: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
+            trusted_federation_admission_policy_keys: Default::default(),
+            trusted_federation_policy_keys: Default::default(),
+            trusted_passport_verifier_policy_keys: Default::default(),
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,

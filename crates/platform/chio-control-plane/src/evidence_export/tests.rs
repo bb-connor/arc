@@ -112,6 +112,7 @@ fn kernel_trust(kernel_keys: Vec<chio_core::crypto::PublicKey>) -> VerifierTrust
         idp_keys: Default::default(),
         pep_keys: Default::default(),
         checkpoint_keys: Vec::new(),
+        federation_policy_keys: Vec::new(),
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };
@@ -263,4 +264,138 @@ fn merge_export_query_rejects_request_chosen_boundary_without_policy_binding() {
         error.to_string().contains("read boundary"),
         "unexpected error: {error}"
     );
+}
+
+fn federation_policy_signer() -> Keypair {
+    Keypair::from_seed(&[73; 32])
+}
+
+fn trusted_federation_policy_keys() -> TrustedFederationPolicyKeys {
+    TrustedFederationPolicyKeys::new(vec![federation_policy_signer().public_key()])
+}
+
+fn federation_policy_signed_by(signer: &Keypair) -> FederationPolicyDocument {
+    let body = FederationPolicyBody {
+        schema: FEDERATION_POLICY_SCHEMA.to_string(),
+        issuer: "issuer-a".to_string(),
+        partner: "partner-b".to_string(),
+        signer_public_key: signer.public_key(),
+        created_at: 10,
+        expires_at: 20,
+        query: EvidenceExportQuery {
+            tenant: Some("tenant-a".to_string()),
+            read_boundary: Some(ReceiptReadBoundary::tenant_scoped("tenant-a")),
+            ..EvidenceExportQuery::default()
+        },
+        require_proofs: true,
+        purpose: None,
+    };
+    let signature = signer
+        .sign_wrapped(
+            FEDERATION_POLICY_SCHEMA,
+            &chio_core::CanonicalBytes::from_serializable(&body).test_unwrap(),
+        )
+        .test_unwrap();
+    FederationPolicyDocument { body, signature }
+}
+
+fn assert_export_refused(error: &CliError, identifier: &str) {
+    assert!(
+        error.to_string().contains(identifier),
+        "expected {identifier}, got: {error}"
+    );
+}
+
+#[test]
+fn export_accepts_policy_from_trusted_signer() {
+    let prepared = prepare_evidence_export(
+        EvidenceExportQuery::default(),
+        false,
+        Some(federation_policy_signed_by(&federation_policy_signer())),
+        &trusted_federation_policy_keys(),
+    )
+    .test_unwrap();
+    assert_eq!(prepared.query.tenant.as_deref(), Some("tenant-a"));
+    assert!(prepared.require_proofs);
+}
+
+#[test]
+fn export_refuses_policy_from_untrusted_signer() {
+    let error = prepare_evidence_export(
+        EvidenceExportQuery::default(),
+        false,
+        Some(federation_policy_signed_by(&Keypair::from_seed(&[74; 32]))),
+        &trusted_federation_policy_keys(),
+    )
+    .err()
+    .test_unwrap();
+    assert_export_refused(&error, "federation_policy_signer_untrusted");
+}
+
+#[test]
+fn export_refuses_policy_when_no_signer_is_trusted() {
+    let error = prepare_evidence_export(
+        EvidenceExportQuery::default(),
+        false,
+        Some(federation_policy_signed_by(&federation_policy_signer())),
+        &TrustedFederationPolicyKeys::default(),
+    )
+    .err()
+    .test_unwrap();
+    assert_export_refused(&error, "federation_policy_trusted_signers_unconfigured");
+}
+
+#[test]
+fn export_without_policy_needs_no_trusted_set() {
+    let prepared = prepare_evidence_export(
+        EvidenceExportQuery::admin_all(),
+        false,
+        None,
+        &TrustedFederationPolicyKeys::default(),
+    )
+    .test_unwrap();
+    assert!(prepared.federation_policy.is_none());
+}
+
+#[test]
+fn policy_create_self_check_needs_no_trusted_set() {
+    let dir = unique_test_dir("federation-policy-create");
+    std::fs::create_dir_all(&dir).test_unwrap();
+    let output = dir.join("policy.json");
+    let seed = dir.join("policy.seed");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .test_unwrap()
+        .as_secs();
+    let created = cmd_evidence_federation_policy_create(EvidenceFederationPolicyCreateArgs {
+        output: &output,
+        signing_seed_file: &seed,
+        issuer: "issuer-a",
+        partner: "partner-b",
+        capability_id: None,
+        agent_subject: None,
+        since: None,
+        until: None,
+        tenant: None,
+        admin_all: true,
+        expires_at: now + 3_600,
+        require_proofs: false,
+        purpose: None,
+        json_output: true,
+    });
+    let written = std::fs::read(&output);
+    let _ = std::fs::remove_dir_all(&dir);
+    created.test_unwrap();
+    let policy: FederationPolicyDocument =
+        serde_json::from_slice(&written.test_unwrap()).test_unwrap();
+    verify_federation_policy_integrity(&policy).test_unwrap();
+    let error = prepare_evidence_export(
+        EvidenceExportQuery::default(),
+        false,
+        Some(policy),
+        &TrustedFederationPolicyKeys::default(),
+    )
+    .err()
+    .test_unwrap();
+    assert_export_refused(&error, "federation_policy_trusted_signers_unconfigured");
 }

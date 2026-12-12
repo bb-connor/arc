@@ -11,6 +11,7 @@ pub(crate) fn cmd_passport_policy_create(
         policy_path,
         expires_at,
         verifier_policies_file,
+        trusted_passport_verifier_policy_keys: trusted,
         json_output,
         control_url,
         control_token,
@@ -31,7 +32,9 @@ pub(crate) fn cmd_passport_policy_create(
             .upsert_verifier_policy(policy_id, &document)?;
         Some(url.to_string())
     } else if let Some(path) = verifier_policies_file {
-        VerifierPolicyRegistry::update(path, |registry| registry.upsert(document.clone()))?;
+        VerifierPolicyRegistry::update(path, |registry| {
+            registry.upsert(document.clone(), trusted)
+        })?;
         Some(path.display().to_string())
     } else {
         None
@@ -157,19 +160,20 @@ pub(crate) fn cmd_passport_policy_upsert(
     input: &Path,
     json_output: bool,
     verifier_policies_file: Option<&Path>,
+    trusted: &TrustedPassportVerifierPolicyKeys,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let document = load_signed_passport_verifier_policy(input)?;
-    verify_signed_passport_verifier_policy(&document)
-        .map_err(|error| CliError::policy_error(error.to_string()))?;
     let saved = if let Some(url) = control_url {
         let token = crate::require_control_token(control_token)?;
         crate::trust_control::service_runtime::client::build_client(url, token)?
             .upsert_verifier_policy(&document.body.policy_id, &document)?
     } else {
         let path = require_verifier_policy_registry_path(verifier_policies_file)?;
-        VerifierPolicyRegistry::update(path, |registry| registry.upsert(document.clone()))?;
+        VerifierPolicyRegistry::update(path, |registry| {
+            registry.upsert(document.clone(), trusted)
+        })?;
         document
     };
 
@@ -233,6 +237,7 @@ pub(crate) fn cmd_passport_challenge_create(
         policy_path,
         policy_id,
         verifier_policies_file,
+        trusted_passport_verifier_policy_keys: trusted,
         verifier_challenge_db,
         json_output,
         control_url,
@@ -259,7 +264,7 @@ pub(crate) fn cmd_passport_challenge_create(
         let (policy_ref, policy, policy_verifier) = if let Some(policy_id) = policy_id {
             let path = require_verifier_policy_registry_path(verifier_policies_file)?;
             let registry = load_verifier_policy_registry_for_admin(path)?;
-            let document = registry.active_policy(policy_id, now)?;
+            let document = registry.active_policy(policy_id, now, trusted)?;
             (
                 Some(PassportVerifierPolicyReference {
                     policy_id: document.body.policy_id.clone(),
@@ -439,6 +444,7 @@ pub(crate) fn cmd_passport_challenge_verify(
     input: &Path,
     challenge_path: Option<&Path>,
     verifier_policies_file: Option<&Path>,
+    trusted: &TrustedPassportVerifierPolicyKeys,
     verifier_challenge_db: Option<&Path>,
     passport_statuses_file: Option<&Path>,
     at: Option<u64>,
@@ -463,7 +469,7 @@ pub(crate) fn cmd_passport_challenge_verify(
     } else {
         let challenge = expected_challenge.as_ref().unwrap_or(&response.challenge);
         let (resolved_policy, policy_source) =
-            resolve_challenge_policy_local(challenge, verifier_policies_file, now)?;
+            resolve_challenge_policy_local(challenge, verifier_policies_file, trusted, now)?;
         require_passport_lifecycle_source(
             resolved_policy
                 .as_ref()

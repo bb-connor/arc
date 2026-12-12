@@ -170,6 +170,11 @@ async fn ingress_verifier_policy_rejects_lossy_numbers_and_invalid_signatures_wi
     let path = temp.path().join("policies.json");
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.config.trusted_passport_verifier_policy_keys =
+        crate::passport_verifier::TrustedPassportVerifierPolicyKeys::new(vec![Keypair::from_seed(
+            &[75; 32],
+        )
+        .public_key()]);
     let router = super::super::build_router(state);
     let uri = PASSPORT_VERIFIER_POLICY_PATH.replace("{policy_id}", "ingress-policy");
     let honest = serde_json::to_string(&policy()?)?;

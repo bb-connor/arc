@@ -4,7 +4,12 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use chio_bundle_verify::federation::merge_read_boundary;
+/// The federation policy signer set `cmd_evidence_export` and the trust
+/// service take, re-exported for callers that do not depend on the verifier.
+pub use chio_bundle_verify::federation::TrustedFederationPolicyKeys;
+use chio_bundle_verify::federation::{
+    merge_read_boundary, verify_federation_policy, verify_federation_policy_integrity,
+};
 use chio_bundle_verify::package::{write_package, PackageContents, PolicyAttachment};
 use chio_bundle_verify::verify::{
     verify_package, verify_transparency, EmbeddedHttpError, EmbeddedHttpReceiptVerifier,
@@ -247,7 +252,7 @@ fn read_federation_policy(path: &Path) -> Result<FederationPolicyDocument, CliEr
     let policy: FederationPolicyDocument =
         chio_core::canonical::UntrustedJsonText::from_wire(&fs::read(path)?, 64 * 1024 * 1024)
             .and_then(|input| input.decode_signed())?;
-    verify_federation_policy(&policy)?;
+    verify_federation_policy_integrity(&policy)?;
     Ok(policy)
 }
 
@@ -263,12 +268,6 @@ pub(crate) fn render_missing_proofs_error(records: &[EvidenceUncheckpointedRecei
         records.len(),
         sample
     ))
-}
-
-pub(crate) fn verify_federation_policy(policy: &FederationPolicyDocument) -> Result<(), CliError> {
-    Ok(chio_bundle_verify::federation::verify_federation_policy(
-        policy,
-    )?)
 }
 
 pub(crate) fn merge_export_query(
@@ -356,9 +355,10 @@ pub(crate) fn prepare_evidence_export(
     query: EvidenceExportQuery,
     require_proofs: bool,
     federation_policy: Option<FederationPolicyDocument>,
+    trusted: &TrustedFederationPolicyKeys,
 ) -> Result<PreparedEvidenceExport, CliError> {
     if let Some(policy) = &federation_policy {
-        verify_federation_policy(policy)?;
+        verify_federation_policy(policy, trusted)?;
     }
     let query = if let Some(policy) = &federation_policy {
         merge_export_query(&policy.body.query, &query)?
@@ -466,7 +466,7 @@ pub fn cmd_evidence_federation_policy_create(
         &chio_core::CanonicalBytes::from_serializable(&body)?,
     )?;
     let policy = FederationPolicyDocument { body, signature };
-    verify_federation_policy(&policy)?;
+    verify_federation_policy_integrity(&policy)?;
     fs::write(args.output, serde_json::to_vec_pretty(&policy)?)?;
 
     if args.json_output {
@@ -481,6 +481,10 @@ pub fn cmd_evidence_federation_policy_create(
             policy.body.signer_public_key.to_hex()
         );
         println!("require_proofs:      {}", policy.body.require_proofs);
+        println!(
+            "give signer_public_key to importers in the trust file's federation_policy_keys \
+             and to exporters as --trusted-federation-policy-key"
+        );
     }
 
     Ok(())
@@ -496,6 +500,7 @@ pub fn cmd_evidence_export(
     admin_all: bool,
     policy_file: Option<&Path>,
     federation_policy_file: Option<&Path>,
+    trusted_federation_policy_keys: &TrustedFederationPolicyKeys,
     require_proofs: bool,
     receipt_db: Option<&Path>,
     control_url: Option<&str>,
@@ -525,6 +530,7 @@ pub fn cmd_evidence_export(
         federation_policy_file
             .map(read_federation_policy)
             .transpose()?,
+        trusted_federation_policy_keys,
     )?;
 
     let response = match (receipt_db, control_url) {

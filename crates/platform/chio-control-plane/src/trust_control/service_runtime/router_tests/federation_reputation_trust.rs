@@ -1,4 +1,5 @@
 use super::*;
+use crate::federation_policy::TrustedFederationAdmissionPolicyKeys;
 use crate::trust_control::service_runtime::issuance::evaluate_federation_policy_request;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::Keypair;
@@ -53,6 +54,8 @@ impl Fixture {
         let admitted = recovered.local_keypair()?;
         authority.apply_signed_snapshot(&recovered.signed_snapshot()?)?;
         assert_ne!(old_local.public_key(), admitted.public_key());
+        state.config.trusted_federation_admission_policy_keys =
+            TrustedFederationAdmissionPolicyKeys::new(vec![admitted.public_key()]);
         let status = report_validation::load_authority_status_for_state(&state)
             .map_err(|response| format!("authority fixture refused: {}", response.status()))?;
         assert_eq!(
@@ -75,6 +78,41 @@ impl Fixture {
     }
 
     fn policy(&self, minimum_reputation_score: Option<f64>) -> TestResult {
+        let mut registry = FederationAdmissionPolicyRegistry::default();
+        let trusted = &self.state.config.trusted_federation_admission_policy_keys;
+        registry.upsert(
+            self.record(&self.admitted, minimum_reputation_score)?,
+            trusted,
+        )?;
+        registry.save(self.policies_path()?)?;
+        Ok(())
+    }
+
+    fn policies_path(&self) -> Result<&std::path::Path, Box<dyn std::error::Error>> {
+        Ok(self
+            .state
+            .config
+            .federation_policies_file
+            .as_deref()
+            .ok_or("policy path")?)
+    }
+
+    /// Writes a policy signed by `signer` straight into the registry file,
+    /// as an operator could have before the signer pin existed.
+    fn policy_in_file_signed_by(&self, signer: &Keypair) -> TestResult {
+        let mut registry = FederationAdmissionPolicyRegistry::default();
+        registry
+            .policies
+            .insert(POLICY_ID.to_string(), self.record(signer, None)?);
+        registry.save(self.policies_path()?)?;
+        Ok(())
+    }
+
+    fn record(
+        &self,
+        signer: &Keypair,
+        minimum_reputation_score: Option<f64>,
+    ) -> Result<FederationAdmissionPolicyRecord, Box<dyn std::error::Error>> {
         let reference = |kind, id: &str| FederationArtifactReference {
             kind,
             schema: "chio.example.v1".to_string(),
@@ -97,23 +135,14 @@ impl Fixture {
             visibility_only_without_activation: true,
             note: None,
         };
-        let mut registry = FederationAdmissionPolicyRegistry::default();
-        registry.upsert(FederationAdmissionPolicyRecord {
+        Ok(FederationAdmissionPolicyRecord {
             schema: crate::federation_policy::FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
             published_at: self.now,
-            policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, &self.admitted)?,
+            policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, signer)?,
             anti_sybil: Default::default(),
             minimum_reputation_score,
             note: None,
-        })?;
-        registry.save(
-            self.state
-                .config
-                .federation_policies_file
-                .as_deref()
-                .ok_or("policy path")?,
-        )?;
-        Ok(())
+        })
     }
 
     fn history(&self, signer: &Keypair) -> Result<String, Box<dyn std::error::Error>> {
@@ -300,5 +329,88 @@ fn federation_reputation_preserves_rotation_grace_and_excludes_revoked_keys() ->
         "revoked key still contributed: {response:?}"
     );
     assert_eq!(response.observed_reputation_score, Some(0.0));
+    Ok(())
+}
+
+#[test]
+fn evaluate_accepts_policy_from_trusted_signer() -> TestResult {
+    let now = now_unix_secs()?;
+    let _clock = chio_test_support::clock::scope_unix_secs(now);
+    let mut fixture = Fixture::recovered(now)?;
+    fixture.policy(None)?;
+    fixture.state.config.authority_db_path = None;
+    let response = fixture.evaluate(Keypair::generate().public_key().to_hex())?;
+    assert!(response.accepted, "pinned policy was refused: {response:?}");
+    Ok(())
+}
+
+#[test]
+fn evaluate_refuses_policy_from_untrusted_signer_already_in_registry() -> TestResult {
+    let now = now_unix_secs()?;
+    let _clock = chio_test_support::clock::scope_unix_secs(now);
+    let mut fixture = Fixture::recovered(now)?;
+    fixture.policy_in_file_signed_by(&Keypair::from_seed(&[98; 32]))?;
+    fixture.state.config.authority_db_path = None;
+    let error = fixture
+        .evaluate(Keypair::generate().public_key().to_hex())
+        .test_unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("federation_admission_policy_signer_untrusted"),
+        "unexpected refusal: {error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn evaluate_refuses_when_no_signer_is_trusted() -> TestResult {
+    let now = now_unix_secs()?;
+    let _clock = chio_test_support::clock::scope_unix_secs(now);
+    let mut fixture = Fixture::recovered(now)?;
+    fixture
+        .state
+        .config
+        .trusted_federation_admission_policy_keys = TrustedFederationAdmissionPolicyKeys::default();
+    let error = fixture
+        .evaluate(Keypair::generate().public_key().to_hex())
+        .test_unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("federation_admission_policy_trusted_signers_unconfigured"),
+        "unexpected refusal: {error}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn upsert_route_refuses_untrusted_signer_with_valid_caller_credential() -> TestResult {
+    let now = now_unix_secs()?;
+    let _clock = chio_test_support::clock::scope_unix_secs(now);
+    let fixture = Fixture::recovered(now)?;
+    let before = std::fs::read(fixture.policies_path()?)?;
+    let record = fixture.record(&Keypair::from_seed(&[98; 32]), None)?;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::AUTHORIZATION,
+        axum::http::HeaderValue::from_static("Bearer service-secret"),
+    );
+    let response = handle_upsert_federation_policy(
+        axum::extract::State(fixture.state.clone()),
+        axum::extract::Path(POLICY_ID.to_string()),
+        headers,
+        axum::Json(record),
+    )
+    .await;
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("federation_admission_policy_signer_untrusted"),
+        "unexpected body: {body}"
+    );
+    assert_eq!(std::fs::read(fixture.policies_path()?)?, before);
     Ok(())
 }

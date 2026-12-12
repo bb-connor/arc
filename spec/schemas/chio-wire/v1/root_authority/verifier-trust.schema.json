@@ -81,6 +81,15 @@
       },
       "maxItems": 64
     },
+    "federation_policy_keys": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "root-anchor.schema.json#/$defs/PublicKeyHex"
+      },
+      "maxItems": 64,
+      "description": "Keys that may sign a federation policy carried in an evidence package. Absent or empty: every federation policy is refused. A key here may not hold another role."
+    },
     "checkpoint_trust_anchor": {
       "$ref": "#/$defs/CheckpointTrustAnchorBinding",
       "description": "The checkpoint publication binding the verifier accepts as a trust anchor. Absent: publication claims stay transparency previews."

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use chio_bundle_verify::package::{write_package, PackageContents};
 use chio_bundle_verify::verify::verify_transparency;
-use chio_core_types::canonical::canonical_json_bytes;
+use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes};
 use chio_core_types::crypto::{Keypair, PublicKey};
 use chio_core_types::hashing::Hash;
 use chio_core_types::merkle::MerkleTree;
@@ -17,7 +17,8 @@ use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::evidence::{
     EvidenceChildReceiptScope, EvidenceDisclosureNotice, EvidenceExportBundle,
     EvidenceExportCounts, EvidenceExportManifest, EvidenceExportQuery, EvidenceProofCoverage,
-    EvidenceRetentionMetadata, EvidenceToolReceiptRecord, EVIDENCE_EXPORT_MANIFEST_SCHEMA,
+    EvidenceRetentionMetadata, EvidenceToolReceiptRecord, FederationPolicyBody,
+    FederationPolicyDocument, EVIDENCE_EXPORT_MANIFEST_SCHEMA, FEDERATION_POLICY_SCHEMA,
 };
 use chio_core_types::receipt::kinds::TrustLevel;
 use chio_core_types::root_authority::{VerifierTrust, CHIO_VERIFIER_TRUST_SCHEMA};
@@ -44,6 +45,7 @@ pub fn trust_for(kernel_keys: Vec<PublicKey>) -> VerifierTrust {
         idp_keys: Default::default(),
         pep_keys: Default::default(),
         checkpoint_keys: Vec::new(),
+        federation_policy_keys: Vec::new(),
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };
@@ -55,6 +57,45 @@ pub fn trust_for(kernel_keys: Vec<PublicKey>) -> VerifierTrust {
 
 pub fn package_trust() -> VerifierTrust {
     trust_for(vec![package_keypair().public_key()])
+}
+
+/// The federation policy signer of the fixtures: a key separate from the
+/// kernel key, because a trust file refuses one key in two roles.
+pub fn federation_policy_keypair() -> Keypair {
+    Keypair::from_seed(&[73; 32])
+}
+
+/// `package_trust` with `federation_policy_keys` set to `keys`.
+pub fn package_trust_with_federation_policy_keys(keys: Vec<PublicKey>) -> VerifierTrust {
+    let mut trust = package_trust();
+    trust.federation_policy_keys = keys;
+    if let Err(error) = trust.validate() {
+        panic!("fixture trust file: {error}");
+    }
+    trust
+}
+
+/// An admin-all federation policy signed by `signer` whose window covers the
+/// fixtures' export time.
+pub fn signed_federation_policy(signer: &Keypair) -> FederationPolicyDocument {
+    let body = FederationPolicyBody {
+        schema: FEDERATION_POLICY_SCHEMA.to_string(),
+        issuer: "issuer-a".to_string(),
+        partner: "partner-b".to_string(),
+        signer_public_key: signer.public_key(),
+        created_at: ISSUED_AT - 60,
+        expires_at: ISSUED_AT + 3_600,
+        query: EvidenceExportQuery::admin_all(),
+        require_proofs: false,
+        purpose: None,
+    };
+    let signature = signer
+        .sign_wrapped(
+            FEDERATION_POLICY_SCHEMA,
+            &CanonicalBytes::from_serializable(&body).test_unwrap(),
+        )
+        .test_unwrap();
+    FederationPolicyDocument { body, signature }
 }
 
 pub fn sample_receipt() -> ChioReceipt {
@@ -221,6 +262,33 @@ pub fn write_with_transparency(
     transparency: &CheckpointTransparencySummary,
     signer: &Keypair,
 ) {
+    write_with_contents(dir, bundle, transparency, None, signer);
+}
+
+/// Write `bundle` as a package signed by `signer` that carries
+/// `federation_policy`.
+pub fn write_with_federation_policy(
+    dir: &Path,
+    bundle: &EvidenceExportBundle,
+    federation_policy: &FederationPolicyDocument,
+    signer: &Keypair,
+) {
+    let transparency = verify_transparency(
+        &bundle.checkpoints,
+        None,
+        &carried_keys(&bundle.checkpoints),
+    )
+    .test_unwrap();
+    write_with_contents(dir, bundle, &transparency, Some(federation_policy), signer);
+}
+
+fn write_with_contents(
+    dir: &Path,
+    bundle: &EvidenceExportBundle,
+    transparency: &CheckpointTransparencySummary,
+    federation_policy: Option<&FederationPolicyDocument>,
+    signer: &Keypair,
+) {
     write_package(
         dir,
         PackageContents {
@@ -229,7 +297,7 @@ pub fn write_with_transparency(
             claim_boundary: build_evidence_transparency_claims(bundle, transparency, None),
             readme: "fixture package\n",
             policy: None,
-            federation_policy: None,
+            federation_policy,
             exported_at: ISSUED_AT,
         },
         signer,

@@ -37,7 +37,7 @@ use crate::issuance::build_local_reputation_corpus;
 use crate::passport_verifier::{
     ChallengeConsumer, PassportIssuanceOfferRegistry, PassportStatusListResponse,
     PassportStatusRegistry, PassportStatusRevocationRequest, PassportVerifierChallengeStore,
-    PublishPassportStatusRequest, VerifierPolicyRegistry,
+    PublishPassportStatusRequest, TrustedPassportVerifierPolicyKeys, VerifierPolicyRegistry,
 };
 use crate::trust_control::{
     CreateIdentityAssertionRequest, CreateOid4vpRequest, CreatePassportChallengeRequest,
@@ -215,6 +215,7 @@ pub(crate) struct PassportPolicyCreateArgs<'a> {
     pub policy_path: &'a Path,
     pub expires_at: u64,
     pub verifier_policies_file: Option<&'a Path>,
+    pub trusted_passport_verifier_policy_keys: &'a TrustedPassportVerifierPolicyKeys,
     pub json_output: bool,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
@@ -229,6 +230,7 @@ pub(crate) struct PassportChallengeCreateArgs<'a> {
     pub policy_path: Option<&'a Path>,
     pub policy_id: Option<&'a str>,
     pub verifier_policies_file: Option<&'a Path>,
+    pub trusted_passport_verifier_policy_keys: &'a TrustedPassportVerifierPolicyKeys,
     pub verifier_challenge_db: Option<&'a Path>,
     pub json_output: bool,
     pub control_url: Option<&'a str>,
@@ -1243,6 +1245,7 @@ fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, 
 fn resolve_challenge_policy_local(
     challenge: &PassportPresentationChallenge,
     verifier_policies_file: Option<&Path>,
+    trusted: &TrustedPassportVerifierPolicyKeys,
     now: u64,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
     if let Some(policy) = challenge.policy.as_ref() {
@@ -1253,7 +1256,7 @@ fn resolve_challenge_policy_local(
     };
     let path = require_verifier_policy_registry_path(verifier_policies_file)?;
     let registry = load_verifier_policy_registry_for_admin(path)?;
-    let document = registry.active_policy(&reference.policy_id, now)?;
+    let document = registry.active_policy(&reference.policy_id, now, trusted)?;
     if document.body.verifier != challenge.verifier {
         return Err(CliError::policy_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
@@ -1365,6 +1368,7 @@ mod passport_error_classification_tests {
             policy_path: Some(Path::new("policy.json")),
             policy_id: Some("policy-1"),
             verifier_policies_file: None,
+            trusted_passport_verifier_policy_keys: &TrustedPassportVerifierPolicyKeys::default(),
             verifier_challenge_db: None,
             json_output: false,
             control_url: None,

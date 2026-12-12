@@ -66,6 +66,9 @@ pub(crate) fn dispatch_trust(
             certification_public_metadata_ttl_seconds,
             roster_policy_file,
             capital_authority_keys,
+            trusted_federation_admission_policy_keys,
+            trusted_federation_policy_keys,
+            trusted_passport_verifier_policy_keys,
         } => cmd_trust_serve(
             transport.into(),
             listen,
@@ -105,6 +108,9 @@ pub(crate) fn dispatch_trust(
             authority_replication_max_future_skew_seconds,
             roster_policy_file.as_deref(),
             &capital_authority_keys,
+            &trusted_federation_admission_policy_keys,
+            &trusted_federation_policy_keys,
+            &trusted_passport_verifier_policy_keys,
         ),
         TrustCommands::Config { command } => match command {
             TrustConfigCommands::Check { access_config } => {
@@ -194,10 +200,14 @@ pub(crate) fn dispatch_trust(
             TrustFederationPolicyCommands::Upsert {
                 input,
                 federation_policies_file,
+                trusted_federation_admission_policy_keys,
             } => admin::cmd_trust_federation_policy_upsert(
                 &input,
                 json_output,
                 federation_policies_file.as_deref(),
+                &parse_trusted_federation_admission_policy_keys(
+                    &trusted_federation_admission_policy_keys,
+                )?,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),

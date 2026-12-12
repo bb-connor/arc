@@ -51,8 +51,10 @@ impl ReportColumn {
 
 /// A verifier-owned trust file. Unsigned; the verifying party writes it.
 ///
-/// Key bounds: `kernel_keys` holds 1 to 64 keys; `exchange_keys` and
-/// `root_policy_keys` hold 0 to 64.
+/// Key bounds: `kernel_keys` holds 1 to 64 keys; `exchange_keys`,
+/// `root_policy_keys`, `checkpoint_keys` and `federation_policy_keys` hold
+/// 0 to 64. A file without `federation_policy_keys` accepts no federation
+/// policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerifierTrust {
@@ -66,6 +68,10 @@ pub struct VerifierTrust {
     pub pep_keys: BTreeMap<Identifier, PublicKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkpoint_keys: Vec<PublicKey>,
+    /// The keys a `chio.federation-policy.v1` carried in a package may be
+    /// signed by. Empty or absent: every federation policy is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub federation_policy_keys: Vec<PublicKey>,
     /// The checkpoint publication binding the verifier accepts as a trust
     /// anchor. Absent: publication claims stay transparency previews.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,6 +171,7 @@ impl VerifierTrust {
         check_keys("exchange_keys", &self.exchange_keys, 0)?;
         check_keys("root_policy_keys", &self.root_policy_keys, 0)?;
         check_keys("checkpoint_keys", &self.checkpoint_keys, 0)?;
+        check_keys("federation_policy_keys", &self.federation_policy_keys, 0)?;
         check_count("idp_keys", self.idp_keys.len(), 0, MAX_IDP_ISSUERS)?;
         for keys in self.idp_keys.values() {
             check_count("idp_keys", keys.len(), 0, MAX_KEYS_PER_ROLE)?;
@@ -188,6 +195,7 @@ impl VerifierTrust {
             &self.exchange_keys,
             &self.root_policy_keys,
             &self.checkpoint_keys,
+            &self.federation_policy_keys,
         ];
         for key in roles.into_iter().flatten().chain(self.pep_keys.values()) {
             if !seen.insert(key.to_hex()) {
@@ -228,6 +236,12 @@ impl VerifierTrust {
     #[must_use]
     pub fn is_checkpoint_key(&self, key: &PublicKey) -> bool {
         self.kernel_keys.contains(key) || self.checkpoint_keys.contains(key)
+    }
+
+    /// Whether `key` may sign a federation policy carried in a package.
+    #[must_use]
+    pub fn is_federation_policy_key(&self, key: &PublicKey) -> bool {
+        self.federation_policy_keys.contains(key)
     }
 }
 

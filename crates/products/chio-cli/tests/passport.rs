@@ -1637,6 +1637,13 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
         .expect("composite score");
     write_private_file(&holder_seed_path, format!("{}\n", subject.seed_hex()))
         .expect("write holder seed");
+    let verifier_policy_signer = Keypair::generate();
+    write_private_file(
+        &verifier_seed_path,
+        format!("{}\n", verifier_policy_signer.seed_hex()),
+    )
+    .expect("write verifier seed");
+    let trusted_verifier_policy_key = verifier_policy_signer.public_key().to_hex();
     fs::write(
         &raw_policy_path,
         format!(
@@ -1666,6 +1673,8 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
             "1900000000",
             "--verifier-policies-file",
             policy_registry_path.to_str().expect("policy registry path"),
+            "--trusted-passport-verifier-policy-key",
+            &trusted_verifier_policy_key,
         ])
         .output()
         .expect("run passport policy create");
@@ -1690,6 +1699,8 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
             "rp-default",
             "--verifier-policies-file",
             policy_registry_path.to_str().expect("policy registry path"),
+            "--trusted-passport-verifier-policy-key",
+            &trusted_verifier_policy_key,
             "--verifier-challenge-db",
             challenge_db_path.to_str().expect("challenge db path"),
         ])
@@ -1750,6 +1761,8 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
             challenge_path.to_str().expect("challenge path"),
             "--verifier-policies-file",
             policy_registry_path.to_str().expect("policy registry path"),
+            "--trusted-passport-verifier-policy-key",
+            &trusted_verifier_policy_key,
             "--verifier-challenge-db",
             challenge_db_path.to_str().expect("challenge db path"),
         ])
@@ -1782,6 +1795,8 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
             challenge_path.to_str().expect("challenge path"),
             "--verifier-policies-file",
             policy_registry_path.to_str().expect("policy registry path"),
+            "--trusted-passport-verifier-policy-key",
+            &trusted_verifier_policy_key,
             "--verifier-challenge-db",
             challenge_db_path.to_str().expect("challenge db path"),
         ])

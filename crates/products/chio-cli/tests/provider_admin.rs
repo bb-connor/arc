@@ -15,6 +15,17 @@ use reqwest::blocking::Client;
 
 static TRUST_SERVICE_START_LOCK: Mutex<()> = Mutex::new(());
 
+/// The signer of every verifier policy these tests create. The trust service
+/// accepts a verifier policy only from a pinned signer.
+fn verifier_policy_signer() -> chio_core::Keypair {
+    chio_core::Keypair::from_seed(&[83; 32])
+}
+
+/// Write the pinned verifier policy signer's seed to `path`.
+fn write_verifier_policy_seed(path: &Path) {
+    fs::write(path, verifier_policy_signer().seed_hex()).expect("write verifier seed");
+}
+
 fn unique_dir(prefix: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -77,6 +88,8 @@ fn spawn_trust_service_with_policy_registry(
         command.args([
             "--verifier-policies-file",
             path.to_str().expect("verifier policies file path"),
+            "--trusted-passport-verifier-policy-key",
+            &verifier_policy_signer().public_key().to_hex(),
         ]);
     }
     let child = command
@@ -500,6 +513,7 @@ fn passport_policy_admin_cli_supports_remote_upsert_list_get_and_delete() {
     let raw_policy_path = dir.join("verifier-policy.json");
     let signed_policy_path = dir.join("signed-verifier-policy.json");
     let verifier_seed_path = dir.join("verifier-seed.txt");
+    write_verifier_policy_seed(&verifier_seed_path);
 
     fs::write(&raw_policy_path, "{}\n").expect("write raw verifier policy");
 
@@ -647,6 +661,7 @@ fn trust_service_health_reports_enterprise_and_verifier_policy_state() {
     let raw_policy_path = dir.join("verifier-policy.json");
     let signed_policy_path = dir.join("signed-verifier-policy.json");
     let verifier_seed_path = dir.join("verifier-seed.txt");
+    write_verifier_policy_seed(&verifier_seed_path);
 
     write_registry(
         &enterprise_providers_path,

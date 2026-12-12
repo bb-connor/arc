@@ -466,6 +466,7 @@ pub(super) fn export_mercury_run(
         true,
         None,
         None,
+        &evidence_export::TrustedFederationPolicyKeys::default(),
         true,
         Some(&receipt_db),
         None,
@@ -481,6 +482,7 @@ pub(super) fn export_mercury_run(
         idp_keys: Default::default(),
         pep_keys: Default::default(),
         checkpoint_keys: Vec::new(),
+        federation_policy_keys: Vec::new(),
         checkpoint_trust_anchor: None,
         required_columns: Vec::new(),
     };

@@ -233,6 +233,11 @@ pub(crate) enum EvidenceCommands {
         /// Optional signed bilateral federation policy that constrains the export scope.
         #[arg(long)]
         federation_policy: Option<PathBuf>,
+        /// Trusted federation policy signer public key (hex). Repeat for each
+        /// key. With --federation-policy the export refuses unless the policy
+        /// signer is one of these keys, in local and --control-url mode.
+        #[arg(long = "trusted-federation-policy-key")]
+        trusted_federation_policy_keys: Vec<String>,
         /// Fail the export if any selected tool receipt lacks checkpoint coverage.
         #[arg(long, default_value_t = false)]
         require_proofs: bool,

@@ -628,11 +628,13 @@ pub(crate) fn load_certification_discovery_network_for_admin(
 }
 
 /// Resolves the challenge policy, reading a referenced policy from the
-/// registry file as it is now. One call reads the file once.
+/// registry file as it is now. One call reads the file once. A referenced
+/// policy applies only when its signer is in `trusted`.
 pub(crate) fn resolve_verifier_policy_for_challenge(
     registry_path: Option<&Path>,
     challenge: &PassportPresentationChallenge,
     now: u64,
+    trusted: &crate::passport_verifier::TrustedPassportVerifierPolicyKeys,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
     if let Some(policy) = challenge.policy.as_ref() {
         return Ok((Some(policy.clone()), Some("embedded".to_string())));
@@ -646,7 +648,7 @@ pub(crate) fn resolve_verifier_policy_for_challenge(
         ));
     };
     let registry = VerifierPolicyRegistry::load(registry_path)?;
-    let document = registry.active_policy(&reference.policy_id, now)?;
+    let document = registry.active_policy(&reference.policy_id, now, trusted)?;
     if document.body.verifier != challenge.verifier {
         return Err(CliError::cli_other_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
@@ -1631,6 +1633,9 @@ mod config_and_public_tests {
             federation_policies_file: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
+            trusted_federation_admission_policy_keys: Default::default(),
+            trusted_federation_policy_keys: Default::default(),
+            trusted_passport_verifier_policy_keys: Default::default(),
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,

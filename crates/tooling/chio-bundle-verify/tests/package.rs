@@ -869,3 +869,93 @@ fn nested_duplicate_key_in_a_json_file_is_refused() {
     );
     assert_duplicate_refused(directory.path());
 }
+
+fn federation_policy_package() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().test_unwrap();
+    write_with_federation_policy(
+        directory.path(),
+        &sample_bundle(),
+        &signed_federation_policy(&federation_policy_keypair()),
+        &package_keypair(),
+    );
+    directory
+}
+
+/// `package_trust` decoded from a trust file whose `federation_policy_keys`
+/// member is `member`, or absent when `member` is `None`.
+fn trust_file_with_federation_policy_keys(
+    member: Option<serde_json::Value>,
+) -> chio_core_types::root_authority::VerifierTrust {
+    let mut value = serde_json::to_value(package_trust()).test_unwrap();
+    let object = value.as_object_mut().test_unwrap();
+    assert!(!object.contains_key("federation_policy_keys"));
+    if let Some(member) = member {
+        object.insert("federation_policy_keys".to_string(), member);
+    }
+    chio_core_types::root_authority::VerifierTrust::load(&serde_json::to_vec(&value).test_unwrap())
+        .test_unwrap()
+}
+
+fn assert_federation_trust_missing(
+    error: &chio_bundle_verify::BundleVerifyError,
+    identifier: &str,
+) {
+    assert_eq!(error.kind(), BundleVerifyErrorKind::TrustMissing, "{error}");
+    assert!(
+        error.message().starts_with(identifier),
+        "expected {identifier}, got: {error}"
+    );
+    assert_eq!(error.exit_class(), ExitClass::VerifierContext);
+}
+
+#[test]
+fn package_with_federation_policy_is_refused_when_trust_file_has_no_federation_policy_keys() {
+    let directory = federation_policy_package();
+    let trust = trust_file_with_federation_policy_keys(None);
+    assert!(trust.federation_policy_keys.is_empty());
+    let error = verify_package(directory.path(), &trust, None).test_unwrap_err();
+    assert_federation_trust_missing(&error, "federation_policy_trusted_signers_unconfigured");
+}
+
+#[test]
+fn package_with_federation_policy_is_refused_when_federation_policy_keys_is_empty() {
+    let directory = federation_policy_package();
+    let trust = trust_file_with_federation_policy_keys(Some(serde_json::json!([])));
+    assert!(trust.federation_policy_keys.is_empty());
+    let error = verify_package(directory.path(), &trust, None).test_unwrap_err();
+    assert_federation_trust_missing(&error, "federation_policy_trusted_signers_unconfigured");
+}
+
+#[test]
+fn package_with_federation_policy_is_refused_for_unlisted_signer() {
+    let directory = federation_policy_package();
+    let trust =
+        package_trust_with_federation_policy_keys(vec![Keypair::from_seed(&[74; 32]).public_key()]);
+    let error = verify_package(directory.path(), &trust, None).test_unwrap_err();
+    assert_federation_trust_missing(&error, "federation_policy_signer_untrusted");
+}
+
+#[test]
+fn package_with_federation_policy_verifies_for_listed_signer() {
+    let directory = federation_policy_package();
+    let trust =
+        package_trust_with_federation_policy_keys(vec![federation_policy_keypair().public_key()]);
+    let verified = verify_package(directory.path(), &trust, None).test_unwrap();
+    assert_eq!(
+        verified
+            .package
+            .federation_policy
+            .as_ref()
+            .map(|policy| policy.body.signer_public_key.clone()),
+        Some(federation_policy_keypair().public_key())
+    );
+}
+
+#[test]
+fn package_without_federation_policy_is_unaffected() {
+    let (directory, _) = fixture();
+    verify_package(directory.path(), &package_trust(), None).test_unwrap();
+    let trust =
+        package_trust_with_federation_policy_keys(vec![federation_policy_keypair().public_key()]);
+    verify_package(directory.path(), &trust, None).test_unwrap();
+}

@@ -217,6 +217,9 @@ fn service_config(
         federation_policies_file: None,
         scim_lifecycle_file: None,
         verifier_policies_file: Some(verifier_policies_file),
+        trusted_federation_admission_policy_keys: Default::default(),
+        trusted_federation_policy_keys: Default::default(),
+        trusted_passport_verifier_policy_keys: trusted_policy_signers(),
         verifier_challenge_db_path: Some(verifier_challenge_db_path),
         passport_statuses_file: None,
         revocation_partners_file: None,
@@ -237,12 +240,22 @@ fn service_config(
     }
 }
 
+fn policy_signer() -> Keypair {
+    Keypair::from_seed(&[73; 32])
+}
+
+fn trusted_policy_signers() -> crate::passport_verifier::TrustedPassportVerifierPolicyKeys {
+    crate::passport_verifier::TrustedPassportVerifierPolicyKeys::new(vec![
+        policy_signer().public_key()
+    ])
+}
+
 fn signed_policy(
     policy: PassportVerifierPolicy,
 ) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = unix_timestamp_now()?;
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[73; 32]),
+        &policy_signer(),
         POLICY_ID,
         VERIFIER,
         now.saturating_sub(60),
@@ -255,7 +268,7 @@ fn registry_with(
     document: SignedPassportVerifierPolicy,
 ) -> Result<VerifierPolicyRegistry, Box<dyn std::error::Error>> {
     let mut registry = VerifierPolicyRegistry::default();
-    registry.upsert(document)?;
+    registry.upsert(document, &trusted_policy_signers())?;
     Ok(registry)
 }
 
@@ -276,7 +289,7 @@ async fn a_policy_deleted_after_startup_refuses_the_next_challenge() -> TestResu
         .await?;
     assert_eq!(deleted.status(), reqwest::StatusCode::OK);
     let expected = VerifierPolicyRegistry::load(&service.policies)?
-        .active_policy(POLICY_ID, unix_timestamp_now()?)
+        .active_policy(POLICY_ID, unix_timestamp_now()?, &trusted_policy_signers())
         .err()
         .ok_or("the deleted policy is still on disk")?;
     let response = service.create_challenge().await?;

@@ -5,7 +5,7 @@ mod enterprise_provider_fixtures;
 
 #[path = "federated_issue/evidence_fixtures.rs"]
 mod evidence_fixtures;
-use evidence_fixtures::{create_evidence_federation_policy, write_kernel_trust_file};
+use evidence_fixtures::{create_evidence_federation_policy, write_import_trust_file};
 
 #[path = "support/private_fixture.rs"]
 mod private_fixture;
@@ -77,6 +77,7 @@ fn spawn_trust_service(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -92,6 +93,7 @@ fn spawn_trust_service_with_verifier(
     scim_lifecycle_file: Option<&Path>,
     verifier_policies_file: Option<&Path>,
     verifier_challenge_db: Option<&Path>,
+    trusted_passport_verifier_policy_key: Option<&str>,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
@@ -135,6 +137,9 @@ fn spawn_trust_service_with_verifier(
             "--verifier-challenge-db",
             path.to_str().expect("verifier challenge db path"),
         ]);
+    }
+    if let Some(key) = trusted_passport_verifier_policy_key {
+        command.args(["--trusted-passport-verifier-policy-key", key]);
     }
     let child = command
         .stdin(Stdio::null())
@@ -429,6 +434,7 @@ fn create_signed_verifier_policy(
     raw_policy_path: &Path,
     policy_id: &str,
     verifier: &str,
+    trusted_passport_verifier_policy_key: &str,
 ) {
     let output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -452,6 +458,8 @@ fn create_signed_verifier_policy(
             "1900000000",
             "--verifier-policies-file",
             registry_path.to_str().expect("policy registry path"),
+            "--trusted-passport-verifier-policy-key",
+            trusted_passport_verifier_policy_key,
         ])
         .output()
         .expect("run passport policy create");
@@ -1071,6 +1079,10 @@ fn trust_service_federated_issue_supports_stored_verifier_policy_references_and_
     write_private_file(&holder_seed_path, format!("{}\n", subject_kp.seed_hex()))
         .expect("write holder seed");
     let subject_hex = seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp);
+    let verifier_kp = Keypair::generate();
+    write_private_file(&verifier_seed_path, format!("{}\n", verifier_kp.seed_hex()))
+        .expect("write verifier policy seed");
+    let verifier_policy_key = verifier_kp.public_key().to_hex();
     create_passport(
         &receipt_db_path,
         &budget_db_path,
@@ -1108,6 +1120,7 @@ fn trust_service_federated_issue_supports_stored_verifier_policy_references_and_
         &raw_verifier_policy_path,
         "rp-default",
         &base_url,
+        &verifier_policy_key,
     );
     write_single_capability_policy(&capability_policy_path);
 
@@ -1123,6 +1136,7 @@ fn trust_service_federated_issue_supports_stored_verifier_policy_references_and_
         None,
         Some(&verifier_policies_path),
         Some(&verifier_challenge_db_path),
+        Some(&verifier_policy_key),
     );
 
     let client = Client::builder().build().expect("build reqwest client");
@@ -1464,6 +1478,7 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
 
     let shared_signer_seed_path = dir.join("shared-signer-seed.txt");
+    let a_kernel_seed_path = dir.join("a-kernel-seed.txt");
     let a_receipt_db_path = dir.join("a-receipts.sqlite3");
     let a_revocation_db_path = dir.join("a-revocations.sqlite3");
     let a_budget_db_path = dir.join("a-budgets.sqlite3");
@@ -1620,6 +1635,17 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
     )
     .expect("shared signer keypair");
     let authority_public_key = authority_signer.public_key().to_hex();
+    // Org A signs its receipts and the export envelope with its own kernel
+    // key. The shared signer signs the federation policy, and an import trust
+    // file refuses one key as both kernel key and federation policy key.
+    let a_kernel_signer = Keypair::generate();
+    write_private_file(
+        &a_kernel_seed_path,
+        format!("{}\n", a_kernel_signer.seed_hex()),
+    )
+    .expect("write org a kernel seed");
+    let a_kernel_public_key = a_kernel_signer.public_key().to_hex();
+    assert_ne!(a_kernel_public_key, authority_public_key);
     {
         let store = SqliteReceiptStore::open(&a_receipt_db_path).expect("open a receipt store");
         store
@@ -1629,7 +1655,7 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
                 &subject_hex,
                 &authority_public_key,
                 1_700_100_000,
-                &authority_signer,
+                &a_kernel_signer,
             ))
             .expect("append federated hop receipt");
     }
@@ -1652,15 +1678,15 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
             "--output",
             evidence_package_dir.to_str().expect("evidence package dir"),
             "--kernel-seed-file",
-            shared_signer_seed_path
-                .to_str()
-                .expect("shared signer seed"),
+            a_kernel_seed_path.to_str().expect("org a kernel seed"),
             "--capability",
             &first_capability_id,
             "--federation-policy",
             federation_policy_path
                 .to_str()
                 .expect("federation policy path"),
+            "--trusted-federation-policy-key",
+            &authority_public_key,
         ])
         .output()
         .expect("run evidence export");
@@ -1703,7 +1729,7 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
     );
     wait_for_trust_service(&client, &base_url_b);
 
-    let import_trust_path = write_kernel_trust_file(&authority_public_key);
+    let import_trust_path = write_import_trust_file(&a_kernel_public_key, &authority_public_key);
     let import = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -1993,6 +2019,7 @@ fn federated_issue_scim_deprovisioned_identity_fails_closed() {
         &budget_db_path,
         Some(&enterprise_providers_path),
         Some(&scim_lifecycle_path),
+        None,
         None,
         None,
     );

@@ -4,13 +4,17 @@ use std::process::Command;
 
 use super::fixture_paths::{unique_path, workspace_root};
 
-pub(crate) fn write_kernel_trust_file(kernel_key: &str) -> PathBuf {
+/// A `chio.verifier-trust.v1` file pinning `kernel_key` for receipts and the
+/// export envelope and `federation_policy_key` for the carried federation
+/// policy. The two keys must differ: a trust file refuses one key in two roles.
+pub(crate) fn write_import_trust_file(kernel_key: &str, federation_policy_key: &str) -> PathBuf {
     let path = unique_path("federated-import-trust", ".json");
     let trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
         "kernel_keys": [kernel_key],
         "exchange_keys": [],
         "root_policy_keys": [],
+        "federation_policy_keys": [federation_policy_key],
     });
     fs::write(
         &path,

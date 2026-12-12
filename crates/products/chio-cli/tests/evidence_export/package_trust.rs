@@ -284,6 +284,7 @@ pub(super) fn verify_remote_import_boundary(
         "kernel_keys": [fixture_keypair().public_key().to_hex()],
         "exchange_keys": [],
         "root_policy_keys": [],
+        "federation_policy_keys": [federation_policy_key()],
     });
     let request = json!({"package": package, "trust": trust});
     let _: chio_control_plane::evidence_export::RemoteEvidenceImportRequest =

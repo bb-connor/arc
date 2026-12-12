@@ -102,6 +102,8 @@ fn spawn_trust_service(
             federation_policies_file
                 .to_str()
                 .expect("federation policies file path"),
+            "--trusted-federation-admission-policy-key",
+            &admission_policy_key(),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -186,6 +188,16 @@ fn sample_artifact_reference(
     }
 }
 
+/// The signer of every open-admission policy these tests publish. The trust
+/// service and the local upsert accept a policy only from a pinned signer.
+fn admission_policy_signer() -> Keypair {
+    Keypair::from_seed(&[84; 32])
+}
+
+fn admission_policy_key() -> String {
+    admission_policy_signer().public_key().to_hex()
+}
+
 fn make_policy_record(
     policy_id: &str,
     allowed_admission_classes: Vec<GenericTrustAdmissionClass>,
@@ -225,7 +237,7 @@ fn make_policy_record(
         visibility_only_without_activation: true,
         note: Some("permissionless federation policy".to_string()),
     };
-    let signing_key = Keypair::generate();
+    let signing_key = admission_policy_signer();
     let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, &signing_key)
         .expect("sign open-admission policy");
     FederationAdmissionPolicyRecord {
@@ -434,6 +446,8 @@ fn federation_policy_cli_supports_upsert_list_get_and_delete() {
             input_path.to_str().expect("policy input path"),
             "--federation-policies-file",
             registry_path.to_str().expect("registry path"),
+            "--trusted-federation-admission-policy-key",
+            &admission_policy_key(),
         ])
         .output()
         .expect("run federation policy upsert");

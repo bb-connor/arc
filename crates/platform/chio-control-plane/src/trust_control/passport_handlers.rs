@@ -552,13 +552,12 @@ pub(crate) async fn handle_upsert_verifier_policy(
         Err(response) => return response,
     };
     let lane = state.operator_registry_write_lane.clone();
+    let trusted = state.config.trusted_passport_verifier_policy_keys.clone();
     run_registry_transaction(&lane, move || {
         VerifierPolicyRegistry::update(&path, |registry| {
             document.body.policy_id = policy_id;
-            verify_signed_passport_verifier_policy(&document)
-                .map_err(RegistryOperationError::bad_request)?;
             registry
-                .upsert(document.clone())
+                .upsert(document.clone(), &trusted)
                 .map_err(RegistryOperationError::bad_request)?;
             Ok(document)
         })
@@ -634,7 +633,8 @@ pub(crate) async fn handle_create_passport_challenge(
             Ok(registry) => registry,
             Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
         };
-        let document = match registry.active_policy(policy_id, now) {
+        let trusted = &state.config.trusted_passport_verifier_policy_keys;
+        let document = match registry.active_policy(policy_id, now, trusted) {
             Ok(document) => document,
             Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
         };
@@ -707,6 +707,7 @@ fn verify_passport_challenge_payload(
         state.config.verifier_policies_file.as_deref(),
         challenge,
         now,
+        &state.config.trusted_passport_verifier_policy_keys,
     ) {
         Ok(values) => values,
         Err(error) => {
@@ -1505,6 +1506,7 @@ pub(crate) async fn execute_federated_issue(
         state.config.verifier_policies_file.as_deref(),
         &payload.expected_challenge,
         now,
+        &state.config.trusted_passport_verifier_policy_keys,
     ) {
         Ok(values) => values,
         Err(error) => {

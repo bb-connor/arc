@@ -34,7 +34,9 @@ use chio_kernel_core::evidence_verify::{
 };
 
 use crate::error::BundleVerifyError;
-use crate::federation::{ensure_query_within_federation_policy, verify_federation_policy};
+use crate::federation::{
+    ensure_query_within_federation_policy, verify_federation_policy, TrustedFederationPolicyKeys,
+};
 use crate::package::{
     manifest_sha256, payload_sha256, verify_inventory, CAPABILITY_LINEAGE_FILE, CHECKPOINTS_FILE,
     CHILD_RECEIPTS_FILE, CONSISTENCY_PROOFS_FILE, ENVELOPE_FILE, EQUIVOCATIONS_FILE,
@@ -288,7 +290,8 @@ pub fn verify_decoded_package(
         ));
     }
     if let Some(policy) = package.federation_policy.as_ref() {
-        verify_federation_policy(policy)?;
+        let trusted = TrustedFederationPolicyKeys::new(trust.federation_policy_keys.clone());
+        verify_federation_policy(policy, &trusted)?;
         if package.manifest.exported_at < policy.body.created_at
             || package.manifest.exported_at > policy.body.expires_at
         {

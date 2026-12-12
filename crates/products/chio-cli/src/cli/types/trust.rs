@@ -72,6 +72,18 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
 
+        /// Trusted federation admission policy signer public key (hex). Repeat
+        /// for each key. Storing or evaluating a policy refuses when no key is
+        /// configured.
+        #[arg(long = "trusted-federation-admission-policy-key")]
+        trusted_federation_admission_policy_keys: Vec<String>,
+
+        /// Trusted federation policy signer public key (hex). Repeat for each
+        /// key. An evidence export bound by a federation policy refuses when
+        /// no key is configured.
+        #[arg(long = "trusted-federation-policy-key")]
+        trusted_federation_policy_keys: Vec<String>,
+
         /// Optional file-backed SCIM lifecycle registry for external IdP provisioning and deprovisioning.
         #[arg(long)]
         scim_lifecycle_file: Option<PathBuf>,
@@ -79,6 +91,12 @@ pub(crate) enum TrustCommands {
         /// Optional file-backed signed verifier policy registry for remote verifier flows.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+
+        /// Trusted passport verifier policy signer public key (hex). Repeat for
+        /// each key. Storing or applying a registry verifier policy refuses
+        /// when no key is configured.
+        #[arg(long = "trusted-passport-verifier-policy-key")]
+        trusted_passport_verifier_policy_keys: Vec<String>,
 
         /// Optional SQLite verifier challenge-state database for replay-safe remote verifier flows.
         #[arg(long)]
@@ -529,6 +547,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Trusted federation admission policy signer public key (hex). Repeat
+        /// for each key. A local upsert without --control-url refuses when no
+        /// key is configured; with --control-url the service's keys decide.
+        #[arg(long = "trusted-federation-admission-policy-key")]
+        trusted_federation_admission_policy_keys: Vec<String>,
     },
 
     /// Delete one permissionless federation policy record.
