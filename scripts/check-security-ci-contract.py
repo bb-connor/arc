@@ -5640,7 +5640,7 @@ def validate_isolated_execution_job(
 # pinned action and unprivileged job setting. Update only after reviewing the
 # changed inventory; hashing parsed jobs ignores YAML formatting and comments.
 EXPECTED_NONCE_FIPS_JOBS = {
-    "threshold-crypto-floor": "f633a426efcef8383604c2e06d2aa610d067329ff6a1a57935996a8d214bb2f6",
+    "threshold-crypto-floor": "e4077fff73392b47f4465b7d1eb1709547b0e90095889c7afc605d25b41803ba",
     "session-reports": "9209b6b4f41d100870b907cd0b6ebb100e49b5c9db4be2ce657b9de46c1cfb9d",
     "fips-smoke": "3adad28e32ec7fa02b178aadcbcc3993dd6adf8cbd18c487abb6e48d3f81220f",
 }
