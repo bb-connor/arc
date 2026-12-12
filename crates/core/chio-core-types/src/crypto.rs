@@ -1513,4 +1513,97 @@ mod tests {
             Err(Error::InvalidPublicKey(_))
         ));
     }
+
+    const FORM_SCHEMA: &str = "chio.receipt.v1";
+    const P256_GENERATOR: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+    const P384_GENERATOR: &str = "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f";
+
+    /// DER `SEQUENCE { INTEGER r, INTEGER s }` with `width`-byte components.
+    fn ecdsa_der(width: u8) -> Vec<u8> {
+        let mut der = alloc::vec![0x30, 2 * (width + 2), 0x02, width];
+        der.extend(core::iter::repeat_n(0x11, usize::from(width)));
+        der.extend([0x02, width]);
+        der.extend(core::iter::repeat_n(0x22, usize::from(width)));
+        der
+    }
+
+    /// Asserts that no verifier entry point accepts `signature` under `key`,
+    /// over both a raw message and the wrapper of `value`.
+    fn assert_never_verifies(
+        key: &PublicKey,
+        message: &[u8],
+        raw_signature: &Signature,
+        value: &serde_json::Value,
+        wrapped_signature: &Signature,
+    ) -> Result<()> {
+        assert!(!key.verify(message, raw_signature));
+        assert!(!key.verify_strict(message, raw_signature));
+        assert!(matches!(
+            verify_exempt(key, ExemptFormat::JwsSigningInput, message, raw_signature),
+            Err(Error::SignatureRejected)
+        ));
+        assert!(matches!(
+            verify_wrapped(key, FORM_SCHEMA, value, wrapped_signature),
+            Err(Error::SignatureRejected)
+        ));
+        let canonical = CanonicalBytes::from_serializable(value)?;
+        assert!(matches!(
+            verify_wrapped_bytes(key, FORM_SCHEMA, &canonical, wrapped_signature),
+            Err(Error::SignatureRejected)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn p256_form_parses_and_never_verifies() -> Result<()> {
+        let key = PublicKey::from_hex(&format!("p256:{P256_GENERATOR}"))?;
+        assert_eq!(key.algorithm(), SigningAlgorithm::P256);
+        let signature = Signature::from_hex(&format!("p256:{}", hex::encode(ecdsa_der(32))))?;
+        assert_eq!(signature.algorithm(), SigningAlgorithm::P256);
+        assert_eq!(PublicKey::from_hex(&key.to_hex())?, key);
+        assert_eq!(Signature::from_hex(&signature.to_hex())?, signature);
+
+        let value = serde_json::json!({"form": "p256"});
+        assert_never_verifies(&key, b"p256-form", &signature, &value, &signature)
+    }
+
+    #[test]
+    fn p384_form_parses_and_never_verifies() -> Result<()> {
+        let key = PublicKey::from_hex(&format!("p384:{P384_GENERATOR}"))?;
+        assert_eq!(key.algorithm(), SigningAlgorithm::P384);
+        let signature = Signature::from_hex(&format!("p384:{}", hex::encode(ecdsa_der(48))))?;
+        assert_eq!(signature.algorithm(), SigningAlgorithm::P384);
+        assert_eq!(PublicKey::from_hex(&key.to_hex())?, key);
+        assert_eq!(Signature::from_hex(&signature.to_hex())?, signature);
+
+        let value = serde_json::json!({"form": "p384"});
+        assert_never_verifies(&key, b"p384-form", &signature, &value, &signature)
+    }
+
+    #[test]
+    fn hybrid_form_parses_and_never_verifies() -> Result<()> {
+        // The classical half is a genuine Ed25519 signature that verifies on
+        // its own, so only the ML-DSA-65 half can be what refuses.
+        let kp = Keypair::from_seed(&[41u8; 32]);
+        let message = b"hybrid-form";
+        let value = serde_json::json!({"form": "hybrid"});
+        let raw_classical = kp.sign(raw(message));
+        let (wrapped, _) = sign_wrapped(&kp, FORM_SCHEMA, &value)?;
+        assert!(kp.public_key().verify_strict(message, &raw_classical));
+        verify_wrapped(&kp.public_key(), FORM_SCHEMA, &value, &wrapped.signature)?;
+
+        let pq_key = alloc::vec![0x5a; ML_DSA_65_PUBLIC_KEY_LEN];
+        let pq_signature = alloc::vec![0xa5; ML_DSA_65_SIGNATURE_LEN];
+        let key = PublicKey::from_hybrid_parts(kp.public_key(), &pq_key, HYBRID_ED25519_MLDSA65)?;
+        let raw_signature =
+            Signature::from_hybrid_parts(raw_classical, &pq_signature, HYBRID_ED25519_MLDSA65)?;
+        let wrapped_signature =
+            Signature::from_hybrid_parts(wrapped.signature, &pq_signature, HYBRID_ED25519_MLDSA65)?;
+        assert_eq!(key.algorithm(), SigningAlgorithm::Hybrid);
+        assert_eq!(raw_signature.algorithm(), SigningAlgorithm::Hybrid);
+        assert_eq!(PublicKey::from_hex(&key.to_hex())?, key);
+        assert_eq!(Signature::from_hex(&raw_signature.to_hex())?, raw_signature);
+
+        assert_never_verifies(&key, message, &raw_signature, &value, &wrapped_signature)
+    }
 }
