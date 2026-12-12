@@ -5350,6 +5350,11 @@ for the sender's node id. Cluster peers connect over Chio-to-Chio TLS
 (`MLKEM1024`, ML-DSA-87 certificates). The signature covers the deployment, the recipient and sender
 node ids, the method, path and query, the SHA-256 of the body, a single-use
 32-byte nonce, the integer `issuedAt` (Unix seconds) and the sender's term.
+The signature (`sig1.`, 6,175 characters) and the signed fields travel in the
+request body, never in an HTTP header. `TODO(pq-code)`: the call site today
+carries the signature in a header; chio-research is tracing it and a card
+moves it to the body (plan steward ruling, 2026-12-11). Confirm the carrier
+member name from that card.
 
 The receiver MUST refuse a peer request whose `issuedAt` is more than 60
 seconds behind or more than 5 seconds ahead of the highest receiver time it has

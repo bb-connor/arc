@@ -237,8 +237,11 @@ resolved evidence bundle. Its order is normative:
    externally pinned projection authority, including issuer `KeyId`, epoch,
    validity, rotation, revocation/status source, and trusted registry. A key
    carried beside the presentation never self-authorizes.
-   `TODO(pq-code)`: confirm how a projected presentation authenticates the
-   disclosure root without the full receipt body. Projected mode reports full
+   The verifier authenticates the disclosure root only through the signed
+   receipt (body, ML-DSA-87 signature and signer KeyId), so every projected
+   presentation carries the receipt signing body plus its 4,627-byte
+   signature. This is a known cost of the suite: there is no smaller proof of
+   the root. Projected mode reports full
    receipt authenticity, checkpoint membership,
    hidden metadata, and cost facets as unavailable unless their exact
    required inputs are separately carried and verified. The deterministic
