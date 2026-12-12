@@ -132,7 +132,6 @@ The primary live release documents. Auditors and operators start here.
 - [Active defense rollout](security/active-defense-rollout.md) - shadow evidence, staged promotion, and fail-closed rollback contract
 - [Committed Linux evidence](security/committed-linux-evidence.md) - trusted capture, publication, revocation, and merge-authority contract
 - [Expected signer identity](security/expected-identity-migration.md) - how a verifier trusts a signer by KeyId and role
-- [Public witness semantics](security/public-witness-semantics.md)
 - [Corpus minimization](security/corpus-minimization.md)
 
 ## Compliance

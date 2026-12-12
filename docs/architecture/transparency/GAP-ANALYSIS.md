@@ -168,8 +168,7 @@ transparency mechanisms ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section
 policy has no such setting, and no witness state upgrades a batch to a stronger
 claim. No lane gives anti-equivocation today. The long-term protection of the
 receipt archive is the sealed checkpoint head (section 9 of the suite), not a
-witness lane. `docs/security/public-witness-semantics.md` follows
-`spec/PROTOCOL.md` section 6.5.1. `TODO(pq-code)`: confirm that `chio-anchor`
+witness lane. `TODO(pq-code)`: confirm that `chio-anchor`
 drops the Rekor witness module and the `require_public_witness` policy setting.
 
 ## 7. Qualification surfaces disagree with each other
@@ -280,9 +279,9 @@ Stage column carries scheduling, and the program README defines stage order.
 | 14 | Register the claim and proof-manifest rows | 5 | internal | S | `claim-registry.v1.json`, `proof-manifest.v1.json` |
 | 15 | Finish conformance negatives: split view, predecessor continuity, missing child proof, incomplete family, unqualified policy (forged consistency root and checkpoint parser negatives landed 2026-07-27) | 1-5 | internal | M | `crates/tooling/chio-conformance/tests/` |
 | 16 | Substrate publisher behind the existing witness seam | 5 | substrate | M | `chio-anchor/src/witness.rs` |
-| 17 | Replication and availability operations: topology, freshness windows, service levels | 5 | substrate | M | ops, `docs/security/public-witness-semantics.md` |
+| 17 | Replication and availability operations: topology, freshness windows, service levels | 5 | substrate | M | ops |
 | 18 | Independent monitors and cross-view comparison: exchange observed heads, run detection across views | 5 | mixed | L | `checkpoint.rs:440-508`, new federation surface |
-| 19 | Spec and docs update: section 6.5 language, bounded-profile guarantee classes, and the withdrawn `require_public_witness` claim in three files | 5 | internal | S | `spec/PROTOCOL.md`, `CHIO_BOUNDED_OPERATIONAL_PROFILE.md`, `public-witness-semantics.md` |
+| 19 | Spec and docs update: section 6.5 language, bounded-profile guarantee classes, and the withdrawn `require_public_witness` claim in three files | 5 | internal | S | `spec/PROTOCOL.md`, `CHIO_BOUNDED_OPERATIONAL_PROFILE.md` |
 | 20 | `deny_unknown_fields` on the signed checkpoint body, with a rejection test (program finding F3; done 2026-07-26) | 1 | internal | S | `checkpoint.rs` |
 
 ## 12. The tally
