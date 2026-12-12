@@ -400,10 +400,14 @@ Rules:
   the wrapper. No path signs a canonical body directly. Generic signing
   helpers in the SDKs and bindings take the schema id as an argument and
   reject an unregistered id; no helper signs raw caller text.
-- The key-log event authorizations (enrolment, old key, new key proof of
-  possession, recovery, suspend) all sign `chio.key-log.event.v1`. Each is
-  checked against a distinct expected key, and each states the same thing:
-  the key approves this exact event body.
+- Key-log events (`chio.key-log.event.v1`) are signed under the Recovery
+  role only. A key that approves an event about its own custody (the old key
+  of a rotation, the new key's proof of possession) signs
+  `chio.key-log.key-authorization.v1`, one of the two schema ids every role
+  may sign, and only where the statement's key id equals its own
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8). Each authorization is checked
+  against a distinct expected key. `TODO(pq-code)`: the authorization body
+  and how an event binds its authorizations, from the wave-1 body freeze.
 - Sealed subjects: key-log and receipt-log checkpoint heads, release
   manifests and cold-root statements also carry an SLH-DSA-SHA2-256s seal
   over the same 152 wrapper bytes ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9).

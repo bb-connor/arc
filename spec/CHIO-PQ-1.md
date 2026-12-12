@@ -360,26 +360,36 @@ enforced in two places:
 SDK verifiers take the trusted issuers for each role as a required argument.
 There is no default trust set.
 
-The role set is closed. It has 23 roles (`AuthorityRole` in
+The role set is closed. It has 28 roles (`AuthorityRole` in
 `chio-core-types`; the serialized names are the snake_case forms):
 
 Receipt, Dispatch, Capability, Checkpoint, ActiveResponse, FindingPool,
-Revocation, KeyLogOperator, KeyLogWitness, Recovery, Manifest, GuardModule,
-CaptureFrame, Swarm, StopRoot, ClusterPeer, Subject, QuorumMember, Anchor,
-TransportAuth, ReleaseBuilder, ExemptJws, ExemptDsse.
+Revocation, KeyLogOperator, KeyLogAuditor, KeyLogWitness, KeyLogTimeAnchor,
+Recovery, Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
+Subject, QuorumMember, EpochAnchor, SlotAnchor, TransportAuth,
+FederationIdentity, DirectoryIssuer, ReleaseBuilder, ExemptJws, ExemptDsse.
 
-ReleaseBuilder signs only `chio.release-manifest.v1`. Anchor covers both the
-epoch anchor and the slot anchor of a quorum roster.
+Rules beside the enum:
 
-Roles name ML-DSA-87 signing authorities only. Seal keys and the cold root are
-a separate key type (section 9) and have no role. X.509 certificates are
-signed outside the role signer and have no role either. ExemptJws and
-ExemptDsse keys are the keys enrolled for an exempt format (section 4).
+- ReleaseBuilder signs only `chio.release-manifest.v1`.
+- ExemptJws and ExemptDsse keys are the keys enrolled for an exempt format
+  (section 4). They never sign a wrapper.
+- Key-log events (`chio.key-log.event.v1`) are signed by Recovery only. The
+  KeyLogOperator role signs key-log checkpoints, activation commits and
+  enterprise receipts.
+- Exactly two schema ids may be signed by every role:
+  `chio.key-log.key-authorization.v1` and
+  `chio.keyring.artifact-signature.v1`. Each may only describe the signing
+  key's own custody: the statement's key id MUST equal the signer's key id,
+  and a verifier refuses it otherwise.
+- Seal keys and the cold root are a separate key type (section 9) and have
+  no role. X.509 certificates are signed outside the role signer and have no
+  role either.
 
-`TODO(pq-code)`: the body freeze may still split Anchor. The role of each registered
-schema id is fixed at the wave-1 body freeze, and about 60 ids get their role
-only then; the table of ids per role is published from
-`spec/schemas/registry.json` after the freeze, not here.
+The role of each registered schema id is fixed at the wave-1 body freeze.
+About 60 ids get their role only then, so the table of ids per role is
+published from `spec/schemas/registry.json` after the freeze, not here.
+`TODO(pq-code)`: link the published table.
 
 The Dispatch role signs `chio.execution_nonce.v1`,
 `chio.operation_execution_nonce.v1` and `chio.caller-dispatch-authorization.v1`.

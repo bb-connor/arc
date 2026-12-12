@@ -14,7 +14,7 @@ regular expression over either
 | Artifact | Signature | Trusted signer |
 | --- | --- | --- |
 | Guard module | Publisher's ML-DSA-87 signature over the module manifest (wrapper v2) | A `GuardModule` role key, pinned or enrolled in the key directory |
-| Signed configuration file (for example the Bedrock adapter's IAM principals file) | ML-DSA-87 over wrapper v2 | A `Manifest` role key, pinned or enrolled |
+| Signed configuration file (for example the Bedrock adapter's IAM principals file) | ML-DSA-87 over wrapper v2 | A role key, pinned or enrolled. `TODO(pq-code)`: the role is assigned at the body freeze |
 | Model card | ML-DSA-87 over wrapper v2 | The role key named by the model-card profile |
 | Release manifest | ML-DSA-87 builder signature plus SLH-DSA seal | Release keys in the project key directory ([VERIFY.md](../install/VERIFY.md)) |
 
@@ -42,8 +42,9 @@ names. It grants no trust (section 5.2).
 
 A deployment that needs different trusted signers per tenant configures one
 role-key set per tenant. The tenant configuration is operator-owned and is not
-itself a signed Chio artifact unless the deployment signs it under a `Manifest`
-role key. `TODO(pq-code)`: confirm whether `TenantPolicyResolver` survives as a
+itself a signed Chio artifact unless the deployment signs it under a role key
+(`TODO(pq-code)`: the role for signed configuration files is assigned at the
+body freeze). `TODO(pq-code)`: confirm whether `TenantPolicyResolver` survives as a
 resolver of per-tenant key-id sets or is deleted with `chio-attest-verify`'s
 Sigstore module.
 
