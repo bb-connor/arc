@@ -118,10 +118,12 @@ After the formal dev edge clears, and then after final regeneration on the wave 
 ```sh
 cargo test --locked -p xtask --all-targets --features pq-vectors
 cargo test --locked -p chio-binding-helpers --test vector_fixtures
-cargo xtask regen-signed --check --require-complete --scratch /srv/build/cargo/pq-regen-scratch
+cargo xtask regen-signed --check --scratch /srv/build/cargo/pq-regen-scratch
 cargo xtask freeze-vectors --check
 sha256sum -c tests/bindings/vectors/MANIFEST.sha256
 ```
+
+The command above assumes a4b removed the completeness switch and every signed file now has exactly one owner. On A4 before a4b, include `--require-complete`. Never retry a completeness failure by dropping the flag.
 
 Require all targets green, every guarded deferral restored, zero unowned or stale outputs, every hash OK, and no change in checkout status. Run the A4 check with the scratch lease and outside any concurrent write pass. Full cross-architecture, SDK and release gates remain separate.
 

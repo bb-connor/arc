@@ -40,14 +40,14 @@ Generated 2026-12-12 by the steward from the workspace manifests on `origin/main
 | `w4-sweep` | 4 | 16 | 172 | M | card written |
 | `w4-trust` | 4 | 5 | 62 | M | card written |
 | `w4i` | 4 | 1 | 62 | M | card written |
-| `w5-control-plane` | 5 | 1 | 695 | L | to write |
-| `w5-security` | 5 | 1 | 249 | M | to write |
-| `w5-store-sqlite` | 5 | 1 | 419 | L | to write |
-| `w5-sweep` | 5 | 7 | 61 | M | to write |
-| `w5-tooling` | 5 | 1 | 126 | M | to write |
-| `w6-cli` | 6 | 1 | 544 | L | to write |
-| `w6-products` | 6 | 6 | 94 | M | to write |
-| `w6-protocol` | 6 | 2 | 109 | M | to write |
+| `w5-control-plane` | 5 | 1 | 695 | L | card written |
+| `w5-security` | 5 | 1 | 249 | M | card written |
+| `w5-store-sqlite` | 5 | 1 | 419 | L | card written |
+| `w5-sweep` | 5 | 7 | 61 | M | card written |
+| `w5-tooling` | 5 | 1 | 126 | M | card written |
+| `w6-cli` | 6 | 1 | 544 | L | card written |
+| `w6-products` | 6 | 6 | 94 | M | card written |
+| `w6-protocol` | 6 | 2 | 109 | M | card written |
 | `w6-sweep` | 6 | 2 | 11 | XS | card written |
 
 ## Crates in topological order

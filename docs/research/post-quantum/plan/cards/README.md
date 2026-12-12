@@ -157,6 +157,14 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `w3a-0-chio-kernel-mechanical.md` | Wave 3 `chio-kernel` owner card (XL; PR-A library, PR-B tests): onto the w1a API with no trust decision changed; three codemods (`backend_to_signer`, `ed25519_predicates`, `key_hex`) plus 102 listed human sites; w2c seam adopted with a minimal `KernelKeyResolver`; w3b approval items 1 and 2 ride as commit 6; findings F-a to F-h (rule 4 versus cargo dev-dependencies, w3a section 5 errors); gated by the listed dependency owners | Steward-reviewed, lead-approved and released 2026-12-12 (PR-A, PR-B) |
 | `w3d.md` | Wave 3 owner card for `chio-core` and `chio-credentials` (map `w3d`), split w3d-1 (`chio-core`, S: 18 deleted-id re-exports and deleted crypto names dropped, four unregistered identity-network signed aliases and non-`did:chio` methods deleted, D8 `receipt_body_ref`) and w3d-2 (`chio-credentials`, L, stacked PR-A deletions, PR-B native lane, PR-C JOSE lane); every verifier role-pinned (no embedded key), body-only passport id, credential digest and request ref, `SignedBodyRef` for portable reputation and financial bundles, required challenge and policy, ppm, AKP JWK and `ExemptJws`; deletes the 11 cross-issuer and financial passport ids (Step 1: no outside caller); findings F1 to F10; blocks B1 to B7 (T2-7 freeze, fincred roles, JOSE holder key) | Steward-reviewed 2026-12-12: accepted; B3 separate ExemptJws key approved subject to holder verification; needs freeze T2-7 before w3d-2 |
 | `w3e.md` | Link, metering and settlement. w3e-4 owns c5 on the joint branch after contracts and B8. Run it before w3e-3. | Reviewed. D9 migration approved. Sequence c5 before channel changes. |
+| `w5-control-plane.md` | Control plane and authority custody | Require independent head and operator sidecar |
+| `w5-security.md` | Secret broker authorization | Coordinate kernel request identity |
+| `w5-store-sqlite.md` | Durable economic and authority state | Require CAS and retry tests |
+| `w5-sweep.md` | Proof room, replay and related packages | B9, verified coverage and custody |
+| `w5-tooling.md` | Simulation and tooling | Coordinate econsim retirement |
+| `w6-cli.md` | Operator commands and proof export | Coordinate P5 and w8k |
+| `w6-products.md` | Canary and replication verification | Independent evidence required |
+| `w6-protocol.md` | MCP admission, credential custody and provenance | IdP binding required or refuse |
 | `w3e-economic-review.md` | Economic anchor verification | B2 approved, consumer verification required |
 | `w4-guards.md` | Guard admission and reload paths | G1 transport and G2 startup gates |
 | `w4-kernel.md` | Runtime admission and process custody | Authority and journal gates |

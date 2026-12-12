@@ -130,7 +130,8 @@ pub const TEE_CAPTURE_FRAME_SCHEMA: &str = "chio.tee-capture-frame.v1";   // rol
 pub struct UnverifiedFrame { /* Frame fields, tenant_sig: Signature */ }   // parse output, Deserialize
 pub struct VerifiedFrame { /* private */ }                                 // only from verify_tenant_sig; no Deserialize
 pub fn verify_tenant_sig(frame: UnverifiedFrame, tenant: KeyId, keys: &dyn RoleKeyResolver) -> Result<VerifiedFrame, SchemaError>;
-pub fn sign_frame_body(frame: &UnverifiedFrame, signer: &RoleSigner) -> Result<Signature, SchemaError>; // RoleMismatch unless CaptureFrame
+pub struct UnsignedFrame { /* validated canonical fields, no tenant_sig */ }
+pub fn sign_frame_body(frame: UnsignedFrame, signer: &RoleSigner) -> Result<UnverifiedFrame, SchemaError>; // RoleMismatch unless CaptureFrame
 ```
 
 `tenant` is a call-site argument until the body freeze adds a signer member to the frame (B2); then it is read from the frame and the argument goes.
@@ -434,6 +435,7 @@ Every security property below has a named negative test. File paths are in the c
 - `receipt_role_signer_cannot_sign_a_capture_frame`.
 - `frame_signature_under_another_schema_is_refused`.
 - `each_frame_field_change_is_refused` (proptest over fields).
+- Sign an unsigned body without a placeholder. Require independent expected tenant and CaptureFrame pins before promotion. Refuse a self-declared tenant, a signature under a different tenant and a changed body.
 - `ed25519_form_tenant_sig_is_refused_at_parse`; `wrong_length_tenant_sig_is_refused`.
 - `unverified_frame_cannot_be_used_where_a_verified_frame_is_required` (compile-fail doctest).
 - `re_signing_a_frame_leaves_its_signing_body_unchanged` (identity over body).
