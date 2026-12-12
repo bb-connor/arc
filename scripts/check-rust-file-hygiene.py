@@ -322,11 +322,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "capital liability control surface; capped to current size until split",
         max_lines=2_131,
     ),
-    "crates/platform/chio-control-plane/src/trust_control/finding_handlers.rs": allow(
-        "2026-11-30",
-        "cognition finding handler surface with authenticated status-operator standing and live service-bond renewal; capped to current size until split",
-        max_lines=2_412,
-    ),
     "crates/trust/chio-finding-verifier/tests/verifier.rs": allow(
         "2026-11-30",
         "cognition finding verifier regression suite with authority standing and evidence-role separation coverage; capped until split",
