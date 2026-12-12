@@ -1,0 +1,5 @@
+# path	ecosystem	package	class	tag
+sdks/python/chio-py/pyproject.toml	pypi	pure25519	denied	cutover
+sdks/python/chio-temporal/pyproject.toml	pypi	cryptography	review	cutover
+sdks/python/packages/chio-bedrock/pyproject.toml	pypi	cryptography	review	cutover
+sdks/typescript/package.json	npm	node-forge	denied	cutover

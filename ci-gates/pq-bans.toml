@@ -1,0 +1,150 @@
+# Post-quantum migration bans (master plan section 8). Wrappers are the
+# direct dependents on main and shrink to boundary-register rows in the
+# cutover. scripts/check-pq-bans.py reads the tag after each wrapper.
+#
+# Run as a second cargo-deny configuration:
+#   cargo deny --manifest-path Cargo.toml check --config ci-gates/pq-bans.toml bans
+#
+# Rules (a0-results row 36): never `version = "*"` (it does not match
+# prereleases); a crate that deny.toml skips gets a versioned ban here,
+# because cargo-deny rejects a crate that is both skipped and banned
+# without a version; wrappers are direct parents on activated edges only.
+# Every wrapper line ends with `# cutover` or `# <register tag>`, plus
+# ` dev-only` when the edge is a dev-dependency.
+
+[graph]
+all-features = true
+no-default-features = false
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[[bans.deny]]
+name = "ed25519-dalek"
+version = "<3"
+reason = "Chio signatures are ML-DSA-87."
+wrappers = [
+    "chio-cli",          # cutover
+    "chio-core",         # cutover
+    "chio-core-types",   # cutover
+    "chio-replay-gate",  # cutover
+    "chio-wasm-guards",  # cutover
+    "openidconnect",     # cutover
+]
+
+[[bans.deny]]
+name = "ed25519-dalek"
+version = ">=3.0.0-rc.0"
+reason = "Chio signatures are ML-DSA-87. iroh holds an Ed25519 endpoint key as an addressing label."
+wrappers = [
+    "iroh",       # iroh-endpoint-ed25519
+    "iroh-base",  # iroh-endpoint-ed25519
+]
+
+[[bans.deny]]
+name = "p256"
+version = "<0.13"
+reason = "Chio signatures are ML-DSA-87; NIST curves only at boundary-register rows."
+wrappers = [
+    "aws-sigv4",  # cutover
+]
+
+[[bans.deny]]
+name = "p256"
+version = ">=0.13"
+reason = "Chio signatures are ML-DSA-87; NIST curves only at boundary-register rows."
+wrappers = [
+    "chio-anchor",        # cutover
+    "chio-attest-verify", # cutover
+    "chio-cli",           # cutover
+    "chio-conformance",   # cutover dev-only
+    "chio-custody-hw",    # webauthn-es256 dev-only
+    "chio-mcp-remote",    # cutover
+    "openidconnect",      # cutover
+    "sigstore",           # cutover
+]
+
+[[bans.deny]]
+name = "p384"
+reason = "Chio signatures are ML-DSA-87; NIST curves only at boundary-register rows."
+wrappers = [
+    "chio-attest-verify",  # cutover
+    "chio-cli",            # cutover
+    "chio-control-plane",  # cutover
+    "chio-mcp-remote",     # cutover
+    "openidconnect",       # cutover
+    "sev",                 # cutover
+]
+
+[[bans.deny]]
+name = "frost-ed25519"
+reason = "Chio threshold signatures leave FROST-Ed25519 in the cutover."
+wrappers = [
+    "chio-conformance",           # cutover dev-only
+    "chio-credit",                # cutover dev-only
+    "chio-federation",            # cutover
+    "chio-federation-authority",  # cutover
+    "chio-store-sqlite",          # cutover dev-only
+]
+
+[[bans.deny]]
+name = "frost-core"
+reason = "Chio threshold signatures leave FROST-Ed25519 in the cutover."
+wrappers = [
+    "chio-federation-authority",  # cutover
+    "frost-ed25519",              # cutover
+    "frost-rerandomized",         # cutover
+]
+
+[[bans.deny]]
+name = "frost-rerandomized"
+reason = "Chio threshold signatures leave FROST-Ed25519 in the cutover."
+wrappers = [
+    "frost-ed25519",  # cutover
+]
+
+[[bans.deny]]
+name = "ring"
+reason = "Chio TLS and JOSE use the aws-lc-rs provider."
+wrappers = [
+    "aws-sigv4",         # cutover
+    "jsonwebtoken",      # cutover
+    "noq-proto",         # cutover
+    "rcgen",             # cutover
+    "rustls",            # cutover
+    "rustls-webpki",     # cutover
+    "tokio-websockets",  # cutover
+    "x509-parser",       # cutover
+]
+
+[[bans.deny]]
+name = "openssl"
+reason = "Chio links no OpenSSL outside the WebAuthn attestation boundary."
+wrappers = [
+    "webauthn-attestation-ca",  # webauthn-es256
+    "webauthn-rs-core",         # webauthn-es256
+]
+
+[[bans.deny]]
+name = "bls12_381_plus"
+reason = "Pairing-based signatures are classical."
+wrappers = [
+    "affinidi-bbs",  # cutover
+]
+
+[[bans.deny]]
+name = "x25519-dalek"
+reason = "Chio key exchange is ML-KEM-1024 through chio-tls."
+
+[[bans.deny]]
+name = "bls12_381"
+reason = "Pairing-based signatures are classical."
+
+[[bans.deny]]
+name = "hpke"
+reason = "Chio seals do not use classical HPKE."
+
+[[bans.deny]]
+name = "ml-kem"
+reason = "Chio key exchange comes from aws-lc-rs through chio-tls, not a separate ML-KEM crate."

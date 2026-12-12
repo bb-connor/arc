@@ -1,0 +1,62 @@
+# pq-gates.yml - post-quantum migration gates, report-only.
+#
+# Each gate prints its distance from the end state and exits 0 unless its
+# register or allowlist is malformed. The self-tests are real tests.
+
+name: pq-gates
+
+on:
+  push:
+    branches:
+      - main
+      - 'project/**'
+  pull_request:
+    branches:
+      - main
+      - 'project/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  report:
+    name: pq-gates (report-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Gate self-tests
+        run: |
+          set -euo pipefail
+          for t in classical-crypto crypto-features pq-bans pq-signer-trait sdk-crypto-deps signed-artifact-vectors tls-constructors; do
+            python3 -I "scripts/tests/check-${t}.test.py"
+          done
+      - name: Gates (report mode)
+        run: |
+          set -euo pipefail
+          for g in classical-crypto crypto-features sdk-crypto-deps signed-artifact-vectors tls-constructors; do
+            python3 -I "scripts/check-${g}.py" --mode report
+          done
+      - name: Signer-trait gate (enforced)
+        run: python3 -I scripts/check-pq-signer-trait.py --mode enforce
+
+  bans:
+    name: pq-gates (ban wrappers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-rust
+        with:
+          protoc: "false"
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.19.4
+      - name: Ban wrappers, all edges and without dev-dependencies
+        run: python3 scripts/check-pq-bans.py --mode report

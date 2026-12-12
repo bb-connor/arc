@@ -120,3 +120,11 @@ formal/diff-tests/tests/regression_*.rs       @backbay-labs/chio-maintainers
 tests/regression_*.rs                        @backbay-labs/chio-maintainers
 releases.toml                                @backbay-labs/chio-maintainers
 rust-toolchain.toml                          @backbay-labs/chio-maintainers
+spec/security/chio-classical-boundary-register.v1.json @backbay-labs/chio-maintainers
+scripts/*-allowlist.tsv                      @backbay-labs/chio-maintainers
+ci-gates/pq-bans.toml                        @backbay-labs/chio-maintainers
+scripts/check-*crypto*.py                    @backbay-labs/chio-maintainers
+scripts/check-pq-*.py                        @backbay-labs/chio-maintainers
+scripts/check-signed-artifact-vectors.py     @backbay-labs/chio-maintainers
+scripts/check-tls-constructors.py            @backbay-labs/chio-maintainers
+scripts/pq_gate_common.py                    @backbay-labs/chio-maintainers
