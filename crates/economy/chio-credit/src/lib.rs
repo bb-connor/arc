@@ -938,20 +938,56 @@ pub struct CreditBondListReport {
     pub bonds: Vec<CreditBondRow>,
 }
 
-include!("credit/capital_and_execution.rs");
+#[path = "credit/capital_and_execution/bonded_execution.rs"]
+mod bonded_execution;
+#[path = "credit/capital_and_execution/capital_allocation.rs"]
+mod capital_allocation;
+#[path = "credit/capital_and_execution/capital_book.rs"]
+mod capital_book;
+#[path = "credit/capital_book_query.rs"]
+mod capital_book_query;
+#[path = "credit/capital_and_execution/capital_execution.rs"]
+mod capital_execution;
+#[path = "credit/capital_execution_authority.rs"]
+mod capital_execution_authority;
 
-impl chio_core_types::receipt::lineage::SignedExportPayload for CreditBondArtifact {
-    const SCHEMA_ID: &'static str = CREDIT_BOND_ARTIFACT_SCHEMA;
-}
+pub use bonded_execution::{
+    CreditBondedExecutionControlPolicy, CreditBondedExecutionDecision,
+    CreditBondedExecutionEvaluation, CreditBondedExecutionFinding,
+    CreditBondedExecutionFindingCode, CreditBondedExecutionSimulationDelta,
+    CreditBondedExecutionSimulationQuery, CreditBondedExecutionSimulationReport,
+    CreditBondedExecutionSimulationRequest, CreditBondedExecutionSupportBoundary,
+};
+pub use capital_allocation::{
+    CapitalAllocationDecisionArtifact, CapitalAllocationDecisionFinding,
+    CapitalAllocationDecisionOutcome, CapitalAllocationDecisionReasonCode,
+    CapitalAllocationDecisionSupportBoundary, CapitalAllocationInstructionDraft,
+    SignedCapitalAllocationDecision,
+};
+pub use capital_book::{
+    CapitalBookEvent, CapitalBookEventKind, CapitalBookEvidenceKind, CapitalBookEvidenceReference,
+    CapitalBookReport, CapitalBookRole, CapitalBookSource, CapitalBookSourceKind,
+    CapitalBookSummary, CapitalBookSupportBoundary, SignedCapitalBookReport,
+};
+pub use capital_book_query::CapitalBookQuery;
+pub use capital_execution::{
+    ensure_capital_execution_custodian_authority, ensure_capital_execution_owner_authority,
+    validate_capital_execution_envelope, CapitalExecutionInstructionAction,
+    CapitalExecutionInstructionArtifact, CapitalExecutionInstructionSupportBoundary,
+    CapitalExecutionIntendedState, CapitalExecutionObservation, CapitalExecutionRail,
+    CapitalExecutionRailKind, CapitalExecutionReconciledState, CapitalExecutionRole,
+    CapitalExecutionWindow, SignedCapitalExecutionInstruction,
+};
+pub use capital_execution_authority::{
+    CapitalAuthorityTrustError, CapitalExecutionAuthorityStep,
+    CapitalExecutionAuthorityStepProofBody, SignedCapitalExecutionAuthorityStepProof,
+    TrustedCapitalAuthority,
+};
 
-impl chio_core_types::receipt::lineage::SignedExportPayload for CreditFacilityArtifact {
-    const SCHEMA_ID: &'static str = CREDIT_FACILITY_ARTIFACT_SCHEMA;
-}
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[path = "credit/capital_and_execution/tests.rs"]
+mod tests;
 
-impl chio_core_types::receipt::lineage::SignedExportPayload for CreditScorecardReport {
-    const SCHEMA_ID: &'static str = CREDIT_SCORECARD_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for ExposureLedgerReport {
-    const SCHEMA_ID: &'static str = EXPOSURE_LEDGER_SCHEMA;
-}
+#[path = "credit/signed_exports.rs"]
+mod signed_exports;

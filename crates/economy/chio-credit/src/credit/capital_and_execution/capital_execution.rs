@@ -175,9 +175,7 @@ pub fn validate_capital_execution_envelope(
         "capital execution rail.custodyProviderId",
     )?;
     if execution_window.not_before > execution_window.not_after {
-        return Err(
-            "capital execution executionWindow requires notBefore <= notAfter".to_string(),
-        );
+        return Err("capital execution executionWindow requires notBefore <= notAfter".to_string());
     }
     if execution_window.not_after < issued_at {
         return Err("capital execution executionWindow is already expired".to_string());
@@ -308,7 +306,10 @@ fn validate_capital_instruction_reconciliation(
                 &observed.external_reference_id,
                 "capital instruction observedExecution externalReferenceId",
             )?;
-            validate_positive_amount(&observed.amount, "capital instruction observedExecution amount")?;
+            validate_positive_amount(
+                &observed.amount,
+                "capital instruction observedExecution amount",
+            )?;
             if &observed.amount != intended {
                 return Err(
                     "capital instruction observedExecution amount does not match intended amount"
@@ -373,6 +374,8 @@ fn validate_positive_amount(amount: &MonetaryAmount, label: &str) -> Result<(), 
     validate_non_empty_clean(&amount.currency, &format!("{label} currency"))
 }
 
-impl chio_core_types::receipt::lineage::SignedExportPayload for CapitalExecutionInstructionArtifact {
+impl chio_core_types::receipt::lineage::SignedExportPayload
+    for CapitalExecutionInstructionArtifact
+{
     const SCHEMA_ID: &'static str = crate::CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA;
 }

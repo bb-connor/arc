@@ -52,7 +52,7 @@
         },
         {
           "name": "capital_execution_instruction",
-          "typeWitness": "crates/economy/chio-credit/src/credit/capital_and_execution.rs"
+          "typeWitness": "crates/economy/chio-credit/src/credit/capital_and_execution/capital_execution.rs"
         }
       ]
     },

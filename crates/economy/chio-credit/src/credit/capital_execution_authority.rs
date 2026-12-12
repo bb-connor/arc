@@ -41,8 +41,9 @@ impl CapitalExecutionAuthorityStep {
             approved_at,
             expires_at,
         };
-        let authority_proof = SignedCapitalExecutionAuthorityStepProof::sign(body, principal_keypair)
-            .map_err(|error| error.to_string())?;
+        let authority_proof =
+            SignedCapitalExecutionAuthorityStepProof::sign(body, principal_keypair)
+                .map_err(|error| error.to_string())?;
         Ok(Self {
             role,
             principal_id,
@@ -135,6 +136,8 @@ impl TrustedCapitalAuthority {
     }
 }
 
-impl chio_core_types::receipt::lineage::SignedExportPayload for CapitalExecutionAuthorityStepProofBody {
+impl chio_core_types::receipt::lineage::SignedExportPayload
+    for CapitalExecutionAuthorityStepProofBody
+{
     const SCHEMA_ID: &'static str = crate::CAPITAL_EXECUTION_AUTHORITY_STEP_PROOF_SCHEMA;
 }
