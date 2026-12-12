@@ -106,12 +106,12 @@ Verifies the ML-DSA-87 signature on a previously issued `HttpReceipt`
 - `400 Bad Request`: The request body is malformed.
 
 `valid: true` means the receipt is *signature-verified*
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11): the signature is valid over the
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 12): the signature is valid over the
 expected wrapper under a key the sidecar trusts for the Receipt role. It never
 means *archive-verified*. A caller that needs an archive-verified result uses
 the offline evidence-bundle verifier. `TODO(pq-code)`: decide whether the
 response replaces the boolean `valid` with a `result` member naming the
-verification result, as CHIO-PQ-1 section 11 requires of every API.
+verification result, as CHIO-PQ-1 section 12 requires of every API.
 
 A receipt with a valid signature but an expired timestamp is still `valid: true`
 from the verification endpoint's perspective. Temporal validity is the caller's
@@ -533,7 +533,7 @@ back to method-based default policy.
 ### 6.1 Capability Presentation
 
 A capability token is about 25 KB at delegation depth 3
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16). It does not fit in an HTTP header,
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 17). It does not fit in an HTTP header,
 and it **MUST NOT** travel in a header or a query string. This section
 implements PROTOCOL.md section 5, "Capability Presentation", for the HTTP
 substrate.

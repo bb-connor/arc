@@ -61,7 +61,7 @@ local estimate of its outside option:
   revoked or retired before that position, rejects. An unsealed revocation is
   provisional until the next sealed head confirms or drops it, and it denies
   new reports in the meantime ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-  section 10). A buyer may
+  section 11). A buyer may
   rerun the verifier locally, but that unsigned result remains buyer policy
   and cannot substitute for the admitted report or authorize value movement.
 

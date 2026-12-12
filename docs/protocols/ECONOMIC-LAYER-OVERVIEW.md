@@ -698,7 +698,7 @@ The EVM module provides typed functions for:
   refunded. The contract authorises the release with an LM-OTS signature
   (`LMOTS_SHA256_N32_W4`, RFC 8554), one key per escrow or bond. The key is
   bound off chain by an ML-DSA-87-signed offer, and the escrow terms commit to
-  the offer digest ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14).
+  the offer digest ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
   `ecrecover`, EIP-712 release signing and `permit` are not used.
   `TODO(pq-code)`: name the release preparation function once the contracts
   branch lands.

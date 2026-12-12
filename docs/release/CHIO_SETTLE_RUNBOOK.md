@@ -63,7 +63,7 @@ Recovery:
 Escrow release is authorised on chain by one LM-OTS signature
 (`LMOTS_SHA256_N32_W4`, RFC 8554) under the release key fixed in the escrow's
 terms. Each escrow settles once; a remainder is refunded
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). The release key is bound
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). The release key is bound
 off chain by an ML-DSA-87-signed offer, and the escrow terms commit to the
 offer digest. No release step uses `ecrecover`, EIP-712 or `permit`, and no
 operator account or registry entry can redirect escrowed funds.

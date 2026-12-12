@@ -54,7 +54,7 @@ fetch, secret export or capability import.
    partner key's status at the artifact's anchored log position and federated
    proof of possession as required. An unsealed partner-key `Revoke` or
    `Retire` is provisional until the next sealed head confirms or drops it
-   ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 10).
+   ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 11).
 2. Retain a launch preparation under an original request identity and atomically
    claim the candidate's execution family. A disconnect before a handle is
    returned is recoverable by that identity.
@@ -86,7 +86,7 @@ justify blanket rollback, refund, new operation identity or duplicate dispatch.
 
 Use HTTPS as CT-CROSS specifies. Chio-to-Chio HTTPS uses `Profile::Chio` from
 `chio-tls`: TLS 1.3, `MLKEM1024`, ML-DSA-87 certificates from `chio-pki`
-([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13). The optional iroh lane runs behind
+([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 14). The optional iroh lane runs behind
 `PeerAuthV1` on every lane, with n0 relays and DNS-over-HTTPS disabled or
 self-hosted. Reuse W1/W2 work service routes and qualified host seams. A Unix worker
 listener cannot become the remote protocol just by exposing it over TCP.

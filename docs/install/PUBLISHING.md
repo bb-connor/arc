@@ -32,13 +32,13 @@ signatures of two schemes, and both are required:
 
 Both keys are enrolled in the project key directory by the cold project root.
 [VERIFY.md](VERIFY.md) and `scripts/verify-release.sh` define the consumer
-check, and [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.3 is the
+check, and [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.3 is the
 normative rule.
 
 GitHub Actions OIDC, which reaches the builder KMS, and registry-native
 provenance (npm provenance, PyPI attestations, SLSA provenance) are classical
 and controlled by third parties. They are rows 8 and 9 of the boundary
-register ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). They are
+register ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). They are
 **not load-bearing**: a forged OIDC token can at most obtain a builder
 signature, which is useless without the seal. Registry provenance is a public
 record, not part of any verification step these docs describe.
@@ -224,7 +224,7 @@ which is boundary row 16.
 **Sealing host.** The sealing host signs SLH-DSA-SHA2-256s with
 `openssl pkeyutl -sign` from OpenSSL 3.5, using OpenSSL's hedged default. It
 never passes `deterministic:1`. It follows the sealer rule
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.2): it takes the manifest
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.2): it takes the manifest
 from the maintainer, never directly from the network, and it verifies every
 seal before the seal leaves the host. `TODO(pq-code)`: the sealing host setup
 and the `chio release` commands, if any, from the WS6 release runbook.
@@ -444,7 +444,7 @@ check passes.
    record.
 2. The maintainer carries those bytes to the sealing host. The sealing host
    never fetches a manifest from the network
-   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.2).
+   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.2).
 3. The sealing host builds the manifest's 152-byte signing wrapper and signs
    it with the release-seal key (SLH-DSA-SHA2-256s, OpenSSL 3.5, hedged).
 4. The sealing host verifies the seal before it leaves the host.
@@ -538,7 +538,7 @@ covered by the builder signature and the seal like every other artifact.
 ## Release manifest signing
 
 Owned by the release toolchain. [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-section 9.3 is the normative rule.
+section 10.3 is the normative rule.
 
 ### The manifest
 

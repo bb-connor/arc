@@ -94,7 +94,7 @@ overlay artifacts parse against the bounded types in `chio-anchor` and
   surface; web3 key use is bound through explicit ML-DSA-87-signed
   `chio.key-binding-certificate.v1` artifacts. Chain account keys
   (secp256k1) are third-party classical dependencies, boundary-register row 1
-  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15), and never a Chio
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16), and never a Chio
   identity. On-chain release is authorised by LM-OTS (section 14).
 - The official stack is Base-first with Arbitrum as the bounded secondary
   deployment target; this profile does not claim arbitrary chain discovery.
@@ -162,7 +162,7 @@ The shipped dispatch and receipt surface claims only what Chio can verify:
   cross-currency settlement paths require it
 - each escrow and each bond settles once, on one LM-OTS signature under the
   release key fixed in its terms ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-  section 14). Settling moves no tokens; each payee collects by a separate
+  section 15). Settling moves no tokens; each payee collects by a separate
   claim call that pays only the recorded payee. There is no Merkle-proof or
   dual-signature settlement path. `TODO(pq-code)`: cards c3 and c4
 - FX-sensitive flows keep oracle provenance as an explicit side artifact rather

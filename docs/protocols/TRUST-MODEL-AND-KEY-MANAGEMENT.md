@@ -211,7 +211,7 @@ Effects:
 ### 5.4 Key Status, Retirement and Revocation
 
 Retired does not mean deleted. Key status lives in the key log, and the rules
-are in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10:
+are in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11:
 
 - A key's status is evaluated at the artifact's anchored position in the log,
   not at the time of verification. A revocation carries a log position and
@@ -243,7 +243,7 @@ Minimum verifier onboarding flow:
    artifact's anchored log position.
 4. Verify the artifact against both cryptographic validity and the trust-bundle
    policy, and record which result it reached: `signature-verified` or
-   `archive-verified` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11).
+   `archive-verified` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 12).
 
 Recommended distribution formats:
 

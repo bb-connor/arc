@@ -30,7 +30,7 @@ and
   `--auth-jwt-*` or `--auth-introspection-url`, an external authorization
   server owns them. Tokens from an external identity provider keep the
   provider's JWT algorithms. That is boundary-register row 14
-  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15), never a Chio signature.
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16), never a Chio signature.
 - **Upstream side.** `chio-mcp-adapter` launches the wrapped MCP server over
   stdio. `chio-mcp-edge` runs the JSON-RPC session behind the kernel. Neither
   receives the inbound access token.

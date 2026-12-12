@@ -2,7 +2,7 @@
 
 This page describes how capability issuer keys are enrolled, rotated, retired,
 revoked, suspended and recovered. The normative rules are in
-[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7, 8 and 10. Where this page
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7, 8 and 11. Where this page
 and the suite differ, the suite wins.
 
 A receipt signer attests decisions. It is a capability issuer only when its key
@@ -42,7 +42,7 @@ A verifier uses exactly one of two modes
 The key log is the append-only log of `chio-keyring`. Its events are `Genesis`,
 `Enrol`, `Rotate`, `AbortRotation`, `Retire`, `Revoke`, `Suspend` and
 `Recover`. Its heads are witnessed checkpoints, and the checkpoint-seal key
-seals them ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7.3 and 9.1).
+seals them ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7.3 and 10.1).
 `TODO(pq-code)`: event names and bodies as fixed at the wave-1 body freeze.
 
 ## Status at the anchored position
@@ -52,7 +52,7 @@ not at the time of verification. A verifier resolving an issuer key for a
 capability replays the key log to the capability's anchored position and
 accepts the key only if it is enrolled for the Capability role and its status
 there permits verification ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-section 10).
+section 11).
 
 - **Active.** The key may issue, and capabilities it signs verify.
 - **Verification-only.** After a `Rotate`, the predecessor stops issuing.
@@ -82,7 +82,7 @@ its timestamp cannot establish ordering within that second.
 ## Provisional revocation
 
 An unsealed `Revoke` or `Retire` is provisional. The next sealed key-log head
-confirms it or drops it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10).
+confirms it or drops it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11).
 
 - While it is provisional, a verifier reports it as provisional, and it denies
   new artifacts under the key.
@@ -107,7 +107,7 @@ confirms it or drops it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10).
 
 Recovery is a `Recover` event in the key log. The recovery quorum authorizes
 it with its ML-DSA-87 keys, and it takes effect only once a sealed checkpoint
-head covers it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10). It is
+head covers it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11). It is
 the only way to lift a `Suspend`. If the operator key itself is lost or
 compromised, the replacement operator key is enrolled by the cold root, and
 the new operator key then enrols fresh leaf keys. Recovery revokes every prior

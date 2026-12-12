@@ -11,7 +11,7 @@ Forging a release therefore needs a break of both schemes. You verify a
 release with `verify-release.sh`, which needs only OpenSSL 3.5 or later and
 `sha256sum`. No Chio binary is needed. [PUBLISHING.md](PUBLISHING.md)
 describes how the manifest is produced, and
-[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.3 is the normative rule.
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.3 is the normative rule.
 
 No signed release is published yet. The first will be a `0.2.0-alpha.N`
 preview, a GitHub prerelease selected by its exact tag. The deprecated
@@ -45,7 +45,7 @@ which waits on owner decision 7 (who holds the cold project root).
 
 The pin reaches you through these docs and through the installers, both
 served over WebPKI from GitHub. That delivery is classical. It is row 16 of
-the boundary register ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+the boundary register ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
 An attacker who controls that delivery can give you a different pin, so
 compare the pin you use against more than one of the channels that publish
 it. Once you hold the right pin, every later check rests on ML-DSA-87,

@@ -26,7 +26,7 @@ source, all 256 key seeds and 32 root positions, assertions and exact completion
 cover remain pinned. This domain uses an uncompressed P-256 fixture key,
 because TEE report data binds a key in the vendor's classical format; that is
 the TEE quote-chain boundary (boundary-register row 5,
-[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). It does not cover the
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). It does not cover the
 production ML-DSA-87 kernel-key binding, which rests on `ASSUME-MLDSA`.
 `KANI-ATTEST-DECOMP` must distinguish those domains explicitly. Closing the
 existing fixture obligation cannot establish a production ML-DSA-87 proof; that requires a

@@ -116,7 +116,7 @@ That keeps the implementation self-contained while still giving MCP clients a re
 Access tokens are opaque 32-byte random handles. The authorization server
 stores the grant's claims and binds each handle to the grant's `cnf`. It does
 not issue a JWS that the same process signs and later verifies
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17).
 
 The stored claims include:
 

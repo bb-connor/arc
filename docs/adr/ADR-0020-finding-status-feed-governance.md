@@ -5,7 +5,7 @@
 - Related: ADR-0017, ADR-0018, `docs/market/ARCHITECTURE.md` section 4.4
 - Implements: cognition-market roadmap decision ADR-B
 
-> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Feed-key status follows the key log: it is evaluated at each artifact's anchored log position, and an unsealed revoke or retire is provisional until the next sealed checkpoint head (CHIO-PQ-1.md section 10).
+> **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** Feed-key status follows the key log: it is evaluated at each artifact's anchored log position, and an unsealed revoke or retire is provisional until the next sealed checkpoint head (CHIO-PQ-1.md section 11).
 
 ## Context
 

@@ -33,7 +33,7 @@ does not protect live authorisation ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
 
 Classical cryptography appears in a Chio deployment only where a third party
 controls it. The complete list is the boundary register in
-[CHIO-PQ-1.md](CHIO-PQ-1.md) section 15. This document cites its rows as
+[CHIO-PQ-1.md](CHIO-PQ-1.md) section 16. This document cites its rows as
 "register row N".
 
 ## 1. Boundary
@@ -527,7 +527,7 @@ accepts it on its ML-DSA-87 signature alone. After a break of ML-DSA-87
 (section 2.27) that signature is forgeable, so a verifier that skips the seal
 accepts forged releases, forged archive evidence, or forged cold-root
 statements. Exactly three subject classes carry a seal
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.1), and the attack targets each of
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10.1), and the attack targets each of
 the three things the seal delivers:
 
 1. **Releases.** A release manifest is presented with only the builder's
@@ -547,9 +547,9 @@ Existing controls:
   seal on every sealed subject; forging one needs a break of both schemes
 - a verifier reports one of two results, `signature-verified` or
   `archive-verified`, and no API returns a bare success
-  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11)
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 12)
 - a seal-stripped head yields at most `signature-verified`, so stripping is
-  detectable (negative vector 4, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 18)
+  detectable (negative vector 4, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 19)
 - cold-root statements carry only the SLH-DSA signature; there is no ML-DSA-87
   path to an operator enrolment, a seal-key delegation, or a suite succession
 
@@ -558,7 +558,7 @@ Required mitigations:
 - release verifiers **MUST** refuse a release manifest that lacks a valid seal
   from a release-seal key enrolled in the project key directory, and **MUST**
   enforce the manifest sequence number against rollback
-  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.3)
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10.3)
 - the offline evidence-bundle verifier **MUST** require `archive-verified`
   and **MUST** refuse a bundle that reaches only `signature-verified`
 - a consumer that needs archive evidence **MUST NOT** accept a
@@ -869,14 +869,14 @@ Existing controls:
   not at the time of verification; a revocation carries a log position and
   denies only artifacts anchored after it
 - an artifact proven under a sealed head that precedes a revocation stays
-  valid (negative vector 5, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 18)
+  valid (negative vector 5, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 19)
 - an unsealed `Revoke` or `Retire` is provisional; the next sealed head of the
   key log confirms it or drops it (negative vector 6)
 - `Suspend` is signed by the recovery quorum's ML-DSA-87 keys and holds only
   until a sealed `Recover`
 - no unsealed event reinstates a revoked key; reinstatement is a fresh
   enrolment, and the key log forbids re-use of a key id
-- [CHIO-PQ-1.md](CHIO-PQ-1.md) section 10 is the normative rule set
+- [CHIO-PQ-1.md](CHIO-PQ-1.md) section 11 is the normative rule set
 
 Required mitigations:
 
@@ -946,7 +946,7 @@ evidence or a valid release.
 
 Existing controls:
 
-- the sealer rule ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.2): a sealer takes
+- the sealer rule ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10.2): a sealer takes
   its subject from an independent source, meaning the local log store for
   checkpoint heads and a human operator for releases and operator keys
 - the checkpoint sealer runs as a separate process from the kernel, and
@@ -1021,7 +1021,7 @@ client) and replays it from another caller, guesses a handle, or presents a
 capability content hash as if it were a handle.
 
 ML-DSA-87 capability tokens are too large for an HTTP header
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16). A client presents the token once,
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 17). A client presents the token once,
 in a request body, and receives a handle that later requests carry.
 
 Existing controls:
@@ -1140,7 +1140,7 @@ What survives the break:
 - **The cold root.** The cold root is SLH-DSA, so its delegations and
   enrolments stand, and it can enrol a replacement suite with a
   `chio.suite-succession.v1` statement ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
-  12).
+  13).
 
 What does not survive:
 
@@ -1182,7 +1182,7 @@ Residual risk:
 ## 3. Transport Security Requirements
 
 Every TLS configuration in Chio is built in `chio-tls` and nowhere else. It
-offers two profiles ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 13):
+offers two profiles ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14):
 
 - **`Profile::Chio`**, for every link where both ends are Chio components:
   TLS 1.3 only, key-exchange group `MLKEM1024` only (pure, no hybrid), and

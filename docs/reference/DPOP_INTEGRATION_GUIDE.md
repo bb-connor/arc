@@ -20,7 +20,7 @@ signed structure using RFC 8785 canonical JSON, not a JWT. It travels in the
 request body, never in an HTTP header. Over HTTP the capability itself is
 referenced by the 32-byte handle that `POST /v1/capabilities/present`
 returned, so the proof names the capability by `capability_id` and the agent
-key by `agent_key_id` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
+key by `agent_key_id` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17).
 On a proxied HTTP request the client sends the proof to
 `POST /v1/proofs/present`, in the body
 `{"caller_proof": "<base64url of the canonical proof>"}`. The response is

@@ -62,7 +62,7 @@ For a retained approval-required operation, durable admission rechecks the
 original proposal against current authority, membership, request bindings
 and time before resuming budget acquisition or cleanup. Key status is evaluated
 at the proposal's anchored log position
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10). The policy callback runs
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11). The policy callback runs
 outside the mutation sequencer; later mutations still require the exact operation
 version and store fence. A rejected retry leaves the original proposal and
 pending hold intact. It neither re-signs the proposal nor asserts that resources

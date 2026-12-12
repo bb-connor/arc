@@ -89,7 +89,7 @@ carries no claims. The authorization server stores the claims server-side,
 keyed by a hash of the handle, and binds the handle to the grant's `cnf`. The
 resource server reads the claims by looking the handle up on every request,
 and refuses a handle whose `cnf` binding does not match the presenter
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). `TODO(pq-code)`: the
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17). `TODO(pq-code)`: the
 handle store schema and the lookup interface, from the opaque-handle card
 (a8b).
 

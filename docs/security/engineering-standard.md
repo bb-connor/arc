@@ -596,7 +596,7 @@ full table scan with a per-row JSON parse is a defect at any size because it get
 worse forever. Two hundred small heap allocations behind an ML-DSA-87
 verification are a rounding error and stay one. Byte volume is different: a
 signature is 4,627 bytes, a public key 2,592 bytes and a receipt about 6 KB
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). A path that copies or
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17). A path that copies or
 re-encodes signatures and keys per call, or per row, pays for every copy, so
 budget those bytes as data that scales.
 

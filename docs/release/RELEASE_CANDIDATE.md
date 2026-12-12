@@ -258,7 +258,7 @@ kernel/browser/mobile qualification lanes.
 - Chio now also ships one bounded `chio-settle` runtime over the official
   escrow and bond-vault contracts, with one release lane authorised by an
   LM-OTS signature under the escrow's release key
-  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14), timeout refund, bond
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15), timeout refund, bond
   lifecycle observation, finality/recovery state projected back into
   canonical web3 settlement receipts, explicit
   collateral-versus-reserve-requirement parity on the bond lane, and one

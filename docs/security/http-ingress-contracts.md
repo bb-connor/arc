@@ -28,7 +28,7 @@ route-specific authentication runs before body reads.
 ## Capability presentation
 
 A capability token does not fit in an HTTP header: a depth-3 capability is about
-25 KB ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The caller
+25 KB ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17). The caller
 presents the token once, in the request body of `POST /v1/capabilities/present`,
 inside a two-member envelope,
 `{"capability": <token object>, "caller_proof": "<proof>"}`.

@@ -11,7 +11,7 @@
 
 The iroh `EndpointId` is an Ed25519 key. It is a dial address only, with no
 security weight, and it is boundary-register row 11
-([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 15). Peer identity comes
+([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 16). Peer identity comes
 from `PeerAuthV1`: each peer signs the TLS exporter with its ML-DSA-87
 federation key, above the transport, before any application data. `PeerAuthV1`
 gates every iroh lane, gossip and blobs included. A lane that cannot be gated
@@ -21,7 +21,7 @@ Every endpoint injects the restricted `chio-tls` provider, so the key-exchange
 group is `MLKEM1024` only and QUIC cipher suites are AES-256-GCM and
 AES-128-GCM (register row 18). n0 relays and DNS-over-HTTPS are disabled or
 self-hosted, because the injected provider also governs their TLS
-([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13).
+([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 14).
 
 In the rest of this RFC, "authenticated peer" means a peer that completed
 `PeerAuthV1`. `EndpointId` remains the key used for per-connection fairness

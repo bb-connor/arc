@@ -3,7 +3,7 @@
 Every listener and every client takes its TLS configuration from `chio-tls`.
 No other crate builds a TLS configuration, and `chio-tls` asserts at startup
 that the provider and key-exchange groups are the expected ones
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 13). There are two profiles:
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). There are two profiles:
 
 | Profile | Used for | TLS | Key exchange | Certificates and keys |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ that the provider and key-exchange groups are the expected ones
 
 The WebPKI chain and the P-384 leaf key of an external listener are
 boundary-register row 12, and the hybrid groups offered to third parties are
-row 13 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). The P-384 leaf keys
+row 13 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The P-384 leaf keys
 are the only classical private keys Chio holds.
 
 ## Listener flags

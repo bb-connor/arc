@@ -109,7 +109,7 @@ field.
 The passkey assertion itself stays classical. WebAuthn authenticators sign
 with ES256, which the authenticator vendor controls. That is
 boundary-register row 6 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-section 15). The assertion authenticates the person at the issuer; it is never
+section 16). The assertion authenticates the person at the issuer; it is never
 a Chio signature, and the kernel never verifies it. `TODO(pq-code)`: confirm
 the issuer's role name and the `PasskeyCapability` schema id.
 

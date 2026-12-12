@@ -91,7 +91,7 @@ operators supply their own retained authority and independently pinned policies.
 Only prepared proxy streams enter cages. Host-owned TLS transports retain
 provider secrets and Docker authority. They take their configuration from
 `chio-tls` `Profile::External`; the provider's PKI is boundary-register row 12
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). Repository exports retain original
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). Repository exports retain original
 command envelopes and bind them to signed requests and receipt content hashes.
 See the [session contract](../../sdks/python/chio-mini-swe/SESSION.md).
 

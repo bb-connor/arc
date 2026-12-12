@@ -52,7 +52,7 @@ ships.
 The card verifier (`crates/trust/chio-weights/src/bundle.rs`) checks the
 card's ML-DSA-87 signature over the expected wrapper against the configured
 trusted publisher keys. It refuses when that set is empty. It returns a `signature-verified` result
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 8 and 11). A model card is not a sealed
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 8 and 12). A model card is not a sealed
 subject class. A card shipped inside a Chio release is covered by the release
 manifest's ML-DSA-87 builder signature and SLH-DSA seal (section 9.3 of the
 suite). In the pinned mode the operator is the publisher. `TODO(pq-code)`:

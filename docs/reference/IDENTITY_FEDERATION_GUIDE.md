@@ -80,7 +80,7 @@ chio mcp serve-http \
 issues uses RFC 9964 JOSE (`kty` `AKP`, `alg` `ML-DSA-87`, `kid` equal to the
 signing key's `KeyId`), and its key is given as `pk1.` text. A key of an
 external identity provider uses that provider's algorithm; this is
-boundary-register row 14 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+boundary-register row 14 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
 `TODO(pq-code)`: confirm the accepted key forms of `--auth-jwt-public-key`.
 
 Or use OIDC discovery plus provider-aware mapping:
@@ -309,7 +309,7 @@ Health output now reports SCIM lifecycle storage availability and counts under
   `http` during local testing.
 - External identity-provider JWT algorithms are controlled by the provider,
   not by Chio. They are boundary-register row 14
-  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15) and never a Chio
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16) and never a Chio
   signature.
 - Discovery-backed admission accepts `EdDSA`, RSA (`RS256` / `RS384` /
   `RS512`, `PS256` / `PS384` / `PS512`), and EC (`ES256`, `ES384`) signing

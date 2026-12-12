@@ -28,7 +28,7 @@ runtime example at `docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json`.
   calls against the official `ChioEscrow` contract. Release is authorised on
   chain by one LM-OTS signature (`LMOTS_SHA256_N32_W4`) under a release key
   fixed in the escrow terms, and each escrow settles once
-  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14)
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15)
 - bond lock, settlement, claim, and withdraw calls against the official
   `ChioBondVault` contract. Each bond settles once. One LM-OTS-signed
   settlement carries the whole slash distribution. Settling moves no tokens;

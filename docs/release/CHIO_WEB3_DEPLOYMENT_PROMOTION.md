@@ -181,7 +181,7 @@ value is the operator's ML-DSA-87 KeyId (a `bytes32`) that promotion
 registers on chain, together with the SHA-256 digest of the operator's
 ML-DSA-87-signed binding certificate. Escrow release is authorised by LM-OTS
 release keys fixed in each escrow's terms, not by any key registered here
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). No release step uses
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). No release step uses
 `ecrecover` or EIP-712. `TODO(pq-code)`: the variable name and the
 `ChioOperatorDirectory` registration call, from the WS6 contracts branch.
 Mainnet promotion must replace those mock feed placeholders with reviewed live

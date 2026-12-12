@@ -112,14 +112,14 @@ includes:
 - `p256:` and `p384:` DER hex,
 - any `hybrid:` value,
 - a label from a suite the parser does not implement (for example a future
-  `pk2.`; see [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 12).
+  `pk2.`; see [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 13).
 
 Non-string JSON values in a key, signature or key id position are refused.
 
 ## Sizes
 
 ML-DSA-87 values are large, so artifact sizes grow. Typical sizes from
-[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16:
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17:
 
 | Item | Size |
 | --- | --- |
@@ -130,7 +130,7 @@ ML-DSA-87 values are large, so artifact sizes grow. Typical sizes from
 A capability token does not fit in an HTTP header. It is presented once in a
 request body and referenced afterwards by a random 32-byte handle bound to the
 session that presented it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section
-16). DPoP proofs travel in the request body.
+17). DPoP proofs travel in the request body.
 
 ## Regression evidence
 
@@ -144,7 +144,7 @@ The wire tests cover, for each label:
 - borrowed and owned string deserialization, and non-string JSON values,
 - canonical round trips of real keys, signatures and seals,
 - a `keys` side table with two different keys for one `KeyId` (conformance
-  negative vector 9 in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 18).
+  negative vector 9 in [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 19).
 
 `TODO(pq-code)`: name the test files and the fuzz target once the wave-1
 parser lands, and confirm the existing `tests/crypto_wire_bounds.rs` is

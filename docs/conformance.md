@@ -345,7 +345,7 @@ no consumer-facing change is required.
 The crate pulls in `reqwest`, `tiny_http`, and `sha2`. Its client TLS
 configuration comes from `chio-tls` (`Profile::External`: TLS 1.3 with the
 `X25519MLKEM768` or `SECP384R1MLKEM1024` group, WebPKI roots), on the
-aws-lc-rs provider ([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 13). The
+aws-lc-rs provider ([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 14). The
 aws-lc-rs build script compiles C code, so bare CI images need a C compiler
 and the build tools it expects. `TODO(pq-code)`: recheck the build
 dependency advice (the packages to install on Debian/Ubuntu runners) after

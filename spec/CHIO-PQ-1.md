@@ -28,12 +28,12 @@ selects a scheme, and no reader for data written under an earlier suite.
 |---|---|
 | Every Chio signature | ML-DSA-87 (FIPS 204), pure, hedged, empty context |
 | Signed bytes | Signing wrapper v2, 152 bytes (section 3) |
-| Hash-based seal | SLH-DSA-SHA2-256s (FIPS 205), on three subject classes only (section 9) |
-| Chio-to-Chio key exchange | ML-KEM-1024 inside TLS 1.3 (`MLKEM1024`), pure (section 13) |
+| Hash-based seal | SLH-DSA-SHA2-256s (FIPS 205), on three subject classes only (section 10) |
+| Chio-to-Chio key exchange | ML-KEM-1024 inside TLS 1.3 (`MLKEM1024`), pure (section 14) |
 | Identifiers and digests | SHA-256 |
 | Wrapper digests | SHA-512 |
 | Symmetric | ChaCha20-Poly1305, HKDF, HMAC-SHA-256 (unchanged) |
-| On-chain release authorisation | LM-OTS `LMOTS_SHA256_N32_W4` (RFC 8554), contracts only (section 14) |
+| On-chain release authorisation | LM-OTS `LMOTS_SHA256_N32_W4` (RFC 8554), contracts only (section 15) |
 
 ### 1.1 Security claim
 
@@ -56,7 +56,7 @@ The SLH-DSA seal delivers three things and nothing else:
 2. Receipts under a sealed checkpoint head stay provable after a break of
    ML-DSA.
 3. A cold root survives from which a replacement suite can be enrolled
-   (section 12).
+   (section 13).
 
 The seal does not protect live authorisation. Capabilities, DPoP proofs,
 session traffic and unsealed receipts rest on ML-DSA-87 alone. An attacker
@@ -147,7 +147,7 @@ New ids introduced by this suite:
 |---|---|---|
 | `chio.key-enrolment.v1` | Cold root (SLH-DSA) or operator key (ML-DSA), per section 7 | Enrols a key into a role |
 | `chio.seal-key-delegation.v1` | Cold root (SLH-DSA) | Delegates a scoped seal key |
-| `chio.suite-succession.v1` | Cold root (SLH-DSA) | Enrols a replacement suite (section 12) |
+| `chio.suite-succession.v1` | Cold root (SLH-DSA) | Enrols a replacement suite (section 13) |
 | `chio.quorum.authorization.v1` | Each federation member (ML-DSA) | One member signature in a quorum certificate |
 | `chio.quorum.roster-acceptance.v1` | Each roster member (ML-DSA) | A member accepts its seat in a roster |
 | `chio.quorum.epoch-checkpoint.v1` | Epoch anchor key (ML-DSA) | Freshness of the current roster |
@@ -182,7 +182,7 @@ Rules:
 4. Chio-issued JWTs use RFC 9964 JOSE: `kty` `AKP`, `alg` `ML-DSA-87`, and
    `kid` equal to the signing key's KeyId in hex. A JWS from an external
    identity provider may use a classical algorithm; that is boundary-register
-   row 14 (section 15) and never a Chio signature.
+   row 14 (section 16) and never a Chio signature.
 5. A remote signer accepts only a 152-byte message that opens with the
    wrapper prefix, unless it is configured for one exempt format, in which
    case it accepts only that format.
@@ -293,7 +293,7 @@ A verifier uses exactly one of these modes. There is no third.
 - **Mode A, pinned role keys.** The verifier's configuration lists, for each
   role it checks, the key ids it trusts. There is no key directory and no
   seal. Tests and single-node development use this mode. Mode A yields at
-  most a *signature-verified* result (section 11).
+  most a *signature-verified* result (section 12).
 - **Mode B, pinned cold root.** The verifier pins one SLH-DSA cold root public
   key (`rpk1.`) and resolves every other key through the key directory. Mode
   B is required for an *archive-verified* result.
@@ -304,7 +304,7 @@ A verifier uses exactly one of these modes. There is no third.
 |---|---|---|---|
 | Cold root | SLH-DSA-SHA2-256s | Offline | Delegations of scoped seal keys; enrolment of operator keys; suite succession. Nothing else. |
 | Checkpoint-seal key | SLH-DSA-SHA2-256s | Warm, in a separate sealer process | Seals of checkpoint heads (scope `chio.checkpoint_statement.v1`) |
-| Release-seal key | SLH-DSA-SHA2-256s | Release sealing host | Seals of release manifests (section 9.3) |
+| Release-seal key | SLH-DSA-SHA2-256s | Release sealing host | Seals of release manifests (section 10.3) |
 | Operator key | ML-DSA-87 | Operator custody, may be in a KMS or HSM | Enrolment and rotation of leaf keys |
 | Leaf keys | ML-DSA-87 | Per role | Receipts, capabilities, checkpoints, TLS certificates, transport authentication, and every other role of section 8 |
 
@@ -326,12 +326,12 @@ The cold root and the seal keys are SLH-DSA keys. They are not authority roles a
 The key directory is the key log of `chio-keyring`: an append-only sequence
 of signed events (`Genesis`, `Enrol`, `Rotate`, `AbortRotation`, `Retire`,
 `Revoke`, `Suspend`, `Recover`) whose heads are witnessed checkpoints. Key-log
-checkpoints are sealed subjects (section 9.1). `TODO(pq-code)`: event names
+checkpoints are sealed subjects (section 10.1). `TODO(pq-code)`: event names
 and bodies as fixed at the wave-1 body freeze; `Enrol` and `Suspend` are new.
 
 A verifier in mode B resolves a key id for role R at log position P by
 replaying the directory to P and returning the key only if it is enrolled for
-R and its status at P permits verification (section 10).
+R and its status at P permits verification (section 11).
 
 ### 7.4 The project key directory
 
@@ -388,7 +388,7 @@ Rules beside the enum:
   open-admission policy. Subject signs the two agent passport presentation
   responses and the passport verifier policy. Subject also signs
   `chio.key-binding-certificate.v1` and the two release-key offers of
-  section 14.2. `TODO(pq-code)`: card a8q makes
+  section 15.2. `TODO(pq-code)`: card a8q makes
   verifiers of these three policies require configured trusted signer keys;
   today each is checked only against the key it carries.
 - Multi-hop federated issuance is same organization only. Issuance through
@@ -423,14 +423,15 @@ Rules beside the enum:
   `chio.keyring.artifact-signature.v1`. Each may only describe the signing
   key's own custody: the statement's key id MUST equal the signer's key id,
   and a verifier refuses it otherwise.
-- Seal keys and the cold root are a separate key type (section 9) and have
+- Seal keys and the cold root are a separate key type (section 10) and have
   no role. X.509 certificates are signed outside the role signer and have no
   role either.
 
 The role of each registered schema id is fixed at the wave-1 body freeze.
 About 60 ids get their role only then, so the table of ids per role is
 published from `spec/schemas/registry.json` after the freeze, not here.
-`TODO(pq-code)`: link the published table.
+`TODO(pq-code)`: link the published table. Section 9 is the role table
+the freeze delivers against.
 
 The Dispatch role signs `chio.execution_nonce.v1`,
 `chio.operation_execution_nonce.v1` and `chio.caller-dispatch-authorization.v1`.
@@ -452,7 +453,537 @@ deployments use independent keys per role.
 
 ---
 
-## 9. The SLH-DSA seal
+## 9. Role table (body freeze target)
+
+This section is the document the wave-1 body freeze delivers against. Each
+subsection below is one role of section 8, in enum order. At the freeze each
+row is checked against code and copied into `spec/schemas/registry.json` and
+`SCHEMA_ROLES` (`crates/core/chio-core-types/src/signed_artifact/roles.rs`).
+
+Rules:
+
+- One schema id has exactly one role. The only exceptions are the two
+  any-role ids of section 8, `chio.key-log.key-authorization.v1` and
+  `chio.keyring.artifact-signature.v1`. They have no row here.
+- A schema id with no row has no role. Every role signer refuses it.
+- The freeze completes this table, one row per registered schema id. It then
+  un-ignores the test `every_registered_schema_has_a_role`.
+- An entry marked "pending role table" is open. The freeze fills it or
+  deletes the id. Until then every role signer refuses the id.
+- The freeze checks every row that rests on another author's read against
+  code, and records the signer and verifier lines in the row.
+
+Sources, all under `docs/research/post-quantum/plan/`: card
+`cards/w1b-keyset-roles-seal.md` (section 3.4 and its section 11, which wins
+where the two differ), `MASTER-PLAN.md` sections 3.1 and 5, `ASSUMPTIONS.md`,
+and `cards/cutover-wave-items.md`. Marks: "(unverified)" means the source
+tags the entry as not verified, assumed, or read by another author only.
+"(registry entry not checked)" means the id exists on main in another crate
+and the source did not check the core registry.
+
+Section 7.2 gives the general enrolment rule. A leaf key is enrolled for one
+role and rotated on the operator key's signature alone, without a seal. A
+verifier gets a role's trusted keys in one of two ways
+(section 7.1): pinned role keys (trust mode A) or the key directory (mode B).
+SDK verifiers take the trusted issuers for each role as a required argument.
+Where a subsection names no other pin, these general rules are the pin rule.
+
+### 9.1 Receipt
+
+- **Schema ids:** `chio.receipt.v1`; `chio.evidence_export_commitment.v1`;
+  `chio.compliance.certificate.v1`. Named by artifact only, id pending role
+  table: child request receipt; receipt lineage statement; session anchor;
+  signed admission terminal projection; channel terminal outcome commitment;
+  session compliance certificate; factor assignment acknowledgement and
+  not-applied.
+- **Key holder:** The kernel. Receipt keys are epoch keys.
+- **Enrolment and delegation:** Unsealed leaf enrolment by the operator key.
+  No seal scope. Receipts are proven through the sealed checkpoint head
+  (section 9.4).
+- **Pin rule:** Mode A or mode B. The compliance certificate verifier requires
+  the signer to be the kernel key that signed the session receipts. No
+  `--trusted-<family>-key` flag is named.
+- **Open:** The ids of the artifacts named without one. Receipt never signs a
+  dispatch artifact (section 9.2) or `chio.workflow-receipt.v1` (CR-2). CR-6
+  moves the finding-pool mutation receipt off `chio.receipt.v1` (section 9.6).
+  On main the kernel signs its half of the bilateral DSSE statement with the
+  receipt key; the freeze moves it to a dedicated ExemptDsse key (section
+  9.30). Possible overlap with Subject: see section 9.19.
+
+### 9.2 Dispatch
+
+- **Schema ids:** `chio.execution_nonce.v1`;
+  `chio.operation_execution_nonce.v1`; `chio.caller-dispatch-authorization.v1`
+  (registry entry not checked).
+- **Key holder:** Pending role table. The sources say only that it is not a
+  Receipt key: these artifacts authorise a live execution, and a receipt is
+  evidence.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** None in the sources. Steward ruling 2026-12-11.
+
+### 9.3 Capability
+
+- **Schema ids:** `chio.cluster-budget-anchor-signature.v1`;
+  `chio.capability-lease.v1`; `chio.authority-lifecycle.v1` for every
+  transition except `Recover`. Named by artifact only, id pending role table:
+  capability token (`CHIO_CAPABILITY_SCHEMA`); aggregate budget root binding;
+  cumulative approval root binding; threshold approval proposal; authority
+  snapshot envelope; budget snapshot anchor commitment.
+- **Key holder:** The capability authority (the current capability issuer).
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. The SDK verifier's `trustedIssuers` is
+  required, not optional.
+- **Open:** The ids named only by artifact. CR-7: `chio.authority-lifecycle.v1`
+  refuses a body whose transition is `Recover` (section 9.12). CR-9: every
+  reader that resolves a snapshot `issuer_key` through Capability refuses or
+  skips synthetic anchors (`provenance: SyntheticAnchor`), with a test per
+  reader. Capability refuses the governance receipt, the deployment promotion
+  approval, the federated delegation policy and every OperatorConfig id.
+
+### 9.4 Checkpoint
+
+- **Schema ids:** `chio.checkpoint_statement.v1`.
+- **Key holder:** The kernel. On main the kernel signs receipt checkpoints with
+  its receipt keypair; under one key per role this is a separate key.
+- **Enrolment and delegation:** Unsealed leaf enrolment. Checkpoint heads are
+  sealed by the checkpoint-seal key, which the cold root delegates. Seal scope:
+  `chio.checkpoint_statement.v1`.
+- **Pin rule:** Mode A gives at most *signature-verified*. *Archive-verified*
+  needs mode B and a valid seal (sections 7.1 and 10.1).
+- **Open:** Section 7.2 says a seal key has exactly one scope. The later ruling
+  (card w2a, MASTER-PLAN 5.1) gives the checkpoint-seal key the closed set
+  `{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}`. Section 7.2
+  must be reconciled with it.
+
+### 9.5 ActiveResponse
+
+- **Schema ids:** Named by artifact only, id pending role table: active-response
+  admission; active-response artifact.
+- **Key holder:** Pending role table.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** Both ids.
+
+### 9.6 FindingPool
+
+- **Schema ids:** `chio.finding.pool-mutation-receipt.v1` (CR-6, approved
+  2026-12-12; new id, row and registration at the freeze). Named by artifact
+  only, id pending role table: pool allocation.
+- **Key holder:** The kernel's separate finding-pool receipt key
+  (`finding_pool_receipt_authority`). The key separation stays.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** On main the mutation receipt is signed as `chio.receipt.v1`. Until
+  the freeze the FindingPool signer refuses it. The pool allocation id.
+
+### 9.7 Revocation
+
+- **Schema ids:** `chio.trust.passport-revocation-root.v1`;
+  `chio.trust.revocation-snapshot.v1`;
+  `chio.federation.revocation-checkpoint.v1` (unverified).
+- **Key holder:** The trust service, with a dedicated Revocation key. It is not
+  the trust service's authority key.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** A partner mirror pins the feed key
+  (`passport_revocation_root_verifier`). After the cutover that pin is the
+  dedicated Revocation key, named by `KeyId`.
+- **Open:** Specified, not built (cutover item). Required tests: a Capability
+  key cannot sign the root; a page whose leaves do not rebuild the signed root
+  is refused. Not read: whether `SignedEpochRoot::sign` signs through the
+  wrapper on main.
+
+### 9.8 KeyLogOperator
+
+- **Schema ids:** Exactly `chio.key-log.checkpoint.v1`,
+  `chio.key-log.activation-commit.v1` and `chio.key-log.enterprise-receipt.v1`
+  (registry entries not checked).
+- **Key holder:** The key-log operator (`chio-keyring`).
+- **Enrolment and delegation:** Unsealed leaf enrolment. Key-log checkpoint
+  heads are sealed by the checkpoint-seal key. Seal scope:
+  `chio.key-log.checkpoint.v1` (card w2a ruling).
+- **Pin rule:** Mode A or mode B. *Archive-verified* needs a valid seal.
+- **Open:** KeyLogOperator never signs `chio.key-log.event.v1`,
+  `chio.key-log.audit-readiness.v1`, `chio.key-log.witness-readiness.v1` or a
+  time anchor. The seal-scope conflict with section 7.2 (section 9.4).
+
+### 9.9 KeyLogAuditor
+
+- **Schema ids:** `chio.key-log.audit-readiness.v1` (registry entry not
+  checked).
+- **Key holder:** An auditor that is not the key-log operator. This is a
+  deliberate change: main may use one key today.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** None in the sources.
+
+### 9.10 KeyLogWitness
+
+- **Schema ids:** `chio.key-log.witness-statement.v1`;
+  `chio.key-log.witness-readiness.v1` (registry entries not checked).
+- **Key holder:** The key-log witness. Pending role table for its custody.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** None in the sources.
+
+### 9.11 KeyLogTimeAnchor
+
+- **Schema ids:** `chio.key-log.artifact-time-anchor.v1` (registry entry not
+  checked).
+- **Key holder:** A dedicated time-signer key. The only production constructor
+  that sets one is `KeyringSigningRouter::open_enterprise`.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** The key-log policy pins the key in `artifact_time_public_keys`.
+  An empty map is refused. The verifier refuses an empty root set.
+- **Open:** Card w2a owns this item. Required test in the keyring wave: a
+  KeyLogOperator key and the routed artifact key cannot sign a time anchor.
+  Not read: which file or KMS handle supplies `artifact_time_backend`.
+
+### 9.12 Recovery
+
+- **Schema ids:** `chio.key-log.event.v1` (this role only);
+  `chio.authority-recovery.v1` (CR-7, approved 2026-12-12; new id, row and
+  registration at the freeze). Named by artifact only, id pending role table:
+  authority snapshot recovery signature; enterprise migration transition; the
+  19 `signed_authority!` recovery artifacts in `src/recovery/` (unverified that
+  they share this role).
+- **Key holder:** The recovery quorum, whose ML-DSA keys sign `Suspend`. The
+  pinned recovery root signs `chio.authority-recovery.v1`.
+- **Enrolment and delegation:** Pending role table.
+- **Pin rule:** The recovery root is pinned. Otherwise pending role table.
+- **Open:** Required tests: a Capability key cannot sign
+  `chio.authority-recovery.v1`; `chio.authority-lifecycle.v1` refuses a
+  `Recover` body. The leaf-key signatures move from `chio.key-log.event.v1` to
+  the any-role `chio.key-log.key-authorization.v1`.
+
+### 9.13 Manifest
+
+- **Schema ids:** `chio.manifest.v1`.
+- **Key holder:** The tool manifest signer. Pending role table for who holds
+  it.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** Manifest never signs `chio.release-manifest.v1` (section 9.26).
+
+### 9.14 GuardModule
+
+- **Schema ids:** `chio.wasm-module.v1` (registry entry not checked).
+- **Key holder:** Pending role table.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Pinned signer only. `allow_unsigned` and the unpinned-sidecar
+  branch are deleted, with no development exception.
+- **Open:** The replacement must test that a correctly signed module is
+  admitted. The strict path on main admits nothing.
+
+### 9.15 CaptureFrame
+
+- **Schema ids:** `chio.tee-capture-frame.v1`.
+- **Key holder:** Pending role table.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** None in the sources.
+
+### 9.16 Swarm
+
+- **Schema ids:** `chio.swarm.task-graph.v1`;
+  `chio.swarm.continuation-token.v1`; `chio.swarm.delegation-witness-chain.v1`;
+  `chio.swarm.join-receipt.v1`; `chio.swarm.route-plan-receipt.v1`;
+  `chio.swarm.terminal-graph-receipt.v1`; `chio.swarm.budget-pool.v1`;
+  `chio.swarm.revocation-epoch.v1`; `chio.swarm.authority-verifier-report.v1`.
+- **Key holder:** Pending role table.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** None in the sources.
+
+### 9.17 StopRoot
+
+- **Schema ids:** Named by artifact only, id pending role table: stop operator
+  config.
+- **Key holder:** Pending role table.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** The id.
+
+### 9.18 ClusterPeer
+
+- **Schema ids:** `chio.cluster.peer-signature.v1`. Named by artifact only, id
+  pending role table: signer readiness probe.
+- **Key holder:** Each cluster node. It signs control-plane requests between
+  cluster nodes.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** The readiness probe id. ClusterPeer and TransportAuth refuse each
+  other's schema ids.
+
+### 9.19 Subject
+
+- **Schema ids:** `chio.dpop_proof.v1`; `chio.caller-delivery-report.v1`
+  (registry entry not checked); `chio.agent-passport-presentation-response.v1`;
+  `chio.financial-agent-passport-presentation-response.v1`;
+  `chio.passport-verifier-policy.v1`; `chio.certify.check.v1`;
+  `chio.workflow-receipt.v1` (vendor co-signatures only);
+  `chio.key-binding-certificate.v1` (signer not read, unverified);
+  `chio.web3-escrow-release-key-offer.v1` and
+  `chio.web3-bond-release-key-offer.v1` (new ids, registered with their rows by
+  card c4). Named by artifact only, id pending role table: delegation link;
+  governed approval token; config approval. By family (unverified, assumed):
+  `chio.finding.*` other than the six `chio.finding.effect.*` tags,
+  `chio.commerce.*`, `chio.clearing.*`, `chio.channel.*`, `chio.fiscal.*`,
+  `chio.fincred.*`, `chio.outcome.*`, `chio.risk.*`, `chio.factor.*`,
+  `chio.credit.*` and `chio.transaction.*`.
+- **Key holder:** The party itself, with its own identity key: an agent or
+  passport holder, a vendor, or an operator for the two release-key offers.
+- **Enrolment and delegation:** Pending role table. The sources do not say how
+  a party's own identity key is enrolled.
+- **Pin rule:**
+  - Workflow receipt: each vendor co-signature is checked against a key the
+    verifier pins. An empty required-vendor list is an error (card a8p-1).
+  - Certify check: the signer is pinned (card a8o). The local `chio trust`
+    report subcommands take `--trusted-certification-key`, used only without
+    `--control-url` (card a8o-2).
+  - Passport verifier policy: card a8q pins its signer in the registry path.
+  - Release-key offers: verified against the exact `KeyId` in the escrow terms.
+  - Key-binding certificate: after card c7 deletes the on-chain identity
+    registry, every binding verifier takes a configured key id.
+  - Otherwise mode A or mode B.
+- **Open:** The economy families are an assumption. WS4 or the economy owner
+  confirms them row by row. w1b counts 138 registered ids under these
+  prefixes; the later re-diff in `ASSUMPTIONS.md` counts 142. The Receipt row
+  names a channel terminal outcome commitment and factor assignment artifacts,
+  which may fall under the `chio.channel.*` and `chio.factor.*` prefixes here;
+  one id cannot have both roles. Open trace (CR-4): whether each caller of the
+  key-binding certificate compares its key with an on-chain hash or a
+  configured pin. The anchor discovery artifact may become a Subject id
+  (section 9.33).
+
+### 9.20 QuorumMember
+
+- **Schema ids:** `chio.quorum.authorization.v1`;
+  `chio.quorum.roster-acceptance.v1`.
+- **Key holder:** A federation roster member. Member keys are roster keys,
+  distinct from every kernel key.
+- **Enrolment and delegation:** Pending role table.
+- **Pin rule:** A quorum certificate holds exactly `t` signatures from distinct
+  members of the roster. Otherwise pending role table.
+- **Open:** Whether the roster chain of MASTER-PLAN 5.3 adds a wrapper-signed
+  statement that needs a role (w1b, unverified).
+
+### 9.21 EpochAnchor
+
+- **Schema ids:** `chio.quorum.epoch-checkpoint.v1`.
+- **Key holder:** The epoch anchor key. Pending role table for who holds it.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** EpochAnchor is separate from SlotAnchor, as main pins them today.
+  One role would let a slot-anchor key present an old roster as current.
+
+### 9.22 SlotAnchor
+
+- **Schema ids:** `chio.quorum.authorization-slot-checkpoint.v1`.
+- **Key holder:** The slot anchor key. Pending role table for who holds it.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** See section 9.21.
+
+### 9.23 TransportAuth
+
+- **Schema ids:** `chio.federation.transport.peer-auth.v1` (`PeerAuthV1`).
+- **Key holder:** Each key directory entry's dedicated `transport_auth_key`.
+  No other key is online per connection.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** Other wrapper-signed transport proofs join this role when their
+  owner names them. WS4 names none.
+
+### 9.24 FederationIdentity
+
+- **Schema ids:** `chio.federation-kernel-handshake.v1` (unverified);
+  `chio.iroh.transport-endorsement.v1` (unverified);
+  `chio.federation-open-admission-policy.v1`; `chio.federation-policy.v1`;
+  `chio.federated-delegation-policy.v1` (CR-9).
+- **Key holder:** The organisation, with its federation identity key.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Card a8q makes the verifiers of the three policies require
+  configured trusted signer keys. The offline verifier reads them from
+  `federation_policy_keys` in the trust file; absent or empty refuses. For
+  `chio.federated-delegation-policy.v1` the signer must be one of this
+  organisation's own FederationIdentity keys, current or still trusted after
+  rotation. A partner's pinned key is refused, and an empty own-key set is
+  refused.
+- **Open:** The delegation path (section 9.33). `chio.bilateral.dsse-cosigning.v1`
+  is a message tag, not a signed id (section 9.31).
+
+### 9.25 DirectoryIssuer
+
+- **Schema ids:** `chio.federation.transport.iroh.peer-directory-bundle.v1`
+  (registry entry not checked).
+- **Key holder:** Pending role table.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. No role-specific pin is named.
+- **Open:** None in the sources.
+
+### 9.26 ReleaseBuilder
+
+- **Schema ids:** `chio.release-manifest.v1`, and nothing else.
+- **Key holder:** A KMS key that only the tagged release workflow can use. It is
+  never a co-signer key.
+- **Enrolment and delegation:** Enrolled in the project key directory (section
+  7.4). Each release manifest also carries a seal from the release-seal key,
+  which the cold root delegates (section 10.3). The sources do not name that
+  seal scope: pending role table.
+- **Pin rule:** The verifier checks the manifest against the project key
+  directory and enforces the sequence number. `verify-release.sh` is pending
+  (section 10.3).
+- **Open:** The manifest body and the `verify-release.sh` interface, from WS6.
+
+### 9.27 GovernanceAuthority
+
+- **Schema ids:** `chio.governance-receipt.v1`;
+  `chio.web3.deployment-promotion-approval.v1` (CR-8; new id, row and
+  registration at the freeze).
+- **Key holder:** An authority that approves a consequential action. It is not a
+  Capability key, so a lease-key holder cannot approve its own destructive
+  step. On main the deployment unlock is a security-owner ECDSA signature.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** The deployment promotion approval is verified by the `chio`
+  binary against a pinned key, and refused when none is configured. The
+  governance receipt pin is pending role table.
+- **Open:** When the second row lands,
+  `governance_authority_signs_only_the_governance_receipt` is renamed
+  `governance_authority_signs_exactly_its_schemas`.
+
+### 9.28 OperatorConfig
+
+- **Schema ids:** `chio.runtime.verifier-trust-bundle.v1`;
+  `chio.runtime.pheromone-policy.v1`; `chio.runtime.peer-weights.v1`;
+  `chio.pheromone.query-report.v1`; `chio.mcp.cage-launch-policy.v1`;
+  `chio.root-policy.v1`; `chio.treaty-epoch.v1`;
+  `chio.bedrock.iam-principals.v1` (registered on main by card a8s; the row
+  lands at the sync after a8s merges); `chio.weights.model-card.v1` (new id,
+  row and registration at the freeze).
+- **Key holder:** The local operator. A model card is signed by its publisher;
+  in the pinned mode the operator is the publisher. A kernel's own signing key
+  never signs configuration.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** The role keeps every other role's key out. It does not tell the
+  operator keys apart, so each verifier keeps its own pin:
+  - `trusted_verifier_keys` for the runtime configuration artifacts. Card a8r
+    refuses an artifact on the admission hook without a non-empty key list.
+  - The cage policy trust root, and the pinned root policy key.
+  - `chio.treaty-epoch.v1`: the authority key pinned for that verifier and
+    treaty (table `runtime_treaty_epoch_pins`).
+  - Model cards: `trusted_model_card_keys`, flag `--trusted-model-card-key`.
+  - Bedrock IAM principals: `trusted_iam_principals_keys`, flag
+    `--trusted-bedrock-iam-principals-key`.
+  - For the files of the Sigstore conversion, an empty trusted set refuses
+    before any file is read. The refusals start with
+    `<family>_trusted_signers_unconfigured` or `<family>_signer_untrusted`.
+- **Open:** How a process host loads the runtime configuration artifacts and
+  their pinned keys (owner question 7). The anchor discovery artifact may
+  become an OperatorConfig id (section 9.33).
+
+### 9.29 ExemptJws
+
+- **Schema ids:** None. The role signs `JwsSigningInput` only and refuses every
+  wrapper.
+- **Key holder:** Enrolment data, not a role (for example a JWT issuer).
+- **Enrolment and delegation:** The enrolment names exactly one exempt format
+  (section 7.2).
+- **Pin rule:** Mode A or mode B. Chio-issued JWTs name the key by `kid` =
+  `KeyId` (section 4).
+- **Open:** None in the sources.
+
+### 9.30 ExemptDsse
+
+- **Schema ids:** None. The role signs `DssePae` only and refuses every wrapper.
+- **Key holder:** Enrolment data, not a role (for example a DSSE co-signer).
+  The bilateral in-toto statement gets a dedicated ExemptDsse key, new for every
+  kernel.
+- **Enrolment and delegation:** The enrolment names exactly one exempt format
+  (section 7.2).
+- **Pin rule:** Treaty scopes (`treaty_scope.participant_public_keys`) and
+  verifier trust bundles (`peers[].publicKey`) list the dedicated key.
+- **Open:** At the freeze the bilateral predicate changes form: the algorithm
+  name, the fingerprint (to `KeyId`) and the key text (to `pk1.`). Every treaty
+  epoch record and trust bundle that lists a kernel's bilateral key is
+  reissued.
+
+### 9.31 Ids that are never signed
+
+These ids are tags. Nothing signs a wrapper under them, they have no row, and
+every role signer refuses them.
+
+- The six `chio.finding.effect.*` ids: `fee`, `seller-impair`,
+  `challenge-bond`, `root-intent`, `retraction`, `anchor-evidence`.
+- `chio.evidence_export_manifest.v1`.
+- Every `chio.certify.*` id other than `chio.certify.check.v1`: `registry`,
+  `discovery-network`, `discovery-metadata`, `search`, `transparency`,
+  `consume`.
+- The four envelope tags `chio.key-log.audit-response.v1`,
+  `chio.key-log.audit-ipc-response.v1`, `chio.key-log.witness-response.v1` and
+  `chio.key-log.witness-ipc-response.v1`. They are not in the core registry.
+- `chio.trust.passport-revocation-leaves.v1`, a page tag. The signed root
+  (section 9.7) covers the leaves.
+- `chio.finding.pool-mutation.v1`, an unsigned body tag.
+- `chio.bilateral.dsse-cosigning.v1`, a message tag. The signatures inside it
+  are ExemptDsse.
+
+`chio.federation.verifier-trust-bundle.v1` is an unsigned operator input file.
+It gets no role row.
+
+### 9.32 Refused ids
+
+These ids have no role, and a verifier refuses them.
+
+- `chio.portable-agent-passport.v1`. No signer outside tests on main.
+- `chio.enterprise.evidence-export-bundle.v1`. No production signer.
+- `chio.web3-settlement-dispatch.v1` and
+  `chio.web3-settlement-execution-receipt.v1`. Nothing signs them on main.
+- `chio.authority-lifecycle.v1` with transition `Recover` (section 9.12).
+- Until the freeze assigns or deletes them: `chio.anchor_batch.v1`,
+  `chio.anchor-inclusion-proof.v1`, `chio.anchor-proof-bundle.v1`,
+  `chio.web3-settlement-proof-bundle.v1`, `chio.passkey-capability.v1`,
+  `chio.attestation-verification.v1`, `chio.sd.presentation.v1`,
+  `chio.guard.decision.v1`, `chio.capability.proof.v1`,
+  `chio.request.digest.v1`, `chio.response.digest.v1`,
+  `chio.crypto.verification-context.v1`, `chio.lineage.signed-subgraph.v1`,
+  `chio.bbs-projection.manifest.v1`,
+  `chio.attest.selective-disclosure-proof.v1`; the families `chio.trust.*`
+  (other than the ids in section 9.7), `chio.disclosure.*`,
+  `chio.transparency.*`, `chio.policy.*`, `chio.runtime.*` (other than the
+  OperatorConfig ids), `chio.enterprise.*`, `chio.agent-web.*`,
+  `chio.proof-room.*`, `chio.proof.*`, `chio.workflow.*` (the two preflight
+  ids); the other web3 settlement ids; and the pheromone ids other than
+  `chio.pheromone.query-report.v1`.
+
+Deleted, never assigned: the five `chio.frost.*` ids (WS3), and
+`chio.federation-activation-exchange.v1`,
+`chio.federation-qualification-matrix.v1`, `chio.federation-quorum-report.v1`
+and `chio.federation-reputation-clearing.v1` (the wave that owns
+`chio-federation`).
+
+### 9.33 Freeze questions
+
+| Item | Question | Owner |
+|---|---|---|
+| Unassigned ids | Assign or delete every id in section 9.32 that waits for the freeze, and every id marked "pending role table" above. | WS2 with WS1 |
+| Re-diff | The coverage re-diff found registered ids named in no row. Its counts are provisional. Its table goes to chio-lead as one batch (`cards/role-table-rediff.md`). | Core card author, then chio-lead |
+| Roles beyond 30 | Whether any family needs a role outside the closed 30, the twelve secret-broker ids first. A new role is a change request. | chio-lead |
+| Economy families | Confirm the Subject families row by row, and the Receipt and Subject overlap of section 9.19. | WS4 or the economy owner |
+| Finalized bond snapshot | `chio.finding.finalized-bond-snapshot.v1` carries identity-registry members that card c7 deletes. Decide what identifies the bond's operator key (expected: the operator's `KeyId` from the escrow offer). | Body freeze, consumer wave 3 `chio-settle` |
+| Proof-bundle id | Role of `chio.web3-settlement-proof-bundle.v1`, decided with the other proof ids. | Body freeze |
+| Settlement dispatch and execution ids | They stay refused. A `SettlementOperator` role split is on the post-cutover list. | chio-lead (CR-4) |
+| Delegation path | Multi-hop issuance works only within one organisation (CR-9). Whether it should work across organisations is owner question 10. Whether synthetic anchor rows count in reputation scoring. | Body freeze, then the wave that holds `chio-control-plane` |
+| Anchor discovery artifact | It is unsigned. Make it a signed id (Subject or OperatorConfig) verified against the pinned operator `KeyId`, or delete the discovery-aware verifier. | Body freeze (card a8u question) |
+| Key enrolment and seal delegation | The ids for the seal-key delegation statement (B1) and the operator-key enrolment (B2). | Role-table batch (card w2a) |
+| Workflow receipt body | The new `workflow-receipt.schema.json` without `kernel_key` and without a receipt-level `signature`. | WS2 with WS1 |
+| `keys` side table | Where each envelope carries its `keys` side table. | Body freeze |
+| Late rows | `chio.finding.pool-mutation-receipt.v1`, `chio.authority-recovery.v1`, `chio.weights.model-card.v1` and `chio.web3.deployment-promotion-approval.v1` land with their registration. | Body freeze |
+| Pending list | `PENDING_BODY_FREEZE_IDS` is empty and deleted. | Body freeze |
+
+---
+
+## 10. The SLH-DSA seal
 
 A seal is an SLH-DSA-SHA2-256s signature (FIPS 205, pure, empty context,
 hedged with a fresh `opt_rand`) over **the subject's own 152-byte wrapper**,
@@ -470,7 +1001,7 @@ SealedSubject {
 `TODO(pq-code)`: member names and placement per stored record, fixed at the
 body freeze.
 
-### 9.1 Sealed subject classes
+### 10.1 Sealed subject classes
 
 Exactly three classes carry a seal. No other artifact is sealed.
 
@@ -484,7 +1015,7 @@ A verifier of a sealed class in mode B requires both the ML-DSA-87 signature
 and a valid seal. Forging a sealed subject therefore needs a break of both
 schemes. Cold-root statements have only the SLH-DSA signature.
 
-### 9.2 Sealer rule (normative)
+### 10.2 Sealer rule (normative)
 
 1. A sealer takes its subject from an independent source: the local log store
    for checkpoint heads, a human operator for releases and operator keys.
@@ -497,7 +1028,7 @@ schemes. Cold-root statements have only the SLH-DSA signature.
 5. Seals are hedged. A sealer MUST NOT request deterministic SLH-DSA signing
    (for example OpenSSL's `deterministic:1` option).
 
-### 9.3 Release manifests
+### 10.3 Release manifests
 
 A release manifest carries the release builder's ML-DSA-87 signature (a KMS
 key reached from the release workflow) and an SLH-DSA seal from the delegated
@@ -509,49 +1040,224 @@ ReleaseBuilder role. `TODO(pq-code)`: the manifest body and the
 
 ---
 
-## 10. Key status and revocation
+## 11. Key status and revocation
 
-1. **Anchored evaluation.** A key's status is evaluated at the artifact's
-   anchored position in the log, not at the time of verification. A
-   revocation carries a log position and denies artifacts anchored after it.
-2. **Sealed history holds.** An artifact proven under a sealed head that
-   precedes a revocation stays valid.
-3. **Provisional revocation.** An unsealed `Revoke` or `Retire` is
-   provisional. The next sealed head confirms it or drops it. This is how a
-   forged revocation is undone without re-using a key id, which the key log
-   forbids. Verifiers report a provisional revocation as such, and a
-   provisional revocation denies new artifacts under the key until the next
-   sealed head rules on it.
-4. **Suspend.** `Suspend` is signed by the recovery quorum's ML-DSA keys and
-   is unsealed. It stops new signatures under the active key from being
-   honoured until a sealed `Recover`. It is the emergency path for an active
-   key that cannot otherwise be revoked.
-5. **AbortRotation** stays unsealed. It needs both the active and the pending
-   key, or the recovery quorum.
-6. **No reinstatement by unsealed event.** Nothing unsealed reinstates a
-   revoked key. Reinstating a key means a fresh enrolment.
+Wave 2 target (cards w2a, w2b). Not built.
+
+This section fixes the key log of `chio-keyring`: its events, the status of a
+key at a log position, revocation, `Suspend`, sealed heads and seal-key
+delegations. The verification-results section defines what a verifier
+returns.
+
+**Key log.**
+
+1. Each key log serves exactly one authority role (section 8). The role is
+   bound into the log's configuration binding. A verifier for one role MUST
+   refuse a log provisioned for another. A key-log policy MUST refuse the
+   ExemptJws and ExemptDsse roles.
+2. The key-log policy pins the cold root (`rpk1.`) and the set of seal keys
+   the cold root has delegated.
+3. Every event has a `sequence`. The key log has one checkpoint per event, so
+   the checkpoint at sequence `n` has tree size `n + 1`.
+4. A key's id is its `KeyId` (section 5). An event body carries no algorithm
+   member. A verifier MUST refuse an event whose `key_id` is not the id of
+   its `public_key`, and an event body with an `algorithm` member.
+5. A key id is never re-used. A verifier MUST refuse an event that
+   introduces a key id the log already holds, including a revoked one.
+
+**Events.** The event set is closed. `key_id` and `public_key` in the event
+body name the key the event acts on.
+
+| Event | Operation members | Authorised by | Sealed | Effect |
+|---|---|---|---|---|
+| `Genesis` | none | Bootstrap key authorization | No | The first key becomes `Active`. |
+| `Rotate` | `previous_key_id`, `witness_roster_id`, `witness_roster_binding` | Old-key and new-key key authorizations | No | The new key becomes `Pending`; a witnessed activation commit makes it `Active`. |
+| `AbortRotation` | `previous_key_id`, optional `recovery_policy_id` and `recovery_policy_binding` | Both the active and the pending key, or the recovery quorum | No | The pending rotation ends. |
+| `Retire` | none | Active-key key authorization | No, provisional | The named key becomes `Retired`. |
+| `Revoke` | none | Active-key key authorization | No, provisional | The named key becomes `Revoked`. |
+| `Suspend` | `recovery_policy_id`, `recovery_policy_binding` | Recovery quorum only | No | The active key becomes `Suspended`. |
+| `Recover` | `previous_key_id`, `witness_roster_id`, `witness_roster_binding`, `recovery_policy_id`, `recovery_policy_binding` | Recovery quorum, a new-key proof of possession and a witnessed activation commit | Yes | A new key becomes `Active`; the replaced key becomes `Revoked`. |
+
+- Recovery-quorum signatures sign `chio.key-log.event.v1` under the Recovery
+  role. Key authorizations sign `chio.key-log.key-authorization.v1`, which
+  describes the signer's own custody only (section 8).
+- `Retire` and `Revoke` MUST NOT name the active key. Only `Suspend` stops
+  the active key without a seal.
+- Leaf enrolment and rotation (`Genesis`, `Rotate`) are unsealed.
+
+Key statuses: `Active`, `Pending`, `VerificationOnly`, `Suspended`, `Retired`
+and `Revoked`. A key record carries `key_id`, `public_key`, `status`,
+`activated_at`, `activated_position`, `deactivated_at`,
+`deactivated_position` and `verify_until`. Both positions are log positions
+(tree sizes).
+
+`TODO(pq-code)`: the body freeze fixes the wire names and bodies of the event
+(without `algorithm`, with `suspend`), the key-authorization statement, the
+key record if it is on the wire, the sync response with `sealed_heads`, and
+the time anchor. Where the frozen schema and this table differ, the schema
+wins and this text is corrected. Proposed key-authorization body, if the
+freeze has not fixed one: `{ schema, log_id, event_body_hash,
+authorizer_key_id, slot }`, where `slot` is one of `bootstrap`, `old_key`,
+`new_key` or `active_key`, and `authorizer_key_id` is the signer's own id.
+
+**Status at the anchored position.**
+
+1. An artifact's log position `p` is the tree size of the key-log checkpoint
+   that its time anchor names. The anchor is
+   `chio.key-log.artifact-time-anchor.v1`, signed under KeyLogTimeAnchor.
+2. A time anchor of any other kind gives no log position. A verifier MUST
+   refuse it. `TODO(pq-code)`: the anchor kinds `External` and
+   `ReceiptCheckpoint` are deleted; if the body freeze keeps them, the error
+   is `InvalidArtifactTimeEvidence`.
+3. An artifact anchored at `p` is judged by the honoured events with
+   `sequence < p`, never by the log's current state. The key verifies the
+   artifact only if its status in that state is `Active`, or
+   `VerificationOnly` with the anchor time before `verify_until`.
+4. `Pending` never verifies. A `Revoked`, `Retired` or `Suspended` key still
+   verifies artifacts anchored before its deactivating event, and refuses
+   artifacts anchored at or after it. An artifact anchored exactly at the
+   tree size of the deactivating event's checkpoint is refused.
+5. An artifact proven under a sealed head that precedes a revocation stays
+   valid.
+
+**Provisional revocation.**
+
+1. An unsealed `Revoke` or `Retire` takes effect at once at its position.
+   It is provisional until a sealed head at or after its position covers it.
+2. A verifier MUST report a verdict that rests on a provisional event as
+   provisional: for example "revoked, pending seal" against "revoked,
+   sealed".
+3. A sealed head is authoritative for its position. When a valid seal covers
+   a checkpoint whose hash differs from the retained checkpoint at the same
+   sequence, the verifier records the conflict as equivocation evidence,
+   discards the retained unsealed checkpoints, events and activation commits
+   from that sequence on, keeps the sealed branch and re-syncs. A
+   provisional event that the sealed branch omits is dropped.
+4. Two conflicting unsealed checkpoints halt the verifier with an
+   equivocation error. So does a sealed checkpoint that conflicts with an
+   earlier sealed checkpoint. An unsealed checkpoint never discards a sealed
+   one.
+
+**Suspend.**
+
+1. `Suspend` names the current active key. Only the recovery quorum
+   authorises it. A verifier MUST refuse a `Suspend` signed below the
+   quorum threshold, or signed by the active key or a KeyLogOperator key. A
+   `Suspend` carries no new-key proof.
+2. `Suspend` is unsealed and takes effect at its position. The active key
+   becomes `Suspended` with `deactivated_position` set. A pending rotation
+   key becomes `Retired`, because the key now in doubt authorised its
+   rotation.
+3. While a key is `Suspended`, the log has no honoured active key. Signers
+   for the log MUST refuse to sign, and rotations cannot be staged or
+   activated. The log accepts no event except `Recover`.
+
+**Recover.** A `Recover` takes effect only when the checkpoint at its
+sequence, or a later checkpoint, carries a valid seal. Until then the event
+is retained and has no effect, and a `Suspended` key stays suspended. When
+it takes effect, the replaced key becomes `Revoked`. Its
+`deactivated_position` is the earlier of its `Suspend` position and the
+`Recover` position.
+
+**AbortRotation** is unsealed. It needs both the active and the pending key,
+or the recovery quorum.
+
+**No reinstatement.** No event returns a `Revoked`, `Retired` or `Suspended`
+key to `Active`. Nothing unsealed can extend `verify_until` or lift a
+`Suspend`. A sealed `Recover` lifts a `Suspend` by activating a new key, and
+the suspended key becomes `Revoked`. A provisional event dropped by a sealed
+head was never on the authoritative branch, so dropping it reinstates
+nothing. A key that must return is enrolled again as a new key with a new
+key id.
+
+**Sealed key-log heads.** A sealed head is kept beside its checkpoint and
+outside the checkpoint's hash:
+
+```text
+SealedKeyLogHead {
+  checkpoint_sequence: u64,
+  checkpoint_hash:     Hash,
+  seal_key_id:         KeyId,          // the seal key's id
+  seal:                SealSignature   // over the checkpoint's own 152-byte wrapper
+}
+```
+
+The seal verifies under `chio.key-log.checkpoint.v1` with a seal key whose
+delegation scope set contains that id. A key-log sync response carries the
+sealed heads beside the checkpoints. A store MUST verify a seal before it
+stores it.
+
+**Delegations.**
+
+1. The cold root signs only seal-key delegations, operator-key enrolments and
+   suite succession. A verifier MUST refuse a checkpoint head sealed directly
+   by the cold root.
+2. The checkpoint-seal key's delegation carries a closed, exact scope set:
+   `{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}`. A verifier
+   MUST refuse a delegation whose scope set is empty or names any other
+   scope.
+3. A verifier MUST refuse a seal whose key is not delegated, or is delegated
+   for a scope set that does not contain the subject's schema id.
+4. The sealer rule (in the SLH-DSA seal section) applies to each scope
+   separately. The key-log sealer takes a head from the local key-log store
+   only. It MUST refuse a head that is not in that store.
+5. A delegation carries no expiry. It ends when the cold root revokes the
+   seal key. A verifier refuses a seal made after the revocation's position.
+   `TODO(pq-code)`: an expiry member, if the body freeze adds one.
+6. A delegation is a cold-root statement and carries only the cold root's
+   SLH-DSA signature. `TODO(pq-code)`: its schema id is assigned by the
+   role-table batch (card w2a, item B1). Until it is assigned, a verifier
+   MUST refuse every seal on a key-log head. Every result is then
+   `signature-verified`, and no `Recover` takes effect.
+7. An operator key is enrolled under the cold root. `TODO(pq-code)`: the
+   enrolment schema id is assigned by the role-table batch (card w2a, item
+   B2). Until then the key-log policy pins the operator key directly.
+
+One compromised checkpoint-seal key can forge seals over both receipt-log
+and key-log heads. It can therefore make a forged `Recover` or a forged
+revocation look sealed. The cold root revokes it like any seal key.
 
 ---
 
-## 11. Verification results
+## 12. Verification results
 
-A verifier reports one of two results. No API returns a bare success.
+Wave 2 target (cards w2a, w2b). Not built.
 
-| Result | Meaning | Requires |
+Every function that verifies an artifact or a key returns exactly one of two
+typed results, `signature-verified` or `archive-verified`. There is no
+third. No API returns a bare success: no verifier returns a unit value, a
+boolean or a bare key record when it succeeds. This rule holds in the spec
+and in every SDK.
+
+| Result | Definition | Requires |
 |---|---|---|
-| `signature-verified` | The ML-DSA-87 signature is valid over the expected wrapper, under a key trusted for the expected role. | Mode A or B |
-| `archive-verified` | Signature-verified, and the artifact is included under a checkpoint with a consistency proof to a sealed head whose seal verifies under a delegated checkpoint-seal key, and every signer key was in a permitting status at the artifact's anchored position. | Mode B |
+| `signature-verified` | Every check passed, and the conditions for `archive-verified` do not hold. The checks are: the ML-DSA-87 signature is valid over the expected wrapper; the wrapper's schema digest is the SHA-512 of the artifact's schema id; that schema id belongs to the expected role; the key is trusted for that role; and the key's status at the artifact's anchored log position permits verification. | Mode A or mode B |
+| `archive-verified` | Every check of `signature-verified` passed. In addition, the key's status at the anchored position is computed from a retained key log that a sealed head at or after that position covers, and no provisional event decides the verdict. The head's seal verifies under a seal key that the cold root delegated with `chio.key-log.checkpoint.v1` in its scope set. | Mode B |
 
-The offline evidence-bundle verifier requires `archive-verified`. A
-seal-stripped head presented for archive verification yields at most
-`signature-verified`, so stripping a seal is detectable.
+1. A `signature-verified` result whose verdict rests on an unsealed status
+   change names the log position after which the status is provisional.
+2. A caller that needs `archive-verified` MUST ask for it explicitly. The
+   request fails with `NotArchiveVerified` when the result is
+   `signature-verified`.
+3. The key log's `archive-verified` covers key-log evidence only. For an
+   artifact held in a sealed log, such as a receipt, the log's verifier
+   MUST also require an inclusion proof to a checkpoint and a consistency
+   proof to a sealed head of that log, whose seal verifies under a seal key
+   delegated with `chio.checkpoint_statement.v1` in its scope set. That
+   verifier returns `archive-verified` only when both hold.
+4. The offline evidence-bundle verifier requires `archive-verified`.
+5. A head with its seal stripped yields at most `signature-verified`, so
+   stripping a seal is detectable.
+6. Until the seal-delegation schema id is assigned (key status and
+   revocation section, delegations item 6), every result is
+   `signature-verified`.
 
 `TODO(pq-code)`: the evidence-bundle format (WS2) and the error code for each
 failed condition.
 
 ---
 
-## 12. Suite succession
+## 13. Suite succession
 
 There is no algorithm agility at run time. A future suite is introduced by a
 spec change that adds new labels (for example `pk2.`, `sig2.`) and new
@@ -562,7 +1268,7 @@ artifact of another suite.
 
 ---
 
-## 13. Transport key exchange
+## 14. Transport key exchange
 
 - **Scope of the Chio profile.** `Profile::Chio` is for links between
   Chio's own Rust processes: the control client, cluster peers, kernel hosts
@@ -621,13 +1327,13 @@ artifact of another suite.
 
 ---
 
-## 14. On-chain release authorisation
+## 15. On-chain release authorisation
 
 `TODO(pq-code)`: this section is specified, not built. Cards c1 (`chio-lms`),
 c2 (`ChioLmots.sol`), c3 (escrow and bond vault), c4 (`chio-web3-release`)
 and c7 (registries) build it.
 
-### 14.1 Release keys
+### 15.1 Release keys
 
 - Escrow and bond release is authorised on chain by one LM-OTS signature
   (`LMOTS_SHA256_N32_W4`, RFC 8554 section 4).
@@ -640,7 +1346,7 @@ and c7 (registries) build it.
   address, capability id or bond id, depositor or principal, and a fresh
   nonce.
 
-### 14.2 The release-key offer
+### 15.2 The release-key offer
 
 - The operator binds each release key off chain with an ML-DSA-87-signed
   offer. The schema ids are `chio.web3-escrow-release-key-offer.v1` and
@@ -657,7 +1363,7 @@ and c7 (registries) build it.
   on-chain terms equal the offered terms. A key that is only a member of the
   Subject set is not enough.
 
-### 14.3 The release secret store
+### 15.3 The release secret store
 
 - The operator's release secret store records each issued key. It records
   the message a key signs before the signature leaves the store.
@@ -671,7 +1377,7 @@ and c7 (registries) build it.
   would let anyone block a creation by front-running it. The one-message rule
   lives in the store.
 
-### 14.4 On-chain messages
+### 15.4 On-chain messages
 
 - Every message a release key signs is a Keccak-256 digest. It carries a type
   hash, the chain id and the contract address. A signature made for one
@@ -683,7 +1389,7 @@ and c7 (registries) build it.
   stays. It is a timestamp memo, and Chio verifies no signature there
   (boundary register row 2).
 
-### 14.5 Contract rules
+### 15.5 Contract rules
 
 - **No on-chain operator gate.** Creating an escrow or locking a bond reads
   no registry. The depositor checks the operator through the signed offer.
@@ -696,7 +1402,7 @@ and c7 (registries) build it.
   call, and it pays only the recorded payee. The depositor or principal
   collects the remainder by its own call.
 
-### 14.6 Registries and anchoring
+### 15.6 Registries and anchoring
 
 - The identity registry is deleted and not replaced. No Chio contract holds
   an operator table.
@@ -712,7 +1418,7 @@ and c7 (registries) build it.
 
 ---
 
-## 15. Boundary register
+## 16. Boundary register
 
 These classical dependencies are controlled by third parties. They are the
 only places classical cryptography appears in a Chio deployment. A Chio
@@ -761,7 +1467,7 @@ No lane admits a peer on its Ed25519 key alone.
 
 ---
 
-## 16. Sizes
+## 17. Sizes
 
 | Item | Size |
 |---|---|
@@ -808,7 +1514,7 @@ rules are [HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 6.1 and
 
 ---
 
-## 17. Removed
+## 18. Removed
 
 The following are not part of Chio. An implementation MUST refuse them where
 they could appear, and MUST NOT contain code that reads them.
@@ -832,7 +1538,7 @@ they could appear, and MUST NOT contain code that reads them.
 
 ---
 
-## 18. Conformance
+## 19. Conformance
 
 Conformance vectors are generated by `cargo xtask regen-signed` with the
 known-answer test signer and checked into `tests/bindings/vectors/`. Every

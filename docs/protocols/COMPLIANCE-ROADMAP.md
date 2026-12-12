@@ -161,7 +161,7 @@ Vault Transit supports ML-DSA-87 has not been checked.
 
 The transport to a KMS or Vault is authenticated with classical WebPKI. That
 dependency is boundary-register row 15
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
 
 ### 2.5 What a FIPS 140-3 claim would need
 

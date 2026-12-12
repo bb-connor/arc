@@ -29,7 +29,7 @@ bounded Chio release. Anything stronger stays out of the ship-facing claim.
 - dedicated-per-session hosting
 - access tokens issued as opaque 32-byte handles bound to the grant's `cnf`;
   claims stay server-side and are checked on every lookup
-  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16)
+  ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17)
 - explicit `resource` binding
 - request-time `authorization_details` plus `chio_transaction_context`
 - stable subject derivation only when `--identity-federation-seed-file` is

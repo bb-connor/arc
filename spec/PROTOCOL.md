@@ -359,7 +359,7 @@ Rules:
   key, and the release gate fails while the file holds any row.
 - Verification results: a verifier reports `signature-verified` or
   `archive-verified`, never a bare success ([CHIO-PQ-1.md](CHIO-PQ-1.md)
-  section 11).
+  section 12).
 - Strict decoding: a signed artifact rejects an unknown member, even when
   the signature over the body that carries it verifies. A tagged union
   rejects an unknown member in every variant, including variants that carry
@@ -407,7 +407,7 @@ Rules:
   and how an event binds its authorizations, from the wave-1 body freeze.
 - Sealed subjects: key-log and receipt-log checkpoint heads, release
   manifests and cold-root statements also carry an SLH-DSA-SHA2-256s seal
-  over the same 152 wrapper bytes ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9).
+  over the same 152 wrapper bytes ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10).
   No other artifact is sealed.
 
 Every signing preimage is 152 bytes, so no remote signer's message-size limit
@@ -569,6 +569,58 @@ verified. Every id in this table is listed in `spec/schemas/registry.json` and
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS` before an implementation emits it, and the
 verification helper refuses any id outside that list.
 
+### 4.6 Key Log And Revocation
+
+Wave 2 target (cards w2a, w2b). Not built.
+
+The key directory is the key log of `chio-keyring`. Its full rules are in
+[CHIO-PQ-1.md](CHIO-PQ-1.md), in the key status and revocation section. This
+section states what every Chio verifier relies on.
+
+- Each key log serves exactly one authority role, bound into its
+  configuration binding. A verifier for one role MUST refuse a log
+  provisioned for another.
+- The events are `Genesis`, `Rotate`, `AbortRotation`, `Retire`, `Revoke`,
+  `Suspend` and `Recover`. There are no others. A key id is never re-used.
+- Key statuses are `Active`, `Pending`, `VerificationOnly`, `Suspended`,
+  `Retired` and `Revoked`.
+- An artifact's log position is the tree size of the key-log checkpoint that
+  its time anchor (`chio.key-log.artifact-time-anchor.v1`) names. A verifier
+  MUST judge a signer key by the honoured events with `sequence` below that
+  position, never by the log's current state. A key revoked, retired or
+  suspended after the position still verifies the artifact. A key in that
+  state at the position does not.
+- `Revoke` and `Retire` are authorised by the active key, never name the
+  active key, and take effect at once. They are provisional until a sealed
+  head at or after their position covers them. A verifier MUST report a
+  verdict that rests on a provisional event as provisional. A sealed head
+  that omits the event drops it.
+- `Suspend` is signed by the recovery quorum only, under
+  `chio.key-log.event.v1`. It is unsealed and takes effect at once. The
+  active key becomes `Suspended`, a pending rotation key becomes `Retired`,
+  and signers for the log MUST refuse to sign. The log then accepts only
+  `Recover`.
+- `Recover` takes effect only when a sealed head at or after its position
+  covers it. It activates a new key, and the suspended key becomes
+  `Revoked`.
+- `AbortRotation` is unsealed and needs both the active and the pending key,
+  or the recovery quorum.
+- There is no reinstatement. No event returns a `Revoked`, `Retired` or
+  `Suspended` key to `Active`.
+- Key-log checkpoint heads are sealed by the checkpoint-seal key. Its
+  cold-root delegation carries the closed scope set
+  `{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}`. A verifier
+  MUST refuse a seal under a key that is not delegated for the subject's
+  schema id, and a delegation that names any other scope. `TODO(pq-code)`:
+  the seal-delegation and operator-enrolment schema ids, from the role-table
+  batch. Until they land, a verifier refuses every key-log seal.
+- Every verifier returns `signature-verified` or `archive-verified`
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md), verification results section). No verifier
+  returns a bare success.
+
+`TODO(pq-code)`: event, key-authorization, sync-response and time-anchor
+bodies, from the body freeze.
+
 ## 5. Capability Contract
 
 The shipped capability token is `CapabilityToken` from
@@ -703,9 +755,9 @@ load time and again at signature verification time.
 
 The suite `chio-pq-1` registers the key-directory and cold-root schemas
 `chio.key-enrolment.v1`, `chio.seal-key-delegation.v1` and
-`chio.suite-succession.v1` ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1). Key-log
-events, including `Enrol` and `Suspend`, sign `chio.key-log.event.v1`
-(section 4.5). A seal has no schema id of its own: it signs the wrapper of the
+`chio.suite-succession.v1` ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1). The
+recovery-quorum signatures on key-log events, `Suspend` included, sign
+`chio.key-log.event.v1` (sections 4.5 and 4.6). A seal has no schema id of its own: it signs the wrapper of the
 subject it seals. A release manifest carries the builder's ML-DSA-87 signature
 and a seal from the release-seal key. `TODO(pq-code)`: the release-manifest
 schema id, from the release runbook.
@@ -1346,7 +1398,7 @@ The kernel and trust surfaces verify, at minimum:
    delegation ancestor IDs, and every signer key's status permits
    verification at the artifact's anchored log position, including a
    provisional revocation or `Suspend` ([CHIO-PQ-1.md](CHIO-PQ-1.md)
-   section 10)
+   section 11)
 6. DPoP proof is valid when the selected grant requires it
 7. policy guards pass
 
@@ -3277,11 +3329,15 @@ freeze.
 
 #### Sealed checkpoint heads
 
+Wave 2 target (cards w2a, w2b). Not built.
+
 Some checkpoint heads of the receipt log, and of the key log, are sealed. A
 sealed head carries, beside its ML-DSA-87 signature, an SLH-DSA-SHA2-256s
-seal over the same 152-byte wrapper, made by a checkpoint-seal key that the
-cold root delegated for `chio.checkpoint_statement.v1`
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9). A sealed head is about 46 KB.
+seal over the same 152-byte wrapper, made by the checkpoint-seal key. Its
+cold-root delegation carries the closed scope set
+`{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}`
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10, and section 4.6 here). The sealer
+rule applies to each scope separately. A sealed head is about 46 KB.
 
 - A separate sealer process seals a head when the previous seal is about an
   hour old, at clean shutdown, and on demand before an evidence export.
@@ -3291,7 +3347,7 @@ cold root delegated for `chio.checkpoint_statement.v1`
 - Checkpoints between sealed heads are ordinary ML-DSA-87 artifacts.
 
 A verifier reports one of two results ([CHIO-PQ-1.md](CHIO-PQ-1.md)
-section 11):
+section 12):
 
 - `signature-verified`: the receipt and checkpoint signatures verify under
   keys trusted for their roles.
@@ -3385,7 +3441,7 @@ There are two witness lanes, both outside Chio's control:
 
 - `ots`: an OpenTimestamps calendar commitment of the batch body hash, backed
   by Bitcoin proof-of-work. It carries no signature and is boundary-register
-  row 10 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15).
+  row 10 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16).
 - `solana_memo`: a timestamp memo carrying the batch body hash on Solana. Chio
   verifies no Ed25519 signature on this lane. The chain's consensus is
   boundary-register row 2.
@@ -3545,7 +3601,7 @@ worker protocol carry them in the framed message. HTTP surfaces, including
 handle, bound to the caller's verified source, in `X-Chio-Capability`
 (section 5, capability presentation). Chio-to-Chio TLS uses `MLKEM1024` key exchange with ML-DSA-87
 certificates; browser-facing listeners use WebPKI with P-384 leaf keys
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 13). `chio cert generate` issues
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14). `chio cert generate` issues
 ML-DSA-87 certificates for Chio-to-Chio use.
 `chio-tower` and `chio api protect` serve the presentation route (cards A8a
 and A8a-2). `TODO(pq-code)`: confirm that the hosted MCP edge serves it,
@@ -4370,7 +4426,7 @@ execution fail closed.
 
 The verifier bridges below check signatures made by TEE vendors under
 classical algorithms (RSA, `ES384`). These are boundary-register row 5
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15): Chio does not control them, and
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16): Chio does not control them, and
 the bridge output is runtime-assurance evidence, never a Chio signature.
 
 Chio's first concrete verifier bridge is Azure Attestation JWT normalization.
@@ -5148,7 +5204,7 @@ qualification run. No contract in that package has an upgrade proxy or an
 operator table. The identity registry is deleted and not replaced. The root
 registry is replaced by the permissionless `ChioAnchorRegistry`, which records
 when a checkpoint root was first seen and gives it no authority
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14.6). `TODO(pq-code)`: specified, not
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15.6). `TODO(pq-code)`: specified, not
 built, card c7.
 
 The shipped bounded `chio-link` oracle-runtime surface is explicit rather than
@@ -5185,7 +5241,7 @@ by a separate claim call. Pause blocks creation only. Creation consults no
 operator registry. `TODO(pq-code)`: specified, not built, card c3. Escrow and
 bond release is authorised on chain by an LM-OTS
 signature from a single-use key bound off chain by an ML-DSA-87-signed offer
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14); `ecrecover`, EIP-712 release
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15); `ecrecover`, EIP-712 release
 signing and `permit` are not used. The secp256k1 account that submits a
 transaction is boundary-register row 1. It is backed locally by `crates/economy/chio-settle/`, the shared
 official contracts in `contracts/`, and one runtime-devnet qualification lane.
@@ -5783,7 +5839,7 @@ The profile is intentionally narrow:
 - a signature that an external wallet makes under a classical algorithm (for
   example a key-binding JWT) is third-party evidence and never a Chio
   signature. It is boundary-register row 19
-  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15)
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16)
 - any identity assertion remains optional and verifier-scoped; Chio does not
   make external identity providers mandatory for wallet presentation
 - missing metadata, stale requests, replayed or contradictory wallet exchange
@@ -5960,7 +6016,7 @@ admission.
 
 An external identity provider signs its tokens and assertions under its own
 algorithms, which may be classical. These are boundary-register row 14
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15). Chio verifies them as
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16). Chio verifies them as
 authentication evidence for one exchange and never treats them as authority.
 Any authority that follows is a Chio capability signed with ML-DSA-87. The
 verifier for these tokens lives in the boundary crate `chio-mcp-remote`,
@@ -6244,7 +6300,7 @@ The following are intentionally outside the shipped v1 contract:
 - a public-witness claim for anchor batches (section 6.5.1)
 - witness cosignatures on receipt-log checkpoints
 - classical cryptography that third parties control, listed in the boundary
-  register ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 15)
+  register ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16)
 
 These gaps are documented explicitly so operators and integrators do not have
 to infer them from source code.

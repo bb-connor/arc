@@ -1223,7 +1223,7 @@ not as a replacement trust system.
   `COSE_Sign1` documents and Google Confidential VM JWTs. Nitro binds
   certificate-anchored `ES384` measurements (a vendor quote chain,
   boundary-register row 5 of [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-  section 15), freshness, optional nonce
+  section 16), freshness, optional nonce
   matching, and debug-mode denial; Google binds metadata-resolved `JWKS`
   verification, audience pinning, hardware-model assertions, secure-boot
   posture, and vendor claims under `claims.googleAttestation`.

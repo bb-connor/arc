@@ -239,4 +239,4 @@ tools. The real Linux broker gate exercises the shipped CLI, confined tool,
 original TLS provider request, restart replay and v3 verification together.
 The host-owned provider connection uses `chio-tls` `Profile::External`. The
 provider's WebPKI chain is a boundary, register row 12
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).

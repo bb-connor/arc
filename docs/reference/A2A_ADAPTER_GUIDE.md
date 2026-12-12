@@ -80,7 +80,7 @@ the invocation before sending the tool call upstream.
 
 The adapter gets its client TLS configuration from `chio-tls`, which is the
 only place Chio builds one ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-section 13). An A2A agent is a third party, so the link uses
+section 14). An A2A agent is a third party, so the link uses
 `Profile::External`: TLS 1.3 with the `X25519MLKEM768` or
 `SECP384R1MLKEM1024` group. The partner's WebPKI chain or private root CA, and
 any classical client certificate it requires for mutual TLS, are outside

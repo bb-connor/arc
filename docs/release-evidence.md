@@ -39,7 +39,7 @@ own. Every release archive's digest is listed in the release manifest, and
 the manifest is the only load-bearing record. It carries the release builder's
 ML-DSA-87 signature and an SLH-DSA-SHA2-256s release seal, both over the
 manifest's signing wrapper v2
-([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 9.3). Verify it with
+([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 10.3). Verify it with
 `scripts/verify-release.sh` and OpenSSL 3.5 or later, as described in
 [install/VERIFY.md](install/VERIFY.md). A verified manifest whose artifact
 digests match the checksum index authenticates the index as well.
@@ -57,7 +57,7 @@ The checksum index header carries the SLSA provenance asset name:
 
 The provenance statement is registry-native provenance. It is not
 load-bearing for Chio (boundary-register row 9,
-[CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 15), and no Chio verification
+[CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 16), and no Chio verification
 step depends on it. See
 [install/PUBLISHING.md](install/PUBLISHING.md#slsa-l2-provenance).
 

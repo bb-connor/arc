@@ -231,7 +231,7 @@ under `chio.workflow-receipt.v1`. For each pinned vendor signer, the verifier
 resolves the co-signature's `KeyId` to the pinned Subject key and verifies
 the ML-DSA-87 signature over the wrapper under that key. A key carried only in an unsigned
 `keys` side table grants no trust. The result is *signature-verified*
-([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11).
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 12).
 
 A tampered receipt (any field modified after signing) MUST fail verification.
 

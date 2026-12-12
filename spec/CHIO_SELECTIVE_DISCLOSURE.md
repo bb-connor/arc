@@ -223,7 +223,7 @@ verify(presentation, expected_nonce, expected_audience, now, max_age):
 ```
 
 The result is *signature-verified* ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
-11). A verifier that also needs a receipt to be *archive-verified* checks
+12). A verifier that also needs a receipt to be *archive-verified* checks
 its inclusion under a sealed checkpoint head separately.
 
 A key carried only in an unsigned `keys` side table proves which bytes the
@@ -267,7 +267,7 @@ of section 9's canonical strings. `TODO(pq-code)`: the public surface
 
 The implementation ships, at minimum, these fixtures under its own
 `tests/fixtures/` directory. Signatures come from the known-answer test
-signer ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 18), so the fixtures are
+signer ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 19), so the fixtures are
 reproducible.
 
 1. `chio-receipt-roundtrip.json`: one `ChioReceipt`, signed over the wrapper

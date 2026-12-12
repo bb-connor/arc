@@ -46,7 +46,7 @@ The rejected model leaves the following risks unresolved:
 
 - XSS: attacker-controlled JavaScript could sign within any scope exposed to the page.
 - Malicious browser extension: extension-injected code can share the page's runtime and observe or use resident key material.
-- Supply-chain compromise: a compromised `@chio-protocol/browser` package could sign attacker-chosen payloads until every issued subkey is stopped. Rotation alone does not stop it. The response is `Suspend` on the affected keys for immediate effect, then `Revoke`. A revocation denies artifacts anchored after its log position; artifacts anchored before it stay valid, so payloads signed before the revocation keep verifying ([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 10).
+- Supply-chain compromise: a compromised `@chio-protocol/browser` package could sign attacker-chosen payloads until every issued subkey is stopped. Rotation alone does not stop it. The response is `Suspend` on the affected keys for immediate effect, then `Revoke`. A revocation denies artifacts anchored after its log position; artifacts anchored before it stay valid, so payloads signed before the revocation keep verifying ([CHIO-PQ-1.md](../spec/CHIO-PQ-1.md) section 11).
 - Non-browser replay: a leaked subkey can be replayed from another runtime unless the provenance and verifier model binds use to the intended browser context.
 - Compromised CA or TLS MITM: provisioning cannot be accepted without a signed bootstrap envelope and verifier-visible issuer chain.
 

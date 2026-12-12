@@ -137,7 +137,7 @@ TLS settings apply to both listeners. `TODO(pq-code)`: confirm against
 `chio-tls`. The internal listener carries Chio-to-Chio traffic, so it uses
 `Profile::Chio`: TLS 1.3, `MLKEM1024` only, and ML-DSA-87 certificates from
 `chio-pki` with 7-day leaves ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-section 13). The public listener uses `Profile::External`.
+section 14). The public listener uses `Profile::External`.
 
 ## Cluster peer authentication
 

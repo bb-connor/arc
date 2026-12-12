@@ -39,7 +39,7 @@ by the operator key ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.2).
   of a leaf key carry no seal.
 - **Cold root and seal keys** (SLH-DSA-SHA2-256s). Never held by the kernel.
   The checkpoint sealer runs as a separate process and checkpoint issuance does
-  not wait for it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.2).
+  not wait for it ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.2).
 
 A single-node deployment may derive one seed per role from one root seed
 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8.1). Each role still has its
@@ -75,7 +75,7 @@ Durable receipt qualification uses the same authority as receipt construction.
 Replay verifies its signature under the Receipt role as well as the exact
 retained operation, output, decision, metadata and tenant bindings. Key status
 is evaluated at the receipt's anchored log position, not at replay time
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10). Changing the signer does
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11). Changing the signer does
 not re-sign old receipts. Restoring a compatible original authority can resume
 retained state.
 
@@ -127,7 +127,7 @@ exact predecessor, next generation, next key id and complete issuer set, and is
 anchored in the key log. The cold root (SLH-DSA, offline) enrols a replacement
 operator key. An unsealed retire or revoke in the chain is provisional until the
 next sealed key-log head confirms it
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7.3 and 10).
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7.3 and 11).
 `TODO(pq-code)`: confirm that the replication chain events map onto key-log
 `Rotate`, `Retire` and `Revoke` events. The final
 head signs a live snapshot envelope with a maximum five-minute lifetime. The
@@ -144,7 +144,7 @@ from its custodian; it cannot sign a fresh envelope without that head's key.
 Local seeds stay local. Reopening a follower never adds its private-key identity
 back to the verification set. A follower with a mismatched seed cannot issue or
 rotate the replicated authority. Peer transport tokens do not grant issuer trust.
-Peer HTTPS is a Chio-to-Chio link and uses the `chio-tls` `Profile::Chio` configuration: TLS 1.3, `MLKEM1024` only, and ML-DSA-87 certificates from `chio-pki` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 13). HTTP
+Peer HTTPS is a Chio-to-Chio link and uses the `chio-tls` `Profile::Chio` configuration: TLS 1.3, `MLKEM1024` only, and ML-DSA-87 certificates from `chio-pki` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). HTTP
 peers must use literal loopback IP addresses; the local-address override does not
 permit plaintext elsewhere, and peer snapshot clients do not follow redirects.
 

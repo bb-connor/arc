@@ -251,7 +251,7 @@ relay path, including catch-up and future replay endpoints.
 - `crates/trust/chio-attest-verify/Cargo.toml:2` defines
   `chio-attest-verify`. Its trust boundary is TEE quote verification, which
   is boundary-register row 5 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
-  section 15). Buyer proof verification must not be collapsed into that
+  section 16). Buyer proof verification must not be collapsed into that
   crate. `TODO(pq-code)`: confirm the crate description.
 - `chio attest runtime-quote verify` must not return success from
   `report-data` equality alone. Report-data-only mode is an unresolved
@@ -376,10 +376,10 @@ Existing crate boundary:
 
 This crate remains the single source of truth for TEE attestation. TEE quote
 chains keep the vendors' classical algorithms; that is boundary-register row 5
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). Sigstore, cosign and
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). Sigstore, cosign and
 Rekor are not Chio mechanisms, and Chio release artifacts are verified against
 the release manifest's ML-DSA-87 builder signature and SLH-DSA seal
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9.3).
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10.3).
 It does not own buyer proof packages, pheromone cost commitments, or
 cross-kernel treaty DSSE. The public `chio attest` namespace may expose both
 families, but the crate boundaries stay separate:

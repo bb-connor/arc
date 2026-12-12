@@ -9,7 +9,7 @@ The shipped surface is intentionally narrow. It exists to audit or spot-check
 receipt batches, because no EVM chain Chio targets can verify ML-DSA-87
 signatures natively. On-chain release never depends on it: escrow and bond
 release are authorised by LM-OTS signatures
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). It does not authorize direct fund release, mutate canonical
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). It does not authorize direct fund release, mutate canonical
 Chio receipts, or widen trust from DON execution alone.
 
 ## Shipped Boundary

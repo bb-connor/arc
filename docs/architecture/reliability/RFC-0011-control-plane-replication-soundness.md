@@ -5,7 +5,7 @@
 - Extends: ADR-0006 (monetary budget semantics)
 - Depends on: none
 - Closes findings: F14, F15, F16, F20 (see ./README.md and the readiness review)
-- TLS note: a component no longer builds its own `ureq` agent. A TLS client configuration is built only in `chio-tls`; control-plane replication between Chio nodes is Chio-to-Chio and uses `Profile::Chio` (TLS 1.3, `MLKEM1024`, ML-DSA-87 certificates from `chio-pki`; [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13). The `factory.rs` call site cited below describes the code this RFC was written against.
+- TLS note: a component no longer builds its own `ureq` agent. A TLS client configuration is built only in `chio-tls`; control-plane replication between Chio nodes is Chio-to-Chio and uses `Profile::Chio` (TLS 1.3, `MLKEM1024`, ML-DSA-87 certificates from `chio-pki`; [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 14). The `factory.rs` call site cited below describes the code this RFC was written against.
 
 ## Summary
 

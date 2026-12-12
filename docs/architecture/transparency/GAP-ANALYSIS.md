@@ -159,7 +159,7 @@ control and both are advisory telemetry only (`spec/PROTOCOL.md` section 6.5.1):
 
 - OpenTimestamps (`ots`): a calendar commitment of the batch body hash, backed
   by Bitcoin proof-of-work with no signature (boundary-register row 10,
-  [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 15). `verify_inclusion`
+  [CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 16). `verify_inclusion`
   fails closed, and Chio has no verifier for the Bitcoin evidence.
 - Solana memo (`solana_memo`): a timestamp memo carrying the batch body hash.
   Chio verifies no Ed25519 signature on this lane; chain consensus is
@@ -168,7 +168,7 @@ control and both are advisory telemetry only (`spec/PROTOCOL.md` section 6.5.1):
 
 The Rekor lane is deleted. Sigstore, cosign and Rekor are not Chio signing or
 transparency mechanisms ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section
-17). The `require_public_witness` claim is withdrawn from the spec: a verifier
+18). The `require_public_witness` claim is withdrawn from the spec: a verifier
 policy has no such setting, and no witness state upgrades a batch to a stronger
 claim. No lane gives anti-equivocation today. The long-term protection of the
 receipt archive is the sealed checkpoint head (section 9 of the suite), not a

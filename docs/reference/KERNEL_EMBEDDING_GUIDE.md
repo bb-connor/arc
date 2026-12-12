@@ -179,7 +179,7 @@ snapshot whose epoch does not advance the current one is rejected.
 Before installing a snapshot, the receiver evaluates the status of the
 epoch-root signer's key at the epoch root's anchored log position, not at the
 time of verification. An unsealed revocation of that key is provisional until
-the next sealed head ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10).
+the next sealed head ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11).
 Capability revocation semantics are unchanged.
 
 Mint child capabilities with `chio_core_types::delegate(...)`, which enforces

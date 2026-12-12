@@ -183,7 +183,7 @@ Umbrella and cross-spec decisions: [FTL lessons program](https://github.com/bb-c
 - Signer rotation uses the current signer while preserving original identity and
   validated key history. A signer key's status is evaluated at each artifact's
   anchored log position, and an unsealed `Revoke` or `Retire` is provisional
-  until the next sealed head ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 10). Output delivery follows the final qualified release
+  until the next sealed head ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 11). Output delivery follows the final qualified release
   contract; an open or withholding profile cannot be overridden by the facade.
 - D1 allocations, process slots and sealed commitments are not automatically
   refundable balances. SHARE makes consumption binding explicit.
@@ -206,7 +206,7 @@ only through their qualified enforcement profiles. Identity-provider integration
 applies where configured; a DID or signature alone does not install trust.
 
 HTTPS on `Profile::Chio` (`MLKEM1024`, ML-DSA-87 certificates from `chio-pki`)
-is the default cross-organization lane ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 13). iroh
+is the default cross-organization lane ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 14). iroh
 remains optional and runs behind `PeerAuthV1` on every lane, with n0 relays and
 DNS-over-HTTPS disabled or self-hosted. Default builds keep web3 and finding-market off as specified
 by SHARE, and network clients move to their proper service/adapter boundaries.

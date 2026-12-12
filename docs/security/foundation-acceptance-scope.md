@@ -158,7 +158,7 @@ execution/publication, strict merge-context activation and protected merge
 remain mandatory. The failed and cancelled attempts retain those outcomes.
 
 The PostgreSQL TLS link in both runs is a database link, boundary-register
-row 17 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15). The driver uses its
+row 17 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The driver uses its
 default groups and can negotiate a classical group if the server offers nothing
 else. Reach the database over a private network or a local socket, and run a
 server built against OpenSSL 3.5 or later (section 13).

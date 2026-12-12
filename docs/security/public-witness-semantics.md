@@ -10,7 +10,7 @@ by `KeyId` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 2 and 3).
 
 The long-term protection of the receipt archive is the sealed checkpoint head,
 not a batch or a witness lane. A checkpoint head of the receipt log carries an
-SLH-DSA-SHA2-256s seal ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 9), and
+SLH-DSA-SHA2-256s seal ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 10), and
 an `archive-verified` result requires a consistency proof to a sealed head
 (section 11). No witness lane contributes to that result.
 
@@ -28,7 +28,7 @@ advisory telemetry only:
 
 - `ots`: an OpenTimestamps calendar commitment of the batch body hash, backed
   by Bitcoin proof-of-work. It carries no signature. It is boundary-register
-  row 10 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 15).
+  row 10 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16).
 - `solana_memo`: a timestamp memo carrying the batch body hash on Solana. Chio
   verifies no Ed25519 signature on this lane. The chain's consensus is
   boundary-register row 2.

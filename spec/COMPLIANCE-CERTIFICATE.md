@@ -234,7 +234,7 @@ the raw receipts rather than trusting the certificate body's summary fields.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `certificate_signature_valid` | bool | Whether the certificate signature passed. A pass is *signature-verified* ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11), never *archive-verified*. `TODO(pq-code)`: decide whether this result names the verification result explicitly. |
+| `certificate_signature_valid` | bool | Whether the certificate signature passed. A pass is *signature-verified* ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 12), never *archive-verified*. `TODO(pq-code)`: decide whether this result names the verification result explicitly. |
 | `body_consistent` | bool | Whether all body fields indicate compliance. |
 | `receipts_reverified` | u64 | Number of receipts re-verified (full-bundle only, 0 for lightweight). |
 | `receipt_failures` | u64 | Number of receipt signature failures (full-bundle only). |

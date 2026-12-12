@@ -15,7 +15,7 @@ start authorization, durable claiming and raw delivery evidence.
    for live revalidation. The DPoP proof is the original body proof, naming
    the agent key by `agent_key_id`; each retained proof carries a 4,627-byte
    ML-DSA-87 signature, so retained credential sets are sized for that
-   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). Start commits the
+   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 17). Start commits the
    original hold, nonce and required custody before returning
    `status: "dispatch_committed"` and `authorization`.
 3. The executor verifies the signed authorization against an independently
