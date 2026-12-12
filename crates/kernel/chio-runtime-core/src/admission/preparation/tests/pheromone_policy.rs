@@ -135,6 +135,45 @@ fn peer_weights() -> RuntimePeerWeights {
 }
 
 #[test]
+fn changed_tool_arguments_refuse_before_trust_floor_commit(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::RuntimeAdmissionStore;
+
+    let store = InMemoryRuntimeAdmissionStore::new();
+    store.insert_bundle(bundle())?;
+    let verifier = Keypair::generate();
+    let trust = SignedExportEnvelope::sign(trust_body(1, None), &verifier)?;
+    let mut request = binding();
+    request.tool_args_sha256 = "d".repeat(64);
+    let RuntimeAdmissionPreparation::Rejected(report) =
+        prepare_runtime_admission(RuntimeAdmissionInput {
+            profile: &profile(),
+            store: &store,
+            admission_id: "adm-live-1",
+            request: &request,
+            action_class_id: None,
+            runtime_trust_input: Some(&trust),
+            trusted_verifier_keys: &trusted_keys(&verifier),
+            pheromone_query_report: None,
+            runtime_pheromone_policy: None,
+            runtime_peer_weights: None,
+            now_unix_ms: 1_800_000_001_000,
+        })?
+    else {
+        return Err("changed tool arguments unexpectedly prepared".into());
+    };
+    assert!(!report.accepted);
+    assert_eq!(
+        report.failure_code.as_deref(),
+        Some("request_binding_mismatch")
+    );
+    assert!(store
+        .runtime_trust_floor("did:chio:buyer-verifier", "verifier-key-1")?
+        .is_none());
+    Ok(())
+}
+
+#[test]
 fn chio_native_runtime_policy_material_emits_chio_decision(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryRuntimeAdmissionStore::new();

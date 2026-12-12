@@ -56,16 +56,6 @@ fn require_chio(root: &Path, chio_args: &[&str]) -> Result<(), XtaskError> {
     }
 }
 
-fn reject_chio(root: &Path, chio_args: &[&str], detail: &str) -> Result<(), XtaskError> {
-    if run_chio(root, chio_args)? {
-        Err(XtaskError::Process(format!(
-            "negative assertion failed: {detail}"
-        )))
-    } else {
-        Ok(())
-    }
-}
-
 /// Run a `chio` CLI invocation expected to fail, then confirm its combined
 /// stdout/stderr carries an expected marker. Reproduces the runtime scripts'
 /// `! cargo run ... 2>err; grep -q "<marker>" err` negatives, which both require
@@ -214,10 +204,8 @@ fn spine_assert_scenario_native(fixture_dir: &Path) -> Result<(), XtaskError> {
 // -- runtime-spine ---------------------------------------------------------
 
 /// `check-chio-runtime-spine.sh`. Schema-only runs the spine-fixtures facet plus
-/// the two attest validations (manifest). `all` adds the runtime-core test
-/// suite, the chio-kernel runtime filter, the positive admission pipeline, and
-/// the negative replay/mismatch assertions. `negative-only` runs the positive
-/// pipeline (its prerequisite) then the negatives.
+/// the two attest validations. Negative-only selects individual hook regressions
+/// so a missing test fails the gate. All runs their full suites instead.
 fn handle_spine(
     root: &Path,
     manifest: &RuntimeManifest,
@@ -235,45 +223,70 @@ fn handle_spine(
         return Ok(());
     }
 
-    if mode == Mode::All {
-        run_runtime_cargo_tests(root, facet)?;
+    run_cargo_test_filtered(
+        root,
+        &to_owned(&[
+            "-p",
+            "chio-cli",
+            "--bin",
+            "chio",
+            "retired_standalone_runtime_commands_refuse",
+        ]),
+    )?;
+    if mode == Mode::NegativeOnly {
         run_cargo_test_filtered(
             root,
-            &to_owned(&["-p", "chio-kernel", "chio_runtime", "--lib"]),
+            &to_owned(&[
+                "-p",
+                "chio-runtime-core",
+                "--lib",
+                "changed_tool_arguments_refuse_before_trust_floor_commit",
+            ]),
         )?;
+        // Exact retries return the retained receipt without dispatching again,
+        // including after restart. The retired standalone store rejected retries.
+        for case in [
+            "combined_owned_dispatch_retains_all_three_resources_and_replays_without_reacquisition",
+            "qualified_dispatch_revalidation_refuses_advanced_trust_floor",
+            "qualified_kernel_receipt_binds_admission_and_revalidates_original_trust",
+        ] {
+            run_cargo_test_filtered(
+                root,
+                &to_owned(&[
+                    "-p",
+                    "chio-runtime-core",
+                    "--test",
+                    "runtime_admission",
+                    case,
+                ]),
+            )?;
+        }
+        return Ok(());
     }
 
-    // Both `all` and `negative-only` run the positive pipeline (the negatives
-    // depend on the store/inputs it leaves behind) then the negatives.
+    run_runtime_cargo_tests(root, facet)?;
+    run_cargo_test_filtered(
+        root,
+        &to_owned(&["-p", "chio-kernel", "chio_runtime", "--lib"]),
+    )?;
     let scratch = ScratchDir::new("runtime-spine")?;
-    let inputs = spine_run_positive(root, facet, &scratch)?;
-    spine_run_negative(root, &scratch, &inputs)
+    spine_sign_inputs(root, facet, &scratch)?;
+    run_bash_with_arg(
+        root,
+        "scripts/check-chio-treaty-buyer-hero-loop.sh",
+        "--packet-only",
+    )
 }
 
-/// The signed inputs the spine positive pipeline produces and the negative
-/// pipeline reuses.
-struct SpineInputs {
-    request: PathBuf,
-    profile: PathBuf,
-    bundle: PathBuf,
-    trust_input: PathBuf,
-    trusted_verifiers: PathBuf,
-    query_report_signed: PathBuf,
-    policy: PathBuf,
-    peer_weights: PathBuf,
-    store: PathBuf,
-    trust_floor: PathBuf,
-}
-
-/// The positive admission pipeline: sign the trust input, build trusted
-/// verifiers, hash and sign peer weights, sign policy and query report, then run
-/// `runtime admit` and assert the report/store/trust-floor contents, finishing
-/// with the treaty buyer hero-loop packet check.
-fn spine_run_positive(
+/// The signed-input pipeline: sign the trust input, build trusted verifiers,
+/// hash and sign peer weights, sign the policy and the pheromone query report,
+/// and validate the trust input, trusted verifiers, peer weights and policy
+/// against their schemas.
+fn spine_sign_inputs(
     root: &Path,
     facet: &RuntimeFacet,
     scratch: &ScratchDir,
-) -> Result<SpineInputs, XtaskError> {
+) -> Result<(), XtaskError> {
     let fixture_dir = root.join(&facet.fixture_dir);
     let copy = |name: &str| -> Result<PathBuf, XtaskError> {
         let dst = scratch.join(name);
@@ -281,9 +294,6 @@ fn spine_run_positive(
             .map_err(|err| XtaskError::Io(display(&dst), err))?;
         Ok(dst)
     };
-    let profile = copy("profile.json")?;
-    let request = copy("request.json")?;
-    let bundle = copy("bundle.json")?;
     let seed = scratch.join("verifier.seed");
     stage_signing_fixture(&fixture_dir.join("verifier.seed"), &seed)?;
     let trust_body = copy("runtime-trust-body.json")?;
@@ -373,116 +383,7 @@ fn spine_run_positive(
     )?;
     validate_runtime(root, "peer-weights.schema.json", &peer_weights)?;
     validate_runtime(root, "pheromone-policy.schema.json", &policy)?;
-
-    let store = scratch.join("admission-store.json");
-    let trust_floor = scratch.join("runtime-trust-floor-live.json");
-    let report = scratch.join("admission-report.json");
-    let inputs = SpineInputs {
-        request,
-        profile,
-        bundle,
-        trust_input,
-        trusted_verifiers,
-        query_report_signed,
-        policy,
-        peer_weights,
-        store,
-        trust_floor,
-    };
-    let admit_args = spine_admit_args(&inputs, "1800000001000", &report);
-    require_chio(root, &borrow(&admit_args))?;
-    validate_runtime(root, "admission-report.schema.json", &report)?;
-    validate_runtime(root, "admission-store.schema.json", &inputs.store)?;
-    validate_runtime(root, "trust-floor-state.schema.json", &inputs.trust_floor)?;
-    spine_assert_admission(&report, &inputs.store, &inputs.trust_floor)?;
-
-    run_bash_with_arg(root, "scripts/check-chio-treaty-buyer-hero-loop.sh", "--packet-only")?;
-    Ok(inputs)
-}
-
-/// Build the `runtime admit` argv shared by the positive run and the negatives.
-fn spine_admit_args<'a>(
-    inputs: &'a SpineInputs,
-    now_unix_ms: &'a str,
-    report: &'a Path,
-) -> Vec<String> {
-    vec![
-        "runtime".into(),
-        "admit".into(),
-        "--request".into(),
-        display(&inputs.request),
-        "--admission-profile".into(),
-        display(&inputs.profile),
-        "--admission-bundle".into(),
-        display(&inputs.bundle),
-        "--runtime-trust-input".into(),
-        display(&inputs.trust_input),
-        "--trusted-verifiers".into(),
-        display(&inputs.trusted_verifiers),
-        "--pheromone-query-report".into(),
-        display(&inputs.query_report_signed),
-        "--runtime-pheromone-policy".into(),
-        display(&inputs.policy),
-        "--runtime-peer-weights".into(),
-        display(&inputs.peer_weights),
-        "--store".into(),
-        display(&inputs.store),
-        "--trust-floor-state".into(),
-        display(&inputs.trust_floor),
-        "--now-unix-ms".into(),
-        now_unix_ms.into(),
-        "--report".into(),
-        display(report),
-    ]
-}
-
-/// The replay (destructive lease) and request-binding-mismatch negatives.
-fn spine_run_negative(
-    root: &Path,
-    scratch: &ScratchDir,
-    inputs: &SpineInputs,
-) -> Result<(), XtaskError> {
-    // Destructive lease replay: re-admit the same request must fail.
-    let replay_report = scratch.join("replay-report.json");
-    let replay_args = spine_admit_args(inputs, "1800000002000", &replay_report);
-    reject_chio(
-        root,
-        &borrow(&replay_args),
-        "expected destructive lease replay to fail",
-    )?;
-    validate_runtime(root, "admission-report.schema.json", &replay_report)?;
-    assert_report_bool(&replay_report, "accepted", false)?;
-    assert_report_str(&replay_report, "failureCode", "destructive_lease_replay")?;
-
-    // Request binding mismatch: a request with a different toolArgsSha256 must
-    // fail with request_binding_mismatch.
-    let mismatch_request = scratch.join("request-mismatch.json");
-    let mut request = load_json(&inputs.request)?;
-    set_str(&mut request, "toolArgsSha256", &"d".repeat(64));
-    write_json(&mismatch_request, &request)?;
-    let mismatch_store = scratch.join("mismatch-store.json");
-    let mismatch_floor = scratch.join("mismatch-trust-floor-live.json");
-    let mismatch_report = scratch.join("mismatch-report.json");
-    let mismatch_inputs = SpineInputs {
-        request: mismatch_request,
-        store: mismatch_store,
-        trust_floor: mismatch_floor,
-        profile: inputs.profile.clone(),
-        bundle: inputs.bundle.clone(),
-        trust_input: inputs.trust_input.clone(),
-        trusted_verifiers: inputs.trusted_verifiers.clone(),
-        query_report_signed: inputs.query_report_signed.clone(),
-        policy: inputs.policy.clone(),
-        peer_weights: inputs.peer_weights.clone(),
-    };
-    let mismatch_args = spine_admit_args(&mismatch_inputs, "1800000001000", &mismatch_report);
-    reject_chio(
-        root,
-        &borrow(&mismatch_args),
-        "expected request binding mismatch to fail",
-    )?;
-    validate_runtime(root, "admission-report.schema.json", &mismatch_report)?;
-    assert_report_str(&mismatch_report, "failureCode", "request_binding_mismatch")
+    Ok(())
 }
 
 /// Build the trusted-verifiers document from a signed trust input. The
@@ -525,79 +426,6 @@ fn spine_patch_policy_peer_weights(policy_body: &Path, hash_file: &Path) -> Resu
         .map_err(|err| XtaskError::Io(display(policy_body), err))?
         .replace("PEER_WEIGHTS_SHA256", &hash);
     fs::write(policy_body, body).map_err(|err| XtaskError::Io(display(policy_body), err))
-}
-
-/// Assert the positive admission report, store, and trust-floor invariants.
-fn spine_assert_admission(
-    report: &Path,
-    store: &Path,
-    trust_floor: &Path,
-) -> Result<(), XtaskError> {
-    let report_value = load_json(report)?;
-    if str_field(&report_value, "schema") != Some("chio.runtime.admission-report.v1") {
-        return Err(invalid("runtime admission report schema mismatch"));
-    }
-    if report_value.get("accepted") != Some(&Value::Bool(true)) {
-        return Err(invalid("runtime admission report was not accepted"));
-    }
-    let store_value = load_json(store)?;
-    if str_field(&store_value, "schema") != Some("chio.runtime.admission-store.v1") {
-        return Err(invalid("runtime admission store schema mismatch"));
-    }
-    if array_len(&store_value, "bundles") != Some(1) {
-        return Err(invalid("runtime admission store did not retain admission bundle"));
-    }
-    if array_len(&store_value, "consumedLeaseIds") != Some(1) {
-        return Err(invalid("runtime admission store did not retain lease replay fence"));
-    }
-    if store_value
-        .get("trustFloors")
-        .map(|v| !v.is_null())
-        .unwrap_or(false)
-    {
-        return Err(invalid("runtime admission store leaked separate trust-floor state"));
-    }
-    let floor_value = load_json(trust_floor)?;
-    if str_field(&floor_value, "schema") != Some("chio.runtime.trust-floor-state.v1") {
-        return Err(invalid("runtime trust-floor state schema mismatch"));
-    }
-    if array_len(&floor_value, "entries") != Some(1) {
-        return Err(invalid("runtime trust-floor state did not persist verifier floor"));
-    }
-    let metadata = report_value
-        .get("receiptMetadata")
-        .and_then(|m| m.get("chio_runtime"))
-        .unwrap_or(&Value::Null);
-    if str_field(metadata, "admission_id") != Some("adm-live-1") {
-        return Err(invalid("runtime admission metadata did not bind admission id"));
-    }
-    if metadata.get("destructive") != Some(&Value::Bool(true)) {
-        return Err(invalid("runtime admission metadata did not record destructive step"));
-    }
-    let advisory = report_value.get("pheromoneAdvisory").unwrap_or(&Value::Null);
-    if advisory.get("observeOnly") != Some(&Value::Bool(true)) {
-        return Err(invalid(
-            "runtime admission report did not record observe-only pheromone advisory",
-        ));
-    }
-    if metadata
-        .get("pheromone_advisory")
-        .and_then(|a| a.get("observeOnly"))
-        != Some(&Value::Bool(true))
-    {
-        return Err(invalid(
-            "runtime admission metadata did not preserve observe-only pheromone advisory",
-        ));
-    }
-    Ok(())
-}
-
-fn array_len(value: &Value, key: &str) -> Option<usize> {
-    value.get(key).and_then(Value::as_array).map(|a| a.len())
-}
-
-fn borrow(args: &[String]) -> Vec<&str> {
-    args.iter().map(String::as_str).collect()
 }
 
 /// Run a bash script with a single argument, current-dir at the workspace root.
