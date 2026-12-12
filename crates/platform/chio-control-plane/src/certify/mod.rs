@@ -37,9 +37,9 @@ pub use types::{
     CertificationTransparencyEventKind, CertificationTransparencyQuery,
     CertificationTransparencyResponse, CertificationVerdict, SignedCertificationCheck,
 };
-pub use verify::TrustedCertifierKeys;
-pub(crate) use verify::{certifier_pin_refusal, verify_signed_certification_check};
+pub use verify::TrustedCertificationKeys;
+pub(crate) use verify::{certification_pin_refusal, verify_signed_certification_check};
 #[cfg(test)]
 pub(crate) use verify::{
-    CERTIFICATION_SIGNER_UNTRUSTED, CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+    CERTIFICATION_SIGNER_UNTRUSTED, CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
 };

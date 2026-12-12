@@ -24,7 +24,7 @@ use super::types::{
 use super::validators::validate_public_certification_metadata;
 use super::verify::{
     certification_artifact_id, verify_certification_registry_entry,
-    verify_signed_certification_check, TrustedCertifierKeys,
+    verify_signed_certification_check, TrustedCertificationKeys,
 };
 
 pub fn discover_certifications_across_network(
@@ -332,7 +332,7 @@ pub fn transparency_public_certifications_across_network(
 pub fn consume_public_certification_across_network(
     network: &CertificationDiscoveryNetwork,
     request: &CertificationConsumptionRequest,
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
 ) -> Result<CertificationConsumptionResponse, crate::CliError> {
     let clock_now = unix_now()?;
     let mut decisions = Vec::new();
@@ -485,7 +485,7 @@ pub fn publish_certification_across_network(
     network: &CertificationDiscoveryNetwork,
     artifact: &SignedCertificationCheck,
     operator_ids: &[String],
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
 ) -> Result<CertificationNetworkPublishResponse, CliError> {
     verify_signed_certification_check(artifact, trusted)?;
     let artifact_id = certification_artifact_id(artifact)?;
@@ -613,7 +613,7 @@ pub fn cmd_certify_registry_publish_network(
     input: &Path,
     discovery_path: Option<&Path>,
     operator_ids: &[String],
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -681,8 +681,8 @@ mod tests {
         CertificationResolutionResponse, CertificationSupportedProfile,
     };
     use super::super::verify::{
-        certifier_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
-        CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+        certification_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
+        CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
     };
     use super::*;
     use crate::enterprise_federation::CertificationDiscoveryOperator;
@@ -732,7 +732,7 @@ mod tests {
 
     fn refused_network_publish(
         artifact: &SignedCertificationCheck,
-        set: &TrustedCertifierKeys,
+        set: &TrustedCertificationKeys,
         identifier: &str,
     ) -> TestResult {
         let watch = DialWatch::bind()?;
@@ -740,7 +740,11 @@ mod tests {
         let error = publish_certification_across_network(&network, artifact, &[], set)
             .err()
             .ok_or("an unpinned network publish must be refused")?;
-        assert_eq!(certifier_pin_refusal(&error), Some(identifier), "{error}");
+        assert_eq!(
+            certification_pin_refusal(&error),
+            Some(identifier),
+            "{error}"
+        );
         assert!(
             !watch.was_dialed()?,
             "a refused publish contacted an operator"
@@ -776,8 +780,8 @@ mod tests {
     fn network_publish_refuses_when_no_certifier_is_trusted() -> TestResult {
         refused_network_publish(
             &artifact(TOOL_SERVER_ID, 0)?,
-            &TrustedCertifierKeys::default(),
-            CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+            &TrustedCertificationKeys::default(),
+            CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
         )
     }
 
@@ -875,7 +879,7 @@ mod tests {
     /// Consumes the stub's listing under `set` and returns the response.
     fn consume_under(
         current: CertificationRegistryEntry,
-        set: &TrustedCertifierKeys,
+        set: &TrustedCertificationKeys,
     ) -> Fallible<CertificationConsumptionResponse> {
         let registry = StubRegistry::serve(current)?;
         let network = network_with("alpha", &registry.url, false);
@@ -932,8 +936,33 @@ mod tests {
     #[test]
     fn consume_does_not_admit_when_no_certifier_is_trusted() -> TestResult {
         let current = published_entry(artifact(TOOL_SERVER_ID, 0)?, CHECKED_AT + 60)?;
-        let response = consume_under(current, &TrustedCertifierKeys::default())?;
-        assert_not_admitted(&response, CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED);
+        let response = consume_under(current, &TrustedCertificationKeys::default())?;
+        assert_not_admitted(&response, CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED);
+        Ok(())
+    }
+
+    #[test]
+    fn consume_does_not_admit_tampered_check_from_pinned_certifier() -> TestResult {
+        let mut current = published_entry(artifact(TOOL_SERVER_ID, 0)?, CHECKED_AT + 60)?;
+        current.artifact.body.checked_at += 1;
+        let response = consume_under(current, &trusted())?;
+        assert_eq!(response.admitted_count, 0);
+        assert!(response.admitted_artifact_ids.is_empty());
+        assert!(!response.decisions[0].accepted);
+        let reasons = &response.decisions[0].reasons;
+        assert!(
+            reasons
+                .iter()
+                .any(|reason| reason.contains("certification artifact signature is invalid")),
+            "{reasons:?}"
+        );
+        assert!(
+            !reasons.iter().any(|reason| {
+                reason.contains(CERTIFICATION_SIGNER_UNTRUSTED)
+                    || reason.contains(CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED)
+            }),
+            "{reasons:?}"
+        );
         Ok(())
     }
 }

@@ -20,7 +20,7 @@ use super::types::{
 };
 use super::verify::{
     certification_artifact_id, verify_certification_registry_entry,
-    verify_signed_certification_check, TrustedCertifierKeys,
+    verify_signed_certification_check, TrustedCertificationKeys,
 };
 
 #[cfg(test)]
@@ -104,7 +104,7 @@ impl CertificationRegistry {
     pub(crate) fn publish(
         &mut self,
         artifact: SignedCertificationCheck,
-        trusted: &TrustedCertifierKeys,
+        trusted: &TrustedCertificationKeys,
     ) -> Result<CertificationRegistryEntry, CliError> {
         verify_signed_certification_check(&artifact, trusted)?;
         let clock_now = unix_now()?;
@@ -461,15 +461,15 @@ fn largest_revoked_entry(
 }
 
 #[cfg(test)]
-mod certifier_pin_tests {
+mod certification_pin_tests {
     use super::test_fixtures::{
         artifact, artifact_signed_by, published_entry, trusted, untrusted_signer, Fallible,
         CHECKED_AT,
     };
     use super::*;
     use crate::certify::verify::{
-        certifier_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
-        CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+        certification_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
+        CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
     };
 
     type TestResult = Fallible<()>;
@@ -483,7 +483,7 @@ mod certifier_pin_tests {
 
     fn refused_publish(
         artifact: SignedCertificationCheck,
-        set: &TrustedCertifierKeys,
+        set: &TrustedCertificationKeys,
         identifier: &str,
     ) -> TestResult {
         let mut registry = seeded()?;
@@ -492,7 +492,11 @@ mod certifier_pin_tests {
             .publish(artifact, set)
             .err()
             .ok_or("an unpinned publish must be refused")?;
-        assert_eq!(certifier_pin_refusal(&error), Some(identifier), "{error}");
+        assert_eq!(
+            certification_pin_refusal(&error),
+            Some(identifier),
+            "{error}"
+        );
         assert_eq!(registry, before);
         Ok(())
     }
@@ -520,8 +524,8 @@ mod certifier_pin_tests {
     fn publish_refuses_when_no_certifier_is_trusted() -> TestResult {
         refused_publish(
             artifact("tool-server-pinned", 0)?,
-            &TrustedCertifierKeys::default(),
-            CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+            &TrustedCertificationKeys::default(),
+            CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
         )
     }
 

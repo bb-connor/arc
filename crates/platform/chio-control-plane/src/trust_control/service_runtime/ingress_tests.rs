@@ -19,10 +19,10 @@ mod wallet_credentials;
 const CERTIFIER_SEED: [u8; 32] = [74; 32];
 
 /// The service set that pins the key `certification` is signed by.
-fn certifier_keys() -> crate::certify::TrustedCertifierKeys {
-    crate::certify::TrustedCertifierKeys::new(
-        vec![Keypair::from_seed(&CERTIFIER_SEED).public_key()],
-    )
+fn certification_keys() -> crate::certify::TrustedCertificationKeys {
+    crate::certify::TrustedCertificationKeys::new(vec![
+        Keypair::from_seed(&CERTIFIER_SEED).public_key()
+    ])
 }
 
 fn certification() -> Result<SignedCertificationCheck, Box<dyn std::error::Error>> {
@@ -102,7 +102,7 @@ async fn ingress_certification_rejects_duplicate_original_keys_without_store_cha
     let path = temp.path().join("certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
-    state.config.trusted_certifier_keys = certifier_keys();
+    state.config.trusted_certification_keys = certification_keys();
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&certification()?)?;
     let response = send(
@@ -143,7 +143,7 @@ async fn ingress_nested_routers_preserve_original_input_validation(
     let path = temp.path().join("nested-certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
-    state.config.trusted_certifier_keys = certifier_keys();
+    state.config.trusted_certification_keys = certification_keys();
     let inner = Router::new().nest("/{tenant}", super::super::build_router(state));
     let router = Router::new().nest("/mounted", inner);
     let uri = format!("/mounted/team{CERTIFICATIONS_PATH}");
@@ -181,17 +181,19 @@ async fn publish_route_refuses_untrusted_certifier_with_valid_caller_credential(
     let path = temp.path().join("certifications.json");
     let honest = serde_json::to_string(&certification()?)?;
     let unpinned =
-        crate::certify::TrustedCertifierKeys::new(vec![Keypair::from_seed(&[75; 32]).public_key()]);
+        crate::certify::TrustedCertificationKeys::new(vec![
+            Keypair::from_seed(&[75; 32]).public_key()
+        ]);
     for (set, identifier) in [
         (unpinned, crate::certify::CERTIFICATION_SIGNER_UNTRUSTED),
         (
-            crate::certify::TrustedCertifierKeys::default(),
-            crate::certify::CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+            crate::certify::TrustedCertificationKeys::default(),
+            crate::certify::CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
         ),
     ] {
         let mut state = metrics_state("service-secret");
         state.config.certification_registry_file = Some(path.clone());
-        state.config.trusted_certifier_keys = set;
+        state.config.trusted_certification_keys = set;
         let router = super::super::build_router(state);
         let response = send(
             &router,
@@ -263,7 +265,7 @@ async fn ingress_router_preserves_media_auth_method_and_enforces_body_bound(
     let path = temp.path().join("certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
-    state.config.trusted_certifier_keys = certifier_keys();
+    state.config.trusted_certification_keys = certification_keys();
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&certification()?)?;
     for (method, media, token, body, expected) in [
@@ -330,7 +332,7 @@ async fn ingress_nested_signed_certification_is_checked_before_network_dispatch(
     let before = std::fs::read(&path)?;
     let mut state = metrics_state("service-secret");
     state.config.certification_discovery_file = Some(path.clone());
-    state.config.trusted_certifier_keys = certifier_keys();
+    state.config.trusted_certification_keys = certification_keys();
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&CertificationNetworkPublishRequest {
         artifact: certification()?,

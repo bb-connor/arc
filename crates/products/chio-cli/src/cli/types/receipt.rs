@@ -348,8 +348,8 @@ pub(crate) enum CertifyCommands {
         /// Trusted certifier public key (hex). Repeat for each key. The check
         /// is accepted only when its signer is one of these keys; with none,
         /// it is refused.
-        #[arg(long = "trusted-certifier-key")]
-        trusted_certifier_keys: Vec<String>,
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Publish, resolve, and revoke certification artifacts in a registry.
@@ -373,8 +373,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// --control-url the check is accepted only when its signer is one of
         /// these keys, and with none it is refused. With --control-url the
         /// service's own keys decide and this flag is not used.
-        #[arg(long = "trusted-certifier-key")]
-        trusted_certifier_keys: Vec<String>,
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Publish one certification artifact across configured discovery-network operators.
@@ -392,8 +392,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// --control-url the check is accepted only when its signer is one of
         /// these keys, and with none it is refused. With --control-url the
         /// service's own keys decide and this flag is not used.
-        #[arg(long = "trusted-certifier-key")]
-        trusted_certifier_keys: Vec<String>,
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// List certification artifacts from a local or remote registry.
@@ -490,8 +490,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// one of these keys, and with none no listing is admitted. With
         /// --control-url the service's own keys decide and this flag is not
         /// used.
-        #[arg(long = "trusted-certifier-key")]
-        trusted_certifier_keys: Vec<String>,
+        #[arg(long = "trusted-certification-key")]
+        trusted_certification_keys: Vec<String>,
     },
 
     /// Revoke one certification artifact in a local or remote registry.

@@ -1035,7 +1035,7 @@ PY
   run_cmd "certify" "verify" "${CHIO_BIN}" \
     --format json \
     certify verify --input "${artifact}" \
-    --trusted-certifier-key "${certifier_key}"
+    --trusted-certification-key "${certifier_key}"
   json_assert "${ARTIFACT_ROOT}/certify/verify.out" "payload['verified'] is True and payload['verdict'] == 'pass'"
 
   run_cmd "certify" "registry-publish" "${CHIO_BIN}" \
@@ -1043,7 +1043,7 @@ PY
     certify registry publish \
     --input "${artifact}" \
     --certification-registry-file "${registry}" \
-    --trusted-certifier-key "${certifier_key}"
+    --trusted-certification-key "${certifier_key}"
   json_assert "${ARTIFACT_ROOT}/certify/registry-publish.out" "payload['status'] == 'active' and payload['toolServerId'] == 'smoke-server'"
   local artifact_id
   artifact_id="$(python3 - "${ARTIFACT_ROOT}/certify/registry-publish.out" <<'PY'

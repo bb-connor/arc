@@ -11,7 +11,7 @@ The current surface is intentionally narrow but now covers the operator loop:
 - it applies one fail-closed criteria profile, `conformance-all-pass-v1`
 - it signs the resulting artifact with an operator-controlled Ed25519 key
 - it accepts a signed artifact only from a certifier key the operator pins
-  with `--trusted-certifier-key`
+  with `--trusted-certification-key`
 - it can publish, list, get, resolve, and revoke signed artifacts in a local
   or trust-control-backed registry
 
@@ -45,7 +45,7 @@ Verify one artifact against the certifier keys you trust:
 ```bash
 chio certify verify \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --trusted-certifier-key "$CHIO_CERTIFIER_PUBLIC_KEY"
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Publish into a local registry:
@@ -54,7 +54,7 @@ Publish into a local registry:
 chio certify registry publish \
   --input target/release-qualification/conformance/mcp_core/certification.json \
   --certification-registry-file .chio/certifications.json \
-  --trusted-certifier-key "$CHIO_CERTIFIER_PUBLIC_KEY"
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Resolve the current certification state for one tool server:
@@ -79,7 +79,7 @@ Publish across a configured discovery network:
 chio certify registry publish-network \
   --input target/release-qualification/conformance/mcp_core/certification.json \
   --certification-discovery-file .chio/certification-network.json \
-  --trusted-certifier-key "$CHIO_CERTIFIER_PUBLIC_KEY"
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 Discover one tool server across multiple operators:
@@ -123,7 +123,7 @@ The generated JSON artifact contains:
 The artifact is portable: a verifier only needs the body, signature, and public
 key to validate integrity. Integrity alone trusts nothing, because the key is
 the artifact's own claim. A verifier accepts the artifact only when that key is
-one it pins (see [Trusted Certifier Keys](#trusted-certifier-keys)).
+one it pins (see [Trusted Certification Keys](#trusted-certification-keys)).
 
 ## Registry Model
 
@@ -188,7 +188,7 @@ chio trust serve \
   --access-config .chio/trust-access.toml \
   --certification-registry-file .chio/certifications.json \
   --certification-discovery-file .chio/certification-network.json \
-  --trusted-certifier-key "$CHIO_CERTIFIER_PUBLIC_KEY"
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 The authenticated aggregator surface is:
@@ -219,11 +219,11 @@ Discovery is still conservative:
 - discovery returns operator-scoped truth, not synthetic global verdicts
 - publication fan-out is explicit and opt-in per operator
 
-## Trusted Certifier Keys
+## Trusted Certification Keys
 
 A signed certification check is trusted only when its signer is one of the
 certifier keys the operator configures. Configure each key with the repeatable
-flag `--trusted-certifier-key <public key>`, in the hex text form the other
+flag `--trusted-certification-key <public key>`, in the hex text form the other
 public-key flags take. There is no environment variable, no file form and no
 default.
 
@@ -244,7 +244,7 @@ refused. The pin is checked before the signature, so an untrusted signer costs
 no verification work. A refusal message starts with one of two stable
 identifiers:
 
-- `certification_trusted_certifiers_unconfigured`: no `--trusted-certifier-key`
+- `certification_trusted_signers_unconfigured`: no `--trusted-certification-key`
   is configured; every certification check is refused
 - `certification_signer_untrusted`: the check's signer is not a trusted
   certifier
@@ -292,7 +292,7 @@ pipeline. A typical flow is:
 1. run `./scripts/qualify-release.sh`
 2. inspect the generated compatibility report and raw results
 3. run `chio certify check` against the selected scenario corpus
-4. optionally run `chio certify verify --trusted-certifier-key <key>` as a
+4. optionally run `chio certify verify --trusted-certification-key <key>` as a
    local gate
 5. publish the signed artifact into the local or remote certification registry
 6. use `chio certify registry resolve` to surface the current operator-facing

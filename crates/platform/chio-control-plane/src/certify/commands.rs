@@ -20,7 +20,7 @@ use super::types::{
     CertificationRegistryListResponse, CertificationRegistryState, CertificationResolutionState,
     CertificationTransparencyQuery,
 };
-use super::verify::{certification_artifact_id, TrustedCertifierKeys};
+use super::verify::{certification_artifact_id, TrustedCertificationKeys};
 
 #[allow(
     clippy::print_stdout,
@@ -28,7 +28,7 @@ use super::verify::{certification_artifact_id, TrustedCertifierKeys};
 )]
 pub fn cmd_certify_verify(
     input: &Path,
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
 ) -> Result<(), CliError> {
     let artifact = load_signed_certification_check(input, trusted)?;
@@ -125,7 +125,7 @@ pub fn cmd_certify_check(
 pub fn cmd_certify_registry_publish_local(
     input: &Path,
     registry_path: &Path,
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
 ) -> Result<(), CliError> {
     let artifact = load_signed_certification_check(input, trusted)?;
@@ -367,7 +367,7 @@ pub fn cmd_certify_registry_consume(
     operator_ids: &[String],
     allowed_criteria_profiles: &[String],
     allowed_evidence_profiles: &[String],
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,

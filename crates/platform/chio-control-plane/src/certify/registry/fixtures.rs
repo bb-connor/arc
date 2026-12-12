@@ -31,8 +31,8 @@ pub(crate) fn untrusted_signer() -> Keypair {
 }
 
 /// The operator set that pins the fixture certifier, and only it.
-pub(crate) fn trusted() -> TrustedCertifierKeys {
-    TrustedCertifierKeys::new(vec![signer().public_key()])
+pub(crate) fn trusted() -> TrustedCertificationKeys {
+    TrustedCertificationKeys::new(vec![signer().public_key()])
 }
 
 /// A check for `tool_server_id` signed by the fixture certifier, whose single

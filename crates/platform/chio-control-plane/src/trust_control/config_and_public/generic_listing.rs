@@ -149,7 +149,7 @@ fn build_signed_generic_listing_from_certification_entry(
     metadata: &CertificationPublicMetadata,
     ownership: &GenericNamespaceOwnership,
     signer_keypair: &Keypair,
-    trusted: &crate::certify::TrustedCertifierKeys,
+    trusted: &crate::certify::TrustedCertificationKeys,
 ) -> Result<SignedGenericListing, CliError> {
     crate::certify::verify_signed_certification_check(&entry.artifact, trusted)?;
     let listing_id = generic_listing_id(
@@ -203,7 +203,7 @@ fn build_certification_listings<'a>(
     metadata: &CertificationPublicMetadata,
     ownership: &GenericNamespaceOwnership,
     signer_keypair: &Keypair,
-    trusted: &crate::certify::TrustedCertifierKeys,
+    trusted: &crate::certify::TrustedCertificationKeys,
 ) -> Result<Vec<SignedGenericListing>, CliError> {
     let mut listings = Vec::new();
     for entry in entries {
@@ -215,7 +215,7 @@ fn build_certification_listings<'a>(
             trusted,
         ) {
             Ok(listing) => listings.push(listing),
-            Err(error) => match crate::certify::certifier_pin_refusal(&error) {
+            Err(error) => match crate::certify::certification_pin_refusal(&error) {
                 Some(identifier) => tracing::warn!(
                     artifact_id = %entry.artifact_id,
                     refusal = identifier,
@@ -402,7 +402,7 @@ pub(crate) fn build_public_generic_listing_report(
             &metadata,
             &namespace,
             &signer_keypair,
-            &config.trusted_certifier_keys,
+            &config.trusted_certification_keys,
         )?);
     }
 
@@ -530,7 +530,7 @@ mod certification_listing_tests {
         artifact, artifact_signed_by, published_entry, trusted, untrusted_signer, Fallible,
         CHECKED_AT,
     };
-    use crate::certify::{CertificationRegistryEntry, TrustedCertifierKeys};
+    use crate::certify::{CertificationRegistryEntry, TrustedCertificationKeys};
 
     type TestResult = Fallible<()>;
 
@@ -588,7 +588,7 @@ mod certification_listing_tests {
 
     fn listings(
         entries: &[CertificationRegistryEntry],
-        set: &TrustedCertifierKeys,
+        set: &TrustedCertificationKeys,
     ) -> Result<Vec<SignedGenericListing>, CliError> {
         build_certification_listings(entries, &metadata(), &ownership(), &registry_signer(), set)
     }
@@ -631,7 +631,7 @@ mod certification_listing_tests {
     fn listing_is_skipped_when_no_certifier_is_trusted() -> TestResult {
         let built = listings(
             &[pinned_entry()?, unpinned_entry()?],
-            &TrustedCertifierKeys::default(),
+            &TrustedCertificationKeys::default(),
         )?;
         assert!(built.is_empty());
         Ok(())
@@ -644,7 +644,7 @@ mod certification_listing_tests {
         let error = listings(&[unpinned_entry()?, tampered], &trusted())
             .err()
             .ok_or("an invalid signature from a pinned certifier must fail the report")?;
-        assert_eq!(crate::certify::certifier_pin_refusal(&error), None);
+        assert_eq!(crate::certify::certification_pin_refusal(&error), None);
         assert!(
             error.to_string().contains("signature is invalid"),
             "{error}"

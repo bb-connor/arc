@@ -139,7 +139,7 @@ fn spawn_trust_service(
     certification_discovery_file: Option<&Path>,
     advertise_url: Option<&str>,
     certification_public_metadata_ttl_seconds: Option<u64>,
-    trusted_certifier_key: &str,
+    trusted_certification_key: &str,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
@@ -149,8 +149,8 @@ fn spawn_trust_service(
         &listen.to_string(),
         "--access-config",
         &trust_access::write_access_config(service_token, &[]),
-        "--trusted-certifier-key",
-        trusted_certifier_key,
+        "--trusted-certification-key",
+        trusted_certification_key,
     ]);
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
@@ -194,7 +194,7 @@ fn spawn_trust_service_with_public_registry(
     advertise_url: &str,
     receipt_db_path: &Path,
     authority_db_path: &Path,
-    trusted_certifier_key: &str,
+    trusted_certification_key: &str,
 ) -> ServerGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
@@ -210,8 +210,8 @@ fn spawn_trust_service_with_public_registry(
         &trust_access::write_access_config(service_token, &[]),
         "--advertise-url",
         advertise_url,
-        "--trusted-certifier-key",
-        trusted_certifier_key,
+        "--trusted-certification-key",
+        trusted_certification_key,
     ]);
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
@@ -316,7 +316,7 @@ fn write_discovery_network(path: &Path, operators: &[(&str, &str, &str, bool)]) 
 }
 
 /// Runs `chio certify check` and returns the signer's public key in the
-/// text form `--trusted-certifier-key` takes.
+/// text form `--trusted-certification-key` takes.
 fn run_certify_check(
     scenarios_dir: &Path,
     results_dir: &Path,
@@ -716,7 +716,7 @@ fn certify_verify_accepts_signed_artifact() {
             "verify",
             "--input",
             output_path.to_str().expect("artifact path"),
-            "--trusted-certifier-key",
+            "--trusted-certification-key",
             &certifier_key,
         ])
         .output()
@@ -764,13 +764,10 @@ fn certify_verify_and_local_publish_refuse_an_unpinned_certifier() {
 
     for (pins, identifier) in [
         (
-            vec!["--trusted-certifier-key", other_key.as_str()],
+            vec!["--trusted-certification-key", other_key.as_str()],
             "certification_signer_untrusted: ",
         ),
-        (
-            Vec::new(),
-            "certification_trusted_certifiers_unconfigured: ",
-        ),
+        (Vec::new(), "certification_trusted_signers_unconfigured: "),
     ] {
         for subcommand in [
             vec!["certify", "verify", "--input", artifact],
@@ -849,7 +846,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             output_path.to_str().expect("artifact path"),
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
-            "--trusted-certifier-key",
+            "--trusted-certification-key",
             &certifier_key,
         ])
         .output()
@@ -882,7 +879,7 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
                 .expect("replacement artifact path"),
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
-            "--trusted-certifier-key",
+            "--trusted-certification-key",
             &certifier_key,
         ])
         .output()
@@ -2240,7 +2237,7 @@ fn certify_public_generic_listings_skip_a_certification_from_an_unpinned_certifi
             output_path.to_str().expect("artifact path"),
             "--certification-registry-file",
             registry_path.to_str().expect("registry path"),
-            "--trusted-certifier-key",
+            "--trusted-certification-key",
             &certifier_key,
         ])
         .output()

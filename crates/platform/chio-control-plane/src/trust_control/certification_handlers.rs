@@ -62,7 +62,7 @@ pub(crate) async fn handle_publish_certification(
         Ok(path) => path,
         Err(response) => return response,
     };
-    let trusted = state.config.trusted_certifier_keys.clone();
+    let trusted = state.config.trusted_certification_keys.clone();
     let lane = state.operator_registry_write_lane.clone();
     run_registry_update(&lane, move || {
         CertificationRegistry::update(&path, |registry| registry.publish(artifact, &trusted))
@@ -359,7 +359,7 @@ pub(crate) async fn handle_publish_certification_network(
         &network,
         &request.artifact,
         &request.operator_ids,
-        &state.config.trusted_certifier_keys,
+        &state.config.trusted_certification_keys,
     ) {
         Ok(response) => Json(response).into_response(),
         Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -433,7 +433,7 @@ pub(crate) async fn handle_consume_certification_marketplace(
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    let trusted = &state.config.trusted_certifier_keys;
+    let trusted = &state.config.trusted_certification_keys;
     certification_result(
         crate::certify::network::consume_public_certification_across_network(
             &network, &request, trusted,

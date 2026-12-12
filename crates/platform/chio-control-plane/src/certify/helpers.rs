@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::CliError;
 
 use super::types::SignedCertificationCheck;
-use super::verify::{verify_signed_certification_check, TrustedCertifierKeys};
+use super::verify::{verify_signed_certification_check, TrustedCertificationKeys};
 
 pub(crate) fn unix_now() -> Result<u64, chio_security_types::clock::ClockError> {
     use chio_security_types::clock::{Clock, SystemClock};
@@ -51,7 +51,7 @@ pub(crate) fn ensure_parent_dir(path: &Path) -> Result<(), CliError> {
 /// the `trusted` keys.
 pub(crate) fn load_signed_certification_check(
     path: &Path,
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
 ) -> Result<SignedCertificationCheck, CliError> {
     let artifact: SignedCertificationCheck = crate::signed_input::read(path)?;
     verify_signed_certification_check(&artifact, trusted)?;
@@ -64,8 +64,8 @@ mod tests {
         artifact, artifact_signed_by, trusted, untrusted_signer, Fallible,
     };
     use super::super::verify::{
-        certifier_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
-        CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+        certification_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
+        CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
     };
     use super::*;
 
@@ -74,7 +74,7 @@ mod tests {
     /// Writes `artifact` to a fresh file and loads it under `set`.
     fn load_under(
         artifact: &SignedCertificationCheck,
-        set: &TrustedCertifierKeys,
+        set: &TrustedCertificationKeys,
     ) -> Fallible<Result<SignedCertificationCheck, CliError>> {
         let directory = chio_test_support::private_tempdir()?;
         let path = directory.path().join("certification.json");
@@ -84,12 +84,12 @@ mod tests {
 
     fn refusal_identifier(
         artifact: &SignedCertificationCheck,
-        set: &TrustedCertifierKeys,
+        set: &TrustedCertificationKeys,
     ) -> Fallible<Option<&'static str>> {
         let error = load_under(artifact, set)?
             .err()
             .ok_or("an unpinned check must not load")?;
-        Ok(certifier_pin_refusal(&error))
+        Ok(certification_pin_refusal(&error))
     }
 
     #[test]
@@ -113,8 +113,8 @@ mod tests {
     fn file_load_refuses_when_no_certifier_is_trusted() -> TestResult {
         let pinned = artifact("tool-server-pinned", 0)?;
         assert_eq!(
-            refusal_identifier(&pinned, &TrustedCertifierKeys::default())?,
-            Some(CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED)
+            refusal_identifier(&pinned, &TrustedCertificationKeys::default())?,
+            Some(CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED)
         );
         Ok(())
     }

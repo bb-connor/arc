@@ -1214,7 +1214,7 @@ fn trust_config(
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
-        trusted_certifier_keys: Default::default(),
+        trusted_certification_keys: Default::default(),
         issuance_policy: None,
         runtime_assurance_policy: None,
         advertise_url: Some(format!("http://{}", profile.listen)),

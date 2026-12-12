@@ -417,7 +417,7 @@ pub(crate) fn cmd_trust_federation_policy_evaluate(
 pub(crate) fn cmd_certify_registry_publish(
     input_path: &Path,
     certification_registry_file: Option<&Path>,
-    trusted: &certify::TrustedCertifierKeys,
+    trusted: &certify::TrustedCertificationKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,

@@ -152,7 +152,7 @@ chio trust serve \
   --passport-statuses-file ./passport-statuses.json \
   --certification-registry-file ./certifications.json \
   --certification-discovery-file ./certification-network.json \
-  --trusted-certifier-key "$CHIO_CERTIFIER_PUBLIC_KEY"
+  --trusted-certification-key "$CHIO_CERTIFIER_PUBLIC_KEY"
 ```
 
 That keeps enterprise provider identity, passport lifecycle, and certification

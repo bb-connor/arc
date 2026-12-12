@@ -10,18 +10,18 @@ use super::types::{
 use super::validators::validate_certification_artifact_body;
 
 /// First token of the refusal when the operator pinned no certifier key.
-pub(crate) const CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED: &str =
-    "certification_trusted_certifiers_unconfigured";
+pub(crate) const CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED: &str =
+    "certification_trusted_signers_unconfigured";
 /// First token of the refusal when a check's signer is not a pinned key.
 pub(crate) const CERTIFICATION_SIGNER_UNTRUSTED: &str = "certification_signer_untrusted";
 
 /// The certifier public keys an operator trusts to sign certification
-/// checks, from its repeated `--trusted-certifier-key` flags. Duplicates are
+/// checks, from its repeated `--trusted-certification-key` flags. Duplicates are
 /// dropped and the first-seen order is kept. An empty set trusts no one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TrustedCertifierKeys(Vec<PublicKey>);
+pub struct TrustedCertificationKeys(Vec<PublicKey>);
 
-impl TrustedCertifierKeys {
+impl TrustedCertificationKeys {
     #[must_use]
     pub fn new(keys: Vec<PublicKey>) -> Self {
         let mut unique: Vec<PublicKey> = Vec::with_capacity(keys.len());
@@ -33,7 +33,7 @@ impl TrustedCertifierKeys {
         Self(unique)
     }
 
-    /// Parses `--trusted-certifier-key` values (hex public keys). A malformed
+    /// Parses `--trusted-certification-key` values (hex public keys). A malformed
     /// key is an argument error; no keys yields the empty set.
     pub fn from_flag_values(keys: &[String]) -> Result<Self, CliError> {
         let parsed = keys
@@ -41,7 +41,7 @@ impl TrustedCertifierKeys {
             .map(|key| {
                 PublicKey::from_hex(key).map_err(|error| {
                     CliError::cli_other_error(format!(
-                        "invalid --trusted-certifier-key `{key}`: {error}"
+                        "invalid --trusted-certification-key `{key}`: {error}"
                     ))
                 })
             })
@@ -66,11 +66,11 @@ impl TrustedCertifierKeys {
 /// that may accept a certification check.
 pub(crate) fn verify_signed_certification_check(
     artifact: &SignedCertificationCheck,
-    trusted: &TrustedCertifierKeys,
+    trusted: &TrustedCertificationKeys,
 ) -> Result<(), CliError> {
     if trusted.is_empty() {
         return Err(CliError::attest_error(format!(
-            "{CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED}: no --trusted-certifier-key is configured; every certification check is refused"
+            "{CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED}: no --trusted-certification-key is configured; every certification check is refused"
         )));
     }
     if !trusted.contains(&artifact.signer_public_key) {
@@ -85,12 +85,12 @@ pub(crate) fn verify_signed_certification_check(
 /// The pin refusal identifier `error` opens with, if it is one of the two
 /// refusals `verify_signed_certification_check` makes before any signature
 /// work. Any other error, an invalid signature included, yields `None`.
-pub(crate) fn certifier_pin_refusal(error: &CliError) -> Option<&'static str> {
+pub(crate) fn certification_pin_refusal(error: &CliError) -> Option<&'static str> {
     let CliError::Chio(error) = error else {
         return None;
     };
     [
-        CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+        CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED,
         CERTIFICATION_SIGNER_UNTRUSTED,
     ]
     .into_iter()
@@ -222,7 +222,7 @@ mod tests {
         assert!(verify_certification_check_integrity(&tampered).is_err());
         let error = refusal(verify_signed_certification_check(&tampered, &trusted()))?;
         assert_eq!(
-            certifier_pin_refusal(&error),
+            certification_pin_refusal(&error),
             Some(CERTIFICATION_SIGNER_UNTRUSTED),
             "{error}"
         );
@@ -235,7 +235,7 @@ mod tests {
         verify_certification_check_integrity(&unpinned)?;
         let error = refusal(verify_signed_certification_check(&unpinned, &trusted()))?;
         assert_eq!(
-            certifier_pin_refusal(&error),
+            certification_pin_refusal(&error),
             Some(CERTIFICATION_SIGNER_UNTRUSTED),
             "{error}"
         );
@@ -247,16 +247,16 @@ mod tests {
     #[test]
     fn empty_set_refuses_every_signer() -> TestResult {
         let pinned = artifact("tool-server-pinned", 0)?;
-        let none_trusted = TrustedCertifierKeys::default();
+        let none_trusted = TrustedCertificationKeys::default();
         let error = refusal(verify_signed_certification_check(&pinned, &none_trusted))?;
         assert_eq!(
-            certifier_pin_refusal(&error),
-            Some(CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED),
+            certification_pin_refusal(&error),
+            Some(CERTIFICATION_TRUSTED_SIGNERS_UNCONFIGURED),
             "{error}"
         );
         assert!(error
             .to_string()
-            .contains("no --trusted-certifier-key is configured"));
+            .contains("no --trusted-certification-key is configured"));
         Ok(())
     }
 
@@ -265,7 +265,7 @@ mod tests {
         let mut tampered = artifact("tool-server-pinned", 0)?;
         tampered.body.checked_at += 1;
         let error = refusal(verify_signed_certification_check(&tampered, &trusted()))?;
-        assert_eq!(certifier_pin_refusal(&error), None, "{error}");
+        assert_eq!(certification_pin_refusal(&error), None, "{error}");
         assert!(
             error.to_string().contains("signature is invalid"),
             "{error}"
@@ -276,19 +276,19 @@ mod tests {
     #[test]
     fn trusted_set_drops_duplicates_and_parses_flag_values() -> TestResult {
         let key = signer().public_key();
-        let set = TrustedCertifierKeys::new(vec![key.clone(), key.clone()]);
-        assert_eq!(set, TrustedCertifierKeys::new(vec![key.clone()]));
+        let set = TrustedCertificationKeys::new(vec![key.clone(), key.clone()]);
+        assert_eq!(set, TrustedCertificationKeys::new(vec![key.clone()]));
         assert_eq!(
-            TrustedCertifierKeys::from_flag_values(&[key.to_hex()])?,
+            TrustedCertificationKeys::from_flag_values(&[key.to_hex()])?,
             trusted()
         );
-        assert!(TrustedCertifierKeys::from_flag_values(&[])?.is_empty());
-        let error = TrustedCertifierKeys::from_flag_values(&["not-a-key".to_string()])
+        assert!(TrustedCertificationKeys::from_flag_values(&[])?.is_empty());
+        let error = TrustedCertificationKeys::from_flag_values(&["not-a-key".to_string()])
             .err()
             .ok_or("a malformed key must be refused")?;
         assert!(error
             .to_string()
-            .contains("invalid --trusted-certifier-key `not-a-key`"));
+            .contains("invalid --trusted-certification-key `not-a-key`"));
         Ok(())
     }
 }
