@@ -49,9 +49,41 @@ refuse at startup.
   with HKDF-SHA-512. Production deployments use independent keys per role
   (CHIO-PQ-1 section 8.1). Pending: the command that performs the
   derivation; no card names one.
-- Pending: the command that generates an ML-DSA-87 role-key seed file. No
-  card names one. The cards name only signing commands that read a seed file
-  (section 1.10 below).
+- `chio key generate --role <ROLE> --out <PATH>` generates a role-key seed
+  file (card w8k). `--role` takes one of the 34 role names in their
+  `snake_case` form (for example `receipt`, `capability`, `checkpoint`,
+  `key_log_operator`, `recovery`), or `key_log_bootstrap` for the bootstrap
+  key. Any other value is refused (card w8k).
+- `generate` never creates the parent directory and never overwrites. An
+  existing path, including a dangling symlink, is refused with
+  `refusing to overwrite <path>`. The file is created with mode 0600. The
+  command prints `key_id`, `binding`, `public_key` and `seed_file`, never the
+  seed (card w8k).
+- Every Chio signing seed file has one form, one line of ASCII (card w8k):
+
+  ```
+  chio-seed.v1 <binding> <64 lowercase hex>
+  ```
+
+  The binding is a role name or `key_log_bootstrap`. It is a label, not key
+  material. It stops a seed from being loaded into another role's slot. The
+  parser is exact: CRLF, a trailing space, upper-case hex, a second line or a
+  missing newline is refused as malformed (card w8k).
+- A seed comes only from a file named by an option ending in `-seed-file`.
+  No `chio key` command takes a seed from an argument value, an environment
+  variable or standard input. A seed file with any group or other mode bit,
+  a symlink, more than one link or another owner is refused before a byte is
+  read (card w8k).
+- No process creates a signing key at startup. A missing seed file is a
+  `MissingSeed` refusal that names the `chio key generate` command (card
+  w8k; section 7).
+- `chio key show --seed-file <PATH>` prints a seed file's `key_id`,
+  `binding` and `public_key`. `chio key show --public-key <pk1.>
+  [--keyring-config <PATH>]` prints a public key's `key_id`, and with
+  `--keyring-config` the log's role and the key's status at the head
+  (card w8k).
+- `chio key` runs on Unix hosts only. On any other host every `chio key`
+  command exits 2 (card w8k).
 
 ### 1.2 Rotation and revocation of role keys
 
@@ -73,6 +105,11 @@ PROTOCOL section 4.6):
   is rotated with old-key and new-key key authorizations and no seal. There
   is no operator co-signature on a rotation (CHIO-PQ-1 section 7.2; card
   w2a).
+- The bootstrap slot is signed by the policy's bootstrap key, seed binding
+  `key_log_bootstrap`. That key is the operator key that the cold root
+  enrols (card w2a, item B2, `chio.seal.operator-enrolment.v1`). It is
+  distinct from the KeyLogOperator key that signs the key-log heads, and the
+  policy refuses the same key in both places (card w8k, steward ruling K1).
 - A lost key never goes through `Rotate`, because `Rotate` needs the old
   key. Replace it with `Recover` under the recovery quorum (card w2a).
 - `Revoke` and `Retire` never name the active key. They are provisional
@@ -96,8 +133,6 @@ operator key cannot stop this. The response belongs to the recovery quorum
    The replaced key becomes `Revoked`.
 4. Artifacts anchored before the attacker's first event keep their status.
    Review artifacts anchored after it.
-- Pending: the command or API an operator uses to append each event. No card
-  names one.
 - A seal key is revoked by the cold root. A verifier refuses its seals made
   after the revocation's position (CHIO-PQ-1 section 11, delegations
   item 5).
@@ -106,16 +141,103 @@ operator key cannot stop this. The response belongs to the recovery quorum
 - A pinned self-signed leaf is revoked by changing the pin (card a7b
   section 4).
 
+**Appending an event.** Authorizers often sit on different hosts, and the
+members of a recovery quorum always do. So each event takes three steps:
+prepare, authorize on each authorizer's host, then append. Every step checks
+again what the step before it did (card w8k).
+
+1. Prepare, on the log host:
+   `chio key <event> --keyring-config <PATH> [event options] --out <EVENT.json>`.
+   It builds the unsigned event body at the next position of the local log
+   and writes a prepared-event file (`chio.key-log.prepared-event.v1`, mode
+   0644, public). It prints the `event_body_hash` and signs nothing
+   (card w8k).
+2. Authorize, on each authorizer's host:
+   `chio key authorize --event <EVENT.json> --policy <POLICY.json> --slot <SLOT> --seed-file <PATH> [--authorizer-id <ID>] --out <AUTH.json>`.
+   `--policy` is the public `chio.key-log.policy.v1` document. Before it
+   signs, it refuses a prepared event for another log, a recomputed
+   `event_body_hash` that differs, a slot the operation does not take, a
+   seed whose binding is not the slot's binding, and a seed whose key is not
+   the slot's key. It writes one detached authorization
+   (`chio.key-log.detached-authorization.v1`) (card w8k).
+3. Append, on the log host while the owning service is stopped:
+   `chio key append --keyring-config <PATH> --event <EVENT.json> --authorization <AUTH.json>... [--provision]`.
+   It takes the single-writer lock and refuses if a service holds it. It
+   refuses a stale prepared event and never rebases it. Replay runs every
+   authorization rule before anything is written. `--provision` is required,
+   and only accepted, for a `Genesis` on a store that does not exist. It
+   prints `appended sequence=<n> checkpoint=<hash> stage=pending` and exits
+   3: the event is durable but not witnessed (card w8k).
+4. `chio key witness --keyring-config <PATH>` collects witness signatures on
+   the head checkpoint. For a `Rotate`, or a `Recover` whose seal is present,
+   it then writes the activation commit. It exits 0 at `witnessed` or
+   `activated`, and 3 below the threshold (card w8k).
+5. `chio key status --keyring-config <PATH>` prints each key's id, status
+   and positions, marks each `Revoke` and `Retire` `provisional` or
+   `sealed`, and prints the head stage (card w8k).
+
+| Command | Event | Event options | `--slot` values |
+|---|---|---|---|
+| `chio key enrol` | `Genesis` | `--public-key <pk1.>`; `--verify-until` optional | `bootstrap` (binding `key_log_bootstrap`) |
+| `chio key rotate` | `Rotate` | `--public-key <pk1.>` of the new key | `old-key` and `new-key` |
+| `chio key abort-rotation` | `AbortRotation` | none | `old-key` and `new-key`, or `recovery` up to the threshold |
+| `chio key retire` | `Retire` | `--key-id <hex>` of a non-active key | `active-key` |
+| `chio key revoke` | `Revoke` | `--key-id <hex>` of a non-active key; `--reason` | `active-key` |
+| `chio key suspend` | `Suspend` | `--reason` | `recovery` up to the threshold, nothing else |
+| `chio key recover` | `Recover` | `--public-key <pk1.>` of the replacement | `recovery` up to the threshold, and `new-key` |
+
+Source: card w8k, event table. Until the seal delegation id lands (section
+2.3), `chio key witness` on a `Recover` prints
+`recover waits for a seal: SealDelegationUnavailable` and exits 3
+(card w8k).
+
+- Exit codes for every `chio key` command: 0 done, 1 refused, 2 usage, 3
+  appended but not yet witnessed (card w8k).
+- Each signature a command makes prints one line:
+  `signed schema=<schema id> body_sha512=<128 hex> key_id=<64 hex> role=<role name | any-role>`.
+  A command that signs nothing prints `signed nothing` (card w8k).
+- `append` and `witness` sign the checkpoint, the pending enterprise receipt
+  and the activation commit with the KeyLogOperator seed named by the
+  keyring configuration's `operator_seed_file_path` (card w8k).
+- The trust service's seed-file authority has no admin rotation route. It
+  answers 409 and points to `chio key rotate`. The keyring-backed authority
+  keeps its live admin rotation route (card w8k).
+
+The procedure, from card w8k:
+
+```
+# New role key (on the host that will hold it)
+chio key generate --role receipt --out /etc/chio/seeds/receipt.seed
+# Enrol it (bootstrap key holder; the log is created on the first enrol)
+chio key enrol --keyring-config receipt-log.json --public-key pk1.... --out enrol.json
+chio key authorize --event enrol.json --policy receipt-policy.json --slot bootstrap --seed-file bootstrap.seed --out enrol.bootstrap.json
+chio key append --keyring-config receipt-log.json --event enrol.json --authorization enrol.bootstrap.json --provision
+chio key witness --keyring-config receipt-log.json
+# Rotate: old and new key holders each authorize; no operator co-signature
+chio key generate --role receipt --out /etc/chio/seeds/receipt.next.seed
+chio key rotate --keyring-config receipt-log.json --public-key pk1.... --out rotate.json
+chio key authorize --event rotate.json --policy receipt-policy.json --slot old-key --seed-file /etc/chio/seeds/receipt.seed --out rotate.old.json
+chio key authorize --event rotate.json --policy receipt-policy.json --slot new-key --seed-file /etc/chio/seeds/receipt.next.seed --out rotate.new.json
+chio key append --keyring-config receipt-log.json --event rotate.json --authorization rotate.old.json --authorization rotate.new.json
+chio key witness --keyring-config receipt-log.json
+# then point the kernel's receipt seed at receipt.next.seed and reload (w3a atomic reload)
+# Emergency: each recovery member, on its own host
+chio key authorize --event suspend.json --policy receipt-policy.json --slot recovery --authorizer-id r1 --seed-file r1.seed --out suspend.r1.json
+```
+
 ### 1.3 Kernel
 
 | Key | Role | Algorithm | Where it lives | Generated by | Rotated or revoked by |
 |---|---|---|---|---|---|
-| Receipt epoch key | Receipt | ML-DSA-87 | Kernel (CHIO-PQ-1 section 9.1) | Pending: role-key generation command | Key-log events (section 1.2) |
-| Checkpoint key | Checkpoint | ML-DSA-87 | Kernel, a separate key from the receipt key (CHIO-PQ-1 section 9.4) | Pending: as above | Key-log events |
-| Finding-pool receipt key | FindingPool | ML-DSA-87 | Kernel, `finding_pool_receipt_authority` (CHIO-PQ-1 section 9.6) | Pending: as above | Key-log events |
-| Dispatch key | Dispatch | ML-DSA-87 | Pending: role table (CHIO-PQ-1 section 9.2). It is never a Receipt key. | Pending: as above | Key-log events |
-| Bilateral DSSE key | ExemptDsse | ML-DSA-87 | Kernel, a dedicated key new for every kernel (CHIO-PQ-1 section 9.28) | Pending: as above | Key-log events. Treaty epoch records and trust bundles list it (CHIO-PQ-1 section 9.28). |
+| Receipt epoch key | Receipt | ML-DSA-87 | Kernel (CHIO-PQ-1 section 9.1) | `chio key generate --role receipt` (card w8k) | Key-log events (section 1.2) |
+| Checkpoint key | Checkpoint | ML-DSA-87 | Kernel, a separate key from the receipt key (CHIO-PQ-1 section 9.4) | `chio key generate --role checkpoint` (card w8k) | Key-log events |
+| Finding-pool receipt key | FindingPool | ML-DSA-87 | Kernel, `finding_pool_receipt_authority` (CHIO-PQ-1 section 9.6) | `chio key generate --role <role>` (card w8k) | Key-log events |
+| Dispatch key | Dispatch | ML-DSA-87 | Pending: role table (CHIO-PQ-1 section 9.2). It is never a Receipt key. | `chio key generate --role dispatch` (card w8k) | Key-log events |
+| Bilateral DSSE key | ExemptDsse | ML-DSA-87 | Kernel, a dedicated key new for every kernel (CHIO-PQ-1 section 9.28) | `chio key generate --role exempt_dsse` (card w8k) | Key-log events. Treaty epoch records and trust bundles list it (CHIO-PQ-1 section 9.28). |
 
+- In the "Generated by" cells of sections 1.3 to 1.8, `<role>` is the
+  Role column's name in the `snake_case` form `--role` takes, and every
+  command also takes `--out <PATH>` (card w8k).
 - The kernel holds no seal key. Checkpoint issuance does not wait for the
   sealer (CHIO-PQ-1 section 10.2; security-properties section 4, proposed
   test `kernel_process_holds_no_seal_key`).
@@ -132,9 +254,9 @@ operator key cannot stop this. The response belongs to the recovery quorum
 | Control listener TLS key | None (X.509) | ML-DSA-87 | `--tls-key` file, mode 0600 (cards a7b, a7c) | `chio pki issue-leaf` under a root from `chio pki init-root` (card a7b) | Re-issue within 7 days (card a7b section 4) |
 | Internal listener TLS key | None (X.509) | ML-DSA-87 | Pending: the certificate option for `internal_listen`; card a7i names the listener, not its certificate | `chio pki issue-leaf` (card a7i section 3, `docs/security/http-transport.md` row) | Re-issue within 7 days |
 | Web listener TLS key | None (X.509) | P-384 (classical, register row 12) | `--web-tls-key` (card a7i) | `chio pki public-csr`, then a public CA signs the request (cards a7b, a7c) | Pending: no source states a rotation procedure |
-| Capability authority key | Capability | ML-DSA-87 | Trust service authority seed or authority database | Pending: as section 1.3 | Key-log events. Pending: role-table re-read (card role-table-part1, Q1) |
-| Revocation key | Revocation | ML-DSA-87 | Trust service, a dedicated key that is not the authority key (CHIO-PQ-1 section 9.7) | Pending: as section 1.3 | Key-log events. Partners pin it by `KeyId` (CHIO-PQ-1 section 9.7). `TODO(pq-code)`: specified, not built. |
-| Cluster peer key | ClusterPeer | ML-DSA-87 | Each cluster node (CHIO-PQ-1 section 9.18) | Pending: as section 1.3 | Key-log events |
+| Capability authority key | Capability | ML-DSA-87 | Trust service authority seed or authority database | `chio key generate --role capability` (card w8k) | Key-log events. Pending: role-table re-read (card role-table-part1, Q1) |
+| Revocation key | Revocation | ML-DSA-87 | Trust service, a dedicated key that is not the authority key (CHIO-PQ-1 section 9.7) | `chio key generate --role <role>` (card w8k) | Key-log events. Partners pin it by `KeyId` (CHIO-PQ-1 section 9.7). `TODO(pq-code)`: specified, not built. |
+| Cluster peer key | ClusterPeer | ML-DSA-87 | Each cluster node (CHIO-PQ-1 section 9.18) | `chio key generate --role <role>` (card w8k) | Key-log events |
 
 - Peer requests carry the signature in a bounded body envelope (card a8j).
 - The trust service also holds the trusted signer sets of section 6.
@@ -144,7 +266,7 @@ operator key cannot stop this. The response belongs to the recovery quorum
 | Key or secret | Role | Algorithm | Where it lives | Generated by | Rotated or revoked by |
 |---|---|---|---|---|---|
 | Listener TLS key | None (X.509) | ML-DSA-87 with `--tls-profile chio`; P-384 with `--tls-profile public` | `--tls-key` (card a7c) | `chio pki issue-leaf` or `chio pki public-csr` (card a7c section 3) | Re-issue (section 1.2) |
-| Authority signing seed | Pending: role table | ML-DSA-87 | Authority seed file; templates mount it as the `chio-authority-seed` secret (card a8h-2) | Pending: as section 1.3 | Pending: role table |
+| Authority signing seed | Pending: role table | ML-DSA-87 | Authority seed file; templates mount it as the `chio-authority-seed` secret (card a8h-2) | `chio key generate --role <role>` (card w8k), once the role table names the role | Pending: role table |
 | Evaluate credential and control token | Not keys | 32 random bytes as 64 hex | One file each, mounted as secrets (card a8h-2) | `openssl rand -hex 32` (card a8h-2, ruling 1) | Pending: no source states a procedure |
 | Handle database | Not a key | None | `--handle-db` file, mode 0600 (section 5) | Created by the sidecar (card a8n) | Not applicable |
 
@@ -168,7 +290,7 @@ Section 2 covers the sealer.
 | Key | Role | Algorithm | Where it lives | Generated by | Rotated or revoked by |
 |---|---|---|---|---|---|
 | Local adapter TLS key | None (X.509) | ML-DSA-87, self-signed | Adapter `private_key_file`, raw PKCS#8 DER, mode 0600. The certificate goes in the broker's `certificate_der` (card a7d) | `chio pki pinned-leaf` (cards a7b, a7d) | A new run and a configuration change before `not_after`. Revoked by changing the pin (card a7d). |
-| Host broker authority key | Dispatch (`chio.broker-authority-response.v1`, `chio.broker-register-attempt-authorization.v1`); pinned as `authority_public_key`, and not the capability seed (card role-table-ruled, section 6) | ML-DSA-87 | The chio-cli host's `native_broker.authority_seed_file` (card role-table-ruled, section 6) | Pending: as section 1.3 | Pending: as section 1.3 |
+| Host broker authority key | Dispatch (`chio.broker-authority-response.v1`, `chio.broker-register-attempt-authorization.v1`); pinned as `authority_public_key`, and not the capability seed (card role-table-ruled, section 6) | ML-DSA-87 | The chio-cli host's `native_broker.authority_seed_file` (card role-table-ruled, section 6) | `chio key generate --role dispatch` (card w8k) | Pending: as section 1.3 |
 
 - The broker's client to third-party destinations uses the External profile
   and holds no client key (card a7d section 1).
@@ -183,10 +305,10 @@ Section 2 covers the sealer.
 
 | Key | Role | Algorithm | Where it lives | Generated by | Rotated or revoked by |
 |---|---|---|---|---|---|
-| Federation identity key | FederationIdentity | ML-DSA-87 | The organisation (CHIO-PQ-1 section 9.23) | Pending: as section 1.3. `chio evidence federation-policy create` prints the signer key (card a8q). | Key-log events. Own keys stay trusted after rotation for the delegation policy (CHIO-PQ-1 section 9.23). |
-| Roster member key | QuorumMember | ML-DSA-87 | A roster member, distinct from every kernel key (CHIO-PQ-1 section 9.20) | Pending: role table | A roster rotation retires a removed member's key id (MASTER-PLAN section 5.3; card w2d) |
-| Epoch anchor key | EpochAnchor | ML-DSA-87 | Pending: role table (CHIO-PQ-1 section 9.21) | Pending | Key-log events |
-| Slot anchor key | SlotAnchor | ML-DSA-87 | Pending: role table (CHIO-PQ-1 section 9.22) | Pending | Key-log events |
+| Federation identity key | FederationIdentity | ML-DSA-87 | The organisation (CHIO-PQ-1 section 9.23) | `chio key generate --role <role>` (card w8k). `chio evidence federation-policy create` prints the signer key (card a8q). | Key-log events. Own keys stay trusted after rotation for the delegation policy (CHIO-PQ-1 section 9.23). |
+| Roster member key | QuorumMember | ML-DSA-87 | A roster member, distinct from every kernel key (CHIO-PQ-1 section 9.20) | `chio key generate --role <role>` (card w8k) | A roster rotation retires a removed member's key id (MASTER-PLAN section 5.3; card w2d) |
+| Epoch anchor key | EpochAnchor | ML-DSA-87 | Pending: role table (CHIO-PQ-1 section 9.21) | `chio key generate --role <role>` (card w8k) | Key-log events |
+| Slot anchor key | SlotAnchor | ML-DSA-87 | Pending: role table (CHIO-PQ-1 section 9.22) | `chio key generate --role <role>` (card w8k) | Key-log events |
 
 - An anchor key that is also a member key of a verified roster is refused
   (card w2d, trust store).
@@ -214,14 +336,16 @@ Section 2 covers the sealer.
 | Key-log witness | Witness key. Pending: custody | KeyLogWitness | CHIO-PQ-1 section 9.10 |
 | Time signer | Dedicated time-anchor key, pinned in `artifact_time_public_keys` | KeyLogTimeAnchor | CHIO-PQ-1 section 9.11 |
 | Recovery quorum | Recovery keys; a pinned recovery root signs `chio.authority-recovery.v1` | Recovery | CHIO-PQ-1 section 9.12 |
-| Operator | Operator key, ML-DSA-87, may be in a KMS or HSM | None stated | CHIO-PQ-1 section 7.2 |
+| Operator | Operator key, ML-DSA-87, may be in a KMS or HSM. It is the key-log bootstrap key; its seed binding is `key_log_bootstrap`, not a role (card w8k) | None stated | CHIO-PQ-1 section 7.2 |
 | Local operator | Configuration signing keys | OperatorConfig | CHIO-PQ-1 section 9.26 |
 | Approver of a consequential action | Governance key | GovernanceAuthority | CHIO-PQ-1 section 9.25 |
 | Agent, passport holder or vendor | Subject identity key | Subject | CHIO-PQ-1 section 9.19 |
 | MCP edge (`chio mcp serve-http`) | Derivation secret, not a signing key | None | card a8f |
 
-- The operator key is enrolled under the cold root. `TODO(pq-code)`: the
-  enrolment schema id (card w2a, item B2). Until it lands, the key-log policy
+- The operator key is enrolled under the cold root by a
+  `chio.seal.operator-enrolment.v1` statement (B2), registered at the body
+  freeze (CHIO-PQ-1 section 3.1). `TODO(pq-code)`: its body, from the
+  freeze. Until it is built, the key-log policy
   pins the operator key directly (CHIO-PQ-1 section 11, delegations item 7).
 - Signing commands that read a seed file:
   - `chio runtime model-card sign --body <card.json> --signing-seed-file <path> --out <file>`
@@ -233,7 +357,8 @@ Section 2 covers the sealer.
 - A subject seed file must not be readable by group or other. Every command
   that reads `--subject-seed-file` refuses such a file (card a8a-6).
   `chio capability subject-key --subject-seed-file <path>` prints the public
-  key (card a8a-6). Pending: the command that creates a subject seed.
+  key (card a8a-6). `chio key generate --role subject --out <path>` creates
+  a subject seed file (card w8k).
 - The MCP edge's `--identity-federation-seed-file` holds a typed 32-byte
   derivation secret with the prefix `chio-federation-secret-v1:`. The edge
   creates it with mode 0600 if it is missing and refuses a signing seed file
@@ -300,8 +425,9 @@ section 7.2; card w2a, B3):
 
 ### 2.3 Until the delegation id lands
 
-`TODO(pq-code)`: the seal-delegation schema id (card w2a, item B1). Until it
-is assigned:
+A seal key is delegated by a `chio.seal.key-delegation.v1` statement (B1),
+registered at the body freeze (CHIO-PQ-1 section 3.1). `TODO(pq-code)`: its
+body, from the freeze. Until it is built:
 
 - a verifier refuses every seal on a key-log head (CHIO-PQ-1 section 11,
   delegations item 6);
@@ -368,8 +494,8 @@ MASTER-PLAN section 2, rows 6 and 7).
   delegations item 5).
 - Pending: no source states it. How a compromised or lost cold root is
   replaced.
-- `TODO(pq-code)`: the delegation and enrolment schema ids (card w2a,
-  items B1 and B2).
+- `TODO(pq-code)`: the bodies of `chio.seal.key-delegation.v1` (B1) and
+  `chio.seal.operator-enrolment.v1` (B2), from the body freeze.
 
 ---
 
@@ -424,6 +550,9 @@ Database links and AWS SDK links are boundaries, not Chio listeners
   unless `--allow-plaintext` is set behind a protecting proxy (card a7i
   section 3).
 - A failed web bind is a startup error (card a7i sections 6 and 7).
+- Once card a7i lands, the `--ready-http` readiness probe of the
+  reference-runtime systemd units moves to the web listener's `/health`
+  over TLS (plan steward, 2026-12-12).
 - Register row 22 states the residual: on the bearer read routes, an
   attacker who can forge the classical certificate in real time can read and
   replay the bearer (MASTER-PLAN section 7, row 22).
@@ -652,6 +781,15 @@ specified and not yet built unless its card says otherwise.
   to start (card a8h-2, ruling 4).
 - [ ] A subject seed file readable by group or other is refused before it is
   read (card a8a-6).
+- [ ] A process whose role seed file is missing refuses to start with
+  `MissingSeed` and names `chio key generate --role <role> --out <path>`.
+  No process creates a signing key (card w8k).
+- [ ] A seed file whose binding is not the role it is loaded for is refused
+  (card w8k).
+- [ ] A seed file in any other form than `chio-seed.v1`, such as a bare
+  64-hex line or 32 raw bytes, is refused as malformed (card w8k).
+- [ ] `chio mcp wrap --strict-execution-nonce` without `--kernel-seed-dir`
+  refuses (card w8k).
 - [ ] A signing seed file given as the MCP edge's federation derivation
   secret is refused (card a8f).
 - [ ] A runtime admission hook with a configuration artifact and no trusted
