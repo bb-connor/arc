@@ -571,11 +571,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=1_385,
         max_fragments=1,
     ),
-    "crates/economy/chio-credit/src/lib.rs": allow(
-        "2026-10-31",
-        "credit surface assembled from include! fragments; capped until the fragments become modules",
-        max_fragments=1,
-    ),
     "formal/rust-verification/creusot-core/src/lib.rs": allow(
         "2026-10-31",
         "Creusot core verification surface assembled from include! fragments; capped until the fragments become modules",
