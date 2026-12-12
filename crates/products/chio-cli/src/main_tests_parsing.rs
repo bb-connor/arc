@@ -692,3 +692,49 @@ fn server_transport_cli_flags_are_paired_and_explicit() {
     ]);
     assert!(parse_cli(args).is_ok());
 }
+
+#[test]
+fn proxy_thumbprint_flag_requires_the_proxy_token_file() {
+    let base = [
+        "chio",
+        "mcp",
+        "serve-http",
+        "--policy",
+        "policy.yaml",
+        "--server-id",
+        "test",
+        "--cage-policy",
+        "cage.json",
+        "--cage-policy-signer",
+        "signer",
+    ];
+    let thumbprints = |args: Vec<&str>| match parse_cli(args).unwrap().command {
+        Commands::Mcp {
+            command:
+                McpCommands::ServeHttp {
+                    trusted_proxy_mtls_thumbprints,
+                    ..
+                },
+        } => trusted_proxy_mtls_thumbprints,
+        _ => panic!("expected mcp serve-http command"),
+    };
+
+    let mut alone = base.to_vec();
+    alone.extend(["--trusted-proxy-mtls-thumbprints", "--", "/bin/true"]);
+    assert!(parse_cli(alone).is_err());
+
+    let mut proxy = base.to_vec();
+    proxy.extend([
+        "--trusted-proxy-peer",
+        "127.0.0.1",
+        "--trusted-proxy-token-file",
+        "proxy-token",
+    ]);
+    let mut enabled = proxy.clone();
+    enabled.extend(["--trusted-proxy-mtls-thumbprints", "--", "/bin/true"]);
+    assert!(thumbprints(enabled));
+
+    let mut disabled = proxy;
+    disabled.extend(["--", "/bin/true"]);
+    assert!(!thumbprints(disabled));
+}

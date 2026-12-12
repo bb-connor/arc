@@ -805,6 +805,11 @@ pub(crate) enum McpCommands {
         #[arg(long, requires = "trusted_proxy_peer")]
         trusted_proxy_token_file: Option<PathBuf>,
 
+        /// Accept client certificate thumbprints from the trusted proxy's header.
+        /// Off by default; a warning is logged.
+        #[arg(long, requires = "trusted_proxy_token_file")]
+        trusted_proxy_mtls_thumbprints: bool,
+
         /// Static bearer token required for remote MCP session admission.
         /// Prefer `CHIO_AUTH_TOKEN` env over the argv form so the bearer
         /// does not leak via `ps` / `/proc/<pid>/cmdline`.

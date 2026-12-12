@@ -37,6 +37,9 @@ async fn serve_http_async(mut config: RemoteServeHttpConfig) -> Result<(), CliEr
     let tls = transport.is_tls();
     if let Some(proxy) = &config.trusted_proxy {
         proxy.validate_separation(&config)?;
+        if let Some(text) = proxy.thumbprint_warning() {
+            tracing::warn!("{text}");
+        }
     }
     let listener = transport.bind(config.listen).await?;
     let local_addr = listener.local_addr()?;

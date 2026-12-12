@@ -246,10 +246,13 @@ fn spawn_http_server_with_local_auth_and_proxy(
         &security.cage_policy_signer,
     ]);
     if let Some(path) = proxy_token_file {
+        // The only proxy caller exercises mTLS-bound tokens, which need the
+        // proxy-asserted thumbprint option.
         command
             .args([
                 "--trusted-proxy-peer",
                 "127.0.0.1",
+                "--trusted-proxy-mtls-thumbprints",
                 "--trusted-proxy-token-file",
             ])
             .arg(path);

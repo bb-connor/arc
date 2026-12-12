@@ -71,6 +71,13 @@ Trusted proxy configuration requires explicit socket peer IPs and a private
 32-512 byte ASCII token separate from service credentials.
 Proxy middleware strips identity headers and attaches authenticated provenance.
 Caller-supplied forwarding headers do not authenticate that provenance.
+An authenticated proxy may assert a runtime attestation digest. It may assert
+a client certificate thumbprint only when the operator also sets
+`--trusted-proxy-mtls-thumbprints`; otherwise a proxy request carrying the
+thumbprint header is refused as an untrusted proxy. With the option on,
+mTLS-bound tokens are checked against a value the proxy wrote, not a
+certificate this process verified, and startup logs a warning. The option is
+part of the trusted proxy fingerprint, so resumed sessions keep their setting.
 Durable resume uses a dedicated HMAC keyring and runtime binding fingerprints.
 Default lifecycle settings expire idle sessions after 15 minutes, allow five
 seconds for draining, reap every 250 ms, and retain tombstones for 30 minutes.
