@@ -27,6 +27,8 @@ use chio_kernel_core::{
 };
 use serde_json::json;
 
+#[path = "support/charged.rs"]
+mod charged;
 #[path = "support/native_binding.rs"]
 mod native_binding;
 #[path = "support/role_keys.rs"]
@@ -42,19 +44,25 @@ const CAPABILITY: &str = "native-capability";
 const OUTPUT: &[u8] = br#"{"echo":"hello"}"#;
 
 // Private, move-only host evidence. A host that revoked the permit returns no binding.
-struct Permit(Option<NativeReceiptBinding>);
+struct Permit<'a> {
+    binding: Option<NativeReceiptBinding>,
+    projections: &'a AtomicUsize,
+}
 
-fn project(permit: Permit) -> Result<NativeReceiptBinding, ReceiptSigningError> {
-    permit.0.ok_or(AdmissionMismatch)
+fn project(permit: Permit<'_>) -> Result<NativeReceiptBinding, ReceiptSigningError> {
+    permit.projections.fetch_add(1, Ordering::SeqCst);
+    permit.binding.ok_or(AdmissionMismatch)
 }
 
 struct CountingSigner {
     key: Keypair,
+    reads: AtomicUsize,
     calls: AtomicUsize,
 }
 
 impl Signer for CountingSigner {
     fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.key.public_key())
     }
 
@@ -89,6 +97,7 @@ struct Fixture {
     receipt_key: PublicKey,
     role: RoleSigner,
     backend: Arc<CountingSigner>,
+    projections: AtomicUsize,
 }
 
 impl Fixture {
@@ -96,6 +105,7 @@ impl Fixture {
         let issuer = Keypair::from_seed(&[31; 32]);
         let backend = Arc::new(CountingSigner {
             key: Keypair::from_seed(&[32; 32]),
+            reads: AtomicUsize::new(0),
             calls: AtomicUsize::new(0),
         });
         let receipt_key = backend.key.public_key();
@@ -107,6 +117,7 @@ impl Fixture {
             receipt_key,
             role: RoleSigner::new(AuthorityRole::Receipt, backend.clone()),
             backend,
+            projections: AtomicUsize::new(0),
         })
     }
 
@@ -208,10 +219,25 @@ impl Fixture {
         body: ChioReceiptBody,
     ) -> Result<ChioReceipt, ReceiptSigningError> {
         NativeReceiptSigner::new(&self.role, project)?.sign_with_handle(
-            Permit(Some(binding)),
+            self.permit(Some(binding)),
             body,
             ReceiptSigningHandle::from_content_preimage(OUTPUT.to_vec()),
         )
+    }
+
+    fn permit(&self, binding: Option<NativeReceiptBinding>) -> Permit<'_> {
+        Permit {
+            binding,
+            projections: &self.projections,
+        }
+    }
+
+    fn projections(&self) -> usize {
+        self.projections.load(Ordering::SeqCst)
+    }
+
+    fn key_reads(&self) -> usize {
+        self.backend.reads.load(Ordering::SeqCst)
     }
 
     fn calls(&self) -> usize {
@@ -241,6 +267,8 @@ fn native_receipt_signs_the_verified_invocation_once() -> TestResult {
         .sign(f.binding(f.verified()?)?, body)
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(f.calls(), 1);
+    assert_eq!(f.projections(), 1);
+    assert!(f.key_reads() > 0);
     assert_eq!(signed.id, expected.id);
     assert_eq!(signed.signer, f.receipt_key.id());
     assert!(signed.verify_signature_for_subject(&f.receipt_key, &f.subject)?);
@@ -256,14 +284,18 @@ fn native_receipt_refuses_wrong_role_and_withdrawn_permit() -> TestResult {
         NativeReceiptSigner::new(&wrong, project).err(),
         Some(ReceiptSigningError::RoleMismatch { role })
     );
+    assert_eq!(f.key_reads(), 0);
+    assert_eq!(f.projections(), 0);
     let signer = NativeReceiptSigner::new(&f.role, project).map_err(|e| format!("{e:?}"))?;
     let handle = ReceiptSigningHandle::from_content_preimage(OUTPUT.to_vec());
     assert_eq!(
         signer
-            .sign_with_handle(Permit(None), f.body()?, handle)
+            .sign_with_handle(f.permit(None), f.body()?, handle)
             .err(),
         Some(AdmissionMismatch)
     );
+    assert_eq!(f.projections(), 1);
+    assert_eq!(f.key_reads(), 0);
     assert_eq!(f.calls(), 0);
     Ok(())
 }
@@ -280,6 +312,12 @@ fn native_receipt_requires_full_verification_and_signed_host_claims() -> TestRes
 
     // Matching host and body claims cannot override the authenticated token.
     let verified = f.verify(&token)?;
+    let mut binding = f.binding(verified.clone())?;
+    binding.authenticated_subject = f.issuer.public_key().id();
+    let body = f.body()?;
+    assert_eq!(body.subject, None);
+    f.refuse(binding, body, AdmissionMismatch);
+
     let mut binding = f.binding(verified.clone())?;
     binding.authenticated_subject = f.issuer.public_key().id();
     let mut body = f.body()?;
@@ -367,6 +405,13 @@ fn native_receipt_checks_attribution_and_selected_grant_bounds() -> TestResult {
         AdmissionMismatch,
     );
     body.metadata.as_mut().ok_or("missing metadata")?["financial"] = json!({"grant_index": 0});
+    f.refuse(
+        f.binding(verified.clone())?,
+        body.clone(),
+        AdmissionMismatch,
+    );
+    body.metadata.as_mut().ok_or("missing metadata")?["financial"] =
+        charged::block(f.issuer.public_key().id(), 0, 0);
     f.refuse(f.binding(verified.clone())?, body, AdmissionMismatch);
 
     // Inconsistent attribution, consistent but wrong tool, then out of bounds.
@@ -418,6 +463,8 @@ fn native_receipt_refuses_rotated_signer_and_wrong_output_hash() -> TestResult {
     let mut binding = f.binding(verified.clone())?;
     binding.signer = body.signer;
     f.refuse(binding, body, SignerKeyMismatch);
+    let projections = f.projections();
+    let reads = f.key_reads();
     let mut body = f.body()?;
     let claimed = sha256_hex(b"other-output");
     body.content_hash = claimed.clone();
@@ -429,5 +476,44 @@ fn native_receipt_refuses_rotated_signer_and_wrong_output_hash() -> TestResult {
             claimed,
         },
     );
+    assert_eq!(f.projections(), projections);
+    assert_eq!(f.key_reads(), reads);
+    assert_eq!(f.calls(), 0);
+    Ok(())
+}
+
+#[test]
+fn native_receipt_binds_charges_to_the_issuer_depth_and_selected_grant() -> TestResult {
+    let f = Fixture::new()?;
+    let verified = f.verified()?;
+    let issuer = f.issuer.public_key().id();
+    let selected = || -> TestResult<NativeReceiptBinding> {
+        let mut binding = f.binding(verified.clone())?;
+        binding.tool_name = "other".into();
+        binding.grant_index = 1;
+        Ok(binding)
+    };
+    let mut body = f.body()?;
+    body.tool_name = "other".into();
+    let metadata = body.metadata.as_mut().ok_or("missing metadata")?;
+    metadata["attribution"]["grant_index"] = json!(1);
+    metadata["financial"] = charged::block(issuer, 1, 0);
+
+    // Keep the native attribution and the actual invocation unchanged.
+    for (holder, index, depth) in [(f.subject, 1, 0), (issuer, 1, 1), (issuer, 0, 0)] {
+        let mut wrong = body.clone();
+        wrong.metadata.as_mut().ok_or("missing metadata")?["financial"] =
+            charged::block(holder, index, depth);
+        f.refuse(selected()?, wrong, AdmissionMismatch);
+    }
+
+    let mut expected = body.clone();
+    expected.subject = Some(f.subject);
+    let expected = prepare_receipt_body_for_signing(expected)?;
+    let signed = f.sign(selected()?, body).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(f.calls(), 1);
+    assert_eq!(signed.id, expected.id);
+    assert_eq!(signed.metadata, expected.metadata);
+    assert!(signed.verify_signature_for_subject(&f.receipt_key, &f.subject)?);
     Ok(())
 }

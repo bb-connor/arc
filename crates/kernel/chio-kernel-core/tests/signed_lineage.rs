@@ -19,6 +19,8 @@ use chio_kernel_core::{
 };
 use std::sync::Arc;
 
+#[path = "support/charged.rs"]
+mod charged;
 #[path = "support/role_keys.rs"]
 mod role_keys;
 use role_keys::{capability_signer, PinnedRoleKeys};
@@ -163,6 +165,10 @@ struct Fixture {
 }
 
 fn fixture() -> Result<Fixture> {
+    fixture_with_delegated_tools(&["read"])
+}
+
+fn fixture_with_delegated_tools(tools: &[&str]) -> Result<Fixture> {
     let issuer = Keypair::generate();
     let root_key = Keypair::generate();
     let child_key = Keypair::generate();
@@ -185,11 +191,16 @@ fn fixture() -> Result<Fixture> {
         &issuer,
         child_key.public_key().id(),
         "child",
-        scope(&["read"]),
+        scope(tools),
         true,
     )?;
-    let mut leaf_scope = scope(&["read"]);
-    leaf_scope.grants[0].max_invocations = Some(1);
+    let mut leaf_scope = scope(tools);
+    leaf_scope
+        .grants
+        .iter_mut()
+        .find(|grant| grant.tool_name == "read")
+        .ok_or("missing delegated read grant")?
+        .max_invocations = Some(1);
     let leaf = issue_child(
         &child,
         &child_key,
@@ -891,6 +902,7 @@ fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
     use chio_core_types::receipt::{
         body::ChioReceiptBody,
         decision::{Decision, ToolCallAction},
+        economics::FinancialReceiptMetadata,
         kinds::TrustLevel,
     };
     use chio_kernel_core::{
@@ -899,7 +911,8 @@ fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
     };
     use serde_json::json;
 
-    let f = fixture()?;
+    // The read grant moves from index 0 at the root to index 1 on the leaf.
+    let f = fixture_with_delegated_tools(&["write", "read"])?;
     let issuer = f.issuer.public_key().id();
     let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
     let authorized = scope_hash(&scope(&["read", "write"]))?;
@@ -907,6 +920,8 @@ fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
     let holder = f.leaf.subject;
     let root_subject = f.root_key.public_key().id();
     assert_ne!(holder, root_subject);
+    assert_ne!(issuer, root_subject);
+    assert_ne!(issuer, holder);
     let ancestors = [f.root, f.child];
     let request = PortableToolCallRequest {
         request_id: "delegated-read".into(),
@@ -947,7 +962,11 @@ fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
         )
         .map_err(|e| format!("delegated receipt evaluation: {e:?}"))?;
         assert!(verdict.is_allow(), "{:?}", verdict.reason);
-        assert_eq!(verdict.matched_grant_index, Some(0));
+        assert_eq!(verdict.matched_grant_index, Some(1));
+        assert_eq!(
+            verdict.verified.as_ref().map(VerifiedCapability::issuer),
+            Some(issuer)
+        );
         assert_eq!(
             verdict.verified.as_ref().map(VerifiedCapability::subject),
             Some(holder)
@@ -961,7 +980,7 @@ fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
         "attribution": {
             "issuer_key": issuer.to_hex(),
             "subject_key": holder.to_hex(),
-            "grant_index": 0,
+            "grant_index": 1,
             "delegation_depth": 2
         }
     });
@@ -1008,6 +1027,49 @@ fn receipt_admission_binds_two_hop_grant_to_leaf_holder_and_depth() -> Result {
             Some(ReceiptSigningError::AdmissionMismatch),
             "{field}"
         );
+    }
+
+    // Fresh charges record the capability issuer as budget holder. The
+    // financial projection must stand on its own when attribution is absent.
+    for attributed in [true, false] {
+        let mut charged_body = body.clone();
+        let fields = charged_body
+            .metadata
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("missing receipt metadata")?;
+        if !attributed {
+            fields.remove("attribution");
+        }
+        let financial = charged::block(issuer, 1, 2);
+        fields.insert("financial".into(), financial.clone());
+        let receipt = admit()?
+            .sign(charged_body.clone(), &signer, output)
+            .map_err(|e| format!("charged receipt signing (attributed={attributed}): {e:?}"))?;
+        assert!(receipt.verify_signature_for_subject(&pinned, &holder)?);
+        let signed = receipt.metadata.as_ref().ok_or("missing signed charge")?;
+        assert_eq!(signed.get("attribution").is_some(), attributed);
+        assert_eq!(signed.get("financial"), Some(&financial));
+        let charge: FinancialReceiptMetadata = serde_json::from_value(financial)?;
+        assert_eq!(charge.root_budget_holder, issuer.to_hex());
+        assert_eq!(charge.delegation_depth, 2);
+        assert_eq!(charge.grant_index, 1);
+
+        for (field, value) in [
+            ("root_budget_holder", json!(root_subject.to_hex())),
+            ("root_budget_holder", json!(holder.to_hex())),
+            ("delegation_depth", json!(0)),
+            ("delegation_depth", json!(1)),
+            ("grant_index", json!(0)),
+        ] {
+            let mut wrong = charged_body.clone();
+            wrong.metadata.as_mut().ok_or("missing charge")?["financial"][field] = value;
+            assert_eq!(
+                admit()?.sign(wrong, &signer, output).err(),
+                Some(ReceiptSigningError::AdmissionMismatch),
+                "financial.{field} with attribution={attributed}"
+            );
+        }
     }
     Ok(())
 }

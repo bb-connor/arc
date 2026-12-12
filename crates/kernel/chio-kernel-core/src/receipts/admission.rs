@@ -8,7 +8,7 @@ use chio_core_types::receipt::body::{
 };
 use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::kinds::ReceiptKind;
-use chio_core_types::receipt::metadata::FINANCIAL_METADATA_KEY;
+use chio_core_types::receipt::metadata::{FinancialBlock, FINANCIAL_METADATA_KEY};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use serde_json::Value;
 
@@ -144,6 +144,33 @@ pub fn evaluate_for_receipt(
 }
 
 impl ReceiptAdmission {
+    // A fresh charge records the signed capability issuer, just as the host
+    // does when reserving a hold. Recovery uses the original reservation
+    // instead and cannot mint a fresh admission to reconstruct its holder.
+    fn matches_financial(&self, metadata: &Value, index: u32, depth: u32) -> bool {
+        let Some(value) = metadata.get(FINANCIAL_METADATA_KEY) else {
+            return true;
+        };
+        if !value.is_object() {
+            return false;
+        }
+        let Ok(Some(FinancialBlock::Charged(charge))) =
+            FinancialBlock::from_metadata(Some(metadata))
+        else {
+            return false;
+        };
+        // Keep the same currency representation as the SQLite cost projection.
+        // The host still owns the accounting transition and settlement proof.
+        charge.grant_index == index
+            && charge.delegation_depth == depth
+            && charge.root_budget_holder == self.issuer.to_hex()
+            && charge.currency.len() == 3
+            && charge
+                .currency
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase())
+    }
+
     // The claim log reads both projections. Neither may contradict the
     // effective capability, even if the other one is absent or correct.
     fn matches_attribution(&self, metadata: &Value) -> bool {
@@ -153,13 +180,7 @@ impl ReceiptAdmission {
         ) else {
             return false;
         };
-        let index_matches = |block: &Value| {
-            block.get("grant_index").and_then(Value::as_u64) == Some(u64::from(index))
-        };
-        if metadata
-            .get(FINANCIAL_METADATA_KEY)
-            .is_some_and(|block| !index_matches(block))
-        {
+        if !self.matches_financial(metadata, index, depth) {
             return false;
         }
         let Some(attribution) = metadata.get("attribution") else {
@@ -168,7 +189,7 @@ impl ReceiptAdmission {
         attribution
             .as_object()
             .is_some_and(|fields| fields.len() == 4)
-            && index_matches(attribution)
+            && attribution.get("grant_index").and_then(Value::as_u64) == Some(u64::from(index))
             && attribution.get("delegation_depth").and_then(Value::as_u64) == Some(u64::from(depth))
             && attribution.get("subject_key").and_then(Value::as_str)
                 == Some(self.subject.to_hex().as_str())

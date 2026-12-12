@@ -29,6 +29,8 @@ use chio_kernel_core::{
 };
 use serde_json::json;
 
+#[path = "support/charged.rs"]
+mod charged;
 #[path = "support/role_keys.rs"]
 mod role_keys;
 use role_keys::{capability_signer, PinnedRoleKeys};
@@ -105,17 +107,26 @@ impl Relay {
             agent_id: subject.to_hex(),
             arguments: json!({"message": "hello"}),
         };
+        // The first grant does not cover this request. A projection that
+        // silently defaults to index zero must be rejected.
+        let matching = ToolGrant {
+            server_id: request.server_id.clone(),
+            tool_name: request.tool_name.clone(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        };
         let scope = ChioScope {
-            grants: vec![ToolGrant {
-                server_id: request.server_id.clone(),
-                tool_name: request.tool_name.clone(),
-                operations: vec![Operation::Invoke],
-                constraints: vec![],
-                max_invocations: None,
-                max_cost_per_invocation: None,
-                max_total_cost: None,
-                dpop_required: None,
-            }],
+            grants: vec![
+                ToolGrant {
+                    tool_name: "other".into(),
+                    ..matching.clone()
+                },
+                matching,
+            ],
             ..ChioScope::default()
         };
         let root = scope_hash(&scope)?;
@@ -187,6 +198,7 @@ impl Relay {
     fn admit(&self, operation: ReceiptOperation<'_>) -> TestResult<ReceiptAdmission> {
         let (verdict, admission) = self.evaluate(operation).map_err(|e| format!("{e:?}"))?;
         assert!(verdict.is_allow(), "{:?}", verdict.reason);
+        assert_eq!(verdict.matched_grant_index, Some(1));
         assert_eq!(
             verdict.verified.as_ref().map(|v| v.subject()),
             Some(self.subject)
@@ -235,6 +247,19 @@ impl Relay {
         assert_eq!(self.backend.calls.load(Ordering::SeqCst), before + 1);
         assert_eq!(receipt.id, expected.id);
         assert_eq!(receipt.metadata, expected.metadata);
+        if expected
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("financial"))
+            .is_some()
+        {
+            let charge = receipt
+                .financial_metadata()
+                .ok_or("unreadable stored charge")?;
+            assert_eq!(charge.grant_index, 1);
+            assert_eq!(charge.delegation_depth, 0);
+            assert_eq!(charge.root_budget_holder, self.issuer.to_hex());
+        }
         assert_eq!(receipt.subject, Some(self.subject));
         assert!(receipt.verify_signature_for_subject(&self.receipt_key, &self.subject)?);
         Ok(())
@@ -442,12 +467,12 @@ fn invalid_receipt_operation_is_refused_before_guards() -> TestResult {
 
 fn attributed_body(relay: &Relay) -> TestResult<ChioReceiptBody> {
     let mut body = relay.body()?;
-    // The pinned issuer signed the direct capability with one matching grant.
+    // The second grant is the only match.
     body.metadata.as_mut().ok_or("missing relay metadata")?["attribution"] = json!({
         "subject_key": relay.subject.to_hex(),
         "issuer_key": relay.issuer.to_hex(),
         "delegation_depth": 0,
-        "grant_index": 0,
+        "grant_index": 1,
     });
     Ok(body)
 }
@@ -469,7 +494,7 @@ fn trusted_relay_checks_each_attribution_field_even_with_a_recomputed_id() -> Te
         ("subject_key", json!(relay.issuer.to_hex())),
         ("issuer_key", json!(relay.subject.to_hex())),
         ("delegation_depth", json!(1)),
-        ("grant_index", json!(1)),
+        ("grant_index", json!(0)),
     ] {
         let mut changed = original.clone();
         changed.metadata.as_mut().ok_or("missing relay metadata")?["attribution"][field] =
@@ -492,7 +517,7 @@ fn trusted_relay_refuses_invalid_attribution_despite_valid_financial_grant() -> 
     let relay = Relay::new()?;
     let mut original = attributed_body(&relay)?;
     original.metadata.as_mut().ok_or("missing relay metadata")?["financial"] =
-        json!({"grant_index": 0});
+        charged::block(relay.issuer, 1, 0);
     relay.assert_signed(relay.operation(), original.clone())?;
 
     for malformed in [
@@ -509,7 +534,7 @@ fn trusted_relay_refuses_invalid_attribution_despite_valid_financial_grant() -> 
         ("delegation_depth", json!("0")),
         ("delegation_depth", json!(u64::from(u32::MAX) + 1)),
         ("grant_index", json!(null)),
-        ("grant_index", json!(1)),
+        ("grant_index", json!(0)),
     ] {
         let mut changed = original.clone();
         changed.metadata.as_mut().ok_or("missing relay metadata")?["attribution"][field] = value;
@@ -523,13 +548,16 @@ fn trusted_relay_binds_financial_grant_with_and_without_attribution() -> TestRes
     let relay = Relay::new()?;
     for mut original in [relay.body()?, attributed_body(&relay)?] {
         original.metadata.as_mut().ok_or("missing relay metadata")?["financial"] =
-            json!({"grant_index": 0, "cost_charged": 7});
+            charged::block(relay.issuer, 1, 0);
         relay.assert_signed(relay.operation(), original.clone())?;
 
         for financial in [
+            charged::block(relay.issuer, 0, 0),
+            charged::block(relay.issuer, 1, 1),
+            charged::block(relay.subject, 1, 0),
             json!({"grant_index": 1, "cost_charged": 7}),
             json!({"grant_index": u64::from(u32::MAX) + 1}),
-            json!({"grant_index": "0"}),
+            json!({"grant_index": "1"}),
             json!({"grant_index": null}),
             json!({"cost_charged": 7}),
             json!([0]),
