@@ -86,6 +86,124 @@ fn oversized_text_is_refused_before_decoding() {
     assert!(serde_json::from_str::<Signature>(&json).is_err());
 }
 
+// A legacy envelope could put another key or signature inside a prefix.
+// The text readers must reject the entire input at the size boundary, even
+// when a valid current value occurs inside thousands of such prefixes.
+fn deeply_nested_text(inner: &str) -> String {
+    format!(
+        "{}{inner}{}",
+        "hybrid:".repeat(20_000),
+        ":00".repeat(20_000)
+    )
+}
+
+#[test]
+fn deeply_nested_key_wire_returns_an_error_without_crashing() -> TestResult {
+    let (key, _) = fixture()?;
+    assert_eq!(
+        key_error(&deeply_nested_text(&key.to_text())),
+        KEY_TEXT_REASONS[0]
+    );
+    Ok(())
+}
+
+#[test]
+fn deeply_nested_signature_wire_returns_an_error_without_crashing() -> TestResult {
+    let (_, signature) = fixture()?;
+    assert_eq!(
+        signature_error(&deeply_nested_text(&signature.to_text())),
+        SIGNATURE_TEXT_REASONS[0]
+    );
+    Ok(())
+}
+
+#[test]
+fn deeply_nested_key_json_returns_an_error_without_crashing() -> TestResult {
+    let (key, _) = fixture()?;
+    let json = serde_json::to_string(&deeply_nested_text(&key.to_text()))?;
+    let err = serde_json::from_str::<PublicKey>(&json)
+        .err()
+        .ok_or("accepted a nested key")?;
+    assert!(err
+        .to_string()
+        .starts_with("invalid public key: public key text has the wrong length"));
+    Ok(())
+}
+
+#[test]
+fn deeply_nested_signature_json_returns_an_error_without_crashing() -> TestResult {
+    let (_, signature) = fixture()?;
+    let json = serde_json::to_string(&deeply_nested_text(&signature.to_text()))?;
+    let err = serde_json::from_str::<Signature>(&json)
+        .err()
+        .ok_or("accepted a nested signature")?;
+    assert!(err
+        .to_string()
+        .starts_with("invalid signature: signature text has the wrong length"));
+    Ok(())
+}
+
+#[test]
+fn wrong_length_precedes_wrong_label() -> TestResult {
+    fn check(
+        valid: &str,
+        label: &str,
+        len: usize,
+        reject: fn(&str) -> String,
+        [length_error, label_error, alphabet_error]: [&str; 3],
+    ) {
+        assert_eq!(valid.len(), len);
+        assert!(valid.starts_with(label));
+        let wrong_label = with_char_at(valid, 0, 'X');
+        assert_eq!(reject(&wrong_label), label_error);
+
+        // A forbidden first payload byte would fail decoding immediately.
+        // The label error must win at the exact length, and length must
+        // win over both other faults one byte to either side.
+        let both = with_char_at(&wrong_label, label.len(), '!');
+        assert_eq!(reject(&both[..len - 1]), length_error);
+        assert_eq!(reject(&format!("{both}A")), length_error);
+        assert_eq!(reject(&both), label_error);
+        assert_eq!(
+            reject(&with_char_at(valid, label.len(), '!')),
+            alphabet_error
+        );
+
+        // One two-byte code point in place of one ASCII character keeps
+        // the character count exact but makes the wire one byte too long.
+        let wide = with_char_at(&wrong_label, label.len(), '\u{e9}');
+        assert_eq!(wide.chars().count(), len);
+        assert_eq!(wide.len(), len + 1);
+        assert_eq!(reject(&wide), length_error);
+        assert_eq!(reject(&wide[..len]), label_error);
+        let exact = sized_text(label, "\u{e9}", len);
+        assert_eq!(exact.len(), len);
+        assert_eq!(exact.chars().count(), len - 1);
+        assert_eq!(reject(&exact), alphabet_error);
+    }
+
+    let (key, signature) = fixture()?;
+    let key_text = key.to_text();
+    let signature_text = signature.to_text();
+    assert_eq!(PublicKey::from_text(&key_text)?, key);
+    assert_eq!(Signature::from_text(&signature_text)?, signature);
+    check(
+        &key_text,
+        "pk1.",
+        PUBLIC_KEY_TEXT_LEN,
+        key_error,
+        KEY_TEXT_REASONS,
+    );
+    check(
+        &signature_text,
+        "sig1.",
+        SIGNATURE_TEXT_LEN,
+        signature_error,
+        SIGNATURE_TEXT_REASONS,
+    );
+    Ok(())
+}
+
 #[test]
 fn wrong_label_padding_whitespace_and_case_are_refused() -> TestResult {
     let (key, signature) = fixture()?;
