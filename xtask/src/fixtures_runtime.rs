@@ -233,6 +233,15 @@ fn handle_spine(
             "retired_standalone_runtime_commands_refuse",
         ]),
     )?;
+    run_cargo_test_filtered(
+        root,
+        &to_owned(&[
+            "-p",
+            "chio-store-sqlite",
+            "--lib",
+            "dispatch_committed_claim_cannot_be_released_after_recovery",
+        ]),
+    )?;
     if mode == Mode::NegativeOnly {
         run_cargo_test_filtered(
             root,

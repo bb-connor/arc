@@ -395,6 +395,46 @@ fn dispatch_committed_claim_cannot_be_released_after_recovery() -> TestResult {
         .store
         .release_runtime_participants(&operation, &lease, &reference, now_ms())
         .is_err());
+    // A distinct operation cannot consume the committed lease. No treaty or
+    // swarm continuation participates in either claim.
+    let (other, other_lease) = setup(&fixture, "other-owner")?;
+    let history = |op: &AdmissionOperationV1| {
+        fixture.store.load_runtime_participant_history(
+            op.binding().operation_id(),
+            &fixture.fence,
+            now_ms(),
+        )
+    };
+    let owner_before = history(&operation)?.ok_or("missing owner history")?;
+    let other_before = history(&other)?.ok_or("missing contender history")?;
+    let conflict = intent(
+        &other,
+        &source,
+        "conflict",
+        &[(Kind::DestructiveLease, "spent")],
+    )?;
+    let count = global_count(&fixture.store);
+    assert_eq!(
+        fixture
+            .store
+            .claim_runtime_participants(&other, &other_lease, &conflict, now_ms()),
+        Err(AdmissionOperationStoreError::Invariant(
+            "runtime participant resource is already reserved".to_string(),
+        ))
+    );
+    assert_eq!(global_count(&fixture.store), count);
+    assert_eq!(history(&operation)?, Some(owner_before));
+    assert_eq!(history(&other)?, Some(other_before));
+    let fresh = intent(
+        &other,
+        &source,
+        "fresh",
+        &[(Kind::DestructiveLease, "unused")],
+    )?;
+    fixture
+        .store
+        .claim_runtime_participants(&other, &other_lease, &fresh, now_ms())?;
+
     let later = lease.expires_at_unix_ms() + 1;
     let recovered = fixture.store.claim_recovery(
         operation.binding().operation_id(),

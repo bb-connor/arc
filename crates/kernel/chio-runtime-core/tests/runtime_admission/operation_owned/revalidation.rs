@@ -42,8 +42,42 @@ fn qualified_kernel_receipt_binds_admission_and_revalidates_original_trust() -> 
     let metadata = response.receipt.metadata.ok_or("signed runtime metadata")?;
     assert_eq!(metadata["chio_runtime"]["admission_id"], "adm-live-1");
     assert_eq!(metadata["chio_runtime"]["accepted"], true);
+    assert_eq!(metadata["chio_runtime"]["destructive"], true);
+    assert_eq!(
+        metadata["chio_runtime"]["pheromone_advisory"]["observeOnly"],
+        true
+    );
     assert!(metadata["chio_runtime"]["operation_owned_replay"]["reference"].is_object());
-    revalidate(&fixture, &hook, &metadata)
+    revalidate(&fixture, &hook, &metadata)?;
+
+    // Change both identities while retaining only the original destructive lease.
+    // Fixture::new constructs a local request without treaty or swarm claims.
+    let mut next = fixture.request.clone();
+    next.request_id = "req-second-owner".into();
+    let mut next_bundle = bundle();
+    next_bundle.admission_id = "adm-second-owner".into();
+    next_bundle.binding.origin_kernel_id = None;
+    next_bundle.binding.request_id = next.request_id.clone();
+    next_bundle.binding.tool_args_sha256 = tool_args_sha256(&next.arguments)?;
+    next.governed_intent
+        .as_mut()
+        .and_then(|intent| intent.context.as_mut())
+        .ok_or("missing second admission context")?["chioAdmission"] = serde_json::json!({
+        "admissionId": next_bundle.admission_id,
+        "bundleSha256": runtime_admission_bundle_sha256(&next_bundle)?,
+    });
+    fixture.source.insert_bundle(next_bundle)?;
+    let denied = kernel.evaluate_tool_call_blocking(&next)?;
+    assert_eq!(denied.verdict, Verdict::Deny, "{denied:#?}");
+    assert!(denied.receipt.verify_integrity_embedded_key()?);
+    assert!(
+        denied.reason.as_deref().is_some_and(
+            |reason| reason.contains("runtime participant resource is already reserved")
+        ),
+        "{denied:#?}"
+    );
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 #[test]
