@@ -826,6 +826,13 @@ mod tests {
     }
 
     #[test]
+    fn keypair_seed_hex_roundtrip() {
+        let kp = Keypair::generate();
+        let restored = Keypair::from_seed_hex(&kp.seed_hex()).unwrap();
+        assert_eq!(kp.public_key().as_bytes(), restored.public_key().as_bytes());
+    }
+
+    #[test]
     fn keypair_exposes_and_persists_only_its_32_byte_seed() -> Result<()> {
         static_assertions::assert_not_impl_any!(Keypair: serde::Serialize);
         let seed: [u8; 32] = core::array::from_fn(|i| i as u8);
