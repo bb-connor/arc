@@ -18,11 +18,17 @@ Lead owns the split and integration. W4C independently verified the parent `2949
 
 ### Second split review, 00:21 ET
 
-W4C verified the remote [#2093](https://github.com/bb-connor/arc/pull/2093) head `e151aa7d4a5aac426c2f23b6e9336c40674d3f46` directly against its parent `2949907fc5`. This draft is independent of #2091.
+W4C verified the original [#2093](https://github.com/bb-connor/arc/pull/2093) head `e151aa7d4a5aac426c2f23b6e9336c40674d3f46` directly against its parent `2949907fc5`. This draft is independent of #2091.
 
 - Reviewed `git diff --color-moved=dimmed-zebra 2949907fc5 e151aa7d4a`. The old root lines 44 through 212 became 86 constants in the private `constants` module. Each uses `pub(super)` and the root imports them privately. All initializer tokens, including 14 manifest-relative schema includes, are unchanged.
 - Removing only the added visibility, formatting the declarations and restoring the block in place reproduced the original root byte-for-byte, SHA-256 `cd9c336e0285331c21844d66e0f3c640ac5ad513385bbca6837ee15654a911f4`. Root and module pass the size checks at 976 and 184 lines. The separate `build.rs` exception remains.
 - The script loses only this root's October exception. Independent validator results are 88 to 87 entries and 41 to 40 expired. The combined tree `bc947891034ef5a1481fffcbbbfa32b4d993404f` is the exact union of both drafts. It has 86 entries and 39 expired. The full hygiene gate remains red. W4D reports 135 passed and one ignored fixture writer at the exact draft, exit 0. Require integrated evidence.
+
+### #2093 wire correction, 04:33 ET
+
+The combined wire check exposed 14 stale declaration paths. The corrected head `73beb9511f330f035149616b8db11006b481b9c6` is a direct child of `e151aa7d4a`. Only `spec/wire-schemas.lock` changed. Fourteen identifiers now point to `chio-proof-room/src/constants.rs`. The other 11 proof-room references still resolve in `src/lib.rs`. Reversing those 14 substitutions reproduces the parent lock byte-for-byte, including every identifier and first-seen revision.
+
+The standalone and combined wire checks passed with 1,452 constants and 1,220 distinct identifiers. The unpinned count stayed at 157 of 620 security-crate constants. The earlier 135 passing tests and one ignored writer belong to the parent only. Keep the corrected head in subsequent rehearsals and obtain runtime evidence on the integrated revision.
 
 ### Third split review, 00:35 ET
 
@@ -53,6 +59,18 @@ W4C verified the four additional heads against `2949907fc5`. Together the 18 rev
 
 Check dependencies as well as root files during the next overlap review. The D1 cutover changes `active_defense/deception_dispatch.rs`, which `active_defense.rs` includes. The `pq/a8aj` tip at `fb7b6377cb` changes `finding_market_store/boundary.rs`. Coordinate with those owners before moving either dependency.
 
+### Review through #2130, 04:33 ET
+
+The 23 reviewed drafts remove 26 distinct exceptions. The combined rehearsal retains 62 entries and still exits 1 with 15 expired exceptions. Another 23 entries in section 4 expire on December 31. This leaves 38 targets outside the reviewed drafts.
+
+| Draft | Static evidence |
+|---|---|
+| #2126 | Eight catalog tests moved together. The fixture suite still has 28 cases and all seven shared helpers resolve. |
+| #2127 | All 24 public model items remain available under `budget_store`. The checked quota addition and six root tests are unchanged. |
+| #2128 | Seven validation bodies are unchanged. The projection still imports the digest validator. Both self-key checks remain at the pinned parent path. |
+| #2129 | Both facet helpers moved with the three decoders left in `verify.rs`. The passing combined trust check includes the inventory changes from #2105, #2107 and #2118. |
+| #2130 | Six finality and dispute helpers moved unchanged. Four have parent visibility. The two local helpers remain private. The combined wire check includes corrected #2093. |
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -75,7 +93,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | Path | Cap (lines / fragments) | Crate | Original expiry | Stack-modified | PR and result |
 |---|---|---|---|---|---|
 | `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | [Draft #2091](https://github.com/bb-connor/arc/pull/2091), move verified at `7ba01d6d98`, W4D reports 22 passed |
-| `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | [Draft #2093](https://github.com/bb-connor/arc/pull/2093), move verified at `e151aa7d4a`, W4D reports 135 passed and 1 ignored |
+| `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | [Draft #2093](https://github.com/bb-connor/arc/pull/2093), wire correction verified at `73beb9511f`. W4D reported 135 passed and 1 ignored on `e151aa7d4a` only |
 | `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | [Draft #2094](https://github.com/bb-connor/arc/pull/2094), move verified at `4f045ea7b2`, W4D reports 25 passed |
 | `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | [Draft #2104](https://github.com/bb-connor/arc/pull/2104), removal verified at `d17bf08b22` |
 | `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | [Draft #2105](https://github.com/bb-connor/arc/pull/2105), removal verified at `e9ad9ddb79` |
@@ -83,18 +101,18 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/trust/chio-reputation/src/lib.rs` | 1718 / 5 | chio-reputation | 2026-10-31 | no | pending |
 | `crates/security/chio-cage/src/lib.rs` | 1975 / 0 | chio-cage | 2026-10-31 | no | [Draft #2109](https://github.com/bb-connor/arc/pull/2109), removal verified at `254709af57` |
 | `crates/economy/chio-settle/src/channel/tests/support.rs` | 2030 / 0 | chio-settle | 2026-10-31 | no | [Draft #2108](https://github.com/bb-connor/arc/pull/2108), removal verified at `71122123fa` |
-| `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | pending |
+| `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | [Draft #2128](https://github.com/bb-connor/arc/pull/2128), removal verified at `8872de608d` |
 | `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | pending |
-| `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | pending |
+| `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | [Draft #2130](https://github.com/bb-connor/arc/pull/2130), removal verified at `7cc146324f` |
 | `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | [Draft #2125](https://github.com/bb-connor/arc/pull/2125), removal verified at `81a9891ac3` |
 | `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | pending |
-| `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | pending |
+| `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2129](https://github.com/bb-connor/arc/pull/2129), removal verified at `f51d9fa88a` |
 | `crates/platform/chio-control-plane/src/trust_control/capital_and_liability/liability.rs` | 2131 / 0 | chio-control-plane | 2026-11-30 | no | pending |
 | `crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs` | 2143 / 1 | chio-agent-web-interop | 2026-11-30 | no | [Draft #2107](https://github.com/bb-connor/arc/pull/2107), removal verified at `25a59fb081` |
 | `crates/security/chio-keyring/src/sqlite.rs` | 2159 / 2 | chio-keyring | 2026-11-30 | yes | pending |
 | `crates/security/chio-quarantine/src/executor.rs` | 2168 / 1 | chio-quarantine | 2026-11-30 | no | pending |
 | `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | pending |
-| `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | pending |
+| `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | [Draft #2126](https://github.com/bb-connor/arc/pull/2126), removal verified at `d1c5c5f3c2` |
 | `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2121](https://github.com/bb-connor/arc/pull/2121), removal verified at `b4f7ca0e95` |
 | `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | pending |
 | `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | [Draft #2124](https://github.com/bb-connor/arc/pull/2124), removal verified at `7c4ee1ac19` |
@@ -129,7 +147,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/products/chio-cli/src/cli/dispatch/proof.rs` | 3484 / 0 | chio-cli | 2026-12-31 | no | pending |
 | `crates/economy/chio-credit/src/lib.rs` | base / 1 | chio-credit | 2026-10-31 | yes | pending |
 | `crates/guards/chio-policy/src/evaluate.rs` | base / 4 | chio-policy | 2026-12-31 | no | pending |
-| `crates/kernel/chio-kernel/src/budget_store.rs` | base / 1 | chio-kernel | 2026-10-31 | no | pending |
+| `crates/kernel/chio-kernel/src/budget_store.rs` | base / 1 | chio-kernel | 2026-10-31 | no | [Draft #2127](https://github.com/bb-connor/arc/pull/2127), removal verified at `cf3f2788e6` |
 | `crates/platform/chio-store-sqlite/src/budget_store/composite/caller_resume_tests.rs` | base / 1 | chio-store-sqlite | 2026-10-31 | no | [Draft #2119](https://github.com/bb-connor/arc/pull/2119), removal verified at `00653a32f1` |
 | `crates/products/chio-cli/build.rs` | base / 1 | chio-cli | 2026-10-31 | no | [Draft #2111](https://github.com/bb-connor/arc/pull/2111), removal verified at `db2d81912a` |
 | `crates/products/chio-proof-room/build.rs` | base / 1 | chio-proof-room | 2026-10-31 | no | [Draft #2111](https://github.com/bb-connor/arc/pull/2111), removal verified at `db2d81912a` |
