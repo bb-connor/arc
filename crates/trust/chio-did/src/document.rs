@@ -604,6 +604,70 @@ mod tests {
     }
 
     #[test]
+    fn document_requires_objects_at_every_level() -> Result<(), serde_json::Error> {
+        let doc = document_json(7);
+        let method = &doc["verificationMethod"][0];
+        let jwk = &method["publicKeyJwk"];
+        let service = &doc["service"][0];
+        let parsed = read(&doc)?;
+        assert_eq!(serde_json::to_value(&parsed)?, doc);
+
+        // Use the actual field order. All values, including the key, remain valid.
+        let as_array = json!([
+            doc["@context"],
+            doc["id"],
+            doc["verificationMethod"],
+            doc["authentication"],
+            doc["assertionMethod"],
+            doc["service"]
+        ]);
+        let mut array_method = doc.clone();
+        array_method["verificationMethod"][0] =
+            json!([method["id"], method["type"], method["controller"], jwk]);
+        let mut array_jwk = doc.clone();
+        array_jwk["verificationMethod"][0]["publicKeyJwk"] =
+            json!([jwk["kty"], jwk["alg"], jwk["pub"]]);
+        let mut array_service = doc.clone();
+        array_service["service"][0] =
+            json!([service["id"], service["type"], service["serviceEndpoint"]]);
+        let mut extra_service_field = doc.clone();
+        extra_service_field["service"][0]["unknown"] = json!(true);
+
+        for invalid in [&array_service, &extra_service_field] {
+            assert!(serde_json::from_value::<DidService>(invalid["service"][0].clone()).is_err());
+        }
+        for invalid in [
+            as_array,
+            array_method,
+            array_jwk,
+            array_service,
+            extra_service_field,
+        ] {
+            let wire = serde_json::to_vec(&invalid)?;
+            assert!(matches!(serde_json::from_slice::<DidDocument>(&wire), Err(e) if e.is_data()));
+            assert!(matches!(read(&invalid), Err(e) if e.is_data()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn service_cannot_reuse_the_verification_method_id() -> Result<(), Box<dyn std::error::Error>> {
+        let owner = bound(7);
+        let mut doc = document_json(7);
+        let method_id = owner.did().verification_method_id();
+        doc["service"][0]["id"] = json!(method_id);
+        let service = serde_json::from_value::<DidService>(doc["service"][0].clone())?;
+        assert_eq!(
+            owner.document(&ResolveOptions::default().with_service(service)),
+            Err(DidError::InvalidDocument(
+                "service id conflicts with the verification method"
+            ))
+        );
+        assert!(matches!(read(&doc), Err(e) if e.is_data()));
+        Ok(())
+    }
+
+    #[test]
     fn did_document_whose_key_is_not_the_did_key_is_refused() {
         let mut value = document_json(7);
         let other = document_json(8);

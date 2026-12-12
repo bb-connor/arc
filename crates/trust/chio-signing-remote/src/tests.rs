@@ -999,6 +999,46 @@ fn assert_not_a_signature_verdict(error: &Error) {
 }
 
 #[test]
+fn preflight_refuses_a_positional_array_of_pinned_fields() {
+    let key = pin(&keypair(69), AuthorityRole::Receipt);
+    let doc = key_document(&key);
+    let service = MockService::with_key_document(json!([
+        doc["schema"],
+        doc["keyHandle"],
+        doc["keyVersion"],
+        doc["keyId"],
+        doc["role"],
+        doc["publicKey"]
+    ]));
+    let error = service.connect(key).test_expect_err("positional preflight");
+    assert!(matches!(error, Error::UntrustedInput(_)));
+    assert_eq!(service.requests(), 1);
+    assert!(service.sign_requests().is_empty());
+}
+
+#[test]
+fn signing_refuses_a_positional_array_with_a_valid_bound_signature() {
+    let key = keypair(70);
+    let service_key = key.clone();
+    let (result, service) = sign_against(&key, move |request| {
+        let reply = honest_reply(&service_key, request);
+        Reply::Json(json!([
+            reply["schema"],
+            reply["requestId"],
+            reply["nonce"],
+            reply["keyHandle"],
+            reply["keyVersion"],
+            reply["keyId"],
+            reply["messageSha256"],
+            reply["signature"]
+        ]))
+    });
+    assert!(matches!(result, Err(Error::UntrustedInput(_))));
+    assert_eq!(service.requests(), 2);
+    assert_eq!(service.sign_requests().len(), 1);
+}
+
+#[test]
 fn preflight_rejects_a_redirect_even_with_the_pinned_document() {
     let key = pin(&keypair(67), AuthorityRole::Receipt);
     let document = key_document(&key);
