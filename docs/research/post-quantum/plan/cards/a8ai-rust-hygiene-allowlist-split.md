@@ -112,6 +112,19 @@ For #2140 the standalone deception contract still fails on the same missing wate
 
 For #2143 the 92 saved merges include 82 clean trees, nine prior conflicts and one adjacent allowlist conflict with #2133. **Keep both deletions.** On that pair alone either order gives checker SHA-256 `37fb7c5a3ee313b111ecfd9a3c92d754b4e54c9bbb998028f159126fb9b9be77`. Add #2143 to the combined trust inventory review above. The final rehearsal trust check passed. All 94 single-draft paths among 97 changed paths match the rehearsal, including deletions.
 
+### Review through #2145, 06:09 ET
+
+All 37 reviewed hygiene heads match their remote PR refs. Together they remove 40 distinct exceptions from `2949907fc5`. The combined rehearsal preserves all 48 surviving caps and dates. The full check still exits 1 on **one expired entry**, `formal/rust-verification/creusot-core/src/lib.rs`. Another 23 targets expire December 31. Of 111 changed paths, 108 belong to one draft each and match the rehearsal, including deletions. Recheck the shared hygiene checker, formal coverage and trust inventory on integration.
+
+**#2143 correction.** The combined self-key check found two previously unscanned calls after the move from an include fragment. `6e95f37703` supersedes `28bd2767e3` and changes only the checker. The completion signer must match the executor subject (PINNED). The terminal signer must derive the authority recorded in both the anchor and the operation (GUARDED). The 35-row baseline is unchanged. Standalone and combined checks passed with 191 self-key sites and 188 embedded-key callers. The checker contract passed 24 cases. W4D replaced the held revision in place. The eight runtime cases remain pending.
+
+| Draft | Integration requirement | Runtime evidence pending with W4D |
+|---|---|---|
+| #2144 | Both SQLite fragments conflict on direct merges. Use the verified W1 adaptation for `9c04d43bd5`, `1bad984995` and `5dac98599f`. Preserve each tip's SQL, including `event_hash` and `selector_suspended`. All 34 SQL literals match their respective originals. | 13 `sqlite` and four `enterprise_receipt` tests on the draft |
+| #2145 | All seven direct merges conflict in `compare.rs` and `tests.rs`. Six use the `23b56d176c` patch variant. Only `c6a8e24186` uses the second variant. Preserve 27 model exports on those tips versus 23 on main, plus both public functions and each tip's test inventory. | 50 `chio-reputation` library cases on the draft |
+
+The saved keyring and reputation trust checks each passed with 535 constructors, 88 tenant tables and 174 SQL principal contracts. The alternate trees establish source preservation. Runtime results on the draft alone cannot validate those trees.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -139,18 +152,18 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | [Draft #2104](https://github.com/bb-connor/arc/pull/2104), removal verified at `d17bf08b22` |
 | `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | [Draft #2105](https://github.com/bb-connor/arc/pull/2105), removal verified at `e9ad9ddb79` |
 | `crates/platform/chio-agent-web-interop/src/lib.rs` | 1425 / 1 | chio-agent-web-interop | 2026-10-31 | no | [Draft #2107](https://github.com/bb-connor/arc/pull/2107), removal verified at `25a59fb081` |
-| `crates/trust/chio-reputation/src/lib.rs` | 1718 / 5 | chio-reputation | 2026-10-31 | no | pending |
+| `crates/trust/chio-reputation/src/lib.rs` | 1718 / 5 | chio-reputation | 2026-10-31 | no | [Draft #2145](https://github.com/bb-connor/arc/pull/2145), removal verified at `07d0edfc96` |
 | `crates/security/chio-cage/src/lib.rs` | 1975 / 0 | chio-cage | 2026-10-31 | no | [Draft #2109](https://github.com/bb-connor/arc/pull/2109), removal verified at `254709af57` |
 | `crates/economy/chio-settle/src/channel/tests/support.rs` | 2030 / 0 | chio-settle | 2026-10-31 | no | [Draft #2108](https://github.com/bb-connor/arc/pull/2108), removal verified at `71122123fa` |
 | `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | [Draft #2128](https://github.com/bb-connor/arc/pull/2128), removal verified at `8872de608d` |
-| `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | [Draft #2143](https://github.com/bb-connor/arc/pull/2143), removal verified at `28bd2767e3` |
+| `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | [Draft #2143](https://github.com/bb-connor/arc/pull/2143), removal verified at `6e95f37703` |
 | `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | [Draft #2130](https://github.com/bb-connor/arc/pull/2130), removal verified at `7cc146324f` |
 | `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | [Draft #2125](https://github.com/bb-connor/arc/pull/2125), removal verified at `81a9891ac3` |
 | `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | [Draft #2137](https://github.com/bb-connor/arc/pull/2137), removal verified at `de7f128bee` |
 | `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2129](https://github.com/bb-connor/arc/pull/2129), removal verified at `f51d9fa88a` |
 | `crates/platform/chio-control-plane/src/trust_control/capital_and_liability/liability.rs` | 2131 / 0 | chio-control-plane | 2026-11-30 | no | [Draft #2131](https://github.com/bb-connor/arc/pull/2131), removal verified at `97b21ab8e5` |
 | `crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs` | 2143 / 1 | chio-agent-web-interop | 2026-11-30 | no | [Draft #2107](https://github.com/bb-connor/arc/pull/2107), removal verified at `25a59fb081` |
-| `crates/security/chio-keyring/src/sqlite.rs` | 2159 / 2 | chio-keyring | 2026-11-30 | yes | pending |
+| `crates/security/chio-keyring/src/sqlite.rs` | 2159 / 2 | chio-keyring | 2026-11-30 | yes | [Draft #2144](https://github.com/bb-connor/arc/pull/2144), removal verified at `8f0ecd70ea` |
 | `crates/security/chio-quarantine/src/executor.rs` | 2168 / 1 | chio-quarantine | 2026-11-30 | no | [Draft #2133](https://github.com/bb-connor/arc/pull/2133), removal verified at `3033c48b90` |
 | `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | [Draft #2138](https://github.com/bb-connor/arc/pull/2138), removal verified at `4d079c7ac7` |
 | `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | [Draft #2126](https://github.com/bb-connor/arc/pull/2126), removal verified at `d1c5c5f3c2` |
