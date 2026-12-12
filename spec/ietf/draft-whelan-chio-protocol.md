@@ -849,12 +849,17 @@ sealed:
 | Cold-root statements: operator enrolment, seal-key delegation, and suite succession | Cold root, whose signature is itself the seal | Each statement |
 {: #tab-sealed-classes title="Sealed Subject Classes"}
 
-In mode B, a verifier of a sealed class requires both a valid
-ML-DSA-87 signature and a valid seal, so a forgery needs a break of
-both schemes. A cold-root statement carries only its SLH-DSA-SHA2-256s
+In mode B, a sealed checkpoint or release manifest requires both a valid
+ML-DSA-87 signature and a valid seal. A cold-root statement carries only its SLH-DSA-SHA2-256s
 signature. A verifier MUST refuse a seal whose key is not delegated for
 the subject's schema id, is not yet delegated at the subject's log
 position, or is revoked.
+
+A checkpoint grant and its revocation MUST each bind the same key-log
+identifier as the trusted log and the checkpoint. The digest naming
+the original delegation covers its wrapper including the log binding.
+The grant position is inclusive and revocation exclusive. A release
+grant or revocation MUST omit both the log identifier and the position.
 
 A sealer:
 
@@ -2923,6 +2928,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 | `checkpoint_seq` | Unsigned 64-bit integer | REQUIRED |
 | `batch_start_seq` | Unsigned 64-bit integer | REQUIRED |
 | `batch_end_seq` | Unsigned 64-bit integer | REQUIRED |
+| `receipt_key_log` | Receipt-role key-log coordinate | REQUIRED |
 | `tree_size` | Positive integer | REQUIRED |
 | `merkle_root` | 32-octet hash | REQUIRED |
 | `issued_at` | Unsigned 64-bit integer | REQUIRED |
@@ -2937,6 +2943,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 | `checkpoint_seq` | Positive checkpoint number. |
 | `batch_start_seq` | Positive first claim-log entry in the batch. |
 | `batch_end_seq` | Last claim-log entry in the batch, not less than its first. |
+| `receipt_key_log` | Receipt-role key-log coordinate bound by both signatures. |
 | `tree_size` | Number of leaves in this batch, not a cumulative log size. |
 | `merkle_root` | Root of the receipt batch tree. |
 | `issued_at` | Positive Unix timestamp in seconds. |
@@ -2947,7 +2954,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 
 The two OPTIONAL fields default to absence. A producer MUST omit an
 absent field, and a verifier MUST reject explicit `null` for either.
-The body has no `log_id`. Producers MUST encode `merkle_root` and
+The body has no top-level `log_id`. Producers MUST encode `merkle_root` and
 `chain_root` as `0x` followed by 64 lowercase hexadecimal characters.
 The compatibility decoder also accepts typed hashes without the `0x`
 prefix and accepts hexadecimal digits in either case; typed
@@ -2974,8 +2981,17 @@ also carries a seal by a delegated checkpoint-seal key over the same
 152-octet wrapper ({{seals}}). The checkpoint-seal key seals a head
 about hourly, at clean shutdown, and on demand before an evidence
 export; not every head is sealed. A receipt included under a
-checkpoint that a consistency proof links to a sealed head can be
-`archive-verified` ({{verification-results}}).
+checkpoint that a consistency proof links to a sealed head still needs
+independent key history ({{verification-results}}).
+
+The receipt checkpoint binds `receipt_key_log` under both signatures.
+It identifies the Receipt-role key log by `log_id`, `checkpoint_hash`
+and `tree_size` (1 through 9007199254740991). At sealing this MUST be the
+latest locally trusted witnessed head on a consistent history. Historical
+verification MUST prove that exact head in sealed history and check the
+delegation interval there. Neither the receipt batch size nor a later
+head can substitute for this position. It MUST NOT exceed the artifact
+anchor position. A later delegation cannot authorize an earlier receipt.
 
 `tree_size` is represented as a machine-sized unsigned integer in the
 reference implementation. Checkpoint sequence numbers used as chain-tree

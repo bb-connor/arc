@@ -612,10 +612,16 @@ section states what every Chio verifier relies on.
   cold-root delegation carries the closed scope set
   `{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}`. A verifier
   MUST refuse a seal under a key that is not delegated for the subject's
-  schema id, and a delegation that names any other scope. `TODO(pq-code)`:
-  the seal-delegation and operator-enrolment schema ids, from the role-table
-  batch. Until they land, a verifier refuses every key-log seal.
-  `TODO(pq-code)`: delegation expiry is decided at the body freeze.
+  schema id, and a delegation that names any other scope. The checkpoint
+  grant and revocation must bind the same trusted key-log id, including
+  in the digest of the original grant. Release grants and revocations
+  forbid log id and position.
+- The signed and sealed receipt checkpoint binds `receipt_key_log` to
+  the Receipt-role log id, checkpoint hash and positive 53-bit tree size.
+  At sealing, require the latest trusted witnessed local head. Verify that
+  exact head historically, including consistency and delegation status.
+  Never use a receipt count or substitute a later head. Archive promotion
+  remains blocked until these checks pass (CHIO-PQ-1 sections 11 and 12).
 - Every verifier returns `signature-verified` or `archive-verified`
   ([CHIO-PQ-1.md](CHIO-PQ-1.md), verification results section). No verifier
   returns a bare success.

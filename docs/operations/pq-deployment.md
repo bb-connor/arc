@@ -460,6 +460,19 @@ section 7.2; card w2a, B3):
   head, and so a forged `Recover` or a forged revocation. The cold root
   revokes it (CHIO-PQ-1 section 7.2).
 
+For checkpoint seals, verify the log id on the grant and revocation against
+the trusted key log and the checkpoint. Verify the revocation digest against
+the complete original grant wrapper. Release-seal statements omit log id
+and position. Never apply a revocation by key alone.
+
+Before sealing a receipt checkpoint, verify its `receipt_key_log` against
+the latest trusted, witnessed local Receipt head. Both signatures must
+cover its log id, checkpoint hash and positive tree size. When replaying
+history, prove this exact coordinate. A receipt count or a newer head
+cannot fill a gap. Refuse a position before the grant, at or after
+revocation, or beyond the artifact anchor. Keep archive promotion disabled
+until the reviewed implementation passes these checks.
+
 ### 2.3 Until the delegation id lands
 
 A seal key is delegated by a `chio.seal.key-delegation.v1` statement (B1),

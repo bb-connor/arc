@@ -1911,9 +1911,11 @@ stores it.
    wrapper of `chio.seal.key-delegation.v1` and the body. The body carries
    `schema`, `action`, `key_class`, `seal_key` (the `rpk1.` key itself; its
    id is derived), `scopes` and `issued_at`. A `checkpoint_seal` delegation
-   also carries `effective_position` and its scope set is exactly
+   and its revocation MUST each carry `log_id` and `effective_position`.
+   The checkpoint scope set is exactly
    `["chio.checkpoint_statement.v1", "chio.key-log.checkpoint.v1"]`. A
-   `release_seal` delegation carries no position and its scope set is
+   `release_seal` grant or revocation MUST omit both fields, even as null.
+   The release scope set is
    exactly `["chio.release-manifest.v1"]`. There is no cold-root key class.
    The statement's identity is SHA-256 of its wrapper, never of the seal
    bytes. Its seal schema id is `chio.seal.key-delegation.v1`
@@ -1924,6 +1926,20 @@ stores it.
    `chio.seal.operator-enrolment.v1` (B2). Enrolment has no
    `effective_position` and creates no leaf. The bootstrap operator key
    and the KeyLogOperator checkpoint key MUST be distinct.
+
+**Checkpoint delegation binding (review hold).** Verify both cold-root
+signatures when applying a revocation. Hash the complete original grant
+wrapper, including the original log id, position and issue time in its
+body. Match the revocation to that digest and the original key, class,
+scope set and log id. Require the independently trusted log, grant,
+applicable revocation and checkpoint to agree on one log id. A seal key
+and tree size shared by two logs never authorize a substitution.
+
+For a key-log checkpoint use its own log id and tree size. For a receipt
+checkpoint use the signed `receipt_key_log` coordinate below. Convert a
+zero-based event sequence to a tree size by adding one. Compare only
+positions from the same log. Require `grant <= position` and, if revoked,
+`position < revoke`. A release seal has no such log coordinate.
 
 **Bootstrap verification order.**
 
@@ -1990,6 +2006,21 @@ and in every SDK.
    delegated with `chio.checkpoint_statement.v1` in its scope set. That
    verifier returns `archive-verified` only when both proofs hold. The
    artifact-level result is constructible only from both proofs.
+   For ordinary receipts, the canonical receipt checkpoint MUST bind
+   `receipt_key_log` under both the checkpoint signature and the seal.
+   This coordinate contains the Receipt-role `log_id`, `checkpoint_hash`
+   and a positive `tree_size` no greater than 9007199254740991. The
+   receipt batch count and checkpoint number are not key-log positions.
+
+   At sealing, require the latest independently trusted, witnessed local
+   head of that Receipt log and prove consistency with retained history.
+   For historical verification, prove that exact head under the sealed
+   history. A later head can prove consistency but cannot replace the
+   signed coordinate. Apply the delegation interval at that position and
+   require it to be no later than the artifact anchor. A future grant
+   confers no authority over an earlier artifact. Until these checks are
+   implemented and reviewed, do not promote a receipt to
+   `archive-verified`.
 4. The offline evidence-bundle verifier requires `archive-verified`.
 5. A head with its seal stripped yields at most `signature-verified`, so
    stripping a seal is detectable.
@@ -2103,6 +2134,16 @@ and c7 (registries) build it.
   `operatorKeyId` it reads from the terms on chain, and then checks that the
   on-chain terms equal the offered terms. A key that is only a member of the
   Subject set is not enough.
+
+**Bond allocation checks (B8 design).** Require `operator_key_id` to
+match the configured operator, the verified release-key offer and the
+finalized vault terms. Reject a changed operator for an immutable vault.
+Pin the seller and observer independently. Require authenticated hold
+evidence binding the held amount to the same chain, contract, vault,
+allocation, denomination and finalized snapshot. Reject absent, stale or
+mismatched evidence. Never infer zero from an omitted amount. Historical
+confirmation requires the original trusted pin and terms and MUST NOT
+redispatch the operation.
 
 ### 15.3 The release secret store
 
@@ -2302,5 +2343,18 @@ refuse:
 9. A `keys` side table holding two different keys with one key id.
 10. A key enrolled for an exempt format used on a wrapper schema, and the
     reverse.
+11. A key or signature with both wrong length and wrong label. Refuse on
+    encoded byte length before inspecting the label.
+12. A checkpoint delegation or revocation without a log id, a revocation
+    swapped between two logs with the same key and tree size, or a release
+    delegation or revocation carrying a log id or position.
+13. A stale head at sealing, forked history, a substituted later head, a
+    receipt count used as a key-log position, a grant after the artifact
+    anchor or a seal exactly at revocation. Include a positive control at
+    the grant and immediately before revocation.
+
+Run [the draft digest controls](vectors/pq/check_seal_binding.py) with
+Python 3. They hash synthetic grant bodies and model the rejection rules.
+They do not exercise the production decoder or verify signatures.
 
 `TODO(pq-code)`: vector file names, from the wave-3 generator.
