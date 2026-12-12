@@ -195,11 +195,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "launch enterprise export integration suite; capped to current size until split",
         max_lines=2_724,
     ),
-    "crates/products/chio-cli/tests/federated_issue.rs": allow(
-        "2026-11-30",
-        "existing oversized CLI federated issue integration suite; capped to current size until split",
-        max_lines=2_271,
-    ),
     "crates/core/chio-core-types/src/capability/tests.rs": allow(
         "2026-12-31",
         "existing oversized capability type test suite; capped to current size until split; covers time-checked verification, attenuation narrowing, and wildcard/concrete reflection regressions",
