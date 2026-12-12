@@ -35,6 +35,37 @@ pub(crate) use signed_json::parse_signed_json;
 mod untrusted;
 pub use untrusted::{SharedUntrustedJsonError, UntrustedJsonError, UntrustedJsonText};
 
+/// Require a JSON object when decoding a named record. Deriving `Deserialize`
+/// for a struct also admits positional arrays, even with `deny_unknown_fields`.
+/// Forward the original map directly so the record still sees duplicate fields.
+/// Serialization delegates to the record without adding another wire layer.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct JsonObject<T>(pub T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
+        struct ObjectVisitor<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+            type Value = JsonObject<T>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> core::result::Result<Self::Value, M::Error> {
+                T::deserialize(de::value::MapAccessDeserializer::new(map)).map(JsonObject)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
 /// Largest integer magnitude permitted for interoperable JSON exchange
 /// (`2^53 - 1`). RFC 7493 (I-JSON) §2.2 requires integers to fall within
 /// `[-(2^53 - 1), 2^53 - 1]`: although `2^53` itself round-trips through an
@@ -850,6 +881,32 @@ impl<'de> Visitor<'de> for StrictJsonVisitor {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_object_requires_a_map_and_preserves_duplicate_fields_for_the_record(
+    ) -> core::result::Result<(), serde_json::Error> {
+        #[derive(serde::Deserialize, Serialize)]
+        #[serde(deny_unknown_fields)]
+        struct Record<'a> {
+            id: &'a str,
+        }
+
+        let wire = r#"{"id":"value"}"#;
+        let parsed = serde_json::from_str::<JsonObject<Record<'_>>>(wire)?;
+        assert_eq!(parsed.0.id, "value");
+        assert_eq!(serde_json::to_string(&parsed)?, wire);
+        // A bare struct would also accept this sequence in field order.
+        let array = r#"["value"]"#;
+        assert!(serde_json::from_str::<Record<'_>>(array).is_ok());
+        for invalid in [
+            array,
+            r#"{"id":"value","id":"value"}"#,
+            r#"{"id":"value","extra":1}"#,
+        ] {
+            assert!(serde_json::from_str::<JsonObject<Record<'_>>>(invalid).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn sorted_keys_basic() {
