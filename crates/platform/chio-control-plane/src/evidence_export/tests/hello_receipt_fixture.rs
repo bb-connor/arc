@@ -86,12 +86,13 @@ fn hello_bundle() -> EvidenceExportBundle {
             content_hash: sha256_hex(b"hello-receipt-verify content"),
             policy_hash: sha256_hex(b"hello-receipt-verify policy"),
             evidence: Vec::new(),
+            // Keep attribution keys sorted for byte-identical NDJSON with preserve_order.
             metadata: Some(serde_json::json!({
                 "attribution": {
-                    "subject_key": agent.public_key().to_hex(),
-                    "issuer_key": kernel.public_key().to_hex(),
                     "delegation_depth": 0,
                     "grant_index": 0,
+                    "issuer_key": kernel.public_key().to_hex(),
+                    "subject_key": agent.public_key().to_hex(),
                 }
             })),
             trust_level: Default::default(),
