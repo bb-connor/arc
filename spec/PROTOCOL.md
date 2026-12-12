@@ -403,8 +403,10 @@ Rules:
   `chio.key-log.key-authorization.v1`, one of the two schema ids every role
   may sign, and only where the statement's key id equals its own
   ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 8). Each authorization is checked
-  against a distinct expected key. `TODO(pq-code)`: the authorization body
-  and how an event binds its authorizations, from the wave-1 body freeze.
+  against a distinct expected key. An authorization binds its event by
+  `event_body_hash` and names its `slot` (`bootstrap`, `old_key`, `new_key`
+  or `active_key`); the body is in [CHIO-PQ-1.md](CHIO-PQ-1.md), key status
+  and revocation section.
 - Sealed subjects: key-log and receipt-log checkpoint heads, release
   manifests and cold-root statements also carry an SLH-DSA-SHA2-256s seal
   over the same 152 wrapper bytes ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 10).
@@ -625,8 +627,11 @@ section states what every Chio verifier relies on.
   ([CHIO-PQ-1.md](CHIO-PQ-1.md), verification results section). No verifier
   returns a bare success.
 
-`TODO(pq-code)`: event, key-authorization, sync-response and time-anchor
-bodies, from the body freeze.
+The key-authorization body, the event body (no `algorithm`, with
+`suspend`), the time anchor (no `external` variant) and the key-log leaf and
+node hashing are fixed in [CHIO-PQ-1.md](CHIO-PQ-1.md), key status and
+revocation section. `TODO(pq-code)`: the sync-response body, from the body
+freeze.
 
 ## 5. Capability Contract
 

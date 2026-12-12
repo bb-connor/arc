@@ -1128,14 +1128,27 @@ and `Revoked`. A key record carries `key_id`, `public_key`, `status`,
 event (`Retire`, `Revoke` or `Suspend`, or the `Recover` that replaces the
 key).
 
-`TODO(pq-code)`: the body freeze fixes the wire names and bodies of the event
-(without `algorithm`, with `suspend`), the key-authorization statement, the
-key record if it is on the wire, the sync response with `sealed_heads`, and
-the time anchor. Where the frozen schema and this table differ, the schema
-wins and this text is corrected. Proposed key-authorization body, if the
-freeze has not fixed one: `{ schema, log_id, event_body_hash,
-authorizer_key_id, slot }`, where `slot` is one of `bootstrap`, `old_key`,
-`new_key` or `active_key`, and `authorizer_key_id` is the signer's own id.
+Bodies fixed by the plan steward to unblock card w2a (the body freeze adopts
+them as written):
+
+- Key authorization (`chio.key-log.key-authorization.v1`):
+  `{ schema, log_id, event_body_hash, authorizer_key_id, slot }`. `slot` is
+  one of `bootstrap`, `old_key`, `new_key` or `active_key`.
+  `authorizer_key_id` is the signer's own id. `event_body_hash` is
+  `SHA-256("chio.key-log.event-body-digest.v1" || 0x00 || canonical
+  unsigned event body)`.
+- The key-log event body has no `algorithm` member and includes the
+  `suspend` operation.
+- The time anchor has no `external` variant.
+- Key-log leaves use these domains: `chio.key-log.leaf.key-event.v1`, and
+  for federation `chio.key-log.leaf.quorum-roster-link.v1`,
+  `chio.key-log.leaf.quorum-epoch-checkpoint.v1` and
+  `chio.key-log.leaf.quorum-completed-slot.v1`, each followed by `0x00`.
+  Leaf hash = `SHA-256(0x00 || domain || canonical body)`. Node hash =
+  `SHA-256(0x01 || left || right)`.
+
+`TODO(pq-code)`: the body freeze still fixes the wire names of the key
+record if it is on the wire, and the sync response with `sealed_heads`.
 
 **Status at the anchored position.**
 
@@ -1143,9 +1156,10 @@ authorizer_key_id, slot }`, where `slot` is one of `bootstrap`, `old_key`,
    that its time anchor names. The anchor is
    `chio.key-log.artifact-time-anchor.v1`, signed under KeyLogTimeAnchor.
 2. A time anchor of any other kind gives no log position. A verifier MUST
-   refuse it. `TODO(pq-code)`: the anchor kinds `External` and
-   `ReceiptCheckpoint` are deleted; if the body freeze keeps them, the error
-   is `InvalidArtifactTimeEvidence`.
+   refuse it. The time anchor has no `External`
+   variant. `TODO(pq-code)`: `ReceiptCheckpoint` is deleted unless the body
+   freeze keeps it; a refused kind's error is
+   `InvalidArtifactTimeEvidence`.
 3. An artifact anchored at `p` is judged by the honoured events with
    `sequence < p`, never by the log's current state. The key verifies the
    artifact only if its status in that state is `Active`, or
