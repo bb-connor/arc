@@ -38,7 +38,7 @@ fn original_signing_body(receipt: &ChioReceipt) -> TestResult<ChioReceiptBody> {
 
 #[test]
 fn classical_inline_and_channel_receipts_remain_identical() -> TestResult {
-    let mut kernel = make_kernel(make_config());
+    let kernel = make_kernel(make_config());
     let inline = kernel.build_and_sign_receipt(params(CONTENT)?)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -54,7 +54,7 @@ fn classical_inline_and_channel_receipts_remain_identical() -> TestResult {
 
 #[test]
 fn boot_reconfiguration_preserves_channel_shutdown() -> TestResult {
-    let mut kernel = make_kernel(make_config());
+    let kernel = make_kernel(make_config());
     let body = original_signing_body(&kernel.build_and_sign_receipt(params(CONTENT)?)?)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

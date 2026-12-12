@@ -3,7 +3,9 @@
 use super::*;
 use crate::execution_nonce::SignedExecutionNonce;
 use chio_core::PublicKey;
-use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
+use chio_core_types::receipt::authoritative_spend::{
+    is_authoritative_spend_receipt, PresentedNonceView,
+};
 
 fn assert_signed_by_receipt_authority(nonce: &SignedExecutionNonce, receipt_key: &PublicKey) {
     assert!(nonce.verify_signed_by(receipt_key));
