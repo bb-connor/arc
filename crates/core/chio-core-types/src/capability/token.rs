@@ -18,9 +18,10 @@ use super::aggregate_invocation::{
     verify_aggregate_binding, AggregateInvocationBudget, AggregateInvocationScope,
 };
 use super::attenuation::{
-    scope_hash, validate_attenuation_proof, validate_delegation_chain, validate_delegation_keys,
-    validate_linked_scope, validate_steps_reflected_in_child, verified_witness_parent, Attenuation,
-    AttenuationProof, AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
+    scope_hash, validate_attenuation_proof, validate_delegable_attenuation,
+    validate_delegation_chain, validate_delegation_keys, validate_linked_scope,
+    validate_steps_reflected_in_child, verified_witness_parent, Attenuation, AttenuationProof,
+    AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
 use super::cumulative_approval::{
@@ -514,6 +515,9 @@ impl CapabilityTokenSigningBody {
                     });
                 }
             }
+            // Every signed predecessor commits to this same scope. Check
+            // coverage once, after preserving all hop-specific refusals.
+            validate_delegable_attenuation(&self.body.scope, &self.body.scope)?;
         }
         Ok(())
     }

@@ -595,6 +595,64 @@ fn chain_binding_disabled_does_not_reject_v1_tokens() {
         .unwrap();
 }
 
+fn plain_delegation_scope() -> ChioScope {
+    make_scope(vec![make_grant(
+        "srv",
+        "tool",
+        vec![Operation::Invoke, Operation::Delegate],
+    )])
+}
+
+fn sign_plain_delegation(
+    issuer: &Arc<Keypair>,
+    subject: &PublicKey,
+    scope: ChioScope,
+) -> Result<CapabilityToken> {
+    let delegator = Arc::new(Keypair::generate());
+    let parent_link = DelegationLink::sign(
+        DelegationLinkBody {
+            capability_id: "cap-parent".to_string(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.id(),
+            attenuations: vec![],
+            timestamp: 100,
+            scope_hash: scope_hash(&scope).unwrap(),
+            aggregate_budget: None,
+            cumulative_approval: None,
+        },
+        &subject_signer(&delegator),
+    )
+    .unwrap();
+
+    CapabilityToken::sign_with_keys(
+        CapabilityTokenBody {
+            id: "cap-delegated-passthrough".to_string(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
+            scope,
+            issued_at: 100,
+            expires_at: 200,
+            delegation_chain: vec![parent_link],
+            aggregate_invocation_budget: None,
+        },
+        delegator_keys(&[delegator.public_key()]),
+        &capability_signer(issuer),
+    )
+}
+
+#[test]
+fn plain_delegation_rejects_an_empty_scope() {
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Keypair::generate();
+    let err =
+        sign_plain_delegation(&issuer, &subject.public_key(), ChioScope::default()).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::AttenuationViolation { reason }
+            if reason == "parent capability scope does not authorize delegation"
+    ));
+}
+
 #[test]
 fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_binding() {
     // A plain pass-through delegation that introduces no
@@ -607,37 +665,10 @@ fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_bind
     let issuer = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
 
-    let delegator = Arc::new(Keypair::generate());
-    let parent_link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: "cap-parent".to_string(),
-            delegator: delegator.public_key().id(),
-            delegatee: subject.public_key().id(),
-            attenuations: vec![],
-            timestamp: 100,
-            scope_hash: scope_hash(&ChioScope::default()).unwrap(),
-            aggregate_budget: None,
-            cumulative_approval: None,
-        },
-        &subject_signer(&delegator),
-    )
-    .unwrap();
-
-    let token = CapabilityToken::sign_with_keys(
-        CapabilityTokenBody {
-            id: "cap-delegated-passthrough".to_string(),
-            issuer: issuer.public_key().id(),
-            subject: subject.public_key().id(),
-            scope: ChioScope::default(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: vec![parent_link],
-            aggregate_invocation_budget: None,
-        },
-        delegator_keys(&[delegator.public_key()]),
-        &capability_signer(&issuer),
-    )
-    .unwrap();
+    let scope = plain_delegation_scope();
+    let trusted_scope_hash = scope_hash(&scope).unwrap();
+    let token = sign_plain_delegation(&issuer, &subject.public_key(), scope).unwrap();
+    assert!(token.attenuation_proof.is_none());
 
     // A plain pass-through delegation should not require chain binding.
     assert!(
@@ -657,9 +688,7 @@ fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_bind
     .unwrap();
 
     // The chain-binding entry point is a no-op for non-attenuated tokens.
-    token
-        .validate_chain_binding(&scope_hash(&ChioScope::default()).unwrap())
-        .unwrap();
+    token.validate_chain_binding(&trusted_scope_hash).unwrap();
 
     // Even when the peer disables `delegation_chain_binding`, a plain
     // pass-through delegation must still verify: there is no attenuation
@@ -669,10 +698,7 @@ fn plain_delegated_token_without_attenuation_proof_verifies_and_skips_chain_bind
         .features
         .insert(features::DELEGATION_CHAIN_BINDING.to_string(), false);
     token
-        .validate_chain_binding_with_features(
-            &scope_hash(&ChioScope::default()).unwrap(),
-            &negotiated,
-        )
+        .validate_chain_binding_with_features(&trusted_scope_hash, &negotiated)
         .unwrap();
 }
 
@@ -702,24 +728,11 @@ fn requires_chain_binding_tracks_only_new_attenuation() {
     .unwrap();
     assert!(!plain_token.requires_chain_binding());
 
-    let delegator = Arc::new(Keypair::generate());
-    let parent_link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: "cap-parent".to_string(),
-            delegator: delegator.public_key().id(),
-            delegatee: subject.public_key().id(),
-            attenuations: vec![],
-            timestamp: 100,
-            scope_hash: scope_hash(&ChioScope::default()).unwrap(),
-            aggregate_budget: None,
-            cumulative_approval: None,
-        },
-        &subject_signer(&delegator),
-    )
-    .unwrap();
-    let mut delegated_token = plain_token.clone();
-    delegated_token.delegation_chain = vec![parent_link];
-    delegated_token.keys = Some(delegator_keys(&[delegator.public_key()]));
+    let delegated_token =
+        sign_plain_delegation(&issuer, &subject.public_key(), plain_delegation_scope()).unwrap();
+    assert!(delegated_token
+        .verify_signature(&issuer.public_key())
+        .unwrap());
     assert!(
         !delegated_token.requires_chain_binding(),
         "pass-through delegation does not introduce new attenuation"

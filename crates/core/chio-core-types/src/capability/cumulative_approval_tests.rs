@@ -2017,3 +2017,106 @@ fn cumulative_descendant_cannot_drop_parent_share_or_security_binding() -> TestR
     )?;
     Ok(())
 }
+
+#[test]
+fn cumulative_verifier_checks_both_first_hop_declarations_without_markers() -> TestResult {
+    use super::attenuation::{Attenuation, CHIO_DELEGATION_LINK_SCHEMA};
+    use super::token::CHIO_CAPABILITY_SCHEMA;
+    use crate::crypto::sign_wrapped_for_identity;
+
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
+    let signer = capability_signer(&issuer);
+    let pin = issuer.public_key();
+    let pins = core::slice::from_ref(&pin);
+    let subject_pin = subject.public_key();
+    let mut root_body = token_body("ordinary-root", &pin, &subject_pin, tool_scope(true, None));
+    root_body.expires_at = 1_200;
+    let anchor = scope_hash(&root_body.scope)?;
+    let root = CapabilityToken::sign(root_body, &signer)?;
+    assert!(root.verify_signature(&pin)?);
+    assert!(cumulative_approval_delegation_marker(&root.scope)?.is_none());
+    assert!(verify_cumulative_approval_constraints(&root, pins, None)?.is_empty());
+    refused_with(
+        verify_cumulative_approval_constraints(&root, pins, Some(&root)),
+        "direct cumulative approval capability received unexpected root evidence",
+    )?;
+
+    let body = delegated_body(
+        &root,
+        &subject,
+        &delegatee,
+        tool_scope(false, None),
+        &issuer,
+    )?;
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        narrowed_body(&root, body)?,
+        delegator_keys(core::slice::from_ref(&subject_pin)),
+        &signer,
+    )?;
+    assert!(child.verify_signature(&pin)?);
+    assert!(child.attenuation_proof.is_some());
+    child.validate_chain_binding(&anchor)?;
+    assert_eq!(child.expires_at, 1_000);
+    assert!(cumulative_approval_delegation_marker(&child.scope)?.is_none());
+    assert!(child.delegation_chain[0].cumulative_approval.is_none());
+    assert!(child.delegation_chain[0].attenuations.is_empty());
+    assert!(child
+        .scope_attenuations
+        .as_deref()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(verify_cumulative_approval_constraints(&child, pins, Some(&root))?.is_empty());
+
+    // Keep the proof and actual scope fixed. Re-sign the Subject link
+    // only when changing its declaration, then authenticate the outer
+    // envelope independently of local issuance checks.
+    let unreflected = "declared ShortenExpiry step (250) is not reflected in the child; child expires_at 1000 is later than the declared bound";
+    let extended = "attenuation step extends expiry to 1201, beyond parent expires_at 1200";
+    let steps = |new_expires_at| vec![Attenuation::ShortenExpiry { new_expires_at }];
+    for (link_bound, token_bound, refusal) in [
+        (Some(1_000), None, None),
+        (None, Some(1_000), None),
+        (Some(1_100), Some(1_000), None),
+        (Some(250), None, Some(unreflected)),
+        (None, Some(250), Some(unreflected)),
+        (Some(250), Some(1_000), Some(unreflected)),
+        (Some(1_000), Some(250), Some(unreflected)),
+        (Some(1_201), None, Some(extended)),
+        (None, Some(1_201), Some(extended)),
+    ] {
+        let mut candidate = child.clone();
+        let link = &mut candidate.delegation_chain[0];
+        if let Some(bound) = link_bound {
+            link.attenuations = steps(bound);
+            link.signature = sign_wrapped_for_identity(
+                &subject_signer(&subject),
+                &subject_pin,
+                CHIO_DELEGATION_LINK_SCHEMA,
+                &link.body(),
+            )?
+            .0
+            .signature;
+        }
+        assert!(link.verify_signature(&subject_pin)?);
+        candidate.scope_attenuations = token_bound.map(steps);
+        candidate.signature = sign_wrapped_for_identity(
+            &signer,
+            &pin,
+            CHIO_CAPABILITY_SCHEMA,
+            &candidate.signing_body(),
+        )?
+        .0
+        .signature;
+        assert!(candidate.verify_signature(&pin)?);
+        candidate.validate_chain_binding(&anchor)?;
+        let result = verify_cumulative_approval_constraints(&candidate, pins, Some(&root));
+        if let Some(reason) = refusal {
+            refused_with(result, reason)?;
+        } else {
+            assert!(result?.is_empty());
+        }
+    }
+    Ok(())
+}

@@ -466,7 +466,21 @@ fn caller_root_binds_to_the_presented_sender_key() {
 
 #[test]
 fn delegated_token_is_not_a_root() {
-    let mut fixture = Fixture::new();
+    // Permit the exact hop under this test's signed ceiling and root scope.
+    // The otherwise consistent direct root must fail only after linking.
+    let mut search = grant("search");
+    search.operations.push(Operation::Delegate);
+    let ceiling = scope(vec![search.clone(), grant("get"), grant("update")]);
+    let mut fixture = Fixture::with(
+        |policy| {
+            policy["rules"][0]["ceiling_scope"] = serde_json::to_value(&ceiling).unwrap();
+            policy["rules"][0]["ceiling_scope_hash"] =
+                serde_json::to_value(scope_digest(&ceiling)).unwrap();
+        },
+        |_| {},
+        exchange_keypair(),
+        vec![search],
+    );
     assert_eq!(fixture.check(), Ok(()));
     let mut body = fixture.root.body();
     let parent_hash = scope_hash(&body.scope).unwrap();
