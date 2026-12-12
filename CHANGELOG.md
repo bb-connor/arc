@@ -80,6 +80,9 @@ on `main` for that preview.
   drift onto a new action release or compiler.
 - Hardened the root container image: digest-pinned base images, a non-root
   runtime user, and OCI image labels, matching the sidecar and TEE images.
+- `chio-langgraph`: removed `chio_approval_node` and its helper types. The
+  node proceeded on the graph's resume value without checking the sidecar's
+  stored approval.
 
 ### Documentation
 

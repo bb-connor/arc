@@ -161,35 +161,7 @@ def chio_node(fn, scope: str, budget: dict | None = None, can_delegate: list[str
 
 ### 3.3 Human-in-the-Loop as Approval Guard
 
-LangGraph's `interrupt()` mechanism maps to Chio's approval guard:
-
-```python
-from langgraph.types import interrupt
-from chio_langgraph import chio_approval_node
-
-@chio_approval_node(
-    scope="tools:dangerous",
-    guard="human-approval",
-    # Chio guard config -- who can approve, timeout, escalation
-    approval_config={
-        "approvers": ["admin@example.com"],
-        "timeout_seconds": 3600,
-        "escalation": "deny",  # deny if no approval within timeout
-    },
-)
-async def dangerous_action(state: AgentState, config: RunnableConfig):
-    """This node requires human approval via Chio guard before executing."""
-    # If we reach here, the approval guard passed
-    result = await execute_dangerous_tool(state["action"])
-    return {"result": result}
-```
-
-Under the hood, `chio_approval_node` does:
-
-1. Calls `chio.evaluate()` with the `human-approval` guard
-2. If the guard returns `pending`, calls `interrupt()` to pause the graph
-3. When the graph resumes (human approved), re-evaluates -- guard now passes
-4. If the guard returns `denied` (human rejected or timeout), raises `NodeInterrupt`
+`chio-langgraph` ships no approval node. An earlier `chio_approval_node` wrapper was removed because it took the decision from the graph's resume value and did not check it against the sidecar. A graph that needs human approval submits the invocation at `POST /approvals/submit` and redeems the returned `approval_id` in the body of `POST /v1/evaluate`; see `HUMAN-IN-THE-LOOP-PROTOCOL.md`.
 
 ### 3.4 Multi-Agent Delegation
 
@@ -308,12 +280,10 @@ sdks/python/chio-langgraph/
     node.py                 # chio_node wrapper
     context.py              # ChioNodeContext
     delegation.py           # ChioDelegation, capability narrowing
-    approval.py             # chio_approval_node, guard-to-interrupt bridge
     checkpoint.py           # ChioCheckpointAdapter
   tests/
     test_node_scoping.py
     test_delegation.py
-    test_approval.py
     test_subgraph.py
 ```
 
