@@ -604,6 +604,95 @@ fn genesis_and_pending_rotation_preserve_one_active_signer() {
 }
 
 #[test]
+fn witnessed_rotation_requires_the_policy_that_verified_the_checkpoints() {
+    let fixture = Fixture::new();
+    let policy = fixture.policy();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis);
+    let (checkpoints, commit) = fixture.activation_materials(&[&genesis, &rotation], 1);
+    let events = [genesis, rotation];
+    let commits = [commit];
+    let history = WitnessedActivationSet::verify_complete(&events, &checkpoints, &commits, &policy)
+        .test_unwrap();
+    assert_eq!(history.activation_count(), 1);
+
+    // Reconstruct the policy independently. Identity is the configuration,
+    // not the allocation that verified this history.
+    let state = KeyLogState::replay(&events, &history, &fixture.policy()).test_unwrap();
+    assert_eq!(
+        state.active_signing_key().test_unwrap().key_id,
+        events[1].body.key_id
+    );
+    assert_eq!(state.signing_epoch(), 1);
+
+    let build_policy = |config| {
+        KeyLogPolicy::new(config)
+            .test_unwrap()
+            .with_artifact_time_roots(time_roots())
+            .test_unwrap()
+            .with_auditor_roots(fixture.auditor_public_keys())
+            .test_unwrap()
+    };
+    let changed_operator = build_policy(KeyLogPolicyConfig {
+        operator_key: keypair(11).public_key(),
+        ..fixture.policy_config()
+    });
+    // The new operator cannot authenticate the original checkpoints.
+    assert!(matches!(
+        WitnessedActivationSet::verify_complete(&events, &checkpoints, &commits, &changed_operator),
+        Err(KeyringError::InvalidSignature)
+    ));
+    let changed_role = build_policy(KeyLogPolicyConfig {
+        role: AuthorityRole::Dispatch,
+        ..fixture.policy_config()
+    });
+    let changed_threshold = build_policy(KeyLogPolicyConfig {
+        recovery_threshold: 1,
+        ..fixture.policy_config()
+    });
+    for other in [changed_operator, changed_role, changed_threshold] {
+        assert_eq!(other.log_id(), policy.log_id());
+        assert_eq!(
+            other.witness_roster_binding().test_unwrap(),
+            policy.witness_roster_binding().test_unwrap()
+        );
+        assert_ne!(
+            other.configuration_binding().test_unwrap(),
+            policy.configuration_binding().test_unwrap()
+        );
+        assert!(matches!(
+            KeyLogState::replay(&events, &history, &other),
+            Err(KeyringError::InvalidWitnessActivation)
+        ));
+    }
+}
+
+#[test]
+fn empty_and_genesis_histories_are_bound_to_the_verifying_policy() {
+    let fixture = Fixture::new();
+    let policy = fixture.policy();
+    let other = fixture.policy_without_auditors();
+    let genesis = fixture.genesis();
+    let empty = fixture.history(&[], None);
+    let initial = fixture.history(&[&genesis], None);
+    assert_eq!(empty.activation_count(), 0);
+    assert_eq!(initial.activation_count(), 0);
+    assert!(matches!(
+        KeyLogState::replay([], &empty, &other),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        KeyLogState::replay([&genesis], &initial, &other),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    let state = KeyLogState::replay([&genesis], &initial, &policy).test_unwrap();
+    assert_eq!(
+        state.active_signing_key().test_unwrap().key_id,
+        genesis.body.key_id
+    );
+}
+
+#[test]
 fn witnessed_rotation_uses_signed_commit_time_and_strict_majority() {
     let fixture = Fixture::new();
     let policy = fixture.policy();
