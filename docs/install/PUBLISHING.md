@@ -211,10 +211,10 @@ and enrolled in the project key directory.
 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 7.4). For each release key
 it holds the enrolment statement bytes and the cold project root's SLH-DSA
 signature over that statement's signing wrapper. The release-seal key's
-delegation carries a closed, exact scope set that includes the
-release-manifest schema id, and a verifier refuses a seal by that key over
-any subject outside the set. `TODO(pq-code)`: the exact set, from the card
-that defines release signing. The directory is
+delegation carries the exact scope set `{chio.release-manifest.v1}`, and a
+verifier refuses a seal by that key over any other subject. The cold project
+root signs the directory's enrolment statements itself. `TODO(pq-code)`: the
+Phase C release-signing cards (c8 and later) fix this in code. The directory is
 small enough to verify with OpenSSL 3.5 and `sha256sum` alone.
 `TODO(pq-code)`: the file name and layout, and the enrolment statement
 schemas, from the WS6 release runbook.

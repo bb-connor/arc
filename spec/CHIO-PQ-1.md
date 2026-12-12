@@ -319,7 +319,10 @@ The cold root and the seal keys are SLH-DSA keys. They are not authority roles a
   exact scope set of schema ids. The checkpoint-seal key's set is exactly
   `{chio.checkpoint_statement.v1, chio.key-log.checkpoint.v1}`. A verifier
   refuses a delegation whose set is empty or names any other scope.
-  `TODO(pq-code)`: the release-seal key's scope set (section 9.26).
+  The release-seal key's set is exactly `{chio.release-manifest.v1}`. The
+  project key directory's enrolment statements are signed by the cold
+  project root itself, not by the release-seal key. `TODO(pq-code)`: the
+  Phase C release-signing cards (c8 and later) fix this in code.
 - The sealer rule (section 10.2) applies to each scope separately. The
   sealer takes each head from its own local log: a receipt-log head from the
   local receipt-log store, a key-log head from the local key-log store.
@@ -934,6 +937,9 @@ Where a subsection names no other pin, these general rules are the pin rule.
 These ids are tags. Nothing signs a wrapper under them, they have no row, and
 every role signer refuses them.
 
+- `chio.quorum.roster.v1`: a quorum roster is an unsigned body. Its identity
+  is a digest over the body, and members accept it by signing
+  `chio.quorum.roster-acceptance.v1` (QuorumMember).
 - `chio.finding.effect.fee.v1`, `chio.finding.effect.seller-impair.v1`,
   `chio.finding.effect.challenge-bond.v1`,
   `chio.finding.effect.root-intent.v1`, `chio.finding.effect.retraction.v1`
@@ -981,7 +987,10 @@ These ids have no role, and a verifier refuses them.
 Deleted, never assigned: `chio.frost.authorization.v1`,
 `chio.frost.authorization-slot-checkpoint.v1`, `chio.frost.dkg-package.v1`,
 `chio.frost.dkg-round2-sealed.v1`, `chio.frost.epoch-checkpoint.v1` and
-`chio.frost.roster.v1` (WS3), and
+`chio.frost.roster.v1` (all six deleted by card w2d; replaced by
+`chio.quorum.authorization.v1` and `chio.quorum.roster-acceptance.v1` under
+QuorumMember, the epoch and slot checkpoints under EpochAnchor and
+SlotAnchor, and the unsigned `chio.quorum.roster.v1`), and
 `chio.federation-activation-exchange.v1`,
 `chio.federation-qualification-matrix.v1`, `chio.federation-quorum-report.v1`
 and `chio.federation-reputation-clearing.v1` (the wave that owns
@@ -1495,14 +1504,21 @@ corrected.
 | 19 | `oid4vp-wallet-key-binding` | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
 | 20 | `aws-sdk-link` | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
 | 21 | `TODO(pq-code)`: tag from card a8v (specified, not built) | Kubernetes admission webhook: the API server connects with TLS 1.3 to a certificate the operator supplies; the webhook refuses to start without one | Kubernetes |
-| 22 | `TODO(pq-code)`: tag from card a7i | Trust service web listener (`chio trust serve --web-listen`): TLS 1.3 with a hybrid ML-KEM key exchange and a classical WebPKI certificate, because browsers, wallets and third-party clients cannot speak the Chio profile. It serves only the routes card a7i lists. No operator write, admin, kernel-host, peer or metrics route is served there. Off unless `--web-listen` is given | WebPKI; closes when browsers accept ML-DSA certificates |
-| 23 | `TODO(pq-code)`: tag from card w2b | External DID resolvers reading `did:chio` documents: the verification method is a `JsonWebKey` with the JOSE `AKP` key type and `alg` `ML-DSA-87`. A resolver that does not know `AKP` fails closed and gets no key | Third-party DID resolvers; closes for each resolver when it supports `AKP` |
+| 22 | `webpki-public` | Trust service web listener (`chio trust serve --web-listen`): TLS 1.3 with a hybrid ML-KEM key exchange and a classical WebPKI certificate, because browsers, wallets and third-party clients cannot speak the Chio profile. It serves only the routes card a7i lists. No operator write, admin, kernel-host, peer or metrics route is served there. Off unless `--web-listen` is given | WebPKI; closes when browsers accept ML-DSA certificates |
+| 23 | `TODO(pq-code)`: tag pending (proposed `did-resolver-external`) | External DID resolvers reading `did:chio` documents: the verification method is a `JsonWebKey` with the JOSE `AKP` key type and `alg` `ML-DSA-87`. A resolver that does not know `AKP` fails closed and gets no key | Third-party DID resolvers; closes for each resolver when it supports `AKP` |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
 
-The P-384 leaf keys of row 12 are the only classical private keys Chio holds.
-The iroh endpoint key of row 11 is an addressing label with no security
+Chio holds exactly three classical private keys, and signs no Chio-native
+artifact with any of them:
+
+- the P-384 leaf keys of browser-facing listeners (row 12);
+- the secp256k1 chain-account key that signs `release` and `anchor`
+  transactions (row 1);
+- the iroh Ed25519 endpoint key (row 11).
+
+Chio holds no Solana key. The iroh endpoint key of row 11 is an addressing label with no security
 weight: peers authenticate with an ML-DSA-87 signature over the TLS exporter
 (`PeerAuthV1`) before any application data, and `PeerAuthV1` gates every iroh
 lane, gossip and blobs included. A lane that cannot be gated is not offered.
