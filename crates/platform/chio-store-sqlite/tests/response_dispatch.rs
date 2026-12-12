@@ -26,6 +26,9 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[path = "response_dispatch/replay_and_recovery.rs"]
+mod replay_and_recovery;
+
 #[path = "response_dispatch/scheduler_lease.rs"]
 mod scheduler_lease;
 
@@ -1006,5 +1009,3 @@ fn scheduled_response_cas_sequences_one_fence_and_rejects_forged_mutation_fences
         lifted
     );
 }
-
-include!("response_dispatch_tail.inc");
