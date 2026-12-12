@@ -70,8 +70,6 @@ pub mod compliance_score;
 #[cfg(not(loom))]
 pub mod cost_attribution;
 #[cfg(not(loom))]
-pub mod custody;
-#[cfg(not(loom))]
 pub mod dispatch_status;
 #[cfg(not(loom))]
 pub mod dpop;
@@ -469,8 +467,6 @@ pub use cost_attribution::{
     CostAttributionReport, CostAttributionSummary, LeafCostAttributionRow, RootCostAttributionRow,
     MAX_COST_ATTRIBUTION_LIMIT,
 };
-#[cfg(not(loom))]
-pub use custody::PasskeyCapabilityVerifier;
 #[cfg(not(loom))]
 pub use dpop::{
     is_supported_dpop_schema, verify_dpop_proof_stateless, DpopConfig, DpopNonceStore, DpopProof,
