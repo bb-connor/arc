@@ -495,21 +495,14 @@ impl ChioKernel {
                     continue;
                 }
             };
-            let governed_call_chain_receipt_evidence = match self
-                .governed_call_chain_receipt_evidence(
-                    request,
-                    cap,
-                    None,
-                    validated_governed_admission
-                        .as_ref()
-                        .and_then(|admission| admission.call_chain_proof.clone()),
-                ) {
-                Ok(evidence) => evidence,
-                Err(error) => {
-                    governed_error.get_or_insert(error);
-                    continue;
-                }
-            };
+            let governed_call_chain_receipt_evidence =
+                match self.governed_call_chain_receipt_evidence(request, cap, None) {
+                    Ok(evidence) => evidence,
+                    Err(error) => {
+                        governed_error.get_or_insert(error);
+                        continue;
+                    }
+                };
             let no_budget_mutation = PreExecutionBudgetMutation::None;
             let mut guard_drop_guard = PostAdmissionDropGuard::new(
                 self,

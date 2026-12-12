@@ -18,7 +18,6 @@ fn governed_call_chain_provenance(
         return GovernedCallChainProvenance::asserted(context);
     };
 
-    let upstream_proof = evidence.upstream_proof.clone();
     let mut evidence_sources = Vec::new();
 
     if evidence.local_parent_request_id.as_deref() == Some(context.parent_request_id.as_str()) {
@@ -36,33 +35,12 @@ fn governed_call_chain_provenance(
     if evidence.capability_origin_subject.as_deref() == Some(context.origin_subject.as_str()) {
         evidence_sources.push(GovernedCallChainEvidenceSource::CapabilityOriginSubject);
     }
-    if upstream_proof.is_some() {
-        evidence_sources.push(GovernedCallChainEvidenceSource::UpstreamDelegatorProof);
-    }
 
-    let mut provenance = GovernedCallChainProvenance::new(
-        context,
-        if upstream_proof.is_some() {
-            GovernedProvenanceEvidenceClass::Verified
-        } else if evidence_sources.is_empty() {
-            GovernedProvenanceEvidenceClass::Asserted
-        } else {
-            GovernedProvenanceEvidenceClass::Observed
-        },
-    )
-    .with_evidence_sources(evidence_sources);
-
-    if let Some(upstream_proof) = upstream_proof {
-        provenance = provenance.with_upstream_proof(upstream_proof);
+    if evidence_sources.is_empty() {
+        GovernedCallChainProvenance::asserted(context)
+    } else {
+        GovernedCallChainProvenance::observed(context).with_evidence_sources(evidence_sources)
     }
-    if let Some(continuation_token_id) = evidence.continuation_token_id {
-        provenance = provenance.with_continuation_token_id(continuation_token_id);
-    }
-    if let Some(session_anchor_id) = evidence.session_anchor_id {
-        provenance = provenance.with_session_anchor_id(session_anchor_id);
-    }
-
-    provenance
 }
 
 fn governed_transaction_diagnostics(
@@ -708,8 +686,8 @@ pub(crate) fn receipt_attribution_metadata(
 ) -> Result<Option<serde_json::Value>, KernelError> {
     Ok(Some(serde_json::json!({
         "attribution": ReceiptAttributionMetadata {
-            subject_key: capability.subject.id().to_hex(),
-            issuer_key: capability.issuer.id().to_hex(),
+            subject_key: capability.subject.to_hex(),
+            issuer_key: capability.issuer.to_hex(),
             delegation_depth: checked_receipt_count(capability.delegation_chain.len(), "delegation depth")?,
             grant_index: matched_grant_index.map(u32::try_from).transpose().map_err(|_| KernelError::ReceiptSigningFailed("grant index exceeds receipt range".into()))?,
         }

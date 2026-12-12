@@ -642,15 +642,7 @@ pub(crate) struct ReceiptContent {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ValidatedGovernedCallChainProof {
-    upstream_proof: Option<chio_core::capability::governance::GovernedUpstreamCallChainProof>,
-    continuation_token_id: Option<String>,
-    session_anchor_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Default)]
 pub(crate) struct ValidatedGovernedAdmission {
-    call_chain_proof: Option<ValidatedGovernedCallChainProof>,
     verified_runtime_attestation: Option<VerifiedRuntimeAttestationRecord>,
     verified_payee_binding: Option<VerifiedGovernedPayeeBinding>,
     approval_reservation: Option<VerifiedApprovalReservation>,
@@ -811,12 +803,14 @@ impl VerifiedGovernedPayeeBinding {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) enum LocalReceiptArtifact {
     Tool(Box<chio_core::receipt::body::ChioReceipt>),
     Child(Box<chio_core::receipt::lineage::ChildRequestReceipt>),
 }
 
+#[cfg(test)]
 impl LocalReceiptArtifact {
     /// Parent receipts may use an independently installed historical Receipt
     /// key. A carried child key identifies which pin to check.
@@ -850,19 +844,6 @@ impl LocalReceiptArtifact {
                 ))
             }),
         }
-    }
-
-    fn artifact_hash(&self) -> Result<String, KernelError> {
-        let canonical = match self {
-            Self::Tool(receipt) => canonical_json_bytes(receipt),
-            Self::Child(receipt) => canonical_json_bytes(receipt),
-        }
-        .map_err(|error| {
-            KernelError::GovernedTransactionDenied(format!(
-                "failed to hash governed call_chain parent receipt: {error}"
-            ))
-        })?;
-        Ok(sha256_hex(&canonical))
     }
 }
 

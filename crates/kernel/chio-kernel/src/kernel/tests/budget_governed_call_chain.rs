@@ -496,14 +496,74 @@ fn governed_call_chain_receipt_observes_capability_lineage_subjects() {
     let _ = std::fs::remove_file(path);
 }
 
+const RETIRED_REASON: &str = "retired governed call_chain proof is not accepted";
+
+fn assert_retired_at_both_boundaries(
+    kernel: &ChioKernel,
+    request: &ToolCallRequest,
+    parent_context: Option<&chio_core::session::OperationContext>,
+) {
+    let snapshot = kernel.authority_snapshot();
+    let cap = &request.capability;
+    let grant = cap.scope.grants.first().expect("matching grant");
+    assert!(matches!(
+        kernel.validate_governed_transaction_pure(
+            request,
+            cap,
+            grant,
+            GovernedValidationContext {
+                snapshot: &snapshot,
+                parent_context,
+                now: current_unix_timestamp(),
+            },
+        ),
+        Err(KernelError::GovernedTransactionDenied(reason)) if reason == RETIRED_REASON
+    ));
+    assert!(matches!(
+        kernel.governed_call_chain_receipt_evidence(request, cap, parent_context),
+        Err(KernelError::GovernedTransactionDenied(reason)) if reason == RETIRED_REASON
+    ));
+}
+
+fn assert_retired_denial(response: &crate::ToolCallResponse) {
+    let expected = format!("governed transaction denied: {RETIRED_REASON}");
+    assert_eq!(response.verdict, Verdict::Deny);
+    assert_eq!(
+        response.denial_code,
+        Some(crate::ClientDenialCode::GovernedTransactionDenied)
+    );
+    assert_eq!(response.reason.as_deref(), Some(expected.as_str()));
+    assert!(
+        matches!(response.receipt.decision.as_ref(), Some(Decision::Deny { reason, .. }) if reason == &expected)
+    );
+    assert!(response.output.is_none());
+    assert!(response.execution_nonce.is_none());
+    if let Some(chain) = response
+        .receipt
+        .metadata
+        .as_ref()
+        .and_then(|m| m.pointer("/governed_transaction/call_chain"))
+    {
+        for retired in ["upstreamProof", "continuationTokenId", "sessionAnchorId"] {
+            assert!(chain.get(retired).is_none());
+        }
+        assert_ne!(chain["evidenceClass"], "verified");
+    }
+}
+
 #[test]
-fn governed_call_chain_receipt_verifies_signed_upstream_delegator_proof() {
+fn retired_upstream_proof_cannot_downgrade_to_observed_delegation() {
     let path = unique_receipt_db_path("chio-kernel-call-chain-upstream-proof");
     let seed_store = SqliteReceiptStore::open(&path).unwrap();
     let mut kernel = make_kernel(make_config());
     let root_kp = make_keypair();
     let child_kp = make_keypair();
-    kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
+    let calls = std::sync::Arc::new(AtomicU64::new(0));
+    kernel.register_tool_server(Box::new(SideEffectServer::new(
+        "srv-echo",
+        vec!["delegate"],
+        calls.clone(),
+    )));
 
     let mut root_grant = make_grant("srv-echo", "delegate");
     root_grant.operations.push(Operation::Delegate);
@@ -547,7 +607,7 @@ fn governed_call_chain_receipt_verifies_signed_upstream_delegator_proof() {
         origin_subject: root_subject.clone(),
         delegator_subject: root_subject,
     };
-    let mut intent = GovernedTransactionIntent {
+    let intent = GovernedTransactionIntent {
         id: "intent-upstream-proof".to_string(),
         server_id: "srv-echo".to_string(),
         tool_name: "delegate".to_string(),
@@ -561,66 +621,56 @@ fn governed_call_chain_receipt_verifies_signed_upstream_delegator_proof() {
         context: Some(serde_json::json!({ "workflow": "delegated-proof" })),
         body: Default::default(),
     };
-    let upstream_proof =
-        make_governed_upstream_call_chain_proof(&root_kp, &child_kp.public_key(), &call_chain);
-    attach_governed_upstream_call_chain_proof(&mut intent, &upstream_proof);
 
-    let response = kernel
-        .evaluate_tool_call_blocking(&ToolCallRequest {
-            request_id: "req-governed-upstream-proof".to_string(),
-            capability: delegated_capability,
-            tool_name: "delegate".to_string(),
-            server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().id().to_hex(),
-            arguments: serde_json::json!({ "stage": "delegated" }),
-            dpop_proof: None,
-            execution_nonce: None,
-            governed_intent: Some(intent),
-            approval_token: None,
-            approval_tokens: Vec::new(),
-            threshold_approval_proposal: None,
-            supplemental_authorization: None,
-            model_metadata: None,
-            federated_origin_kernel_id: None,
-            declassification_grant: None,
-        })
+    // Reproduce the old wire shape with an unrelated signature from the issued
+    // capability. No retired signing or verification API is needed for refusal.
+    let now = current_unix_timestamp();
+    let legacy = serde_json::json!({
+        "signer": root_kp.public_key(),
+        "subject": child_kp.public_key(),
+        "chainId": call_chain.chain_id,
+        "parentRequestId": call_chain.parent_request_id,
+        "parentReceiptId": call_chain.parent_receipt_id,
+        "originSubject": call_chain.origin_subject,
+        "delegatorSubject": call_chain.delegator_subject,
+        "issuedAt": now,
+        "expiresAt": now + 300,
+        "signature": delegated_capability.signature,
+    });
+    let mut wrong_subject = legacy.clone();
+    wrong_subject["subject"] = serde_json::json!(make_keypair().public_key());
+    let mut untrusted = legacy.clone();
+    untrusted["signer"] = serde_json::json!(make_keypair().public_key());
+    let mut unsigned = legacy.clone();
+    unsigned
+        .as_object_mut()
+        .unwrap()
+        .remove("signature")
         .unwrap();
-
-    assert_eq!(
-        response.verdict,
-        Verdict::Allow,
-        "unexpected deny reason: {:?}",
-        response.reason
-    );
-    let governed = response
-        .receipt
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get("governed_transaction"))
-        .expect("allow receipt should carry governed transaction metadata");
-    assert_eq!(governed["call_chain"]["evidenceClass"], "verified");
-    assert_eq!(
-        governed["call_chain"]["evidenceSources"],
-        serde_json::json!([
-            "capability_delegator_subject",
-            "capability_origin_subject",
-            "upstream_delegator_proof"
-        ])
-    );
-    assert_eq!(
-        governed["call_chain"]["upstreamProof"]["signer"],
-        serde_json::Value::String(root_kp.public_key().to_text())
-    );
-    assert_eq!(
-        governed["call_chain"]["upstreamProof"]["subject"],
-        serde_json::Value::String(child_kp.public_key().to_text())
-    );
-
+    for (index, presented) in [legacy, wrong_subject, untrusted, unsigned]
+        .into_iter()
+        .enumerate()
+    {
+        let mut request = make_request_with_arguments(
+            &format!("req-proof-{index}"),
+            &delegated_capability,
+            "delegate",
+            "srv-echo",
+            serde_json::json!({"stage":"delegated"}),
+        );
+        let mut candidate = intent.clone();
+        candidate.context.as_mut().unwrap()["callChainUpstreamProof"] = presented;
+        request.governed_intent = Some(candidate);
+        assert_retired_at_both_boundaries(&kernel, &request, None);
+        let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+        assert_retired_denial(&response);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
     let _ = std::fs::remove_file(path);
 }
 
 #[test]
-fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_order() {
+fn governed_call_chain_receipt_follows_asserted_observed_execution_order() {
     let mut asserted_kernel = make_kernel(make_config());
     let asserted_agent_kp = make_keypair();
     asserted_kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
@@ -666,6 +716,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
             declassification_grant: None,
         })
         .unwrap();
+    assert_eq!(asserted_response.verdict, Verdict::Allow);
     let asserted_governed = asserted_response
         .receipt
         .metadata
@@ -674,7 +725,9 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
         .expect("asserted receipt should carry governed transaction metadata");
     assert_eq!(asserted_governed["call_chain"]["evidenceClass"], "asserted");
     assert!(asserted_governed["call_chain"]["evidenceSources"].is_null());
-    assert!(asserted_governed["call_chain"]["upstreamProof"].is_null());
+    for retired in ["upstreamProof", "continuationTokenId", "sessionAnchorId"] {
+        assert!(asserted_governed["call_chain"].get(retired).is_none());
+    }
 
     let mut observed_kernel = make_kernel(make_config());
     let observed_agent_kp = make_keypair();
@@ -733,6 +786,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
             declassification_grant: None,
         })
         .unwrap();
+    assert_eq!(observed_response.verdict, Verdict::Allow);
     let observed_governed = observed_response
         .receipt
         .metadata
@@ -744,320 +798,9 @@ fn governed_call_chain_receipt_follows_asserted_observed_verified_execution_orde
         observed_governed["call_chain"]["evidenceSources"],
         serde_json::json!(["local_parent_receipt_linkage"])
     );
-    assert!(observed_governed["call_chain"]["upstreamProof"].is_null());
-
-    let path = unique_receipt_db_path("chio-kernel-call-chain-execution-order");
-    let seed_store = SqliteReceiptStore::open(&path).unwrap();
-    let mut verified_kernel = make_kernel(make_config());
-    let root_kp = make_keypair();
-    let child_kp = make_keypair();
-    verified_kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
-
-    let mut root_grant = make_grant("srv-echo", "delegate");
-    root_grant.operations.push(Operation::Delegate);
-    let root_scope = make_scope(vec![root_grant]);
-    let root_capability = make_capability(&verified_kernel, &root_kp, root_scope.clone(), 300);
-    seed_store
-        .record_capability_snapshot(&root_capability, None)
-        .unwrap();
-    drop(seed_store);
-    verified_kernel
-        .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
-        .unwrap();
-    set_capability_trust_root_for_scope(&verified_kernel, &root_scope);
-    verified_kernel
-        .register_budget_parent(root_capability.id.clone(), 10_000)
-        .unwrap();
-
-    let child_scope = make_scope(vec![make_grant("srv-echo", "delegate")]);
-    let link = make_chain_bound_delegation_link(
-        &root_capability.id,
-        &root_kp,
-        &child_kp.public_key(),
-        &root_scope,
-        current_unix_timestamp(),
-    );
-    let delegated_capability = make_chain_bound_capability(
-        &verified_kernel,
-        "cap-governed-execution-order",
-        child_kp.public_key(),
-        child_scope,
-        vec![link],
-        &root_scope,
-        None,
-    );
-
-    let root_subject = root_kp.public_key().id().to_hex();
-    let call_chain = GovernedCallChainContext {
-        chain_id: "chain-verified-order".to_string(),
-        parent_request_id: "req-upstream-verified-order".to_string(),
-        parent_receipt_id: Some("rc-upstream-verified-order".to_string()),
-        origin_subject: root_subject.clone(),
-        delegator_subject: root_subject,
-    };
-    let mut verified_intent = GovernedTransactionIntent {
-        id: "intent-verified-order".to_string(),
-        server_id: "srv-echo".to_string(),
-        tool_name: "delegate".to_string(),
-        purpose: "upgrade delegated context with signed upstream provenance".to_string(),
-        max_amount: None,
-        commerce: None,
-        metered_billing: None,
-        runtime_attestation: None,
-        call_chain: Some(call_chain.clone()),
-        autonomy: None,
-        context: None,
-        body: Default::default(),
-    };
-    let upstream_proof =
-        make_governed_upstream_call_chain_proof(&root_kp, &child_kp.public_key(), &call_chain);
-    attach_governed_upstream_call_chain_proof(&mut verified_intent, &upstream_proof);
-
-    let verified_response = verified_kernel
-        .evaluate_tool_call_blocking(&ToolCallRequest {
-            request_id: "req-governed-verified-order".to_string(),
-            capability: delegated_capability,
-            tool_name: "delegate".to_string(),
-            server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().id().to_hex(),
-            arguments: serde_json::json!({ "stage": "verified" }),
-            dpop_proof: None,
-            execution_nonce: None,
-            governed_intent: Some(verified_intent),
-            approval_token: None,
-            approval_tokens: Vec::new(),
-            threshold_approval_proposal: None,
-            supplemental_authorization: None,
-            model_metadata: None,
-            federated_origin_kernel_id: None,
-            declassification_grant: None,
-        })
-        .unwrap();
-    let verified_governed = verified_response
-        .receipt
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get("governed_transaction"))
-        .expect("verified receipt should carry governed transaction metadata");
-    assert_eq!(verified_governed["call_chain"]["evidenceClass"], "verified");
-    assert_eq!(
-        verified_governed["call_chain"]["evidenceSources"],
-        serde_json::json!([
-            "capability_delegator_subject",
-            "capability_origin_subject",
-            "upstream_delegator_proof"
-        ])
-    );
-    assert_eq!(
-        verified_governed["call_chain"]["upstreamProof"]["signer"],
-        serde_json::Value::String(root_kp.public_key().to_text())
-    );
-
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn governed_request_rejects_upstream_call_chain_proof_subject_mismatch() {
-    let path = unique_receipt_db_path("chio-kernel-call-chain-upstream-proof-subject-mismatch");
-    let seed_store = SqliteReceiptStore::open(&path).unwrap();
-    let mut kernel = make_kernel(make_config());
-    let root_kp = make_keypair();
-    let child_kp = make_keypair();
-    kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
-
-    let mut root_grant = make_grant("srv-echo", "delegate");
-    root_grant.operations.push(Operation::Delegate);
-    let root_scope = make_scope(vec![root_grant]);
-    let root_capability = make_capability(&kernel, &root_kp, root_scope.clone(), 300);
-    seed_store
-        .record_capability_snapshot(&root_capability, None)
-        .unwrap();
-    drop(seed_store);
-    kernel
-        .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
-        .unwrap();
-
-    set_capability_trust_root_for_scope(&kernel, &root_scope);
-    kernel
-        .register_budget_parent(root_capability.id.clone(), 10_000)
-        .unwrap();
-    let child_scope = make_scope(vec![make_grant("srv-echo", "delegate")]);
-    let link = make_chain_bound_delegation_link(
-        &root_capability.id,
-        &root_kp,
-        &child_kp.public_key(),
-        &root_scope,
-        current_unix_timestamp(),
-    );
-    let delegated_capability = make_chain_bound_capability(
-        &kernel,
-        "cap-governed-upstream-proof-subject-mismatch",
-        child_kp.public_key(),
-        child_scope,
-        vec![link],
-        &root_scope,
-        None,
-    );
-
-    let root_subject = root_kp.public_key().id().to_hex();
-    let call_chain = GovernedCallChainContext {
-        chain_id: "chain-upstream-proof-subject-mismatch".to_string(),
-        parent_request_id: "req-upstream-proof-subject-parent".to_string(),
-        parent_receipt_id: Some("rc-upstream-proof-subject-parent".to_string()),
-        origin_subject: root_subject.clone(),
-        delegator_subject: root_subject,
-    };
-    let wrong_subject = make_keypair();
-    let mut intent = GovernedTransactionIntent {
-        id: "intent-upstream-proof-subject-mismatch".to_string(),
-        server_id: "srv-echo".to_string(),
-        tool_name: "delegate".to_string(),
-        purpose: "continue delegated workflow with mismatched proof subject".to_string(),
-        max_amount: None,
-        commerce: None,
-        metered_billing: None,
-        runtime_attestation: None,
-        call_chain: Some(call_chain.clone()),
-        autonomy: None,
-        context: Some(serde_json::json!({ "workflow": "delegated-proof" })),
-        body: Default::default(),
-    };
-    let upstream_proof =
-        make_governed_upstream_call_chain_proof(&root_kp, &wrong_subject.public_key(), &call_chain);
-    attach_governed_upstream_call_chain_proof(&mut intent, &upstream_proof);
-
-    let response = kernel
-        .evaluate_tool_call_blocking(&ToolCallRequest {
-            request_id: "req-governed-upstream-proof-subject-mismatch".to_string(),
-            capability: delegated_capability,
-            tool_name: "delegate".to_string(),
-            server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().id().to_hex(),
-            arguments: serde_json::json!({ "stage": "delegated" }),
-            dpop_proof: None,
-            execution_nonce: None,
-            governed_intent: Some(intent),
-            approval_token: None,
-            approval_tokens: Vec::new(),
-            threshold_approval_proposal: None,
-            supplemental_authorization: None,
-            model_metadata: None,
-            federated_origin_kernel_id: None,
-            declassification_grant: None,
-        })
-        .unwrap();
-
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.reason.as_deref().is_some_and(|reason| {
-        reason.contains("call_chain upstream proof subject")
-            && reason.contains("capability subject")
-    }));
-
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn governed_request_refuses_an_upstream_proof_self_signed_by_an_untrusted_key() {
-    let path = unique_receipt_db_path(
-        "chio-kernel-call-chain-upstream-proof-subject-mismatch-untrusted-signer",
-    );
-    let seed_store = SqliteReceiptStore::open(&path).unwrap();
-    let mut kernel = make_kernel(make_config());
-    let root_kp = make_keypair();
-    let child_kp = make_keypair();
-    kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
-
-    let mut root_grant = make_grant("srv-echo", "delegate");
-    root_grant.operations.push(Operation::Delegate);
-    let root_scope = make_scope(vec![root_grant]);
-    let root_capability = make_capability(&kernel, &root_kp, root_scope.clone(), 300);
-    seed_store
-        .record_capability_snapshot(&root_capability, None)
-        .unwrap();
-    drop(seed_store);
-    kernel
-        .set_receipt_store(Box::new(SqliteReceiptStore::open(&path).unwrap()))
-        .unwrap();
-
-    set_capability_trust_root_for_scope(&kernel, &root_scope);
-    kernel
-        .register_budget_parent(root_capability.id.clone(), 10_000)
-        .unwrap();
-    let child_scope = make_scope(vec![make_grant("srv-echo", "delegate")]);
-    let link = make_chain_bound_delegation_link(
-        &root_capability.id,
-        &root_kp,
-        &child_kp.public_key(),
-        &root_scope,
-        current_unix_timestamp(),
-    );
-    let delegated_capability = make_chain_bound_capability(
-        &kernel,
-        "cap-governed-upstream-proof-untrusted-signer",
-        child_kp.public_key(),
-        child_scope,
-        vec![link],
-        &root_scope,
-        None,
-    );
-
-    let root_subject = root_kp.public_key().id().to_hex();
-    let call_chain = GovernedCallChainContext {
-        chain_id: "chain-upstream-proof-untrusted-signer".to_string(),
-        parent_request_id: "req-upstream-proof-subject-parent".to_string(),
-        parent_receipt_id: Some("rc-upstream-proof-subject-parent".to_string()),
-        origin_subject: root_subject.clone(),
-        delegator_subject: root_subject,
-    };
-    let untrusted_signer = make_keypair();
-    let mut intent = GovernedTransactionIntent {
-        id: "intent-upstream-proof-untrusted-signer".to_string(),
-        server_id: "srv-echo".to_string(),
-        tool_name: "delegate".to_string(),
-        purpose: "continue delegated workflow with mismatched proof subject".to_string(),
-        max_amount: None,
-        commerce: None,
-        metered_billing: None,
-        runtime_attestation: None,
-        call_chain: Some(call_chain.clone()),
-        autonomy: None,
-        context: Some(serde_json::json!({ "workflow": "delegated-proof" })),
-        body: Default::default(),
-    };
-    let upstream_proof = make_governed_upstream_call_chain_proof(
-        &untrusted_signer,
-        &child_kp.public_key(),
-        &call_chain,
-    );
-    attach_governed_upstream_call_chain_proof(&mut intent, &upstream_proof);
-
-    let response = kernel
-        .evaluate_tool_call_blocking(&ToolCallRequest {
-            request_id: "req-governed-upstream-proof-untrusted-signer".to_string(),
-            capability: delegated_capability,
-            tool_name: "delegate".to_string(),
-            server_id: "srv-echo".to_string(),
-            agent_id: child_kp.public_key().id().to_hex(),
-            arguments: serde_json::json!({ "stage": "delegated" }),
-            dpop_proof: None,
-            execution_nonce: None,
-            governed_intent: Some(intent),
-            approval_token: None,
-            approval_tokens: Vec::new(),
-            threshold_approval_proposal: None,
-            supplemental_authorization: None,
-            model_metadata: None,
-            federated_origin_kernel_id: None,
-            declassification_grant: None,
-        })
-        .unwrap();
-
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.reason.as_deref().is_some_and(|reason| reason.contains(
-        "governed call_chain upstream proof signer does not match the validated capability delegation source"
-    )));
-
-    let _ = std::fs::remove_file(path);
+    for retired in ["upstreamProof", "continuationTokenId", "sessionAnchorId"] {
+        assert!(observed_governed["call_chain"].get(retired).is_none());
+    }
 }
 
 #[test]

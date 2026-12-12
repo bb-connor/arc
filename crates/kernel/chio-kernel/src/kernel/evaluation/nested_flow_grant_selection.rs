@@ -90,14 +90,8 @@ impl ChioKernel {
                 }
             };
             let governed_call_chain_receipt_evidence = match self
-                .governed_call_chain_receipt_evidence(
-                    request,
-                    cap,
-                    Some(parent_context),
-                    validated_governed_admission
-                        .as_ref()
-                        .and_then(|admission| admission.call_chain_proof.clone()),
-                ) {
+                .governed_call_chain_receipt_evidence(request, cap, Some(parent_context))
+            {
                 Ok(evidence) => evidence,
                 Err(error) => {
                     governed_error.get_or_insert(error);

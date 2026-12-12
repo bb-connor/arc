@@ -4,32 +4,80 @@ use crate::*;
 use chio_core::capability::{
     governance::{
         GovernedCallChainContext, GovernedCallChainEvidenceSource, GovernedProvenanceEvidenceClass,
-        GovernedTransactionIntent, GovernedUpstreamCallChainProof,
-        GovernedUpstreamCallChainProofBody,
+        GovernedTransactionIntent,
     },
     runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence},
-    scope::ChioScope,
+    scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
     trust_policy::{AttestationTrustPolicy, AttestationTrustRule},
 };
-use chio_core::crypto::sha256_hex;
+use chio_core::crypto::{sha256_hex, AuthorityRole, RoleSigner};
+use std::sync::Arc;
 
 fn test_capability() -> CapabilityToken {
-    let keypair = Keypair::generate();
-    CapabilityToken::sign(
+    test_capability_with_scope(ChioScope::default())
+}
+
+fn test_capability_with_scope(scope: ChioScope) -> CapabilityToken {
+    let issuer = Keypair::generate();
+    let pinned = issuer.public_key();
+    let subject = Keypair::generate().public_key().id();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+    let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-test".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
-            scope: ChioScope::default(),
+            issuer: pinned.id(),
+            subject,
+            scope,
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &signer,
     )
-    .expect("test capability should sign")
+    .expect("test capability should sign");
+    assert!(capability
+        .verify_signature(&pinned)
+        .expect("verify test capability"));
+    capability
+}
+
+#[test]
+fn receipt_attribution_records_distinct_capability_ids_and_matched_grant() {
+    let grant = |tool_name: &str| ToolGrant {
+        server_id: "srv-pay".to_string(),
+        tool_name: tool_name.to_string(),
+        operations: vec![Operation::Invoke],
+        constraints: Vec::new(),
+        max_invocations: None,
+        max_cost_per_invocation: None,
+        max_total_cost: None,
+        dpop_required: None,
+    };
+    let capability = test_capability_with_scope(ChioScope {
+        grants: vec![grant("quote"), grant("charge")],
+        ..ChioScope::default()
+    });
+    assert_ne!(capability.subject, capability.issuer);
+    let matched = capability
+        .scope
+        .grants
+        .iter()
+        .position(|grant| grant.server_id == "srv-pay" && grant.tool_name == "charge")
+        .expect("charge grant");
+    let metadata = receipt_attribution_metadata(&capability, Some(matched))
+        .expect("attribution should build")
+        .expect("attribution should be present");
+    assert_eq!(
+        metadata["attribution"],
+        serde_json::json!({
+            "subject_key": capability.subject.to_hex(),
+            "issuer_key": capability.issuer.to_hex(),
+            "delegation_depth": 0,
+            "grant_index": 1,
+        })
+    );
 }
 
 fn trusted_attestation_trust_policy() -> AttestationTrustPolicy {
@@ -119,16 +167,13 @@ fn authenticated_runtime_attestation_record(
     policy: &AttestationTrustPolicy,
 ) -> chio_appraisal::VerifiedRuntimeAttestationRecord {
     let authority = Keypair::generate();
+    let pinned = authority.public_key();
+    let signer = RoleSigner::new(AuthorityRole::AttestationAuthority, Arc::new(authority));
     let envelope =
-        chio_core::receipt::lineage::SignedExportEnvelope::sign(evidence.clone(), &authority)
+        chio_core::receipt::lineage::SignedExportEnvelope::sign(evidence.clone(), &signer)
             .expect("test authority signs the complete attestation evidence");
-    chio_appraisal::verify_signed_runtime_attestation_record(
-        &envelope,
-        &authority.public_key(),
-        Some(policy),
-        150,
-    )
-    .expect("record is authenticated by the independently pinned test authority")
+    chio_appraisal::verify_signed_runtime_attestation_record(&envelope, &pinned, Some(policy), 150)
+        .expect("record is authenticated by the independently pinned test authority")
 }
 
 #[test]
@@ -257,9 +302,6 @@ fn governed_request_metadata_marks_matching_local_call_chain_evidence_as_observe
             local_parent_receipt_id: Some("rcpt-parent-2".to_string()),
             capability_delegator_subject: Some("subject-delegator".to_string()),
             capability_origin_subject: Some("subject-origin".to_string()),
-            upstream_proof: None,
-            continuation_token_id: None,
-            session_anchor_id: None,
         }));
 
     let metadata = governed_request_metadata(&request, None, 0)
@@ -286,13 +328,16 @@ fn governed_request_metadata_marks_matching_local_call_chain_evidence_as_observe
         ]
     );
     assert_eq!(provenance.into_inner(), call_chain);
+    let wire = &metadata["governed_transaction"]["call_chain"];
+    assert_eq!(wire["evidenceClass"], serde_json::json!("observed"));
+    for field in ["upstreamProof", "continuationTokenId", "sessionAnchorId"] {
+        assert!(wire.get(field).is_none(), "unexpected {field}");
+    }
     assert!(metadata.get("governed_transaction_diagnostics").is_none());
 }
 
 #[test]
-fn governed_request_metadata_marks_validated_upstream_call_chain_proof_as_verified() {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
+fn governed_request_metadata_keeps_mismatched_local_evidence_asserted() {
     let call_chain = GovernedCallChainContext {
         chain_id: "chain-verified".to_string(),
         parent_request_id: "req-parent-verified".to_string(),
@@ -300,21 +345,6 @@ fn governed_request_metadata_marks_validated_upstream_call_chain_proof_as_verifi
         origin_subject: "subject-origin".to_string(),
         delegator_subject: "subject-delegator".to_string(),
     };
-    let upstream_proof = GovernedUpstreamCallChainProof::sign(
-        GovernedUpstreamCallChainProofBody {
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: call_chain.chain_id.clone(),
-            parent_request_id: call_chain.parent_request_id.clone(),
-            parent_receipt_id: call_chain.parent_receipt_id.clone(),
-            origin_subject: call_chain.origin_subject.clone(),
-            delegator_subject: call_chain.delegator_subject.clone(),
-            issued_at: 100,
-            expires_at: 200,
-        },
-        &signer,
-    )
-    .expect("upstream proof should sign");
     let request = ToolCallRequest {
         request_id: "req-current-verified".to_string(),
         capability: test_capability(),
@@ -348,13 +378,10 @@ fn governed_request_metadata_marks_validated_upstream_call_chain_proof_as_verifi
     };
     let _scope =
         scope_governed_call_chain_receipt_evidence(Some(GovernedCallChainReceiptEvidence {
-            local_parent_request_id: None,
-            local_parent_receipt_id: None,
-            capability_delegator_subject: None,
-            capability_origin_subject: None,
-            upstream_proof: Some(upstream_proof.clone()),
-            continuation_token_id: Some("continuation-verified".to_string()),
-            session_anchor_id: Some("anchor-verified".to_string()),
+            local_parent_request_id: Some("different-request".to_string()),
+            local_parent_receipt_id: Some("different-receipt".to_string()),
+            capability_delegator_subject: Some("different-delegator".to_string()),
+            capability_origin_subject: Some("different-origin".to_string()),
         }));
 
     let metadata = governed_request_metadata(&request, None, 0)
@@ -369,27 +396,16 @@ fn governed_request_metadata_marks_validated_upstream_call_chain_proof_as_verifi
 
     assert_eq!(
         provenance.evidence_class,
-        GovernedProvenanceEvidenceClass::Verified
+        GovernedProvenanceEvidenceClass::Asserted
     );
-    assert_eq!(
-        provenance.evidence_sources,
-        vec![GovernedCallChainEvidenceSource::UpstreamDelegatorProof]
-    );
-    assert_eq!(provenance.upstream_proof, Some(upstream_proof));
-    assert_eq!(
-        provenance.continuation_token_id.as_deref(),
-        Some("continuation-verified")
-    );
-    assert_eq!(
-        provenance.session_anchor_id.as_deref(),
-        Some("anchor-verified")
-    );
+    assert!(provenance.evidence_sources.is_empty());
     assert_eq!(provenance.into_inner(), call_chain);
+    let diagnostics = &metadata["governed_transaction_diagnostics"];
     assert_eq!(
-        metadata["governed_transaction_diagnostics"]["lineageReferences"]["sessionAnchorId"],
-        serde_json::json!("anchor-verified")
+        diagnostics["assertedCallChain"],
+        metadata["governed_transaction"]["call_chain"]
     );
-    assert!(metadata["governed_transaction_diagnostics"]["assertedCallChain"].is_null());
+    assert!(diagnostics.get("lineageReferences").is_none());
 }
 
 #[test]

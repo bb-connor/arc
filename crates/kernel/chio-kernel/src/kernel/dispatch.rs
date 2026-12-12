@@ -5,6 +5,7 @@
 //! recording.
 
 use crate::budget_store::BudgetReverseHoldDecision;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::runtime::blocking_dispatch_deadline_exceeded as dispatch_deadline_exceeded;
 use crate::runtime::AbortOnDrop;
 use chio_log_redact::redacted;
@@ -721,6 +722,7 @@ impl ChioKernel {
     )]
     pub(crate) fn revalidate_immediately_before_dispatch(
         &self,
+        snapshot: &KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         durable_admission: Option<&DurableToolAdmission>,
         dpop_required: bool,
@@ -745,6 +747,7 @@ impl ChioKernel {
             ));
         }
         self.verify_capability_full_pre_admit(
+            snapshot,
             &request.capability,
             request.federated_origin_kernel_id.as_deref(),
             now_unix_secs,
@@ -773,6 +776,7 @@ impl ChioKernel {
         // not know that profile and must not judge it here.
         if !reserve_for_caller_preflight && !durable_execution_nonce {
             let _ = self.validate_execution_nonce_non_consuming(
+                snapshot,
                 request,
                 &request.capability,
                 now_unix_secs,
@@ -801,6 +805,7 @@ impl ChioKernel {
             &request.capability,
             matched_grant,
             GovernedValidationContext {
+                snapshot,
                 parent_context,
                 now: now_unix_secs,
             },
@@ -1008,6 +1013,7 @@ impl ChioKernel {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn local_receipt_artifact(
         &self,
         receipt_id: &str,
@@ -1066,27 +1072,6 @@ impl ChioKernel {
                 .cloned()
                 .map(|receipt| LocalReceiptArtifact::Child(Box::new(receipt))),
         })
-    }
-
-    pub(crate) fn is_trusted_governed_continuation_signer(
-        &self,
-        signer: &chio_core::PublicKey,
-    ) -> bool {
-        if *signer == self.config.keypair.public_key() {
-            return true;
-        }
-        if self
-            .config
-            .ca_public_keys
-            .iter()
-            .any(|candidate| candidate == signer)
-        {
-            return true;
-        }
-        self.capability_authority
-            .trusted_public_keys()
-            .into_iter()
-            .any(|candidate| candidate == *signer)
     }
 
     /// Preserve the adapter operation namespace in initial calls and signed evidence.

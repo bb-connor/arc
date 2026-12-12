@@ -39,12 +39,9 @@ use chio_core::capability::{
         DelegationLinkBody,
     },
     governance::{
-        CallChainContinuationAudience, CallChainContinuationToken, CallChainContinuationTokenBody,
         GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
         GovernedAutonomyContext, GovernedAutonomyTier, GovernedCallChainContext,
-        GovernedTransactionIntent, GovernedUpstreamCallChainProof,
-        GovernedUpstreamCallChainProofBody, GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY,
-        GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY,
+        GovernedTransactionIntent,
     },
     scope::{
         ChioScope, Constraint, MonetaryAmount, Operation, PromptGrant, ResourceGrant, ToolGrant,
@@ -150,21 +147,19 @@ use support::budget_store_impls::{
     delegate_authority_fenced_budget_methods, reject_authority_fenced_budget_methods,
 };
 use support_monetary::{
-    attach_governed_call_chain_continuation_token, attach_governed_upstream_call_chain_proof,
     make_attestation_trust_policy, make_attested_attestation_trust_policy, make_credit_bond,
     make_dpop_kernel_and_cap, make_dpop_proof, make_governed_acp_intent,
     make_governed_acp_monetary_grant, make_governed_approval_token, make_governed_autonomy_context,
-    make_governed_call_chain_context, make_governed_call_chain_continuation_token,
-    make_governed_intent, make_governed_monetary_grant, make_governed_upstream_call_chain_proof,
+    make_governed_call_chain_context, make_governed_intent, make_governed_monetary_grant,
     make_invocation_limited_grant, make_metered_billing_context, make_monetary_config,
     make_monetary_grant, make_runtime_attestation, make_sibling_sum_invocation_fixture,
     make_sibling_sum_monetary_fixture, make_trusted_azure_runtime_attestation,
     make_trusted_google_runtime_attestation, make_trusted_nitro_runtime_attestation,
     spawn_bound_acp_test_server, with_minimum_autonomy_tier, with_minimum_runtime_assurance,
     CountingMonetaryServer, CreditBondFixture, FailingMonetaryServer, GovernedAcpIntentFixture,
-    GovernedCallChainContinuationTokenFixture, MonetaryCostServer, PendingMonetaryServer,
-    ReverseFailingBudgetStore, SiblingSumInvocationFixture, SiblingSumMonetaryFixture,
-    StaticPriceOracle, TrackingPaymentAdapter, UnmeasuredCostServer,
+    MonetaryCostServer, PendingMonetaryServer, ReverseFailingBudgetStore,
+    SiblingSumInvocationFixture, SiblingSumMonetaryFixture, StaticPriceOracle,
+    TrackingPaymentAdapter, UnmeasuredCostServer,
 };
 use support_tool_approval::bind_test_tool_approval;
 #[path = "tests/capability_liveness.rs"]
