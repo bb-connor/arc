@@ -459,7 +459,24 @@ of the evidence contract and these tests.
 Keep exact SHA-256 file commitments for the passport and trust roots.
 Check authority against separate pins. Supply ExemptDsse and ProofBundleIssuer
 keys through separate role-bound private file inputs. Never pass raw secret
-values in environment variables. In the joint kernel, adapter and broker
+values in environment variables.
+
+Use the following regression checks from the fixture verifier at
+`e151aa7d4a` as a baseline. Keep the fixture keys isolated from real
+trust configuration.
+
+| Check | Existing test | Expected result |
+| --- | --- | --- |
+| Substitute a bundle-supplied trust root, refresh the hashes and sign again | [`rejects_detached_signature_trusted_only_by_bundle_supplied_roots`](../../crates/products/chio-proof-room/src/tests/core.rs) | `proof-room.signature.signer-untrusted` |
+| Remove the manifest reference to the trust roots | [`rejects_detached_signature_without_trust_roots`](../../crates/products/chio-proof-room/src/tests/core.rs) | `proof-room.signature.trust-roots-missing` |
+| Compare generated and committed trees, then generate twice | [`minimal_passport_fixtures_are_current` and `minimal_passport_generation_is_deterministic`](../../crates/products/chio-proof-room/tests/minimal_passport_fixtures.rs) | Identical bytes. Leave the ignored fixture writer disabled. |
+
+Before cutover, separately reject empty, duplicate, unsorted or 17-entry
+signer lists, the wrong payload type and cross-role key reuse. Require
+positive checks at both limits (1 and 16) with independently pinned signers.
+Fixture reproducibility alone cannot qualify the new signer policy.
+
+In the joint kernel, adapter and broker
 test (W3a, W4 and W5), require exact transport argument integrity. For a
 durable operation, verify its evidence and derive identity from its canonical
 unsigned body. Exercise changed arguments and a freshly signed retry of
