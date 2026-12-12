@@ -260,6 +260,22 @@ impl Fixture {
     }
 }
 
+// SQLite orders by episode ID. Claims created under the same fixed clock
+// can sort in either order, so identify current custody by disposition.
+fn reserved_claim(
+    history: &[RuntimeParticipantClaimHistoryV1],
+) -> TestResult<&RuntimeParticipantClaimHistoryV1> {
+    use RuntimeParticipantDisposition::{ReleasedBeforeDispatch, ReservedBeforeDispatch};
+    let [first, second] = history else {
+        return Err("expected exactly two claim episodes".into());
+    };
+    match (&first.disposition, &second.disposition) {
+        (ReleasedBeforeDispatch, ReservedBeforeDispatch) => Ok(second),
+        (ReservedBeforeDispatch, ReleasedBeforeDispatch) => Ok(first),
+        other => Err(format!("expected one released and one reserved claim, got {other:?}").into()),
+    }
+}
+
 #[test]
 fn public_facade_revalidates_reserved_caller_without_replacing_custody() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
@@ -277,15 +293,7 @@ fn public_facade_revalidates_reserved_caller_without_replacing_custody() -> Test
         .execution_nonce
         .ok_or("reserved caller nonce missing")?;
     let before = fixture.history()?;
-    assert_eq!(before.len(), 2);
-    assert_eq!(
-        before[0].disposition,
-        RuntimeParticipantDisposition::ReleasedBeforeDispatch
-    );
-    assert_eq!(
-        before[1].disposition,
-        RuntimeParticipantDisposition::ReservedBeforeDispatch
-    );
+    reserved_claim(&before)?;
     let mut retry = fixture.request.clone();
     retry.execution_nonce = Some(nonce.as_ref().clone());
     let replay = kernel.reserve_caller_execution_blocking(&retry)?;
@@ -320,7 +328,7 @@ fn public_facade_reserved_revalidation_preserves_binding_and_source_refusals() -
         reserved.receipt.metadata
     );
     let before = fixture.history()?;
-    let claim = before.last().ok_or("dispatch claim missing")?;
+    let claim = reserved_claim(&before)?;
     let source = fixture
         .authority
         .admission_operation_store()
@@ -399,7 +407,7 @@ fn public_facade_reserved_revalidation_rejects_changed_prepared_plan() -> TestRe
         reserved.receipt.metadata
     );
     let before = fixture.history()?;
-    let claim = before.last().ok_or("dispatch claim missing")?;
+    let claim = reserved_claim(&before)?;
     let source = fixture
         .authority
         .admission_operation_store()
