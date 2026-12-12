@@ -386,6 +386,16 @@ impl Keypair {
     /// Hedged signature over `message`, verified under this key before it
     /// is returned.
     pub(crate) fn sign_message(&self, message: SigningMessage<'_>) -> Result<Signature> {
+        // Hosted builds draw entropy inside aws-lc. Only the scoped test probe
+        // signs through the portable RNG with the same seed and message.
+        #[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+        let signature = if backend_portable::entropy_test::active() {
+            let (key, _) = backend_portable::keypair_from_seed(&self.seed)?;
+            Signature::from_array(backend_portable::sign_hedged(&key, message.as_bytes())?)
+        } else {
+            Signature::from_array(backend::sign_hedged(&self.key, message.as_bytes())?)
+        };
+        #[cfg(not(all(test, feature = "std", not(target_arch = "wasm32"))))]
         let signature = Signature::from_array(backend::sign_hedged(&self.key, message.as_bytes())?);
         if !self.public_key.verify(message.as_bytes(), &signature) {
             return Err(Error::SigningFailed(
@@ -1056,6 +1066,39 @@ mod tests {
             verify_exempt(&kp.public_key(), ExemptFormat::DssePae, JWS, &sig),
             Err(Error::ExemptFormatRejected(_))
         ));
+    }
+
+    #[test]
+    fn failed_entropy_draw_returns_entropy_unavailable_and_never_signs_deterministically(
+    ) -> Result<()> {
+        use backend_portable::entropy_test::with_one_draw;
+
+        fn exercise(sign: impl Fn() -> Result<Signature>) -> Result<Signature> {
+            assert!(matches!(
+                with_one_draw(true, &sign),
+                Err(Error::EntropyUnavailable)
+            ));
+            // Repeat the identical operation with a real draw after the fault.
+            with_one_draw(false, sign)
+        }
+
+        chio_test_support::stack::on_big_stack(|| {
+            let kp = Keypair::from_seed(&[27; 32]);
+            let public = kp.public_key();
+            let schema = "chio.receipt.v1";
+            let canonical = CanonicalBytes::from_serializable(&serde_json::json!({"a": 1}))?;
+            let wrapped = exercise(|| kp.sign_wrapped(schema, &canonical))?;
+            verify_wrapped_bytes(&public, schema, &canonical, &wrapped)?;
+
+            for (format, bytes) in [
+                (ExemptFormat::JwsSigningInput, JWS),
+                (ExemptFormat::DssePae, b"DSSEv1 4 type 2 {}".as_slice()),
+            ] {
+                let signature = exercise(|| kp.sign_exempt(format, bytes))?;
+                verify_exempt(&public, format, bytes, &signature)?;
+            }
+            Ok(())
+        })
     }
 
     #[test]
