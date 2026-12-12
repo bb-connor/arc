@@ -174,36 +174,50 @@ fn build_checkpoint_signature_verifies() {
 
 #[test]
 fn checkpoint_validation_refuses_unwrapped_and_foreign_id_signatures() {
-    let kp = Keypair::generate();
+    use chio_core_types::crypto::{kat::KatSigner, verify_wrapped_bytes, Signer};
+
+    let seed = [31; 32];
+    let kp = Keypair::from_seed(&seed);
     let mut cp = build_checkpoint(1, 1, 5, &make_receipt_bytes(5), &kp).unwrap();
     let canonical = CanonicalBytes::from_serializable(&cp.body).unwrap();
-    let refused = [
-        (
-            "raw canonical body",
-            kp.sign_exempt(ExemptFormat::JwsSigningInput, canonical.as_bytes())
-                .unwrap(),
-        ),
-        (
-            "foreign schema id",
-            kp.sign_wrapped(
-                chio_core_types::CHIO_DECLASSIFICATION_GRANT_SCHEMA,
-                &canonical,
-            )
-            .unwrap(),
-        ),
-    ];
+    let trusted = trusting([&kp.public_key()]);
+    assert!(validate_checkpoint(&cp, &trusted).is_ok());
+    // The ordinary signer must refuse to treat a bare body as an exempt
+    // message. Produce that negative example through the test-only signer.
+    assert!(matches!(
+        kp.sign_exempt(ExemptFormat::JwsSigningInput, canonical.as_bytes()),
+        Err(chio_core_types::Error::ExemptFormatRejected(_))
+    ));
+    let raw = {
+        let bytes = canonical.as_bytes().to_vec();
+        let expected = kp.public_key();
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let signer = KatSigner::from_seed(&seed);
+                assert_eq!(signer.public_key().unwrap(), expected);
+                signer.sign_message(&bytes).unwrap()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    let other_schema = chio_core_types::CHIO_DECLASSIFICATION_GRANT_SCHEMA;
+    let foreign = kp.sign_wrapped(other_schema, &canonical).unwrap();
+    verify_wrapped_bytes(&kp.public_key(), other_schema, &canonical, &foreign).unwrap();
+    let refused = [("raw canonical body", raw), ("foreign schema id", foreign)];
     for (label, signature) in refused {
         cp.signature = signature;
         assert!(
             matches!(
-                verify_checkpoint_signature(&cp, &trusting([&cp.body.kernel_key])),
+                verify_checkpoint_signature(&cp, &trusted),
                 Err(CheckpointError::InvalidSignature)
             ),
             "{label}"
         );
         assert!(
             matches!(
-                validate_checkpoint(&cp, &trusting([&cp.body.kernel_key])),
+                validate_checkpoint(&cp, &trusted),
                 Err(CheckpointError::InvalidSignature)
             ),
             "{label}"

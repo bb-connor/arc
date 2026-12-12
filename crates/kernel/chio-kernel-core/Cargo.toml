@@ -74,6 +74,9 @@ dudect = ["dep:dudect-bencher", "std"]
 
 [dev-dependencies]
 chio-adversarial-suite = { workspace = true }
+# The checkpoint negative control needs a real signature over unwrapped
+# bytes. Keep deterministic signing out of the normal dependency graph.
+chio-core-types = { version = "=0.1.0", path = "../../core/chio-core-types", default-features = false, features = ["kat"] }
 proptest = { workspace = true }
 
 # Timing-leak dudect harness. `harness = false` so the test binary's `main`
