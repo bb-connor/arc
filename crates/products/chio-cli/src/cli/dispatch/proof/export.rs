@@ -5,6 +5,10 @@ const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bund
 const PROOF_ROOM_GUARD_REPORT_PATH: &str = "artifacts/authority/guard-report.json";
 const PROOF_ROOM_TRUST_ROOTS_PATH: &str = "artifacts/authority/trust-roots.json";
 const PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV: &str = "CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX";
+const PROOF_ROOM_GUARD_REPORT_SCHEMA: &str =
+    chio_core::signed_artifact::CHIO_PROOF_FIRST_RUN_GUARD_REPORT_V1_SCHEMA;
+const PROOF_ROOM_TRUST_ROOTS_SCHEMA: &str =
+    chio_core::signed_artifact::CHIO_PROOF_FIRST_RUN_TRUST_ROOTS_V1_SCHEMA;
 
 pub(super) fn export_proof_bundle(
     bundle: &Path,
@@ -351,8 +355,12 @@ fn prepare_public_bundle_export_signer(
     let verifier_report_path = manifest_ref_path(manifest, "verifier_report_ref")?;
     let ui_report_path = manifest_ref_path(manifest, "proof_room_verifier_report_ref")?;
     let trust_roots_sha256 = update_export_trust_roots(entries, &keypair)?;
-    let guard_report_sha256 =
-        update_export_signed_json_artifact(entries, PROOF_ROOM_GUARD_REPORT_PATH, &keypair)?;
+    let guard_report_sha256 = update_export_signed_json_artifact(
+        entries,
+        PROOF_ROOM_GUARD_REPORT_PATH,
+        PROOF_ROOM_GUARD_REPORT_SCHEMA,
+        &keypair,
+    )?;
     let evidence_graph_sha256 = update_export_evidence_graph_optional_node(
         entries,
         &evidence_graph_path,
@@ -494,7 +502,7 @@ fn update_export_trust_roots(
             "key_digest": chio_core::sha256_hex(public_key.as_bytes())
         }));
     }
-    sign_export_json_artifact(&mut trust_roots, keypair)?;
+    sign_export_json_artifact(&mut trust_roots, PROOF_ROOM_TRUST_ROOTS_SCHEMA, keypair)?;
     *bytes = pretty_json_line(&trust_roots)?;
     Ok(chio_core::sha256_hex(bytes))
 }
@@ -502,32 +510,38 @@ fn update_export_trust_roots(
 fn update_export_signed_json_artifact(
     entries: &mut [ProofArchiveEntry],
     artifact_path: &str,
+    schema_id: &'static str,
     keypair: &chio_core::Keypair,
 ) -> Result<Option<String>, CliError> {
     let Some(bytes) = archive_entry_bytes_mut_optional(entries, artifact_path) else {
         return Ok(None);
     };
     let mut artifact: serde_json::Value = crate::input::json(bytes)?;
-    sign_export_json_artifact(&mut artifact, keypair)?;
+    sign_export_json_artifact(&mut artifact, schema_id, keypair)?;
     *bytes = pretty_json_line(&artifact)?;
     Ok(Some(chio_core::sha256_hex(bytes)))
 }
 
 fn sign_export_json_artifact(
     value: &mut serde_json::Value,
+    schema_id: &'static str,
     keypair: &chio_core::Keypair,
 ) -> Result<(), CliError> {
     let object = value
         .as_object_mut()
         .ok_or_else(|| CliError::cli_other_error("proof archive artifact must be a JSON object"))?;
-    object.remove("signature");
-    let schema_id = object
+    let found = object
         .get("schema")
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| CliError::cli_other_error("proof archive artifact must carry a schema"))?
-        .to_owned();
+        .ok_or_else(|| CliError::cli_other_error("proof archive artifact must carry a schema"))?;
+    if found != schema_id {
+        return Err(CliError::cli_other_error(format!(
+            "proof archive artifact carries schema {found}, expected {schema_id}"
+        )));
+    }
+    object.remove("signature");
     let signature = chio_core::canonical::CanonicalBytes::from_serializable(value)
-        .and_then(|canonical| keypair.sign_wrapped(&schema_id, &canonical))
+        .and_then(|canonical| keypair.sign_wrapped(schema_id, &canonical))
         .map_err(|error| {
             CliError::cli_other_error(format!("failed to sign proof archive artifact: {error}"))
         })?;
@@ -968,4 +982,92 @@ fn append_proof_archive_entries<W: std::io::Write>(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod fixed_schema_tests {
+    use super::{
+        pretty_json_line, sign_export_json_artifact, update_export_signed_json_artifact,
+        ProofArchiveEntry, PROOF_ROOM_GUARD_REPORT_PATH, PROOF_ROOM_GUARD_REPORT_SCHEMA,
+        PROOF_ROOM_TRUST_ROOTS_SCHEMA,
+    };
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn test_keypair() -> chio_core::Keypair {
+        chio_core::Keypair::from_seed(&[0x6b; 32])
+    }
+
+    #[test]
+    fn export_artifact_with_expected_schema_is_signed() -> TestResult {
+        let keypair = test_keypair();
+        let mut value = serde_json::json!({
+            "schema": PROOF_ROOM_GUARD_REPORT_SCHEMA,
+            "id": "guard-report-test",
+            "decisions": []
+        });
+        let unsigned = value.clone();
+        sign_export_json_artifact(&mut value, PROOF_ROOM_GUARD_REPORT_SCHEMA, &keypair)?;
+        let signature_hex = value
+            .get("signature")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("signed artifact must carry a signature")?;
+        let signature = chio_core::Signature::from_hex(signature_hex)?;
+        chio_core::crypto::verify_wrapped(
+            &keypair.public_key(),
+            PROOF_ROOM_GUARD_REPORT_SCHEMA,
+            &unsigned,
+            &signature,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn export_artifact_with_other_schema_is_refused_and_unsigned() -> TestResult {
+        let keypair = test_keypair();
+        let mut value = serde_json::json!({
+            "schema": PROOF_ROOM_TRUST_ROOTS_SCHEMA,
+            "id": "trust-roots-test",
+            "signature": "00"
+        });
+        let before = value.clone();
+        let Err(error) =
+            sign_export_json_artifact(&mut value, PROOF_ROOM_GUARD_REPORT_SCHEMA, &keypair)
+        else {
+            return Err("a document under another schema must be refused".into());
+        };
+        assert!(error.to_string().contains(&format!(
+            "proof archive artifact carries schema {PROOF_ROOM_TRUST_ROOTS_SCHEMA}, expected {PROOF_ROOM_GUARD_REPORT_SCHEMA}"
+        )));
+        assert_eq!(value, before);
+        Ok(())
+    }
+
+    #[test]
+    fn export_signed_json_artifact_refuses_swapped_entry() -> TestResult {
+        let keypair = test_keypair();
+        let swapped = serde_json::json!({
+            "schema": PROOF_ROOM_TRUST_ROOTS_SCHEMA,
+            "id": "trust-roots-test",
+            "roots": []
+        });
+        let swapped_bytes = pretty_json_line(&swapped)?;
+        let mut entries = vec![ProofArchiveEntry {
+            path: PROOF_ROOM_GUARD_REPORT_PATH.to_string(),
+            bytes: swapped_bytes.clone(),
+        }];
+        let Err(error) = update_export_signed_json_artifact(
+            &mut entries,
+            PROOF_ROOM_GUARD_REPORT_PATH,
+            PROOF_ROOM_GUARD_REPORT_SCHEMA,
+            &keypair,
+        ) else {
+            return Err("a guard-report entry under another schema must be refused".into());
+        };
+        assert!(error.to_string().contains(&format!(
+            "proof archive artifact carries schema {PROOF_ROOM_TRUST_ROOTS_SCHEMA}, expected {PROOF_ROOM_GUARD_REPORT_SCHEMA}"
+        )));
+        assert_eq!(entries[0].bytes, swapped_bytes);
+        Ok(())
+    }
 }
