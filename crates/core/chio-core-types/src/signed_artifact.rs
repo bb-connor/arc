@@ -347,19 +347,53 @@ pub const KNOWN_SIGNED_ARTIFACT_SCHEMAS: &[&str] = &KNOWN_SIGNED_ARTIFACT_SCHEMA
 /// schema.
 pub const EXEMPT_PAYLOAD_TYPES: &[&str] = &["chio.proof-room.bundle.v1"];
 
-/// Known schema ids that tag unsigned bodies (lead ruling B7, 2026-12-12).
-/// Each stays in [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] because live flows read the
-/// tag, but no signing wrapper may sign or verify under it: every signing
+/// Known schema ids whose body survives unsigned (lead rulings B7 and the
+/// unsigned-body reclassification, 2026-12-12). Each stays in
+/// [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] because live flows read the tag, but no
+/// signing wrapper may sign or verify under it: every signing
 /// and verifying entry point refuses it through [`registered_wrapper_schema`].
 /// Its `spec/schemas/registry.json` row has kind `unsigned-body`, and it has
 /// no schema-to-role row.
 pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
-    CHIO_DISCLOSURE_CAPSULE_V1_SCHEMA,
-    CHIO_DISCLOSURE_CRYPTO_CONTEXT_REPORT_V1_SCHEMA,
-    CHIO_DISCLOSURE_LEAKAGE_LEDGER_V1_SCHEMA,
-    CHIO_DISCLOSURE_LINEAGE_VERIFIER_REPORT_V1_SCHEMA,
-    CHIO_DISCLOSURE_VERIFIER_PRIVACY_PROFILE_V1_SCHEMA,
-    CHIO_LINEAGE_SIGNED_SUBGRAPH_V1_SCHEMA,
+    "chio.agent-web.external-projection-manifest.v1",
+    "chio.agent-web.interop-verifier-report.v1",
+    "chio.anchor-inclusion-proof.v1",
+    "chio.anchor-proof-bundle.v1",
+    "chio.commerce.event-log.v1",
+    "chio.commerce.mandate-allowance-ledger.v1",
+    "chio.commerce.order-context.v1",
+    "chio.commerce.order-passport.v1",
+    "chio.commerce.protocol-payload.v1",
+    "chio.disclosure.capsule.v1",
+    "chio.disclosure.crypto-context-report.v1",
+    "chio.disclosure.leakage-ledger.v1",
+    "chio.disclosure.lineage-verifier-report.v1",
+    "chio.disclosure.verifier-privacy-profile.v1",
+    "chio.enterprise.control-evidence-map.v1",
+    "chio.enterprise.data-governance-report.v1",
+    "chio.enterprise.telemetry-projection.v1",
+    "chio.lineage.signed-subgraph.v1",
+    "chio.oracle-conversion-evidence.v1",
+    "chio.policy.bundle.v1",
+    "chio.proof-room.fixture-catalog.v1",
+    "chio.proof-room.fixture-root-catalog.v1",
+    "chio.proof-room.verifier-report.v1",
+    "chio.proof.docker-quickstart-evidence.v1",
+    "chio.proof.first-run.command-log.v1",
+    "chio.proof.release-truth.v1",
+    "chio.public-settlement-verifier-report.v1",
+    "chio.request.digest.v1",
+    "chio.response.digest.v1",
+    "chio.transaction.claim-set.v1",
+    "chio.transaction.evidence-graph.v1",
+    "chio.transaction.runtime-security-report.v1",
+    "chio.transaction.verifier-policy.v1",
+    "chio.transaction.verifier-report.v1",
+    "chio.transparency.receipt-inclusion-proof.v1",
+    "chio.web3-settlement-dispatch.v1",
+    "chio.web3-settlement-execution-receipt.v1",
+    "chio.workflow.preflight-plan.v1",
+    "chio.workflow.preflight-report.v1",
 ];
 
 /// Lightweight registry entry for schema-aware verifiers and reports.

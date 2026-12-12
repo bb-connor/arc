@@ -3,7 +3,9 @@
 use chio_core_types::crypto::{
     verify_wrapped_bytes, Keypair, PublicKey, Signature, SigningWrapper, SIGNING_WRAPPER_PREFIX,
 };
-use chio_core_types::{CanonicalBytes, Error, KNOWN_SIGNED_ARTIFACT_SCHEMAS};
+use chio_core_types::{
+    registered_wrapper_schema, CanonicalBytes, Error, KNOWN_SIGNED_ARTIFACT_SCHEMAS,
+};
 use serde_json::Value;
 
 const VECTORS: &str = include_str!(concat!(
@@ -47,7 +49,7 @@ fn wrapper_cases_match_or_refuse_by_registration() {
     for case in cases(&doc, "wrapper_cases") {
         let schema_id = case["schema_id"].as_str().unwrap();
         let body = canonical(case["canonical_body"].as_str().unwrap());
-        if KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id) {
+        if registered_wrapper_schema(schema_id) {
             let wrapper = SigningWrapper::new(schema_id, &body).unwrap();
             assert_eq!(
                 hex::encode(wrapper.as_bytes()),
@@ -74,11 +76,11 @@ fn every_known_id_has_a_wrapper_case() {
     let missing: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS
         .iter()
         .copied()
-        .filter(|id| !covered.contains(id))
+        .filter(|id| registered_wrapper_schema(id) && !covered.contains(id))
         .collect();
     assert!(
         missing.is_empty(),
-        "known ids without a wrapper case: {missing:?}"
+        "signable known ids without a wrapper case: {missing:?}"
     );
 }
 

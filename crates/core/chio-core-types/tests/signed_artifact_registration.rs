@@ -193,8 +193,9 @@ fn known_ids_are_registered() {
 /// wrapper id.
 const EXEMPT_DSSE_PAYLOAD_KIND: &str = "exempt-dsse-payload-type";
 
-/// A `registry.json` row `kind` for a known id that tags an unsigned body
-/// (lead ruling B7): no signing wrapper may sign or verify under it.
+/// A `registry.json` row `kind` for a known id whose body survives unsigned
+/// (lead rulings B7 and the unsigned-body reclassification): no signing
+/// wrapper may sign or verify under it.
 const UNSIGNED_BODY_KIND: &str = "unsigned-body";
 
 /// The reverse of [`known_ids_are_registered`], by id membership only (the

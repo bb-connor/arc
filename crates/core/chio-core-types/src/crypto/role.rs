@@ -27,7 +27,8 @@ pub enum AuthorityRole {
     /// Execution nonces and caller dispatch authorization.
     Dispatch,
     /// Capability issuance, its roots and bindings, the issuer lifecycle, and
-    /// the instructions and decisions that move money.
+    /// the decisions and instructions that set price, bind cover, award
+    /// amounts, grant underwriting or move money.
     Capability,
     /// Receipt-log checkpoints.
     Checkpoint,
@@ -91,8 +92,8 @@ pub enum AuthorityRole {
     AuditRunner,
     /// The trust service's attesting facts: reports, credit records and
     /// liability-market records. Never the capability key: a key that mints
-    /// capabilities must not sign facts about the world. Instructions and
-    /// decisions that move money stay on `Capability`.
+    /// capabilities or decides must not sign facts about the world.
+    /// Decisions and money-moving instructions stay on `Capability`.
     TrustServiceAttestation,
     /// JWS signing input only (RFC 7515), never a wrapper.
     ExemptJws,

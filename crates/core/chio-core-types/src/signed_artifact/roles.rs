@@ -57,6 +57,13 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.credit.loss-lifecycle.v1", Capability),
     ("chio.credit.capital-instruction.v1", Capability),
     ("chio.credit.capital-allocation.v1", Capability),
+    // Decisions that set price, bind cover, award amounts or grant
+    // underwriting (research ruling, 2026-12-12): a key that mints or
+    // decides must not sign facts.
+    ("chio.market.pricing-authority.v1", Capability),
+    ("chio.market.auto-bind.v1", Capability),
+    ("chio.market.claim-adjudication.v1", Capability),
+    ("chio.underwriting.decision.v1", Capability),
     // Checkpoint: Receipt-log checkpoints.
     ("chio.checkpoint_statement.v1", Checkpoint),
     // ActiveResponse: Active-response admission.
@@ -217,21 +224,11 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.outcome.delivery-nonacceptance.v1", Subject),
     ("chio.outcome.output-provenance.v1", Subject),
     ("chio.outcome.contractual-zero.v1", Subject),
-    ("chio.transaction.evidence-graph.v1", Subject),
-    ("chio.transaction.claim-set.v1", Subject),
-    ("chio.transaction.verifier-policy.v1", Subject),
-    ("chio.transaction.verifier-report.v1", Subject),
-    ("chio.transaction.runtime-security-report.v1", Subject),
-    ("chio.commerce.order-context.v1", Subject),
-    ("chio.commerce.event-log.v1", Subject),
     ("chio.commerce.payment-lifecycle.v1", Subject),
-    ("chio.commerce.mandate-allowance-ledger.v1", Subject),
-    ("chio.commerce.protocol-payload.v1", Subject),
     ("chio.commerce.settlement-packet.v1", Subject),
     ("chio.commerce.provider-passport.v1", Subject),
     ("chio.commerce.reputation-snapshot.v1", Subject),
     ("chio.commerce.federation-trust-bundle.v1", Subject),
-    ("chio.commerce.order-passport.v1", Subject),
     ("chio.commerce.reservation-receipt.v1", Subject),
     ("chio.commerce.escrow-acceptance.v1", Subject),
     ("chio.commerce.provider-discovery-snapshot.v1", Subject),
@@ -349,18 +346,15 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.broker-audit-runner-authorization.v1", AuditRunner),
     // TrustServiceAttestation: The trust service's attesting facts (reports,
     // credit records and liability-market records); never the capability key,
-    // and never an instruction or decision that moves money.
+    // and never an instruction or decision.
     ("chio.behavioral-feed.v1", TrustServiceAttestation),
     ("chio.market.quote-request.v1", TrustServiceAttestation),
     ("chio.market.quote-response.v1", TrustServiceAttestation),
-    ("chio.market.pricing-authority.v1", TrustServiceAttestation),
     ("chio.market.placement.v1", TrustServiceAttestation),
     ("chio.market.bound-coverage.v1", TrustServiceAttestation),
-    ("chio.market.auto-bind.v1", TrustServiceAttestation),
     ("chio.market.claim-package.v1", TrustServiceAttestation),
     ("chio.market.claim-response.v1", TrustServiceAttestation),
     ("chio.market.claim-dispute.v1", TrustServiceAttestation),
-    ("chio.market.claim-adjudication.v1", TrustServiceAttestation),
     (
         "chio.market.claim-payout-receipt.v1",
         TrustServiceAttestation,
@@ -380,7 +374,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ),
     ("chio.credit.capital-book.v1", TrustServiceAttestation),
     ("chio.underwriting.policy-input.v1", TrustServiceAttestation),
-    ("chio.underwriting.decision.v1", TrustServiceAttestation),
     (
         "chio.runtime-attestation.appraisal-report.v1",
         TrustServiceAttestation,

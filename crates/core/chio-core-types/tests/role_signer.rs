@@ -55,18 +55,15 @@ const MIGRATION_TRANSITION: &str = "chio.enterprise-migration-transition.v1";
 /// the 29 of `f2-trust-service-capability.md` and 5 of
 /// `f2-control-plane-registry.md` (sections 3.2 to 3.8). Its registry
 /// namespace and trust activation are `GovernanceAuthority`.
-const TRUST_SERVICE_ATTESTATION_SCHEMAS: [&str; 29] = [
+const TRUST_SERVICE_ATTESTATION_SCHEMAS: [&str; 25] = [
     "chio.behavioral-feed.v1",
     "chio.market.quote-request.v1",
     "chio.market.quote-response.v1",
-    "chio.market.pricing-authority.v1",
     "chio.market.placement.v1",
     "chio.market.bound-coverage.v1",
-    "chio.market.auto-bind.v1",
     "chio.market.claim-package.v1",
     "chio.market.claim-response.v1",
     "chio.market.claim-dispute.v1",
-    "chio.market.claim-adjudication.v1",
     "chio.market.claim-payout-receipt.v1",
     "chio.market.claim-settlement-receipt.v1",
     "chio.market.provider.v1",
@@ -77,7 +74,6 @@ const TRUST_SERVICE_ATTESTATION_SCHEMAS: [&str; 29] = [
     "chio.credit.provider-risk-package.v1",
     "chio.credit.capital-book.v1",
     "chio.underwriting.policy-input.v1",
-    "chio.underwriting.decision.v1",
     "chio.runtime-attestation.appraisal-report.v1",
     "chio.runtime-attestation.appraisal-result.v1",
     "chio.public-issuer-discovery.v1",
@@ -87,15 +83,21 @@ const TRUST_SERVICE_ATTESTATION_SCHEMAS: [&str; 29] = [
     "chio.portable-reputation-summary.v1",
 ];
 
-/// Research ruling (2026-12-12): payout, settlement and capital
-/// instructions, and the decisions that direct funds, move money, so they
-/// stay on Capability. TrustServiceAttestation keeps only attesting facts.
-const MONEY_MOVING_CAPABILITY_SCHEMAS: [&str; 5] = [
+/// Research rulings (2026-12-12): payout, settlement and capital
+/// instructions move money, and pricing authority, auto-bind, claim
+/// adjudication and underwriting decisions decide. A key that mints or
+/// decides must not sign facts, so these stay on Capability.
+/// TrustServiceAttestation keeps only attesting facts.
+const DECISION_AND_MONEY_CAPABILITY_SCHEMAS: [&str; 9] = [
     "chio.market.claim-payout-instruction.v1",
     "chio.market.claim-settlement-instruction.v1",
     "chio.credit.loss-lifecycle.v1",
     "chio.credit.capital-instruction.v1",
     "chio.credit.capital-allocation.v1",
+    "chio.market.pricing-authority.v1",
+    "chio.market.auto-bind.v1",
+    "chio.market.claim-adjudication.v1",
+    "chio.underwriting.decision.v1",
 ];
 
 const GOVERNANCE_AUTHORITY_SCHEMAS: [&str; 6] = [
@@ -319,7 +321,7 @@ fn role_refuses_another_roles_schema_without_calling_the_inner_signer() {
 
 #[test]
 fn role_refuses_a_schema_with_no_row() {
-    // Registered ids the body freeze has not assigned yet.
+    // Registered ids with no role row: pending deletions and unsigned bodies.
     for schema_id in [
         "chio.anchor_batch.v1",
         "chio.frost.authorization.v1",
@@ -925,7 +927,7 @@ fn role_table_matches_the_card() {
     let expected: BTreeMap<AuthorityRole, usize> = [
         (Receipt, 16),
         (Dispatch, 5),
-        (Capability, 17),
+        (Capability, 21),
         (Checkpoint, 1),
         (ActiveResponse, 1),
         (FindingPool, 2),
@@ -941,7 +943,7 @@ fn role_table_matches_the_card() {
         (Swarm, 10),
         (StopRoot, 1),
         (ClusterPeer, 1),
-        (Subject, 141),
+        (Subject, 131),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -953,7 +955,7 @@ fn role_table_matches_the_card() {
         (AttestationAuthority, 3),
         (ProofBundleIssuer, 2),
         (AuditRunner, 1),
-        (TrustServiceAttestation, 29),
+        (TrustServiceAttestation, 25),
         (ExemptJws, 0),
         (ExemptDsse, 0),
     ]
@@ -968,7 +970,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 296);
+    assert_eq!(schema_role_rows().len(), 286);
 }
 
 #[test]
@@ -1229,14 +1231,14 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (296, 2, 0, 144, 6)
+        (286, 2, 0, 121, 39)
     );
     assert_eq!(registry.len(), 448);
 }
 
 #[test]
-fn money_moving_instructions_stay_on_capability() {
-    for schema_id in MONEY_MOVING_CAPABILITY_SCHEMAS {
+fn decision_and_money_ids_stay_on_capability() {
+    for schema_id in DECISION_AND_MONEY_CAPABILITY_SCHEMAS {
         assert!(signs(AuthorityRole::Capability, schema_id), "{schema_id}");
         assert!(
             refuses(AuthorityRole::TrustServiceAttestation, schema_id),
@@ -1246,12 +1248,13 @@ fn money_moving_instructions_stay_on_capability() {
     }
 }
 
-/// Lead ruling B7 (2026-12-12): an unsigned-body id stays registered, but
+/// Lead rulings B7 and the unsigned-body reclassification (2026-12-12): an
+/// unsigned-body id stays registered, but
 /// every signing and verifying entry point refuses it, and no role, list or
 /// signer holds it.
 #[test]
 fn signing_an_unsigned_body_id_is_refused() {
-    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 6);
+    assert_eq!(UNSIGNED_BODY_SCHEMAS.len(), 39);
     let keypair = Keypair::from_seed(&[7u8; 32]);
     let body = serde_json::json!({"k": 1});
     let (outcome, _) = sign_wrapped(&keypair, "chio.receipt.v1", &body).test_unwrap();

@@ -60,7 +60,7 @@ dependency.
   schema-to-role table names another role or that has no row. Only the two
   exempt roles sign JWS or DSSE input.
 - The signed registry (`KNOWN_SIGNED_ARTIFACT_SCHEMAS`) holds 448 wrapper
-  schema ids. Six of them, listed in `UNSIGNED_BODY_SCHEMAS`, tag unsigned
+  schema ids. 39 of them, listed in `UNSIGNED_BODY_SCHEMAS`, tag unsigned
   bodies: they stay registered, have no role row, and every signing and
   verifying entry point refuses them. `EXEMPT_PAYLOAD_TYPES` lists DSSE
   payload types such as `chio.proof-room.bundle.v1`: they are not wrapper
