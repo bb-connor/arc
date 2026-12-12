@@ -307,11 +307,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=3_023,
         max_fragments=4,
     ),
-    "crates/economy/chio-settle/src/channel/tests/support.rs": allow(
-        "2026-10-31",
-        "settlement channel test support module; capped to current size until split",
-        max_lines=2_030,
-    ),
     "crates/kernel/chio-kernel/src/admission_operation_tests.rs": allow(
         "2026-11-30",
         "durable admission operation regression suite with authoritative outcome binding coverage; capped to current size until split",
