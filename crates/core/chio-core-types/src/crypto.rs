@@ -710,6 +710,10 @@ pub fn canonical_json_string<T: Serialize>(value: &T) -> Result<String> {
 mod tests {
     use super::*;
 
+    // Hedged signing gives a fresh signature on every call, so signature bytes
+    // must never order, hash or key anything. Identity is the signed content.
+    static_assertions::assert_not_impl_any!(Signature: core::hash::Hash, Ord, PartialOrd);
+
     const JWS: &[u8] = b"eyJhbGciOiJNTC1EU0EtODcifQ.aGVsbG8gY2hpbw";
 
     fn raw(bytes: &[u8]) -> SigningMessage<'_> {
