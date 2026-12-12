@@ -281,7 +281,7 @@ All members required, unknown members refused (ruling [R]). The three `_sha256` 
 
 - MASTER-PLAN section 3 (KeyId hex, `pk1.`, `sig1.`, wrapper v2, SHA-256 outside the wrapper) and 3.1 (CR-3, CR-8, `OperatorConfig`, `GovernanceAuthority`, model-card reversal) [R].
 - MASTER-PLAN 5.2 (signer fields are `KeyId`) and 5.4 (`did:chio:<KeyId>`) [R].
-- role-table-ruled: D6 (swarm profile to `OperatorConfig`, signing path change); Q-A (pheromone transit deleted); TransportAuth removed, enum 33 [R].
+- role-table-ruled: D6 (swarm profile to `OperatorConfig`, signing path change); Q-A (pheromone transit deleted); TransportAuth removed, target enum 36 after the three-way Recovery split and CR-7 `AuthorityRecovery` [R].
 - w1b section 11: model-card and deployment-approval rows land with their registration at the freeze [R].
 - cutover-wave-items: Sigstore item (a); "Wave 6" CR-8; "Hedged signing breaks identity hashes"; "Generated wire types over signature text derive Hash and Ord" [R].
 - freeze-README rules 1 to 9 [R].

@@ -1,6 +1,6 @@
 # F2 trust-service-capability: body freeze, tranche 2
 
-Freeze tranche 2. This card covers the 29 wrapper ids whose only production signer is the trust-service authority key, role `Capability` by ruling D4 (role-table-ruled [R]). Rules, commands and the shared step are in `freeze-README.md`; this card applies them and does not restate them.
+This tranche 2 card covers 29 wrapper ids from the trust service. The production calls on main share an authority key. The cutover separates signed facts from decisions and instructions per the final w1b rulings in `role-table-ruled.md`. See `freeze-README.md` for the shared step.
 
 Status: Final per author; not yet reviewed by the steward.
 
@@ -34,7 +34,7 @@ Freeze the 29 bodies so they meet these conditions:
 - No body carries a signature, a public key or a hex key.
 - No identity anywhere in the chain covers signature bytes.
 - Each body is closed with `additionalProperties: false`. Every member has a type and a bound.
-- Each body is signed under `SignedExportEnvelope` v2 (convention 1) by the pinned `Capability` key.
+- Sign each `SignedExportEnvelope` v2 with the pinned key for the schema’s exact role in section 3.1.1.
 
 The central change is F-1. Fourteen of the 15 market bodies, plus provider-risk-package, capital-instruction and capital-allocation, embed whole signed envelopes of earlier artifacts. The deepest chain is 13 levels with 21 embedded signatures [V schema walk]. These embeds become body-digest references (section 3.1.3). The fallback is in S-TS1.
 
@@ -90,10 +90,46 @@ Convention 1 replaces it with:
 
 - `additionalProperties: false`. `signer` is a `$ref` to `crypto-encodings.v1.schema.json#/$defs/keyId` and `signature` to `#/$defs/signature`.
 - The signature is wrapper v2 over the canonical body under `T::SCHEMA_ID`.
-- The verifier resolves `signer` through its pinned `RoleKeyResolver` for `AuthorityRole::Capability`. A `signer` that resolves to another role is refused.
+- Derive the required role from the expected schema id in the table below. Require `ensure_schema_role` and resolve `signer` through the issuing service’s pinned `RoleKeyResolver` for that role. Refuse unknown ids, other roles and keys reused across roles.
 - This card adds no envelope schema file. The envelope is shared and is frozen once with `SignedExportEnvelope` (S-TS9).
 
-Production signer for all 29 ids [V; R role-table-ruled D4 rows 50, 114-128, 191-192, 227-228, 301-309]:
+**Cutover role partition** [R, checked against `4a714068aa`, `signed_artifact/roles.rs`]. The 20 facts here plus the five in `f2-control-plane-registry` sections 3.2 to 3.6 give all 25 TrustServiceAttestation rows. The nine Capability rows here include five money-moving instructions and four decisions. Counts refer to this w1b revision.
+
+| Expected schema id | Required role |
+|---|---|
+| `chio.behavioral-feed.v1` | `TrustServiceAttestation` |
+| `chio.market.quote-request.v1` | `TrustServiceAttestation` |
+| `chio.market.quote-response.v1` | `TrustServiceAttestation` |
+| `chio.market.pricing-authority.v1` | `Capability` |
+| `chio.market.placement.v1` | `TrustServiceAttestation` |
+| `chio.market.bound-coverage.v1` | `TrustServiceAttestation` |
+| `chio.market.auto-bind.v1` | `Capability` |
+| `chio.market.claim-package.v1` | `TrustServiceAttestation` |
+| `chio.market.claim-response.v1` | `TrustServiceAttestation` |
+| `chio.market.claim-dispute.v1` | `TrustServiceAttestation` |
+| `chio.market.claim-adjudication.v1` | `Capability` |
+| `chio.market.claim-payout-instruction.v1` | `Capability` |
+| `chio.market.claim-payout-receipt.v1` | `TrustServiceAttestation` |
+| `chio.market.claim-settlement-instruction.v1` | `Capability` |
+| `chio.market.claim-settlement-receipt.v1` | `TrustServiceAttestation` |
+| `chio.market.provider.v1` | `TrustServiceAttestation` |
+| `chio.credit.exposure-ledger.v1` | `TrustServiceAttestation` |
+| `chio.credit.scorecard.v1` | `TrustServiceAttestation` |
+| `chio.credit.facility.v1` | `TrustServiceAttestation` |
+| `chio.credit.bond.v1` | `TrustServiceAttestation` |
+| `chio.credit.loss-lifecycle.v1` | `Capability` |
+| `chio.credit.provider-risk-package.v1` | `TrustServiceAttestation` |
+| `chio.credit.capital-book.v1` | `TrustServiceAttestation` |
+| `chio.credit.capital-instruction.v1` | `Capability` |
+| `chio.credit.capital-allocation.v1` | `Capability` |
+| `chio.underwriting.policy-input.v1` | `TrustServiceAttestation` |
+| `chio.underwriting.decision.v1` | `Capability` |
+| `chio.runtime-attestation.appraisal-report.v1` | `TrustServiceAttestation` |
+| `chio.runtime-attestation.appraisal-result.v1` | `TrustServiceAttestation` |
+
+Use distinct enrolled seeds from `RoleSeedDirectory`. No fallback from a missing attestation seed to the kernel key. Resolve each referenced artifact under its own role, even when the outer envelope has a different role.
+
+Production signer for all 29 ids on the main baseline only [V]:
 
 - The key comes from `load_behavioral_feed_signing_keypair` (`TC/underwriting_and_support/policy_support.rs:655-683`). It returns `SqliteAuthorityInspection::local_keypair()` (`:676-679`) or `load_existing_authority_keypair` (`:663`).
 - Signing calls:
@@ -206,7 +242,7 @@ Frozen form. Each such member is renamed `<name>Ref` and becomes:
 - The inner signed artifacts travel beside the outer one in an unsigned transport bundle, not inside the signed body. The bundle lives outside convention 1's envelope; the wave card defines it (S-TS9).
 - A verifier refuses unless all of these hold for every ref:
   1. It holds an inner envelope whose `schema` equals `ref.schema`.
-  2. The envelope verifies under the role that id takes (`Capability` for the 29 ids here, `Subject` for `capital-authority-step-proof`).
+  2. The envelope verifies under the role that id takes (section 3.1.1 for the 29 ids here, `Subject` for `capital-authority-step-proof`).
   3. The recomputed body digest equals `ref.bodyDigest`.
   4. The envelope `signer` equals `ref.signer`.
 
@@ -233,7 +269,7 @@ Why: each embed puts about 9.6 KB of `pk1.` and `sig1.` text into the outer body
    - N3 `<id>_rejects_wrong_schema_const` (`/schema`, `const`)
    - N4 `<id>_rejects_integer_above_2_pow_53` (`/issuedAt` or `/generatedAt`, `maximum`)
    - N5 `<id>_rejects_overlong_identifier` (first `ident` member, `maxLength`)
-   - N6 `<id>_rejects_signature_from_non_capability_role` (Rust only; the resolver refuses)
+   - N6 `<id>_rejects_signature_from_wrong_role` (Rust only; the resolver refuses)
    - N7 `<id>_body_digest_ignores_signature` (Rust only): sign the same body twice with hedging, then assert the identities are equal and the signatures differ.
 
    For each `artifactRef` member the tests add:
@@ -245,7 +281,7 @@ Why: each embed puts about 9.6 KB of `pk1.` and `sig1.` text into the outer body
 
    For each float site: F1 `<id>_rejects_float_score` (`/…Bps`, `type`). For each `keyId` site: K1 `<id>_rejects_hex_key_of_wrong_length` and K2 `<id>_rejects_pk1_text_as_key_id` (`pattern`).
 7. **Binding members (e)**, defaults for every id unless its subsection says otherwise:
-   - *Audience:* absent. There is one issuer, the trust-service `Capability` key, and these are reports or commercial records that any holder of the pinned key may check. Wrapper v2 binds the schema id, so a body cannot be replayed as another id.
+   - *Audience:* absent. Verifiers pin the issuing service and the role for each id. Wrapper v2 binds the schema id, so a body cannot be replayed as another id.
    - *Purpose:* carried by the schema id.
    - *Sequence:* absent. A `supersedes*Id` chain stands in where it exists.
    - *Expiry:* present only where main has it.
@@ -253,7 +289,7 @@ Why: each embed puts about 9.6 KB of `pk1.` and `sig1.` text into the outer body
 
 ### 3.2 `chio.behavioral-feed.v1`
 
-(a) Role `Capability` (D4). Body `BehavioralFeedReport`, `KR/behavioral_analysis.rs:130-145`. `SCHEMA_ID` is at `:263` [R]. Signed at `TC/reports.rs:103-118`.
+(a) Role `TrustServiceAttestation`. Body `BehavioralFeedReport`, `KR/behavioral_analysis.rs:130-145`. `SCHEMA_ID` is at `:263` [R]. Signed at `TC/reports.rs:103-118`.
 
 (b) Members:
 
@@ -541,7 +577,7 @@ The member named `envelope` is not a signed envelope. Keep the name; S-TS10 asks
 
 (d) `"chio.market.provider.body-digest.v1"`. (e) Sequence: `supersedesProviderRecordId`. There is no expiry; `lifecycleState` governs. (g) Common, plus `provider_rejects_duplicate_coverage_class` (`uniqueItems`).
 
-### 3.4 Credit ids (9, moved from `Subject` to `Capability` by D4)
+### 3.4 Credit ids (six TrustServiceAttestation facts and three Capability instructions)
 
 The signing lines are in 3.1.1, and the `SignedExportPayload` impls are at:
 
@@ -826,7 +862,7 @@ Decision row members:
 
 ## 4. Plan corrections that apply
 
-- **PC-TS1.** Role-table-ruled section 5 moves the 9 credit ids to `Capability` (D4) [R lines 301-320]. Any wave card that still verifies them under `Subject` follows this card (rule 9).
+- **PC-TS1.** The final role table supersedes D4 for all nine credit ids. Apply section 3.1.1 to both signers and verifiers, including wave 2 consumers.
 - **PC-TS2.** Cutover-wave-items lists five digests kept over signed artifacts on purpose (rule 5). Two more digests over signed envelopes of this card's ids are **not** on that list:
   - parametric `bound_coverage_envelope_digest` (`MK/parametric.rs:336, 930`);
   - the financial bundle `artifact_digest` (`CR/financial/validation.rs:344-361`).
@@ -839,7 +875,7 @@ Decision row members:
 | With | What | Needed before merge |
 |---|---|---|
 | freeze-README section 4 (shared step) | `keyId` and `signature` defs; examples harness | yes |
-| w1a, w1b | `KeyId`, `AuthorityRole::Capability`, `RoleKeyResolver`, `tests/role_signer.rs` | yes |
+| w1a, w1b | `KeyId`, `AuthorityRole::Capability`, `AuthorityRole::TrustServiceAttestation`, `RoleKeyResolver`, `tests/role_signer.rs` | yes |
 | Convention 1 owner (`SignedExportEnvelope`, `CT/receipt/lineage.rs`; T2-6) | envelope `{body, signer, signature}` | yes. S-TS9. |
 | T2-5 (kernel) | `kernel/behavioral-feed.schema.json` lives in its directory; receipt-row defs `$ref`ed (3.1.2) | Overlap. This card owns the one file. |
 | T2-8 (settle) | `credit/` and `market/` directories; `capital-authority-step-proof` (`Subject`) is referenced by `authorityProofRef` | Overlap. This card owns 24 files; T2-8 owns the step-proof body. |
@@ -886,8 +922,8 @@ Rust tests: these land in the owning wave cards, named here so the freeze pins t
 
 w1b `tests/role_signer.rs` role tests, table-driven over the 29 ids:
 
-- `trust_service_ids_require_capability_role`: each id signs under a `Capability` `RoleSigner`, and `ensure_schema_role` accepts it.
-- `trust_service_ids_refuse_every_other_role`: each id under each of the other 32 roles is refused.
+- `trust_service_ids_require_their_exact_role`: the 20/9 partition in 3.1.1 matches the registry exactly for this slice. For each id, its `RoleSigner` signs and `ensure_schema_role` accepts.
+- `trust_service_ids_refuse_every_other_role`: for each id refuse each of the other 35 roles in the closed 36-role target. Also refuse a valid signature under the wrong service pin and the same key registered in both roles.
 - `credit_ids_moved_by_d4_refuse_subject`: the 9 credit ids under `Subject` are refused. This is the D4 regression.
 - `capital_authority_step_proof_stays_subject`: the referenced proof id is still `Subject`, which guards against over-moving.
 
@@ -940,7 +976,7 @@ One more check: every `type: array` in `F` has `maxItems`, verified by a 6-line 
   - `MK/claim.rs:86-89, 230, 315, 386`;
   - `MK/settlement.rs:120, 225, 321, 529`.
 
-  Any key can mint a bound coverage, exposure ledger, bond or loss event that passes `chio-market` validation. `CR/financial/validation.rs:416-442` does the same, but binds the key to a completeness attestation signer (`:399-404`). The reference form plus the pinned `Capability` resolver closes this. Severity: high for any consumer that relies on `validate()` alone.
+  Any key can mint a bound coverage, exposure ledger, bond or loss event that passes `chio-market` validation. `CR/financial/validation.rs:416-442` does the same, but binds the key to a completeness attestation signer (`:399-404`). The reference form plus the pinned resolver for each referenced id closes this. Severity: high for any consumer that relies on `validate()` alone.
 - **F-3. The generated schemas are shaped by the captured examples.**
   - Optional members absent from captures are refused: behavioral-feed `reputation` and `exportScopeNote`, and every `filters` member except `receiptLimit` [V `tsc`].
   - Arrays not filled in captures are open: the overrides `{"type":"array","items":{"type":"object"}}` on 19 ids [V], for example `behavioral-feed /receipts`, `scorecard /dimensions` and 4 pointers in quote-request.
@@ -970,7 +1006,7 @@ One more check: every `type: array` in `F` has `maxItems`, verified by a 6-line 
 
   Neither is on the kept list (PC-TS2).
 - **F-9. A different role's signature inside a `Capability` body.** `CapitalExecutionAuthorityStep.authority_proof` is a `Subject`-role envelope from the capital authority keys (`CD/credit/capital_execution_authority.rs:18-26, 72-110`). It is embedded in capital-instruction, capital-allocation, loss-lifecycle and claim-settlement-instruction. The reference form resolves it.
-- **F-10. The trust-service `Capability` key is the kernel authority key.** `load_behavioral_feed_signing_keypair` returns `SqliteAuthorityInspection::local_keypair()` or the authority seed (`TC/underwriting_and_support/policy_support.rs:655-683`). The feed signer's public key also becomes the trusted kernel key for reputation scoring (`TC/reports.rs:113-114`). Commercial market records, credit reports and capability issuance therefore share one key and one role. Wrapper v2 schema binding prevents cross-id substitution. It does not limit the blast radius of a compromise (S-TS5).
+- **F-10. On main the trust-service key is the kernel authority key.** `load_behavioral_feed_signing_keypair` returns `SqliteAuthorityInspection::local_keypair()` or the authority seed (`TC/underwriting_and_support/policy_support.rs:655-683`). The feed signer's public key also becomes the trusted kernel key for reputation scoring (`TC/reports.rs:113-114`). Commercial market records, credit reports and capability issuance therefore share one key and one role. Wrapper v2 schema binding prevents cross-id substitution. It does not limit the blast radius of a compromise (S-TS5).
 - **F-11. A parametric policy binds to a signed bound-coverage envelope digest** (`MK/parametric.rs:930-931`). After hedged re-signing, a policy bound to one envelope rejects an equally valid re-signed envelope of the same body.
 - **F-12.** Appraisal import pins issuers by `trusted_signer_keys: Vec<String>` of hex keys (`AP/types.rs:242`; `AP/appraisal.rs:581, 631-633`). It becomes a `KeyId` list.
 
@@ -983,7 +1019,7 @@ One more check: every `type: array` in `F` has `maxItems`, verified by a 6-line 
 - **S-TS2. Ownership overlap.** These 29 files fall in T2-5 (1), T2-8 (24), T2-11 (2) and T2-12 (2). The author recommends that this card owns them and that those rows exclude them (PC-TS3). Otherwise this card becomes input to those four.
 - **S-TS3. Float scale.** The author recommends basis points, 0..10000, assuming each value lies in 0..1 [U]. If any score exceeds 1, use milli-units with a stated maximum.
 - **S-TS4. `agentSubject`.** If it carries an agent key (hex), it becomes `keyId`. If it is an opaque subject id, it stays `ident`. The author did not read its producer.
-- **S-TS5. Key separation (Review bar 9).** One key signs capability material, the kernel's trusted-key set for reputation, credit reports and liability-market records (F-10). Should D4 split a dedicated role (for example `TrustServiceReport`) before wave 5? This card freezes bodies only, and either answer leaves them unchanged.
+- **S-TS5. Resolved.** Use separate keys for `TrustServiceAttestation` and `Capability` per section 3.1.1. Feed signing cannot establish the kernel pin. Test `feed_signer_cannot_replace_trusted_kernel_key`.
 - **S-TS6. Defs location and generator support for `$ref` in overrides** [U]. Proposed location: `SW/credit/trust-service-defs.v1.schema.json`.
 - **S-TS7. Renames.** `subjectKey` becomes `subjectKeyId`, and `issuerKey` and `signerKey` likewise, so a stale parser fails on the member name and not only on the pattern. Confirm the house naming.
 - **S-TS8. Freshness.** The reports (feed, ledger, scorecard, capital book, policy input, decision) have no `expiresAt`. Should the freeze add one as a binding member, or leave freshness to verifier policy? The author recommends leaving it to verifier policy, because it is not on main.

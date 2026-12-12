@@ -410,7 +410,7 @@ Two schemas describe this body on main: the generator-owned `broker-privileged-a
 - MASTER-PLAN 3: no algorithm field; `KeyId` in bodies; `pk1.`/`sig1.` texts; SHA-256 for every identifier outside the wrapper.
 - MASTER-PLAN 5.2: signer members are `KeyId` and named `signer` where the body names its signer (3.3 to 3.6 rename `authorityKey`, `broker`, `authority`); capability-style `issuer` and `subject` keep their names.
 - Steward ruling, part 1 Q2 (role-table-ruled section 6): the host `authority_seed_file` is `Dispatch`, distinct from the capability seed and the per-route issuer seed [R].
-- D3 new roles `SecretBroker` and `AuditRunner` (role-table-ruled section 3) [R]; the enum is 33 after `TransportAuth` is removed [R].
+- D3 adds `SecretBroker` and `AuditRunner`. The target enum has 36 roles after removal of `TransportAuth`, the three-way Recovery split and the separate `AuthorityRecovery` role for CR-7 [R].
 - cutover-wave-items, "Hedged signing breaks identity hashes": every digest in section "Findings on main" moves to body-only.
 - freeze-README rules 1 to 9.
 

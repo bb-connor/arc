@@ -1,6 +1,6 @@
 # F2 control-plane and registry: body freeze, tranche 2
 
-- **Freeze-README rows covered:** parts of T2-7 (`chio-wire/v1/trust/`, `chio-wire/v1/trust-control/`, `chio-trust/`), T2-11 (`chio-wire/v1/registry/`, `chio-wire/v1/runtime-attestation/`), T2-12 (`chio-wire/v1/finding/registry-market-penalty-body`, `chio-finding/v1/market-penalty`, `chio-wire/v1/certify/`), and one file each under T2-2 (`chio-wire/v1/federation/enterprise-migration-transition`) and T2-5 (`chio-wire/v1/kernel/signer-readiness-probe`). The ids are placed here by their production signer, not by schema directory (section "For the steward", S-C1).
+- **Freeze-README rows covered:** parts of T2-7 (`chio-wire/v1/trust/`, `chio-wire/v1/trust-control/`, `chio-trust/`), T2-11 (`chio-wire/v1/registry/`, `chio-wire/v1/runtime-attestation/`), T2-12 (`chio-wire/v1/finding/registry-market-penalty-body`, `chio-finding/v1/market-penalty`, `chio-wire/v1/certify/`), and one file under T2-2 (`chio-wire/v1/federation/enterprise-migration-transition`). The ids are placed here by their production signer, not by schema directory (section "For the steward", S-C1).
 - **Waves served:** 5 (`chio-control-plane`, `chio-store-sqlite`), and 6 for the `chio-cli` callers.
 - **Owning crates (production signing call):** `crates/platform/chio-control-plane` (16 ids), `crates/platform/chio-store-sqlite` (1 id), an outside attestation verifier service (1 id, verified in `chio-control-plane` and `chio-appraisal`). Body types live in earlier-wave crates: `chio-credentials`, `chio-governance`, `chio-revocation-oracle` (wave 3), `chio-listing`, `chio-fiscal`, `chio-open-market` (wave 2), `chio-core-types` (wave 1), `chio-security-types` (wave 5).
 - **Ref read:** arc `origin/main` at `2949907fc5`, with `git show` and `git grep` in named folders. Nothing built or run.
@@ -9,7 +9,7 @@
 
 ## 1. Goal
 
-The 18 ids below each have one frozen v2 signed body, one envelope shape with its `keys` placement, one role, and one body-digest domain. No body or envelope carries a full public key, an algorithm member, a hex key or a hex signature. Every verifier named in section 3 resolves the signer `KeyId` through a pinned resolver for the id's role; no verifier on this list checks a signature under a key taken from the artifact it verifies. Two ids are sent back with a role question (`chio.signer-readiness-probe.v1`, `chio.enterprise-migration-transition.v1`); their bodies are frozen conditionally (section "For the steward").
+The 17 surviving ids below each have one frozen v2 signed body, one envelope shape with its `keys` placement, one role, and one body-digest domain. No body or envelope carries a full public key, an algorithm member, a hex key or a hex signature. Every verifier named in section 3 resolves the signer `KeyId` through a pinned resolver for the id's role; no verifier on this list checks a signature under a key taken from the artifact it verifies. The readiness probe is deleted (3.18). Use the lead-approved assignments in `role-table-ruled.md`, checked against `4a714068aa` (`signed_artifact/roles.rs`). Load distinct role seeds from `RoleSeedDirectory`. Main call sites below identify migration work only.
 
 ## 2. Branch
 
@@ -23,19 +23,19 @@ Every body schema below is generator-owned (listed under `artifacts` in `spec/sc
 
 | File | Change |
 |---|---|
-| `spec/schemas/signed-artifact-schemas.json` | `overrides` for each id in 3.2 to 3.19 (the members whose type or bound changes, and the deleted members); no new `artifacts` entry. For `chio.signer-readiness-probe.v1`, no edit until the steward rules (S-C2). |
+| `spec/schemas/signed-artifact-schemas.json` | `overrides` for each id in 3.2 to 3.19 (the members whose type or bound changes, and the deleted members); no new `artifacts` entry. Exclude 3.18. Wave 5 owns removal (S-C2). |
 | `spec/schemas/chio-wire/v1/trust/public-issuer-discovery.schema.json`, `public-verifier-discovery.schema.json`, `public-discovery-transparency.schema.json`, `portable-negative-event.schema.json`, `portable-reputation-summary.schema.json`, `trust-passport-revocation-root-body.schema.json` | Regenerated |
 | `spec/schemas/chio-wire/v1/registry/namespace.schema.json`, `trust-activation.schema.json`, `listing.schema.json`, `market-fee-schedule.schema.json`, `governance-case.schema.json`, `governance-charter.schema.json` | Regenerated |
 | `spec/schemas/chio-wire/v1/finding/registry-market-penalty-body.schema.json` | Regenerated |
 | `spec/schemas/chio-wire/v1/certify/check.schema.json` | Regenerated |
 | `spec/schemas/chio-wire/v1/runtime-attestation/evidence.schema.json` | Regenerated |
 | `spec/schemas/chio-wire/v1/trust-control/cluster-peer-request-body.schema.json` | Regenerated |
-| `spec/schemas/chio-wire/v1/kernel/signer-readiness-probe.schema.json` | Held (S-C2) |
-| `spec/schemas/chio-wire/v1/federation/enterprise-migration-transition.schema.json` | Regenerated (held on S-C3 for the role row only; the body does not change with the role) |
+| `spec/schemas/chio-wire/v1/kernel/signer-readiness-probe.schema.json` | No freeze. Delete with both callers (S-C2) |
+| `spec/schemas/chio-wire/v1/federation/enterprise-migration-transition.schema.json` | Regenerated (`OperatorConfig`, S-C3) |
 | `spec/schemas/chio-finding/v1/market-penalty.schema.json` (envelope) | Hand edit: `signerKey` (`$defs/ed25519PublicKey`) deleted, `signer` (`keyId`) added, `signature` from `^[0-9a-f]{128}$` to `$ref ...#/$defs/signature`; body members as 3.13; `$defs/ed25519PublicKey` deleted |
 | `spec/schemas/chio-trust/v1/passport-revocation-root.schema.json` (envelope) | Hand edit: `signedRoot.signature` from `{signer_id, signature_bytes[<=64 bytes]}` to `{signer: keyId, signature: signature}`; `root` as 3.14 |
 | New: `spec/schemas/chio-wire/v1/trust/signed-export-envelope.schema.json` | The shared `SignedExportEnvelope` shape of 3.1, with `body` as a `$ref` parameter per id (one `$defs` entry per id in this card that uses it). If tranche 1 or another f2 card lands the same file first, this card adds its `$defs` entries only (S-C4) |
-| `spec/schemas/signed-artifact-examples/<id>/freeze-1.json` (valid) for each of the 18 ids | New, hand-written, one per id. `chio.trust.passport-revocation-root.v1` and `chio.registry.market-penalty.v1` also get `freeze-2.json` with an optional member present |
+| `spec/schemas/signed-artifact-examples/<id>/freeze-1.json` (valid) for each of the 17 surviving ids | New, hand-written, one per id. `chio.trust.passport-revocation-root.v1` and `chio.registry.market-penalty.v1` also get `freeze-2.json` with an optional member present |
 | `spec/schemas/signed-artifact-examples/<id>/captured-*.json` | Deleted for every id here (they carry `signerPublicKey`, hex keys or floats and would keep the old members admitted). Wave 8 may capture again beside the freeze files |
 | `spec/schemas/chio-wire/v1/{trust,registry,certify,runtime-attestation,trust-control,federation,finding}/examples/` | Valid and invalid examples per section 7, each family directory with its `schemas.json` stem map (freeze-README section 4 step 4) and `invalid-expectations.json` |
 | `scripts/schema-encoding-sites.json` | Remap: every site that held an Ed25519 key or a 128-hex signature in the files above maps to `keyId` (where the member becomes a `KeyId`) or `signature` |
@@ -43,7 +43,7 @@ Every body schema below is generator-owned (listed under `artifacts` in `spec/sc
 
 ### 3.1 Shared envelope for this family
 
-Thirteen of the 18 ids use `chio_core_types::receipt::lineage::SignedExportEnvelope<T>` on main (`crates/core/chio-core-types/src/receipt/lineage.rs:462-474` [V]: `{body, signerKey: PublicKey, signature}`, `rename_all = "camelCase"`, `deny_unknown_fields`). After the freeze (tranche 2 convention 1):
+The following convention applies to ids that use `chio_core_types::receipt::lineage::SignedExportEnvelope<T>` on main (`crates/core/chio-core-types/src/receipt/lineage.rs:462-474` [V]: `{body, signerKey: PublicKey, signature}`, `rename_all = "camelCase"`, `deny_unknown_fields`). After the freeze (tranche 2 convention 1):
 
 | Member | Type | Bound | Required | Change from main |
 |---|---|---|---|---|
@@ -55,7 +55,7 @@ Thirteen of the 18 ids use `chio_core_types::receipt::lineage::SignedExportEnvel
 
 `keys` placement for every `SignedExportEnvelope` id in this card: **none.** Every verifier on this list has a configured trust set (or must gain one, Findings F1 to F4); a key that travels beside the artifact would grant nothing (security-properties row 6). The `keys` side table is not added.
 
-Ids with their own envelope shape: the three public discovery documents (`{body, signature}` with the key inside the body, `crates/trust/chio-credentials/src/discovery.rs:67-71, 92-96, 133-137` [V]), certify check (`{body, signerPublicKey, signature}`, `crates/platform/chio-control-plane/src/certify/types.rs` struct `SignedCertificationCheck` [V]), passport revocation root (`SignedEpochRoot {root, signature: RootSignature}`, `crates/trust/chio-revocation-oracle/src/epoch.rs:13-16` [V]), cluster peer request (signature in an HTTP header, no envelope, `caller_credentials.rs:1420-1454` [V]), readiness probe (signature discarded, `crates/platform/chio-control-plane/src/security.rs:92-103` [V]) and enterprise migration transition (`{body, signature: String}`, `crates/security/chio-security-types/src/migration.rs:223-227` [V]). Each keeps its shape; its key member becomes a `signer` `KeyId` (MASTER-PLAN 5.2 [R]) and its signature becomes `sig1.` text.
+Ids with their own envelope shape: the three public discovery documents (`{body, signature}` with the key inside the body, `crates/trust/chio-credentials/src/discovery.rs:67-71, 92-96, 133-137` [V]), certify check (`{body, signerPublicKey, signature}`, `crates/platform/chio-control-plane/src/certify/types.rs` struct `SignedCertificationCheck` [V]), passport revocation root (`SignedEpochRoot {root, signature: RootSignature}`, `crates/trust/chio-revocation-oracle/src/epoch.rs:13-16` [V]), cluster peer request (signature in an HTTP header, no envelope, `caller_credentials.rs:1420-1454` [V]) and enterprise migration transition (`{body, signature: String}`, `crates/security/chio-security-types/src/migration.rs:223-227` [V]). Each keeps its shape; its key member becomes a `signer` `KeyId` (MASTER-PLAN 5.2 [R]) and its signature becomes `sig1.` text.
 
 Common rules for every body below (tranche 2 conventions 2 and 3):
 - `#[serde(deny_unknown_fields)]` on every body struct and every nested struct; `additionalProperties: false` on every object, except the one open member named in 3.16 (`claims`).
@@ -69,7 +69,7 @@ Common rules for every body below (tranche 2 conventions 2 and 3):
 
 ### 3.2 `chio.public-issuer-discovery.v1`
 
-(a) **Role:** `Capability` (role-table-ruled row, D4 discovery [R]). Signed by the trust-service public authority key, `TC/config_and_public.rs:1051, 1065` [R], body built at `config_and_public.rs:1037-1084` [V], signer `chio_credentials::create_signed_public_issuer_discovery` (`crates/trust/chio-credentials/src/discovery.rs:154-191` [V]).
+(a) **Role:** `TrustServiceAttestation` (facts [R]). Signed by the trust-service attestation key, `TC/config_and_public.rs:1051, 1065` [R], body built at `config_and_public.rs:1037-1084` [V], signer `chio_credentials::create_signed_public_issuer_discovery` (`crates/trust/chio-credentials/src/discovery.rs:154-191` [V]).
 
 (b) **Body** (`SignedPublicIssuerDiscoveryBody`, `discovery.rs:45-64` [V]; camelCase):
 
@@ -91,7 +91,7 @@ Common rules for every body below (tranche 2 conventions 2 and 3):
 
 Envelope `SignedPublicIssuerDiscovery {body, signature}`: `signature` becomes the `signature` def. The `signer` member sits in the body on purpose (unlike 3.1): the document is published standalone and the signer id is part of what the publisher asserts.
 
-(c) **`keys`:** none. The verifier resolves `body.signer` through the importer's pinned `Capability` resolver for the publishing trust service.
+(c) **`keys`:** none. The verifier resolves `body.signer` through the importer's pinned `TrustServiceAttestation` resolver for the publishing trust service.
 
 (d) **Identity:** `SHA-256("chio.trust.public-issuer-discovery.body-digest.v1" || 0x00 || canonical body)`. The transparency entry (3.4) cites this digest, not a hash of the signed document (Finding F5).
 
@@ -103,7 +103,7 @@ Envelope `SignedPublicIssuerDiscovery {body, signature}`: `signature` becomes th
 
 ### 3.3 `chio.public-verifier-discovery.v1`
 
-(a) **Role:** `Capability` (D4 [R]); signed at `TC/config_and_public.rs:1107, 1111` [R], built `:1092-1126` [V].
+(a) **Role:** `TrustServiceAttestation` (facts [R]); signed at `TC/config_and_public.rs:1107, 1111` [R], built `:1092-1126` [V].
 
 (b) **Body** (`SignedPublicVerifierDiscoveryBody`, `discovery.rs:74-89` [V]):
 
@@ -123,7 +123,7 @@ Envelope `SignedPublicIssuerDiscovery {body, signature}`: `signature` becomes th
 
 ### 3.4 `chio.public-discovery-transparency.v1`
 
-(a) **Role:** `Capability` (D4 [R]); signed at `TC/config_and_public.rs:1149, 1177` [R], built `:1135-1188` [V].
+(a) **Role:** `TrustServiceAttestation` (facts [R]); signed at `TC/config_and_public.rs:1149, 1177` [R], built `:1135-1188` [V].
 
 (b) **Body** (`SignedPublicDiscoveryTransparencyBody`, `discovery.rs:116-130`; entry `:105-114` [V]):
 
@@ -147,7 +147,7 @@ Envelope `SignedPublicIssuerDiscovery {body, signature}`: `signature` becomes th
 
 ### 3.5 `chio.portable-negative-event.v1`
 
-(a) **Role:** `Capability` (D4 reputation [R]); signed at `TC/service_runtime/reputation.rs:65-77` [R]; verified at `crates/trust/chio-credentials/src/portable_reputation.rs:672` [R], read at `:670-700` [V].
+(a) **Role:** `TrustServiceAttestation` (facts [R]); signed at `TC/service_runtime/reputation.rs:65-77` [R]; verified at `crates/trust/chio-credentials/src/portable_reputation.rs:672` [R], read at `:670-700` [V].
 
 (b) **Body** (`PortableNegativeEventArtifact`, `portable_reputation.rs:231-249` [V]; evidence ref `:138-146`):
 
@@ -171,7 +171,7 @@ Envelope `SignedPublicIssuerDiscovery {body, signature}`: `signature` becomes th
 
 Envelope: 3.1.
 
-(c) none. Resolver: the evaluator's pinned `Capability` keys per allowed issuer; `issuerOperatorId` selects nothing.
+(c) none. Resolver: the evaluator's pinned `TrustServiceAttestation` keys per allowed issuer; `issuerOperatorId` selects nothing.
 
 (d) `"chio.trust.portable-negative-event.body-digest.v1"`.
 
@@ -181,7 +181,7 @@ Envelope: 3.1.
 
 ### 3.6 `chio.portable-reputation-summary.v1`
 
-(a) **Role:** `Capability` (D4 [R]); signed at `TC/service_runtime/reputation.rs:14-54` [R]; verified at `portable_reputation.rs:551` [R], read `:529-560` [V].
+(a) **Role:** `TrustServiceAttestation` (facts [R]); signed at `TC/service_runtime/reputation.rs:14-54` [R]; verified at `portable_reputation.rs:551` [R], read `:529-560` [V].
 
 (b) **Body** (`PortableReputationSummaryArtifact`, `portable_reputation.rs:161-183` [V]; scorecard `crates/trust/chio-reputation/src/model.rs:250-264` [V]; `MetricValue` `model.rs:63-68` [V]; window `crates/trust/chio-credentials/src/artifact.rs:231-237` [V]):
 
@@ -207,7 +207,7 @@ Envelope: 3.1.
 
 ### 3.7 `chio.registry.namespace.v1`
 
-(a) **Role:** `Capability` (D4 [R]); signed at `TC/config_and_public/generic_listing.rs:78, 98` and served by `TC/service_runtime/public_registry.rs:41` [R]; no verifier on main [R]. Consequence of D5 (role-table-ruled section 8 [R]): the namespace names an owner whose listings only the venue (or the seller) signs.
+(a) **Role:** `GovernanceAuthority` (authority-bearing registry record [R]); signed at `TC/config_and_public/generic_listing.rs:78, 98` and served by `TC/service_runtime/public_registry.rs:41` [R]; no verifier on main [R]. Consequence of D5 (role-table-ruled section 8 [R]): the namespace names an owner whose listings only the venue (or the seller) signs.
 
 (b) **Body** (`GenericNamespaceArtifact`, `crates/economy/chio-listing/src/listing.rs:151-158`; ownership `:102-113`; boundary `:66-71` [V]):
 
@@ -226,11 +226,11 @@ Envelope: 3.1.
 | `boundary.visibilityOnly`, `boundary.explicitTrustActivationRequired` | boolean | const `true` | yes | `const` replaces the Rust check (`listing.rs:83-98` [V]) |
 | `boundary.automaticTrustAdmission` | boolean | const `false` | yes | as above |
 
-(c) none; `Capability` resolver of the trust service. (d) `"chio.registry.namespace.body-digest.v1"`. (e) Audience absent (public registry record). Subject: `ownership.signer` names exactly which listing key the namespace admits. Expiry absent: lifecycle is carried by a newer record with `lifecycleState`; sequence absent on main, so an old `active` record can be replayed after a `retired` one. **Not added** here, because no verifier reads this id on main and none is planned; recorded as S-C5. (f) 3.1. (g) section 7.
+(c) none; `GovernanceAuthority` resolver of the trust service. (d) `"chio.registry.namespace.body-digest.v1"`. (e) Audience absent (public registry record). Subject: `ownership.signer` names exactly which listing key the namespace admits. Expiry absent: lifecycle is carried by a newer record with `lifecycleState`; sequence absent on main, so an old `active` record can be replayed after a `retired` one. **Not added** here, because no verifier reads this id on main and none is planned; recorded as S-C5. (f) 3.1. (g) section 7. Resolve ownership from the authenticated namespace record before accepting a listing. Require the signer to equal that record’s owner, even if the listing claims another owner.
 
 ### 3.8 `chio.registry.trust-activation.v1`
 
-(a) **Role:** `Capability` (D4 [R]); signed at `TC/service_runtime/issuance.rs:149, 167-173` [R]; verified at `crates/economy/chio-open-market/src/authority.rs:18-23` [R] (self-verify, Finding F3) and pinned in `authority.rs:79-123` [V] against one mixed trusted list (Finding F4).
+(a) **Role:** `GovernanceAuthority` (authority-bearing registry record [R]); signed at `TC/service_runtime/issuance.rs:149, 167-173` [R]; verified at `crates/economy/chio-open-market/src/authority.rs:18-23` [R] (self-verify, Finding F3) and pinned in `authority.rs:79-123` [V] against one mixed trusted list (Finding F4).
 
 (b) **Body** (`GenericTrustActivationArtifact`, `crates/economy/chio-listing/src/trust_activation.rs:120-145`; eligibility `:55-71`; review context `:105-109`; publisher `listing.rs:125-134`; freshness `crates/economy/chio-listing/src/search.rs:100-108` [V]):
 
@@ -261,7 +261,7 @@ Envelope: 3.1.
 | `reviewedBy` | string | 1..256 | no | none |
 | `note` | string | ..4096 | no | none |
 
-(c) none. (d) `"chio.registry.trust-activation.body-digest.v1"`. (e) Audience: `localOperatorId` names the activating operator; it is a label, and the binding that counts is the signer `KeyId` resolved under the local operator's `Capability` key set. Subject: the exact listing body by digest. Expiry: `expiresAt`. Sequence absent: an activation is superseded by a governance case (3.11), not by a counter. (f) 3.1. (g) section 7.
+(c) none. (d) `"chio.registry.trust-activation.body-digest.v1"`. (e) Audience: `localOperatorId` names the activating operator; it is a label, and the binding that counts is the signer `KeyId` resolved under the local operator's `GovernanceAuthority` key set. Subject: the exact listing body by digest. Expiry: `expiresAt`. Sequence absent: an activation is superseded by a governance case (3.11), not by a counter. (f) 3.1. (g) section 7.
 
 ### 3.9 `chio.registry.listing.v1`
 
@@ -544,19 +544,15 @@ A typed struct `ClusterPeerRequestBody` with `deny_unknown_fields` replaces the 
 
 (f) `PeerRequestSignature` (`:1404-1409` [V]) holds the signature as `String`; it gets `assert_not_impl_any!` once it holds a `Signature`. (g) section 7.
 
-### 3.18 `chio.signer-readiness-probe.v1` (sent back, S-C2)
+### 3.18 `chio.signer-readiness-probe.v1` (DELETE)
 
-(a) **Registered role:** `ClusterPeer` (registry dump [R]). **Read on main:** the probe is signed by `sign_signer_readiness_probe` (`crates/platform/chio-control-plane/src/security.rs:92-103` [V]) with the **security receipt signer**: `NativeSecurityReceiptSink::ensure_receipts_ready` (`security/adapters/native_evidence.rs:135-139` [V]), whose same `signer` signs `ChioReceipt` (`:110-127` [V]), and the response simulation service's `signer` (`security/response_simulation.rs:234` [V]). The signature is discarded (`.map(|_| ())`); no code verifies it. No `ClusterPeer` key signs it. Under w1b the probe would be refused by the receipt key's `RoleSigner`, and the readiness check would fail closed at startup.
+The lead deleted this id (`cutover-wave-items.md`, Signer readiness). Main signs the discarded probe at `security.rs:92-103` for `security/adapters/native_evidence.rs:135-139` and `security/response_simulation.rs:234` [V]. Wave 5 removes both calls, the helper, schema and examples. No role may sign it. Readiness requires the first real signature to pass its post-sign self-check. Release nothing on failure.
 
-(b) **Body if kept** (`security.rs:96-99` [V]): `{schema: const "chio.signer-readiness-probe.v1", probe: enum "native_security_receipt", "response_simulation"}`; no change from main except the closed enum.
+Tests: `readiness_check_signs_no_artifact`, `failed_post_sign_self_check_releases_nothing`, `every_role_refuses_the_removed_readiness_probe`.
 
-(c) to (f): n/a until ruled. (g) If deleted: `readiness_check_signs_no_artifact` (the readiness path calls `Signer::public_key()` and the post-sign self check of the first real signature instead). If kept under `Receipt`: `receipt_role_signs_the_readiness_probe_and_cluster_peer_refuses_it`.
+### 3.19 `chio.enterprise-migration-transition.v1`
 
-Recommendation: DELETE (D1 pattern: signed, never verified, no reader). The author does not invent a role.
-
-### 3.19 `chio.enterprise-migration-transition.v1` (role sent back, S-C3)
-
-(a) **Registered role:** `Recovery` (registry dump [R]). **Read on main:** signed by `sign_enterprise_migration_transition` (`crates/platform/chio-store-sqlite/src/enterprise_migration_state.rs:255-281` [V]) with a dedicated **cage migration signer** that `chio mcp provision` generates (`crates/products/chio-cli/src/cli/mcp/provision.rs:68-69, 233, 501` [V]) and pins as the ledger's only trusted signer (`:559` [V]); also called from `crates/platform/chio-control-plane/src/keyring_runtime.rs:1797` [V] with a signer not read [U]. Verified against `trusted_signers` in `validate_transition` (`enterprise_migration_state.rs:322` [V]). The key is not the recovery root. Placing it under `Recovery` would let the migration key sign `chio.key-log.event.v1` and the 19 recovery artifacts (w1b 3.4 [R]), a confused deputy. The body is frozen below; only the role is held.
+(a) **Role:** `OperatorConfig` [R]. Use a dedicated migration key from `RoleSeedDirectory`, pinned for this ledger. Refuse a missing seed. Never generate it at provision time. **Read on main:** signed by `sign_enterprise_migration_transition` (`crates/platform/chio-store-sqlite/src/enterprise_migration_state.rs:255-281` [V]) with a dedicated **cage migration signer** that `chio mcp provision` generates (`crates/products/chio-cli/src/cli/mcp/provision.rs:68-69, 233, 501` [V]) and pins as the ledger's only trusted signer (`:559` [V]); also called from `crates/platform/chio-control-plane/src/keyring_runtime.rs:1797` [V] with a signer not read [U]. Verified against `trusted_signers` in `validate_transition` (`enterprise_migration_state.rs:322` [V]).
 
 (b) **Body** (`EnterpriseMigrationTransitionBody`, `crates/security/chio-security-types/src/migration.rs:155-166` [V]; key `:136-142`; already `deny_unknown_fields`; snake_case):
 
@@ -573,7 +569,7 @@ Recommendation: DELETE (D1 pattern: signed, never verified, no reader). The auth
 
 Envelope `EnterpriseMigrationTransition {body, signature}`: `signature` from hex `String` (up to 16,384 bytes) to the `signature` def; `MAX_ENTERPRISE_MIGRATION_SIGNER_BYTES` and `MAX_ENTERPRISE_MIGRATION_SIGNATURE_BYTES` are deleted.
 
-(c) none; `trusted_signers` holds `KeyId`s resolved through the held role's resolver.
+(c) none; `trusted_signers` holds `KeyId`s resolved through the ledger's pinned `OperatorConfig` resolver.
 
 (d) `"chio.enterprise-migration.transition.body-digest.v1"`. Main's `enterprise_migration_transition_digest` hashes the whole transition, signature included (`enterprise_migration_state.rs:283-311` [V]), and the result is written as `migration_transition_digest` in the provision output (`provision.rs:121` [V]). Finding F5.
 
@@ -585,7 +581,7 @@ Envelope `EnterpriseMigrationTransition {body, signature}`: `signature` from hex
 
 - MASTER-PLAN 3 (one suite, `KeyId`, `pk1.`/`sig1.`, wrapper v2, SHA-256 identifiers) and 3.1 (closed role list; roles enforced where trust is decided; verifiers take the expected role) [R].
 - MASTER-PLAN 5.2: signer members are `KeyId`s [R]. MASTER-PLAN 5.5: no algorithm members in Chio-native evidence bodies; third-party data stays as data [R].
-- role-table-ruled rows for each id (section 1), D4 (Capability and GovernanceAuthority moves), D5 (venue keys; the capability-key routes stop: `generic_listing.rs:185, 237, 284, 332`, `issuance.rs:318, 408`), section 3 (`AttestationAuthority`), section 8 bullet "D5 deletes the trust-control public-registry listing routes" [R].
+- role-table-ruled rows for each id (section 1), final trust-service and registry rulings, D5 (venue keys; the capability-key routes stop: `generic_listing.rs:185, 237, 284, 332`, `issuance.rs:318, 408`), section 3 (`AttestationAuthority`), section 8 bullet "D5 deletes the trust-control public-registry listing routes" [R].
 - w1b 3.4 rows for `Revocation`, `ClusterPeer`, `Subject` (certify check) [R].
 - cutover-wave-items: "Passport revocation leaves stay unsigned" (dedicated `Revocation` key; tests); "Hedged signing breaks identity hashes"; "Generated wire types over signature text" [R].
 - freeze-README rules 1 to 9 [R].
@@ -594,8 +590,8 @@ Envelope `EnterpriseMigrationTransition {body, signature}`: `signature` from hex
 ## 5. Dependencies and overlaps
 
 - **Must land first:** freeze-README section 4 shared step (encodings table, example harness). f1-kernel-artifacts for the shared `SignedExportEnvelope` definition if it freezes one (S-C4).
-- **Other f2 cards:** `f2-trust-service-capability` uses the same `SignedExportEnvelope` (3.1) and the same trust-service `Capability` key; the two cards must state the envelope identically. `f2-commerce-finding` owns the venue's other `chio.finding.*` and current-listing ids that cite the listing body digest (3.9); it must use `chio.registry.listing.body-digest.v1`.
-- **Tranche 2 rows by directory:** T2-2 lists `chio-wire/v1/federation/` and T2-5 lists `chio-wire/v1/kernel/`; this card takes one file from each (S-C1).
+- **Other f2 cards:** `f2-trust-service-capability` uses the same `SignedExportEnvelope` (3.1) and the same `TrustServiceAttestation` role for facts; the two cards must state the envelope identically. `f2-commerce-finding` owns the venue's other `chio.finding.*` and current-listing ids that cite the listing body digest (3.9); it must use `chio.registry.listing.body-digest.v1`.
+- T2-2 delegates the enterprise migration transition to this card. T2-5 excludes the deleted readiness probe.
 - **Wave cards that change the Rust** (they follow these schemas, freeze-README rule 9): wave 2 (`chio-listing`, `chio-fiscal`, `chio-open-market`: body structs and Findings F3, F4, F7); wave 3 (`chio-credentials`, `chio-governance`, `chio-revocation-oracle`, `chio-reputation`: F1, F2, F9); wave 5 (`chio-control-plane`: signers, D5 route deletion, F5, F6, the readiness probe; `chio-store-sqlite`: migration digest; `chio-security-types`); wave 6 (`chio-cli` provision output field).
 
 ## 6. Must not change
@@ -604,7 +600,7 @@ Envelope `EnterpriseMigrationTransition {body, signature}`: `signature` from hex
 - The cluster peer request keeps every binding member it has; none is dropped.
 - `importGuardrails` and `boundary` stay informational-only and explicit-activation-only.
 - The `same_tree` comparison and `check_history` forward-only rule of the partner mirror.
-- No role is added; the enum stays at 33.
+- This card adds no role. The closed target has 36 roles after the three-way Recovery split and CR-7 `AuthorityRecovery`.
 - Schema directories of these ids do not move.
 
 ## 7. Tests
@@ -634,7 +630,7 @@ Rust negative tests (written by the wave card named in section 5; names fixed he
 - **Shared (each `SignedExportEnvelope` verifier in this card):** `<id>_signed_by_a_key_outside_the_pinned_set_is_refused`; `<id>_with_an_empty_trusted_set_is_refused_before_any_signature_is_verified` (counting verifier records no call); `<id>_signed_under_another_role_is_refused`; `<id>_with_one_changed_body_byte_is_refused`; `<id>_with_an_unknown_body_member_is_refused`; `<id>_body_digest_is_unchanged_by_resigning` (sign twice, hedged: same body digest, different signatures).
 - **3.2 to 3.4:** `public_discovery_document_is_not_verified_under_its_embedded_key` (an attacker-key document with `signer` set to the attacker's id is refused); `public_discovery_transparency_entry_digest_matches_the_served_document_body`; `public_discovery_import_refuses_a_lower_version_for_the_same_discovery_id`; `public_discovery_metadata_sha256_must_be_64_lowercase_hex`.
 - **3.5, 3.6:** `portable_reputation_issuer_is_the_resolved_signer_not_issuer_operator_id`; `two_summaries_from_one_signer_with_different_issuer_operator_ids_count_once`; `summary_from_an_allowed_issuer_operator_id_but_unlisted_key_is_refused`; `portable_negative_event_with_a_float_severity_does_not_parse`; `scorecard_subject_differing_from_summary_subject_is_refused`.
-- **3.7, 3.9:** `listing_signed_by_the_capability_key_is_refused` (D5); `listing_signer_differing_from_namespace_ownership_signer_is_refused`; `listing_signed_by_a_key_outside_the_seller_set_is_refused`; `listing_source_artifact_digest_is_the_source_body_digest`.
+- **3.7, 3.9:** `listing_signed_by_the_capability_key_is_refused` (D5); `listing_signed_by_a_key_other_than_the_recorded_namespace_owner_is_refused`; `listing_signed_by_a_key_outside_the_seller_set_is_refused`; `listing_source_artifact_digest_is_the_source_body_digest`.
 - **3.8:** `trust_activation_listing_digest_mismatch_is_refused`.
 - **3.10, 3.13:** `fee_schedule_signed_by_the_penalty_key_is_refused`; `penalty_signed_by_the_capability_key_is_refused` (D5); `penalty_against_a_fee_schedule_body_other_than_the_pinned_digest_is_refused`; `penalty_against_a_case_body_other_than_the_pinned_digest_is_refused`.
 - **3.11, 3.12:** `governance_case_signed_by_the_capability_key_is_refused` (D4 key split); `governance_case_evaluated_against_a_different_charter_with_the_same_id_is_refused`; `governance_case_older_than_the_accepted_case_with_the_same_id_is_refused`.
@@ -643,9 +639,9 @@ Rust negative tests (written by the wave card named in section 5; names fixed he
 - **3.15:** `certification_artifact_id_is_the_body_digest`; `certification_check_signed_outside_the_pinned_operator_set_is_refused`; `certification_registry_entry_survives_resigning_with_the_same_id` (hedged).
 - **3.16:** `attestation_evidence_signed_by_the_appraisal_key_is_refused` (existing alias rule kept); `attestation_evidence_claims_over_the_size_cap_are_refused`; `expired_attestation_evidence_is_refused`.
 - **3.17:** `cluster_peer_request_for_another_recipient_is_refused`; `cluster_peer_request_for_another_deployment_is_refused`; `cluster_peer_request_replayed_nonce_is_refused`; `cluster_peer_request_with_negative_issued_at_is_refused`; `cluster_peer_key_cannot_sign_a_receipt`.
-- **3.19:** `enterprise_migration_transition_digest_is_the_body_digest`; `enterprise_migration_signer_cannot_sign_a_key_log_event` (whatever role S-C3 rules); `enterprise_migration_transition_signed_outside_trusted_signers_is_refused`.
+- **3.19:** `enterprise_migration_transition_digest_is_the_body_digest`; `migration_transition_key_is_refused_for_key_log_events`; `enterprise_migration_transition_signed_outside_trusted_signers_is_refused`.
 
-w1b `tests/role_signer.rs` additions: `capability_signs_the_discovery_reputation_and_registry_ids_of_f2_control_plane`; `governance_authority_signs_exactly_its_schemas` gains the case, charter and penalty; `capability_role_refuses_governance_case_charter_and_penalty`; `operator_config_signs_exactly_its_schemas` gains the fee schedule; `subject_signs_the_registry_listing_and_capability_refuses_it`; `attestation_authority_signs_only_runtime_attestation_evidence`; `cluster_peer_signs_only_the_peer_request` (after S-C2). `role_table_matches_the_card` row counts follow.
+w1b `tests/role_signer.rs` additions: `trust_service_attestation_signs_discovery_and_reputation`, `governance_authority_signs_namespace_and_trust_activation`, `capability_refuses_discovery_reputation_and_registry_records`, `operator_config_signs_fee_schedule_and_migration_transition`, `subject_signs_the_registry_listing_and_capability_refuses_it`, `cluster_peer_signs_only_the_peer_request`. Each live id must reject every other role. For 3.16 reject keys enrolled only for finding replication or worker results even though they share `AttestationAuthority`.
 
 ## 8. Acceptance evidence
 
@@ -659,7 +655,7 @@ git grep -nE '"type": *"number"' HEAD -- spec/schemas/chio-wire/v1/trust/portabl
 git grep -nE '\{128\}|ed25519' HEAD -- spec/schemas/chio-finding/v1/market-penalty.schema.json spec/schemas/chio-trust/v1/passport-revocation-root.schema.json
 ```
 
-Must list only `freeze-*.json` files: `git ls-tree --name-only HEAD spec/schemas/signed-artifact-examples/<id>/` for each of the 18 ids (17 if S-C2 deletes the probe).
+Must list only `freeze-*.json` files: `git ls-tree --name-only HEAD spec/schemas/signed-artifact-examples/<id>/` for each of the 17 surviving ids.
 
 ## 9. Unverified
 
@@ -672,10 +668,10 @@ Must list only `freeze-*.json` files: `git ls-tree --name-only HEAD spec/schemas
 
 ## Findings on main
 
-- **F1. Public discovery documents verify under their own embedded key.** `verify_signed_public_issuer_discovery` (`crates/trust/chio-credentials/src/discovery.rs:193-208` [V]), and the verifier and transparency twins (`:268-279`, `:334-345` region [V]) call `verify_wrapped(&document.body.signer_public_key, ..)`. Any key verifies its own document. Fix: 3.2 to 3.4, `signer` resolved through a pinned `Capability` set.
+- **F1. Public discovery documents verify under their own embedded key.** `verify_signed_public_issuer_discovery` (`crates/trust/chio-credentials/src/discovery.rs:193-208` [V]), and the verifier and transparency twins (`:268-279`, `:334-345` region [V]) call `verify_wrapped(&document.body.signer_public_key, ..)`. Any key verifies its own document. Fix: 3.2 to 3.4, `signer` resolved through a pinned `TrustServiceAttestation` set.
 - **F2. Portable reputation issuer identity is a self-declared string.** `evaluate_portable_reputation` verifies each summary and event under its own `signer_key` (`portable_reputation.rs:551, 672` [V]) and then trusts `issuer_operator_id` for the allow list (`:622-633` region), the per-issuer weight (`:658-662`) and the one-per-issuer dedup (`:647-655`, `accepted_issuers` a `BTreeSet<String>`) [V]. Any key can claim an allowed issuer id. Fix: allow list, weights and dedup keyed by the resolved signer `KeyId`.
 - **F3. Self-verify across the registry family.** `chio-open-market/src/authority.rs:11-77` verifies listing, activation, charter, case, fee schedule and penalty each under its own `signer_key` [V]; `chio-listing/src/util.rs:27-42` compares two embedded keys [V]; `certify/verify.rs:12-29` verifies under `signer_public_key` [V]. The open-market issue and evaluation paths do then pin (F4); the listing-only and certify paths do not. Fix: 3.1 verifier steps.
-- **F4. One trusted list for three roles.** `ensure_open_market_issue_authority_signers` and `ensure_open_market_evaluation_authority_signers` (`chio-open-market/src/authority.rs:79-123` [V]) accept a fee schedule, a charter, a case, a penalty and an activation from any key in one `trusted_signers: &[PublicKey]`. A governance key passes as a fee-schedule signer. Fix: per-role resolvers (`OperatorConfig`, `GovernanceAuthority`, `Capability`).
+- **F4. One trusted list for two roles.** `ensure_open_market_issue_authority_signers` and `ensure_open_market_evaluation_authority_signers` (`chio-open-market/src/authority.rs:79-123` [V]) accept a fee schedule, a charter, a case, a penalty and an activation from any key in one `trusted_signers: &[PublicKey]`. A governance key passes as a fee-schedule signer. Fix: per-role resolvers (`OperatorConfig`, `GovernanceAuthority`).
 - **F5. Identity over signed bytes (hedged-signing breakage).**
   - `TC/config_and_public.rs:1164, 1172`: `document_sha256 = sha256(canonical_json(issuer))`, the whole signed document [V]. Worse, `build_public_discovery_transparency_with_status` re-signs both documents on each call (`:1147-1148` [V]), so under hedged ML-DSA the digest never matches the document served by the separate issuer route. Fix: 3.4 `documentBodyDigest`.
   - `certify/verify.rs:31-35`: `certification_artifact_id` over the signed artifact; registry keyed by it (`certify/commands.rs:31, 169` [V]). Fix: 3.15 body digest.
@@ -685,14 +681,14 @@ Must list only `freeze-*.json` files: `git ls-tree --name-only HEAD spec/schemas
 - **F8. SHA-256 members checked for non-empty only.** `validate_non_empty_sha256` (`discovery.rs:491-498` [V]) accepts any non-blank text (tests use `"abc123"`, `:538` [V]). Fix: the `^[0-9a-f]{64}$` pattern in 3.2 to 3.4.
 - **F9. Floats in signed bodies.** `severity: f64` (`portable_reputation.rs:240` [V]), `effective_score: f64` (`:174` [V]), every `MetricValue::Known(f64)` and `effective_weight_sum: f64` of the scorecard (`crates/trust/chio-reputation/src/model.rs:63-68, 263` [V]). Canonical JSON of floats depends on the number serializer of each SDK; a value that round-trips differently breaks the signature. Fix: integer parts per million (3.5, 3.6), S-C7.
 - **F10. Readiness probe signs with the receipt key and nobody verifies it** (3.18).
-- **F11. Migration signer filed under `Recovery`** (3.19): would grant a provision-generated key the recovery root's ids.
+- **F11. Migration signer separation.** Refuse `SemanticRootRecovery`, `FlowRecovery`, `KeyLogRecovery` and `AuthorityRecovery` keys for 3.19. Conversely refuse the migration key under each recovery role.
 - **F12. Generated schemas lag the Rust.** `escalatedToOperatorIds` (governance case), `note` (penalty body), `reportOutput` and four `findings[]` members (certify) exist in Rust and are missing from the generated body schemas [V], because no captured example held them; with `additionalProperties: false` a valid artifact with those members fails schema validation today. The freeze examples include them.
 
 ## For the steward
 
-- **S-C1. Placement by signer, not by directory.** freeze-README section 6 assigns tranche 2 rows by schema directory. This card takes ids by production signer (tranche 2 convention 5), so it pulls `chio-wire/v1/federation/enterprise-migration-transition` out of T2-2 and `chio-wire/v1/kernel/signer-readiness-probe` out of T2-5, and splits `chio-wire/v1/trust/`, `registry/` and `finding/` with other cards. Please confirm, or reassign by directory.
-- **S-C2. `chio.signer-readiness-probe.v1`: role looks wrong (sent back).** Signed only by the security receipt signer, never verified (3.18). Recommendation: DELETE and replace the probe with `Signer::public_key()`. Alternative: `Receipt`. Not `ClusterPeer`.
-- **S-C3. `chio.enterprise-migration-transition.v1`: role looks wrong (sent back).** A dedicated provision-generated migration key signs it (3.19); `Recovery` would let that key sign the key-log event and the recovery artifacts. Candidates within the 33: `OperatorConfig` (an operator records an enforcement posture), with its `trusted_signers` pin kept as the per-verifier pin. The author does not pick.
+- **S-C1. Placement by signer, not by directory.** freeze-README section 6 assigns tranche 2 rows by schema directory. This card takes ids by production signer (tranche 2 convention 5), so it pulls `chio-wire/v1/federation/enterprise-migration-transition` out of T2-2, and splits `chio-wire/v1/trust/`, `registry/` and `finding/` with other cards. Please confirm, or reassign by directory.
+- **S-C2. Resolved.** Readiness probe deleted under 3.18.
+- **S-C3. Resolved.** Migration uses the ledger-pinned `OperatorConfig` key under 3.19.
 - **S-C4. One `SignedExportEnvelope` schema.** Several f2 cards use it. One file, `chio-wire/v1/trust/signed-export-envelope.schema.json`, is proposed; the location is the steward's call if tranche 1 or another card defines it first.
 - **S-C5. Namespace sequence.** `chio.registry.namespace.v1` has no sequence, so an older `active` record can be replayed after `retired`. No verifier reads it on main, so nothing was added. If a reader is added, it needs `revision` (u64) first.
 - **S-C6. Attestation evidence replay.** 3.16 has no verifier nonce; adding one changes the outside service's protocol.

@@ -1,7 +1,7 @@
 # F2 commerce and finding: body freeze, tranche 2
 
 - **Covers:** freeze-README section 6 rows T2-8 (`chio-commerce/`) and T2-12 (`chio-finding/`, `chio-wire/v1/finding/`, `chio-wire/v1/commerce/`), limited to the 65 candidate ids of this card: the 16 `chio.commerce.*` ids and the 49 `chio.finding.*` ids that have a row in `role-table-registry-dump.txt` (`chio.finding.pool-allocation.v1` is out of scope).
-- **Result of scope:** 5 ids are frozen here (section 3). 29 ids belong to another tranche (section 5.1). 31 ids go back to the steward as proposed DELETE (section 5.2). 5 + 29 + 31 = 65.
+- **Result of scope:** 5 ids are frozen here (section 3). 29 ids belong to another tranche (section 5.1). 5 unsigned bodies survive and 26 ids are deleted (section 5.2). 5 + 29 + 31 = 65.
 - **Waves served:** 5 (`crates/platform/chio-control-plane`, `crates/platform/chio-finding-worker`, `crates/platform/chio-finding-market-store-postgres`) and 6 (`crates/products/chio-finding-market-server`, `crates/products/chio-cli`).
 - **Owning crates (production signing call):** `chio-control-plane` (TC) for `status-intent-submission`, `voluntary-retraction-receipt`, `operator-purchase-job`; `chio-finding-worker` (FW) for `worker-attested-result`; `chio-finding-market-server` (MS) for `hosted-replication-check`, whose body type is in `chio-finding-market-store-postgres` (PG).
 - **Ref read:** arc `origin/main` at `2949907fc5`. Evidence tags: **[V]** read with `git show` or `git grep` in a named folder; **[R]** from a ruling or card in this folder; **[U]** not verified.
@@ -11,7 +11,7 @@ Path short forms: TC = `crates/platform/chio-control-plane/src/trust_control`; F
 
 ## 1. Goal
 
-On the freeze branch the five finding ids that a wave 5 or 6 crate signs in production have frozen body and envelope schemas. Each schema is closed, carries no algorithm text and no embedded `PublicKey`, bounds every integer to the JSON-safe range and every array with `maxItems`, and names a body-digest domain that never takes signature bytes. The other 60 candidates are listed with their tranche or with the evidence for a DELETE, so the steward can place them; this card changes none of their schemas or roles.
+On the freeze branch the five finding ids that a wave 5 or 6 crate signs in production have frozen body and envelope schemas. Each schema is closed, carries no algorithm text and no embedded `PublicKey`, bounds every integer to the JSON-safe range and every array with `maxItems`, and names a body-digest domain that never takes signature bytes. The other 60 candidates are listed with their tranche or with the unsigned-body or deletion ruling; this card changes none of their schemas or roles.
 
 ## 2. Branch
 
@@ -52,7 +52,7 @@ All five body schemas are generator-owned: each id has an `artifacts` row in SAS
 
 ### 3.2 `chio.finding.hosted-replication-check.v1`
 
-**(a) Id and role.** Role row today: Subject (`role-table-registry-dump.txt` [V]). Production signer: MS `main.rs:376-391` (`SignedExportEnvelope::sign_with_backend`), key loaded at `main.rs:215-217` as hosted signing role `AuthorityStatus`. Production verifier: PG `replication.rs:502` `append_replication_check`, signature check `replication.rs:1119`, called at MS `main.rs:393-397`. The Subject row looks wrong (For the steward, S-2).
+**(a) Id and role.** `AttestationAuthority` (S-2). Production signer on main: MS `main.rs:376-391` (`SignedExportEnvelope::sign_with_backend`), key loaded at `main.rs:215-217` as hosted signing role `AuthorityStatus`. Production verifier: PG `replication.rs:502` `append_replication_check`, signature check `replication.rs:1119`, called at MS `main.rs:393-397`.
 
 **(b) Body `HostedReplicationCheckBody`** (PG `replication.rs:129-143` [V], `deny_unknown_fields` at :130).
 
@@ -89,7 +89,7 @@ All five body schemas are generator-owned: each id has an `artifacts` row in SAS
 
 ### 3.3 `chio.finding.worker-attested-result.v1`
 
-**(a) Id and role.** Role row today: Subject. Production signer: FW `executor.rs:468` (`sign_attested_result`, FW `protocol.rs:746-752`), key loaded by `TC/finding_hosted_profile.rs:589` as hosted signing role `Worker`, reached from `crates/products/chio-finding-worker/src/main.rs:135-136` [V]. Production verifier: FW `executor.rs:477` (`verify_attested_result`, `protocol.rs:754-770`) [V]. A consumer after the producer's own check was not found [U]; see Findings F11. The Subject row looks wrong (S-2).
+**(a) Id and role.** `AttestationAuthority` (S-2). Production signer on main: FW `executor.rs:468` (`sign_attested_result`, FW `protocol.rs:746-752`), key loaded by `TC/finding_hosted_profile.rs:589` as hosted signing role `Worker`, reached from `crates/products/chio-finding-worker/src/main.rs:135-136` [V]. Production verifier: FW `executor.rs:477` (`verify_attested_result`, `protocol.rs:754-770`) [V]. A consumer after the producer's own check was not found [U]; see Findings F11.
 
 **(b) Body `FindingWorkerAttestedResult`** (FW `protocol.rs:665-680`, `deny_unknown_fields` :666).
 
@@ -155,7 +155,7 @@ Snake case is kept (section 6).
 
 ### 3.5 `chio.finding.status-intent-submission.v1`
 
-**(a) Id and role.** Role row: Subject. Production signer: TC `finding_status_handlers.rs:236-237` with the configured status-feed operator key (pin check :192-197), same call chain as 3.4. Production verifier: TC `:490` (`verify_pinned_envelope` against the operator pin), ingress `:255` and `:820`. Key holder: the status-feed operator service key; the Subject row looks wrong (S-2).
+**(a) Id and role.** `Revocation` (S-2). Production signer on main: TC `finding_status_handlers.rs:236-237` with the configured status-feed operator key (pin check :192-197), same call chain as 3.4. Production verifier: TC `:490` (`verify_pinned_envelope` against the operator pin), ingress `:255` and `:820`. Key holder: the status-feed operator service key.
 
 **(b) Body `FindingStatusIntentSubmission`** (TC `:69-85`, snake_case, `deny_unknown_fields` :70).
 
@@ -280,9 +280,11 @@ The stored job record becomes `{schema, principalId, requestSha256, preparedAt, 
 
 The rows marked "none found" or "tests only" may turn out to be D1 or D2 when their tranche checks them.
 
-### 5.2 Sent back: proposed DELETE (31 ids)
+### 5.2 Excluded from wrapper freeze (5 unsigned bodies and 26 deletions)
 
-**Commerce, unsigned (D1, 5):** `order-context`, `event-log`, `mandate-allowance-ledger`, `protocol-payload`, `order-passport`. Each is a digest-bound body with no signing call; `order-passport` is built as a report at `crates/platform/chio-commerce-order/src/lib.rs:185` [V]. Proposal: remove the wrapper row; keep the body schema if a digest still names it.
+Apply `../deleted-id-reachability.md` and Step 1 before removing code. The five unsigned rows are present at `4a714068aa`. The other 26 are removal targets, not evidence of completed deletion.
+
+**Commerce, unsigned-body (5):** `order-context`, `event-log`, `mandate-allowance-ledger`, `protocol-payload`, `order-passport`. Each is a digest-bound body with no signing call; `order-passport` is built as a report at `crates/platform/chio-commerce-order/src/lib.rs:185` [V]. Keep the body schemas. Refuse each id at every signing entry point and as signed evidence.
 
 **Commerce, D2 (8):** `payment-lifecycle` (verify `chio-commerce-order/src/payment.rs:172-201`), `provider-passport`, `reputation-snapshot`, `federation-trust-bundle` (verify `provider.rs:261`), `provider-discovery-snapshot`, `provider-selection-report`, `sla-commitment`, `sla-performance-report` (verify `chio-trust-market-context/src/lib.rs:117-147`, `evidence.rs:308`). All verified in production through `verify_commerce_order` (`lib.rs:66`) from `chio proof verify` (`CLI/proof.rs:1228`); all signed only by fixtures (`CLI/proof/fixture.rs:5208-5241`).
 
@@ -301,13 +303,13 @@ The rows marked "none found" or "tests only" may turn out to be D1 or D2 when th
 - The HTTP refusal of `enforcement` intents (TC comment `:63-67`).
 - The replication-check refusal of a tenant whose authority state does not accept mutations (MS `main.rs:358-366`).
 - `AskResponse`, `BidRequest` and `CapabilityToken` schemas: other cards.
-- Every OTHER TRANCHE and sent-back schema and role row.
+- Every OTHER TRANCHE and excluded schema and role row.
 
 ## 7. Tests
 
 **Rust (recorded for the wave cards; names from sections 3.2 to 3.6 (g)).** Plus, in each owning crate: `signed_<artifact>_is_not_hash_or_ord` (`assert_not_impl_any!`), and `<artifact>_body_digest_ignores_signature` (two hedged signatures over one body give one body digest).
 
-**Role tests** in w1b `tests/role_signer.rs`: for each of the five ids, `role_signer_signs_<artifact>_under_its_row_role` and `role_signer_refuses_<artifact>_under_other_role`, using whatever role the steward rules (S-2).
+**Role tests** in w1b `tests/role_signer.rs`: for each of the five ids, `role_signer_signs_<artifact>_under_its_row_role` and `role_signer_refuses_<artifact>_under_other_role`, using S-2. Exercise all 35 wrong roles per id. For the two `AttestationAuthority` ids, also swap checker and worker keys and try an unrelated worker pin. Require refusal despite the shared role. Test `finding_worker_without_an_enrolled_attestation_seed_refuses_to_start`.
 
 **Schema examples** (section 4 harness, `chio-wire/v1/finding/examples/invalid/`, pinned `{path, keyword}`):
 - `replication-check-signer-key.json` (`/`, `additionalProperties`)
@@ -385,23 +387,23 @@ EOF
 ## For the steward
 
 - **S-1. Library ids: tranche.** Section 4 first item. Confirm that the 29 ids in 5.1 freeze in the wave 2 tranche with CF, not here, although TC holds most production sign calls.
-- **S-2. Subject rows that look wrong (IN ids).**
-  - `hosted-replication-check`: hosted service key (`AuthorityStatus` hosted role). Proposed role: **AttestationAuthority** (a service attesting store state); alternative Checkpoint.
-  - `worker-attested-result`: worker host key. Proposed: **AttestationAuthority**.
-  - `status-intent-submission`: status-feed operator key. Proposed: **Revocation** (it countersigns a retraction into the status feed).
+- **S-2. Resolved role and holder assignments** [R, `role-table-ruled.md`, checked against `4a714068aa`]. Resolve each signer through the pinned set for that role and the expected holder. Refuse lookup failure or cross-use.
+  - `hosted-replication-check`: `AttestationAuthority`, dedicated market-server replication checker key.
+  - `worker-attested-result`: `AttestationAuthority`, one enrolled key per worker. Require its `RoleSeedDirectory` seed and key-log enrollment before startup. No generation at startup.
+  - `status-intent-submission`: `Revocation`, control-plane revocation service key.
   - `voluntary-retraction-receipt`: seller's own key. Subject is correct.
-  - `operator-purchase-job`: the buyer's key, but the operator installs and holds it (`finding_operator_purchase.rs:87-89`). Subject fits the key; the custody model needs a ruling.
+  - `operator-purchase-job`: `Subject`, buyer credential under operator custody. Load the buyer seed from `RoleSeedDirectory`, never generate it.
 - **S-3. Subject rows that look wrong (OTHER TRANCHE, for their card).** `admission` (venue key), `authority-status` (hosted authority-status key), `challenge-verifier-profile` (governance root; GovernanceAuthority), `status-epoch` (status-feed operator; Revocation), `purchase-record` (purchase authority), `failed-delivery` (failed-delivery authority), `bond-backing` (collateral authority), `challenge-outcome` (challenge evaluator), `challenge-enforcement` (venue finalization). All are hosted profile keys (`TC/finding_hosted_profile.rs:144-156, 860-882`), not party keys.
 - **S-4. Design changes needing approval.** 3.5 moves `source_receipt` out of the signed body and adds an unsigned carrier. 3.6 replaces the signed `AskResponse` with a new acceptance body. F9 asks whether the replication check should compute a target or be renamed.
 - **S-5.** `guestResultSha256` keeps a plain SHA-256 with no domain (3.3 (d)). Rule it, or require a domain the guest must also use.
-- **S-6.** 31 DELETE proposals in 5.2. No role was changed by this card.
+- **S-6. Resolved.** Section 5.2 distinguishes surviving unsigned bodies from removals.
 
 ## Review bar
 
 1. **Domain separation:** met in 3.1.3 and each (d); F3 fixes the intent id; 3.6 ends the reuse of one id over a foreign body (F6).
 2. **Identity over bodies:** met in each (d); F2 and F4 remove the two signature-including digests in scope; F2 names the CF helper for its owner.
 3. **Hedged signing:** met; section 7 adds `<artifact>_body_digest_ignores_signature` per id. No test here compares signature bytes.
-4. **Constant time, zeroize, Debug:** n/a for schemas; no secret is a member of any of the five bodies. The buyer credential's custody is raised in S-2.
+4. **Constant time, zeroize, Debug:** n/a for schemas; no secret is a member of any of the five bodies. The buyer credential's custody is specified in S-2.
 5. **Fail closed:** met; every verifier in 3.2 to 3.6 refuses an unknown `signer`, an unknown member and an out-of-range integer; F8 and F11 close the two self-verify paths.
 6. **Negative test per property:** met in each (g), section 7 schema examples and the role tests.
 7. **Illegal states unrepresentable:** met by closed enums (`sourceAuthority`, `source`, `classification`, boundaries), `keyId` patterns for authorities, const `schema`; cross-member rules that typify cannot express stay in `validate_for` (section 6).
