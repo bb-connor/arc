@@ -65,10 +65,23 @@ External `budget_db` or `control_url` configuration rejects with durable receipt
 The upstream timeout defaults to 20 seconds and includes response-body reading;
 the proxy performs no application retry and drains for that timeout plus 5 seconds.
 
-A dedicated `sidecar_control_token` protects capability lifecycle, receipt
-submission, approval, reconciliation, and metrics routes, including on loopback.
-Missing configuration disables them. The proxy rejects that credential's bytes
-in request headers before egress. `trusted_capability_issuers` adds capability
+The sidecar has two credentials, and every route accepts exactly one class,
+including on loopback:
+
+| Route | Credential |
+|---|---|
+| `POST /chio/evaluate`, `POST /chio/verify`, `POST /v1/evaluate/advisory`, `POST /v1/evaluate`, `POST /v1/receipts/verify`, `POST /approvals/submit` | evaluate |
+| other `/approvals/*` routes, `/v1/capabilities/*`, `POST /v1/capabilities`, `POST /v1/receipts`, `/v1/reconcile`, `/v1/caller/*`, `/chio/emergency-*`, `/metrics` | control |
+| `/chio/live`, `/chio/health` | none |
+
+The evaluate credential comes from the `sidecar_evaluate_token` config key
+(`CHIO_SIDECAR_EVALUATE_TOKEN` in the CLI); SDK middleware may hold it. The
+control token comes from `sidecar_control_token` (`CHIO_SIDECAR_CONTROL_TOKEN`)
+and belongs to the operator and trusted tool server; it is never given to
+agent-side code. The two values must differ, or the sidecar refuses to start. A
+class whose credential is not configured refuses every request on its routes.
+Neither value is logged. The proxy rejects either credential's bytes in request
+headers before egress. `trusted_capability_issuers` adds capability
 authorities; receipt verification independently pins the sidecar signer.
 
 `POST /chio/evaluate` runs HTTP authority evaluation. `POST /v1/evaluate` runs

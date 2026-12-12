@@ -54,6 +54,18 @@ The sidecar exposes three endpoints:
 | `/chio/verify` | POST | Verify a receipt signature |
 | `/chio/health` | GET | Sidecar health check |
 
+`/chio/evaluate` and `/chio/verify` are evaluate-class routes. A request to
+either **MUST** carry exactly one `Authorization: Bearer <token>` header whose
+token is the sidecar's configured evaluate credential (`sidecar_evaluate_token`,
+`CHIO_SIDECAR_EVALUATE_TOKEN`). The sidecar **MUST** refuse a missing, wrong or
+duplicated credential, and every request when no evaluate credential is
+configured, with HTTP 403 and `{"error":"chio_sidecar_evaluate_forbidden",
+"message":"evaluate credential required"}` before reading the body. The
+sidecar's control token is a different value and **MUST NOT** be accepted here;
+it is never given to SDK middleware. SDK clients take the evaluate credential as
+an explicit option with no default and **MUST** fail before any request when it
+is unset. `/chio/health` takes no credential.
+
 ### 2.3 POST /chio/evaluate
 
 Evaluates an HTTP request against the loaded policy and returns a signed receipt.

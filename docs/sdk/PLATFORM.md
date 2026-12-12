@@ -9,6 +9,14 @@ sidecar. They send evaluation requests to `POST /chio/evaluate`, enforce the
 returned verdict, and attach the signed receipt to the response. The normative
 sidecar protocol is defined in `spec/HTTP-SUBSTRATE.md`.
 
+Each platform SDK takes the sidecar's evaluate credential as an explicit option
+(`chio.sidecar-evaluate-token` in Spring Boot, `SidecarEvaluateToken` in .NET,
+`sidecar_evaluate_token` in Drogon) and sends it as `Authorization: Bearer` on
+`/chio/evaluate` and `/chio/verify`. The option has no default; without it the
+middleware fails closed before contacting the sidecar. Start the sidecar with
+the same value in `CHIO_SIDECAR_EVALUATE_TOKEN`. The sidecar's control token is
+a different value and is never given to the middleware.
+
 ---
 
 ## 1. chio-tower (Rust)
@@ -247,6 +255,7 @@ The `ChioProperties` class maps the `chio.*` prefix:
 |----------|------|---------|-------------|
 | `chio.sidecar-url` | String | `CHIO_SIDECAR_URL` env or `http://127.0.0.1:9090` | Sidecar kernel URL |
 | `chio.timeout-seconds` | Long | 5 | HTTP timeout for sidecar calls |
+| `chio.sidecar-evaluate-token` | String | none | Sidecar evaluate credential; required |
 | `chio.enabled` | Boolean | true | Enable/disable Chio protection |
 | `chio.url-patterns` | List | `["/*"]` | URL patterns to protect |
 | `chio.filter-order` | Int | 1 | Servlet filter ordering |
@@ -320,6 +329,7 @@ app.Run();
 |----------|------|---------|-------------|
 | `SidecarUrl` | string | `CHIO_SIDECAR_URL` env or `http://127.0.0.1:9090` | Sidecar kernel URL |
 | `TimeoutSeconds` | int | 5 | HTTP timeout for sidecar calls |
+| `SidecarEvaluateToken` | string? | none | Sidecar evaluate credential; required |
 | `IdentityExtractor` | delegate | Header-based extraction | Custom identity extraction function |
 | `RouteResolver` | delegate | Raw path passthrough | Custom route pattern resolver |
 

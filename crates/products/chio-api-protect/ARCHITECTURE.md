@@ -12,7 +12,8 @@ state. Durable constructors require supplied stores unless their explicit
 `allow_ephemeral` argument permits memory-backed state.
 
 The upstream API remains responsible for its application behavior. Sidecar
-control authority belongs to the operator or trusted tool server. Capability
+control authority belongs to the operator or trusted tool server; SDK middleware
+holds only the separate evaluate credential. Capability
 subjects retain their signing keys. Caller execution needs a separately pinned
 executor; installing an ordinary approval configuration also installs that
 identity. Budget and receipt custody are local deployment resources.
@@ -40,7 +41,8 @@ identity. Budget and receipt custody are local deployment resources.
 ## Startup and policy flow
 
 `run_with_observer` prepares listener transport, validates mutually exclusive spec
-sources and any SHA-256 pin, checks control-token syntax, and rejects absent or
+sources and any SHA-256 pin, checks the syntax of both sidecar credentials and
+refuses equal control and evaluate values, and rejects absent or
 in-memory receipt stores unless explicitly permitted. Durable signing requires
 an existing custody file; an inline seed conflicts with that file and is accepted
 only for ephemeral embedding. Durable admission opens a sibling authority DB
@@ -65,7 +67,7 @@ controls, and dot segments rejected.
 
 ## Requests, execution, and evidence
 
-The upstream handler first scans original headers for the reserved control
+The upstream handler first scans original headers for either reserved sidecar
 credential. It rejects duplicate decoded query keys and bounds request bodies
 at 10 MiB. It projects caller credentials and a presented capability, consults
 revocation state, then evaluates. Only `Verdict::is_allowed` enters dispatch.
@@ -100,12 +102,20 @@ a payment adapter is installed.
 
 ## Trust and lifecycle invariants
 
-Control credentials authenticate capability lifecycle, approval workflows,
-receipt submission, reconciliation, and metrics independently of peer address.
+Every sidecar route accepts exactly one credential class, independently of peer
+address. The evaluate credential (`sidecar_evaluate_token`,
+`CHIO_SIDECAR_EVALUATE_TOKEN`) authenticates `/chio/evaluate`, `/chio/verify`,
+`/v1/evaluate/advisory`, `/v1/evaluate`, `/v1/receipts/verify` and
+`/approvals/submit`; SDK middleware may hold it. The control token
+(`sidecar_control_token`, `CHIO_SIDECAR_CONTROL_TOKEN`) authenticates capability
+lifecycle, the other approval routes, receipt submission, reconciliation,
+emergency stop and metrics; it is never given to agent-side code. Startup refuses
+equal values, so neither credential opens the other class. A class whose
+credential is not configured refuses every request, and neither value is logged.
 Nonempty configured credentials use RFC 6750 token syntax with a 512-byte limit.
-The proxy's 64 KiB aggregate header scan rejects control-token bytes before
-mediation and egress. Public liveness, verification, and independently authorized
-evaluation routes do not acquire operator authority.
+The proxy's 64 KiB aggregate header scan rejects the bytes of either credential
+before mediation and egress. Public liveness and readiness take no credential,
+and evaluation routes do not acquire operator authority.
 
 Capability issuers and receipt signers use separate trust sets. Token validation
 checks trusted issuer, signature, validity window, revocation of the token and

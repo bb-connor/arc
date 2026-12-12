@@ -59,6 +59,7 @@ async fn f069_invalid_extension_never_activates_issuance_or_proxy_listener() -> 
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: Some("F069-local-test-control".into()),
+        sidecar_evaluate_token: None,
         receipt_retention: None,
         signer_seed_file: None,
         signer_seed_hex: None,

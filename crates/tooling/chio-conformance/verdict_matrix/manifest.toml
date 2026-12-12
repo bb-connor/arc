@@ -41,6 +41,7 @@ status = "transport-client"
 entrypoint = "drivers/typescript"
 command = "cd sdks/typescript/packages/conformance && npm test -- verdict_matrix"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 # Framework wrappers. Both delegate to typescript-node-http and assert the
 # verdict tuple is preserved across the wrapper. They are wired transport
@@ -56,6 +57,7 @@ underlying_driver = "typescript-node-http"
 package = "@chio-protocol/ai-sdk-middleware"
 matrix_role = "framework-wrapper"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 [drivers.typescript-chio-next]
 status = "transport-client"
@@ -64,6 +66,7 @@ underlying_driver = "typescript-node-http"
 package = "@chio-protocol/next"
 matrix_role = "framework-wrapper"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 [drivers.wasm-browser]
 status = "partial"
@@ -99,6 +102,7 @@ underlying_driver = "rust-kernel"
 matrix_role = "deployment-shape"
 package = "world.chio:chio-sdk-jvm"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 [drivers.dotnet-sdk]
 driver = "dotnet"
@@ -109,6 +113,7 @@ underlying_driver = "rust-kernel"
 matrix_role = "deployment-shape"
 package = "BackBay.Chio.ChioMiddleware"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 [drivers.lambda-deployment-shape]
 driver = "lambda"
@@ -121,6 +126,7 @@ matrix_role = "deployment-shape"
 # sdks/lambda/chio-lambda-extension, so the matrix makes no claim about it.
 package = "chio-verdict-matrix-driver-lambda"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 [drivers.k8s-admission-webhook]
 driver = "k8s"
@@ -131,6 +137,7 @@ underlying_driver = "rust-kernel"
 matrix_role = "deployment-shape"
 package = "sdks/k8s/webhooks"
 requires_sidecar_env = ["CHIO_VERDICT_MATRIX_SIDECAR_URL", "CHIO_SIDECAR_URL"]
+requires_sidecar_evaluate_env = ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 [oracle]
 tuple_fields = ["verdict", "reason_code", "scope_set"]

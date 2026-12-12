@@ -33,7 +33,13 @@ mod control_containment;
 #[path = "tests/stop_routes.rs"]
 mod stop_routes;
 
-use control_auth::{with_authenticated_control_peer, with_peer_addr, TEST_CONTROL_TOKEN};
+#[path = "tests/credential_classes.rs"]
+mod credential_classes;
+
+use control_auth::{
+    with_authenticated_control_peer, with_authenticated_evaluate_peer, with_peer_addr,
+    TEST_CONTROL_TOKEN, TEST_EVALUATE_TOKEN,
+};
 
 const PETSTORE_YAML: &str = r#"
 openapi: "3.0.0"
@@ -245,6 +251,7 @@ fn test_state_with_receipt_db(
         trusted_capability_issuers,
         trusted_receipt_signers,
         sidecar_control_token: Some(TEST_CONTROL_TOKEN.to_owned()),
+        sidecar_evaluate_token: Some(TEST_EVALUATE_TOKEN.to_owned()),
         budget_store: None,
         mediation_hold_capable: false,
         mediation_kernel: None,
@@ -724,7 +731,7 @@ async fn metrics_route_is_gated() {
 async fn legacy_id_only_approval_submission_is_rejected() -> Result<(), Box<dyn std::error::Error>>
 {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".into());
-    let request = with_authenticated_control_peer(Request::builder().method("POST")
+    let request = with_authenticated_evaluate_peer(Request::builder().method("POST")
         .uri("/approvals/submit").header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&serde_json::json!({
             "capability_id": "cap-submit-1", "tool_server": "shell", "tool_name": "run_command",
@@ -1678,7 +1685,7 @@ async fn sidecar_evaluate_tool_call_honors_a_durable_only_revocation() {
     // lookup the advisory checks would report as passed.
     assert!(replica_b.revoked_capability_ids.lock().await.is_empty());
     let evaluate_response = build_app(Arc::clone(&replica_b))
-        .oneshot(loopback_post(
+        .oneshot(evaluate_post(
             "/v1/evaluate/advisory",
             serde_json::json!({
                 "capability_id": "cap-durable-revoked",
@@ -1726,6 +1733,7 @@ async fn run_refuses_to_start_without_durable_receipts_unless_opted_in() {
         receipt_db: None,
         allow_ephemeral_receipts: false,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,
@@ -1767,6 +1775,7 @@ async fn run_refuses_to_start_with_an_in_memory_receipt_path_unless_opted_in() {
             receipt_db: Some(receipt_db.to_string()),
             allow_ephemeral_receipts: false,
             sidecar_control_token: None,
+            sidecar_evaluate_token: None,
             dpop_replay_authority: None,
             receipt_retention: None,
             signer_seed_file: None,
@@ -2328,6 +2337,17 @@ fn loopback_post(uri: &str, body: serde_json::Value) -> Request<Body> {
     )
 }
 
+fn evaluate_post(uri: &str, body: serde_json::Value) -> Request<Body> {
+    with_authenticated_evaluate_peer(
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).test_unwrap()))
+            .test_unwrap(),
+    )
+}
+
 fn parse_advisory_evaluation_body(bytes: &[u8]) -> (serde_json::Value, ChioReceipt) {
     let body: serde_json::Value = serde_json::from_slice(bytes).test_unwrap();
     assert_eq!(
@@ -2863,7 +2883,7 @@ async fn sidecar_verify_receipt_round_trips_a_signed_chio_receipt() {
         "parameters": {"path": "/etc/hostname"},
     });
     let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
+        .oneshot(evaluate_post("/v1/evaluate/advisory", evaluate_body))
         .await
         .test_unwrap();
     assert_eq!(evaluate_response.status(), StatusCode::OK);
@@ -2896,7 +2916,7 @@ async fn sidecar_verify_receipt_round_trips_a_signed_chio_receipt() {
     // Now feed it back through `/v1/receipts/verify`.
     let verify_body = serde_json::to_value(&receipt).test_unwrap();
     let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
+        .oneshot(evaluate_post("/v1/receipts/verify", verify_body))
         .await
         .test_unwrap();
     assert_eq!(verify_response.status(), StatusCode::OK);
@@ -2928,13 +2948,13 @@ async fn sidecar_evaluate_advisory_route_wraps_non_authorization_response() {
         "parameters": {"path": "/etc/hostname"},
     });
     let mediated_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate", evaluate_body.clone()))
+        .oneshot(evaluate_post("/v1/evaluate", evaluate_body.clone()))
         .await
         .test_unwrap();
     assert_eq!(mediated_response.status(), StatusCode::BAD_REQUEST);
 
     let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
+        .oneshot(evaluate_post("/v1/evaluate/advisory", evaluate_body))
         .await
         .test_unwrap();
 
@@ -3056,7 +3076,7 @@ async fn sidecar_verify_receipt_rejects_untrusted_signer() {
 
     let verify_body = serde_json::to_value(&receipt).test_unwrap();
     let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
+        .oneshot(evaluate_post("/v1/receipts/verify", verify_body))
         .await
         .test_unwrap();
     assert_eq!(verify_response.status(), StatusCode::OK);
@@ -3120,7 +3140,7 @@ async fn sidecar_verify_receipt_rejects_capability_issuer_as_receipt_signer() {
 
     let verify_body = serde_json::to_value(&receipt).test_unwrap();
     let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
+        .oneshot(evaluate_post("/v1/receipts/verify", verify_body))
         .await
         .test_unwrap();
     assert_eq!(verify_response.status(), StatusCode::OK);
@@ -3181,7 +3201,7 @@ async fn sidecar_verify_receipt_rejects_action_parameter_hash_mismatch() {
 
     let verify_body = serde_json::to_value(&receipt).test_unwrap();
     let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
+        .oneshot(evaluate_post("/v1/receipts/verify", verify_body))
         .await
         .test_unwrap();
     assert_eq!(verify_response.status(), StatusCode::OK);
@@ -3233,7 +3253,7 @@ async fn sidecar_verify_receipt_rejects_expected_decision_mismatch() {
         "parameters": {"path": "/etc/hostname"},
     });
     let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
+        .oneshot(evaluate_post("/v1/evaluate/advisory", evaluate_body))
         .await
         .test_unwrap();
     let receipt_bytes = to_bytes(evaluate_response.into_body(), 1024 * 1024)
@@ -3248,7 +3268,7 @@ async fn sidecar_verify_receipt_rejects_expected_decision_mismatch() {
         .insert("expected_decision".to_string(), serde_json::json!("deny"));
 
     let verify_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/receipts/verify", verify_body))
+        .oneshot(evaluate_post("/v1/receipts/verify", verify_body))
         .await
         .test_unwrap();
     let verify_json: serde_json::Value = serde_json::from_slice(
@@ -3303,7 +3323,7 @@ async fn sidecar_evaluate_tool_call_denies_revoked_capability() {
         "parameters": {},
     });
     let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
+        .oneshot(evaluate_post("/v1/evaluate/advisory", evaluate_body))
         .await
         .test_unwrap();
     assert_eq!(evaluate_response.status(), StatusCode::OK);
@@ -3361,7 +3381,7 @@ async fn sidecar_evaluate_tool_call_denies_parameter_hash_mismatch() {
         "parameter_hash": "deadbeef".to_string(),
     });
     let evaluate_response = build_app(Arc::clone(&state))
-        .oneshot(loopback_post("/v1/evaluate/advisory", evaluate_body))
+        .oneshot(evaluate_post("/v1/evaluate/advisory", evaluate_body))
         .await
         .test_unwrap();
     assert_eq!(evaluate_response.status(), StatusCode::OK);
@@ -3398,7 +3418,7 @@ mod producer_numbers;
 #[tokio::test]
 async fn ap23_invalid_approval_requester_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
     let state = test_state(Vec::new(), "http://127.0.0.1:1".to_string());
-    let request = with_authenticated_control_peer(
+    let request = with_authenticated_evaluate_peer(
         Request::builder()
             .method("POST")
             .uri("/approvals/submit")

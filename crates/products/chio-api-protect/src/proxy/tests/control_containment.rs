@@ -299,6 +299,7 @@ async fn invalid_control_configuration_rejects_before_runtime_io() {
             receipt_db: Some(receipt_db.to_string_lossy().into_owned()),
             allow_ephemeral_receipts: false,
             sidecar_control_token: Some(token.clone()),
+            sidecar_evaluate_token: None,
             dpop_replay_authority: None,
             receipt_retention: None,
             signer_seed_file: None,
@@ -328,7 +329,7 @@ async fn invalid_control_configuration_rejects_before_runtime_io() {
 #[test]
 fn configuration_grammar_and_size_bounds_are_shared_by_authentication() {
     for token in ["a", "aZ09-._~+/", "YQ==", &"x".repeat(512)] {
-        assert!(validate_sidecar_control_token(Some(token)).is_ok());
+        assert!(validate_sidecar_credentials(Some(token), None).is_ok());
         let request = data_request(
             "/approvals/pending",
             &[(
@@ -346,7 +347,7 @@ fn configuration_grammar_and_size_bounds_are_shared_by_authentication() {
         "one\"two",
         &"x".repeat(513),
     ] {
-        assert!(validate_sidecar_control_token(Some(token)).is_err());
+        assert!(validate_sidecar_credentials(Some(token), None).is_err());
         let request = data_request(
             "/approvals/pending",
             &[(
@@ -356,7 +357,7 @@ fn configuration_grammar_and_size_bounds_are_shared_by_authentication() {
         );
         assert!(require_sidecar_control_request(&request, Some(token)).is_err());
         assert!(matches!(
-            check_proxy_control_credential(request.headers(), Some(token)),
+            check_proxy_reserved_credentials(request.headers(), Some(token), None),
             Err(ProxyControlCredentialError::InvalidConfiguration),
         ));
     }
@@ -373,10 +374,10 @@ fn exact_scan_budget_admits_and_counts_every_duplicate_field() {
         "x",
         HeaderValue::from_str(&"y".repeat(32_767)).test_unwrap(),
     );
-    assert!(check_proxy_control_credential(&headers, Some(SECRET)).is_ok());
+    assert!(check_proxy_reserved_credentials(&headers, Some(SECRET), None).is_ok());
     headers.append("x", HeaderValue::from_static(""));
     assert!(matches!(
-        check_proxy_control_credential(&headers, Some(SECRET)),
+        check_proxy_reserved_credentials(&headers, Some(SECRET), None),
         Err(ProxyControlCredentialError::HeaderBudgetExceeded),
     ));
 }
@@ -389,7 +390,7 @@ fn maximum_token_and_header_sizes_are_admitted_without_a_match() {
         "x",
         HeaderValue::from_str(&"x".repeat(65_535)).test_unwrap(),
     );
-    assert!(check_proxy_control_credential(&headers, Some(&token)).is_ok());
+    assert!(check_proxy_reserved_credentials(&headers, Some(&token), None).is_ok());
 }
 
 #[test]
@@ -401,7 +402,7 @@ fn complete_control_bytes_are_detected_at_every_offset_but_near_matches_are_not(
         let mut headers = HeaderMap::new();
         headers.insert("x", HeaderValue::from_bytes(&header).test_unwrap());
         assert!(matches!(
-            check_proxy_control_credential(&headers, Some(SECRET)),
+            check_proxy_reserved_credentials(&headers, Some(SECRET), None),
             Err(ProxyControlCredentialError::ReservedCredential),
         ));
     }
@@ -410,12 +411,12 @@ fn complete_control_bytes_are_detected_at_every_offset_but_near_matches_are_not(
         header[position] = b'Z';
         let mut headers = HeaderMap::new();
         headers.insert("x", HeaderValue::from_bytes(&header).test_unwrap());
-        assert!(check_proxy_control_credential(&headers, Some(SECRET)).is_ok());
+        assert!(check_proxy_reserved_credentials(&headers, Some(SECRET), None).is_ok());
     }
     for value in ["", &SECRET[..SECRET.len() - 1]] {
         let mut headers = HeaderMap::new();
         headers.insert("x", HeaderValue::from_str(value).test_unwrap());
-        assert!(check_proxy_control_credential(&headers, Some(SECRET)).is_ok());
+        assert!(check_proxy_reserved_credentials(&headers, Some(SECRET), None).is_ok());
     }
 }
 
@@ -452,6 +453,7 @@ async fn serving_proxy_rejects_control_headers_without_waiting_for_request_body(
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: Some(SECRET.into()),
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,

@@ -23,6 +23,12 @@
       "environment": [
         { "name": "CHIO_SIDECAR_URL", "value": "http://localhost:9090" }
       ],
+      "secrets": [
+        {
+          "name": "CHIO_SIDECAR_EVALUATE_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:chio/sidecar-evaluate-token"
+        }
+      ],
       "dependsOn": [
         { "containerName": "chio-sidecar", "condition": "HEALTHY" }
       ],
@@ -75,6 +81,10 @@
         {
           "name": "CHIO_SIDECAR_CONTROL_TOKEN",
           "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:chio/sidecar-control-token"
+        },
+        {
+          "name": "CHIO_SIDECAR_EVALUATE_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:chio/sidecar-evaluate-token"
         }
       ],
       "mountPoints": [

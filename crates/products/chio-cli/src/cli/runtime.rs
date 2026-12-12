@@ -508,6 +508,10 @@ pub(crate) fn cmd_api_protect(
             .or_else(|| std::env::var("CHIO_API_PROTECT_CONTROL_TOKEN").ok())
             .map(|token| token.trim().to_string())
             .filter(|token| !token.is_empty());
+        let sidecar_evaluate_token = std::env::var("CHIO_SIDECAR_EVALUATE_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
         let trusted_capability_issuers = trusted_capability_issuers(
             parse_trusted_capability_issuers_from_env()?,
             control_authority_public_key,
@@ -528,6 +532,7 @@ pub(crate) fn cmd_api_protect(
             // choice into the proxy's own durable-by-default gate.
             allow_ephemeral_receipts,
             sidecar_control_token,
+            sidecar_evaluate_token,
             receipt_retention,
             signer_seed_file: authority_seed_path.map(Path::to_path_buf),
             signer_seed_hex: None,
@@ -613,6 +618,10 @@ pub(crate) fn cmd_start(
             .or_else(|| std::env::var("CHIO_API_PROTECT_CONTROL_TOKEN").ok())
             .map(|token| token.trim().to_string())
             .filter(|token| !token.is_empty());
+        let sidecar_evaluate_token = std::env::var("CHIO_SIDECAR_EVALUATE_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
         let trusted_capability_issuers = trusted_capability_issuers(
             parse_trusted_capability_issuers_from_env()?,
             control_authority_public_key,
@@ -638,6 +647,7 @@ pub(crate) fn cmd_start(
             // choice into the proxy's own durable-by-default gate.
             allow_ephemeral_receipts,
             sidecar_control_token,
+            sidecar_evaluate_token,
             receipt_retention,
             signer_seed_file: authority_seed_path.map(Path::to_path_buf),
             signer_seed_hex: None,

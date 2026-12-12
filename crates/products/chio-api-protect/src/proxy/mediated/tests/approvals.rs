@@ -192,7 +192,7 @@ impl ApprovalHarness {
         let (status, body) = post_json_with_bearer(state.clone(), "/approvals/submit", &serde_json::json!({
             "capability": capability, "requested_by": self.subject.public_key().to_hex(),
             "tool_server": "approval-server", "tool_name": "effect", "parameters": {"value": "A"}, "ttl_seconds": 300,
-        }), Some(MEDIATED_CONTROL_TOKEN)).await;
+        }), Some(MEDIATED_EVALUATE_TOKEN)).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         let id = body["approval_id"].as_str().ok_or("approval id")?;
         state
@@ -539,7 +539,7 @@ async fn ap23_submit_rejects_invalid_subject_and_unsigned_or_unlisted_decisions(
         let (status, rejected) = post_json_with_bearer(state.clone(), "/approvals/submit", &serde_json::json!({
             "capability": capability, "requested_by": requested_by,
             "tool_server": "approval-server", "tool_name": "effect", "parameters": {"value": "A"},
-        }), Some(MEDIATED_CONTROL_TOKEN)).await;
+        }), Some(MEDIATED_EVALUATE_TOKEN)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
         assert_eq!(
             rejected["message"],
@@ -599,7 +599,7 @@ async fn ap23_approval_submission_rejects_original_duplicate_arguments() -> Test
             .method("POST")
             .uri("/approvals/submit")
             .header("content-type", "application/json")
-            .header(AUTHORIZATION, format!("Bearer {MEDIATED_CONTROL_TOKEN}"))
+            .header(AUTHORIZATION, format!("Bearer {MEDIATED_EVALUATE_TOKEN}"))
             .body(Body::from(body))?,
     );
     let response = build_app(state.clone()).oneshot(request).await?;

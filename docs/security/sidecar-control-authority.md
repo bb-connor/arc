@@ -4,6 +4,26 @@
 An untrusted agent may share the sidecar's IPv4 or IPv6 loopback interface,
 container network namespace, or reverse proxy. None grants operator privileges.
 
+## Credential classes
+
+The sidecar has two credentials, and every route accepts exactly one class:
+
+| Class | Configuration | Environment variable | Routes |
+|---|---|---|---|
+| Evaluate | `sidecar_evaluate_token` | `CHIO_SIDECAR_EVALUATE_TOKEN` | `POST /chio/evaluate`, `POST /chio/verify`, `POST /v1/evaluate/advisory`, `POST /v1/evaluate`, `POST /v1/receipts/verify`, `POST /approvals/submit` |
+| Control | `sidecar_control_token` | `CHIO_SIDECAR_CONTROL_TOKEN` | every other `/approvals`, `/v1` and `/chio` route below, and `/metrics` |
+
+`/chio/live` and `/chio/health` take no credential. SDK middleware may hold the
+evaluate credential. Only the operator and the trusted tool server hold the
+control token; it is never given to agent-side or middleware SDK code.
+
+The two values must differ. The sidecar refuses to start when both are
+configured with the same value after trimming, so a control token sent to an
+evaluate route never matches, and the reverse. A class whose credential is not
+configured refuses every request on its routes. Both credentials share the
+syntax, size, header and comparison rules below, and neither is logged. Evaluate
+denials return HTTP 403 with `chio_sidecar_evaluate_forbidden`.
+
 ## Required credentials
 
 Every control request requires a nonempty configured
@@ -30,13 +50,14 @@ headers deny in either order, including two identical valid values. Peer address
 extensions and forwarded-address headers cannot satisfy the gate. An authenticated
 operator does not need peer-address metadata.
 
-The gate covers all `/approvals` routes, both capability mint paths, capability
+The gate covers all `/approvals` routes except `/approvals/submit`, both capability mint paths, capability
 release, validation and attenuation, operator receipt submission, reconciliation,
 metrics, and the emergency stop, resume and status routes. It runs before body decoding or store mutation. Reconciliation and
 the other control routes use the same gate. Denials retain HTTP 403 and
 `chio_control_forbidden`, with no credential values in the response or gate log.
 
-Public liveness, readiness and signature-verification routes remain separate.
+Public liveness and readiness routes remain separate. Signature verification
+and evaluation routes require the evaluate credential.
 Proxy and mediated evaluation still enforce their own capability and kernel
 checks; this change does not turn a control credential into an agent capability.
 The attenuation endpoint still refuses to act as the parent subject's signer.
@@ -78,7 +99,8 @@ This does not supply private-key custody for workloads.
 ## Control credential containment
 
 The upstream proxy rejects a request when any original header value contains the
-configured control token's complete byte sequence. It returns HTTP 403 with
+complete byte sequence of either configured credential, the control token or
+the evaluate credential. It returns HTTP 403 with
 `chio_control_credential_wrong_route` before projecting caller identity, reading
 the body, entering kernel admission or contacting the upstream. Unknown operator
 paths that fall through to the upstream proxy receive this same check.

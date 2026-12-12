@@ -173,6 +173,7 @@ pub(crate) struct ProxyState {
     pub(crate) trusted_capability_issuers: Vec<PublicKey>,
     pub(crate) trusted_receipt_signers: Vec<PublicKey>,
     pub(crate) sidecar_control_token: Option<String>,
+    pub(crate) sidecar_evaluate_token: Option<String>,
     pub(crate) budget_store: Option<Arc<dyn chio_kernel::budget_store::BudgetStore>>,
     /// Whether the configured `budget_store` implements the pre-execution hold
     /// APIs the mediated reservation path depends on. `true` for the local SQLite
@@ -387,8 +388,11 @@ impl ProtectProxy {
             chio_control_plane::server_transport::prepare(&self.config.transport, listen)
                 .map_err(std::io::Error::other)?;
         spec_authority::validate_source(&self.config)?;
-        validate_sidecar_control_token(self.config.sidecar_control_token.as_deref())
-            .map_err(|error| ProtectError::Config(error.to_string()))?;
+        validate_sidecar_credentials(
+            self.config.sidecar_control_token.as_deref(),
+            self.config.sidecar_evaluate_token.as_deref(),
+        )
+        .map_err(|error| ProtectError::Config(error.to_string()))?;
         // Durable-by-default: a missing receipt store means in-memory receipts
         // and revocations that are lost on every restart, so refuse to start
         // unless the embedder explicitly opted into ephemeral operation. This
@@ -729,6 +733,7 @@ impl ProtectProxy {
             trusted_capability_issuers,
             trusted_receipt_signers,
             sidecar_control_token: self.config.sidecar_control_token.clone(),
+            sidecar_evaluate_token: self.config.sidecar_evaluate_token.clone(),
             budget_store,
             mediation_hold_capable,
             mediation_kernel,
@@ -898,6 +903,7 @@ mod windows_authority_tests {
             receipt_db: Some(receipt_database_string),
             allow_ephemeral_receipts: false,
             sidecar_control_token: None,
+            sidecar_evaluate_token: None,
             dpop_replay_authority: None,
             receipt_retention: None,
             signer_seed_file: None,
