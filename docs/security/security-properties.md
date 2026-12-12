@@ -162,6 +162,24 @@ schema. Restoring the removed field, adding an unknown property or
 omitting any required field fails validation. Recheck these controls
 after integration with the generator candidate.
 
+**Top-level capability restrictions (A8AE, acceptance held).** Check
+direct, delegated, cached and resumed decisions. Present independently
+valid signatures and lineage, then vary the signed top-level list and
+re-sign each input. Require the existing typed refusal for a nonempty
+list before any authorization, budget mutation or dispatch. Apply this
+unconditionally on portable paths. Keep the full kernel closed until
+independent review confirms every requested operation against the
+authenticated parent and child.
+
+Use an expiry request stricter than the child expiry while keeping an
+otherwise valid subset proof. Include a conflicting link and top-level
+request. Check zero effects on refusal. Compare with absent and empty
+inputs that produce the same canonical omission and with a valid link-only
+control that retains its previous verdict. Require a producer inventory
+and evidence that no path silently strips a nonempty request before
+landing. The [shared restriction cases](../reference/BINDINGS_API.md#shared-capability-restriction-cases)
+cover only part of this matrix.
+
 **Buyer path.** The existing vendor check at `447a39bd8d` has controls
 in `crates/trust/chio-attest-buyer-core/src/tests.rs` named
 `package_with_no_required_vendor_signer_is_refused` and

@@ -958,6 +958,26 @@ body:
   `normalizedSubsetProof`
 - optional `budget_share_bps`, a fixed-point child budget share capped at 10000
 
+**Top-level attenuation requests.** Canonical token serialization omits
+`scope_attenuations` when absent or empty. An empty list adds no authority.
+A producer MUST NOT drop a nonempty list to obtain a usable token.
+
+Every portable authorization path MUST refuse a nonempty top-level list.
+The full kernel MUST return its existing typed refusal before granting
+authority, consuming budget or causing any other effect unless complete
+enforcement has been independently verified and reviewed. Such enforcement
+must check every requested operation against the authenticated parent and
+child. Apply the same rule to direct and delegated validation, cache hits
+and resumed execution. A previous success cannot bypass this check.
+
+A signature authenticates the list. A scope witness checks the grant
+subset. Neither establishes that the child obeys a requested expiry bound.
+For example, `ShortenExpiry` also requires comparing the child expiry
+with the requested bound and the authenticated parent expiry. Verifying
+`link.attenuations` alone cannot satisfy the top-level requirement.
+Refuse conflicting declarations. A valid link-only case still follows
+the existing link, lineage and budget rules.
+
 The witness API is:
 
 ```rust
@@ -1085,7 +1105,7 @@ preview that does not dispatch the underlying tools) and on
 session/resource/prompt operations (which are read-only metadata
 exchanges that do not consume the caller's invocation budget). Kernel
 implementations that omit the admit phase on these stateless surfaces
-MUST document the omission alongside the surface helper. The
+MUST document the omission alongside the surface helper.
 The W1.1 chain-binding fixture asserts the pre-admit pass MUST; the W1.2
 sibling-sum admit MUST is asserted by the hosted-dispatch admit fixtures (e.g.
 `budget_split_cross_hop_rejects_amplification.rs`,

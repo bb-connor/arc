@@ -527,6 +527,14 @@ No new runtime, interoperability, deployment, installer, or release claim was cr
 
 ## Encoding and Capability Tokens
 
+**Cutover qualification for row 85.** The historical verdict below
+covers signing and subset checks only. Top-level enforcement remains
+unverified. At `32cd20d7a6`, the shared case in
+`crates/kernel/chio-kernel-core/tests/restrictions.rs` carries both a list
+and a proof. Its denial alone cannot isolate the list check. Require
+portable refusal and full-kernel refusal pending independently reviewed
+enforcement. See the [acceptance conditions](../../docs/security/security-properties.md).
+
 # Final encoding and capability ledger
 
 Confidence: high. No remaining required correction was found in Sections 4-5 or the scoped delegation/crypto claims in the abstract and introduction at the reviewed snapshot. FINAL QUALIFIED denotes an explicit compatibility, parser, or runtime-profile limit, not an unresolved fix. All prior ledger rows are represented below with final statuses.

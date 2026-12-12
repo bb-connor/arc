@@ -126,6 +126,13 @@ empty list cannot establish issuer trust, revocation freshness or
 permission to execute. The webhook candidate refuses a nonempty chain.
 Keep delegated admission closed pending independent full-chain checks.
 
+**Limit of the shared case.** The `scope-attenuations` example includes
+both a top-level `shorten_expiry` request and an `attenuation_proof`.
+Its refusal alone cannot tell which field triggered denial. The Python
+report lists both as unchecked. Every portable authorization path must
+refuse nonempty top-level lists, including when the proof is otherwise
+valid. A diagnostic report never grants authority.
+
 These candidates exercise the earlier wire format. Replay the cases
 against the integrated suite before claiming ABI 2 or SDK conformance.
 

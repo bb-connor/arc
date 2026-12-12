@@ -1240,8 +1240,17 @@ recomputes actual grant subset relationships. It rejects a false declared
 subset relation, child-hash mismatch, or a widened actual scope. Relation
 indices and textual restricted-predicate descriptions are not independent
 authorization evidence. The token's `scope_attenuations` is signed but
-does not substitute for recomputing the subset. Nonempty caveats fail
-closed in this version; this document defines no caveat evaluator.
+does not substitute for recomputing the subset. Canonical serialization
+omits an absent or empty list. A verifier MUST NOT discard a nonempty list.
+
+Portable authorization MUST reject a nonempty top-level list. Full kernel
+authorization MUST also reject it unless every operation is enforced
+against the authenticated parent and child and that enforcement has
+passed independent review. Reject before granting authority or performing
+effects, including on cache hits and resumed operations. This applies to
+direct and delegated tokens. Checking only a signed link or a scope
+witness cannot establish a requested change to token expiry. Nonempty
+caveats fail closed in this version. This document defines no caveat evaluator.
 
 ## Chain Binding {#chain-binding}
 
