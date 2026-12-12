@@ -143,7 +143,8 @@ fn resolve_marks_approved_and_records_consumption() {
 
     store.resolve("a-1", &decision).test_unwrap();
     assert!(store.get_pending("a-1").test_unwrap().is_none());
-    assert!(store.get_resolution("a-1").test_unwrap().is_some());
+    let resolution = store.get_resolution("a-1").test_unwrap().test_unwrap();
+    assert_eq!(resolution.approver_hex, approver.public_key().id().to_hex());
     assert!(store.is_consumed(&token.id, "h-1").test_unwrap());
     assert_eq!(
         store

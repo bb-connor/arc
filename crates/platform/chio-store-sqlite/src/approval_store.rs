@@ -515,7 +515,7 @@ impl ApprovalStore for SqliteApprovalStore {
                 id,
                 outcome,
                 crate::integer::checked::<_, i64>(decision.received_at)?,
-                decision.approver.to_hex(),
+                decision.approver.id().to_hex(),
                 decision.token.id,
             ],
         )
