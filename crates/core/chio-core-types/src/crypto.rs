@@ -806,7 +806,7 @@ mod tests {
 
     #[test]
     fn different_key_bytes_give_unequal_keys() {
-        use core::hash::{BuildHasher, Hash, Hasher};
+        use core::hash::BuildHasher;
         let base = *Keypair::from_seed(&[6; 32]).public_key().as_bytes();
         let mut flipped = base;
         flipped[PUBLIC_KEY_LEN - 1] ^= 1;
@@ -815,12 +815,7 @@ mod tests {
         assert_ne!(a, b);
         assert_ne!(a.id(), b.id());
         let state = std::collections::hash_map::RandomState::new();
-        let hash = |key: &PublicKey| {
-            let mut hasher = state.build_hasher();
-            key.hash(&mut hasher);
-            hasher.finish()
-        };
-        assert_ne!(hash(&a), hash(&b));
+        assert_ne!(state.hash_one(&a), state.hash_one(&b));
         assert_ne!(a.cmp(&b), core::cmp::Ordering::Equal);
     }
 

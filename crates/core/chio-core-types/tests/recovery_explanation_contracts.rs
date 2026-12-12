@@ -1,6 +1,6 @@
 //! Actual native fixture bytes shared with the Python and TypeScript bindings.
 use chio_core_types::recovery::*;
-use chio_core_types::{canonical_json_bytes, Keypair};
+use chio_core_types::{canonical_json_bytes, Keypair, Signer};
 use chio_security_types::recovery::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,7 +121,7 @@ fn wire_of(value: &Value) -> Result<String> {
 fn signed_wire<T, S>(
     corpus: &Corpus,
     unsigned: &str,
-    sign: impl Fn(T, &Keypair) -> chio_core_types::Result<S>,
+    sign: impl Fn(T, &dyn Signer) -> chio_core_types::Result<S>,
 ) -> Result<Value>
 where
     T: serde::de::DeserializeOwned + Serialize,
