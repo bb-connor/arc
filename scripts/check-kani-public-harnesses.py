@@ -238,6 +238,20 @@ def reachability_errors(
     for row in multi["harness"]:
         if set(row) - allowed_harness_keys:
             errors.append(f"multi-crate harness has unknown keys: {row.get('harness')}")
+        # TOML floats and booleans can compare equal to integer limits in
+        # Python. The runner only accepts positive, integer unwind counts.
+        for field in (
+            "default_unwind",
+            "memcmp_unwind",
+            "public_key_eq_unwind",
+            "public_key_hex_unwind",
+        ):
+            if field in row and (
+                type(row[field]) is not int or not 1 <= row[field] <= 2**32 - 1
+            ):
+                errors.append(
+                    f"{field} must be a positive u32 integer: {row.get('harness')}"
+                )
     for crate, names in TRUST_REACHABLE_HARNESSES.items():
         declarations = source_proof_declarations(trust_sources[crate])
         for name in names:
