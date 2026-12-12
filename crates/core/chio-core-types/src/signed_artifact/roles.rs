@@ -89,27 +89,52 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.key-log.witness-readiness.v1", KeyLogWitness),
     // KeyLogTimeAnchor: Key-log artifact time anchors.
     ("chio.key-log.artifact-time-anchor.v1", KeyLogTimeAnchor),
-    // Recovery: Key-log events and the recovery authority artifacts.
-    ("chio.key-log.event.v1", Recovery),
-    ("chio.recovery.grant.v1", Recovery),
-    ("chio.recovery.signed-authority-coverage.v1", Recovery),
-    ("chio.recovery.signed-provider-finality.v1", Recovery),
-    ("chio.recovery.signed-confined-disclosure.v1", Recovery),
-    ("chio.recovery.signed-confined-endorsement.v1", Recovery),
-    ("chio.recovery.signed-explanation-report.v1", Recovery),
-    ("chio.recovery.signed-explanation-view.v1", Recovery),
-    ("chio.recovery.signed-artifact-certificate.v1", Recovery),
-    ("chio.recovery.signed-archive-manifest.v1", Recovery),
-    ("chio.recovery.signed-policy-deployment-change.v1", Recovery),
-    ("chio.recovery-setup-probe.v1", Recovery),
-    ("chio.recovery-setup-report.v1", Recovery),
-    ("chio.recovery.signed-semantic-package.v1", Recovery),
-    ("chio.recovery.signed-semantic-deployment.v1", Recovery),
-    ("chio.recovery.signed-semantic-audience.v1", Recovery),
-    ("chio.recovery.signed-scoped-endorsement.v1", Recovery),
-    ("chio.recovery.signed-semantic-annotation.v1", Recovery),
-    ("chio.recovery.signed-semantic-transformation.v1", Recovery),
-    ("chio.recovery.signed-semantic-prerequisite.v1", Recovery),
+    // Only the recovery quorum signs the event. Leaf keys sign custody statements.
+    ("chio.authority-recovery.v1", AuthorityRecovery),
+    ("chio.key-log.event.v1", KeyLogRecovery),
+    ("chio.recovery.grant.v1", FlowRecovery),
+    ("chio.recovery.signed-authority-coverage.v1", FlowRecovery),
+    ("chio.recovery.signed-provider-finality.v1", FlowRecovery),
+    ("chio.recovery.signed-confined-disclosure.v1", FlowRecovery),
+    ("chio.recovery.signed-confined-endorsement.v1", FlowRecovery),
+    ("chio.recovery.signed-explanation-report.v1", FlowRecovery),
+    ("chio.recovery.signed-explanation-view.v1", FlowRecovery),
+    ("chio.recovery.signed-artifact-certificate.v1", FlowRecovery),
+    ("chio.recovery.signed-archive-manifest.v1", FlowRecovery),
+    (
+        "chio.recovery.signed-policy-deployment-change.v1",
+        FlowRecovery,
+    ),
+    ("chio.recovery-setup-probe.v1", FlowRecovery),
+    ("chio.recovery-setup-report.v1", FlowRecovery),
+    (
+        "chio.recovery.signed-semantic-package.v1",
+        SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-deployment.v1",
+        SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-audience.v1",
+        SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-scoped-endorsement.v1",
+        SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-annotation.v1",
+        SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-transformation.v1",
+        SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-prerequisite.v1",
+        SemanticRootRecovery,
+    ),
     // Manifest: Tool manifests.
     ("chio.manifest.v1", Manifest),
     // GuardModule: WASM guard modules.

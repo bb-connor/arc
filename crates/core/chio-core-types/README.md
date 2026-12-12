@@ -55,11 +55,14 @@ dependency.
 - `KeySet` indexes keys by the `KeyId` this crate recomputes from each key's
   bytes and refuses the whole set on a claimed id that does not match, two
   keys under one id, or a repeated entry.
-- `RoleSigner` binds a signer to one of 33 `AuthorityRole`s and refuses,
+- `RoleSigner` binds a signer to one of 36 `AuthorityRole`s and refuses,
   before the inner signer runs, any wrapper schema id whose row in the
   schema-to-role table names another role or that has no row. Only the two
   exempt roles sign JWS or DSSE input.
-- The signed registry (`KNOWN_SIGNED_ARTIFACT_SCHEMAS`) holds 448 wrapper
+- `DisjointRoleKeys` rejects duplicate local pins on construction and reload.
+  Flow, semantic root, key-log quorum and offline kernel recovery each have
+  a separate role. Verification still requires the local policy pin.
+- The signed registry (`KNOWN_SIGNED_ARTIFACT_SCHEMAS`) holds 449 wrapper
   schema ids. 39 of them, listed in `UNSIGNED_BODY_SCHEMAS`, tag unsigned
   bodies: they stay registered, have no role row, and every signing and
   verifying entry point refuses them. `EXEMPT_PAYLOAD_TYPES` lists DSSE

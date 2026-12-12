@@ -40,6 +40,7 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "chio.key-log.key-authorization.v1",
         "any-role key-custody schema; the keyring wave moves leaf signatures to it",
     ),
+    ("chio.authority-recovery.v1", "CR-7: AuthorityRecovery only, offline kernel recovery root"),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].

@@ -87,7 +87,8 @@ pub use crate::signed_artifact::registered_wrapper_schema_role;
 pub use key_id::KeyId;
 pub use key_set::{KeyResolver, KeySet};
 pub use role::{
-    ensure_own_custody_statement, ensure_schema_role, AuthorityRole, RoleKeyResolver, RoleSigner,
+    ensure_own_custody_statement, ensure_schema_role, AuthorityRole, DisjointRoleKeys,
+    RoleKeyResolver, RoleSigner,
 };
 pub use seal::{verify_seal, verify_sealed, SealPublicKey, SealSignature};
 pub use suite::{

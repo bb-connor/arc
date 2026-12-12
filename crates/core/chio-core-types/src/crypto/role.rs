@@ -6,6 +6,7 @@
 //! verifier calls [`ensure_schema_role`] before it resolves a key for a role
 //! through a [`RoleKeyResolver`]. The list of roles is closed.
 
+use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
@@ -47,8 +48,14 @@ pub enum AuthorityRole {
     KeyLogWitness,
     /// Key-log artifact time anchors.
     KeyLogTimeAnchor,
-    /// Key-log events and the recovery authority.
-    Recovery,
+    /// Flow recovery grants, setup and supporting statements.
+    FlowRecovery,
+    /// Recovery quorum signatures on key-log events.
+    KeyLogRecovery,
+    /// Semantic recovery statements under the pinned semantic root.
+    SemanticRootRecovery,
+    /// Kernel Recover transitions under the offline authority recovery root.
+    AuthorityRecovery,
     /// Tool manifests.
     Manifest,
     /// WASM guard modules.
@@ -103,7 +110,7 @@ pub enum AuthorityRole {
 
 impl AuthorityRole {
     /// Every role, in declaration order.
-    pub const ALL: [AuthorityRole; 33] = [
+    pub const ALL: [AuthorityRole; 36] = [
         Self::Receipt,
         Self::Dispatch,
         Self::Capability,
@@ -115,7 +122,10 @@ impl AuthorityRole {
         Self::KeyLogAuditor,
         Self::KeyLogWitness,
         Self::KeyLogTimeAnchor,
-        Self::Recovery,
+        Self::FlowRecovery,
+        Self::KeyLogRecovery,
+        Self::SemanticRootRecovery,
+        Self::AuthorityRecovery,
         Self::Manifest,
         Self::GuardModule,
         Self::CaptureFrame,
@@ -154,7 +164,10 @@ impl AuthorityRole {
             Self::KeyLogAuditor => "key_log_auditor",
             Self::KeyLogWitness => "key_log_witness",
             Self::KeyLogTimeAnchor => "key_log_time_anchor",
-            Self::Recovery => "recovery",
+            Self::FlowRecovery => "flow_recovery",
+            Self::KeyLogRecovery => "key_log_recovery",
+            Self::SemanticRootRecovery => "semantic_root_recovery",
+            Self::AuthorityRecovery => "authority_recovery",
             Self::Manifest => "manifest",
             Self::GuardModule => "guard_module",
             Self::CaptureFrame => "capture_frame",
@@ -196,6 +209,64 @@ impl core::fmt::Display for AuthorityRole {
 pub trait RoleKeyResolver {
     /// The key enrolled for `role` with id `id`, or `None`.
     fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey>;
+}
+
+/// Disjoint role sets supplied by local policy. Never populate this resolver
+/// from keys attached to the message. An absent role has no trusted keys.
+pub struct DisjointRoleKeys {
+    keys: BTreeMap<KeyId, (AuthorityRole, PublicKey)>,
+}
+
+impl DisjointRoleKeys {
+    /// Reject repeated keys, including repetitions within a single role.
+    pub fn from_pins(pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>) -> Result<Self> {
+        let mut keys = BTreeMap::new();
+        for (role, key) in pins {
+            let id = key.id();
+            if keys.insert(id, (role, key)).is_some() {
+                return Err(Error::InvalidKeyId(alloc::format!(
+                    "duplicate role key {id}"
+                )));
+            }
+        }
+        Ok(Self { keys })
+    }
+
+    /// Replace the entire policy only after validating the proposed sets.
+    pub fn reload(
+        &mut self,
+        pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
+    ) -> Result<()> {
+        *self = Self::from_pins(pins)?;
+        Ok(())
+    }
+
+    /// Verify a single-role wrapper against the caller's expected role and
+    /// independently pinned key. Custody statements require separate checks.
+    /// Callers still enforce body semantics, purpose, scope and quorum.
+    pub fn verify_single_role<T: Serialize>(
+        &self,
+        expected: AuthorityRole,
+        pinned: &PublicKey,
+        schema_id: &str,
+        value: &T,
+        signature: &super::Signature,
+    ) -> Result<()> {
+        if registered_wrapper_schema_role(schema_id) != Some(expected) {
+            return Err(Error::RoleRefusedSchema { role: expected });
+        }
+        if self.resolve(expected, &pinned.id()).as_ref() != Some(pinned) {
+            return Err(Error::SignerKeyMismatch);
+        }
+        super::verify_wrapped(pinned, schema_id, value, signature)
+    }
+}
+
+impl RoleKeyResolver for DisjointRoleKeys {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        let (assigned, key) = self.keys.get(id)?;
+        (*assigned == role).then(|| key.clone())
+    }
 }
 
 /// Refuses `role` for `schema_id` unless the schema-to-role table gives the

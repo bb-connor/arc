@@ -35,11 +35,15 @@ fn built_in_catalog_matches_pinned_rows_in_order() {
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS,
+        CATALOG_ROWS + 1,
         "catalog row count changed"
     );
+    // Preserve the original catalog digest and pin the exact CR-7 append.
+    let Some(original) = serialized.strip_suffix("chio.authority-recovery.v1\t\t\n") else {
+        panic!("expected the pending CR-7 row last");
+    };
     assert_eq!(
-        hex::encode(Sha256::digest(serialized.as_bytes())),
+        hex::encode(Sha256::digest(original.as_bytes())),
         CATALOG_SHA256,
         "catalog rows, metadata or order changed:\n{serialized}"
     );

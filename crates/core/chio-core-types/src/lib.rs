@@ -90,11 +90,11 @@ pub use crypto::{
     ensure_own_custody_statement, ensure_schema_role, sha256_hex, sha256_hex_bytes,
     sign_shared_wrapped, sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity,
     verify_exempt, verify_seal, verify_sealed, verify_wrapped, verify_wrapped_bytes,
-    verify_wrapper, AuthorityRole, ExemptFormat, KeyId, KeyResolver, KeySet, Keypair, PublicKey,
-    RoleKeyResolver, RoleSigner, SealPublicKey, SealSignature, Signature, Signer, SigningMessage,
-    SigningOutcome, SigningWrapper, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEAL_PUBLIC_KEY_LEN,
-    SEAL_PUBLIC_KEY_TEXT_LEN, SEAL_SIGNATURE_LEN, SEAL_SIGNATURE_TEXT_LEN, SEED_LEN, SIGNATURE_LEN,
-    SIGNATURE_TEXT_LEN, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
+    verify_wrapper, AuthorityRole, DisjointRoleKeys, ExemptFormat, KeyId, KeyResolver, KeySet,
+    Keypair, PublicKey, RoleKeyResolver, RoleSigner, SealPublicKey, SealSignature, Signature,
+    Signer, SigningMessage, SigningOutcome, SigningWrapper, PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN,
+    SEAL_PUBLIC_KEY_LEN, SEAL_PUBLIC_KEY_TEXT_LEN, SEAL_SIGNATURE_LEN, SEAL_SIGNATURE_TEXT_LEN,
+    SEED_LEN, SIGNATURE_LEN, SIGNATURE_TEXT_LEN, SIGNING_WRAPPER_LEN, SIGNING_WRAPPER_PREFIX,
 };
 pub use declassification::{SignedDeclassificationGrant, CHIO_DECLASSIFICATION_GRANT_SCHEMA};
 pub use delegation_receipt::{DelegationReceipt, ScopeAttenuation};

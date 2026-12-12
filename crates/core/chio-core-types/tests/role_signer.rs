@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use chio_core_types::crypto::{
     ensure_own_custody_statement, ensure_schema_role, registered_wrapper_schema_role, sign_wrapped,
-    verify_wrapped, AuthorityRole, ExemptFormat, Keypair, PublicKey, RoleSigner, Signer,
-    SigningMessage, SigningOutcome,
+    verify_wrapped, AuthorityRole, DisjointRoleKeys, ExemptFormat, Keypair, PublicKey,
+    RoleKeyResolver, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
 use chio_core_types::signed_artifact::{any_role_schemas, schema_role_rows};
 use chio_core_types::{
@@ -500,15 +500,18 @@ fn key_log_auditor_signs_audit_readiness_only() {
 }
 
 #[test]
-fn recovery_signs_the_key_log_event_and_operator_does_not() {
-    assert!(signs(AuthorityRole::Recovery, "chio.key-log.event.v1"));
+fn key_log_recovery_signs_the_key_log_event_and_operator_does_not() {
+    assert!(signs(
+        AuthorityRole::KeyLogRecovery,
+        "chio.key-log.event.v1"
+    ));
     assert!(!signs(
         AuthorityRole::KeyLogOperator,
         "chio.key-log.event.v1"
     ));
     assert_eq!(
         registered_wrapper_schema_role("chio.key-log.event.v1"),
-        Some(AuthorityRole::Recovery)
+        Some(AuthorityRole::KeyLogRecovery)
     );
 }
 
@@ -654,20 +657,216 @@ fn finding_pool_refuses_the_receipt_schema_cr6() {
     assert!(!rows_of(AuthorityRole::FindingPool).contains("chio.receipt.v1"));
 }
 
-/// CR-7 (ruled): the Recover transition is signed today as
-/// `chio.authority-lifecycle.v1` by the recovery root. It gets its own
-/// schema id under Recovery in a later wave; until then the lifecycle id
-/// stays with Capability and Recovery may not sign it.
+const RECOVERY_ROWS: [(&str, AuthorityRole); 21] = [
+    ("chio.recovery-setup-probe.v1", AuthorityRole::FlowRecovery),
+    ("chio.recovery-setup-report.v1", AuthorityRole::FlowRecovery),
+    ("chio.recovery.grant.v1", AuthorityRole::FlowRecovery),
+    (
+        "chio.recovery.signed-archive-manifest.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-artifact-certificate.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-authority-coverage.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-confined-disclosure.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-confined-endorsement.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-explanation-report.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-explanation-view.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-policy-deployment-change.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    (
+        "chio.recovery.signed-provider-finality.v1",
+        AuthorityRole::FlowRecovery,
+    ),
+    ("chio.key-log.event.v1", AuthorityRole::KeyLogRecovery),
+    (
+        "chio.recovery.signed-scoped-endorsement.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-annotation.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-audience.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-deployment.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-package.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-prerequisite.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.recovery.signed-semantic-transformation.v1",
+        AuthorityRole::SemanticRootRecovery,
+    ),
+    (
+        "chio.authority-recovery.v1",
+        AuthorityRole::AuthorityRecovery,
+    ),
+];
+
+const RECOVERY_AND_CAPABILITY: [AuthorityRole; 5] = [
+    AuthorityRole::FlowRecovery,
+    AuthorityRole::KeyLogRecovery,
+    AuthorityRole::SemanticRootRecovery,
+    AuthorityRole::AuthorityRecovery,
+    AuthorityRole::Capability,
+];
+
 #[test]
-fn recovery_refuses_the_authority_lifecycle_schema_cr7() {
+fn recovery_and_capability_refuse_every_cross_role_signature() {
+    let signers = RECOVERY_AND_CAPABILITY.map(|role| {
+        let inner = Counting::new(role as u8);
+        (RoleSigner::new(role, inner.clone()), inner)
+    });
+    let pins = DisjointRoleKeys::from_pins(
+        signers
+            .iter()
+            .map(|(signer, inner)| (signer.role(), inner.key.public_key())),
+    )
+    .test_unwrap();
+    let body = serde_json::json!({"k": 1});
+    let mut pairs = BTreeSet::new();
+    for (schema, owner) in RECOVERY_ROWS
+        .into_iter()
+        .chain([("chio.authority-lifecycle.v1", AuthorityRole::Capability)])
+    {
+        assert_eq!(registered_wrapper_schema_role(schema), Some(owner));
+        let (signer, inner) = signers
+            .iter()
+            .find(|(s, _)| s.role() == owner)
+            .test_unwrap();
+        let key = inner.key.public_key();
+        let (signed, _) = sign_wrapped(signer, schema, &body).test_unwrap();
+        pins.verify_single_role(owner, &key, schema, &body, &signed.signature)
+            .test_unwrap();
+        for (other, other_inner) in &signers {
+            let wrong = other.role();
+            if wrong == owner {
+                continue;
+            }
+            pairs.insert((owner, wrong));
+            let before = other_inner.calls();
+            assert!(matches!(sign_wrapped(other, schema, &body),
+                Err(Error::RoleRefusedSchema { role }) if role == wrong));
+            assert_eq!(other_inner.calls(), before);
+            assert!(ensure_schema_role(schema, wrong).is_err());
+            assert!(
+                matches!(pins.verify_single_role(wrong, &key, schema, &body, &signed.signature),
+                Err(Error::RoleRefusedSchema { role }) if role == wrong)
+            );
+            assert!(pins.resolve(wrong, &key.id()).is_none());
+
+            // Even a cryptographically valid signature by the other key
+            // cannot substitute that key for the local policy pin.
+            let other_key = other_inner.key.public_key();
+            let (foreign, _) = sign_wrapped(other_inner.as_ref(), schema, &body).test_unwrap();
+            verify_wrapped(&other_key, schema, &body, &foreign.signature).test_unwrap();
+            assert!(matches!(
+                pins.verify_single_role(owner, &other_key, schema, &body, &foreign.signature),
+                Err(Error::SignerKeyMismatch)
+            ));
+            assert!(pins
+                .verify_single_role(owner, &key, schema, &body, &foreign.signature)
+                .is_err());
+        }
+    }
+    assert_eq!(pairs.len(), 20);
+}
+
+#[test]
+fn duplicate_role_keys_refuse_construction_and_reload() {
+    let key = Counting::new(42).key.public_key();
+    for owner in RECOVERY_AND_CAPABILITY {
+        let mut pins = DisjointRoleKeys::from_pins([(owner, key.clone())]).test_unwrap();
+        for other in RECOVERY_AND_CAPABILITY {
+            let duplicate = [(owner, key.clone()), (other, key.clone())];
+            assert!(matches!(
+                DisjointRoleKeys::from_pins(duplicate.clone()),
+                Err(Error::InvalidKeyId(_))
+            ));
+            assert!(matches!(
+                pins.reload(duplicate),
+                Err(Error::InvalidKeyId(_))
+            ));
+            assert_eq!(pins.resolve(owner, &key.id()).as_ref(), Some(&key));
+        }
+    }
+}
+
+#[test]
+fn missing_recovery_root_refuses_valid_signature_after_reload() {
+    let role = AuthorityRole::AuthorityRecovery;
+    let schema = "chio.authority-recovery.v1";
+    let (signer, inner) = role_signer(role);
+    let key = inner.key.public_key();
+    let body = serde_json::json!({"k": 1});
+    let (signed, _) = sign_wrapped(&signer, schema, &body).test_unwrap();
+    let mut pins = DisjointRoleKeys::from_pins([(role, key.clone())]).test_unwrap();
+    pins.verify_single_role(role, &key, schema, &body, &signed.signature)
+        .test_unwrap();
+    pins.reload([]).test_unwrap();
+    assert!(matches!(
+        pins.verify_single_role(role, &key, schema, &body, &signed.signature),
+        Err(Error::SignerKeyMismatch)
+    ));
+}
+
+#[test]
+fn own_custody_signatures_do_not_authorize_recovery() {
+    for role in RECOVERY_AND_CAPABILITY {
+        let (signer, inner) = role_signer(role);
+        let key = inner.key.public_key();
+        let pins = DisjointRoleKeys::from_pins([(role, key.clone())]).test_unwrap();
+        for schema in any_role_schemas() {
+            let body = serde_json::json!({"key_id": key.id()});
+            let (signed, _) = sign_wrapped(&signer, schema, &body).test_unwrap();
+            verify_wrapped(&key, schema, &body, &signed.signature).test_unwrap();
+            assert!(matches!(
+                pins.verify_single_role(role, &key, schema, &body, &signed.signature),
+                Err(Error::RoleRefusedSchema { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn capability_key_cannot_sign_authority_recovery() {
     assert!(!signs(
-        AuthorityRole::Recovery,
+        AuthorityRole::Capability,
+        "chio.authority-recovery.v1"
+    ));
+    assert!(!signs(
+        AuthorityRole::AuthorityRecovery,
         "chio.authority-lifecycle.v1"
     ));
-    assert_eq!(
-        registered_wrapper_schema_role("chio.authority-lifecycle.v1"),
-        Some(AuthorityRole::Capability)
-    );
 }
 
 #[test]
@@ -936,7 +1135,10 @@ fn role_table_matches_the_card() {
         (KeyLogAuditor, 1),
         (KeyLogWitness, 2),
         (KeyLogTimeAnchor, 1),
-        (Recovery, 20),
+        (FlowRecovery, 12),
+        (KeyLogRecovery, 1),
+        (SemanticRootRecovery, 7),
+        (AuthorityRecovery, 1),
         (Manifest, 1),
         (GuardModule, 1),
         (CaptureFrame, 1),
@@ -970,7 +1172,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 286);
+    assert_eq!(schema_role_rows().len(), 287);
 }
 
 #[test]
@@ -1213,6 +1415,7 @@ fn role_rows_and_lists_partition_the_registry() {
     assert_eq!(deleted.len(), IDS_DELETED_PENDING_REMOVAL.len());
     let unsigned: BTreeSet<&str> = UNSIGNED_BODY_SCHEMAS.iter().copied().collect();
     assert_eq!(unsigned.len(), UNSIGNED_BODY_SCHEMAS.len());
+    assert_eq!(any_role.len(), any_role_schemas().len());
     let parts = [&rows, &any_role, &without, &deleted, &unsigned];
     for (index, part) in parts.iter().enumerate() {
         for other in &parts[index + 1..] {
@@ -1222,6 +1425,7 @@ fn role_rows_and_lists_partition_the_registry() {
     }
     let union: BTreeSet<&str> = parts.iter().flat_map(|part| part.iter().copied()).collect();
     let registry: BTreeSet<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS.iter().copied().collect();
+    assert_eq!(registry.len(), KNOWN_SIGNED_ARTIFACT_SCHEMAS.len());
     assert_eq!(union, registry);
     assert_eq!(
         (
@@ -1231,9 +1435,9 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (286, 2, 0, 121, 39)
+        (287, 2, 0, 121, 39)
     );
-    assert_eq!(registry.len(), 448);
+    assert_eq!(registry.len(), 449);
 }
 
 #[test]
@@ -1468,7 +1672,7 @@ fn capability_key_is_refused_for_trust_service_facts() {
 #[test]
 fn migration_transition_key_is_refused_for_key_log_events() {
     assert!(signs(AuthorityRole::OperatorConfig, MIGRATION_TRANSITION));
-    assert!(refuses(AuthorityRole::Recovery, MIGRATION_TRANSITION));
+    assert!(refuses(AuthorityRole::KeyLogRecovery, MIGRATION_TRANSITION));
     let key_log: Vec<&str> = schema_role_rows()
         .iter()
         .map(|(schema_id, _)| *schema_id)
@@ -1519,14 +1723,16 @@ fn dump_registered_ids_by_role() {
     let mut ids: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS.to_vec();
     ids.sort_unstable();
     let mut out = String::new();
-    let mut with_role = 0usize;
+    let mut single_role = 0usize;
+    let mut custody = 0usize;
+    let mut unsigned = 0usize;
     let mut pending_removal = 0usize;
     for schema_id in &ids {
         let home = if any_role_schemas().contains(schema_id) {
-            with_role += 1;
+            custody += 1;
             "any-role".to_string()
         } else if let Some(role) = registered_wrapper_schema_role(schema_id) {
-            with_role += 1;
+            single_role += 1;
             role.as_str().to_string()
         } else if IDS_DELETED_PENDING_REMOVAL
             .iter()
@@ -1535,6 +1741,7 @@ fn dump_registered_ids_by_role() {
             pending_removal += 1;
             "pending-removal".to_string()
         } else if UNSIGNED_BODY_SCHEMAS.contains(schema_id) {
+            unsigned += 1;
             "unsigned-body".to_string()
         } else {
             "none".to_string()
@@ -1543,11 +1750,13 @@ fn dump_registered_ids_by_role() {
     }
     std::fs::write(&path, out).test_expect("CHIO_ROLE_DUMP is writable");
     println!("registered: {}", ids.len());
-    println!("with a role: {with_role}");
+    println!("single-role: {single_role}");
+    println!("own custody: {custody}");
+    println!("unsigned: {unsigned}");
     println!("pending removal: {pending_removal}");
     println!(
         "without a role: {}",
-        ids.len() - with_role - pending_removal
+        ids.len() - single_role - custody - unsigned - pending_removal
     );
 }
 
@@ -1565,7 +1774,10 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         "key_log_auditor",
         "key_log_witness",
         "key_log_time_anchor",
-        "recovery",
+        "flow_recovery",
+        "key_log_recovery",
+        "semantic_root_recovery",
+        "authority_recovery",
         "manifest",
         "guard_module",
         "capture_frame",
@@ -1588,10 +1800,10 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         "exempt_jws",
         "exempt_dsse",
     ];
-    assert_eq!(names.len(), 33);
+    assert_eq!(names.len(), 36);
     assert_eq!(AuthorityRole::ALL.len(), names.len());
     let distinct: BTreeSet<AuthorityRole> = AuthorityRole::ALL.into_iter().collect();
-    assert_eq!(distinct.len(), 33);
+    assert_eq!(distinct.len(), 36);
     for (role, name) in AuthorityRole::ALL.into_iter().zip(names) {
         let json = format!("\"{name}\"");
         assert_eq!(serde_json::to_string(&role).test_unwrap(), json);
@@ -1602,7 +1814,9 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         assert_eq!(role.as_str(), name);
         assert_eq!(role.to_string(), name);
     }
+    assert_eq!(names.into_iter().collect::<BTreeSet<_>>().len(), 36);
     for unknown in [
+        "\"recovery\"",
         "\"Receipt\"",
         "\"root_seal\"",
         "\"transport_auth\"",
