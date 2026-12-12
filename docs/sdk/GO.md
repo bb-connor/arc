@@ -38,6 +38,7 @@ The Go SDK communicates with the Chio Rust kernel through localhost HTTP. The ke
 - **Default URL**: `http://127.0.0.1:9090`
 - **Configurable via**: `CHIO_SIDECAR_URL` environment variable or `WithSidecarURL()` option
 - **No native compilation or FFI**: pure Go over HTTP using `net/http`
+- **TLS**: the default is plain `http` on loopback. An `https` sidecar URL works only against a listener started with the public (`External`) TLS profile. The Go SDK does not connect to a listener on the Chio profile, which is pure post-quantum. The Chio profile is only for links between Chio's own Rust processes. Every surface that a non-Rust client or a browser can reach uses the public profile, and there ML-DSA payload signatures carry post-quantum authenticity. `TODO(pq-code)`: the listener profile option comes from the TLS cards (a7a, a7e). It is specified and not built.
 - **Fail-closed by default**: when the sidecar is unreachable, requests are denied with a 502 response.
 
 ---

@@ -490,12 +490,19 @@ chio \
   --upstream-capability-id cap-upstream
 ```
 
-This lane now supports verified bilateral evidence consumption plus a real
-multi-hop continuation step. `chio evidence import` verifies the upstream
-package before it is indexed locally, the delegation policy binds to an exact
-upstream capability ID, and `chio trust federated-issue --upstream-capability-id ...`
-persists a local delegation anchor that bridges to the imported parent without
-pretending the foreign capability was natively issued by the local authority.
+This lane supports verified evidence consumption plus one multi-hop
+continuation step. `chio evidence import` verifies the upstream package before
+it is indexed locally. The delegation policy binds to an exact upstream
+capability ID. `chio trust federated-issue --upstream-capability-id ...`
+persists a local delegation anchor that bridges to the imported parent. It does
+not record the imported capability as natively issued by the local authority.
+
+Multi-hop federated issuance is same organization only. The delegation policy
+signer must equal the signer of the imported share and must also be a trusted
+key of the local capability authority, so two organizations with different keys
+cannot pass both checks. In practice this lane serves one organization that
+re-imports its own export, or deployments that share one authority seed. The
+`--partner` label in the example does not change this rule.
 
 When `--enterprise-identity` is supplied, federated issue can also enter the
 enterprise-provider lane. The lane is only active when

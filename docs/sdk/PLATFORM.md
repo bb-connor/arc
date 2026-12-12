@@ -9,6 +9,16 @@ sidecar. They send evaluation requests to `POST /chio/evaluate`, enforce the
 returned verdict, and attach the signed receipt to the response. The normative
 sidecar protocol is defined in `spec/HTTP-SUBSTRATE.md`.
 
+Every SDK defaults to plain `http` on loopback for the sidecar. An `https`
+sidecar URL works only against a listener started with the public (`External`)
+TLS profile. Non-Rust clients (JVM, .NET, C++ and the others) do not connect to
+a listener on the Chio profile, which is pure post-quantum.
+The Chio profile is only for links between Chio's own Rust processes. Every
+surface that a non-Rust client or a browser can reach uses the public profile,
+and there ML-DSA payload signatures carry post-quantum authenticity. `TODO(pq-code)`:
+the listener profile option comes from the TLS cards (a7a, a7e). It is
+specified and not built.
+
 ---
 
 ## 1. chio-tower (Rust)

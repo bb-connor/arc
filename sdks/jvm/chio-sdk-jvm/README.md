@@ -41,6 +41,12 @@ Requires Java 17 or newer and a running Chio sidecar (defaults to
 consume via composite build or a local `mavenLocal()` publish from
 this repository.
 
+The default sidecar URL is plain `http` on loopback. An `https` sidecar URL
+works only against a listener started with the public (`External`) TLS
+profile. This client does not connect to a listener on the Chio profile,
+which is pure post-quantum. `TODO(pq-code)`: the listener profile option
+comes from the TLS cards (a7a, a7e). It is specified and not built.
+
 ```kotlin
 dependencies {
     implementation("world.chio:chio-sdk-jvm:0.1.0")

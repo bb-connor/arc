@@ -38,6 +38,12 @@ Or to `pom.xml`:
 Requires Java 17 or newer, Spring Boot 3.2+, and a running Chio sidecar
 (defaults to `http://127.0.0.1:9090`).
 
+The default sidecar URL is plain `http` on loopback. An `https` sidecar URL
+works only against a listener started with the public (`External`) TLS
+profile. This client does not connect to a listener on the Chio profile,
+which is pure post-quantum. `TODO(pq-code)`: the listener profile option
+comes from the TLS cards (a7a, a7e). It is specified and not built.
+
 ## Quickstart
 
 The starter auto-configures a servlet filter as soon as it is on the

@@ -48,6 +48,24 @@ deployment starts clean:
 - **iroh links.** Federation peers authenticate with ML-DSA-87 above the
   transport on every lane. n0 relays and DNS-over-HTTPS are off unless you
   self-host them.
+- **Trust service listeners.** `chio trust serve --listen` (the control
+  listener) and the internal listener use the Chio profile, so only Chio's
+  own Rust processes reach them. Add `--web-listen`, with its own
+  public-profile certificate, if browsers, wallets, third parties or SDK
+  receipt-query clients must reach the service. Without it there is no such
+  surface.
+  - The web listener carries the dashboard, the routes that take no Chio
+    credential, and the bearer-authenticated read routes. No operator write,
+    admin, kernel-host or metrics route is served there.
+  - SCIM provisioning (create and delete user) is an operator write, so it
+    stays on the control listener. An external identity provider cannot
+    reach it after the cutover.
+  - Followers forward requests to the leader's control listener, so every
+    forwardable route is served on the control listener as well as on the
+    web listener.
+  `TODO(pq-code)`: specified in card a7i, not built.
+- **Kubernetes admission webhook.** TLS 1.3 only. It refuses to start
+  without a certificate. `TODO(pq-code)`: specified in card a8v, not built.
 
 ## 3. Tokens and capabilities over HTTP
 
@@ -89,8 +107,12 @@ deployment starts clean:
   - Configure the replay authority for each client in a file. Pass it with
     `--replay-authority-file` or `CHIO_DPOP_REPLAY_AUTHORITY_FILE`. It has
     no default, and the client commands never fetch it.
-  - Handles are per process until the shared store lands (card a8n). Until
-    then, a replicated deployment needs sticky routing.
+  - Run the sidecar as exactly one replica for the alpha. Handles are held
+    per process. `chio api protect` refuses to start with more than one
+    declared replica until a PostgreSQL handle store exists. Declaring fewer
+    replicas than are actually running allows proof replay, so never run
+    more copies than you declare. `TODO(pq-code)`: card a8n specifies the
+    replica check. It is specified and not built.
   - Scripts use two commands. `HANDLE=$(chio capability present ...)` runs
     once. `PROOF=$(chio capability prove ...)` runs directly before each
     request. The request sends `X-Chio-Capability: $HANDLE` and
@@ -128,6 +150,17 @@ deployment starts clean:
 - **Revocation.** An unsealed revocation is provisional until the next
   sealed head. For an emergency stop of an active key, use `Suspend`, signed
   by the recovery quorum.
+- **Passport revocation feed.** Feed pages stay unsigned. A partner mirror
+  verifies the signed root (`chio.trust.passport-revocation-root.v1`),
+  replays the leaves, and refuses unless the rebuilt tree equals the signed
+  root. Before the cutover the trust service's public authority key signs
+  the root. After it, a dedicated key in the Revocation role signs it. So
+  partners pin a new key, and the feed names its signer by `KeyId`, not by
+  the hex public key. `TODO(pq-code)`: specified, not built (cutover item).
+- **Key-log time anchors.** `chio.key-log.artifact-time-anchor.v1` is
+  signed by a dedicated key that the key-log policy pins. After the cutover
+  that key holds the KeyLogTimeAnchor role. Neither a key-log operator key
+  nor the routed signing key can sign an anchor.
 - **Mobile.** No Chio key is held in a phone's secure hardware. The host
   application supplies a software seed.
 

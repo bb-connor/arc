@@ -224,8 +224,12 @@ to the method, path, query and body digest. The handle lives at most 60
 seconds. The next request carries it in the `x-chio-proof-handle` header,
 which the filter must forward to Chio. A proof is accepted only for a
 capability that the same subject key has already presented to that process.
-Handles are per process until the shared store lands (card a8n), so a
-replicated deployment needs sticky routing. `TODO(pq-code)`: cards a8a-6 and
+Handles are per process, so run the sidecar as exactly one replica for the
+alpha. `chio api protect` refuses to start with more than one declared replica
+until a PostgreSQL handle store exists. Declaring fewer replicas than are
+actually running allows proof replay. `TODO(pq-code)`: card a8n specifies the
+replica check. It is specified and not built.
+`TODO(pq-code)`: cards a8a-6 and
 a8i-2 specify this flow. It is specified and not yet shipped.
 
 The adapter never forwards the handle upstream. It forwards the receipt ID.

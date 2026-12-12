@@ -80,7 +80,10 @@ curl -sS -X POST https://api.example.test/v1/quote \
   -H 'Content-Type: application/json' --data-binary @quote.json
 ```
 
-Handles are per process until the shared store lands (card a8n). Until then,
-a replicated deployment needs sticky routing.
+Handles are per process, so run the sidecar as exactly one replica for the
+alpha. `chio api protect` refuses to start with more than one declared replica
+until a PostgreSQL handle store exists. Declaring fewer replicas than are
+actually running allows proof replay. `TODO(pq-code)`: card a8n specifies the
+replica check. It is specified and not built.
 
 The normative route text is `spec/HTTP-SUBSTRATE.md` section 6.1.

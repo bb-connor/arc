@@ -401,7 +401,7 @@ systems, not attestation systems.
 | **Executable safety evidence** | -- | -- | -- | -- | -- | -- | -- | -- | Yes (differential tests, runtime qualification, informative Lean work) |
 | **Fail-closed enforcement** | -- | -- | -- | -- | -- | -- | -- | -- | Yes |
 | **Kernel as TCB (privilege separation)** | -- | -- | -- | -- | -- | -- | -- | -- | Yes |
-| **Cross-org federated trust** | -- | -- | Partial (DID) | Stripe Connect | Google-mediated | Blockchain | SPIFFE federation | DID federation | Yes (delegation chains) |
+| **Cross-org federated trust** | -- | -- | Partial (DID) | Stripe Connect | Google-mediated | Blockchain | SPIFFE federation | DID federation | Partial (signed evidence exchange and passports; federated delegation is same organization only) |
 | **Subject-bound tokens (DPoP)** | -- | -- | -- | -- | -- | Wallet-bound | mTLS | DID-bound | Partial (subject binding implemented; per-invocation DPoP specified, not yet in code) |
 
 Chio is unusual in covering all twelve dimensions within one governed execution stack, but not every Chio dimension is at the strongest imaginable boundary today. The bounded release is strongest on fail-closed mediation, signed receipts, budgets, and kernel-enforced execution, while sender-constrained invocation proofs and transparency-log semantics remain explicitly bounded or optional.

@@ -36,6 +36,12 @@ Requires Java 21 or newer (Flink 2.2's minimum) and a running Chio
 sidecar (defaults to `http://127.0.0.1:9090`). Publishing coordinates
 are pending.
 
+The default sidecar URL is plain `http` on loopback. An `https` sidecar URL
+works only against a listener started with the public (`External`) TLS
+profile. This client does not connect to a listener on the Chio profile,
+which is pure post-quantum. `TODO(pq-code)`: the listener profile option
+comes from the TLS cards (a7a, a7e). It is specified and not built.
+
 ```kotlin
 dependencies {
     implementation("world.chio:chio-streaming-flink:0.1.0")

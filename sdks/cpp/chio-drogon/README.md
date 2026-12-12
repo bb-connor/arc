@@ -43,6 +43,7 @@ int main() {
 
 - Behavior is always fail-closed: any sidecar evaluation failure denies the request.
 - The sidecar URL is resolved from `Options::sidecar_url`, then `CHIO_SIDECAR_URL`, then `http://127.0.0.1:9090`.
+- The default is plain `http` on loopback. An `https` sidecar URL works only against a listener started with the public (`External`) TLS profile. This client does not connect to a listener on the Chio profile, which is pure post-quantum. `TODO(pq-code)`: the listener profile option comes from the TLS cards (a7a, a7e). It is specified and not built.
 - The body hash is computed over Drogon's raw request body bytes.
 - Only `Options::selected_headers` are copied into `ChioHttpRequest.headers`.
 - `Authorization`, `Cookie`, `X-Api-Key`, and `X-Chio-Capability` are never copied into `ChioHttpRequest.headers`, even if selected.

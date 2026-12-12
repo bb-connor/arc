@@ -70,7 +70,8 @@ The shipped v1 contract covers:
   federation, reputation comparison, and certification
 - `did:chio`
 - Agent Passport artifacts and verifier-policy distribution
-- federated evidence export/import and cross-org delegation continuation
+- federated evidence export/import and same-organization delegation
+  continuation (section 10.2)
 - A2A v1.0.0 consumption through `chio-a2a-adapter` only where receipt
   authority is backed by a live kernel authorization receipt
 - signed certification checks plus operator-scoped registry and discovery-network
@@ -5920,7 +5921,10 @@ The supported contract includes:
 - shared-evidence reporting without pretending foreign receipts are native local
   receipts
 - parent-bound continuation from an imported upstream capability into a new
-  local delegation anchor
+  local delegation anchor, same organization only: the delegation policy
+  signer must equal the signer of the imported share and must also be a key
+  the local capability authority trusts, so two organizations with different
+  keys cannot pass both checks
 - non-Chio evidence and delegation schema identifiers are rejected instead of
   treated as compatibility aliases
 - federated actions that need more than one operator's consent are

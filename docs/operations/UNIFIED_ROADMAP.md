@@ -235,6 +235,7 @@ Each lane is a ladder of rungs. Each rung (and Lane REC as a whole) states one r
 **What exists on main.**
 
 - The passport, challenge and `trust federated-issue` chain is tested on one host.
+- Multi-hop federated issuance is same organization only. The delegation policy signer must equal the imported share signer and be a local authority key, so two organizations with different keys cannot pass both checks.
 - `chio api protect` admits capabilities presented once to `POST /v1/capabilities/present` and then referenced by the 32-byte `caph1.` handle, bound to the caller's verified source, in `X-Chio-Capability`, with a pinned `CHIO_TRUSTED_ISSUER_KEY` (an issuer KeyId).
 - `chio evidence export` and `chio evidence verify` work offline.
 
@@ -282,7 +283,6 @@ Each lane is a ladder of rungs. Each rung (and Lane REC as a whole) states one r
 
 **After the test.**
 
-- Multi-hop across independent keys. This needs a partner-key set separate from authority keys, and a chain-binding resolver at the HTTP door, which today rejects any token carrying `attenuation_proof`.
 - Discovery across N organizations, with an anchored publisher key.
 - Revocation propagation across N organizations.
 - Reputation, with Sybil controls.
@@ -678,7 +678,7 @@ None of these depended on #1160, which is now on main. Status is as of main `b6a
 | U5 | **In progress.** **x402 fails open.** `X402AuthorizeResponse.settled` defaults to `true` when the field is absent (`crates/kernel/chio-kernel/src/payment.rs:496`, `default_true` at `:958`, still present on main). Default to not settled, failing closed. |
 | U6 | **Done.** [`backbay-labs/chio-bridge#3`](https://github.com/backbay-labs/chio-bridge/issues/3): `approval-decide` binds both approval IDs and the verified decision to the operator's request before retaining a response. A matching signed denial cannot activate a resumed action. [Implementation and regression tests](https://github.com/backbay-labs/chio-bridge/pull/4). REL-3 publication remains open. |
 | U7 | **Recruiting:** a named owner, trial terms and legal groundwork. |
-| U8 | **IETF -00:** decide whether to submit by the cutoff (section 10). If it is submitted, fix or flag the single-key multi-hop rule first: step 7 of the draft's Delegated Issuance section (the delegation policy's signer must be a key the issuing authority itself trusts), read with the one-link limit in its Chain Binding section. |
+| U8 | **IETF -00:** decide whether to submit by the cutoff (section 10). If it is submitted, the draft states multi-hop issuance as same organization only: steps 6 and 7 of its Delegated Issuance section require the delegation policy signer to be both the imported share signer and a key the issuing authority trusts. The one-link limit in its Chain Binding section stays stated as a profile limit. |
 | U9 | **CT-CROSS:** decided on 2026-10-09 (D4). Draft the contract early, because the free iroh relays end (section 10). |
 | U10 | **Notices done.** Deprecation notices are in `docs/install/README.md`, `CHANGELOG.md` and the `chio-sdk-python` README. The live website installer, the GitHub `v0.1.0` release and the npm, PyPI and crates.io packages are outside this repository and are replaced at G1 (REL-1). |
 
@@ -742,7 +742,7 @@ None of these depended on #1160, which is now on main. Status is as of main `b6a
 | D8 | Preview exception | Allow tagged `0.2.0-alpha.N` previews before #1160's full-release obligations close. They are labelled as previews, with claims limited under ADR-0011. | **Decided 2026-10-14:** the owner adopted it. The amendment to #1160's operator ruling of 2026-10-08 (`release_permitted: false` in `docs/security/audits/foundation-landing-boundary-20261008.json`) is recorded as `preview_exception_20261014` in the landing ledger; non-preview releases stay not permitted. | G1 |
 | D9 | Licensing (STRAT-F5) | Apache-2.0 for verifiers, adapters and preview binaries. | Open | G1 |
 | D10 | crates.io | Yank 0.1.x with a pointer to the preview channel, unless the Rust library is in the preview's supported surface. | Open | G1 |
-| D11 | IETF -00 | Submit as an individual draft, with the multi-hop rule flagged as an open issue. | Open | OUT-3 |
+| D11 | IETF -00 | Submit as an individual draft, with multi-hop issuance stated as same organization only. | Open | OUT-3 |
 | D12 | Required harnesses | Claude Code and Codex for G1 to G5; Pi and Hermes as additional HOST-M2 harnesses; record a decision on OpenClaw and Cursor after the test. | Open | REL-3, G3 |
 | D13 | Recruiting owner and legal (STRAT-F4, F13) | Name the owner and start legal now. | Open | G2 |
 | D14 | Receipt privacy (STRAT-F10, ADR-0036) | Argument commitments before any outside run, or at minimum a rule of no personal data in arguments. | Open | G2 |
@@ -833,7 +833,7 @@ These are fixed facts, not projections.
 
 - **Coordinate:** WORK-W2.3 funded work, then WORK-W4 beta convergence, then PAPER-5.
 - **Share:** macOS HOST-M2, sender-funded cross-org holds, economy modules.
-- **Cooperate:** multi-hop across independent keys, N-organization discovery and revocation, witnessed evidence, reputation, IETF companion drafts for federation.
+- **Cooperate:** N-organization discovery and revocation, witnessed evidence, reputation, IETF companion drafts for federation.
 - **Kernel:** KSPEC-09 to KSPEC-11 keystones, KSPEC-01 shrink, KSPEC-02, KSPEC-05 Part B, KSPEC-08 phases 2 to 7.
 - **Hosts:** Megastart and Herdr showcases; OpenClaw and Cursor per D12; NVIDIA chokepoints if a team needs them.
 - **Kernel 1.0 contract.** The following primitives must be qualified:

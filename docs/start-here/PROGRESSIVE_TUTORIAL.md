@@ -239,6 +239,11 @@ What this does:
 - the trust service records a delegation anchor so lineage and receipts can
   explain where the child authority came from
 
+This lane is same organization only. The delegation policy signer must equal
+the signer of the imported upstream share and must also be a key the local
+capability authority trusts, so two organizations with different keys cannot
+pass both checks.
+
 For a fuller walkthrough of the federated inputs, see
 [docs/AGENT_PASSPORT_GUIDE.md](../reference/AGENT_PASSPORT_GUIDE.md).
 

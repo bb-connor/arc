@@ -166,7 +166,9 @@ kernel/browser/mobile qualification lanes.
 - portable trust ships as `did:chio`, Chio-primary passport and verifier-policy
   schemas, challenge/response presentation, evidence export/import, and
   parent-bound federated delegation continuation, with legacy pre-Chio
-  artifacts still accepted for verification
+  artifacts still accepted for verification. Federated delegation
+  continuation is same organization only, because the delegation policy
+  signer must match both the imported share signer and a local authority key.
 - Chio now ships one qualified portable credential family over
   OID4VCI-compatible issuer metadata, with a native `AgentPassport` response,
   projected `application/dc+sd-jwt` and `jwt_vc_json` responses, portable

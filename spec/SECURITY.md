@@ -283,6 +283,10 @@ Existing controls:
 
 - trust-control delegated issuance already checks a signed delegation policy
   ceiling when one is supplied
+- multi-hop federated issuance is same organization only: the delegation
+  policy signer must equal the signer of the imported share and must also be a
+  key the local capability authority trusts, so two organizations with
+  different keys cannot pass both checks
 - delegation-family aggregate budgets derive their owner and immutable maximum
   from a verified CA-signed direct-root binding
 - descendants preserve the root binding and maximum, and combined quota
@@ -1052,9 +1056,12 @@ Existing controls:
   subject key has already presented to that process
 - a client compares the unauthenticated `GET /v1/proofs/authority` value
   with its own configured value and refuses on any difference
-- handles are per process until the shared store lands (card a8n), so a
-  replicated deployment needs sticky routing (`TODO(pq-code)`: cards a8a-6
-  and a8i-2 specify these routes; they are specified and not yet shipped)
+- handles are per process, so the sidecar runs as exactly one replica for
+  the alpha; `chio api protect` refuses to start with more than one declared
+  replica until a PostgreSQL handle store exists, and declaring fewer
+  replicas than are actually running allows proof replay (`TODO(pq-code)`:
+  card a8n specifies the replica check and is not built; cards a8a-6 and
+  a8i-2 specify these routes; they are specified and not yet shipped)
 
 Required mitigations:
 

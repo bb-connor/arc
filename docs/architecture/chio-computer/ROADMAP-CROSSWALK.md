@@ -104,7 +104,7 @@ The eight frozen-contract workstreams constrain Computer as follows:
 | COMP | This proposal's own lane (#1200): rungs COMP-1 to COMP-7 | Computer-0 is the success-test profile. G4's complete run is Application A, and G5's outside teams run the installed hero. Required Application C reuse evidence closes COMP-7, which depends on the COMP-5 Exit's first preview pass and never gates G5; COMP-6 is dogfood after COMP-2 and COMP-3, independently of COMP-7. |
 
 Post-success-test scope also supplies sender-funded cross-organization holds,
-multi-hop independent keys, N-organization cooperation, witnessed evidence,
+N-organization cooperation, witnessed evidence,
 reputation, additional native hosts, and the kernel keystones. Computer still
 needs exact supported profile bindings to use these capabilities.
 

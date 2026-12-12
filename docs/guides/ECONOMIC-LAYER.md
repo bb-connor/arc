@@ -559,6 +559,11 @@ chio trust federated-issue \
 
 See `crates/products/chio-cli/src/cli/types.rs:667` for the full option set.
 
+Federated delegation is same organization only. The delegation policy signer
+must be a key the local capability authority trusts, and with
+`--upstream-capability-id` it must also equal the signer of the imported share.
+Two organizations with different keys cannot pass both checks.
+
 ---
 
 ## 10. CLI Reference

@@ -99,6 +99,12 @@ The sidecar URL can also be provided via the `CHIO_SIDECAR_URL` environment
 variable. The control token can be provided via
 `CHIO_SIDECAR_CONTROL_TOKEN`.
 
+The default sidecar URL is plain `http`. An `https` sidecar URL
+works only against a listener started with the public (`External`) TLS
+profile. This client does not connect to a listener on the Chio profile,
+which is pure post-quantum. `TODO(pq-code)`: the listener profile option
+comes from the TLS cards (a7a, a7e). It is specified and not built.
+
 Configure the same dedicated `CHIO_SIDECAR_CONTROL_TOKEN` on both the controller
 and the sidecar, including when they communicate over loopback. An absent or
 blank token disables sidecar control access. Do not expose it to agents. The

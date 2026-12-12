@@ -5,7 +5,9 @@ This example assumes a running Chio hosted edge plus trust service.
 Required environment variables:
 
 - `CHIO_BASE_URL`: Chio hosted edge base URL, for example `http://127.0.0.1:8931`
-- `CHIO_CONTROL_URL`: Chio trust-service base URL, for example `http://127.0.0.1:8940`
+- `CHIO_CONTROL_URL`: Chio trust-service base URL, for example `http://127.0.0.1:8940`.
+  `ReceiptQueryClient` needs the trust service's `--web-listen` URL, which uses
+  the public TLS profile. `TODO(pq-code)`: card a7i, specified and not built.
 - `CHIO_AUTH_TOKEN`: bearer token accepted by both services
 
 Run it with:

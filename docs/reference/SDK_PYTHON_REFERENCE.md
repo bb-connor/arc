@@ -61,6 +61,12 @@ It also exposes `request()`, `request_result()`, `notification()`, and
 `ReceiptQueryClient` wraps `GET /v1/receipts/query` and injects the `Bearer`
 token automatically.
 
+Point the client at the trust service's `--web-listen` URL. That listener
+uses the public TLS profile with its own certificate and carries the bearer
+read routes. The trust service's `--listen` address uses the Chio profile,
+which this client does not connect to. `TODO(pq-code)`: card a7i specifies
+`--web-listen`. It is specified and not built.
+
 ```python
 from chio import ReceiptQueryClient
 

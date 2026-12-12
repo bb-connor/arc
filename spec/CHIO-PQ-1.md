@@ -389,7 +389,21 @@ Rules beside the enum:
   responses and the passport verifier policy. `TODO(pq-code)`: card a8q makes
   verifiers of these three policies require configured trusted signer keys;
   today each is checked only against the key it carries.
+- Multi-hop federated issuance is same organization only. Issuance through
+  an imported upstream capability requires the federated delegation policy
+  (`chio.federated-delegation-policy.v1`) signer to equal the signer of the
+  imported share and to be one of the local organization's own
+  FederationIdentity keys. Two organizations with different keys cannot meet
+  both rules.
 - `chio.portable-agent-passport.v1` has no role, and a verifier refuses it.
+- Revocation signs the passport revocation feed root
+  (`chio.trust.passport-revocation-root.v1`) with a dedicated key, not the
+  trust service's authority key. Feed pages are unsigned; a mirror rebuilds
+  the tree from the leaves and refuses unless it equals the signed root.
+  `TODO(pq-code)`: specified, not built (cutover item).
+- KeyLogTimeAnchor signs `chio.key-log.artifact-time-anchor.v1` with the
+  dedicated key the key-log policy pins. No KeyLogOperator key and no routed
+  signing key signs an anchor.
 - Receipt also signs `chio.evidence_export_commitment.v1` and
   `chio.compliance.certificate.v1`.
 - Subject signs the vendor co-signatures on `chio.workflow-receipt.v1` (a
@@ -548,9 +562,34 @@ artifact of another suite.
 
 ## 13. Transport key exchange
 
-- Listeners use `Profile::Chio` by default. A listener that serves
-  browsers or other third parties opts in to the public profile explicitly.
-  `TODO(pq-code)`: the option name, from cards a7a and a7e.
+- **Scope of the Chio profile.** `Profile::Chio` is for links between
+  Chio's own Rust processes: the control client, cluster peers, kernel hosts
+  to the trust service, and broker adapters. Every surface that a non-Rust
+  client or a browser can reach uses the public profile (`Profile::External`)
+  and has a boundary register row. On those surfaces, Chio-native ML-DSA-87
+  signatures on the payloads carry post-quantum authenticity. Reason: at the
+  runtime versions the SDKs pin, no non-Rust TLS stack completes a
+  Chio-profile handshake. This is revisited when the pure ML-KEM and ML-DSA
+  TLS drafts are RFCs and the SDK runtimes support them.
+- Listeners between Chio processes use `Profile::Chio` by default. A
+  listener that serves browsers, SDKs or other third parties uses the public
+  profile explicitly. `TODO(pq-code)`: the option name, from cards a7a and
+  a7e.
+- **Trust service listeners.** `chio trust serve --listen` and the internal
+  listener use `Profile::Chio`. A separate `--web-listen` listener always
+  uses the public profile, with its own certificate. It carries the
+  dashboard, the routes that take no Chio credential (wallets, browsers,
+  third parties), and the bearer-authenticated read routes that the dashboard
+  and the SDK receipt-query clients call. No operator write, admin,
+  kernel-host or metrics route is on it; every other route answers 404
+  there. Without `--web-listen` there is no browser or third-party surface.
+  SCIM provisioning is an operator write and stays on the control listener.
+  Followers forward requests to the leader's control listener, so every
+  forwardable route is served there as well as on the web listener.
+  `TODO(pq-code)`: specified in card a7i, not built.
+- **Kubernetes admission webhook.** TLS 1.3 only, and it refuses to start
+  without a certificate (register row 21). `TODO(pq-code)`: specified in
+  card a8v, not built.
 - `Profile::External` trusts the Mozilla root set plus any roots the operator
   passes explicitly. It does not read the operating system's trust store. A
   private or corporate root is added by flag or configuration, and the error
@@ -626,6 +665,7 @@ corrected.
 | 18 | `quic-initial-aes128` | AES-128-GCM for QUIC Initial packets on iroh links (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
 | 19 | `oid4vp-wallet-key-binding` | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
 | 20 | `aws-sdk-link` | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
+| 21 | `TODO(pq-code)`: tag from card a8v (specified, not built) | Kubernetes admission webhook: the API server connects with TLS 1.3 to a certificate the operator supplies; the webhook refuses to start without one | Kubernetes |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
@@ -674,9 +714,12 @@ accepted only for a capability that the same subject key has already
 presented to that process. `GET /v1/proofs/authority` is unauthenticated.
 A client compares its value with its own configured value and refuses on
 any difference. The commands `chio capability present` and
-`chio capability prove` print the two handles. Handles are per process
-until the shared store lands (card a8n), so a replicated deployment needs
-sticky routing. `TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes
+`chio capability prove` print the two handles. Handles are per process,
+so the sidecar runs as exactly one replica for the alpha. `chio api protect`
+refuses to start with more than one declared replica until a PostgreSQL
+handle store exists. Declaring fewer replicas than are actually running
+allows proof replay. `TODO(pq-code)`: card a8n specifies the replica check;
+it is specified and not built. `TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes
 and commands. They are specified and not yet shipped. The normative
 rules are [HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 6.1 and
 [PROTOCOL.md](PROTOCOL.md) section 5, "Capability Presentation".

@@ -428,7 +428,7 @@ Delegation-relevant request fields:
 | `expectedChallenge` | Challenge the presentation must satisfy |
 | `capability` | Requested issued capability body |
 | `delegationPolicy` | Optional signed ceiling for delegated issuance |
-| `upstreamCapabilityId` | Optional imported parent capability anchor for multi-hop lineage |
+| `upstreamCapabilityId` | Optional imported parent capability anchor for multi-hop lineage. Same organization only: the delegation policy signer must equal the imported share signer and be a local authority key. |
 
 Success response fields relevant to delegation:
 

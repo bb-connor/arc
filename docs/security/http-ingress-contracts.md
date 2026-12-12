@@ -49,9 +49,12 @@ proofs never travel in an HTTP header. They name the agent key by
 `POST /v1/proofs/present` for a single-use `prfh1.` proof handle. The handle
 lives at most 60 seconds and is bound to the method, path, query and body
 digest. The next request carries it in `x-chio-proof-handle`.
-`GET /v1/proofs/authority` is unauthenticated. Handles are per process until
-the shared store lands (card a8n), so a replicated deployment needs sticky
-routing. `TODO(pq-code)`: add `/v1/proofs/present` and `/v1/proofs/authority`
+`GET /v1/proofs/authority` is unauthenticated. Handles are per process, so
+run the sidecar as exactly one replica for the alpha. `chio api protect`
+refuses to start with more than one declared replica until a PostgreSQL handle
+store exists. Declaring fewer replicas than are actually running allows proof
+replay. `TODO(pq-code)`: card a8n specifies the replica check. It is specified
+and not built. `TODO(pq-code)`: add `/v1/proofs/present` and `/v1/proofs/authority`
 to the route table. Cards a8a-6 and a8i-2 specify these routes. They are
 specified and not yet shipped. The normative route
 text is [HTTP-SUBSTRATE.md](../../spec/HTTP-SUBSTRATE.md) section 6.1.

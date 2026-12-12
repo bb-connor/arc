@@ -594,10 +594,12 @@ handle:
 In sidecar mode the routes are `POST /chio/proofs/present` and
 `GET /chio/proofs/authority`, and the proof travels in the envelope body.
 
-**Replicated deployments.** Capability handles and proof handles are per
-process until the shared handle store lands (card a8n). Until then, a
-replicated deployment **MUST** use sticky routing, so that every request
-from a caller reaches the process that holds its handles.
+**Replicas.** Capability handles and proof handles are per process. For the
+alpha, the sidecar **MUST** run as exactly one replica. `chio api protect`
+**MUST** refuse to start with more than one declared replica until a
+PostgreSQL handle store exists. Declaring fewer replicas than are actually
+running allows proof replay. `TODO(pq-code)`: card a8n specifies the replica
+check. It is specified and not built.
 
 **Client commands.** Two CLI commands drive this flow. The group is
 `capability` because `chio proof` already names bundle verification.

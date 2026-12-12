@@ -33,8 +33,12 @@ configures `proof_replay_authority` itself, in a file. It compares that
 value with `GET /v1/proofs/authority`, which is unauthenticated, and refuses
 on any difference. In sidecar mode the routes are `/chio/proofs/present`
 and `/chio/proofs/authority`, and the proof is in the envelope body.
-Handles are per process until the shared store lands (card a8n), so a
-replicated deployment needs sticky routing. From a shell,
+Handles are per process, so run the sidecar as exactly one replica for the
+alpha. `chio api protect` refuses to start with more than one declared replica
+until a PostgreSQL handle store exists. Declaring fewer replicas than are
+actually running allows proof replay. `TODO(pq-code)`: card a8n specifies the
+replica check. It is specified and not built.
+From a shell,
 `chio capability prove` presents one proof and prints the proof handle.
 `TODO(pq-code)`: cards a8a-6 and a8i-2 specify these routes and the
 command. They are specified and not yet shipped.

@@ -1249,9 +1249,7 @@ independent operators, therefore cannot be carried as a scope-bound
 chain. Lifting the limit needs per-hop child-scope witnesses, a set of
 partner keys distinct from the issuing authority's keys, and a
 chain-binding resolver at each receiving boundary. This document does
-not specify them; cross-operator delegation is candidate companion work
-({{related-work}}), and the reference implementation's roadmap defers
-it (lane COOP, After the test).
+not specify them.
 
 ## Verification {#capability-verification}
 
@@ -4060,7 +4058,7 @@ the scope of this document.
 
 `POST /v1/federation/capabilities/issue` issues a capability token to
 the subject of an Agent Passport presentation, optionally within a
-delegation policy signed by another party. Passports and presentations
+signed delegation policy. Passports and presentations
 are outside the scope of this document; this section specifies the
 delegation policy and the checks that bound the issued token. A caller
 authenticates with a credential holding `federation:write` and
@@ -4128,6 +4126,11 @@ request at the first that fails:
 
 7. If `delegationPolicy` is present, `signerPublicKey` is one of the
    keys that the service's capability authority trusts (403).
+
+Steps 6 and 7 together make issuance through an imported upstream
+capability same organization only. The policy signer must be both the
+key that shared the imported record and a key of the local authority,
+so two organizations with different keys cannot pass both checks.
 
 The service then issues a direct token from its authority key to the
 presentation's subject, with the requested `scope` and `ttl`, under its
@@ -5232,7 +5235,7 @@ The reference implementation carries mechanisms that this document does
 not specify. Each could be specified in its own document:
 
 * federation: standing relationships between operators, including peer
-  handshakes, key pinning, and cross-operator delegation;
+  handshakes and key pinning;
 
 * portable identity and reputation credentials for agents;
 

@@ -34,6 +34,11 @@ CHIO_RECEIPT_HEADER = "X-Chio-Receipt"
 ## Settings
 
 - `CHIO_SIDECAR_URL` -- sidecar base URL (default `http://127.0.0.1:9090`).
+  The default is plain `http` on loopback. An `https` URL works only against
+  a listener started with the public (`External`) TLS profile. This client
+  does not connect to a listener on the Chio profile, which is pure
+  post-quantum. `TODO(pq-code)`: the listener profile option comes from the
+  TLS cards (a7a, a7e). It is specified and not built.
 - `CHIO_EXCLUDE_PATHS` -- list of paths that bypass evaluation (default
   `[]`).
 - `CHIO_EXCLUDE_METHODS` -- HTTP methods that bypass evaluation (default

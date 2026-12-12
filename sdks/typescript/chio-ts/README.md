@@ -65,6 +65,12 @@ try {
 - `@chio-protocol/sdk/invariants` exposes canonical JSON, hashing, signing,
   receipt, capability, and manifest helpers.
 
+`ReceiptQueryClient` calls the trust service at its `--web-listen` URL. That
+listener uses the public TLS profile with its own certificate and carries the
+bearer read routes. The trust service's `--listen` address uses the Chio
+profile, which this client does not connect to. `TODO(pq-code)`: card a7i
+specifies `--web-listen`. It is specified and not built.
+
 The full public reference lives in [docs/reference/SDK_TYPESCRIPT_REFERENCE.md](../../../docs/reference/SDK_TYPESCRIPT_REFERENCE.md).
 
 ## Official Example

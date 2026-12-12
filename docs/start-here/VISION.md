@@ -294,7 +294,7 @@ implementation plan.
 | **Budget/spending controls** | Per-grant, constraint-narrowing | None | None | None | Payment only | Payment only | None |
 | **Signed receipts** | Every outcome, signed and append-only | None | None | None | Payment receipt | Payment receipt | None |
 | **Cascade revocation** | Delegation-chain-aware, runtime-qualified | None | None | None | None | None | None |
-| **Cross-org trust** | Delegated capability chains with subject binding | OAuth-based | None | Directory-based | None | None | Proposed |
+| **Cross-org trust** | Signed evidence exchange and passport presentations; federated delegation is same organization only | OAuth-based | None | Directory-based | None | None | Proposed |
 | **Formal verification** | Implementation-linked P1-P10 core with audited assumptions | None | None | None | None | None | None |
 | **Fail-closed guarantee** | Runtime-tested and fail-closed by design | Implementation-dependent | No enforcement layer | Implementation-dependent | N/A | N/A | Proposed |
 | **Guard pipeline** | 7 composable guards with evidence capture | N/A | N/A | N/A | N/A | N/A | N/A |

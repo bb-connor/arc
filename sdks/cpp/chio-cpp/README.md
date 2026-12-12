@@ -26,6 +26,12 @@ artifact verification.
   activation, reserve a replay nonce or authorize execution.
 - `chio::http::Evaluator` and HTTP request models for `spec/HTTP-SUBSTRATE.md`.
 
+`ReceiptQueryClient` calls the trust service at its `--web-listen` URL. That
+listener uses the public TLS profile with its own certificate and carries the
+bearer read routes. The trust service's `--listen` address uses the Chio
+profile, which this client does not connect to. `TODO(pq-code)`: card a7i
+specifies `--web-listen`. It is specified and not built.
+
 ## Build
 
 ```bash

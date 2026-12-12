@@ -68,7 +68,7 @@ The profile does not cover:
 | presentation response | Signed subject response carrying a filtered passport presentation |
 | OID4VCI issuer metadata | HTTPS transport document that advertises Chio passport issuance endpoints |
 | federation policy | Signed bilateral policy governing evidence export/import scope |
-| delegation policy | Signed ceiling for federated continuation from imported upstream capability context |
+| delegation policy | Signed ceiling for federated continuation from imported upstream capability context. Same organization only: its signer must equal the imported share signer and be a local authority key, so two organizations with different keys cannot use it. |
 | certification registry | Operator-owned mutable status layer over signed certification artifacts |
 | discovery network | File-backed list of explicit certification operators queried independently |
 

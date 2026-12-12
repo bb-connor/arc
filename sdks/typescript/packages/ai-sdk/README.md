@@ -23,6 +23,12 @@ Requires the Chio sidecar running locally (default
 `http://127.0.0.1:9090`). Peer dependencies: `ai@>=7 <8`,
 `zod@^3.25.76 || ^4.1.8`.
 
+The default sidecar URL is plain `http` on loopback. An `https` sidecar URL
+works only against a listener started with the public (`External`) TLS
+profile. This client does not connect to a listener on the Chio profile,
+which is pure post-quantum. `TODO(pq-code)`: the listener profile option
+comes from the TLS cards (a7a, a7e). It is specified and not built.
+
 ## Quickstart
 
 ```ts
