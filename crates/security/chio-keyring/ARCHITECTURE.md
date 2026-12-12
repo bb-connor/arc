@@ -18,7 +18,7 @@ service endpoints, trust roots, a clock, and receipt forwarding.
 - `event.rs` defines identifiers, lifecycle operations, authorizations, and hashes.
 - `checkpoint.rs` defines operator checkpoints, witness signatures, and commits.
 - `state.rs` validates policy roots, witnessed activation sets, and replay.
-- `store.rs`, `sqlite.rs`, `sqlite_parts/`, and `sqlite/` implement persisted
+- `store.rs`, `sqlite.rs`, and `sqlite/` implement persisted
   heads, schema, event transactions, opening, and synchronization snapshots.
 - `router.rs` binds artifact signatures to selected keys and signing epochs.
 - `runtime.rs` coordinates pending rotation, witnesses, activation, and receipts.

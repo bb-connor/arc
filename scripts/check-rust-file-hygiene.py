@@ -509,12 +509,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=2_372,
         max_fragments=2,
     ),
-    "crates/security/chio-keyring/src/sqlite.rs": allow(
-        "2026-11-30",
-        "keyring SQLite store assembled from include! fragments; capped until the fragments become modules",
-        max_lines=2_159,
-        max_fragments=2,
-    ),
     "crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs": allow(
         "2026-10-31",
         "kernel active response coordinator assembled from include! fragments; capped until the fragments become modules",
