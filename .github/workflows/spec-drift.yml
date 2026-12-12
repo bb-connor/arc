@@ -120,6 +120,9 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
+      - name: Keep generated chio_wire_v1 bindings test-only
+        run: bash scripts/check-generated-wire-test-only.sh
+
       - name: Assert canonical "DO NOT EDIT" header on every generated file
         shell: bash
         run: |
