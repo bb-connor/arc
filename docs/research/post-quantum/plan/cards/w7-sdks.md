@@ -111,6 +111,15 @@ No compatibility readers, silent downgrade, unsafe test bypass, new hardware-sig
 
 ## 7. Tests
 
+### Catalog and signing authority regression
+
+Pinned review of `f666cc93d0` on B3. Go, Python and TypeScript each project 411 wrapper ids, with 40 unsigned bodies and the exempt DSSE payload excluded. The 411 include 288 single-role ids, two own-custody ids and 121 pending removals. B2 moves three of the latter to EconomicAnchor without changing the wrapper set. Require exact set comparisons at the chosen commit, including differences from each predecessor. Never use these counts as authorization.
+
+- Exercise public signing and verification operations in all three SDKs. At this pin inspect Go `signing.go:43,70,100`, Python `signing.py:69,87,103` and TypeScript `crypto.ts:122,140,172`. The generic v1 APIs accept catalog members without the required custody checks. Retire them or enforce the operation-specific authority boundary before shipping.
+- Require `pending_peer_auth_cannot_sign_or_authorize` for `chio.federation.transport.peer-auth.v1`, and `foreign_key_authorization_is_refused` for `chio.key-log.key-authorization.v1`. Assert zero signer calls for rejected requests. Pair with valid own-custody, ordinary role, wrong-role, unsigned, unknown and DSSE controls. Test every id in each class using an independent expected partition.
+- Check the complete wrapper case inventory separately from signature cases. At this pin the old 705 wrapper ids include 304 outside the projection and miss ten. The schema and vector producers must refuse the missing metadata. Resolve each id by its approved freeze or deletion before regeneration. Require exact case membership and execute the resulting cases in each SDK.
+
+
 Add the named cases in the listed files (paths relative to `sdks/` unless indicated). Use language-native naming conventions for shared vector ids, record the mapping, and retain all non-retired regressions. Test positive and negative paths on the actual public API. No result inferred solely from successful code generation.
 
 | Files | Required test names and observations |

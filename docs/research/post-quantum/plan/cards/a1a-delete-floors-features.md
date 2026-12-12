@@ -456,3 +456,7 @@ The four required CI contexts are green on the PR.
 Row numbers are those of `security-properties-tests.md` in this folder.
 
 - Row 5 moved out of this card (lead, 2026-12-12: a1a is review-clean and on the critical path, so it is not reopened). The test is in `a1c-floor-member-refusal-test.md`.
+
+## Reconciliation at the 39-role checkpoint
+
+Commit `09a347e4fc` removed the floor from the Rust certificate body and captured example. At `f666cc93d0` the generated kernel schema still requires it. Rendering that entry alone against its pinned example removes only the required member and property for `crypto_floor` (SHA-256 `4545ab35b5ccdd783e4201dc2a073c77add481caf1746aa7588d6c3b8db0e1b8` for this render). Confirm the schema and manifest as part of A1a with WS5 review. Preserve strict decoding, require refusal of the retired member and check the full generated diff on the integration commit. Ten missing registry rows still block full generation at this pin. Keep that failure visible until their owners complete the freezes or deletions.
