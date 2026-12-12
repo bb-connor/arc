@@ -701,6 +701,13 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         )),
     ),
     (
+        super::super::CHIO_BEDROCK_IAM_PRINCIPALS_V1_SCHEMA,
+        Some((
+            "chio_bedrock_iam_principals",
+            "chio-runtime-policy-schema-cutover/v1",
+        )),
+    ),
+    (
         "chio.runtime.pheromone-policy.v1",
         Some((
             "chio_runtime_pheromone_policy",

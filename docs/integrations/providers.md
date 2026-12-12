@@ -45,11 +45,16 @@ AWS IAM principal. Production initialization must use
 `BedrockAdapter::new_with_signed_iam_principals_config_from_sts`, which:
 
 1. Calls STS `GetCallerIdentity` once per process.
-2. Loads `config/iam_principals.toml`.
-3. Verifies the adjacent `config/iam_principals.toml.sigstore-bundle.json`.
+2. Refuses before reading any file when the trusted signer set
+   (`TrustedIamPrincipalsKeys`) is empty.
+3. Loads `config/iam_principals.json`, one Chio-signed envelope under schema
+   id `chio.bedrock.iam-principals.v1`, and requires its signer to be in the
+   trusted set and its signature to verify under that key.
 4. Resolves the caller ARN and account id to a Chio owner.
-5. Fails closed before lift if the config, signature, schema, or mapping is
-   missing or invalid.
+5. Fails closed before lift if the config, signer, signature, schema, or
+   mapping is missing or invalid.
+
+The operator signs the body with `chio runtime bedrock-iam-principals sign`.
 
 For STS assumed-role callers, Chio preserves both identities. The canonical IAM
 role ARN is recorded as `caller_arn`, and the original

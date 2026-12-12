@@ -4,7 +4,6 @@
 
 `AttestVerifier` is Chio's common artifact verification trait.
 `SigstoreVerifier` implements detached-file, detached-byte, and bundle paths.
-`TenantPolicyResolver` maps tenant ids to pinned certificate expectations.
 `QuoteVerifier` defines the separate kernel-key/receipt-root binding interface.
 
 Verification errors remain typed through `AttestError`. Consumers decide
@@ -18,7 +17,6 @@ whether missing independent transparency verification is acceptable.
 | `sigstore/core` | Embedded Fulcio roots and synchronous trait implementation |
 | `sigstore/identity`, `validators`, `parse` | SAN/issuer, chain, signature, certificate parsing |
 | `sigstore/bundle_verify`, `material`, `policy` | Async bridge, bundle metadata, issuer policy |
-| `policy`, `policy_loader` | Tenant TOML validation, canonical signing, freshness |
 | `quote` | TEE families, TCB status, 64-byte report-data binding |
 | `tdx`, `sev_snp`, `nitro`, `tee_signature` | Optional quote parsing, collateral checks, ECDSA |
 | Kani modules | Direct report-data harnesses and separate quote outcome models |
@@ -36,18 +34,11 @@ Bundle input first passes a bounded external JSON decoder, then the Sigstore
 bundle verifier, followed by Chio's anchored SAN and exact issuer checks.
 The async bridge uses a helper runtime thread when called inside Tokio.
 
-Policy parsing checks size, unknown fields, bounded regex/issuer collections,
-and required text. `load_signed` additionally authenticates canonical JSON
-excluding the signature and enforces future-time and age checks.
-`StaticTenantPolicyMap::from_verified` trusts its caller's prior signature
-verification; it checks structural validity, duplicate tenants, and one issuer.
-
 ## Trust and invariants
 
 Sigstore trust roots are embedded inputs. All current result paths report
 `rekor_inclusion_verified = false`; log index and integrated time are metadata.
 A successful bundle result does not claim independent Merkle/SET verification.
-The default policy age horizon is 90 days, with caller-supplied current time.
 
 `expect_report_data` hashes the public key's canonical hex bytes followed by
 the 32-byte receipt root, then zero-pads to 64 bytes. Quote verifiers compare
@@ -65,7 +56,7 @@ endorsement authenticity or real hardware attestation by themselves.
 ## Dependencies
 
 Sigstore supplies bundle and Fulcio materials; WebPKI handles the detached
-certificate path. Serde/TOML and regex enforce tenant policy structure.
+certificate path. Regex enforces the anchored SAN match.
 Optional P-256/P-384 and COSE dependencies implement quote signature checks.
 Core types supply strict JSON, canonical encoding, public keys, and hashing.
 
@@ -73,7 +64,6 @@ Core types supply strict JSON, canonical encoding, public keys, and hashing.
 
 Run `cargo test -p chio-attest-verify` and
 `cargo test -p chio-attest-verify --features tee-quotes`.
-Policy tests exercise parsing, signer failure, age, and tenant resolution.
 Quote integration tests hash-pin synthetic corpora and exercise malformed,
 measurement, binding, signature, and root-rotation failures.
 PQ migration tests require `--features pq`. Kani quote models cover their

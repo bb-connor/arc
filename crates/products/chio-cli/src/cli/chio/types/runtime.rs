@@ -30,6 +30,12 @@ pub(crate) enum ChioRuntimeCommands {
         command: ChioRuntimePeerWeightsCommands,
     },
 
+    /// Sign the operator's Bedrock IAM principals file.
+    BedrockIamPrincipals {
+        #[command(subcommand)]
+        command: ChioRuntimeBedrockIamPrincipalsCommands,
+    },
+
     /// Sign runtime pheromone query reports.
     Pheromone {
         #[command(subcommand)]
@@ -391,6 +397,24 @@ pub(crate) enum ChioRuntimePolicyCommands {
         signing_seed_file: PathBuf,
 
         /// Output path for signed runtime pheromone policy JSON.
+        #[arg(long, value_name = "PATH")]
+        out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ChioRuntimeBedrockIamPrincipalsCommands {
+    /// Sign a Bedrock IAM principals body.
+    Sign {
+        /// Bedrock IAM principals body JSON.
+        #[arg(long, value_name = "PATH")]
+        body: PathBuf,
+
+        /// Hex-encoded 32-byte Ed25519 signing seed file.
+        #[arg(long = "signing-seed-file", value_name = "PATH")]
+        signing_seed_file: PathBuf,
+
+        /// Output path for the signed Bedrock IAM principals JSON.
         #[arg(long, value_name = "PATH")]
         out: PathBuf,
     },

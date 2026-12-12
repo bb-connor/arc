@@ -375,7 +375,6 @@ Existing crate boundary:
 - Sigstore bundle, blob, and byte verification
 - Fulcio, Rekor, TUF trust-root handling
 - TEE quote verification behind feature gates
-- tenant policy loading for expected certificate identity
 
 This crate remains the single source of truth for Sigstore and TEE attestation.
 It does not own buyer proof packages, pheromone cost commitments, or

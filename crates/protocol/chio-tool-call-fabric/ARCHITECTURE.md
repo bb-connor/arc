@@ -19,6 +19,10 @@ The schema-subsumption property currently checks structural fields.
 
 `stream` defines buffered blocks, events, phases, and transition errors.
 
+`bedrock_iam` defines the signed Bedrock IAM principals body, its v1
+`validate` rules and its schema id. The CLI signer and the Bedrock adapter
+verifier share it, so both sign and verify the same canonical bytes.
+
 `error` defines provider errors; `lib.rs` reexports the shared API.
 
 ## Data and control flow

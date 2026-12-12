@@ -1,87 +1,33 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_attest_verify::{AttestError, AttestVerifier, ExpectedIdentity, VerifiedAttestation};
+use chio_bedrock_converse_adapter::iam_principals::load_signed_from_path;
 use chio_bedrock_converse_adapter::{
-    iam_principals::sigstore_bundle_path, transport, BedrockAdapter, BedrockAdapterConfig,
-    BedrockAdapterError, BedrockCallerIdentity, IamPrincipalConfigError, IamPrincipalsConfig,
+    transport, BedrockAdapter, BedrockAdapterConfig, BedrockAdapterError, BedrockCallerIdentity,
+    IamPrincipalConfigError, IamPrincipalMapping, IamPrincipalsConfig, TrustedIamPrincipalsKeys,
 };
+use chio_core::{CanonicalBytes, Keypair};
+use chio_tool_call_fabric::bedrock_iam::SignedIamPrincipalsConfig;
 use chio_tool_call_fabric::Principal;
-
-struct AllowVerifier;
-
-impl AttestVerifier for AllowVerifier {
-    fn verify_bytes(
-        &self,
-        _artifact: &[u8],
-        _signature: &[u8],
-        _certificate_pem: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::Malformed("verify_bytes unused".to_string()))
-    }
-
-    fn verify_bundle(
-        &self,
-        artifact: &[u8],
-        bundle_json: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        assert!(!artifact.is_empty());
-        assert_eq!(bundle_json, b"verified-bundle");
-        Ok(VerifiedAttestation {
-            subject_digest_sha256: [7u8; 32],
-            certificate_identity:
-                "https://github.com/backbay-labs/chio/.github/workflows/iam.yml@refs/heads/main"
-                    .to_string(),
-            certificate_oidc_issuer: "https://token.actions.githubusercontent.com".to_string(),
-            rekor_log_index: 42,
-            rekor_inclusion_verified: true,
-            signed_at: UNIX_EPOCH,
-        })
-    }
-}
-
-struct DenyVerifier;
+use serde_json::Value;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-impl AttestVerifier for DenyVerifier {
-    fn verify_bytes(
-        &self,
-        _artifact: &[u8],
-        _signature: &[u8],
-        _certificate_pem: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::Malformed("verify_bytes unused".to_string()))
-    }
-
-    fn verify_bundle(
-        &self,
-        _artifact: &[u8],
-        _bundle_json: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::SignatureMismatch)
-    }
+fn operator_key() -> Keypair {
+    Keypair::from_seed(&[11; 32])
 }
 
-fn expected_identity() -> ExpectedIdentity {
-    // doc-hidden return type
-    // Route through the doc-hidden inline constructor rather than a raw
-    // struct literal. Production callers use
-    // `TenantPolicyResolver::expected_for_tenant`; tests retain the
-    // inline form via the doc-hidden entry point.
-    ExpectedIdentity::doc_hidden_inline(
-        "https://github\\.com/backbay-labs/chio/\\.github/workflows/iam\\.yml@refs/heads/main",
-        "https://token.actions.githubusercontent.com",
-    )
+fn other_key() -> Keypair {
+    Keypair::from_seed(&[22; 32])
+}
+
+fn trusted(keys: &[&Keypair]) -> TrustedIamPrincipalsKeys {
+    TrustedIamPrincipalsKeys::new(keys.iter().map(|key| key.public_key()).collect())
 }
 
 fn base_config() -> BedrockAdapterConfig {
@@ -109,51 +55,65 @@ fn temp_dir(name: &str) -> PathBuf {
     path
 }
 
-fn write_signed_config(name: &str, raw: &str) -> PathBuf {
-    let dir = temp_dir(name);
-    let path = dir.join("iam_principals.toml");
-    fs::write(&path, raw).unwrap();
-    fs::write(sigstore_bundle_path(&path), b"verified-bundle").unwrap();
+fn mapping(match_pattern: &str, owner: &str) -> IamPrincipalMapping {
+    IamPrincipalMapping {
+        match_pattern: match_pattern.to_string(),
+        owner: owner.to_string(),
+        notes: None,
+    }
+}
+
+fn mapping_config(mappings: Vec<IamPrincipalMapping>) -> IamPrincipalsConfig {
+    IamPrincipalsConfig {
+        config_version: 1,
+        default_action: "deny".to_string(),
+        mapping: mappings,
+    }
+}
+
+fn agent_role_config() -> IamPrincipalsConfig {
+    mapping_config(vec![mapping(
+        "arn:aws:iam::123456789012:role/ChioAgentRole",
+        "team-alpha",
+    )])
+}
+
+fn write_json(name: &str, value: &impl serde::Serialize) -> PathBuf {
+    let path = temp_dir(name).join("iam_principals.json");
+    fs::write(&path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
     path
 }
 
+/// Sign `config` with `keypair` and write the envelope as the IAM
+/// principals file.
+fn write_signed_config(name: &str, config: &IamPrincipalsConfig, keypair: &Keypair) -> PathBuf {
+    let signed = SignedIamPrincipalsConfig::sign(config.clone(), keypair).unwrap();
+    write_json(name, &signed)
+}
+
+fn read_value(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
 fn adapter_from_identity(
-    raw_config: &str,
+    config: &IamPrincipalsConfig,
     identity: BedrockCallerIdentity,
 ) -> Result<BedrockAdapter, BedrockAdapterError> {
-    let path = write_signed_config("adapter", raw_config);
+    let keypair = operator_key();
+    let path = write_signed_config("adapter", config, &keypair);
     BedrockAdapter::new_with_signed_iam_principals_config(
         base_config(),
         Arc::new(transport::MockTransport::new()),
         identity,
         path,
-        &AllowVerifier,
-        &expected_identity(),
-    )
-}
-
-fn mapping_config(mapping: &str) -> String {
-    format!(
-        r#"
-default_action = "deny"
-config_version = 1
-
-{mapping}
-"#
+        &trusted(&[&keypair]),
     )
 }
 
 #[test]
 fn exact_role_match_resolves_principal_owner() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-    );
     let adapter = adapter_from_identity(
-        &config,
+        &agent_role_config(),
         BedrockCallerIdentity::new(
             "arn:aws:iam::123456789012:role/ChioAgentRole",
             "123456789012",
@@ -178,13 +138,10 @@ owner = "team-alpha"
 
 #[test]
 fn account_wildcard_match_resolves_caller() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:iam::987654321098:*"
-owner = "team-providence"
-"#,
-    );
+    let config = mapping_config(vec![mapping(
+        "arn:aws:iam::987654321098:*",
+        "team-providence",
+    )]);
     let adapter = adapter_from_identity(
         &config,
         BedrockCallerIdentity::new("arn:aws:iam::987654321098:user/Alice", "987654321098"),
@@ -204,13 +161,10 @@ owner = "team-providence"
 
 #[test]
 fn assumed_role_session_match_preserves_role_and_session_arns() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*"
-owner = "team-alpha"
-"#,
-    );
+    let config = mapping_config(vec![mapping(
+        "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*",
+        "team-alpha",
+    )]);
     let adapter = adapter_from_identity(
         &config,
         BedrockCallerIdentity::new(
@@ -235,15 +189,8 @@ owner = "team-alpha"
 
 #[test]
 fn unmapped_caller_fails_closed() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-    );
     let err = adapter_from_identity(
-        &config,
+        &agent_role_config(),
         BedrockCallerIdentity::new("arn:aws:iam::123456789012:role/OtherRole", "123456789012"),
     )
     .err()
@@ -258,65 +205,152 @@ owner = "team-alpha"
 
 #[test]
 fn missing_config_fails_closed() {
-    let path = temp_dir("missing").join("iam_principals.toml");
-    let err =
-        IamPrincipalsConfig::load_signed_from_path(&path, &AllowVerifier, &expected_identity())
-            .expect_err("missing config should fail");
+    let path = temp_dir("missing").join("iam_principals.json");
+    let err = load_signed_from_path(&path, &trusted(&[&operator_key()]))
+        .expect_err("missing config should fail");
 
     assert!(matches!(err, IamPrincipalConfigError::MissingConfig { .. }));
 }
 
 #[test]
-fn unsigned_config_fails_closed() {
-    let dir = temp_dir("unsigned");
-    let path = dir.join("iam_principals.toml");
-    fs::write(
-        &path,
-        mapping_config(
-            r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-        ),
-    )
-    .unwrap();
+fn invalid_config_fails_closed() {
+    let keypair = operator_key();
+    let mut config = agent_role_config();
+    config.default_action = "allow".to_string();
+    let path = write_signed_config("invalid", &config, &keypair);
 
-    let err =
-        IamPrincipalsConfig::load_signed_from_path(&path, &AllowVerifier, &expected_identity())
-            .expect_err("unsigned config should fail");
+    let err = load_signed_from_path(&path, &trusted(&[&keypair]))
+        .expect_err("invalid default_action should fail");
 
-    assert!(matches!(err, IamPrincipalConfigError::Unsigned { .. }));
+    assert!(matches!(err, IamPrincipalConfigError::Invalid(_)));
 }
 
 #[test]
-fn signature_rejection_fails_closed() {
-    let path = write_signed_config(
-        "signature-rejected",
-        &mapping_config(
-            r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
+fn config_signed_by_trusted_key_loads() {
+    let keypair = operator_key();
+    let config = agent_role_config();
+    let path = write_signed_config("trusted", &config, &keypair);
+
+    let loaded = load_signed_from_path(&path, &trusted(&[&keypair])).unwrap();
+
+    assert_eq!(loaded, config);
+    let resolved = chio_bedrock_converse_adapter::iam_principals::resolve(
+        &loaded,
+        &BedrockCallerIdentity::new(
+            "arn:aws:iam::123456789012:role/ChioAgentRole",
+            "123456789012",
         ),
-    );
-    let err =
-        IamPrincipalsConfig::load_signed_from_path(&path, &DenyVerifier, &expected_identity())
-            .expect_err("signature rejection should fail");
+    )
+    .unwrap();
+    assert_eq!(resolved.owner, "team-alpha");
+}
+
+#[test]
+fn empty_trusted_set_refuses_before_reading() {
+    let path = temp_dir("empty-set").join("does-not-exist.json");
+    assert!(!path.exists());
+
+    let err = load_signed_from_path(&path, &TrustedIamPrincipalsKeys::new(Vec::new()))
+        .expect_err("an empty trusted set refuses every file");
 
     assert!(matches!(
         err,
-        IamPrincipalConfigError::SignatureRejected { .. }
+        IamPrincipalConfigError::TrustedSignerSetEmpty
     ));
 }
 
 #[test]
-fn invalid_config_fails_closed() {
-    let err = IamPrincipalsConfig::parse_verified_str(
-        "invalid.toml",
-        r#"
-default_action = "allow"
+fn signer_outside_trusted_set_is_refused() {
+    let path = write_signed_config("untrusted", &agent_role_config(), &other_key());
+
+    let err = load_signed_from_path(&path, &trusted(&[&operator_key()]))
+        .expect_err("a signer outside the trusted set is refused");
+
+    assert!(matches!(
+        err,
+        IamPrincipalConfigError::SignerNotTrusted { .. }
+    ));
+}
+
+#[test]
+fn body_changed_after_signing_is_refused() {
+    let keypair = operator_key();
+    let path = write_signed_config("tampered", &agent_role_config(), &keypair);
+    let mut value = read_value(&path);
+    value["body"]["mapping"][0]["owner"] = Value::String("team-mallory".to_string());
+    fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+
+    let err =
+        load_signed_from_path(&path, &trusted(&[&keypair])).expect_err("a changed body is refused");
+
+    assert!(matches!(err, IamPrincipalConfigError::SignatureRejected));
+}
+
+#[test]
+fn signer_key_swapped_to_trusted_key_is_refused() {
+    let trusted_key = operator_key();
+    let path = write_signed_config("swapped", &agent_role_config(), &other_key());
+    let mut value = read_value(&path);
+    value["signerKey"] = serde_json::to_value(trusted_key.public_key()).unwrap();
+    fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+
+    let err = load_signed_from_path(&path, &trusted(&[&trusted_key]))
+        .expect_err("a signature by another key is refused");
+
+    assert!(matches!(err, IamPrincipalConfigError::SignatureRejected));
+}
+
+#[test]
+fn signature_under_another_schema_id_is_refused() {
+    let keypair = operator_key();
+    let body = agent_role_config();
+    let signature = keypair
+        .sign_wrapped(
+            "chio.runtime.pheromone-policy.v1",
+            &CanonicalBytes::from_serializable(&body).unwrap(),
+        )
+        .unwrap();
+    let envelope = SignedIamPrincipalsConfig {
+        body,
+        signer_key: keypair.public_key(),
+        signature,
+    };
+    let path = write_json("other-schema", &envelope);
+
+    let err = load_signed_from_path(&path, &trusted(&[&keypair]))
+        .expect_err("a signature under another schema id is refused");
+
+    assert!(matches!(err, IamPrincipalConfigError::SignatureRejected));
+}
+
+#[test]
+fn unknown_member_is_refused() {
+    let keypair = operator_key();
+    let signed_path = write_signed_config("unknown-member", &agent_role_config(), &keypair);
+    let signed = read_value(&signed_path);
+
+    let mut in_body = signed.clone();
+    in_body["body"]["extra"] = Value::Bool(true);
+    let mut in_mapping = signed;
+    in_mapping["body"]["mapping"][0]["extra"] = Value::Bool(true);
+
+    for (name, value) in [("in-body", in_body), ("in-mapping", in_mapping)] {
+        let path = write_json(name, &value);
+        let err = load_signed_from_path(&path, &trusted(&[&keypair]))
+            .expect_err("an unknown member is refused");
+        assert!(
+            matches!(err, IamPrincipalConfigError::Envelope { .. }),
+            "{name}: {err}"
+        );
+    }
+}
+
+#[test]
+fn toml_file_is_refused() {
+    let path = temp_dir("toml").join("iam_principals.json");
+    fs::write(
+        &path,
+        r#"default_action = "deny"
 config_version = 1
 
 [[mapping]]
@@ -324,7 +358,54 @@ match = "arn:aws:iam::123456789012:role/ChioAgentRole"
 owner = "team-alpha"
 "#,
     )
-    .expect_err("invalid default_action should fail");
+    .unwrap();
 
-    assert!(matches!(err, IamPrincipalConfigError::Invalid(_)));
+    let err = load_signed_from_path(&path, &trusted(&[&operator_key()]))
+        .expect_err("a TOML file is refused");
+
+    assert!(matches!(err, IamPrincipalConfigError::Envelope { .. }));
+}
+
+#[test]
+fn absent_notes_round_trips() {
+    let keypair = operator_key();
+    let config = agent_role_config();
+    assert!(config.mapping[0].notes.is_none());
+    let canonical = chio_core::canonical_json_bytes(&config).unwrap();
+    assert!(
+        !String::from_utf8(canonical).unwrap().contains("notes"),
+        "the canonical body carries no notes member"
+    );
+    let path = write_signed_config("absent-notes", &config, &keypair);
+    assert!(read_value(&path)["body"]["mapping"][0]
+        .get("notes")
+        .is_none());
+
+    let loaded = load_signed_from_path(&path, &trusted(&[&keypair])).unwrap();
+
+    assert_eq!(loaded, config);
+}
+
+#[test]
+fn config_with_notes_round_trips() {
+    let keypair = operator_key();
+    let mut exact = mapping("arn:aws:iam::123456789012:role/ChioAgentRole", "team-alpha");
+    exact.notes = Some("example exact role mapping".to_string());
+    let config = mapping_config(vec![
+        exact,
+        mapping("arn:aws:iam::987654321098:*", "team-providence"),
+        mapping(
+            "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*",
+            "team-alpha",
+        ),
+    ]);
+    let path = write_signed_config("with-notes", &config, &keypair);
+    assert_eq!(
+        read_value(&path)["body"]["mapping"][0]["notes"],
+        Value::String("example exact role mapping".to_string())
+    );
+
+    let loaded = load_signed_from_path(&path, &trusted(&[&keypair])).unwrap();
+
+    assert_eq!(loaded, config);
 }

@@ -3,7 +3,7 @@
 Shared Sigstore verification for Chio artifacts. `AttestVerifier` accepts
 artifact bytes, detached signatures/certificates, or Sigstore bundles and
 returns certificate identity, digest, time, and transparency metadata.
-Tenant policy loading and optional quote backends share this boundary.
+Optional quote backends share this boundary.
 
 ## Usage
 
@@ -20,14 +20,13 @@ assert!(verifier.verify_bundle(b"artifact bytes", b"{}", &expected).is_err());
 ```
 
 An empty bundle supplies no verification material. Real calls require a
-matching signed bundle and trusted identity. Tenant-aware callers resolve
-identity from policies authenticated by `TenantPolicyLoader::load_signed`.
+matching signed bundle and trusted identity.
 
 ## Features
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `default` | Yes | Empty; Sigstore and tenant policy APIs remain available. |
+| `default` | Yes | Empty; the Sigstore API remains available. |
 | `pq` | No | Enables ML-DSA dependency and core hybrid signature support. |
 | `tee-quotes` | No | Enables TDX, SEV-SNP, Nitro, and ECDSA quote dependencies. |
 | `kani` | No | Selects software SHA-256 and core Kani support; harnesses require `cfg(kani)`. |
@@ -41,8 +40,6 @@ identity from policies authenticated by `TenantPolicyLoader::load_signed`.
   then applies certificate identity checks. JSON is bounded to 16 MiB.
 - Every Sigstore result currently sets `rekor_inclusion_verified = false`.
   Chio does not independently verify Rekor Merkle inclusion and SET here.
-- `TenantPolicyLoader::load_signed` verifies canonical policy bytes, then
-  checks the declared signing time against its configured age horizon.
 
 ## Status
 

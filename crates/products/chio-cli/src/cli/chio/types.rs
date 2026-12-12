@@ -20,8 +20,8 @@ pub(crate) use self::pheromone::{
     ChioPheromoneRelayDirectoryCommands, ChioPheromoneRelaySupervisorCommands,
 };
 pub(crate) use self::runtime::{
-    ChioRuntimeCommands, ChioRuntimeOpsCommands, ChioRuntimeOpsRetentionCommands,
-    ChioRuntimeOrchestrateCommands, ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands,
-    ChioRuntimePolicyCommands,
+    ChioRuntimeBedrockIamPrincipalsCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
+    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
+    ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands, ChioRuntimePolicyCommands,
 };
 pub(crate) use self::treaty::ChioTreatyCommands;

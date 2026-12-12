@@ -25,9 +25,9 @@ pub(crate) use orchestration::{
     cmd_chio_runtime_orchestrate_run, cmd_chio_runtime_orchestrate_status,
 };
 pub(crate) use signing::{
-    cmd_chio_runtime_peer_weights_hash, cmd_chio_runtime_sign_peer_weights,
-    cmd_chio_runtime_sign_pheromone_query_report, cmd_chio_runtime_sign_policy,
-    cmd_chio_runtime_sign_trust_input,
+    cmd_chio_runtime_peer_weights_hash, cmd_chio_runtime_sign_bedrock_iam_principals,
+    cmd_chio_runtime_sign_peer_weights, cmd_chio_runtime_sign_pheromone_query_report,
+    cmd_chio_runtime_sign_policy, cmd_chio_runtime_sign_trust_input,
 };
 
 #[cfg(test)]

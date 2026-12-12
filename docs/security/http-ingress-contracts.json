@@ -1613,10 +1613,6 @@
       "semantics": "YAML/TOML configuration or guard manifests are read by local CLI/build/load operations: cmd_guard_test.",
       "remaining_risk": "These local configuration/build inputs retain their existing parser and semantic checks; this packet does not qualify alternate-format duplicate or resource bounds."
     },
-    "crates/protocol/chio-bedrock-converse-adapter/src/iam_principals.rs": {
-      "semantics": "Local YAML/TOML configuration controls policy, identity, attestation or keyring composition and is subject to the existing typed validation in load_signed_from_path, parse_verified_str.",
-      "remaining_risk": "Format-specific duplicate keys, aliases and numeric conversion are not enforced by the JSON reader. Configuration provenance and parser semantics require separate qualification."
-    },
     "crates/protocol/chio-mcp-remote/src/remote_mcp/oauth/bearer_auth.rs": {
       "semantics": "OAuth bearer validation or identity-provider HTTP responses feed the existing issuer, audience and identity checks.",
       "remaining_risk": "Direct HTTP response decoding requires a separate bounded-original-body and identity trust review; it is response ingress, not an incoming HTTP request extractor."
@@ -1664,10 +1660,6 @@
     "crates/tooling/chio-spec-codegen/src/statemachines_pass.rs": {
       "semantics": "Tooling, diagnostics or conformance input used by load_statemachines; this is retained source inventory and does not itself grant runtime authority.",
       "remaining_risk": "Tooling parser/transport bounds and alternate-format semantics remain local owner responsibilities; these entries are not promoted into production authority qualification."
-    },
-    "crates/trust/chio-attest-verify/src/policy.rs": {
-      "semantics": "Local YAML/TOML configuration controls policy, identity, attestation or keyring composition and is subject to the existing typed validation in from_toml_slice.",
-      "remaining_risk": "Format-specific duplicate keys, aliases and numeric conversion are not enforced by the JSON reader. Configuration provenance and parser semantics require separate qualification."
     },
     "crates/trust/chio-tee/src/config.rs": {
       "semantics": "Local YAML/TOML configuration controls policy, identity, attestation or keyring composition and is subject to the existing typed validation in load_tenant_manifest_mode_from_str, parse_toml_mode_from_str.",

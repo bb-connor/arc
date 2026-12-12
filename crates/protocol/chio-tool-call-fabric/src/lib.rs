@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adapter;
+pub mod bedrock_iam;
 pub mod error;
 pub mod provenance;
 pub mod stream;

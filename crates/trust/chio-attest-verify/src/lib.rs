@@ -31,8 +31,6 @@ use std::time::SystemTime;
 
 #[cfg(feature = "tee-quotes")]
 pub mod nitro;
-pub mod policy;
-pub mod policy_loader;
 mod quote;
 #[cfg(feature = "tee-quotes")]
 pub mod sev_snp;
@@ -45,8 +43,6 @@ mod tee_signature;
 #[cfg(kani)]
 mod kani_public_harnesses;
 
-pub use crate::policy::{TenantPolicy, BOOTSTRAP_TENANT_ID, TENANT_POLICY_SCHEMA_VERSION};
-pub use crate::policy_loader::{TenantPolicyLoader, DEFAULT_STALENESS_HORIZON};
 pub use crate::quote::{
     expect_report_data, QuoteTcbStatus, QuoteVerificationContext, TeeKind, VerifiedQuote,
 };
@@ -89,140 +85,6 @@ impl ExpectedIdentity {
             certificate_identity_regexp: certificate_identity_regexp.into(),
             certificate_oidc_issuer: certificate_oidc_issuer.into(),
         }
-    }
-}
-
-/// Resolves a tenant identifier into the [`ExpectedIdentity`] pinned by the
-/// tenant's signed [`TenantPolicy`].
-///
-/// Implementations are loaded once at startup (typically from a directory
-/// of TOML policy files passed through [`TenantPolicyLoader`]) and shared
-/// for the kernel's lifetime. Two calls with the same `tenant_id` MUST
-/// return the same [`ExpectedIdentity`]; mutation requires reloading.
-///
-/// # Fail-closed contract
-///
-/// `expected_for_tenant` returns `Err(AttestError::Malformed)` for unknown
-/// tenants. Callers that receive this MUST deny the request rather than
-/// fall back to an inline regex.
-pub trait TenantPolicyResolver: Send + Sync {
-    /// Resolve `tenant_id` to its pinned [`ExpectedIdentity`]. Multi-regex
-    /// fan-out is performed by composing the [`ExpectedIdentity`] regex with
-    /// `(?:a)|(?:b)|(?:c)`. Because [`ExpectedIdentity`] carries one OIDC
-    /// issuer, static maps reject policies with more than one issuer rather
-    /// than silently ignoring the extras.
-    fn expected_for_tenant(&self, tenant_id: &str) -> Result<ExpectedIdentity, AttestError>;
-}
-
-/// Static, immutable map of `tenant_id -> TenantPolicy` produced by
-/// [`TenantPolicyLoader`] at startup.
-///
-/// Implementations of [`AttestVerifier`] do not own a resolver directly;
-/// callers compose the resolver with the verifier in their kernel-side
-/// configuration object.
-#[derive(Debug, Clone)]
-pub struct StaticTenantPolicyMap {
-    entries: Vec<TenantPolicy>,
-}
-
-impl StaticTenantPolicyMap {
-    /// Construct from an already-validated, signature-verified collection
-    /// of [`TenantPolicy`] values.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AttestError::Malformed`] if two entries share a
-    /// `tenant_id` (the loader is fail-closed; collisions are a
-    /// configuration error, not a precedence rule).
-    pub fn from_verified(policies: Vec<TenantPolicy>) -> Result<Self, AttestError> {
-        for (i, a) in policies.iter().enumerate() {
-            a.validate_structural()?;
-            if a.oidc_issuers.len() != 1 {
-                return Err(AttestError::Malformed(format!(
-                    "tenant_id {:?} must declare exactly one oidc_issuer for StaticTenantPolicyMap",
-                    a.tenant_id
-                )));
-            }
-            for b in &policies[i + 1..] {
-                if a.tenant_id == b.tenant_id {
-                    return Err(AttestError::Malformed(format!(
-                        "duplicate tenant_id {:?}",
-                        a.tenant_id
-                    )));
-                }
-            }
-        }
-        Ok(Self { entries: policies })
-    }
-
-    /// Number of distinct tenants known to this map.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Whether the map is empty.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-}
-
-impl TenantPolicyResolver for StaticTenantPolicyMap {
-    fn expected_for_tenant(&self, tenant_id: &str) -> Result<ExpectedIdentity, AttestError> {
-        let policy = self
-            .entries
-            .iter()
-            .find(|p| p.tenant_id == tenant_id)
-            .ok_or_else(|| AttestError::Malformed(format!("unknown tenant_id {tenant_id:?}")))?;
-        let regex = compose_identity_regexps(&policy.identity_regexps)?;
-        let issuer = policy
-            .oidc_issuers
-            .first()
-            .ok_or_else(|| AttestError::Malformed("policy has no oidc_issuers".to_owned()))?;
-        Ok(ExpectedIdentity::doc_hidden_inline(regex, issuer.clone()))
-    }
-}
-
-fn compose_identity_regexps(patterns: &[String]) -> Result<String, AttestError> {
-    if patterns.is_empty() {
-        return Err(AttestError::Malformed(
-            "policy has no identity_regexps".to_owned(),
-        ));
-    }
-    if patterns.len() == 1 {
-        return Ok(patterns[0].clone());
-    }
-    Ok(patterns
-        .iter()
-        .map(|pattern| format!("(?:{pattern})"))
-        .collect::<Vec<_>>()
-        .join("|"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{compose_identity_regexps, AttestError};
-
-    #[test]
-    fn compose_identity_regexps_preserves_single_and_groups_multiple() -> Result<(), AttestError> {
-        assert_eq!(
-            compose_identity_regexps(&["^single$".to_string()])?,
-            "^single$"
-        );
-        assert_eq!(
-            compose_identity_regexps(&["one.*".to_string(), "two.*".to_string()])?,
-            "(?:one.*)|(?:two.*)"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn compose_identity_regexps_rejects_empty_patterns() {
-        assert!(matches!(
-            compose_identity_regexps(&[]),
-            Err(AttestError::Malformed(message)) if message.contains("identity_regexps")
-        ));
     }
 }
 

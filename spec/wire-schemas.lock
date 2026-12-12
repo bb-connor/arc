@@ -465,6 +465,11 @@ files = ["crates/trust/chio-selective-disclosure/src/lib.rs"]
 first_seen = "688593748e"
 
 [[schema]]
+value = "chio.bedrock.iam-principals.v1"
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
+first_seen = "172f4611a4"
+
+[[schema]]
 value = "chio.behavioral-feed.v1"
 files = ["crates/kernel/chio-kernel/src/operator_report/constants.rs"]
 first_seen = "11e573d2d7"

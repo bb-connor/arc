@@ -147,6 +147,13 @@
       "title": "Chio autonomous rollback plan signed body"
     },
     {
+      "schema": "chio.bedrock.iam-principals.v1",
+      "artifactKind": "chio_bedrock_iam_principals",
+      "introducedBy": "chio-runtime-policy-schema-cutover/v1",
+      "schemaFile": "spec/schemas/chio-wire/v1/runtime/bedrock-iam-principals-body.schema.json",
+      "title": "chio.bedrock.iam-principals.v1 signed body"
+    },
+    {
       "schema": "chio.behavioral-feed.v1",
       "artifactKind": "behavioral_feed",
       "introducedBy": "signing-wrapper-v1",
