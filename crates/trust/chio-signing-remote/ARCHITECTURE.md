@@ -57,9 +57,11 @@ sent; nothing in the reply is read back as the message.
 - A reply is bound to one request by the client nonce. A replayed reply,
   even one with a valid signature over the same bytes, carries another
   nonce and request id and is refused.
-- A transport fault is `Error::Transport`; an HTTP error status is
-  `Error::ServiceRefused`. Neither is a signature verdict. A failed local
-  verification is `Error::SigningFailed`.
+- A transport fault returns `Error::Transport`. The client checks for HTTP
+  2xx before reading either response body. Other statuses, including
+  redirects with a valid key document or signature, return
+  `Error::ServiceRefused`. A failed local verification returns
+  `Error::SigningFailed`.
 - No request is retried, and there is no fallback backend or local key.
 - Reads are bounded to 64 KiB plus a sentinel byte; duplicate members and
   lossy numbers are refused by the untrusted JSON decoder; every body denies

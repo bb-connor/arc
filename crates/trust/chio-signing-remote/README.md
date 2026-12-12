@@ -51,9 +51,10 @@ let outcome = sign_wrapped_bytes(&signer, "chio.receipt.v1", &body)?;
   message digest. The signature must be `sig1.` text of an ML-DSA-87
   signature and must verify under the pinned key over the exact bytes sent.
   The outcome names the pinned key.
-- A network fault is `Error::Transport`, an HTTP error status is
-  `Error::ServiceRefused`, a reply that is not the expected JSON is
-  `Error::UntrustedInput`, and every other refusal is `Error::SigningFailed`.
+- A network fault returns `Error::Transport`. Both the key preflight and
+  the sign request require HTTP 2xx. Any other status, including a redirect,
+  returns `Error::ServiceRefused` before the client reads the body.
+  Invalid JSON replies return `Error::UntrustedInput`.
   No error text carries response bytes or the credential.
 - There is no retry, no second backend and no local fallback key. Redirects
   are off. Reads stop at 64 KiB plus one byte; duplicate members, lossy

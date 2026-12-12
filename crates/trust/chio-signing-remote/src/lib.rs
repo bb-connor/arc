@@ -533,6 +533,12 @@ fn read_json<T: DeserializeOwned>(
         ureq::Error::Status(status, _) => Error::ServiceRefused { status },
         ureq::Error::Transport(_) => Error::Transport("remote signer request failed"),
     })?;
+    // With redirects disabled ureq can return a 3xx response as Ok.
+    // Only a successful response may supply a key or a signature.
+    let status = response.status();
+    if !(200..300).contains(&status) {
+        return Err(Error::ServiceRefused { status });
+    }
     let mut reader = response.into_reader().take(MAX_RESPONSE_BYTES + 1);
     let mut bytes = Vec::new();
     reader
