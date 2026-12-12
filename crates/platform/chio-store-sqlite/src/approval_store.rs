@@ -15,8 +15,8 @@ use std::fs;
 use std::path::Path;
 
 use chio_kernel::approval::{
-    ApprovalReservation, ApprovalReservationMember, ApprovalSetReservationInput,
-    ApprovalStoreProfile,
+    ApprovalReservation, ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome,
+    ApprovalReservationMember, ApprovalSetReservationInput, ApprovalStoreProfile,
 };
 use chio_kernel::security_admission_operation::ReplayReservationState;
 use chio_kernel::{
@@ -643,12 +643,21 @@ impl ApprovalStore for SqliteApprovalStore {
         }
     }
 
+    fn supports_classified_approval_reservations(&self) -> bool {
+        true
+    }
+
     fn reserve_approval_set(
         &self,
         operation_id: &str,
         approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
         let requested = ApprovalReservation::new(operation_id.to_string(), approval_set.clone())?;
+        if requested.approval_set() != approval_set {
+            return Err(ApprovalStoreError::Invalid(
+                "approval set members are not in canonical order".to_string(),
+            ));
+        }
         let members_json = serialize_reservation_members(requested.approval_set().members())?;
         let mut conn = self
             .pool
@@ -664,7 +673,7 @@ impl ApprovalStore for SqliteApprovalStore {
                 tx.rollback().map_err(|e| {
                     ApprovalStoreError::Backend(format!("rollback reservation retry: {e}"))
                 })?;
-                return Ok(existing);
+                return Ok(ApprovalReservationCreateOutcome::Existing(existing));
             }
             return Err(ApprovalStoreError::Replay(format!(
                 "operation `{operation_id}` is already bound to a different approval-token set"
@@ -712,60 +721,92 @@ impl ApprovalStore for SqliteApprovalStore {
             }
         }
 
-        tx.execute(
-            r#"
+        let inserted = tx
+            .execute(
+                r#"
             INSERT INTO chio_hitl_operation_reservations (
                 operation_id, approval_set_hash, members_json, proposal_deadline, state
             ) VALUES (?1, ?2, ?3, ?4, 'reserved')
+            ON CONFLICT(approval_set_hash) DO NOTHING
             "#,
-            params![
-                operation_id,
-                requested.approval_set().approval_set_hash(),
-                members_json,
-                i64::try_from(requested.approval_set().proposal_deadline()).map_err(|_| {
-                    ApprovalStoreError::Backend(
-                        "approval reservation proposal deadline exceeds SQLite INTEGER".to_string(),
-                    )
-                })?
-            ],
-        )
-        .map_err(|e| ApprovalStoreError::Backend(format!("insert reservation: {e}")))?;
+                params![
+                    operation_id,
+                    requested.approval_set().approval_set_hash(),
+                    members_json,
+                    i64::try_from(requested.approval_set().proposal_deadline()).map_err(|_| {
+                        ApprovalStoreError::Backend(
+                            "approval reservation proposal deadline exceeds SQLite INTEGER"
+                                .to_string(),
+                        )
+                    })?
+                ],
+            )
+            .map_err(|e| ApprovalStoreError::Backend(format!("insert reservation: {e}")))?;
+        if inserted != 1 {
+            return Err(ApprovalStoreError::Replay(
+                "approval set is already reserved by another operation".to_string(),
+            ));
+        }
         for (position, member) in requested.approval_set().members().iter().enumerate() {
-            tx.execute(
-                r#"
+            let inserted = tx
+                .execute(
+                    r#"
                 INSERT INTO chio_hitl_operation_reservation_tokens (
                     token_id, token_digest, operation_id, position
                 ) VALUES (?1, ?2, ?3, ?4)
                 "#,
-                params![
-                    member.token_id(),
-                    member.token_digest(),
-                    operation_id,
-                    i64::try_from(position).map_err(|_| ApprovalStoreError::Backend(
-                        "approval reservation token position exceeds SQLite INTEGER".to_string(),
-                    ))?
-                ],
-            )
-            .map_err(|e| ApprovalStoreError::Backend(format!("insert reservation token: {e}")))?;
+                    params![
+                        member.token_id(),
+                        member.token_digest(),
+                        operation_id,
+                        i64::try_from(position).map_err(|_| ApprovalStoreError::Backend(
+                            "approval reservation token position exceeds SQLite INTEGER"
+                                .to_string(),
+                        ))?
+                    ],
+                )
+                .map_err(|e| {
+                    ApprovalStoreError::Backend(format!("insert reservation token: {e}"))
+                })?;
+            if inserted != 1 {
+                return Err(ApprovalStoreError::Backend(
+                    "approval reservation did not acquire every member".to_string(),
+                ));
+            }
+        }
+        if load_approval_reservation(&tx, operation_id)?.as_ref() != Some(&requested) {
+            return Err(ApprovalStoreError::Backend(
+                "inserted approval reservation changed before commit".to_string(),
+            ));
         }
         tx.commit().map_err(|e| {
             ApprovalStoreError::Backend(format!("commit approval reservation: {e}"))
         })?;
-        Ok(requested)
+        Ok(ApprovalReservationCreateOutcome::Created(requested))
     }
 
     fn commit_approval_reservation(
         &self,
         operation_id: &str,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        transition_approval_reservation(self, operation_id, ReplayReservationState::Committed)
+        approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
+        match transition_approval_reservation(
+            self,
+            operation_id,
+            ReservationTransition::Commit(approval_set),
+        )? {
+            ReservationWrite::Applied(row) => Ok(ApprovalReservationCommitOutcome::Applied(row)),
+            ReservationWrite::Existing(row) => Ok(ApprovalReservationCommitOutcome::Existing(row)),
+        }
     }
 
     fn cancel_approval_reservation(
         &self,
         operation_id: &str,
     ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        transition_approval_reservation(self, operation_id, ReplayReservationState::Cancelled)
+        match transition_approval_reservation(self, operation_id, ReservationTransition::Cancel)? {
+            ReservationWrite::Applied(row) | ReservationWrite::Existing(row) => Ok(row),
+        }
     }
 
     fn get_approval_reservation(
@@ -897,11 +938,21 @@ fn load_approval_reservation(
     Ok(Some(reservation))
 }
 
+enum ReservationTransition<'a> {
+    Commit(&'a ApprovalSetReservationInput),
+    Cancel,
+}
+
+enum ReservationWrite {
+    Applied(ApprovalReservation),
+    Existing(ApprovalReservation),
+}
+
 fn transition_approval_reservation(
     store: &SqliteApprovalStore,
     operation_id: &str,
-    target: ReplayReservationState,
-) -> Result<ApprovalReservation, ApprovalStoreError> {
+    transition: ReservationTransition<'_>,
+) -> Result<ReservationWrite, ApprovalStoreError> {
     let mut conn = store
         .pool
         .get()
@@ -913,14 +964,25 @@ fn transition_approval_reservation(
     let current = load_approval_reservation(&tx, operation_id)?.ok_or_else(|| {
         ApprovalStoreError::NotFound(format!("approval reservation for operation {operation_id}"))
     })?;
+    // Match the complete expected set before either a state change or an
+    // idempotent success. The immediate transaction spans both checks.
+    let target = match transition {
+        ReservationTransition::Commit(expected) => {
+            if current.approval_set() != expected {
+                return Err(ApprovalStoreError::Replay(format!(
+                    "operation `{operation_id}` is bound to a different approval-token set"
+                )));
+            }
+            ReplayReservationState::Committed
+        }
+        ReservationTransition::Cancel => ReplayReservationState::Cancelled,
+    };
     if current.state() == target {
         tx.rollback()
             .map_err(|e| ApprovalStoreError::Backend(format!("rollback reservation read: {e}")))?;
-        return Ok(current);
+        return Ok(ReservationWrite::Existing(current));
     }
-    if current.state() != ReplayReservationState::Reserved
-        || target == ReplayReservationState::Reserved
-    {
+    if current.state() != ReplayReservationState::Reserved {
         return Err(ApprovalStoreError::Replay(format!(
             "operation `{operation_id}` approval reservation cannot transition from {} to {}",
             current.state().as_str(),
@@ -943,9 +1005,14 @@ fn transition_approval_reservation(
         current.approval_set().clone(),
         target,
     )?;
+    if load_approval_reservation(&tx, operation_id)?.as_ref() != Some(&transitioned) {
+        return Err(ApprovalStoreError::Backend(
+            "approval reservation changed during transition".to_string(),
+        ));
+    }
     tx.commit()
         .map_err(|e| ApprovalStoreError::Backend(format!("commit reservation transition: {e}")))?;
-    Ok(transitioned)
+    Ok(ReservationWrite::Applied(transitioned))
 }
 
 #[cfg(test)]
@@ -1053,15 +1120,18 @@ mod tests {
 
         {
             let store = SqliteApprovalStore::open(&path).unwrap();
-            let reserved = store
+            let ApprovalReservationCreateOutcome::Created(reserved) = store
                 .reserve_approval_set(&operation_id, &approval_set)
-                .unwrap();
+                .unwrap()
+            else {
+                panic!("first reservation must be newly created")
+            };
             assert_eq!(reserved.state(), ReplayReservationState::Reserved);
             assert_eq!(
                 store
                     .reserve_approval_set(&operation_id, &approval_set)
                     .unwrap(),
-                reserved
+                ApprovalReservationCreateOutcome::Existing(reserved)
             );
         }
 
@@ -1075,11 +1145,18 @@ mod tests {
             Err(ApprovalStoreError::Replay(_))
         ));
 
-        let committed = store.commit_approval_reservation(&operation_id).unwrap();
+        let ApprovalReservationCommitOutcome::Applied(committed) = store
+            .commit_approval_reservation(&operation_id, &approval_set)
+            .unwrap()
+        else {
+            panic!("first commit must apply the transition")
+        };
         assert_eq!(committed.state(), ReplayReservationState::Committed);
         assert_eq!(
-            store.commit_approval_reservation(&operation_id).unwrap(),
-            committed
+            store
+                .commit_approval_reservation(&operation_id, &approval_set)
+                .unwrap(),
+            ApprovalReservationCommitOutcome::Existing(committed)
         );
         assert!(matches!(
             store.cancel_approval_reservation(&operation_id),

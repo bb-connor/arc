@@ -60,9 +60,10 @@ pub fn seed_committed_admission(
         active_response_dispatch_operation_version, build_active_response_operation_anchor,
         derive_active_response_operation_request_binding_hash,
     };
+    use crate::approval::{ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome};
     use crate::security_admission_operation::{
         AdmissionDispatchState, AdmissionOperation, AdmissionOperationKind,
-        AdmissionOperationState, PreparedAdmissionOperation,
+        AdmissionOperationState, PreparedAdmissionOperation, ReplayReservationState,
     };
     let plan = &fixture.response_plan;
     plan.require_live_execution()?;
@@ -96,6 +97,11 @@ pub fn seed_committed_admission(
         execution_nonce_id: None,
         coordinator_lease_epoch: 1,
     })?;
+    // Seed a recovery fixture only. This does not establish live dispatch authority.
+    let approvals = kernel.approval_store.as_ref().ok_or("approval store")?;
+    if !approvals.supports_classified_approval_reservations() {
+        return Err("recovery fixture requires classified approval reservations".into());
+    }
     let operations = kernel
         .admission_operation_store
         .as_ref()
@@ -121,11 +127,17 @@ pub fn seed_committed_admission(
             super::super::admission_cleanup::ActiveResponseOperationAnchorJournalError::Kernel(error) =>
                 std::io::Error::other(error.to_string()),
         })?;
-    kernel
-        .approval_store
-        .as_ref()
-        .ok_or("approval store")?
-        .reserve_approval_set(operation.operation_id(), approval_set)?;
+    let ApprovalReservationCreateOutcome::Created(reservation) =
+        approvals.reserve_approval_set(operation.operation_id(), approval_set)?
+    else {
+        return Err("recovery fixture found an existing approval reservation".into());
+    };
+    if reservation.operation_id() != operation.operation_id()
+        || reservation.approval_set() != approval_set
+        || reservation.state() != ReplayReservationState::Reserved
+    {
+        return Err("recovery fixture received a mismatched approval reservation".into());
+    }
     kernel.active_response_cas(
         &operation,
         AdmissionOperationState::ApprovalReserved,
@@ -135,7 +147,17 @@ pub fn seed_committed_admission(
     let reserved = operations
         .load(operation.operation_id())?
         .ok_or("reserved operation")?;
-    kernel.commit_active_response_approval_set(operation.operation_id(), approval_set)?;
+    let ApprovalReservationCommitOutcome::Applied(commit) =
+        approvals.commit_approval_reservation(operation.operation_id(), approval_set)?
+    else {
+        return Err("recovery fixture found an existing approval commit".into());
+    };
+    if commit.operation_id() != operation.operation_id()
+        || commit.approval_set() != approval_set
+        || commit.state() != ReplayReservationState::Committed
+    {
+        return Err("recovery fixture received a mismatched approval commit".into());
+    }
     kernel.active_response_cas(
         &reserved,
         AdmissionOperationState::DispatchCommitted,

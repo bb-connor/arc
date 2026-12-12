@@ -58,7 +58,7 @@ impl ChioKernel {
                 operation.operation_id(),
                 &payload.approval_set,
             ) {
-                Ok(reservation) => reservation,
+                Ok(outcome) => outcome.into_reservation(),
                 Err(error) => store
                     .get_approval_reservation(operation.operation_id())
                     .map_err(|lookup| {

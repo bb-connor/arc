@@ -59,6 +59,8 @@ use super::{ChioKernel, KernelError};
 mod admission_request;
 mod cancellation;
 mod executor_error;
+#[cfg(test)]
+mod fresh_tests;
 mod prepared_binding;
 
 pub use admission_request::{
@@ -93,6 +95,90 @@ pub(super) struct ActiveResponseCasResult {
     pub(super) applied: bool,
 }
 
+/// Only positive creation acknowledgement can start an in-memory handoff.
+/// Existing rows and uncertain writes belong to the separate recovery path.
+fn require_fresh_creation(
+    outcome: AdmissionOperationCreateOutcome,
+    expected: &AdmissionOperation,
+) -> Result<AdmissionOperation, KernelError> {
+    match outcome {
+        AdmissionOperationCreateOutcome::Created(row)
+            if &row == expected
+                && row.kind() == AdmissionOperationKind::GovernedActiveResponse
+                && row.state() == AdmissionOperationState::Prepared
+                && row.dispatch_state() == AdmissionDispatchState::NotStarted =>
+        {
+            Ok(row)
+        }
+        _ => Err(active_response_denied(
+            "fresh active-response operation creation not established",
+        )),
+    }
+}
+
+/// Readback of an equal row does not prove this attempt applied the CAS.
+fn require_fresh_transition(
+    outcome: ActiveResponseCasResult,
+    expected: &AdmissionOperation,
+) -> Result<AdmissionOperation, KernelError> {
+    if !outcome.applied
+        || &outcome.operation != expected
+        || expected.kind() != AdmissionOperationKind::GovernedActiveResponse
+        || !matches!(
+            (expected.state(), expected.dispatch_state()),
+            (
+                AdmissionOperationState::ApprovalReserved,
+                AdmissionDispatchState::NotStarted
+            ) | (
+                AdmissionOperationState::DispatchCommitted,
+                AdmissionDispatchState::Committed
+            )
+        )
+    {
+        return Err(active_response_denied(
+            "fresh active-response transition not established",
+        ));
+    }
+    Ok(outcome.operation)
+}
+
+fn require_fresh_approval_creation(
+    outcome: crate::approval::ApprovalReservationCreateOutcome,
+    operation_id: &str,
+    approval_set: &ApprovalSetReservationInput,
+) -> Result<ApprovalReservation, KernelError> {
+    match outcome {
+        crate::approval::ApprovalReservationCreateOutcome::Created(row)
+            if row.operation_id() == operation_id
+                && row.approval_set() == approval_set
+                && row.state() == ReplayReservationState::Reserved =>
+        {
+            Ok(row)
+        }
+        _ => Err(active_response_denied(
+            "fresh active-response approval reservation not established",
+        )),
+    }
+}
+
+fn require_fresh_approval_commit(
+    outcome: crate::approval::ApprovalReservationCommitOutcome,
+    operation_id: &str,
+    approval_set: &ApprovalSetReservationInput,
+) -> Result<ApprovalReservation, KernelError> {
+    match outcome {
+        crate::approval::ApprovalReservationCommitOutcome::Applied(row)
+            if row.operation_id() == operation_id
+                && row.approval_set() == approval_set
+                && row.state() == ReplayReservationState::Committed =>
+        {
+            Ok(row)
+        }
+        _ => Err(active_response_denied(
+            "fresh active-response approval commit not established",
+        )),
+    }
+}
 impl ChioKernel {
     pub fn prepare_active_response_admission(
         &self,
@@ -1034,9 +1120,11 @@ impl ChioKernel {
         let store = self.approval_store.as_ref().ok_or_else(|| {
             active_response_internal("durable active-response approval store is not installed")
         })?;
-        match store.reserve_approval_set(operation_id, approval_set) {
+        let outcome = store.reserve_approval_set(operation_id, approval_set);
+        match outcome.map(crate::approval::ApprovalReservationCreateOutcome::into_reservation) {
             Ok(reservation)
-                if reservation.approval_set() == approval_set
+                if reservation.operation_id() == operation_id
+                    && reservation.approval_set() == approval_set
                     && reservation.state() == ReplayReservationState::Reserved =>
             {
                 Ok(reservation)
@@ -1046,7 +1134,8 @@ impl ChioKernel {
             )),
             Err(error) => match store.get_approval_reservation(operation_id) {
                 Ok(Some(reservation))
-                    if reservation.approval_set() == approval_set
+                    if reservation.operation_id() == operation_id
+                        && reservation.approval_set() == approval_set
                         && reservation.state() == ReplayReservationState::Reserved =>
                 {
                     Ok(reservation)
@@ -1074,9 +1163,13 @@ impl ChioKernel {
         let store = self.approval_store.as_ref().ok_or_else(|| {
             active_response_internal("durable active-response approval store is not installed")
         })?;
-        match store.commit_approval_reservation(operation_id) {
+        match store
+            .commit_approval_reservation(operation_id, approval_set)
+            .map(crate::approval::ApprovalReservationCommitOutcome::into_reservation)
+        {
             Ok(reservation)
-                if reservation.approval_set() == approval_set
+                if reservation.operation_id() == operation_id
+                    && reservation.approval_set() == approval_set
                     && reservation.state() == ReplayReservationState::Committed =>
             {
                 Ok(reservation)
@@ -1086,7 +1179,8 @@ impl ChioKernel {
             )),
             Err(error) => match store.get_approval_reservation(operation_id) {
                 Ok(Some(reservation))
-                    if reservation.approval_set() == approval_set
+                    if reservation.operation_id() == operation_id
+                        && reservation.approval_set() == approval_set
                         && reservation.state() == ReplayReservationState::Committed =>
                 {
                     Ok(reservation)

@@ -81,9 +81,22 @@ impl crate::approval::ApprovalStore for CommittedApproval {
     fn commit_approval_reservation(
         &self,
         operation_id: &str,
-    ) -> Result<crate::approval::ApprovalReservation, crate::approval::ApprovalStoreError> {
-        self.get_approval_reservation(operation_id)?
-            .ok_or_else(|| crate::approval::ApprovalStoreError::NotFound(operation_id.into()))
+        approval_set: &crate::approval::ApprovalSetReservationInput,
+    ) -> Result<
+        crate::approval::ApprovalReservationCommitOutcome,
+        crate::approval::ApprovalStoreError,
+    > {
+        let original = self
+            .get_approval_reservation(operation_id)?
+            .ok_or_else(|| crate::approval::ApprovalStoreError::NotFound(operation_id.into()))?;
+        if original.approval_set() != approval_set {
+            return Err(crate::approval::ApprovalStoreError::Conflict(format!(
+                "reservation {operation_id} is bound to another approval set"
+            )));
+        }
+        Ok(crate::approval::ApprovalReservationCommitOutcome::Existing(
+            original,
+        ))
     }
 }
 

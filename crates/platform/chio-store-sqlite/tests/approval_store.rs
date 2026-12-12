@@ -5,16 +5,24 @@
 //! pending row, consumed-token registry, and resolved record must all
 //! survive the restart.
 
+use std::sync::Barrier;
+
 use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
 };
 use chio_core::crypto::Keypair;
-use chio_kernel::approval::{ApprovalReservationMember, ApprovalSetReservationInput};
+use chio_kernel::approval::{
+    ApprovalReservation, ApprovalReservationCommitOutcome as CommitOutcome,
+    ApprovalReservationCreateOutcome as ReserveOutcome, ApprovalReservationMember,
+    ApprovalSetReservationInput,
+};
+use chio_kernel::security_admission_operation::ReplayReservationState;
 use chio_kernel::{
     resume_with_decision, ApprovalDecision, ApprovalFilter, ApprovalOutcome, ApprovalRequest,
     ApprovalStore, ApprovalStoreError,
 };
 use chio_store_sqlite::SqliteApprovalStore;
+use rusqlite::{Connection, OpenFlags};
 
 use chio_test_support::prelude::*;
 
@@ -284,6 +292,326 @@ fn operation_reservation(token_id: &str, token_digest: &str) -> ApprovalSetReser
     .test_unwrap()
 }
 
+fn approval_set(
+    hash: &str,
+    members: &[(&str, &str)],
+    deadline: u64,
+) -> ApprovalSetReservationInput {
+    let members = members
+        .iter()
+        .map(|(id, digest)| {
+            ApprovalReservationMember::new((*id).into(), digest.repeat(32)).test_unwrap()
+        })
+        .collect();
+    ApprovalSetReservationInput::new(hash.repeat(32), members, deadline).test_unwrap()
+}
+
+fn two_member_set() -> ApprovalSetReservationInput {
+    approval_set("ee", &[("token-b", "bb"), ("token-a", "aa")], 2_000)
+}
+
+fn expected_reservation(
+    operation: &str,
+    set: &ApprovalSetReservationInput,
+    state: ReplayReservationState,
+) -> ApprovalReservation {
+    ApprovalReservation::from_persisted_parts(operation.into(), set.clone(), state).test_unwrap()
+}
+
+// Inspect both tables independently of the store's decoder, including any stray ownership rows.
+fn reservation_rows(reader: &Connection) -> Vec<Vec<rusqlite::types::Value>> {
+    let mut rows = Vec::new();
+    for sql in [
+        "SELECT operation_id, approval_set_hash, members_json, proposal_deadline, state
+         FROM chio_hitl_operation_reservations ORDER BY operation_id",
+        "SELECT operation_id, position, token_id, token_digest
+         FROM chio_hitl_operation_reservation_tokens ORDER BY operation_id, position",
+    ] {
+        let mut statement = reader.prepare(sql).test_unwrap();
+        let columns = statement.column_count();
+        let values = statement
+            .query_map([], |row| {
+                (0..columns)
+                    .map(|i| row.get(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .test_unwrap();
+        rows.extend(values.map(|row| row.test_unwrap()));
+    }
+    rows
+}
+
+#[test]
+fn classified_approval_reservations_survive_reopen_without_reissuing_freshness() {
+    let (_dir, path) = temp_sqlite_path("chio-approval-classification");
+    let operation = "11".repeat(32);
+    let set = two_member_set();
+    let reserved = expected_reservation(&operation, &set, ReplayReservationState::Reserved);
+    let committed = expected_reservation(&operation, &set, ReplayReservationState::Committed);
+    {
+        let store = SqliteApprovalStore::open(&path).test_unwrap();
+        let authority: &dyn ApprovalStore = &store;
+        assert!(authority.supports_classified_approval_reservations());
+        assert_eq!(
+            authority
+                .reserve_approval_set(&operation, &set)
+                .test_unwrap(),
+            ReserveOutcome::Created(reserved.clone())
+        );
+    }
+    {
+        let store = SqliteApprovalStore::open(&path).test_unwrap();
+        let reordered = approval_set("ee", &[("token-a", "aa"), ("token-b", "bb")], 2_000);
+        assert_eq!(
+            store
+                .reserve_approval_set(&operation, &reordered)
+                .test_unwrap(),
+            ReserveOutcome::Existing(reserved)
+        );
+        assert_eq!(
+            store
+                .commit_approval_reservation(&operation, &reordered)
+                .test_unwrap(),
+            CommitOutcome::Applied(committed.clone())
+        );
+    }
+    let store = SqliteApprovalStore::open(&path).test_unwrap();
+    assert_eq!(
+        store.reserve_approval_set(&operation, &set).test_unwrap(),
+        ReserveOutcome::Existing(committed.clone())
+    );
+    assert_eq!(
+        store
+            .commit_approval_reservation(&operation, &set)
+            .test_unwrap(),
+        CommitOutcome::Existing(committed)
+    );
+}
+
+fn race_handles<T: Send>(
+    left: &SqliteApprovalStore,
+    right: &SqliteApprovalStore,
+    run: impl Fn(&dyn ApprovalStore) -> Result<T, ApprovalStoreError> + Sync,
+) -> [T; 2] {
+    let start = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            start.wait();
+            run(left)
+        });
+        start.wait();
+        let second = run(right);
+        [
+            first.join().test_unwrap().test_unwrap(),
+            second.test_unwrap(),
+        ]
+    })
+}
+
+#[test]
+fn two_sqlite_handles_create_once_and_apply_once_for_the_same_approval_set() {
+    let (_dir, path) = temp_sqlite_path("chio-approval-race");
+    let left = SqliteApprovalStore::open(&path).test_unwrap();
+    let right = SqliteApprovalStore::open(&path).test_unwrap();
+    let operation = "11".repeat(32);
+    let set = two_member_set();
+    let reserved = expected_reservation(&operation, &set, ReplayReservationState::Reserved);
+    let committed = expected_reservation(&operation, &set, ReplayReservationState::Committed);
+
+    let reserves = race_handles(&left, &right, |store| {
+        store.reserve_approval_set(&operation, &set)
+    });
+    assert!(
+        reserves.contains(&ReserveOutcome::Created(reserved.clone())),
+        "{reserves:?}"
+    );
+    assert!(
+        reserves.contains(&ReserveOutcome::Existing(reserved)),
+        "{reserves:?}"
+    );
+
+    let commits = race_handles(&left, &right, |store| {
+        store.commit_approval_reservation(&operation, &set)
+    });
+    assert!(
+        commits.contains(&CommitOutcome::Applied(committed.clone())),
+        "{commits:?}"
+    );
+    assert!(
+        commits.contains(&CommitOutcome::Existing(committed.clone())),
+        "{commits:?}"
+    );
+    assert_eq!(
+        left.get_approval_reservation(&operation).test_unwrap(),
+        Some(committed)
+    );
+    let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).test_unwrap();
+    assert_eq!(reservation_rows(&reader).len(), 3);
+}
+
+#[test]
+fn wrong_approval_set_cannot_commit_or_reuse_reserved_or_committed_rows() {
+    let (_dir, path) = temp_sqlite_path("chio-approval-exact-set");
+    let store = SqliteApprovalStore::open(&path).test_unwrap();
+    let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).test_unwrap();
+    let operation = "11".repeat(32);
+    let set = two_member_set();
+    let members = [("token-a", "aa"), ("token-b", "bb")];
+    let mismatches = [
+        ("set hash", approval_set("ff", &members, 2_000)),
+        ("deadline", approval_set("ee", &members, 2_001)),
+        (
+            "token id",
+            approval_set("ee", &[("other", "aa"), ("token-b", "bb")], 2_000),
+        ),
+        (
+            "token digest",
+            approval_set("ee", &[("token-a", "cc"), ("token-b", "bb")], 2_000),
+        ),
+        (
+            "swapped pairings",
+            approval_set("ee", &[("token-a", "bb"), ("token-b", "aa")], 2_000),
+        ),
+        (
+            "missing member",
+            approval_set("ee", &[("token-a", "aa")], 2_000),
+        ),
+        (
+            "extra member",
+            approval_set(
+                "ee",
+                &[("token-a", "aa"), ("token-b", "bb"), ("extra", "cc")],
+                2_000,
+            ),
+        ),
+    ];
+    assert!(matches!(
+        store.reserve_approval_set(&operation, &set),
+        Ok(ReserveOutcome::Created(_))
+    ));
+    for state in [
+        ReplayReservationState::Reserved,
+        ReplayReservationState::Committed,
+    ] {
+        if state == ReplayReservationState::Committed {
+            assert!(matches!(
+                store.commit_approval_reservation(&operation, &set),
+                Ok(CommitOutcome::Applied(_))
+            ));
+        }
+        let before = reservation_rows(&reader);
+        for (label, wrong) in &mismatches {
+            let reserve = store.reserve_approval_set(&operation, wrong);
+            assert!(
+                matches!(reserve, Err(ApprovalStoreError::Replay(_))),
+                "{state:?} {label}: {reserve:?}"
+            );
+            assert_eq!(
+                reservation_rows(&reader),
+                before,
+                "{state:?} reserve {label}"
+            );
+            let commit = store.commit_approval_reservation(&operation, wrong);
+            assert!(
+                matches!(commit, Err(ApprovalStoreError::Replay(_))),
+                "{state:?} {label}: {commit:?}"
+            );
+            assert_eq!(
+                reservation_rows(&reader),
+                before,
+                "{state:?} commit {label}"
+            );
+        }
+        assert_eq!(
+            store.get_approval_reservation(&operation).test_unwrap(),
+            Some(expected_reservation(&operation, &set, state))
+        );
+    }
+}
+
+#[test]
+fn other_operations_cannot_claim_owned_hash_or_members_or_commit_the_wrong_set() {
+    let (_dir, path) = temp_sqlite_path("chio-approval-other-operation");
+    let store = SqliteApprovalStore::open(&path).test_unwrap();
+    let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).test_unwrap();
+    let operation = "11".repeat(32);
+    let other = "22".repeat(32);
+    let set = two_member_set();
+    assert!(matches!(
+        store.reserve_approval_set(&operation, &set),
+        Ok(ReserveOutcome::Created(_))
+    ));
+    let before = reservation_rows(&reader);
+    assert!(matches!(
+        store.commit_approval_reservation(&other, &set),
+        Err(ApprovalStoreError::NotFound(_))
+    ));
+    assert_eq!(reservation_rows(&reader), before);
+    for conflict in [
+        set.clone(),
+        approval_set("ee", &[("disjoint", "cc")], 2_000),
+        approval_set("ff", &[("token-a", "cc")], 2_000),
+        approval_set("ff", &[("disjoint", "aa")], 2_000),
+    ] {
+        let result = store.reserve_approval_set(&other, &conflict);
+        assert!(
+            matches!(result, Err(ApprovalStoreError::Replay(_))),
+            "{conflict:?}: {result:?}"
+        );
+        assert_eq!(reservation_rows(&reader), before);
+    }
+    let own_set = approval_set("ff", &[("disjoint", "cc")], 2_000);
+    assert!(matches!(
+        store.reserve_approval_set(&other, &own_set),
+        Ok(ReserveOutcome::Created(_))
+    ));
+    let before = reservation_rows(&reader);
+    assert!(matches!(
+        store.commit_approval_reservation(&other, &set),
+        Err(ApprovalStoreError::Replay(_))
+    ));
+    assert_eq!(reservation_rows(&reader), before);
+}
+
+#[test]
+fn cancelled_approval_reservation_stays_existing_and_cannot_commit_after_reopen() {
+    let (_dir, path) = temp_sqlite_path("chio-approval-cancelled");
+    let operation = "11".repeat(32);
+    let set = two_member_set();
+    let cancelled = expected_reservation(&operation, &set, ReplayReservationState::Cancelled);
+    {
+        let store = SqliteApprovalStore::open(&path).test_unwrap();
+        assert!(matches!(
+            store.reserve_approval_set(&operation, &set),
+            Ok(ReserveOutcome::Created(_))
+        ));
+        assert_eq!(
+            store.cancel_approval_reservation(&operation).test_unwrap(),
+            cancelled
+        );
+    }
+    let store = SqliteApprovalStore::open(&path).test_unwrap();
+    let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).test_unwrap();
+    let before = reservation_rows(&reader);
+    assert_eq!(
+        store.reserve_approval_set(&operation, &set).test_unwrap(),
+        ReserveOutcome::Existing(cancelled.clone())
+    );
+    assert!(matches!(
+        store.commit_approval_reservation(&operation, &set),
+        Err(ApprovalStoreError::Replay(_))
+    ));
+    assert!(matches!(
+        store.reserve_approval_set(&"22".repeat(32), &set),
+        Err(ApprovalStoreError::Replay(_))
+    ));
+    assert_eq!(
+        store.get_approval_reservation(&operation).test_unwrap(),
+        Some(cancelled)
+    );
+    assert_eq!(reservation_rows(&reader), before);
+}
+
 #[test]
 fn resolution_excludes_reservation_of_the_same_token_id() {
     let fixture = resolution_fixture();
@@ -336,13 +664,14 @@ fn resolution_excludes_reservation_of_the_same_token_digest() {
 #[test]
 fn reservation_of_the_same_token_id_excludes_resolution() {
     let fixture = resolution_fixture();
-    fixture
+    let outcome = fixture
         .store
         .reserve_approval_set(
             &"11".repeat(32),
             &operation_reservation("tok-a-1", &"dd".repeat(32)),
         )
         .test_unwrap();
+    assert!(matches!(outcome, ReserveOutcome::Created(_)));
 
     let err = fixture
         .store
@@ -359,13 +688,14 @@ fn reservation_of_the_same_token_id_excludes_resolution() {
 #[test]
 fn reservation_of_the_same_token_digest_excludes_resolution() {
     let fixture = resolution_fixture();
-    fixture
+    let outcome = fixture
         .store
         .reserve_approval_set(
             &"11".repeat(32),
             &operation_reservation("operation-token", &fixture.token_digest),
         )
         .test_unwrap();
+    assert!(matches!(outcome, ReserveOutcome::Created(_)));
 
     let err = fixture
         .store

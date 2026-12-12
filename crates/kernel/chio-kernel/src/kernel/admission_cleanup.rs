@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use super::active_response_operation_binding::ActiveResponseOperationAnchor;
+use super::active_response_operation_binding::{
+    derive_active_response_operation_request_binding_hash, ActiveResponseOperationAnchor,
+    ActiveResponseOperationSeed,
+};
 use super::approval_cleanup::approval_set_input_is_valid;
 use super::*;
 use crate::approval::{ApprovalSetReservationInput, ApprovalStore};
@@ -40,6 +43,72 @@ struct ActiveResponseApprovalCleanupPayload {
     approval_set: ApprovalSetReservationInput,
 }
 
+fn fresh_approval_action(
+    operation: &AdmissionOperation,
+    anchor: &ActiveResponseOperationAnchor,
+    approval_set: &ApprovalSetReservationInput,
+) -> Result<AdmissionCleanupAction, KernelError> {
+    if operation.kind() != AdmissionOperationKind::GovernedActiveResponse
+        || !matches!(
+            (operation.state(), operation.dispatch_state()),
+            (
+                AdmissionOperationState::Prepared | AdmissionOperationState::ApprovalReserved,
+                AdmissionDispatchState::NotStarted
+            ) | (
+                AdmissionOperationState::DispatchCommitted,
+                AdmissionDispatchState::Committed
+            )
+        )
+        || !anchor.is_valid()
+        || operation.coordinator_authority_id() != anchor.executor_authority_id.as_str()
+        || operation.authorization_capability_hash()
+            != anchor.authorization_capability_hash.as_str()
+        || !approval_set_input_is_valid(approval_set)
+        || operation.approval_set_hash() != Some(anchor.approval_set_hash.as_str())
+        || anchor.approval_set_hash != approval_set.approval_set_hash()
+    {
+        return Err(KernelError::Internal(
+            "invalid fresh approval anchor".to_string(),
+        ));
+    }
+    let binding = derive_active_response_operation_request_binding_hash(
+        ActiveResponseOperationSeed {
+            plan_hash: &anchor.plan_hash,
+            executor_authority_id: &anchor.executor_authority_id,
+            executor_authority_generation: anchor.executor_authority_generation,
+            authorization_capability_hash: &anchor.authorization_capability_hash,
+            governed_intent_hash: &anchor.governed_intent_hash,
+            approval_set_hash: &anchor.approval_set_hash,
+            admission_artifact_fingerprint: &anchor.admission_artifact_fingerprint,
+        },
+        operation.policy_hash(),
+    )?;
+    if binding != operation.request_binding_hash() {
+        return Err(KernelError::Internal(
+            "approval anchor does not match the original request binding".to_string(),
+        ));
+    }
+    let payload = ActiveResponseApprovalCleanupPayload {
+        schema: ACTIVE_RESPONSE_APPROVAL_CLEANUP_SCHEMA.to_string(),
+        operation_id: operation.operation_id().to_string(),
+        dispatch_anchor: anchor.clone(),
+        approval_set: approval_set.clone(),
+    };
+    AdmissionCleanupAction::pending(operation, AdmissionCleanupActionKind::Approval, &payload)
+        .map_err(KernelError::from)
+}
+
+fn has_exact_pending_approval(
+    store: &dyn AdmissionOperationStore,
+    expected: &AdmissionCleanupAction,
+) -> Result<bool, KernelError> {
+    let actions = store.load_cleanup_actions(expected.operation_id())?;
+    let mut approvals = actions
+        .iter()
+        .filter(|entry| entry.kind() == AdmissionCleanupActionKind::Approval);
+    Ok(approvals.next() == Some(expected) && approvals.next().is_none())
+}
+
 impl ChioKernel {
     pub(super) fn prepare_current_admission_authority_replacement(
         &self,
@@ -61,6 +130,71 @@ impl ChioKernel {
             return Err(KernelError::Internal(format!(
                 "admission authority replacement would strand {unresolved} unresolved governed active-response operations"
             )));
+        }
+        Ok(())
+    }
+
+    /// The in-memory caller must already own the fresh operation. Matching an
+    /// existing journal entry never creates that ownership.
+    pub(super) fn journal_fresh_active_response_operation_anchor(
+        &self,
+        operation: &AdmissionOperation,
+        candidate: ActiveResponseOperationAnchor,
+        approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ActiveResponseOperationAnchor, ActiveResponseOperationAnchorJournalError> {
+        use ActiveResponseOperationAnchorJournalError::{Conflict, Kernel};
+        if operation.state() != AdmissionOperationState::Prepared
+            || operation.dispatch_state() != AdmissionDispatchState::NotStarted
+        {
+            return Err(Conflict);
+        }
+        let action = fresh_approval_action(operation, &candidate, approval_set).map_err(Kernel)?;
+        let store = self.admission_operation_store.as_ref().ok_or_else(|| {
+            Kernel(KernelError::Internal(
+                "durable admission operation store is unavailable".to_string(),
+            ))
+        })?;
+        let existing = store
+            .load_cleanup_actions(operation.operation_id())
+            .map_err(KernelError::from)
+            .map_err(Kernel)?;
+        if existing
+            .iter()
+            .any(|entry| entry.kind() == AdmissionCleanupActionKind::Approval)
+        {
+            return Err(Conflict);
+        }
+        // No readback can turn an uncertain insert into a confirmed creation.
+        let outcome = store
+            .create_cleanup_action(action.clone())
+            .map_err(KernelError::from)
+            .map_err(Kernel)?;
+        if !matches!(outcome, AdmissionCleanupActionCreateOutcome::Created(retained) if retained == action)
+        {
+            return Err(Conflict);
+        }
+        if !has_exact_pending_approval(store.as_ref(), &action).map_err(Kernel)? {
+            return Err(Conflict);
+        }
+        Ok(candidate)
+    }
+
+    /// Recheck the original bytes, including authorization time, approval
+    /// members and deadline. A claimed or completed cleanup action is not fresh.
+    pub(super) fn require_fresh_active_response_anchor(
+        &self,
+        operation: &AdmissionOperation,
+        anchor: &ActiveResponseOperationAnchor,
+        approval_set: &ApprovalSetReservationInput,
+    ) -> Result<(), KernelError> {
+        let expected = fresh_approval_action(operation, anchor, approval_set)?;
+        let store = self.admission_operation_store.as_deref().ok_or_else(|| {
+            KernelError::Internal("durable admission operation store is unavailable".to_string())
+        })?;
+        if !has_exact_pending_approval(store, &expected)? {
+            return Err(KernelError::Internal(
+                "governed approval anchor differs from the original pending action".to_string(),
+            ));
         }
         Ok(())
     }
@@ -645,21 +779,26 @@ impl ChioKernel {
                 }
             },
             AdmissionOperationState::DispatchCommitted => {
-                let committed =
-                    match reservation.state() {
-                        ReplayReservationState::Committed => reservation,
-                        ReplayReservationState::Cancelled => return Err(KernelError::Internal(
+                let committed = match reservation.state() {
+                    ReplayReservationState::Committed => reservation,
+                    ReplayReservationState::Cancelled => {
+                        return Err(KernelError::Internal(
                             "governed active-response dispatch commitment has a cancelled approval"
                                 .to_string(),
-                        )),
-                        ReplayReservationState::Reserved => store
-                            .commit_approval_reservation(operation.operation_id())
-                            .map_err(|error| {
-                                KernelError::Internal(format!(
-                                    "governed active-response approval commit failed: {error}"
-                                ))
-                            })?,
-                    };
+                        ))
+                    }
+                    ReplayReservationState::Reserved => store
+                        .commit_approval_reservation(
+                            operation.operation_id(),
+                            &payload.approval_set,
+                        )
+                        .map(crate::approval::ApprovalReservationCommitOutcome::into_reservation)
+                        .map_err(|error| {
+                            KernelError::Internal(format!(
+                                "governed active-response approval commit failed: {error}"
+                            ))
+                        })?,
+                };
                 if committed.operation_id() != operation.operation_id()
                     || committed.approval_set() != &payload.approval_set
                     || committed.state() != ReplayReservationState::Committed

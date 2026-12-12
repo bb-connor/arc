@@ -396,6 +396,44 @@ pub struct ApprovalReservation {
     state: ReplayReservationState,
 }
 
+/// Only the transaction that inserted the complete reservation may return
+/// `Created`. An identical retry is `Existing`, including terminal tombstones.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum ApprovalReservationCreateOutcome {
+    Created(ApprovalReservation),
+    Existing(ApprovalReservation),
+}
+
+impl ApprovalReservationCreateOutcome {
+    /// Discard creation ownership only for idempotent reconciliation.
+    #[must_use]
+    pub fn into_reservation(self) -> ApprovalReservation {
+        match self {
+            Self::Created(row) | Self::Existing(row) => row,
+        }
+    }
+}
+
+/// `Applied` proves this call committed the exact reserved set. A previous
+/// commit is useful for reconciliation but cannot authorize fresh execution.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum ApprovalReservationCommitOutcome {
+    Applied(ApprovalReservation),
+    Existing(ApprovalReservation),
+}
+
+impl ApprovalReservationCommitOutcome {
+    /// Discard transition ownership only for idempotent reconciliation.
+    #[must_use]
+    pub fn into_reservation(self) -> ApprovalReservation {
+        match self {
+            Self::Applied(row) | Self::Existing(row) => row,
+        }
+    }
+}
+
 impl ApprovalReservation {
     pub fn new(
         operation_id: String,
@@ -593,23 +631,32 @@ pub trait ApprovalStore: Send + Sync {
 
     /// Fetch the resolution record for a previously resolved approval.
     fn get_resolution(&self, id: &str) -> Result<Option<ResolvedApproval>, ApprovalStoreError>;
+
+    /// Whether reserve and commit classify their own writes atomically.
+    /// A durability profile alone does not establish these semantics.
+    fn supports_classified_approval_reservations(&self) -> bool {
+        false
+    }
+
     /// Atomically bind a normalized approval-token digest set to an operation.
-    /// The default fails closed so operation-owned callers never fall back to
-    /// the pending-request resolution ledger.
+    /// A failed or uncertain write never establishes creation ownership.
     fn reserve_approval_set(
         &self,
         _operation_id: &str,
         _approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
         Err(ApprovalStoreError::Backend(
             "operation-owned approval reservations are unavailable".to_string(),
         ))
     }
 
+    /// Match the operation, digest, ordered members and deadline in the same
+    /// transaction as the state change, including on an idempotent retry.
     fn commit_approval_reservation(
         &self,
         _operation_id: &str,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+        _approval_set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
         Err(ApprovalStoreError::Backend(
             "operation-owned approval reservations are unavailable".to_string(),
         ))

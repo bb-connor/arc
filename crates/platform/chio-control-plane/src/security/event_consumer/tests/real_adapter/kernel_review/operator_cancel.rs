@@ -420,11 +420,15 @@ impl ApprovalStore for SubstitutedApprovalBinding {
     fn get_resolution(&self, id: &str) -> Result<Option<ResolvedApproval>, ApprovalStoreError> {
         self.inner.get_resolution(id)
     }
+    fn supports_classified_approval_reservations(&self) -> bool {
+        self.inner.supports_classified_approval_reservations()
+    }
     fn commit_approval_reservation(
         &self,
         id: &str,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
-        self.inner.commit_approval_reservation(id)
+        set: &ApprovalSetReservationInput,
+    ) -> Result<ApprovalReservationCommitOutcome, ApprovalStoreError> {
+        self.inner.commit_approval_reservation(id, set)
     }
     fn cancel_approval_reservation(
         &self,
@@ -436,7 +440,7 @@ impl ApprovalStore for SubstitutedApprovalBinding {
         &self,
         id: &str,
         set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservation, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
         self.inner.reserve_approval_set(id, set)
     }
     fn get_approval_reservation(
