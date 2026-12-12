@@ -322,6 +322,8 @@ jobs:
           bash scripts/run-exact-cargo-test-inventory.sh \
             --label "Generated Rust primitive fixtures" --expected \
             generated_rust_shapes_parse_reject_and_round_trip_shared_fixtures \
+            placeholder_case_signatures_are_refused \
+            protocol_primitives_receipt_cases_are_current \
             -- cargo test --locked -p chio-core-types --test protocol_primitives_generated
 
       - name: Exact threshold reservation qualification
@@ -440,8 +442,8 @@ jobs:
           export RUST_TEST_THREADS=1
           bash scripts/run-exact-cargo-test-inventory.sh \
             --label "Kernel caller execution" --expected \
-            a_nonce_of_an_unreserved_operation_cannot_reconcile \
-            a_report_for_other_arguments_is_refused_and_keeps_the_reservation \
+            a_nonce_of_an_unreserved_operation_cannot_start \
+            a_start_for_other_arguments_is_refused_and_keeps_the_reservation \
             a_second_reservation_is_bounded_by_the_shared_budget \
             an_expired_caller_reservation_is_compensated_by_startup_recovery \
             authenticated::authenticated_report_finalizes_after_expiry_and_restart_without_readmission \
@@ -460,7 +462,7 @@ jobs:
             delegated_share::boundaries::an_out_of_band_terminal_edit_cannot_hide_a_live_caller_share \
             delegated_share::boundaries::concurrent_siblings_cannot_oversubscribe_and_denied_claims_do_not_leak \
             delegated_share::caller_share_snapshot_is_complete_scoped_and_fenced \
-            delegated_share::outcome_unknown::an_unknown_caller_outcome_retains_its_share_and_capture_after_restart_and_expiry \
+            delegated_share::outcome_unknown::an_unreported_caller_dispatch_retains_its_share_and_capture_after_restart_and_expiry \
             delegated_share::pending::a_later_funded_sibling_cannot_displace_an_existing_caller_owner \
             delegated_share::pending::an_interrupted_funded_caller_is_compensated_without_displacing_a_reserved_owner \
             delegated_share::restart_preserves_the_delegated_share_of_a_live_caller_reservation \
