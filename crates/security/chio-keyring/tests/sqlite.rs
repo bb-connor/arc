@@ -847,6 +847,111 @@ fn open_operator_store(path: &std::path::Path, fixture: &Fixture) -> SqliteKeyLo
 }
 
 #[test]
+fn pending_checkpoint_rejects_equivalent_hash_spellings_before_retry_or_signing() {
+    struct CountedOperator {
+        key: Arc<Keypair>,
+        calls: AtomicU64,
+    }
+
+    impl Signer for CountedOperator {
+        fn public_key(&self) -> CoreResult<PublicKey> {
+            Ok(self.key.public_key())
+        }
+
+        fn sign(&self, message: SigningMessage<'_>) -> CoreResult<SigningOutcome> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Signer::sign(self.key.as_ref(), message)
+        }
+    }
+
+    fn refused<T>(result: core::result::Result<T, KeyringError>) {
+        assert!(matches!(
+            result,
+            Err(KeyringError::StateInvariant(
+                "stored checkpoint hash is not canonical"
+            ))
+        ));
+    }
+
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "checkpoint-hash-spelling.sqlite");
+    let fixture = Fixture::new();
+    let store = open_operator_store(&path, &fixture);
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    let first = store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let hash = first.checkpoint_hash().test_unwrap();
+    let canonical = hash.to_string();
+    let checkpoints = store.load_checkpoints().test_unwrap();
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].stage, CheckpointStage::Pending);
+    assert!(checkpoints[0].checkpoint.witness_signatures.is_empty());
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    let head = store.head().test_unwrap();
+
+    let counter = Arc::new(CountedOperator {
+        key: key(10),
+        calls: AtomicU64::new(0),
+    });
+    let operator = RoleSigner::new(AuthorityRole::KeyLogOperator, counter.clone());
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    let replace = |before: &str, after: &str| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_checkpoints SET checkpoint_hash = ?1
+                 WHERE checkpoint_sequence = 0 AND checkpoint_hash = ?2",
+                [after, before],
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+
+    // The hash parser accepts both spellings. SQLite witness lookups require
+    // the canonical key even before the first witness has signed.
+    let bare = hash.to_hex();
+    let uppercase = format!("0x{}", bare.to_ascii_uppercase());
+    for spelling in [bare, uppercase] {
+        assert_ne!(spelling, canonical);
+        assert_eq!(
+            chio_core_types::Hash::from_hex(&spelling).test_unwrap(),
+            hash
+        );
+        replace(&canonical, &spelling);
+        refused(store.load_checkpoints());
+        refused(store.head_pin());
+        refused(store.append_event(&genesis, &operator));
+        refused(store.append_event(&rotation, &operator));
+        assert_eq!(counter.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(store.head().test_unwrap(), head);
+        assert_eq!(store.load_events().test_unwrap(), vec![genesis.clone()]);
+
+        replace(&spelling, &canonical);
+        assert_eq!(store.load_checkpoints().test_unwrap(), checkpoints);
+        assert_eq!(store.load_enterprise_receipts().test_unwrap(), receipts);
+        assert_eq!(store.append_event(&genesis, &operator).test_unwrap(), first);
+        assert_eq!(counter.calls.load(Ordering::SeqCst), 0);
+    }
+    let next = store.append_event(&rotation, &operator).test_unwrap();
+    // Only the new checkpoint and its pending receipt require signatures.
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 2);
+    drop(db);
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(
+        reopened.append_event(&rotation, &operator).test_unwrap(),
+        next
+    );
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        reopened.load_events().test_unwrap(),
+        vec![genesis, rotation]
+    );
+}
+
+#[test]
 fn append_refuses_ignored_writes_and_retries_from_an_empty_journal() {
     let directory = private_tempdir().test_unwrap();
     let path = trusted_temp_path(&directory, "ignored-append.sqlite");

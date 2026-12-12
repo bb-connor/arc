@@ -577,6 +577,13 @@ fn decode_stored_checkpoint(
     ))?;
     let body = KeyLogCheckpointBody::from_canonical_bytes(&canonical_body)?;
     let checkpoint_hash_value = Hash::from_hex(&checkpoint_hash)?;
+    // Witness lookup and journal replay use the canonical, prefixed spelling.
+    // Reject alternate database keys before performing either operation.
+    if checkpoint_hash_value.to_string() != checkpoint_hash {
+        return Err(KeyringError::StateInvariant(
+            "stored checkpoint hash is not canonical",
+        ));
+    }
     let mut checkpoint = SignedKeyLogCheckpoint {
         body,
         operator_key_id: KeyId::from_hex(&operator_key_id)?,
