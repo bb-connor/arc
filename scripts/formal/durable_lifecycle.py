@@ -10,6 +10,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 FIXTURE_SIGNER = "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
 SCENARIOS = {"happy", "effect_ack_loss", "receipt_ack_loss"}
+SIGNING_WRAPPER_PREFIX = b"chio.signing-wrapper.v1\0"
+RECEIPT_SCHEMA_ID = b"chio.receipt.v1"
 
 
 def require(condition, message):
@@ -35,14 +37,24 @@ def canonical_fixture(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def receipt_signing_wrapper(signing_body):
+    """The 88 bytes a receipt signature covers (spec/PROTOCOL.md section 4.5,
+    `SigningWrapper::new` in chio-core-types): prefix, SHA-256 of the schema
+    id, SHA-256 of the canonical `ChioReceiptSigningBody`."""
+    return (SIGNING_WRAPPER_PREFIX + hashlib.sha256(RECEIPT_SCHEMA_ID).digest()
+            + hashlib.sha256(signing_body).digest())
+
+
 def signed_receipt(entry, evidence_id):
-    require(set(entry) == {"signing_bytes", "signature"}, "unexpected receipt fields")
-    raw = bytes.fromhex(entry["signing_bytes"])
+    require(set(entry) == {"signed_bytes", "signing_body", "signature"}, "unexpected receipt fields")
+    signed_bytes = bytes.fromhex(entry["signed_bytes"])
     try:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(FIXTURE_SIGNER)).verify(
-            bytes.fromhex(entry["signature"]), raw)
+            bytes.fromhex(entry["signature"]), signed_bytes)
     except InvalidSignature as error:
         raise ValueError("invalid receipt signature") from error
+    raw = bytes.fromhex(entry["signing_body"])
+    require(receipt_signing_wrapper(raw) == signed_bytes, "receipt wrapper does not cover the signing body")
     signed = json.loads(raw)
     require(canonical_fixture(signed) == raw, "noncanonical receipt signing bytes")
     outer = signed["body"]
