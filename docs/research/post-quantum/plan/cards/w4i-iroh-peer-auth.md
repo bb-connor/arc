@@ -20,7 +20,9 @@ The parent `cd7a9815a1` still resolves 12 banned names in each of the root and C
 
 The child drops only obsolete Vet exemptions for `num_threads 0.1.7` and `postcard-derive 0.2.2`. Lead recorded frozen Vet success. The saved advisory check still failed with 57 findings. All 23 Hickory findings dropped with Iroh, so keep the main-only Hickory update out of this graph. The removed Curve25519 release candidate shared an advisory with retained `curve25519-dalek 4.1.3`.
 
-**Integration hold.** The child has 119 duplicate names against 138 in `scripts/cargo-deny-duplicate-baseline.txt`. Nineteen names leave the duplicate set and four rows shrink (`base16ct`, `der`, `pkcs8`, `spki`). Review the final inventory with the lock owner. Preserve A8AJ and A8AE-1 edges, verify any retained Smithy updates separately and reconcile the security runner digest only on the integrated lock.
+**Duplicate inventory corrected locally.** Child `6e50d02eab` changes only `scripts/cargo-deny-duplicate-baseline.txt`. W4C reconstructed all 119 rows byte for byte. Of 138 original names, 19 now have one locked version and four rows shrink (`base16ct`, `der`, `pkcs8`, `spki`). The saved bans check passed with three skip warnings for `toml_edit` and `syn`. Advisory failures remain separate.
+
+**Rehearsal only.** Both recorded combinations of W4i, W1x, A8AJ and A8AE-1 yield tree `64189963a98da98e8054e1b79717a4465ae20773`. W4C resolved every dependency in all six locks. Their package identities and edges match the pruned graph plus the additions from `6bff09ab55` against main. No Iroh package returned. The corrected duplicate inventory still applies. Keep any Smithy update separate and require fresh integrated tests and security digest review.
 
 The deletion parent lacks the B3 support file `tests/support/pending_body_freeze.rs` in chio-core-types. On integration remove the peer-auth id from both pending lists and the catalog in one change. Require the W7 SDK negative controls and complete registry parity. Never fabricate a peer-auth body to satisfy generation.
 
