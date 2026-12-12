@@ -106,6 +106,29 @@ does not enable delegation. A nonempty delegation chain, a carried key
 table or a required chain binding triggers refusal. Require an independent
 full-chain verifier before accepting delegated Kubernetes requests.
 
+### Shared capability restriction cases
+
+The Python checker, portable kernel and Kubernetes webhook have different
+responsibilities. Their candidate tests use the same 30 cases in
+`tests/bindings/vectors/capability/restrictions-v1.json`, covering 11
+restriction members. Read the expected outcome for the actual consumer.
+
+| Candidate and source test | Expected behavior |
+| --- | --- |
+| Python `9f1778c56f`, `sdks/python/chio-py/tests/test_vectors.py`, `test_checker_reports_restrictions_not_evaluated` | Report signature, time, chain shape and unchecked restrictions separately. A forged link or wrong final delegatee fails the chain check even when the token signature verifies. |
+| Portable kernel `32cd20d7a6`, `crates/kernel/chio-kernel-core/tests/restrictions.rs`, `portable_restriction_vectors` | Allow the baseline and the argument-size case with an empty object. Deny the oversized request. Require sibling budget accounting for delegation, including an implicit whole-parent share. |
+| Webhook `3e9c78b0d9`, `sdks/k8s/webhooks/restrictions_test.go`, `TestWebhookRestrictionVectors` | Accept the unrestricted baseline only. Reject the other 29 cases, including the size constraint that the portable kernel can enforce. |
+
+The Python candidate uses `verify_capability(token, now, max_delegation_depth=None)`.
+Its second argument is time in Unix seconds. It reports
+`restrictions_not_evaluated` once per active member across grants. An
+empty list cannot establish issuer trust, revocation freshness or
+permission to execute. The webhook candidate refuses a nonempty chain.
+Keep delegated admission closed pending independent full-chain checks.
+
+These candidates exercise the earlier wire format. Replay the cases
+against the integrated suite before claiming ABI 2 or SDK conformance.
+
 ### Signed manifests (`chio.manifest.v1`)
 
 Require a configured server identity and an independent Manifest role
