@@ -1186,6 +1186,29 @@ fn federation_identity_signs_the_two_federation_policy_schemas() {
 }
 
 #[test]
+fn federation_identity_signs_the_federated_delegation_policy() {
+    assert!(signs(
+        AuthorityRole::FederationIdentity,
+        "chio.federated-delegation-policy.v1"
+    ));
+}
+
+#[test]
+fn capability_role_refuses_the_federated_delegation_policy() {
+    assert!(!signs(
+        AuthorityRole::Capability,
+        "chio.federated-delegation-policy.v1"
+    ));
+}
+
+#[test]
+fn revocation_role_signs_the_passport_revocation_root_and_capability_role_refuses_it() {
+    let schema_id = "chio.trust.passport-revocation-root.v1";
+    assert!(signs(AuthorityRole::Revocation, schema_id));
+    assert!(!signs(AuthorityRole::Capability, schema_id));
+}
+
+#[test]
 fn subject_signs_passport_presentation_responses_and_verifier_policy() {
     for schema_id in [
         "chio.agent-passport-presentation-response.v1",
