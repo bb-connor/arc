@@ -597,9 +597,9 @@ where
 
 /// Validate that a single attenuation step is a TRUE narrowing of the parent.
 ///
-/// Each step is checked reduce-only against the parent capability's scope and
-/// expiry. A step that would widen the parent (raise a cap, target a tool the
-/// parent never held, or extend expiry) is rejected with
+/// Check the parent scope and, when an authenticated parent token is
+/// available, its expiry. Raising a cap, targeting a tool the parent
+/// never held, or extending a known parent expiry returns
 /// [`Error::AttenuationViolation`]. Removing tools, removing operations, and
 /// adding constraints are narrowings by construction, but the targeted grant
 /// must still exist in the parent so a step cannot smuggle in fresh authority.
@@ -609,7 +609,7 @@ where
 /// grant that legitimately holds the targeted operation or cost cap.
 fn validate_attenuation_step(
     parent_scope: &ChioScope,
-    parent_expires_at: u64,
+    parent_expires_at: Option<u64>,
     step: &Attenuation,
 ) -> Result<()> {
     match step {
@@ -704,6 +704,11 @@ fn validate_attenuation_step(
             },
         ),
         Attenuation::ShortenExpiry { new_expires_at } => {
+            // A scope witness carries no parent lifetime. The child must
+            // still honor this bound even when the parent token is absent.
+            let Some(parent_expires_at) = parent_expires_at else {
+                return Ok(());
+            };
             if *new_expires_at > parent_expires_at {
                 return Err(Error::AttenuationViolation {
                     reason: format!(
@@ -741,7 +746,32 @@ fn validate_attenuation_steps(
     steps: &[Attenuation],
 ) -> Result<()> {
     for step in steps {
-        validate_attenuation_step(parent_scope, parent_expires_at, step)?;
+        validate_attenuation_step(parent_scope, Some(parent_expires_at), step)?;
+    }
+    Ok(())
+}
+
+/// Check an authenticated parent's own declarations before using its grants.
+/// This is separate from verifying the issuer signature on the envelope.
+pub(super) fn validate_parent_declarations(parent: &CapabilityToken) -> Result<()> {
+    validate_steps_reflected_in_child(
+        &parent.scope,
+        parent.expires_at,
+        parent.scope_attenuations.as_deref().unwrap_or_default(),
+    )
+}
+
+/// Check the scope side of both declarations after binding a one-hop proof
+/// to its signed predecessor. A witness is no substitute for root trust.
+pub(super) fn validate_linked_scope(
+    parent: &ChioScope,
+    child: &ChioScope,
+    link_steps: &[Attenuation],
+    token_steps: &[Attenuation],
+) -> Result<()> {
+    validate_delegable_attenuation(parent, child)?;
+    for step in link_steps.iter().chain(token_steps) {
+        validate_attenuation_step(parent, None, step)?;
     }
     Ok(())
 }
@@ -1053,6 +1083,16 @@ pub fn validate_attenuation_proof(
     child_hash: &ScopeHash,
     witness: &AttenuationWitness,
 ) -> Result<()> {
+    verified_witness_parent(parent_hash, child_hash, witness).map(|_| ())
+}
+
+/// Return the same canonical parent checked by generic witness validation
+/// so linked issuance can enforce delegation without decoding it again.
+pub(super) fn verified_witness_parent(
+    parent_hash: &ScopeHash,
+    child_hash: &ScopeHash,
+    witness: &AttenuationWitness,
+) -> Result<ChioScope> {
     let computed_parent_hash = sha256_hex(witness.normalized_parent_scope.as_bytes());
     if &computed_parent_hash != parent_hash {
         return Err(Error::AttenuationViolation {
@@ -1093,7 +1133,7 @@ pub fn validate_attenuation_proof(
                 .to_string(),
         });
     }
-    Ok(())
+    Ok(parent_scope)
 }
 
 pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioScope) -> Result<()> {
@@ -1186,6 +1226,7 @@ impl DelegationParent<'_> {
         if !parent.verify_signature(issuer_key)? {
             return Err(Error::SignatureVerificationFailed);
         }
+        validate_parent_declarations(parent)?;
         let authorized_scope = scope_hash(&parent.scope)?;
         if parent.requires_chain_binding() {
             validate_delegation_chain_with_trust_root(

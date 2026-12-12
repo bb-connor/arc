@@ -12,7 +12,8 @@ use crate::crypto::{
 use crate::error::{Error, Result};
 
 use super::attenuation::{
-    scope_hash, validate_delegable_attenuation, validate_delegation_chain, ScopeHash,
+    scope_hash, validate_delegable_attenuation, validate_delegation_chain,
+    validate_parent_declarations, ScopeHash,
 };
 use super::cumulative_approval::validate_delegable_scope;
 use super::scope::ChioScope;
@@ -417,6 +418,7 @@ fn verify_direct(
     if issuer.id() != token.issuer {
         return Err(violation("aggregate capability root issuer is not trusted"));
     }
+    validate_parent_declarations(token)?;
     let Some(budget) = token.aggregate_invocation_budget.as_ref() else {
         return Ok(None);
     };
@@ -481,6 +483,11 @@ fn verify_descendant(
         return Err(violation(
             "first delegation link scope hash does not match the authenticated root token",
         ));
+    }
+    // A valid subset witness can name a different parent from the signed
+    // predecessor. Bind it even when this verifier will return no budget.
+    if token.attenuation_proof.is_some() {
+        token.validate_chain_binding(&root_scope_hash)?;
     }
     if first.timestamp < root.issued_at || first.timestamp >= root.expires_at {
         return Err(violation(

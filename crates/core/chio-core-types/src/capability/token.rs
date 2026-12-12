@@ -19,8 +19,8 @@ use super::aggregate_invocation::{
 };
 use super::attenuation::{
     scope_hash, validate_attenuation_proof, validate_delegation_chain, validate_delegation_keys,
-    validate_steps_reflected_in_child, verify_attenuation_witness, Attenuation, AttenuationProof,
-    AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
+    validate_linked_scope, validate_steps_reflected_in_child, verified_witness_parent, Attenuation,
+    AttenuationProof, AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
 use super::cumulative_approval::{
@@ -310,6 +310,13 @@ enum Issuance<'a> {
 impl CapabilityTokenSigningBody {
     // Use the same structural checks before signing and after decoding.
     fn validate_schema(&self, keys: Option<&KeySet>) -> Result<()> {
+        self.validate_schema_and_proof(keys).map(|_| ())
+    }
+
+    fn validate_schema_and_proof(
+        &self,
+        keys: Option<&KeySet>,
+    ) -> Result<Option<(&AttenuationProof, ChioScope)>> {
         ensure_schema_matches(&self.schema, CHIO_CAPABILITY_SCHEMA, "capability token")?;
         validate_delegation_keys(&self.body.delegation_chain, &self.body.issuer, keys)?;
         validate_aggregate_budget_shape(
@@ -422,19 +429,20 @@ impl CapabilityTokenSigningBody {
                         .to_string(),
                 });
             }
-            verify_attenuation_witness(
+            let parent = verified_witness_parent(
                 &proof.parent_scope_hash,
                 &proof.child_scope_hash,
                 &proof.normalized_subset_proof,
             )?;
+            return Ok(Some((proof, parent)));
         }
-        Ok(())
+        Ok(None)
     }
 
     // These are local issuance checks. A signed hop does not establish the
     // authority of the upstream root or replace independent admission.
     fn validate_issuance(&self, keys: Option<&KeySet>, issuance: Issuance<'_>) -> Result<()> {
-        self.validate_schema(keys)?;
+        let checked_proof = self.validate_schema_and_proof(keys)?;
         // Token declarations also apply to direct attenuated issuance.
         if let Some(steps) = &self.scope_attenuations {
             validate_steps_reflected_in_child(&self.body.scope, self.body.expires_at, steps)?;
@@ -473,7 +481,7 @@ impl CapabilityTokenSigningBody {
         if let Issuance::CumulativeDescendant(parent) = issuance {
             validate_first_hop_issuance(&self.body, parent)?;
         }
-        if let Some(proof) = &self.attenuation_proof {
+        if let Some((proof, parent)) = checked_proof {
             validate_predecessor(proof, last)?;
             // The delegator and issuer can declare different reductions.
             // The child must honor both sets, including expiry bounds.
@@ -481,6 +489,12 @@ impl CapabilityTokenSigningBody {
                 &self.body.scope,
                 self.body.expires_at,
                 &last.attenuations,
+            )?;
+            validate_linked_scope(
+                &parent,
+                &self.body.scope,
+                &last.attenuations,
+                self.scope_attenuations.as_deref().unwrap_or_default(),
             )?;
         } else if matches!(issuance, Issuance::Ordinary) {
             // Without a witness or authenticated parent, every hop must be a plain pass-through. This

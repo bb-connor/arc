@@ -13,7 +13,8 @@ use crate::error::{Error, Result};
 
 use super::attenuation::{
     scope_hash, validate_delegable_attenuation_with, validate_delegation_chain,
-    validate_first_hop_declarations, Attenuation, DelegationParent, ScopeHash,
+    validate_first_hop_declarations, validate_parent_declarations, Attenuation, DelegationParent,
+    ScopeHash,
 };
 use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
 use super::token::{CapabilityToken, CapabilityTokenBody};
@@ -611,6 +612,9 @@ fn verified_direct(
     if issuer.id() != token.issuer {
         return Err(violation("cumulative approval root issuer is not trusted"));
     }
+    // Both direct admission and descendant verification authenticate this root.
+    // A valid signature alone does not enforce its declared reductions.
+    validate_parent_declarations(token)?;
     project_verified(token)
 }
 

@@ -10,7 +10,7 @@ use super::aggregate_invocation::{
 };
 use super::attenuation::{
     compute_attenuation_witness, delegate, scope_hash, validate_delegation_chain_with_trust_root,
-    AttenuationProof, DelegationLink, DelegationLinkBody, DelegationParent,
+    Attenuation, AttenuationProof, DelegationLink, DelegationLinkBody, DelegationParent,
 };
 use super::scope::{ChioScope, Operation, PromptGrant, ResourceGrant, ToolGrant};
 use super::tests::{capability_signer, delegator_keys, subject_signer};
@@ -400,6 +400,154 @@ fn aggregate_invocation_family_root_and_descendant_share_owner() -> TestResult {
         root_verified.max_invocations,
         child_verified.max_invocations
     );
+    Ok(())
+}
+
+fn signed_delegation_pair(
+    issuer: &Arc<Keypair>,
+    family: bool,
+) -> crate::error::Result<(CapabilityToken, CapabilityToken)> {
+    let subject = Arc::new(Keypair::generate());
+    let delegatee = Keypair::generate().public_key();
+    let root = if family {
+        signed_family_root("cap-bound-root", issuer, &subject, 9)?
+    } else {
+        CapabilityToken::sign(
+            token_body(
+                "cap-ordinary-root",
+                &issuer.public_key(),
+                &subject.public_key(),
+                tool_scope(true),
+            ),
+            &capability_signer(issuer),
+        )?
+    };
+    let marker = root
+        .aggregate_invocation_budget
+        .as_ref()
+        .and_then(|budget| budget.root_binding.as_ref())
+        .map(AggregateBudgetRootBinding::delegation_marker)
+        .transpose()?;
+    let link = signed_link(&root, &subject, &delegatee, marker)?;
+    let child = descendant(
+        "cap-bound-child",
+        &root.scope,
+        issuer,
+        &subject.public_key(),
+        &delegatee,
+        link,
+        root.aggregate_invocation_budget.clone(),
+    )?;
+    Ok((root, child))
+}
+
+fn reject_foreign_proof_parent(family: bool) -> TestResult {
+    let issuer = Arc::new(Keypair::generate());
+    let pins = [issuer.public_key()];
+    let (root, child) = signed_delegation_pair(&issuer, family)?;
+    let expected = verify_aggregate_invocation_budget(&root, &pins, None)?;
+    assert_eq!(expected.is_some(), family);
+    assert_eq!(
+        verify_aggregate_invocation_budget(&child, &pins, Some(&root))?,
+        expected
+    );
+
+    // Recompute a valid witness under a broader, delegable parent. Preserve
+    // the actual leaf scope, signed link, family marker and root binding.
+    let mut other = tool_scope(true);
+    other.grants[0].server_id = "*".to_string();
+    let other_hash = scope_hash(&other)?;
+    let actual_hash = scope_hash(&tool_scope(true))?;
+    assert_ne!(other_hash, actual_hash);
+    let mut changed = child.clone();
+    let proof = changed
+        .attenuation_proof
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("missing child proof"))?;
+    let mut witness = compute_attenuation_witness(&other, &child.scope)?;
+    witness.aggregate_budget = proof.normalized_subset_proof.aggregate_budget.clone();
+    proof.parent_scope_hash = other_hash.clone();
+    proof.normalized_subset_proof = witness;
+    resign_outer(&mut changed, &issuer)?;
+    assert!(changed.verify_signature(&pins[0])?);
+    assert_eq!(
+        canonical_json_bytes(&child.body())?,
+        canonical_json_bytes(&changed.body())?
+    );
+    validate_delegation_chain_with_trust_root(
+        &changed.delegation_chain,
+        Some(1),
+        &actual_hash,
+        &changed.issuer,
+        changed.keys.as_ref(),
+    )?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&changed, &pins, Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == format!(
+            "chain-binding violation: attenuation_proof.parent_scope_hash {other_hash} does not match last delegation link scope_hash {actual_hash}"
+        )
+    ));
+    Ok(())
+}
+
+#[test]
+fn aggregate_invocation_rejects_foreign_proof_parent_without_budget() -> TestResult {
+    reject_foreign_proof_parent(false)
+}
+
+#[test]
+fn aggregate_invocation_rejects_foreign_proof_parent_with_family_budget() -> TestResult {
+    reject_foreign_proof_parent(true)
+}
+
+#[test]
+fn aggregate_invocation_checks_declared_expiry_on_direct_and_inherited_family() -> TestResult {
+    let issuer = Arc::new(Keypair::generate());
+    let pins = [issuer.public_key()];
+    let (root, child) = signed_delegation_pair(&issuer, true)?;
+    let mut parent = CapabilityToken::sign_attenuated(
+        CapabilityTokenAttenuationBody {
+            body: root.body(),
+            caveats: vec![],
+            scope_attenuations: vec![Attenuation::ShortenExpiry {
+                new_expires_at: root.expires_at,
+            }],
+            attenuation_proof: AttenuationProof {
+                parent_scope_hash: scope_hash(&tool_scope(true))?,
+                child_scope_hash: scope_hash(&root.scope)?,
+                normalized_subset_proof: compute_attenuation_witness(
+                    &tool_scope(true),
+                    &root.scope,
+                )?,
+            },
+            budget_share_bps: None,
+        },
+        &capability_signer(&issuer),
+    )?;
+    let owner = verify_aggregate_invocation_budget(&parent, &pins, None)?;
+    assert!(owner.is_some());
+    assert_eq!(
+        verify_aggregate_invocation_budget(&child, &pins, Some(&parent))?,
+        owner
+    );
+
+    // Only the declaration changes. The signed family still expires at
+    // 1000 and the existing child link remains valid at 200.
+    parent.scope_attenuations = Some(vec![Attenuation::ShortenExpiry {
+        new_expires_at: 150,
+    }]);
+    resign_outer(&mut parent, &issuer)?;
+    assert!(parent.verify_signature(&pins[0])?);
+    for admission in [
+        verify_aggregate_invocation_budget(&parent, &pins, None),
+        verify_aggregate_invocation_budget(&child, &pins, Some(&parent)),
+    ] {
+        assert!(matches!(
+            admission,
+            Err(Error::AttenuationViolation { reason })
+                if reason == "declared ShortenExpiry step (150) is not reflected in the child; child expires_at 1000 is later than the declared bound"
+        ));
+    }
     Ok(())
 }
 

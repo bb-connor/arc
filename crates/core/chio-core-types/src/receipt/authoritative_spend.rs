@@ -221,6 +221,7 @@ pub fn is_authoritative_spend_receipt(
     let linked_nonce_id = budget
         .execution_nonce_id
         .as_deref()
+        .filter(|id| !id.is_empty())
         .ok_or(NotAuthoritativeReason::NonceLinkMissing)?;
     if linked_nonce_id != presented_nonce.nonce_id() {
         return Err(NotAuthoritativeReason::NonceLinkMismatch);
@@ -627,6 +628,35 @@ mod tests {
         let unlinked = resign_receipt(unlinked, &kp);
         assert_eq!(
             check_spend(&unlinked, kp.public_key(), good_nonce(&receipt)),
+            Err(NotAuthoritativeReason::NonceLinkMissing)
+        );
+    }
+
+    #[test]
+    fn spend_rejects_matching_empty_nonce_ids_under_two_valid_signatures() {
+        let kp = Keypair::generate();
+        let dispatch = Keypair::generate();
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, kp.public_key()),
+            (AuthorityRole::Dispatch, dispatch.public_key()),
+        ])
+        .unwrap();
+        let mut body = authoritative_receipt(&kp).body();
+        body.metadata.as_mut().unwrap()["budget_authority"]["execution_nonce_id"] =
+            serde_json::json!("");
+        let receipt = resign_receipt(body, &kp);
+        let mut nonce = good_nonce(&receipt);
+        nonce.nonce_id.clear();
+        let signed = sign_nonce(nonce, &dispatch);
+        assert!(signed.verify_signed_by(&dispatch.public_key()));
+        let budget = BudgetAuthorityReceiptRef::from_receipt(&receipt).unwrap();
+        assert_eq!(
+            budget.execution_nonce_id.as_deref(),
+            Some(signed.nonce_id())
+        );
+        assert_eq!(signed.reserved_hold_id(), Some(budget.hold_id.as_str()));
+        assert_eq!(
+            is_authoritative_spend_receipt(&receipt, &keys, &dispatch.public_key().id(), &signed),
             Err(NotAuthoritativeReason::NonceLinkMissing)
         );
     }

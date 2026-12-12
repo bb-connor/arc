@@ -287,7 +287,7 @@ fn attenuated_issuance_checks_exact_delegator_keys_before_signing() -> Result<()
     let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
     let parent = Arc::new(Keypair::from_seed(&[74; 32]));
     let leaf = Keypair::from_seed(&[75; 32]).public_key();
-    let scope = ChioScope::default();
+    let scope = issuance_preflight::capped_scope(8);
     let hash = scope_hash(&scope)?;
     let link = DelegationLink::sign(
         DelegationLinkBody {
@@ -373,7 +373,7 @@ mod issuance_preflight {
         id: &str,
         timestamp: u64,
     ) -> Result<DelegationLink> {
-        scoped_hop(from, to, id, timestamp, &ChioScope::default(), Vec::new())
+        scoped_hop(from, to, id, timestamp, &capped_scope(8), Vec::new())
     }
 
     fn scoped_hop(
@@ -503,6 +503,7 @@ mod issuance_preflight {
         let leaf = Keypair::from_seed(&[76; 32]).public_key();
         let keys = delegator_keys(&[a.public_key()]);
         let mut body = direct(&b.public_key());
+        body.scope = capped_scope(8);
         body.delegation_chain
             .push(hop(&a, &b.public_key(), "parent", 10)?);
         check(&body, Some(&keys), [Signed, Signed])?;
@@ -568,6 +569,7 @@ mod issuance_preflight {
         let leaf = Keypair::from_seed(&[75; 32]).public_key();
         let keys = delegator_keys(&[parent.public_key()]);
         let mut body = direct(&leaf);
+        body.scope = capped_scope(8);
         body.delegation_chain
             .push(hop(&parent, &leaf, "parent", 20)?);
         check(&body, Some(&keys), [Signed, Signed])?;
@@ -632,7 +634,7 @@ mod issuance_preflight {
         )
     }
 
-    fn capped_scope(max_invocations: u32) -> ChioScope {
+    pub(super) fn capped_scope(max_invocations: u32) -> ChioScope {
         ChioScope {
             grants: vec![ToolGrant {
                 server_id: "docs".into(),
@@ -646,6 +648,12 @@ mod issuance_preflight {
             }],
             ..ChioScope::default()
         }
+    }
+
+    fn invoke_scope(max_invocations: u32) -> ChioScope {
+        let mut scope = capped_scope(max_invocations);
+        scope.grants[0].operations = vec![Operation::Invoke];
+        scope
     }
 
     fn cap_step(max_invocations: u32) -> Attenuation {
@@ -722,6 +730,84 @@ mod issuance_preflight {
                 last.clone(),
             ];
             check_one(&body, Some(&keys), None, expected)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn linked_proof_requires_delegate_on_the_covering_grant_before_signing() -> Result<()> {
+        use Expected::{Signed, Violation};
+        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[subject.public_key()]);
+        let mut body = direct(&leaf);
+        body.scope = invoke_scope(4);
+
+        // Direct issuance needs no delegation authority, even with a proof.
+        let invoke_only = invoke_scope(8);
+        check_one(&body, None, None, Signed)?;
+        check_one(&body, None, Some((&invoke_only, vec![cap_step(4)])), Signed)?;
+
+        let mut unrelated = invoke_only.clone();
+        let mut other = capped_scope(8).grants.remove(0);
+        other.tool_name = "archive".into();
+        unrelated.grants.push(other);
+        assert!(unrelated.authorizes_delegation());
+
+        for (parent, expected) in [
+            (
+                &invoke_only,
+                Violation("parent capability scope does not authorize delegation"),
+            ),
+            (
+                &unrelated,
+                Violation(
+                    "tool grant 0 is not covered by a parent grant that authorizes delegation",
+                ),
+            ),
+            (&capped_scope(8), Signed),
+        ] {
+            assert!(body.scope.is_subset_of(parent));
+            body.delegation_chain =
+                vec![scoped_hop(&subject, &leaf, "parent", 10, parent, vec![])?];
+            check_one(&body, Some(&keys), Some((parent, vec![])), expected)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn linked_proof_checks_both_budget_declarations_against_the_parent_before_signing() -> Result<()>
+    {
+        use Expected::{Signed, Violation};
+        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[subject.public_key()]);
+        let mut body = direct(&leaf);
+        body.scope = invoke_scope(4);
+        let refused = Violation("attenuation step raises max_invocations for docs:read to 16, above every covering parent cap");
+        // All declarations are reflected by the child's actual cap of four.
+        // Vary only one declaration at a time under the same parent cap.
+        for (cap, link_cap, token_cap, expected) in [
+            (8, 6, 4, Signed),
+            (8, 16, 4, refused),
+            (8, 6, 16, refused),
+            (16, 16, 16, Signed),
+        ] {
+            let parent = capped_scope(cap);
+            body.delegation_chain = vec![scoped_hop(
+                &subject,
+                &leaf,
+                "parent",
+                10,
+                &parent,
+                vec![cap_step(link_cap)],
+            )?];
+            check_one(
+                &body,
+                Some(&keys),
+                Some((&parent, vec![cap_step(token_cap)])),
+                expected,
+            )?;
         }
         Ok(())
     }
@@ -819,25 +905,15 @@ mod issuance_preflight {
         Ok(())
     }
 
-    #[test]
-    fn cumulative_family_checks_signed_expiry_before_outer_signing() -> Result<()> {
-        use super::super::attenuation::DelegationParent;
-        use super::super::cumulative_approval::{
-            bind_family_roots, cumulative_approval_delegation_marker,
-            verify_cumulative_approval_constraints,
-        };
+    fn cumulative_bodies(
+        subject: &PublicKey,
+        leaf: &PublicKey,
+        authority: &RoleSigner,
+    ) -> Result<(CapabilityTokenBody, CapabilityTokenBody)> {
+        use super::super::cumulative_approval::bind_family_roots;
         use super::super::scope::Constraint;
 
-        let key = IdentitySigner::new(0).original;
-        let pin = key.public_key();
-        let authority = capability_signer(&key);
-        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
-        let leaf = Keypair::from_seed(&[76; 32]).public_key();
-        let keys = delegator_keys(&[subject.public_key()]);
-
-        // Bind the authorized policy and pin its scope before issuing the
-        // parent. Neither the received token nor a link supplies the anchor.
-        let mut policy = direct(&subject.public_key());
+        let mut policy = direct(subject);
         policy.id = "family-root".into();
         policy.issued_at = 5;
         policy.expires_at = 100;
@@ -856,15 +932,148 @@ mod issuance_preflight {
                 approval_budget_epoch: 7,
                 cumulative_approval_root_binding: None,
             });
-        bind_family_roots(&mut policy, 0, &authority)?;
-        let anchor = scope_hash(&policy.scope)?;
-        let mut child = direct(&leaf);
+        bind_family_roots(&mut policy, 0, authority)?;
+        let mut child = direct(leaf);
         child.expires_at = 90;
         child.scope = policy.scope.clone();
         let [grant] = child.scope.grants.as_mut_slice() else {
             return Err(Error::InvalidSignature("expected one child grant".into()));
         };
         grant.operations = vec![Operation::Invoke];
+        Ok((policy, child))
+    }
+
+    #[test]
+    fn cumulative_issuance_refuses_unreflected_parent_before_child_signing() -> Result<()> {
+        use super::super::attenuation::DelegationParent;
+        use super::super::cumulative_approval::{
+            cumulative_approval_delegation_marker, verify_cumulative_approval_constraints,
+        };
+        use super::super::token::CHIO_CAPABILITY_SCHEMA;
+        use crate::crypto::{sign_wrapped_for_identity, verify_wrapped};
+
+        let key = IdentitySigner::new(0).original;
+        let pin = key.public_key();
+        let authority = capability_signer(&key);
+        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[subject.public_key()]);
+        let (policy, mut child) = cumulative_bodies(&subject.public_key(), &leaf, &authority)?;
+        let anchor = scope_hash(&policy.scope)?;
+        let proof = AttenuationProof {
+            parent_scope_hash: anchor.clone(),
+            child_scope_hash: anchor.clone(),
+            normalized_subset_proof: compute_attenuation_witness(&policy.scope, &policy.scope)?,
+        };
+        let link = DelegationLink::sign(
+            DelegationLinkBody {
+                capability_id: policy.id.clone(),
+                delegator: subject.public_key().id(),
+                delegatee: leaf.id(),
+                attenuations: vec![],
+                timestamp: 10,
+                scope_hash: anchor.clone(),
+                aggregate_budget: None,
+                cumulative_approval: cumulative_approval_delegation_marker(&child.scope)?,
+            },
+            &subject_signer(&subject),
+        )?;
+        assert!(link.verify_signature(&subject.public_key())?);
+        child.delegation_chain = vec![link];
+        let reflected = CapabilityToken::sign_attenuated(
+            CapabilityTokenAttenuationBody {
+                body: policy,
+                caveats: vec![],
+                scope_attenuations: vec![Attenuation::ShortenExpiry {
+                    new_expires_at: 100,
+                }],
+                attenuation_proof: proof,
+                budget_share_bps: None,
+            },
+            &authority,
+        )?;
+        let trusted = core::slice::from_ref(&pin);
+        let issue = |root: &CapabilityToken, calls: usize| {
+            let backend = Arc::new(IdentitySigner::new(0));
+            let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
+            let parent = DelegationParent {
+                token: root,
+                issuer_key: &pin,
+                trusted_scope_hash: &anchor,
+            };
+            let result = CapabilityToken::sign_cumulative_descendant(
+                child.clone(),
+                keys.clone(),
+                parent,
+                &issuer,
+            );
+            assert_eq!(backend.sign_calls.load(Ordering::SeqCst), calls);
+            result
+        };
+        assert!(reflected.verify_signature(&pin)?);
+        reflected.validate_chain_binding(&anchor)?;
+        assert_eq!(
+            verify_cumulative_approval_constraints(&reflected, trusted, None)?.len(),
+            1
+        );
+        let issued = issue(&reflected, 1)?;
+        assert_eq!(issued.keys.as_ref(), Some(&keys));
+        assert!(issued.verify_signature(&pin)?);
+        assert_eq!(
+            verify_cumulative_approval_constraints(&issued, trusted, Some(&reflected))?.len(),
+            1
+        );
+
+        // Bypass local preflight and re-sign only the outer wrapper. At 99
+        // the child (expiry 90) still complies. At 9 even the link is late.
+        for new_expires_at in [99, 9] {
+            let mut root = reflected.clone();
+            root.scope_attenuations = Some(vec![Attenuation::ShortenExpiry { new_expires_at }]);
+            let body = root.signing_body();
+            let (outcome, _) =
+                sign_wrapped_for_identity(&authority, &pin, CHIO_CAPABILITY_SCHEMA, &body)?;
+            root.signature = outcome.signature;
+            verify_wrapped(&pin, CHIO_CAPABILITY_SCHEMA, &body, &root.signature)?;
+            assert!(root.verify_signature(&pin)?);
+            root.validate_chain_binding(&anchor)?;
+            let want = format!("declared ShortenExpiry step ({new_expires_at}) is not reflected in the child; child expires_at 100 is later than the declared bound");
+            let refused = |path: &str, error: Option<Error>| {
+                assert!(
+                    matches!(&error, Some(Error::AttenuationViolation { reason }) if reason == want.as_str()),
+                    "{path} expected {want}, got {error:?}"
+                );
+            };
+            refused("issuance", issue(&root, 0).err());
+            refused(
+                "direct admission",
+                verify_cumulative_approval_constraints(&root, trusted, None).err(),
+            );
+            refused(
+                "descendant admission",
+                verify_cumulative_approval_constraints(&issued, trusted, Some(&root)).err(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cumulative_family_checks_signed_expiry_before_outer_signing() -> Result<()> {
+        use super::super::attenuation::DelegationParent;
+        use super::super::cumulative_approval::{
+            cumulative_approval_delegation_marker, verify_cumulative_approval_constraints,
+        };
+
+        let key = IdentitySigner::new(0).original;
+        let pin = key.public_key();
+        let authority = capability_signer(&key);
+        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[subject.public_key()]);
+
+        // Bind the authorized policy and pin its scope before issuing the
+        // parent. Neither the received token nor a link supplies the anchor.
+        let (policy, child) = cumulative_bodies(&subject.public_key(), &leaf, &authority)?;
+        let anchor = scope_hash(&policy.scope)?;
         let marker = cumulative_approval_delegation_marker(&child.scope)?;
         assert!(marker.is_some());
         let root = CapabilityToken::sign(policy, &authority)?;
