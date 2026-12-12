@@ -14,52 +14,226 @@ fn validate_enterprise_receipts(
             "key enterprise receipt journal does not cover durable history",
         ));
     }
-    for receipt in receipts {
-        receipt.verify_operator(&policy.operator_key)?;
-    }
-    let mut previous_receipt_id: Option<String> = None;
+    // SQL orders receipts by event sequence, pending before active. Verified
+    // activations are strictly ordered by checkpoint sequence. Consume each
+    // record once. verify_against already checks the operator signature.
+    let mut receipts = receipts.iter();
+    let mut activations = activation_commits.iter().peekable();
+    let mut source: &[String] = &[];
     for (event, stored) in events.iter().zip(checkpoints) {
         let pending = receipts
-            .iter()
-            .find(|receipt| {
+            .next()
+            .filter(|receipt| {
                 receipt.body.event_id == event.body.event_id
                     && receipt.body.stage == KeyEnterpriseReceiptStage::Pending
             })
             .ok_or(KeyringError::StateInvariant(
                 "key event is missing its pending enterprise receipt",
             ))?;
-        let expected_pending_lineage = previous_receipt_id.iter().cloned().collect::<Vec<_>>();
-        if pending.body.source_receipt_ids != expected_pending_lineage {
+        if pending.body.source_receipt_ids.as_slice() != source {
             return Err(KeyringError::StateInvariant(
                 "pending key receipt source lineage is inconsistent",
             ));
         }
         pending.verify_against(event, &stored.checkpoint, policy, None)?;
-        let activation = activation_commits
-            .iter()
-            .find(|activation| activation.body.event_id == event.body.event_id);
-        if let Some(activation) = activation {
+        source = std::slice::from_ref(&pending.body.receipt_id);
+        if let Some(activation) =
+            activations.next_if(|activation| activation.body.event_id == event.body.event_id)
+        {
             let active = receipts
-                .iter()
-                .find(|receipt| {
+                .next()
+                .filter(|receipt| {
                     receipt.body.event_id == event.body.event_id
                         && receipt.body.stage == KeyEnterpriseReceiptStage::Active
                 })
                 .ok_or(KeyringError::StateInvariant(
                     "activated key event is missing its enterprise receipt",
                 ))?;
-            if active.body.source_receipt_ids != [pending.body.receipt_id.clone()] {
+            if active.body.source_receipt_ids.as_slice() != source {
                 return Err(KeyringError::StateInvariant(
                     "active key receipt source lineage is inconsistent",
                 ));
             }
             active.verify_against(event, &stored.checkpoint, policy, Some(activation))?;
-            previous_receipt_id = Some(active.body.receipt_id.clone());
-        } else {
-            previous_receipt_id = Some(pending.body.receipt_id.clone());
+            source = std::slice::from_ref(&active.body.receipt_id);
         }
     }
+    if receipts.next().is_some() || activations.next().is_some() {
+        return Err(KeyringError::StateInvariant(
+            "key enterprise receipt journal does not cover durable history",
+        ));
+    }
     Ok(())
+}
+
+// A trigger on the final write can change an older row or add another one.
+// Compare every column of the candidate to the SQLite values while the same
+// transaction is open. No second signature replay or untrusted blob copies.
+impl OperatorHistory {
+    fn retained(
+        &self,
+        connection: &Connection,
+        receipts: &[SignedKeyEnterpriseReceipt],
+    ) -> Result<bool> {
+        use rusqlite::types::ValueRef::{self, Blob, Integer, Text};
+
+        let Some(head) = &self.persisted_head else {
+            return Ok(false);
+        };
+        if !rows_match(
+            connection,
+            "SELECT singleton, active_key_id, selector_suspended, pending_key_id, pending_event_id,
+                    signing_epoch, last_sequence, last_event_hash, tree_size, root_hash FROM key_state",
+            [head],
+            |row, head| columns_match(row, &[
+                Integer(1),
+                Text(head.active_key_id.to_string().as_bytes()),
+                Integer(i64::from(head.suspended)),
+                ValueRef::from(head.pending_key_id.map(|id| id.to_string()).as_deref()),
+                ValueRef::from(head.pending_event_id.as_ref().map(EventId::as_str)),
+                Integer(to_i64(head.signing_epoch)?),
+                Integer(to_i64(head.last_sequence)?),
+                Text(head.last_event_hash.to_string().as_bytes()),
+                Integer(to_i64(head.tree_size)?),
+                Text(head.root_hash.to_string().as_bytes()),
+            ]),
+        )? || !rows_match(
+            connection,
+            "SELECT sequence, event_id, canonical_envelope, event_hash, leaf_hash, operation
+             FROM key_events ORDER BY sequence",
+            &self.events,
+            |row, event| columns_match(row, &[
+                Integer(to_i64(event.body.sequence)?),
+                Text(event.body.event_id.as_str().as_bytes()),
+                Blob(&event.canonical_envelope_bytes()?),
+                Text(event.event_hash()?.to_string().as_bytes()),
+                Text(event.merkle_leaf_hash()?.to_string().as_bytes()),
+                Text(event.body.operation.name().as_bytes()),
+            ]),
+        )? || !rows_match(
+            connection,
+            "SELECT checkpoint_sequence, checkpoint_hash, tree_size, root_hash, canonical_body,
+                    operator_key_id, operator_signature, stage
+             FROM key_checkpoints ORDER BY checkpoint_sequence",
+            &self.checkpoints,
+            |row, stored| {
+                let checkpoint = &stored.checkpoint;
+                columns_match(row, &[
+                    Integer(to_i64(checkpoint.body.checkpoint_sequence)?),
+                    Text(checkpoint.checkpoint_hash()?.to_string().as_bytes()),
+                    Integer(to_i64(checkpoint.body.tree_size)?),
+                    Text(checkpoint.body.root_hash.to_string().as_bytes()),
+                    Blob(&checkpoint.canonical_body_bytes()?),
+                    Text(checkpoint.operator_key_id.to_string().as_bytes()),
+                    Text(checkpoint.operator_signature.to_text().as_bytes()),
+                    Text(stored.stage.as_str().as_bytes()),
+                ])
+            },
+        )? {
+            return Ok(false);
+        }
+
+        // A left join keeps orphan slots visible. Each sequence already
+        // identifies the exact checkpoint hash checked above.
+        let slots = self.checkpoints.iter().flat_map(|stored| {
+            let sequence = stored.checkpoint.body.checkpoint_sequence;
+            stored
+                .checkpoint
+                .witness_signatures
+                .iter()
+                .map(move |slot| (sequence, slot))
+        });
+        if !rows_match(
+            connection,
+            "SELECT c.checkpoint_sequence, w.witness_id, w.signature
+             FROM key_checkpoint_witnesses AS w
+             LEFT JOIN key_checkpoints AS c ON c.checkpoint_hash = w.checkpoint_hash
+             ORDER BY c.checkpoint_sequence, w.witness_id",
+            slots,
+            |row, (sequence, slot)| {
+                columns_match(
+                    row,
+                    &[
+                        Integer(to_i64(sequence)?),
+                        Text(slot.witness_id.as_str().as_bytes()),
+                        Text(slot.signature.to_text().as_bytes()),
+                    ],
+                )
+            },
+        )? || !rows_match(
+            connection,
+            "SELECT event_id, signing_epoch, canonical_activation
+             FROM key_activations ORDER BY signing_epoch",
+            &self.activation_commits,
+            |row, commit| {
+                columns_match(
+                    row,
+                    &[
+                        Text(commit.body.event_id.as_str().as_bytes()),
+                        Integer(to_i64(commit.body.signing_epoch)?),
+                        Blob(&commit.canonical_bytes()?),
+                    ],
+                )
+            },
+        )? {
+            return Ok(false);
+        }
+
+        // Sort references so SQLite can scan the receipt primary key without
+        // sorting the signed envelopes.
+        let mut by_id = receipts.iter().collect::<Vec<_>>();
+        by_id.sort_unstable_by(|a, b| a.body.receipt_id.cmp(&b.body.receipt_id));
+        rows_match(
+            connection,
+            "SELECT receipt_id, transaction_id, event_id, event_sequence, stage, canonical_envelope
+             FROM key_enterprise_receipts ORDER BY receipt_id",
+            by_id,
+            |row, receipt| {
+                columns_match(
+                    row,
+                    &[
+                        Text(receipt.body.receipt_id.as_bytes()),
+                        Text(receipt.body.transaction_id.as_bytes()),
+                        Text(receipt.body.event_id.as_str().as_bytes()),
+                        Integer(to_i64(receipt.body.event_sequence)?),
+                        Text(receipt.body.stage.as_str().as_bytes()),
+                        Blob(&receipt.canonical_bytes()?),
+                    ],
+                )
+            },
+        )
+    }
+}
+
+fn rows_match<T>(
+    connection: &Connection,
+    query: &str,
+    expected: impl IntoIterator<Item = T>,
+    matches: impl Fn(&rusqlite::Row<'_>, T) -> Result<bool>,
+) -> Result<bool> {
+    let mut statement = connection.prepare(query)?;
+    let mut rows = statement.query([])?;
+    for item in expected {
+        let Some(row) = rows.next()? else {
+            return Ok(false);
+        };
+        if !matches(row, item)? {
+            return Ok(false);
+        }
+    }
+    Ok(rows.next()?.is_none())
+}
+
+fn columns_match(
+    row: &rusqlite::Row<'_>,
+    expected: &[rusqlite::types::ValueRef<'_>],
+) -> Result<bool> {
+    for (index, value) in expected.iter().enumerate() {
+        if row.get_ref(index)? != *value {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn load_events_from(connection: &Connection) -> Result<Vec<SignedKeyLogEvent>> {

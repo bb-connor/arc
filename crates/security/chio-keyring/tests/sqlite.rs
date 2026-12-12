@@ -1001,7 +1001,7 @@ fn fresh_append_and_activation_cannot_overwrite_a_drifted_head() {
         assert_eq!(
             db.execute(
                 "UPDATE key_state SET signing_epoch = ?1 WHERE singleton = 1",
-                [epoch]
+                [i64::try_from(epoch).test_unwrap()]
             )
             .test_unwrap(),
             1
@@ -1081,7 +1081,7 @@ fn existing_append_and_activation_require_the_replayed_head_and_committed_witnes
         assert_eq!(
             db.execute(
                 "UPDATE key_state SET signing_epoch = ?1 WHERE singleton = 1",
-                [epoch]
+                [i64::try_from(epoch).test_unwrap()]
             )
             .test_unwrap(),
             1
@@ -1165,6 +1165,306 @@ fn existing_append_and_activation_require_the_replayed_head_and_committed_witnes
             .test_unwrap(),
         expected
     );
+}
+
+fn witness_rotation_checkpoint(
+    store: &SqliteKeyLogStore,
+    fixture: &Fixture,
+    checkpoint: &chio_keyring::SignedKeyLogCheckpoint,
+) -> chio_core_types::Hash {
+    let hash = checkpoint.checkpoint_hash().test_unwrap();
+    for (id, signer) in [
+        ("witness.a", &fixture.witness_a),
+        ("witness.b", &fixture.witness_b),
+    ] {
+        let slot = WitnessSignature::sign(checkpoint, WitnessId::new(id).test_unwrap(), signer)
+            .test_unwrap();
+        store.store_witness_signature(&hash, &slot).test_unwrap();
+    }
+    hash
+}
+
+#[test]
+fn append_cannot_derive_lineage_from_an_extra_active_genesis_row() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "extra-genesis-receipt.sqlite");
+    let fixture = Fixture::new();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    let store = open_operator_store(&path, &fixture);
+    store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    let head = store.head().test_unwrap();
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+
+    // Both append-only triggers are in force. A lookup of just the latest
+    // receipt ID would select this unauthenticated active row over genesis.
+    assert_eq!(
+        db.execute(
+            "INSERT INTO key_enterprise_receipts
+             (receipt_id, transaction_id, event_id, event_sequence, stage, canonical_envelope)
+             SELECT 'extra.receipt', 'extra.transaction', event_id, event_sequence,
+                    'active', canonical_envelope
+             FROM key_enterprise_receipts WHERE event_sequence = 0 AND stage = 'pending'",
+            [],
+        )
+        .test_unwrap(),
+        1
+    );
+    assert!(matches!(
+        store.append_event(&rotation, &fixture.operator),
+        Err(KeyringError::StateInvariant(
+            "stored key enterprise receipt metadata is inconsistent"
+        ))
+    ));
+    assert_eq!(store.head().test_unwrap(), head);
+    assert_eq!(store.load_events().test_unwrap(), vec![genesis]);
+    assert_eq!(store.load_checkpoints().test_unwrap().len(), 1);
+
+    // Repair only the injected row. Reopening reinstalls the delete guard.
+    drop(store);
+    db.execute_batch("DROP TRIGGER key_enterprise_receipts_no_delete")
+        .test_unwrap();
+    assert_eq!(
+        db.execute(
+            "DELETE FROM key_enterprise_receipts WHERE receipt_id = 'extra.receipt'",
+            []
+        )
+        .test_unwrap(),
+        1
+    );
+    drop(db);
+    let store = open_operator_store(&path, &fixture);
+    store
+        .append_event(&rotation, &fixture.operator)
+        .test_unwrap();
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    let journal = reopened.load_enterprise_receipts().test_unwrap();
+    assert_eq!(journal.len(), 2);
+    assert_eq!(journal[0], receipts[0]);
+    assert_eq!(
+        journal[1].body.source_receipt_ids,
+        vec![receipts[0].body.receipt_id.clone()]
+    );
+}
+
+#[test]
+fn operator_writes_and_retries_reject_a_damaged_earlier_receipt_with_its_original_id() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "prior-receipt-signature.sqlite");
+    let fixture = Fixture::new();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    let store = open_operator_store(&path, &fixture);
+    let first = store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let original = store
+        .load_enterprise_receipts()
+        .test_unwrap()
+        .pop()
+        .test_unwrap();
+    let mut damaged = original.clone();
+    // A signature by the correct operator, but over its checkpoint.
+    damaged.operator_signature = first.operator_signature;
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    db.execute_batch("DROP TRIGGER key_enterprise_receipts_no_update")
+        .test_unwrap();
+    let write_genesis = |receipt: &chio_keyring::SignedKeyEnterpriseReceipt| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_enterprise_receipts SET canonical_envelope = ?1
+                 WHERE event_sequence = 0 AND stage = 'pending'",
+                [receipt.canonical_bytes().test_unwrap()],
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    // A premature signing call would give a signing failure instead.
+    let failing = RoleSigner::new(
+        AuthorityRole::KeyLogOperator,
+        Arc::new(FailingSigner {
+            public: fixture.operator.public_key().test_unwrap(),
+        }),
+    );
+    let append = |operator: &RoleSigner| store.append_event(&rotation, operator);
+    let head = store.head().test_unwrap();
+    write_genesis(&damaged);
+    assert!(matches!(
+        append(&failing),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert!(matches!(
+        append(&fixture.operator),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert_eq!(store.load_events().test_unwrap(), vec![genesis]);
+    assert_eq!(store.head().test_unwrap(), head);
+    write_genesis(&original);
+
+    let checkpoint = append(&fixture.operator).test_unwrap();
+    let hash = witness_rotation_checkpoint(&store, &fixture, &checkpoint);
+    let activate =
+        |operator: &RoleSigner| store.activate_rotation(&rotation.body.event_id, &hash, operator);
+    let pending = store.load_enterprise_receipts().test_unwrap();
+    let head = store.head().test_unwrap();
+    write_genesis(&damaged);
+    assert!(matches!(
+        activate(&failing),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert!(matches!(
+        activate(&fixture.operator),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert_eq!(store.head().test_unwrap(), head);
+    write_genesis(&original);
+    assert_eq!(
+        store.head_stage().test_unwrap(),
+        Some(CheckpointStage::Witnessed)
+    );
+    assert_eq!(store.load_enterprise_receipts().test_unwrap(), pending);
+    let activated = activate(&fixture.operator).test_unwrap();
+    let committed = store.load_enterprise_receipts().test_unwrap();
+    write_genesis(&damaged);
+    assert!(matches!(
+        append(&fixture.operator),
+        Err(KeyringError::InvalidSignature)
+    ));
+    assert!(matches!(
+        activate(&fixture.operator),
+        Err(KeyringError::InvalidSignature)
+    ));
+    write_genesis(&original);
+    drop(db);
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(
+        reopened
+            .append_event(&rotation, &fixture.operator)
+            .test_unwrap()
+            .checkpoint_hash()
+            .test_unwrap(),
+        hash
+    );
+    assert_eq!(
+        reopened
+            .activate_rotation(&rotation.body.event_id, &hash, &fixture.operator)
+            .test_unwrap(),
+        activated
+    );
+    assert_eq!(reopened.load_enterprise_receipts().test_unwrap(), committed);
+}
+
+fn assert_final_journal_rollback(
+    store: &SqliteKeyLogStore,
+    db: &rusqlite::Connection,
+    write: impl Fn() -> chio_keyring::Result<()>,
+    expected: &str,
+) {
+    let head = store.head().test_unwrap();
+    let events = store.load_events().test_unwrap();
+    let checkpoints = store.load_checkpoints().test_unwrap();
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    for change in [
+        // Sort after every key-receipt: ID so all expected rows still match.
+        "INSERT INTO key_enterprise_receipts
+         (receipt_id, transaction_id, event_id, event_sequence, stage, canonical_envelope)
+         SELECT 'z.extra.receipt', 'extra.transaction', event_id, event_sequence,
+                stage, canonical_envelope
+         FROM key_enterprise_receipts WHERE event_sequence = NEW.last_sequence AND stage = 'pending'",
+        // Same count, same IDs and a valid operator signature, different bytes.
+        "UPDATE key_enterprise_receipts SET canonical_envelope = (SELECT envelope FROM substitute)
+         WHERE event_sequence = 0 AND stage = 'pending'",
+    ] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER alter_journal AFTER UPDATE OF signing_epoch ON key_state
+             BEGIN {change}; END;"
+        )).test_unwrap();
+        let result = write();
+        assert!(
+            matches!(&result, Err(KeyringError::StateInvariant(reason)) if *reason == expected),
+            "{change}: {result:?}"
+        );
+        db.execute_batch("DROP TRIGGER alter_journal").test_unwrap();
+        assert_eq!(store.head().test_unwrap(), head);
+        assert_eq!(store.load_events().test_unwrap(), events);
+        assert_eq!(store.load_checkpoints().test_unwrap(), checkpoints);
+        assert_eq!(store.load_enterprise_receipts().test_unwrap(), receipts);
+    }
+}
+
+#[test]
+fn append_and_activation_roll_back_extra_and_resigned_prior_journal_rows() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "final-journal.sqlite");
+    let fixture = Fixture::new();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    let store = open_operator_store(&path, &fixture);
+    let first = store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let original = store
+        .load_enterprise_receipts()
+        .test_unwrap()
+        .pop()
+        .test_unwrap();
+    let mut fresh = original.clone();
+    fresh.operator_signature = chio_core_types::sign_wrapped(
+        fixture.operator.as_ref(),
+        chio_keyring::KEY_ENTERPRISE_RECEIPT_SCHEMA,
+        &fresh.body,
+    )
+    .test_unwrap()
+    .0
+    .signature;
+    assert_ne!(fresh.operator_signature, original.operator_signature);
+    fresh
+        .verify_against(&genesis, &first, &fixture.policy(), None)
+        .test_unwrap();
+
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    db.execute_batch(
+        "DROP TRIGGER key_enterprise_receipts_no_update;
+         CREATE TABLE substitute (envelope BLOB NOT NULL);",
+    )
+    .test_unwrap();
+    db.execute(
+        "INSERT INTO substitute VALUES (?1)",
+        [fresh.canonical_bytes().test_unwrap()],
+    )
+    .test_unwrap();
+    let append = || store.append_event(&rotation, &fixture.operator);
+    assert_final_journal_rollback(
+        &store,
+        &db,
+        || append().map(|_| ()),
+        "stored key append differs from verified records",
+    );
+    let checkpoint = append().test_unwrap();
+    let hash = witness_rotation_checkpoint(&store, &fixture, &checkpoint);
+    let activate = || store.activate_rotation(&rotation.body.event_id, &hash, &fixture.operator);
+    assert_final_journal_rollback(
+        &store,
+        &db,
+        || activate().map(|_| ()),
+        "activation did not retain its checkpoint and journal",
+    );
+    db.execute_batch("DROP TABLE substitute").test_unwrap();
+    drop(db);
+    let activated = activate().test_unwrap();
+    let committed = store.load_enterprise_receipts().test_unwrap();
+    assert_eq!(committed.len(), 3);
+    assert_eq!(committed[0], original);
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(reopened.load_state().test_unwrap(), Some(activated));
+    assert_eq!(reopened.load_enterprise_receipts().test_unwrap(), committed);
 }
 
 #[test]
