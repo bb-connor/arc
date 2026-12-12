@@ -122,7 +122,6 @@ run jq empty \
   docs/standards/CHIO_ANCHOR_QUALIFICATION_MATRIX.json \
   docs/standards/CHIO_ANCHOR_RUNTIME_REPORT_EXAMPLE.json \
   docs/standards/CHIO_SETTLE_FINALITY_REPORT_EXAMPLE.json \
-  docs/standards/CHIO_SETTLE_SOLANA_RELEASE_EXAMPLE.json \
   docs/standards/CHIO_SETTLE_QUALIFICATION_MATRIX.json \
   docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json \
   docs/standards/CHIO_FUNCTIONS_REQUEST_EXAMPLE.json \

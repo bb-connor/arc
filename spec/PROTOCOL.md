@@ -33,7 +33,7 @@ In this repository it ships as:
 - one bounded `chio-anchor` runtime plus discovery, proof-bundle, and
   qualification artifacts for multi-lane checkpoint anchoring over that
   official web3 stack
-- one bounded `chio-settle` runtime plus finality, Solana-preparation, and
+- one bounded `chio-settle` runtime plus finality and
   qualification artifacts for real settlement dispatch over that official web3
   stack
 - one bounded Functions fallback, automation-job, CCIP settlement-
@@ -86,8 +86,8 @@ The shipped v1 contract covers:
 - one bounded `chio-anchor` runtime profile, discovery artifact, imported
   OpenTimestamps and Solana memo secondary-lane contract, shared proof-bundle
   contract, and qualification artifact family over the official web3 stack
-- one bounded `chio-settle` runtime profile, finality report, Solana release
-  example, qualification artifact family, and runbook over the official web3
+- one bounded `chio-settle` runtime profile, finality report,
+  qualification artifact family, and runbook over the official web3
   stack
 - one bounded Functions fallback profile plus request/response examples, one
   automation profile plus anchor/settlement job artifacts, one CCIP message
@@ -3109,7 +3109,7 @@ the consistency path, and both endpoint leaf inclusions. Checkpoint verification
 evidence and compliance-oriented operator reporting. Chio's web3 anchoring and
 settlement lanes additionally require durable local receipt storage and
 kernel-signed checkpoint issuance; append-only remote receipt mirrors are
-insufficient when the runtime claims Merkle or Solana evidence readiness.
+insufficient when the runtime claims Merkle evidence readiness.
 
 A checkpoint set presented without a separately pinned boundary MUST carry the
 predecessor chain back to checkpoint 1. A checkpoint that cites a predecessor
@@ -4998,16 +4998,13 @@ freshness policy.
 
 The shipped bounded `chio-settle` runtime surface is also explicit rather than
 ambient. It consists of one `chio-settle` runtime profile, one representative
-finality-report artifact, one representative Solana settlement-preparation
-artifact, one qualification matrix, and one operator runbook. That surface
+finality-report artifact, one qualification matrix, and one operator runbook. That surface
 binds approved capital instructions to explicit ERC-20 approval, escrow
 create/release/refund, and bond-vault lifecycle calls; projects chain state
 back into canonical `chio.web3-settlement-execution-receipt.v1` artifacts with
-tiered confirmation and dispute-window policy; preserves reserve requirement
+tiered confirmation and dispute-window policy; and preserves reserve requirement
 metadata from signed bond artifacts while only locking collateral on-chain in
-the bond vault; and keeps Solana support
-bounded to Ed25519 verification plus canonical instruction preparation rather
-than live broadcast. It is backed locally by `crates/economy/chio-settle/`, the shared
+the bond vault. It is backed locally by `crates/economy/chio-settle/`, the shared
 official contracts in `contracts/`, and one runtime-devnet qualification lane.
 Those lanes are only claimed when Chio also has local durable receipt storage,
 kernel-signed checkpoints, and evidence exports that keep checkpoint signer
