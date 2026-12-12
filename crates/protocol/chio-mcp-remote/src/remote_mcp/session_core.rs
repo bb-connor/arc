@@ -97,7 +97,6 @@ const ADMIN_EMERGENCY_STATUS_PATH: &str = "/admin/emergency-status";
 const AUTHORIZATION_SERVER_METADATA_PATH: &str = "/.well-known/oauth-authorization-server";
 const LOCAL_AUTHORIZATION_PATH: &str = "/oauth/authorize";
 const LOCAL_TOKEN_PATH: &str = "/oauth/token";
-const LOCAL_JWKS_PATH: &str = "/oauth/jwks.json";
 const DPOP_HEADER: &str = "dpop";
 const CHIO_MTLS_THUMBPRINT_HEADER: &str = "x-chio-mtls-thumbprint-sha256";
 const CHIO_RUNTIME_ATTESTATION_HEADER: &str = "x-chio-runtime-attestation-sha256";
@@ -196,7 +195,12 @@ pub struct RemoteServeHttpConfig {
     pub auth_introspection_client_id: Option<String>,
     pub auth_introspection_client_secret: Option<String>,
     pub auth_jwt_provider_profile: Option<JwtProviderProfile>,
-    pub auth_server_seed_path: Option<PathBuf>,
+    /// Run the embedded authorization server, which issues opaque access
+    /// tokens held in this process's memory.
+    pub auth_local_server: bool,
+    /// Accept local access tokens with no sender constraint. Honored only on
+    /// a loopback listener.
+    pub auth_allow_unbound_local_tokens: bool,
     pub identity_federation_seed_path: Option<PathBuf>,
     pub enterprise_providers_file: Option<PathBuf>,
     pub auth_jwt_issuer: Option<String>,
@@ -833,6 +837,22 @@ enum RemoteAuthMode {
     IntrospectionBearer {
         verifier: Arc<IntrospectionBearerVerifier>,
     },
+    LocalHandle {
+        verifier: Arc<LocalHandleVerifier>,
+    },
+}
+
+impl RemoteAuthMode {
+    /// The token store of the local handle mode, which the embedded
+    /// authorization server issues into.
+    fn local_tokens(&self) -> Option<LocalTokenStore> {
+        match self {
+            Self::LocalHandle { verifier } => Some(verifier.tokens.clone()),
+            Self::StaticBearer { .. } | Self::JwtBearer { .. } | Self::IntrospectionBearer { .. } => {
+                None
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for RemoteAuthMode {
@@ -841,6 +861,7 @@ impl std::fmt::Debug for RemoteAuthMode {
             Self::StaticBearer { .. } => f.write_str("StaticBearer"),
             Self::JwtBearer { .. } => f.write_str("JwtBearer"),
             Self::IntrospectionBearer { .. } => f.write_str("IntrospectionBearer"),
+            Self::LocalHandle { .. } => f.write_str("LocalHandle"),
         }
     }
 }
@@ -868,6 +889,19 @@ enum JwtVerificationKeySource {
 struct JwtBearerVerifier {
     clock: RemoteClock,
     key_source: JwtVerificationKeySource,
+    issuer: Option<String>,
+    audience: Option<String>,
+    required_scopes: Vec<String>,
+    provider_profile: JwtProviderProfile,
+    enterprise_provider_registry: Option<EnterpriseProviderRegistryFile>,
+}
+
+/// Resolves opaque local access tokens through the store the embedded
+/// authorization server issues into, then applies the bearer claim checks.
+#[derive(Clone)]
+struct LocalHandleVerifier {
+    clock: RemoteClock,
+    tokens: LocalTokenStore,
     issuer: Option<String>,
     audience: Option<String>,
     required_scopes: Vec<String>,
@@ -912,7 +946,11 @@ struct AuthorizationServerMetadata {
 #[derive(Clone)]
 struct LocalAuthorizationServer {
     clock: RemoteClock,
-    signing_key: Keypair,
+    /// Live access tokens, shared with the edge's local handle verifier.
+    tokens: LocalTokenStore,
+    /// Issue tokens with no sender constraint. True only when the operator
+    /// allowed it and the listener is loopback.
+    allow_unbound_tokens: bool,
     issuer: String,
     default_audience: String,
     supported_scopes: Vec<String>,

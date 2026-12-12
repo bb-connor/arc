@@ -16,7 +16,8 @@
 //! the code, never the token's `jti`. A re-exchange spends
 //! `(chio_local_as, urn:chio:local-as, jti)` of the subject token once, so a
 //! freshly issued token can be re-exchanged exactly once. A local access
-//! token verifies against the local authorization server's Ed25519 key. The
+//! token is an opaque handle; the token store resolves it and checks its
+//! sender constraint before this module sees its claims. The
 //! requested `scope` and `resource` must be a
 //! subset of the subject token's and the requested root scope a subset of
 //! the subject root's; the root takes the requested root scope, or the
@@ -24,20 +25,16 @@
 //! values, and inherits the subject root's `assertion_exp`. It is open to the client the subject token was issued to,
 //! public clients included.
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
 use chio_core::capability::anchor::AnchorKind;
 use chio_core::capability::scope::ChioScope;
-use chio_core::crypto::PublicKey;
-use chio_core::root_authority::{Jwk, JwsAlgorithm, Sha256Digest};
+use chio_core::root_authority::Sha256Digest;
 use chio_core::sha256;
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use super::super::claims::{required_seconds, required_string, scope_values, string};
 use super::super::error::RootExchangeError;
 use super::super::evidence::AnchorEvidence;
-use super::super::jws::{CompactJws, VerifyingKey};
 use super::super::replay::{ReplayKey, ReplayNamespace};
 use crate::{ChioSenderConstraintClaims, SenderRequest};
 
@@ -51,8 +48,6 @@ pub const LOCAL_AS_ISSUER: &str = "urn:chio:local-as";
 /// The local authorization server whose access tokens anchor roots.
 #[derive(Debug, Clone, Copy)]
 pub struct LocalAuthorizationServer<'a> {
-    /// The key that signs local access tokens.
-    pub key: &'a PublicKey,
     /// The `iss` of local access tokens; the tenant value of their roots.
     pub issuer: &'a str,
 }
@@ -218,6 +213,69 @@ impl RedeemedCode {
     }
 }
 
+/// A local access token the token store resolved for the presenting sender.
+///
+/// Only the token store constructs it, and its members are read-only:
+///
+/// ```
+/// use chio_mcp_remote::root_exchange::kinds::local_as::ResolvedLocalToken;
+/// fn present(_token: &ResolvedLocalToken) {}
+/// ```
+///
+/// ```compile_fail
+/// use chio_mcp_remote::root_exchange::kinds::local_as::ResolvedLocalToken;
+/// use chio_core::root_authority::Sha256Digest;
+/// let forged = ResolvedLocalToken {
+///     claims: serde_json::Map::new(),
+///     token_digest: Sha256Digest::from_bytes([0; 32]),
+///     sender_constraint: None,
+/// };
+/// ```
+///
+/// ```compile_fail,E0616
+/// use chio_mcp_remote::root_exchange::kinds::local_as::ResolvedLocalToken;
+/// fn retarget(token: &mut ResolvedLocalToken) {
+///     token.sender_constraint = None;
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct ResolvedLocalToken {
+    claims: Map<String, Value>,
+    token_digest: Sha256Digest,
+    sender_constraint: Option<ChioSenderConstraintClaims>,
+}
+
+impl ResolvedLocalToken {
+    /// The token the store resolved from the `presented` handle, with the
+    /// claims and sender constraint it holds for it.
+    pub(crate) fn from_store(
+        presented: &str,
+        claims: Map<String, Value>,
+        sender_constraint: Option<ChioSenderConstraintClaims>,
+    ) -> Self {
+        Self {
+            claims,
+            token_digest: Sha256Digest::from_hash(sha256(presented.as_bytes())),
+            sender_constraint,
+        }
+    }
+
+    #[must_use]
+    pub fn claims(&self) -> &Map<String, Value> {
+        &self.claims
+    }
+
+    #[must_use]
+    pub fn token_digest(&self) -> &Sha256Digest {
+        &self.token_digest
+    }
+
+    #[must_use]
+    pub fn sender_constraint(&self) -> Option<&ChioSenderConstraintClaims> {
+        self.sender_constraint.as_ref()
+    }
+}
+
 /// The stored root a subject token resolves to.
 #[derive(Debug, Clone, Copy)]
 pub struct SubjectRoot<'a> {
@@ -238,7 +296,7 @@ pub struct ReExchangeRequest<'a> {
     pub request_digest: Sha256Digest,
 }
 
-/// A local access token whose signature, issuer, lifetime and sender
+/// A resolved local access token whose issuer, lifetime and sender
 /// constraint verified.
 struct LocalToken {
     claims: Map<String, Value>,
@@ -249,30 +307,13 @@ struct LocalToken {
     sender_constraint: Option<ChioSenderConstraintClaims>,
 }
 
-fn local_key(server: &LocalAuthorizationServer<'_>) -> Result<VerifyingKey, RootExchangeError> {
-    let jwk: Jwk = serde_json::from_value(json!({
-        "kid": "local-as",
-        "kty": "OKP",
-        "crv": "Ed25519",
-        "alg": "EdDSA",
-        "x": URL_SAFE_NO_PAD.encode(server.key.ed25519_bytes().map_err(|_| RootExchangeError::IdpKeyUnusable)?),
-    }))
-    .map_err(|error| RootExchangeError::Canonicalization(error.to_string()))?;
-    VerifyingKey::from_jwk(&jwk).ok_or(RootExchangeError::IdpKeyUnusable)
-}
-
 fn verify_token(
     server: &LocalAuthorizationServer<'_>,
-    token: &str,
+    token: &ResolvedLocalToken,
     sender: PresentedSender<'_>,
     now: u64,
 ) -> Result<LocalToken, RootExchangeError> {
-    let jws = CompactJws::parse(token)?;
-    if jws.header().alg != JwsAlgorithm::EdDSA {
-        return Err(RootExchangeError::AlgorithmNotAdmitted);
-    }
-    let jws = jws.verify_with(&local_key(server)?)?;
-    let claims = jws.claims();
+    let claims = &token.claims;
     if required_string(claims, "iss")? != server.issuer {
         return Err(RootExchangeError::IssuerMismatch);
     }
@@ -287,14 +328,14 @@ fn verify_token(
     if iat >= exp {
         return Err(RootExchangeError::ClaimInvalid("exp"));
     }
-    let sender_constraint = super::sender::check(claims, sender.0)?;
+    super::sender::check_constraint(token.sender_constraint.as_ref(), sender.0)?;
     Ok(LocalToken {
         jti: required_string(claims, "jti")?.to_owned(),
         principal: required_string(claims, "sub")?.to_owned(),
         claims: claims.clone(),
         iat,
-        token_digest: Sha256Digest::from_hash(sha256(token.as_bytes())),
-        sender_constraint,
+        token_digest: token.token_digest,
+        sender_constraint: token.sender_constraint.clone(),
     })
 }
 
@@ -365,7 +406,7 @@ pub fn verify_issue(
 /// stored root is `subject_root`, presented by `sender` at `now`.
 pub fn verify_reexchange(
     server: &LocalAuthorizationServer<'_>,
-    subject_token: &str,
+    subject_token: &ResolvedLocalToken,
     request: ReExchangeRequest<'_>,
     subject_root: SubjectRoot<'_>,
     sender: PresentedSender<'_>,

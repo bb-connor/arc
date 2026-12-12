@@ -12,7 +12,7 @@ fn local_oauth_config() -> RemoteServeHttpConfig {
     let listen = reserve_listen_addr();
     let mut config = base_remote_config(&dir, listen);
     let public_base_url = format!("http://{listen}");
-    config.auth_server_seed_path = Some(dir.join("auth-server.seed"));
+    config.auth_local_server = true;
     config.auth_jwt_audience = Some(format!("{public_base_url}/mcp"));
     config.admin_token = Some("admin-token".to_string());
     config.public_base_url = Some(public_base_url);
@@ -84,7 +84,7 @@ fn local_authorization_server_refuses_invalid_client_registrations() {
     let cases = [
         (
             vec![],
-            "--auth-server-seed-file requires at least one --auth-client".to_string(),
+            "--auth-local-server requires at least one --auth-client".to_string(),
         ),
         (
             vec![registration(" ", "https://client.example/callback")],
@@ -131,19 +131,19 @@ fn local_authorization_server_refuses_invalid_client_registrations() {
     }
 
     let mut config = local_oauth_config();
-    config.auth_server_seed_path = None;
+    config.auth_local_server = false;
     config.auth_jwt_public_key = Some(chio_core::crypto::Keypair::generate().public_key().to_hex());
     config.auth_jwt_issuer = Some("https://issuer.example".to_string());
     assert_eq!(
         startup_refusal(config),
-        cli_refusal("--auth-client requires --auth-server-seed-file")
+        cli_refusal("--auth-client requires --auth-local-server")
     );
 }
 
 #[test]
 fn oauth_edge_without_authorization_server_refuses_to_start() {
     let mut config = local_oauth_config();
-    config.auth_server_seed_path = None;
+    config.auth_local_server = false;
     config.auth_clients = Vec::new();
     config.auth_jwt_public_key = Some(chio_core::crypto::Keypair::generate().public_key().to_hex());
     config.auth_jwt_issuer = None;

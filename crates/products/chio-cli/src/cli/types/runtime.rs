@@ -841,9 +841,13 @@ pub(crate) enum McpCommands {
         #[arg(long, value_enum)]
         auth_jwt_provider_profile: Option<remote_mcp::JwtProviderProfile>,
 
-        /// Local auth-server signing seed file. When set, `serve-http` can issue JWTs itself.
+        /// Run the embedded authorization server. It issues opaque access tokens held in this process's memory.
         #[arg(long)]
-        auth_server_seed_file: Option<PathBuf>,
+        auth_local_server: bool,
+
+        /// Allow local access tokens with no sender constraint. Loopback listeners only; a warning is logged.
+        #[arg(long, requires = "auth_local_server")]
+        auth_allow_unbound_local_tokens: bool,
 
         /// Persistent seed file used to derive stable Chio subjects from authenticated OAuth bearer principals.
         #[arg(long)]

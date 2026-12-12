@@ -351,23 +351,15 @@ fn fingerprint_remote_auth_contract(
             introspection_url: None,
             enterprise_provider_registry_hash,
         }
-    } else if let Some(seed_path) = config.auth_server_seed_path.as_deref() {
-        let verification_key_identity = authority_public_key_from_seed_file(seed_path)?
-            .map(|public_key| public_key.to_hex())
-            .ok_or_else(|| {
-                CliError::cli_other_error(format!(
-                    "auth server seed file `{}` did not yield a public key",
-                    seed_path.display()
-                ))
-            })?;
+    } else if config.auth_local_server {
         RemoteAuthContractFingerprint {
-            mode: "jwt_bearer",
+            mode: "local_handle",
             issuer: config.auth_jwt_issuer.clone(),
             audience: config.auth_jwt_audience.clone(),
             required_scopes: config.auth_scopes.clone(),
             provider_profile: format!("{provider_profile:?}"),
             static_token_fingerprint: None,
-            verification_key_identity: Some(verification_key_identity),
+            verification_key_identity: None,
             discovery_url: None,
             introspection_url: None,
             enterprise_provider_registry_hash,

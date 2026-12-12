@@ -82,7 +82,6 @@ struct ConformanceRuntimeState {
     // until the child server has been stopped.
     _directory: tempfile::TempDir,
     root: PathBuf,
-    auth_server_seed_path: PathBuf,
     session_db_path: PathBuf,
     resume_hmac_keyring_path: PathBuf,
 }
@@ -103,7 +102,6 @@ impl ConformanceRuntimeState {
             fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))?;
         }
         let runtime_root = fs::canonicalize(directory.path())?;
-        let auth_server_seed_path = runtime_root.join("auth-server.seed");
         let session_db_path = runtime_root.join("mcp-session.sqlite3");
         let resume_hmac_keyring_path = runtime_root.join("resume-hmac-keyring.json");
         let resume_hmac_key =
@@ -115,7 +113,6 @@ impl ConformanceRuntimeState {
         Ok(Self {
             _directory: directory,
             root: runtime_root,
-            auth_server_seed_path,
             session_db_path,
             resume_hmac_keyring_path,
         })
@@ -756,8 +753,8 @@ fn spawn_remote_edge(
             command
                 .arg("--public-base-url")
                 .arg(&public_base_url)
-                .arg("--auth-server-seed-file")
-                .arg(&runtime_state.auth_server_seed_path)
+                .arg("--auth-local-server")
+                .arg("--auth-allow-unbound-local-tokens")
                 .arg("--auth-jwt-audience")
                 .arg(format!("{public_base_url}/mcp"))
                 .arg("--auth-scope")
@@ -765,9 +762,8 @@ fn spawn_remote_edge(
                 .arg("--auth-client")
                 .arg(CONFORMANCE_OAUTH_CLIENT);
             command_description.push_str(&format!(
-                " --public-base-url {} --auth-server-seed-file {} --auth-jwt-audience {}/mcp --auth-scope {} --auth-client {CONFORMANCE_OAUTH_CLIENT} (admin via CHIO_ADMIN_TOKEN env)",
+                " --public-base-url {} --auth-local-server --auth-allow-unbound-local-tokens --auth-jwt-audience {}/mcp --auth-scope {} --auth-client {CONFORMANCE_OAUTH_CLIENT} (admin via CHIO_ADMIN_TOKEN env)",
                 public_base_url,
-                runtime_state.auth_server_seed_path.display(),
                 public_base_url,
                 options.auth_scope
             ));
@@ -1127,10 +1123,6 @@ mod tests {
         let runtime_root = runtime_state._directory.path().to_path_buf();
         assert_eq!(
             runtime_state.session_db_path.parent(),
-            Some(runtime_root.as_path())
-        );
-        assert_eq!(
-            runtime_state.auth_server_seed_path.parent(),
             Some(runtime_root.as_path())
         );
         assert_eq!(

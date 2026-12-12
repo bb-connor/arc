@@ -63,6 +63,12 @@ pub(super) async fn authenticate_session_request<'a>(
                 )
                 .await
         }
+        RemoteAuthMode::LocalHandle { verifier } => verifier.authenticate_token(
+            &token,
+            headers,
+            origin,
+            protected_resource_metadata,
+        ),
     }
 }
 
@@ -71,6 +77,7 @@ pub(super) fn remote_auth_mode_label(auth_mode: &RemoteAuthMode) -> &'static str
         RemoteAuthMode::StaticBearer { .. } => "static_bearer",
         RemoteAuthMode::JwtBearer { .. } => "jwt_bearer",
         RemoteAuthMode::IntrospectionBearer { .. } => "introspection_bearer",
+        RemoteAuthMode::LocalHandle { .. } => "local_handle",
     }
 }
 
@@ -425,174 +432,270 @@ impl JwtBearerVerifier {
                 protected_resource_metadata,
             ));
         }
+        session_from_claims(
+            ClaimChecks {
+                clock: &self.clock,
+                issuer: self.issuer.as_deref(),
+                audience: self.audience.as_deref(),
+                required_scopes: &self.required_scopes,
+                provider_profile: self.provider_profile,
+                enterprise_provider_registry: self.enterprise_provider_registry.as_ref(),
+            },
+            token,
+            claims,
+            headers,
+            origin,
+            protected_resource_metadata,
+        )
+    }
+}
 
-        let now = self.clock.seconds().map_err(clock::rejection)?;
-        if let Some(nbf) = claims.nbf {
-            if now < nbf {
-                return Err(unauthorized_bearer_response(
-                    "JWT bearer token not yet valid",
-                    protected_resource_metadata,
-                ));
-            }
-        }
-        let Some(exp) = claims.exp else {
+/// The verifier settings the bearer claim checks read.
+struct ClaimChecks<'a> {
+    clock: &'a RemoteClock,
+    issuer: Option<&'a str>,
+    audience: Option<&'a str>,
+    required_scopes: &'a [String],
+    provider_profile: JwtProviderProfile,
+    enterprise_provider_registry: Option<&'a EnterpriseProviderRegistryFile>,
+}
+
+/// The bearer claim checks shared by verified third-party JWTs and resolved
+/// local access tokens: lifetime, issuer, audience, scope, request-time
+/// claims and sender constraint, then the session auth context.
+fn session_from_claims(
+    checks: ClaimChecks<'_>,
+    token: &str,
+    claims: JwtClaims,
+    headers: SenderRequest<'_>,
+    origin: Option<String>,
+    protected_resource_metadata: Option<&ProtectedResourceMetadata>,
+) -> Result<SessionAuthContext, Response> {
+    let now = checks.clock.seconds().map_err(clock::rejection)?;
+    if let Some(nbf) = claims.nbf {
+        if now < nbf {
             return Err(unauthorized_bearer_response(
-                "JWT bearer token has no exp",
+                "JWT bearer token not yet valid",
                 protected_resource_metadata,
             ));
-        };
-        if now >= exp {
+        }
+    }
+    let Some(exp) = claims.exp else {
+        return Err(unauthorized_bearer_response(
+            "JWT bearer token has no exp",
+            protected_resource_metadata,
+        ));
+    };
+    if now >= exp {
+        return Err(unauthorized_bearer_response(
+            "JWT bearer token expired",
+            protected_resource_metadata,
+        ));
+    }
+    if !issuer_matches(claims.iss.as_deref(), checks.issuer) {
+        return Err(unauthorized_bearer_response(
+            "JWT bearer issuer mismatch",
+            protected_resource_metadata,
+        ));
+    }
+    if let Some(expected_audience) = checks
+        .audience
+        .or_else(|| protected_resource_metadata.map(|metadata| metadata.resource.as_str()))
+    {
+        if !claims.includes_audience_or_resource(expected_audience) {
             return Err(unauthorized_bearer_response(
-                "JWT bearer token expired",
+                "JWT bearer audience mismatch",
                 protected_resource_metadata,
             ));
         }
-        if !issuer_matches(claims.iss.as_deref(), self.issuer.as_deref()) {
-            return Err(unauthorized_bearer_response(
-                "JWT bearer issuer mismatch",
+    }
+    let scopes = claims.scopes();
+    if !checks.required_scopes.is_empty()
+        && !checks
+            .required_scopes
+            .iter()
+            .all(|scope| scopes.iter().any(|granted| granted == scope))
+    {
+        return Err(insufficient_scope_response(
+            "JWT bearer token is missing required scope",
+            checks.required_scopes,
+            protected_resource_metadata,
+        ));
+    }
+    if let Some(value) = claims.authorization_details.clone() {
+        let _ = parse_request_time_authorization_details_from_value(value).map_err(|_| {
+            unauthorized_bearer_response(
+                "JWT bearer authorization_details claim is invalid",
                 protected_resource_metadata,
-            ));
-        }
-        if let Some(expected_audience) = self
-            .audience
-            .as_deref()
-            .or_else(|| protected_resource_metadata.map(|metadata| metadata.resource.as_str()))
-        {
-            if !claims.includes_audience_or_resource(expected_audience) {
-                return Err(unauthorized_bearer_response(
-                    "JWT bearer audience mismatch",
-                    protected_resource_metadata,
-                ));
-            }
-        }
-        let scopes = claims.scopes();
-        if !self.required_scopes.is_empty()
-            && !self
-                .required_scopes
-                .iter()
-                .all(|scope| scopes.iter().any(|granted| granted == scope))
-        {
-            return Err(insufficient_scope_response(
-                "JWT bearer token is missing required scope",
-                &self.required_scopes,
-                protected_resource_metadata,
-            ));
-        }
-        if let Some(value) = claims.authorization_details.clone() {
-            let _ = parse_request_time_authorization_details_from_value(value).map_err(|_| {
+            )
+        })?;
+    }
+    if let Some(value) = claims.chio_transaction_context.clone() {
+        let context = parse_request_time_transaction_context_from_value(checks.clock, value)
+            .map_err(|_| {
                 unauthorized_bearer_response(
-                    "JWT bearer authorization_details claim is invalid",
+                    "JWT bearer chio_transaction_context claim is invalid",
+                    protected_resource_metadata,
+                )
+            })?;
+        if context.identity_assertion.is_some() {
+            let expected_client_id = claims.client_id.as_deref().ok_or_else(|| {
+                unauthorized_bearer_response(
+                    "JWT bearer chio_transaction_context.identityAssertion requires client_id",
+                    protected_resource_metadata,
+                )
+            })?;
+            validate_request_time_transaction_context_binding(
+                Some(&context),
+                expected_client_id,
+                None,
+            )
+            .map_err(|_| {
+                unauthorized_bearer_response(
+                    "JWT bearer chio_transaction_context claim is invalid",
                     protected_resource_metadata,
                 )
             })?;
         }
-        if let Some(value) = claims.chio_transaction_context.clone() {
-            let context = parse_request_time_transaction_context_from_value(&self.clock, value)
-                .map_err(|_| {
-                    unauthorized_bearer_response(
-                        "JWT bearer chio_transaction_context claim is invalid",
-                        protected_resource_metadata,
-                    )
-                })?;
-            if context.identity_assertion.is_some() {
-                let expected_client_id = claims.client_id.as_deref().ok_or_else(|| {
-                    unauthorized_bearer_response(
-                        "JWT bearer chio_transaction_context.identityAssertion requires client_id",
-                        protected_resource_metadata,
-                    )
-                })?;
-                validate_request_time_transaction_context_binding(
-                    Some(&context),
-                    expected_client_id,
-                    None,
-                )
-                .map_err(|_| {
-                    unauthorized_bearer_response(
-                        "JWT bearer chio_transaction_context claim is invalid",
-                        protected_resource_metadata,
-                    )
-                })?;
-            }
-        }
-        sender_constraint::validate_attestation_context(&claims).map_err(|error| {
+    }
+    sender_constraint::validate_attestation_context(&claims).map_err(|error| {
+        input::with_source(
+            unauthorized_bearer_response(&error.to_string(), protected_resource_metadata),
+            error,
+        )
+    })?;
+    sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers)
+    .map_err(|error| {
+        let mut response =
+            unauthorized_bearer_response(&error.to_string(), protected_resource_metadata);
+        response.extensions_mut().insert(Arc::new(error));
+        response
+    })?;
+
+    let principal = Some(build_federated_principal(
+        &claims,
+        checks.issuer,
+        protected_resource_metadata,
+        checks.provider_profile,
+    )?);
+    let federated_claims =
+        build_federated_claims(&claims, checks.provider_profile).map_err(|error| {
             input::with_source(
-                unauthorized_bearer_response(&error.to_string(), protected_resource_metadata),
+                unauthorized_bearer_response(
+                    "invalid authenticated sender key",
+                    protected_resource_metadata,
+                ),
                 error,
             )
         })?;
-        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers)
+    let provider_registry = checks
+        .enterprise_provider_registry
+        .map(EnterpriseProviderRegistryFile::load)
+        .transpose()
         .map_err(|error| {
-            let mut response =
-                unauthorized_bearer_response(&error.to_string(), protected_resource_metadata);
-            response.extensions_mut().insert(Arc::new(error));
-            response
-        })?;
-
-        let principal = Some(build_federated_principal(
-            &claims,
-            self.issuer.as_deref(),
-            protected_resource_metadata,
-            self.provider_profile,
-        )?);
-        let federated_claims =
-            build_federated_claims(&claims, self.provider_profile).map_err(|error| {
-                input::with_source(
-                    unauthorized_bearer_response(
-                        "invalid authenticated sender key",
-                        protected_resource_metadata,
-                    ),
-                    error,
-                )
-            })?;
-        let provider_registry = self
-            .enterprise_provider_registry
-            .as_ref()
-            .map(EnterpriseProviderRegistryFile::load)
-            .transpose()
-            .map_err(|error| {
-                input::with_source(
-                    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()),
-                    error,
-                )
-            })?;
-        let matched_provider = matched_bearer_enterprise_provider(
-            provider_registry.as_ref(),
-            claims.iss.as_deref().or(self.issuer.as_deref()),
-            EnterpriseProviderKind::OidcJwks,
-        );
-        let enterprise_identity = principal.as_deref().map(|principal| {
-            build_enterprise_identity_context(
-                &claims,
-                &federated_claims,
-                principal,
-                self.provider_profile,
-                EnterpriseProviderKind::OidcJwks,
-                matched_provider,
+            input::with_source(
+                plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()),
+                error,
             )
-        });
-        let audience = self.audience.clone().or_else(|| {
-            protected_resource_metadata
-                .map(|metadata| metadata.resource.clone())
-                .or_else(|| {
-                    claims
-                        .primary_audience()
-                        .or_else(|| claims.resource.clone())
-                })
-        });
-        Ok(
-            SessionAuthContext::streamable_http_oauth_bearer_with_claims(
-                chio_core::OAuthBearerSessionAuthInput {
-                    principal,
-                    issuer: claims.iss.clone(),
-                    subject: claims.sub.clone(),
-                    audience,
-                    scopes,
-                    federated_claims,
-                    enterprise_identity,
-                    token_fingerprint: Some(sha256_hex(token.as_bytes())),
-                    origin,
-                },
-            ),
+        })?;
+    let matched_provider = matched_bearer_enterprise_provider(
+        provider_registry.as_ref(),
+        claims.iss.as_deref().or(checks.issuer),
+        EnterpriseProviderKind::OidcJwks,
+    );
+    let enterprise_identity = principal.as_deref().map(|principal| {
+        build_enterprise_identity_context(
+            &claims,
+            &federated_claims,
+            principal,
+            checks.provider_profile,
+            EnterpriseProviderKind::OidcJwks,
+            matched_provider,
+        )
+    });
+    let audience = checks.audience.map(ToOwned::to_owned).or_else(|| {
+        protected_resource_metadata
+            .map(|metadata| metadata.resource.clone())
+            .or_else(|| {
+                claims
+                    .primary_audience()
+                    .or_else(|| claims.resource.clone())
+            })
+    });
+    Ok(
+        SessionAuthContext::streamable_http_oauth_bearer_with_claims(
+            chio_core::OAuthBearerSessionAuthInput {
+                principal,
+                issuer: claims.iss.clone(),
+                subject: claims.sub.clone(),
+                audience,
+                scopes,
+                federated_claims,
+                enterprise_identity,
+                token_fingerprint: Some(sha256_hex(token.as_bytes())),
+                origin,
+            },
+        ),
+    )
+}
+
+impl LocalHandleVerifier {
+    /// Resolve an opaque local access token through the token store, which
+    /// checks its lifetime and sender constraint, then apply the bearer claim
+    /// checks to its stored claims. An unknown, malformed or expired handle
+    /// gets one answer, so a caller cannot tell them apart.
+    pub(super) fn authenticate_token<'a>(
+        &self,
+        token: &str,
+        headers: impl Into<SenderRequest<'a>>,
+        origin: Option<String>,
+        protected_resource_metadata: Option<&ProtectedResourceMetadata>,
+    ) -> Result<SessionAuthContext, Response> {
+        let headers = headers.into();
+        let resolved = self
+            .tokens
+            .resolve(&self.clock, token, headers)
+            .map_err(|error| match error {
+                TokenLookupError::Malformed
+                | TokenLookupError::Unknown
+                | TokenLookupError::Expired => unauthorized_bearer_response(
+                    "missing or invalid bearer token",
+                    protected_resource_metadata,
+                ),
+                TokenLookupError::Sender(error) => {
+                    let mut response = unauthorized_bearer_response(
+                        &error.to_string(),
+                        protected_resource_metadata,
+                    );
+                    response.extensions_mut().insert(Arc::new(error));
+                    response
+                }
+                TokenLookupError::Clock(error) => clock::rejection(error),
+            })?;
+        let claims = Value::Object(resolved.claims().clone());
+        let claims = serde_json::from_value::<JwtClaims>(claims).map_err(|error| {
+            input::with_source(
+                plain_http_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "stored access token claims are invalid",
+                ),
+                error,
+            )
+        })?;
+        session_from_claims(
+            ClaimChecks {
+                clock: &self.clock,
+                issuer: self.issuer.as_deref(),
+                audience: self.audience.as_deref(),
+                required_scopes: &self.required_scopes,
+                provider_profile: self.provider_profile,
+                enterprise_provider_registry: self.enterprise_provider_registry.as_ref(),
+            },
+            token,
+            claims,
+            headers,
+            origin,
+            protected_resource_metadata,
         )
     }
 }

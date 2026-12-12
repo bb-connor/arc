@@ -127,11 +127,15 @@ Optional auth and federation inputs:
 
 - one auth mode: `--auth-token`, `--auth-jwt-public-key`, or `--auth-introspection-url`
 - `--admin-token <token>` for remote admin APIs
-- `--auth-server-seed-file <path>` for the embedded authorization server,
+- `--auth-local-server` for the embedded authorization server,
   with one `--auth-client CLIENT_ID=REDIRECT_URI` per accepted redirect URI.
   Redirect URIs are exact `https` URLs, or `http` on a loopback host, with no
   fragment or wildcard; the authorize endpoint refuses any other client or
   redirect URI without redirecting. There is no dynamic client registration.
+  Its access tokens are opaque handles held in that process's memory: a
+  restart invalidates them, and two edge processes do not accept each
+  other's tokens. A grant without a sender constraint is refused unless
+  `--auth-allow-unbound-local-tokens` is set on a loopback listener.
 
 The embedded authorization server does not authenticate the end user. Every
 token it issues names the fixed `--auth-subject`, and anyone who can reach

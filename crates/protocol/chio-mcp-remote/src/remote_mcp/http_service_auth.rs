@@ -328,7 +328,6 @@ fn build_authorization_server_metadata(
             "issuer": issuer.as_str(),
             "authorization_endpoint": format!("{base_url}{LOCAL_AUTHORIZATION_PATH}"),
             "token_endpoint": format!("{base_url}{LOCAL_TOKEN_PATH}"),
-            "jwks_uri": format!("{base_url}{LOCAL_JWKS_PATH}"),
             "response_types_supported": ["code"],
             "grant_types_supported": [
                 "authorization_code",
@@ -456,7 +455,7 @@ fn build_remote_auth_mode(
 
     if config.auth_token.is_some()
         && (config.auth_jwt_public_key.is_some()
-            || config.auth_server_seed_path.is_some()
+            || config.auth_local_server
             || has_external_discovery
             || has_introspection)
     {
@@ -464,11 +463,11 @@ fn build_remote_auth_mode(
             "use either --auth-token or OAuth bearer auth flags, not both".to_string(),
         ));
     }
-    if config.auth_server_seed_path.is_some()
+    if config.auth_local_server
         && (config.auth_jwt_public_key.is_some() || has_external_discovery || has_introspection)
     {
         return Err(CliError::cli_other_error(
-            "use either --auth-jwt-public-key / discovery flags or --auth-server-seed-file, not both"
+            "use either --auth-jwt-public-key / discovery flags or --auth-local-server, not both"
                 .to_string(),
         ));
     }
@@ -501,13 +500,11 @@ fn build_remote_auth_mode(
         )));
     }
 
-    if let Some(seed_path) = config.auth_server_seed_path.as_deref() {
-        return Ok(RemoteAuthMode::JwtBearer {
-            verifier: Arc::new(JwtBearerVerifier {
+    if config.auth_local_server {
+        return Ok(RemoteAuthMode::LocalHandle {
+            verifier: Arc::new(LocalHandleVerifier {
                 clock: config.clock.clone(),
-                key_source: JwtVerificationKeySource::Static(
-                    load_or_create_authority_keypair(seed_path)?.public_key(),
-                ),
+                tokens: LocalTokenStore::default(),
                 issuer: Some(expected_bearer_issuer(config, local_addr, None)?),
                 audience: config.auth_jwt_audience.clone(),
                 required_scopes: config.auth_scopes.clone(),
@@ -576,7 +573,7 @@ fn build_remote_auth_mode(
         })?)
     } else {
         return Err(CliError::cli_other_error(
-            "remote MCP edge requires either --auth-token, --auth-jwt-public-key, --auth-jwt-discovery-url, --auth-introspection-url, or --auth-server-seed-file"
+            "remote MCP edge requires either --auth-token, --auth-jwt-public-key, --auth-jwt-discovery-url, --auth-introspection-url, or --auth-local-server"
                 .to_string(),
         ));
     };
@@ -620,7 +617,7 @@ fn resolve_local_auth_issuer(
     config: &RemoteServeHttpConfig,
     local_addr: SocketAddr,
 ) -> Result<Option<String>, CliError> {
-    if config.auth_server_seed_path.is_none() {
+    if !config.auth_local_server {
         return Ok(None);
     }
     if let Some(issuer) = config.auth_jwt_issuer.as_deref() {
@@ -649,7 +646,7 @@ fn build_client_registry(
 ) -> Result<HashMap<String, HashSet<String>>, CliError> {
     if registrations.is_empty() {
         return Err(CliError::cli_other_error(
-            "--auth-server-seed-file requires at least one --auth-client".to_string(),
+            "--auth-local-server requires at least one --auth-client".to_string(),
         ));
     }
     let mut clients: HashMap<String, HashSet<String>> = HashMap::new();
@@ -693,20 +690,28 @@ fn build_client_registry(
     Ok(clients)
 }
 
+/// The embedded authorization server. It issues into `tokens`, the store of
+/// the edge's local handle auth mode, so the edge resolves exactly the tokens
+/// this server issued.
 fn build_local_auth_server(
     config: &RemoteServeHttpConfig,
     local_addr: SocketAddr,
+    tokens: Option<LocalTokenStore>,
 ) -> Result<Option<LocalAuthorizationServer>, CliError> {
-    let Some(seed_path) = config.auth_server_seed_path.as_deref() else {
+    if !config.auth_local_server {
         if !config.auth_clients.is_empty() {
             return Err(CliError::cli_other_error(
-                "--auth-client requires --auth-server-seed-file".to_string(),
+                "--auth-client requires --auth-local-server".to_string(),
             ));
         }
         return Ok(None);
-    };
+    }
+    let tokens = tokens.ok_or_else(|| {
+        CliError::cli_other_error(
+            "local authorization server requires the local handle auth mode".to_string(),
+        )
+    })?;
     let clients = build_client_registry(&config.auth_clients)?;
-    let signing_key = load_or_create_authority_keypair(seed_path)?;
     let issuer = resolve_local_auth_issuer(config, local_addr)?.ok_or_else(|| {
         CliError::cli_other_error("failed to resolve local auth issuer".to_string())
     })?;
@@ -714,7 +719,9 @@ fn build_local_auth_server(
     let default_audience = effective_resource_indicator(config, &base_url);
     Ok(Some(LocalAuthorizationServer {
         clock: config.clock.clone(),
-        signing_key,
+        tokens,
+        allow_unbound_tokens: config.auth_allow_unbound_local_tokens
+            && local_addr.ip().is_loopback(),
         issuer,
         default_audience,
         supported_scopes: config.auth_scopes.clone(),
@@ -725,6 +732,22 @@ fn build_local_auth_server(
         consents: Arc::new(StdMutex::new(HashMap::new())),
         clients: Arc::new(clients),
     }))
+}
+
+/// The operator warning for `--auth-allow-unbound-local-tokens`: `None` when
+/// the flag is off.
+fn unbound_local_token_warning(
+    config: &RemoteServeHttpConfig,
+    local_addr: SocketAddr,
+) -> Option<String> {
+    if !config.auth_allow_unbound_local_tokens {
+        return None;
+    }
+    Some(if local_addr.ip().is_loopback() {
+        "--auth-allow-unbound-local-tokens is on: local access tokens without a sender constraint are plain bearer secrets".to_string()
+    } else {
+        "--auth-allow-unbound-local-tokens is ignored on a non-loopback listener: unbound local tokens are refused".to_string()
+    })
 }
 
 fn normalize_public_base_url(

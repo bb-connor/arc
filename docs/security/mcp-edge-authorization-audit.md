@@ -15,9 +15,11 @@ and
   `crates/protocol/chio-mcp-remote/src/remote_mcp/`. `chio-hosted-mcp`
   re-exports `serve_http` and `RemoteServeHttpConfig` and adds no
   authorization logic.
-- **Local authorization server.** `--auth-server-seed-file` enables the embedded
+- **Local authorization server.** `--auth-local-server` enables the embedded
   OAuth authorization server in `remote_mcp/oauth/local_server.rs` and
-  `remote_mcp/oauth/request_validation.rs`. Requirements that bind
+  `remote_mcp/oauth/request_validation.rs`. It holds no signing key. Its
+  access tokens are opaque handles held in process memory (see "Local
+  authorization server controls"). Requirements that bind
   authorization servers apply only to this mode. It has no end-user
   authentication: every token names the fixed `--auth-subject`, and anyone who
   can reach the authorize endpoint can approve a request. It is for local or
@@ -107,7 +109,33 @@ package's unit-test target.
 
 ## Local authorization server controls
 
-These apply when `--auth-server-seed-file` is set.
+These apply when `--auth-local-server` is set.
+
+Access tokens are opaque handles. A token is 32 bytes from the operating
+system CSPRNG, sent as 43 characters of base64url. The edge keeps the token's
+claims in process memory under the SHA-256 of those bytes
+(`remote_mcp/oauth/token_store.rs`) and never signs, serializes or writes
+them to disk. The edge resolves a presented token by lookup and checks the
+grant's sender constraint (`cnf`) on every lookup. The server has no signing
+key, publishes no JWKS and offers no introspection endpoint: the metadata
+carries neither `jwks_uri` nor `introspection_endpoint`. One edge process is
+one authorization server and one resource server.
+
+A grant needs a sender constraint (an mTLS thumbprint, optionally with an
+attestation digest). A grant without one is refused with `invalid_request`
+unless the operator passes `--auth-allow-unbound-local-tokens`, and that flag
+is honored only on a loopback listener. The edge logs a warning whenever the
+flag is set.
+
+Consequences of in-memory handles:
+
+- A restart invalidates every local access token. Clients run the
+  authorization flow again.
+- Two edge processes behind one name do not accept each other's tokens.
+
+Run one edge process per local authorization server, or use an external
+identity provider (`--auth-server` with `--auth-jwt-*` or
+`--auth-introspection-url`).
 
 | ID | Requirement | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
@@ -115,7 +143,7 @@ These apply when `--auth-server-seed-file` is set.
 | AS-02 | The code verifier MUST match the challenge at the token endpoint. | `exchange_authorization_code` | `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_local_oauth_pkce_and_rejects_invalid_verifier` | PASS |
 | AS-03 | The `resource` parameter is required at authorization and MUST name this server. | `validate_authorization_request` returns `invalid_target` | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` (foreign resource); `chio-mcp-remote lib tests::local_authorization::local_authorization_server_rejects_missing_resource` | PASS |
 | AS-04 | The token-endpoint `resource`, when present, matches the grant. | `exchange_authorization_code` returns `invalid_target` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_rejects_token_resource_mismatch` | PASS |
-| AS-05 | Issued tokens carry the requested resource as `aud`. | `sign_access_token` | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange`; `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_local_oauth_pkce_and_rejects_invalid_verifier` | PASS |
+| AS-05 | Issued tokens carry the requested resource as `aud`. | `issue_access_token` stores `aud` and `resource` with the handle; the edge checks them on every lookup | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange`; `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_local_oauth_pkce_and_rejects_invalid_verifier` | PASS |
 | AS-06 | An authorization code is not a bearer token at the resource server. | Codes are opaque and never verify as JWTs | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` asserts `401` for the code as a bearer | PASS |
 | AS-07 | Codes are single use, short lived, and bound to `client_id` and `redirect_uri`. | `exchange_authorization_code` removes the code, checks the deadline and both bindings | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_codes_are_single_use_expiring_and_bound` | PASS |
 | AS-08 | Redirect URIs MUST be `https` or loopback. | `http_service_auth.rs` `build_client_registry` refuses at startup an `--auth-client` redirect URI that is not `https` or `http` on a loopback host, or that is not canonical, carries a fragment or contains a wildcard; the authorize endpoint accepts only registered URIs | `chio-mcp-remote lib hosted_tests::auth_config::local_authorization_server_refuses_invalid_client_registrations` | PASS |
@@ -123,9 +151,9 @@ These apply when `--auth-server-seed-file` is set.
 | AS-10 | Consent: the user sees client, resource, subject and scopes and can approve or deny; denial redirects with `access_denied`. | `authorization_page`, `approve_authorization` | approval covered by `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange`; denial by `chio-mcp-remote lib tests::local_authorization::local_authorization_server_denial_redirects_access_denied_without_code` | PASS |
 | AS-11 | Approval is accepted only from the consent page the server rendered. | `authorization_page` stores the validated request under a single-use `consent_nonce` that the page carries; `approve_authorization` accepts only that nonce and the decision, consumes it on the first answer and approves the stored request. A missing, unknown, answered or expired nonce is `400 invalid_request` with no redirect. The nonce proves page provenance only: the embedded server has no end-user authentication | `chio-mcp-remote lib hosted_tests::auth_flows::local_authorization_server_rejects_approval_without_consent_nonce`; `chio-mcp-remote lib tests::clock_custody::local_authorization_server_consent_nonce_is_single_use_and_expiring` | PASS |
 | AS-12 | Authorization responses SHOULD include `iss` and advertise `authorization_response_iss_parameter_supported` (RFC 9207). | `approve_authorization` and `redirect_oauth_error` append `iss`; the local server metadata publishes `authorization_response_iss_parameter_supported: true` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_redirect_carries_iss` | PASS |
-| AS-13 | Access tokens SHOULD be short lived. | `sign_access_token` sets `exp = iat + access_token_ttl_secs` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_access_token_lifetime_is_bounded` | PASS |
+| AS-13 | Access tokens SHOULD be short lived. | `issue_access_token` sets `exp = iat + access_token_ttl_secs`; the token store also bounds each handle by a monotonic deadline and drops it once expired | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_access_token_lifetime_is_bounded` | PASS |
 | AS-14 | Unsupported scopes are refused with `invalid_scope`; token exchange cannot widen the subject token's scopes. | `resolve_requested_scopes`, `resolve_exchange_scopes` | `chio-mcp-remote lib tests::local_authorization::local_authorization_server_rejects_unsupported_and_widened_scopes` | PASS |
-| AS-15 | Token exchange issues a new token for this resource and never returns the subject token. | `exchange_subject_token` checks `resource` and re-signs | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` asserts a distinct token that authenticates; the resource-mismatch refusal has no test | PASS |
+| AS-15 | Token exchange issues a new token for this resource and never returns the subject token. | `exchange_subject_token` resolves the subject handle, checks `resource` and issues a new handle | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange` asserts a distinct token that authenticates; the resource-mismatch refusal has no test | PASS |
 | AS-16 | Public-client refresh tokens MUST rotate. | The server issues no refresh tokens | not applicable | N/A |
 
 ## Per-client consent for proxies

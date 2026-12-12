@@ -73,7 +73,11 @@ async fn serve_http_async(mut config: RemoteServeHttpConfig) -> Result<(), CliEr
             authorization_server_metadata,
         )?;
     }
-    let local_auth_server = build_local_auth_server(&config, local_addr)?;
+    let local_auth_server =
+        build_local_auth_server(&config, local_addr, auth_mode.local_tokens())?;
+    if let Some(text) = unbound_local_token_warning(&config, local_addr) {
+        tracing::warn!("{text}");
+    }
 
     let factory = Arc::new(RemoteSessionFactory::new(config.clone())?);
     let sessions = Arc::new(RemoteSessionLedger::new(
@@ -147,7 +151,6 @@ async fn serve_http_async(mut config: RemoteServeHttpConfig) -> Result<(), CliEr
             get(handle_authorization_endpoint).post(handle_authorization_approval),
         )
         .route(LOCAL_TOKEN_PATH, post(handle_token_endpoint))
-        .route(LOCAL_JWKS_PATH, get(handle_local_jwks))
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(
             config.trusted_proxy.clone(),
@@ -1006,16 +1009,6 @@ async fn handle_token_endpoint(
         Ok(token_response) => Json(token_response).into_response(),
         Err(response) => response,
     }
-}
-
-async fn handle_local_jwks(State(state): State<RemoteAppState>) -> Response {
-    let Some(auth_server) = state.local_auth_server.as_deref() else {
-        return plain_http_error(
-            StatusCode::NOT_FOUND,
-            "local authorization server is not configured for this edge",
-        );
-    };
-    Json(auth_server.jwks()).into_response()
 }
 
 async fn handle_delete(State(state): State<RemoteAppState>, request: Request) -> Response {
