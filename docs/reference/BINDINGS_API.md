@@ -5,8 +5,8 @@
 The `chio-binding-helpers` facade gives SDKs a common implementation of
 canonicalization, signing and verification. This page describes the
 `chio-pq-1` cutover target. The [ABI 2 error assignments](#abi-2-error-assignments)
-are approved for implementation. The reviewed source revision still
-exports ABI 1. Do not treat this draft as a released library contract.
+match the Rust, C and C++ source at `479050e02d`. Check the compiled
+library separately before using these draft interfaces.
 
 ## Scope
 
@@ -70,6 +70,11 @@ diagnostics.
 `TODO(pq-code)` Confirm the actual Rust exports and argument types at
 integration. Seed handling in a Rust helper does not imply a C export.
 
+The Rust candidate takes `&Zeroizing<[u8; 32]>` for `public_key_from_seed`
+and `&RoleSigner` for `sign_json`. The attachment and verification helpers
+take schema id, JSON, role, signer KeyId, resolver and signature in that
+order. The C candidate exposes verification only for these operations.
+
 ### Receipts
 
 Parsing and canonicalizing the receipt body establish no authority.
@@ -79,6 +84,14 @@ ID. Return the signer ID, typed evidence and the decision. A valid denial
 remains a denial. Signature verification alone cannot establish archive
 verification. See [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 12.
 
+In the candidate, `verify_receipt_json(input, keys, trusted_signers)`
+returns `signer`, `decision`, `receipt_kind`, `boundary_class`, `trust_level`
+and `result`. Failure returns an error. There is no archive-level field.
+For N6, bind the subject from the verified capability before incorporating
+the caller nonce once at issuance. After persistence, recompute the id
+directly on the validated stored body. Never bind the finished id as a
+new nonce. The verifier challenge for presentation is separate.
+
 ### Capabilities
 
 Require checked keys, independently trusted issuers under Capability,
@@ -86,6 +99,12 @@ caller time and a depth policy. Verify the issuer, delegation links,
 subject continuity, attenuation, validity interval and required proofs.
 Refuse missing evidence. This helper cannot grant execution authority
 or establish the freshness of revocation data.
+
+At `479050e02d`, `verify_capability_json(input, keys, trusted_issuers,
+now, max_depth)` supports direct issuance only. A positive depth limit
+does not enable delegation. A nonempty delegation chain, a carried key
+table or a required chain binding triggers refusal. Require an independent
+full-chain verifier before accepting delegated Kubernetes requests.
 
 ### Signed manifests (`chio.manifest.v1`)
 
@@ -98,6 +117,25 @@ on the verified manifest.
 - `Error`
 - `ErrorCode`
 - `Result<T>`
+
+## ABI 2 verification inputs
+
+Check the caller policy separately from the key material. The draft C
+interface takes `keys_json` as an array of `[key_id, public_key]` pairs
+and `pins_json` as an array of `[role, key_id]` pairs. Each argument has a
+1 MiB limit. Require nonempty independent pins and matching checked key
+bytes for every pin. Unpinned entries confer no authority.
+
+| C function | Arguments in order |
+| --- | --- |
+| `chio_verify_json` | `schema_id, input_json, role, signer, keys_json, pins_json, signature` |
+| `chio_verify_receipt_json` | `input_json, keys_json, pins_json` |
+| `chio_verify_capability_json` | `input_json, keys_json, pins_json, now, max_depth` |
+| `chio_verify_signed_manifest_json` | `input_json, server_id, keys_json, pins_json` |
+
+The generic check returns the text `true` on success. Typed checks return
+JSON evidence. A tool manifest uses the configured server id and Manifest
+authority. Release manifests follow the separate ReleaseBuilder contract.
 
 ## ABI 2 error assignments
 
@@ -181,6 +219,19 @@ At `4a714068aa0859de676565a196dd99f38ed5a63c`,
 `invalid_utf8_argument_returns_error_status` and
 `invalid_manifest_tool_name_maps_to_stable_ffi_error_code` in that Rust
 file illustrate existing input and numeric checks. They do not certify ABI 2.
+
+At `479050e02d`, the source declares ten C exports matching the symbol
+snapshot. All 42 error assignments including the sentinels match this
+table in Rust, the C header, `sdks/cpp/chio-cpp/tests/abi2.c` and
+`sdks/cpp/chio-cpp/include/chio/result.hpp`. C++ adds local transport
+and protocol codes 200 and 201. They are outside the C mapping.
+
+Source tests in `crates/sdk/chio-bindings-ffi/src/tests.rs` include
+`abi2_error_numbers`, `abi_version_is_stable_two`,
+`abi_symbol_snapshot_lists_exported_functions`,
+`abi2_resolution_errors_preserve_privacy`,
+`economic_anchor_cannot_substitute_for_receipt` and
+`typed_artifacts_require_independent_pins`. These identify checks to run.
 
 `TODO(pq-code)` At the integrated revision, compare the exhaustive helper
 mapping, Rust constants, C header, C++ declarations and consumer, and

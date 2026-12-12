@@ -1139,7 +1139,11 @@ descriptor before activation. Reject substitution after a successful load.
 the subject KeyId from the verified `capability.subject`. Include it in
 both the signed receipt body and the receipt id input. Never infer it
 from the actor, capability id or presentation. An older or subjectless
-receipt gains no presentation authority.
+receipt gains no presentation authority. Bind the verified subject before
+folding the original caller nonce into receipt metadata once at issuance.
+On reload, recompute the receipt id directly over the validated stored
+body. Never feed the finished id back into nonce binding. The verifier
+challenge below is independent of the original caller nonce.
 
 Verify every whole receipt under its own trusted Receipt authority.
 Recompute the ids and compare the complete ordered list against the
