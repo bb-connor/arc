@@ -231,13 +231,23 @@ impl SqliteKeyLogWitness {
         }
 
         let history = Archive::Witness.load_history(&transaction)?;
-        if let Some(existing) =
-            decision_for_sequence(&transaction, candidate.body.checkpoint_sequence)?
-        {
-            let (checkpoint, signature) = existing;
+        // Do this before invoking the signer, including on a fresh extension.
+        // The combined replay below authenticates the retained prefix.
+        let mut decisions = self.load_decisions(&transaction, history.checkpoints())?;
+        let sequence = candidate.body.checkpoint_sequence;
+        if let Some(signature) = decisions.get(&sequence).cloned() {
+            let index = usize::try_from(sequence).map_err(|_| KeyringError::NumericRange)?;
+            let checkpoint = history
+                .checkpoints()
+                .get(index)
+                .ok_or(KeyringError::StateInvariant("decided checkpoint is absent"))?;
             if checkpoint.checkpoint_hash()? == candidate.checkpoint_hash()? {
-                self.validate_decisions(&transaction, &history, now)?;
-                signature.verify(candidate, &self.backend.public_key()?)?;
+                // A retry can return without applying a page.
+                history
+                    .replay(&self.policy, now)?
+                    .ok_or(KeyringError::StateInvariant(
+                        "witness decision has no retained history",
+                    ))?;
                 let response_replays_candidate = response.activation_commits.is_empty()
                     && response
                         .checkpoints
@@ -262,6 +272,7 @@ impl SqliteKeyLogWitness {
                         return Ok(signature);
                     }
                     history.persist(&transaction, &verified)?;
+                    self.confirm_decisions(&transaction, &verified.checkpoints, &decisions)?;
                     transaction.commit()?;
                     return Ok(signature);
                 }
@@ -271,7 +282,7 @@ impl SqliteKeyLogWitness {
             persist_conflict(
                 &transaction,
                 &self.policy,
-                &checkpoint,
+                checkpoint,
                 candidate,
                 CheckpointConflictKind::CheckpointSequence,
                 now,
@@ -325,6 +336,8 @@ impl SqliteKeyLogWitness {
         }
 
         let signature = WitnessSignature::sign(candidate, self.witness_id.clone(), &self.backend)?;
+        // Retain the actual decision even when the signer uses fresh randomness.
+        decisions.insert(sequence, signature.clone());
         crate::retained::require_write(transaction.execute(
             "INSERT INTO witness_decisions (checkpoint_sequence, tree_size, checkpoint_hash, canonical_signature) VALUES (?1, ?2, ?3, ?4)",
             params![
@@ -335,12 +348,7 @@ impl SqliteKeyLogWitness {
             ],
         )?)?;
         history.persist(&transaction, &verified)?;
-        let stored = decision_for_sequence(&transaction, candidate.body.checkpoint_sequence)?;
-        if !matches!(stored, Some((_, retained)) if retained == signature) {
-            return Err(KeyringError::StateInvariant(
-                "witness decision did not persist",
-            ));
-        }
+        self.confirm_decisions(&transaction, &verified.checkpoints, &decisions)?;
         transaction.commit()?;
         Ok(signature)
     }
@@ -390,25 +398,17 @@ impl SqliteKeyLogWitness {
     }
 
     pub fn service_gossip_observations(&self) -> Result<Vec<CheckpointGossip>> {
-        let connection = self.connection()?;
-        let mut observations = crate::gossip::scoped_gossip(
-            load_gossip(&connection)?,
-            &self.policy,
-            self.clock.unix_millis()?.get(),
-        )?;
-        for sequence in load_decision_sequences(&connection)? {
-            if let Some((checkpoint, witness_signature)) =
-                decision_for_sequence(&connection, sequence)?
-            {
-                let gossip = CheckpointGossip {
-                    checkpoint,
-                    witness_signature,
-                };
-                if !observations.contains(&gossip) {
-                    observations.push(gossip);
-                }
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let now = self.clock.unix_millis()?.get();
+        let mut observations =
+            crate::gossip::scoped_gossip(load_gossip(&transaction)?, &self.policy, now)?;
+        for gossip in self.local_observations(&transaction, now)? {
+            if !observations.contains(&gossip) {
+                observations.push(gossip);
             }
         }
+        transaction.commit()?;
         observations.sort_by(|left, right| {
             left.checkpoint
                 .body
@@ -435,12 +435,37 @@ impl SqliteKeyLogWitness {
     }
 
     pub fn gossip_for_sequence(&self, sequence: u64) -> Result<Option<CheckpointGossip>> {
-        Ok(decision_for_sequence(&*self.connection()?, sequence)?.map(
-            |(checkpoint, witness_signature)| CheckpointGossip {
-                checkpoint,
-                witness_signature,
-            },
-        ))
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let observations =
+            self.local_observations(&transaction, self.clock.unix_millis()?.get())?;
+        transaction.commit()?;
+        Ok(observations
+            .into_iter()
+            .find(|observation| observation.checkpoint.body.checkpoint_sequence == sequence))
+    }
+
+    fn local_observations(
+        &self,
+        connection: &Connection,
+        now: u64,
+    ) -> Result<Vec<CheckpointGossip>> {
+        let history = Archive::Witness.load_history(connection)?;
+        let Some(verified) = history.replay(&self.policy, now)? else {
+            return Ok(Vec::new());
+        };
+        let mut decisions = self.load_decisions(connection, &verified.checkpoints)?;
+        Ok(verified
+            .checkpoints
+            .into_iter()
+            .filter_map(|checkpoint| {
+                let witness_signature = decisions.remove(&checkpoint.body.checkpoint_sequence)?;
+                Some(CheckpointGossip {
+                    checkpoint,
+                    witness_signature,
+                })
+            })
+            .collect())
     }
 
     fn validate_startup(&self) -> Result<()> {
@@ -449,8 +474,7 @@ impl SqliteKeyLogWitness {
         let now = self.clock.unix_millis()?.get();
         match validate_retained_gossip(&transaction, &self.policy, now) {
             Ok(_) => {
-                let history = Archive::Witness.load_history(&transaction)?;
-                self.validate_decisions(&transaction, &history, now)?;
+                self.local_observations(&transaction, now)?;
                 transaction.commit()?;
                 Ok(())
             }
@@ -463,37 +487,64 @@ impl SqliteKeyLogWitness {
         }
     }
 
-    // A replayed decision can return without applying a new page. Authenticate
-    // the old state under the same transaction before returning any signature.
-    fn validate_decisions(
+    // A witness statement signs the checkpoint hash, not its storage
+    // label. Bind the local label and its enrolled public key separately.
+    fn load_decisions(
         &self,
         connection: &Connection,
-        history: &crate::retained::StoredHistory,
-        now: u64,
-    ) -> Result<()> {
-        let Some(verified) = history.replay(&self.policy, now)? else {
-            return Ok(());
-        };
-        let decision_sequences = load_decision_sequences(connection)?;
-        for sequence in decision_sequences {
-            let (checkpoint, signature) = decision_for_sequence(connection, sequence)?.ok_or(
-                KeyringError::StateInvariant("retained witness decision has no checkpoint"),
-            )?;
-            let checkpoint_index =
-                usize::try_from(sequence).map_err(|_| KeyringError::NumericRange)?;
-            let retained =
-                verified
-                    .checkpoints
-                    .get(checkpoint_index)
-                    .ok_or(KeyringError::StateInvariant(
-                        "witness decision references a checkpoint outside retained history",
-                    ))?;
-            if checkpoint.checkpoint_hash()? != retained.checkpoint_hash()? {
+        checkpoints: &[SignedKeyLogCheckpoint],
+    ) -> Result<BTreeMap<u64, WitnessSignature>> {
+        let key = self
+            .policy
+            .witness_keys
+            .get(&self.witness_id)
+            .ok_or(KeyringError::InvalidSignature)?;
+        let mut stmt = connection.prepare(
+            "SELECT checkpoint_sequence, tree_size, checkpoint_hash,
+             CASE WHEN length(canonical_signature) <= 1048576 THEN canonical_signature END
+             FROM witness_decisions ORDER BY checkpoint_sequence",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut signatures = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let sequence = from_i64(row.get(0)?)?;
+            let index = usize::try_from(sequence).map_err(|_| KeyringError::NumericRange)?;
+            let checkpoint = checkpoints.get(index).ok_or(KeyringError::StateInvariant(
+                "witness decision references a checkpoint outside retained history",
+            ))?;
+            if sequence != checkpoint.body.checkpoint_sequence
+                || from_i64(row.get(1)?)? != checkpoint.body.tree_size
+                || row.get::<_, String>(2)? != checkpoint.checkpoint_hash()?.to_string()
+            {
                 return Err(KeyringError::StateInvariant(
-                    "witness decision conflicts with retained checkpoint",
+                    "witness decision index differs from checkpoint",
                 ));
             }
-            signature.verify(&checkpoint, &self.backend.public_key()?)?;
+            let bytes = row.get_ref(3)?.as_blob().map_err(|_| {
+                KeyringError::StateInvariant("retained witness decision is oversized or not a blob")
+            })?;
+            let signature: WitnessSignature = crate::from_bounded_json(bytes)?;
+            if signature.witness_id != self.witness_id {
+                return Err(KeyringError::StateInvariant(
+                    "witness decision has a different signer",
+                ));
+            }
+            signature.verify(checkpoint, key)?;
+            signatures.insert(sequence, signature);
+        }
+        Ok(signatures)
+    }
+
+    fn confirm_decisions(
+        &self,
+        connection: &Connection,
+        checkpoints: &[SignedKeyLogCheckpoint],
+        expected: &BTreeMap<u64, WitnessSignature>,
+    ) -> Result<()> {
+        if &self.load_decisions(connection, checkpoints)? != expected {
+            return Err(KeyringError::StateInvariant(
+                "retained witness decisions changed",
+            ));
         }
         Ok(())
     }
@@ -561,18 +612,6 @@ fn response_conflict(
         }
     }
     Ok(None)
-}
-
-fn load_decision_sequences(connection: &Connection) -> Result<Vec<u64>> {
-    let mut statement = connection.prepare(
-        "SELECT checkpoint_sequence FROM witness_decisions ORDER BY checkpoint_sequence",
-    )?;
-    let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
-    let mut sequences = Vec::new();
-    for row in rows {
-        sequences.push(from_i64(row?)?);
-    }
-    Ok(sequences)
 }
 
 fn persist_conflict(
@@ -723,36 +762,6 @@ fn bounded_checkpoint_query(
     bytes
         .map(|bytes| SignedKeyLogCheckpoint::from_canonical_bytes(&bytes))
         .transpose()
-}
-
-fn decision_for_sequence(
-    connection: &Connection,
-    sequence: u64,
-) -> Result<Option<(SignedKeyLogCheckpoint, WitnessSignature)>> {
-    let Some(checkpoint) = checkpoint_for_sequence(connection, sequence)? else {
-        return Ok(None);
-    };
-    let mut statement = connection.prepare(
-        "SELECT tree_size, checkpoint_hash,
-         CASE WHEN length(canonical_signature) <= 1048576 THEN canonical_signature END
-         FROM witness_decisions WHERE checkpoint_sequence = ?1",
-    )?;
-    let mut rows = statement.query([to_i64(sequence)?])?;
-    let Some(row) = rows.next()? else {
-        return Ok(None);
-    };
-    if checkpoint.body.checkpoint_sequence != sequence
-        || from_i64(row.get(0)?)? != checkpoint.body.tree_size
-        || row.get::<_, String>(1)? != checkpoint.checkpoint_hash()?.to_string()
-    {
-        return Err(KeyringError::StateInvariant(
-            "witness decision index differs from checkpoint",
-        ));
-    }
-    let bytes = row.get_ref(2)?.as_blob().map_err(|_| {
-        KeyringError::StateInvariant("retained witness decision is oversized or not a blob")
-    })?;
-    Ok(Some((checkpoint, crate::from_bounded_json(bytes)?)))
 }
 
 fn to_i64(value: u64) -> Result<i64> {
