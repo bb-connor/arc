@@ -29,8 +29,8 @@ separate trust-control surfaces.
 | `feeds` | Arena survival and cross-provider equality observations |
 | `tier` | Fixed threshold table and discovery-floor comparison |
 
-Several source files are included into the crate root, so their public types
-and functions are root exports. `feed`, `feeds`, and `tier` are public modules.
+The crate root reexports the model types and scoring functions from private
+modules. `feed`, `feeds`, and `tier` are public modules.
 
 ## Data and control flow
 

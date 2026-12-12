@@ -1,3 +1,6 @@
+use super::*;
+use crate::issuance::clamp01;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ReputationError {
     #[error("failed to decode capability scope json: {0}")]
@@ -68,7 +71,7 @@ pub enum MetricValue {
 }
 
 impl MetricValue {
-    fn known(value: f64) -> Self {
+    pub(super) fn known(value: f64) -> Self {
         Self::Known(clamp01(value))
     }
 
