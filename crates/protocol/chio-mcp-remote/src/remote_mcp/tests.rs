@@ -31,6 +31,8 @@ mod fixed_error_bodies;
 mod local_as_redemption;
 #[path = "tests/local_authorization.rs"]
 mod local_authorization;
+#[path = "tests/local_token_store.rs"]
+mod local_token_store;
 #[path = "tests/protocol_refusal.rs"]
 mod protocol_refusal;
 #[path = "tests/resume_record.rs"]
@@ -244,7 +246,8 @@ fn test_remote_config() -> RemoteServeHttpConfig {
         auth_introspection_client_id: None,
         auth_introspection_client_secret: None,
         auth_jwt_provider_profile: None,
-        auth_server_seed_path: None,
+        auth_local_server: false,
+        auth_allow_unbound_local_tokens: false,
         identity_federation_seed_path: None,
         enterprise_providers_file: None,
         auth_jwt_issuer: None,
@@ -447,10 +450,11 @@ fn write_test_resume_hmac_keyring(directory: &FsPath) -> PathBuf {
     path
 }
 
-fn test_local_authorization_server() -> LocalAuthorizationServer {
+pub(crate) fn test_local_authorization_server() -> LocalAuthorizationServer {
     LocalAuthorizationServer {
         clock: RemoteClock::default(),
-        signing_key: Keypair::generate(),
+        tokens: LocalTokenStore::default(),
+        allow_unbound_tokens: true,
         issuer: "https://auth.example".to_string(),
         default_audience: "https://edge.example/mcp".to_string(),
         supported_scopes: vec!["mcp:invoke".to_string()],
@@ -466,7 +470,7 @@ fn test_local_authorization_server() -> LocalAuthorizationServer {
     }
 }
 
-fn test_authorization_request() -> AuthorizationRequest {
+pub(crate) fn test_authorization_request() -> AuthorizationRequest {
     AuthorizationRequest {
         response_type: "code".to_string(),
         client_id: "client-abc".to_string(),
@@ -485,7 +489,7 @@ fn test_authorization_request() -> AuthorizationRequest {
 }
 
 /// Renders the consent page for `request` and answers it with `decision`.
-fn test_authorization_approval_form(
+pub(crate) fn test_authorization_approval_form(
     server: &LocalAuthorizationServer,
     request: &AuthorizationRequest,
     decision: &str,
@@ -504,7 +508,7 @@ fn test_authorization_approval_form(
     }
 }
 
-fn authorization_code_from_redirect(redirect: Redirect) -> String {
+pub(crate) fn authorization_code_from_redirect(redirect: Redirect) -> String {
     let response = redirect.into_response();
     let location = response
         .headers()
@@ -1528,7 +1532,8 @@ fn provider_profile_can_derive_standard_oidc_discovery_url_from_issuer() {
         auth_introspection_client_id: None,
         auth_introspection_client_secret: None,
         auth_jwt_provider_profile: Some(JwtProviderProfile::Okta),
-        auth_server_seed_path: None,
+        auth_local_server: false,
+        auth_allow_unbound_local_tokens: false,
         identity_federation_seed_path: None,
         enterprise_providers_file: None,
         auth_jwt_issuer: Some("https://id.example.com/oauth2/default".to_string()),
@@ -1707,7 +1712,8 @@ fn jwt_remote_auth_requires_separate_admin_token() {
         auth_introspection_client_id: None,
         auth_introspection_client_secret: None,
         auth_jwt_provider_profile: None,
-        auth_server_seed_path: None,
+        auth_local_server: false,
+        auth_allow_unbound_local_tokens: false,
         identity_federation_seed_path: None,
         enterprise_providers_file: None,
         auth_jwt_issuer: None,

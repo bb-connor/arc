@@ -626,7 +626,8 @@ pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConf
         auth_introspection_client_id: None,
         auth_introspection_client_secret: None,
         auth_jwt_provider_profile: None,
-        auth_server_seed_path: None,
+        auth_local_server: false,
+        auth_allow_unbound_local_tokens: false,
         identity_federation_seed_path: None,
         enterprise_providers_file: None,
         auth_jwt_issuer: None,
@@ -789,9 +790,10 @@ fn spawn_local_oauth_http_server_thread(
     admin_token: &str,
 ) -> ServerGuard {
     let mut config = base_remote_config(dir, listen);
-    let auth_server_seed_path = dir.join("auth-server.seed");
     let public_base_url = format!("http://{listen}");
-    config.auth_server_seed_path = Some(auth_server_seed_path);
+    config.auth_local_server = true;
+    // The hosted flows request no sender constraint; the listener is loopback.
+    config.auth_allow_unbound_local_tokens = true;
     config.auth_jwt_audience = Some(format!("{public_base_url}/mcp"));
     config.admin_token = Some(admin_token.to_string());
     config.public_base_url = Some(public_base_url);

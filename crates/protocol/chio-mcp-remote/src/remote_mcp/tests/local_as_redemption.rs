@@ -31,11 +31,21 @@ fn token_form(code: &str) -> TokenRequestForm {
     .expect("token form")
 }
 
-fn access_token_claims(response: &Value) -> Value {
+/// The claims the token store holds for the access token in `response`,
+/// resolved for `sender`.
+fn access_token_claims(
+    server: &LocalAuthorizationServer,
+    response: &Value,
+    sender: SenderRequest<'_>,
+) -> Value {
     let token = response["access_token"].as_str().expect("access token");
-    let payload = token.split('.').nth(1).expect("JWT payload");
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("decode JWT payload"))
-        .expect("JWT claims")
+    Value::Object(
+        server
+            .tokens
+            .lookup(&server.clock, token, sender)
+            .expect("live local access token")
+            .claims,
+    )
 }
 
 #[test]
@@ -46,11 +56,9 @@ fn redeemed_code_verifies_into_issue_evidence() {
     let (response, redeemed) = server
         .redeem_authorization_code(SenderRequest::from(&headers), token_form(&code))
         .expect("redemption");
-    let claims = access_token_claims(&response);
+    let claims = access_token_claims(&server, &response, SenderRequest::from(&headers));
     let now = claims["iat"].as_u64().expect("iat");
-    let key = server.signing_key.public_key();
     let local = local_as::LocalAuthorizationServer {
-        key: &key,
         issuer: &server.issuer,
     };
     let evidence = local_as::verify_issue(
@@ -103,10 +111,10 @@ fn redeemed_code_refuses_another_local_authorization_server() {
     let (response, redeemed) = server
         .redeem_authorization_code(SenderRequest::from(&headers), token_form(&code))
         .expect("redemption");
-    let now = access_token_claims(&response)["iat"].as_u64().expect("iat");
-    let key = server.signing_key.public_key();
+    let now = access_token_claims(&server, &response, SenderRequest::from(&headers))["iat"]
+        .as_u64()
+        .expect("iat");
     let other = local_as::LocalAuthorizationServer {
-        key: &key,
         issuer: "https://other-as.example",
     };
     assert_eq!(
@@ -133,11 +141,9 @@ fn sender_bound_redemption_carries_the_bound_cnf() {
     let (response, redeemed) = server
         .redeem_authorization_code(sender, token_form(&code))
         .expect("redemption");
-    let claims = access_token_claims(&response);
+    let claims = access_token_claims(&server, &response, sender);
     let now = claims["iat"].as_u64().expect("iat");
-    let key = server.signing_key.public_key();
     let local = local_as::LocalAuthorizationServer {
-        key: &key,
         issuer: &server.issuer,
     };
     let evidence = local_as::verify_issue(&local, &redeemed, PresentedSender::from(sender), now)

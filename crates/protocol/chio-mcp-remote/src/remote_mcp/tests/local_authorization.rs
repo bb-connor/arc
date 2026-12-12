@@ -59,21 +59,9 @@ fn local_authorization_server_redirect_carries_iss() {
         assert_eq!(issuers, vec![server.issuer.clone()]);
     }
 
-    let directory = std::env::temp_dir().join(format!(
-        "chio-local-authorization-{}-{}",
-        std::process::id(),
-        &Keypair::generate().public_key().to_hex()[..16]
-    ));
-    std::fs::create_dir_all(&directory).expect("create authorization server directory");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
-            .expect("secure authorization server directory");
-    }
     let mut config = test_remote_config();
     config.auth_token = None;
-    config.auth_server_seed_path = Some(directory.join("auth-server.seed"));
+    config.auth_local_server = true;
     config.admin_token = Some("admin-token".to_string());
     let metadata = build_authorization_server_metadata(
         &config,
@@ -140,10 +128,16 @@ fn exchange(server: &LocalAuthorizationServer, form: TokenRequestForm) -> Result
     server.exchange_authorization_code((&HeaderMap::new()).into(), form)
 }
 
-fn jwt_claims(token: &str) -> Value {
-    let payload = token.split('.').nth(1).expect("JWT payload");
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("decode JWT payload"))
-        .expect("JWT claims")
+/// The claims the token store holds for an unbound local access token.
+fn stored_claims(server: &LocalAuthorizationServer, token: &str) -> Value {
+    let headers = HeaderMap::new();
+    Value::Object(
+        server
+            .tokens
+            .lookup(&server.clock, token, (&headers).into())
+            .expect("live local access token")
+            .claims,
+    )
 }
 
 #[test]
@@ -173,21 +167,9 @@ fn local_authorization_server_rejects_missing_or_plain_code_challenge() {
         );
     }
 
-    let directory = std::env::temp_dir().join(format!(
-        "chio-local-authorization-pkce-{}-{}",
-        std::process::id(),
-        &Keypair::generate().public_key().to_hex()[..16]
-    ));
-    std::fs::create_dir_all(&directory).expect("create authorization server directory");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
-            .expect("secure authorization server directory");
-    }
     let mut config = test_remote_config();
     config.auth_token = None;
-    config.auth_server_seed_path = Some(directory.join("auth-server.seed"));
+    config.auth_local_server = true;
     let metadata = build_authorization_server_metadata(
         &config,
         "127.0.0.1:8080".parse().expect("listen address"),
@@ -303,7 +285,10 @@ fn local_authorization_server_access_token_lifetime_is_bounded() {
     let code = approved_code(&server);
     let response = exchange(&server, code_exchange(&code, json!({}))).expect("token response");
     assert_eq!(response["expires_in"], json!(server.access_token_ttl_secs));
-    let claims = jwt_claims(response["access_token"].as_str().expect("access token"));
+    let claims = stored_claims(
+        &server,
+        response["access_token"].as_str().expect("access token"),
+    );
     let issued_at = claims["iat"].as_u64().expect("iat");
     assert_eq!(
         claims["exp"].as_u64(),

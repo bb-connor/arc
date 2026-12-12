@@ -353,7 +353,7 @@ async fn resolve_discovered_identity_provider(
         None => None,
     };
     let jwks_keys = if config.auth_jwt_public_key.is_none()
-        && config.auth_server_seed_path.is_none()
+        && !config.auth_local_server
         && config.auth_introspection_url.is_none()
     {
         let jwks_uri = jwks_uri.as_ref().ok_or_else(|| {

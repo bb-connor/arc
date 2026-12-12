@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use super::*;
 use crate::root_exchange::kinds::local_as::{
     CodeRedemption, LocalAuthorizationServer, PresentedSender, ReExchangeRequest, RedeemedCode,
-    SubjectRoot, LOCAL_AS_ISSUER,
+    ResolvedLocalToken, SubjectRoot, LOCAL_AS_ISSUER,
 };
 use crate::root_exchange::kinds::oauth_introspection::TokenIntrospector;
 use crate::root_exchange::kinds::operator_key::{
@@ -237,15 +237,8 @@ fn introspection_response() -> Value {
             "exp": NOW + 600, "iat": NOW - 10, "scope": "crm.read" })
 }
 
-fn local_keypair() -> Keypair {
-    Keypair::from_seed(&[5; 32])
-}
-
-fn local_server(key: &PublicKey) -> LocalAuthorizationServer<'_> {
-    LocalAuthorizationServer {
-        key,
-        issuer: AS_ISSUER,
-    }
+fn local_server() -> LocalAuthorizationServer<'static> {
+    LocalAuthorizationServer { issuer: AS_ISSUER }
 }
 
 fn local_claims() -> Value {
@@ -254,16 +247,23 @@ fn local_claims() -> Value {
             "exp": NOW + 300, "jti": "local-1" })
 }
 
-fn local_token(claims: &Value) -> String {
-    compact(
-        &json!({ "alg": "EdDSA", "kid": "chio-local", "typ": "JWT" }),
-        claims,
-        |input| {
-            local_keypair()
-                .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-                .to_bytes()
-                .to_vec()
-        },
+/// The sender constraint the token store holds for a token with `claims`,
+/// read through the same closed confirmation profile as a grant's.
+fn local_constraint(
+    claims: &Value,
+) -> Result<Option<ChioSenderConstraintClaims>, serde_json::Error> {
+    claims
+        .get("cnf")
+        .map(|cnf| serde_json::from_value(cnf.clone()))
+        .transpose()
+}
+
+/// A local access token the token store resolved, holding `claims`.
+fn local_token(claims: &Value) -> ResolvedLocalToken {
+    ResolvedLocalToken::from_store(
+        "local-handle",
+        claims.as_object().unwrap().clone(),
+        local_constraint(claims).unwrap(),
     )
 }
 
@@ -317,7 +317,6 @@ fn issue_with(
     edit_code: impl FnOnce(&mut CodeFixture),
     sender: SenderRequest<'_>,
 ) -> Result<AnchorEvidence, RootExchangeError> {
-    let key = local_keypair().public_key();
     let mut fixture = code_fixture();
     edit_code(&mut fixture);
     let redeemed = RedeemedCode::from_redemption(CodeRedemption {
@@ -335,7 +334,7 @@ fn issue_with(
     })
     .unwrap();
     local_as::verify_issue(
-        &local_server(&key),
+        &local_server(),
         &redeemed,
         PresentedSender::from(sender),
         NOW,
@@ -399,7 +398,6 @@ async fn every_kind_reaches_the_same_prepare() {
     let exchange = every_kind();
     let keys = AnyRecordKeys::idp();
     let introspector = StubIntrospector::answering(introspection_response());
-    let local_key = local_keypair().public_key();
     let headers = no_headers();
     let subject_scope = ChioScope {
         grants: vec![grant("get")],
@@ -460,7 +458,7 @@ async fn every_kind_reaches_the_same_prepare() {
         ),
         (
             local_as::verify_reexchange(
-                &local_server(&local_key),
+                &local_server(),
                 &local_token(&local_claims()),
                 ReExchangeRequest {
                     scope: Some(&["mcp:read".to_owned()]),
@@ -880,38 +878,15 @@ async fn introspection_response_is_read_strictly() {
 
 #[test]
 fn local_token_confirmation_is_read_strictly() {
-    let key = local_keypair().public_key();
-    let headers = no_headers();
-    let claims = serde_json::to_string(&local_claims()).unwrap();
-    let repeated = format!(
-        "{},\"cnf\":{{\"x5t#S256\":\"a\"}},\"cnf\":{{\"x5t#S256\":\"b\"}}}}",
-        &claims[..claims.len() - 1]
-    );
-    let header = b64(br#"{"alg":"EdDSA","kid":"chio-local"}"#);
-    let input = format!("{header}.{}", b64(repeated.as_bytes()));
-    let token = format!(
-        "{input}.{}",
-        b64(&local_keypair()
-            .sign_exempt(
-                chio_core::crypto::ExemptFormat::JwsSigningInput,
-                input.as_bytes(),
-            )
-            .to_bytes())
-    );
-    let verify = |token: &str| {
-        reexchange_from(&local_server(&key), token, SenderRequest::from(&headers)).unwrap_err()
-    };
-    let error = verify(&token);
-    assert_eq!(error, RootExchangeError::MalformedJws("payload"));
-    refusal_code(&error, OAuthErrorCode::InvalidGrant);
-    let error = verify(&local_token(&with_cnf(
+    for cnf in [
         json!({ "x5t#S256": "a", "jkt": "b" }),
-    )));
-    assert_eq!(
-        error,
-        RootExchangeError::SenderConstraintUnmet(SenderConstraintFailure::Confirmation)
-    );
-    refusal_code(&error, OAuthErrorCode::InvalidGrant);
+        json!({ "jkt": "other-profile" }),
+    ] {
+        let error = local_constraint(&with_cnf(cnf)).unwrap_err();
+        assert!(error.to_string().contains("unknown field `jkt`"), "{error}");
+    }
+    let error = local_constraint(&with_cnf(json!({}))).unwrap_err();
+    assert_eq!(error.to_string(), "empty sender confirmation");
 }
 
 #[tokio::test]
@@ -1024,8 +999,6 @@ fn kinds_without_a_projection_take_no_requested_scope() {
 
 #[test]
 fn local_token_refusals() {
-    let key = local_keypair().public_key();
-    let other_key = Keypair::from_seed(&[6; 32]).public_key();
     let headers = no_headers();
     let mut dpop = HeaderMap::new();
     dpop.insert(
@@ -1034,14 +1007,7 @@ fn local_token_refusals() {
     );
     let cases = [
         (
-            local_server(&other_key),
-            local_token(&local_claims()),
-            &headers,
-            RootExchangeError::SignatureInvalid,
-        ),
-        (
             LocalAuthorizationServer {
-                key: &key,
                 issuer: "https://other-as.example",
             },
             local_token(&local_claims()),
@@ -1049,7 +1015,7 @@ fn local_token_refusals() {
             RootExchangeError::IssuerMismatch,
         ),
         (
-            local_server(&key),
+            local_server(),
             local_token(&edit(local_claims(), |claims| {
                 claims.insert("exp".into(), json!(NOW));
             })),
@@ -1057,25 +1023,19 @@ fn local_token_refusals() {
             RootExchangeError::AssertionExpired,
         ),
         (
-            local_server(&key),
+            local_server(),
             local_token(&with_cnf(json!({ "chioSenderKey": "ab".repeat(32) }))),
             &headers,
             RootExchangeError::SenderConstraintUnmet(SenderConstraintFailure::DpopUnavailable),
         ),
         (
-            local_server(&key),
+            local_server(),
             local_token(&with_cnf(json!({ "x5t#S256": "cert-thumbprint" }))),
             &headers,
             RootExchangeError::SenderConstraintUnmet(SenderConstraintFailure::Mtls),
         ),
         (
-            local_server(&key),
-            local_token(&with_cnf(json!({ "jkt": "other-profile" }))),
-            &headers,
-            RootExchangeError::SenderConstraintUnmet(SenderConstraintFailure::Confirmation),
-        ),
-        (
-            local_server(&key),
+            local_server(),
             local_token(&local_claims()),
             &dpop,
             RootExchangeError::SenderConstraintUnmet(SenderConstraintFailure::DpopUnavailable),
@@ -1089,7 +1049,7 @@ fn local_token_refusals() {
 }
 
 fn reexchange(
-    token: &str,
+    token: &ResolvedLocalToken,
     scope: Option<&[String]>,
     resource: Option<&str>,
     client_id: Option<&str>,
@@ -1098,16 +1058,15 @@ fn reexchange(
 }
 
 fn reexchange_to(
-    token: &str,
+    token: &ResolvedLocalToken,
     scope: Option<&[String]>,
     resource: Option<&str>,
     client_id: Option<&str>,
     root_scope: Option<&ChioScope>,
 ) -> Result<AnchorEvidence, RootExchangeError> {
-    let key = local_keypair().public_key();
     let headers = no_headers();
     reexchange_request(
-        &local_server(&key),
+        &local_server(),
         token,
         ReExchangeRequest {
             scope,
@@ -1122,7 +1081,7 @@ fn reexchange_to(
 
 fn reexchange_from(
     server: &LocalAuthorizationServer<'_>,
-    token: &str,
+    token: &ResolvedLocalToken,
     sender: SenderRequest<'_>,
 ) -> Result<AnchorEvidence, RootExchangeError> {
     reexchange_request(
@@ -1141,7 +1100,7 @@ fn reexchange_from(
 
 fn reexchange_request(
     server: &LocalAuthorizationServer<'_>,
-    token: &str,
+    token: &ResolvedLocalToken,
     request: ReExchangeRequest<'_>,
     sender: SenderRequest<'_>,
 ) -> Result<AnchorEvidence, RootExchangeError> {
@@ -1322,12 +1281,11 @@ fn sender_bound_code_issue_carries_cnf_to_the_issued_token() {
 
 #[test]
 fn sender_bound_reexchange_carries_cnf_to_the_issued_token() {
-    let key = local_keypair().public_key();
     let token = local_token(&with_cnf(json!({ "x5t#S256": "cert-thumbprint" })));
     let transport = mtls_sender("cert-thumbprint");
     let headers = no_headers();
     let narrowed = reexchange_from(
-        &local_server(&key),
+        &local_server(),
         &token,
         SenderRequest::from_extension(&headers, Some(&transport)),
     )

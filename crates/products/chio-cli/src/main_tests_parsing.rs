@@ -692,3 +692,51 @@ fn server_transport_cli_flags_are_paired_and_explicit() {
     ]);
     assert!(parse_cli(args).is_ok());
 }
+
+#[test]
+fn old_seed_file_flag_is_gone() {
+    let base = [
+        "chio",
+        "mcp",
+        "serve-http",
+        "--policy",
+        "policy.yaml",
+        "--server-id",
+        "test",
+        "--cage-policy",
+        "cage.json",
+        "--cage-policy-signer",
+        "signer",
+    ];
+    let mut removed = base.to_vec();
+    removed.extend(["--auth-server-seed-file", "x", "--", "/bin/true"]);
+    let error = match parse_cli(removed) {
+        Err(error) => error,
+        Ok(_) => panic!("the removed seed file flag must not parse"),
+    };
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+
+    let mut local = base.to_vec();
+    local.extend(["--auth-local-server", "--", "/bin/true"]);
+    assert!(parse_cli(local).is_ok());
+
+    let mut unbound = base.to_vec();
+    unbound.extend([
+        "--auth-local-server",
+        "--auth-allow-unbound-local-tokens",
+        "--",
+        "/bin/true",
+    ]);
+    assert!(parse_cli(unbound).is_ok());
+
+    let mut unbound_alone = base.to_vec();
+    unbound_alone.extend(["--auth-allow-unbound-local-tokens", "--", "/bin/true"]);
+    let error = match parse_cli(unbound_alone) {
+        Err(error) => error,
+        Ok(_) => panic!("the unbound flag requires the local server"),
+    };
+    assert_eq!(
+        error.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
+    );
+}

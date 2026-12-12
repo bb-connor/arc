@@ -13,7 +13,7 @@ struct TokenResponseInput {
     issued_at: u64,
 }
 
-struct SignedAccessTokenInput<'a> {
+struct AccessTokenInput<'a> {
     subject: &'a str,
     client_id: &'a str,
     resource: &'a str,
@@ -57,6 +57,38 @@ const MAX_PENDING_AUTHORIZATIONS: usize = 4096;
 
 fn consent_refusal(detail: &str) -> Response {
     oauth_token_error(StatusCode::BAD_REQUEST, OAuthError::InvalidRequest, detail)
+}
+
+const SENDER_CONSTRAINT_REQUIRED: &str = "a sender constraint is required";
+
+fn has_sender_constraint(sender_constraint: Option<&ChioSenderConstraintClaims>) -> bool {
+    sender_constraint.is_some_and(|sender_constraint| !sender_constraint.is_empty())
+}
+
+/// The token endpoint answer for a subject token the store refused.
+fn subject_token_refusal(error: TokenLookupError) -> Response {
+    match error {
+        TokenLookupError::Malformed | TokenLookupError::Unknown => oauth_token_error(
+            StatusCode::BAD_REQUEST,
+            OAuthError::InvalidGrant,
+            "subject token is not a live local access token",
+        ),
+        TokenLookupError::Expired => oauth_token_error(
+            StatusCode::BAD_REQUEST,
+            OAuthError::InvalidGrant,
+            "subject token expired",
+        ),
+        TokenLookupError::Sender(error) => {
+            let mut response = oauth_token_error(
+                StatusCode::BAD_REQUEST,
+                OAuthError::InvalidGrant,
+                &error.to_string(),
+            );
+            response.extensions_mut().insert(Arc::new(error));
+            response
+        }
+        TokenLookupError::Clock(error) => clock::rejection(error),
+    }
 }
 
 impl LocalAuthorizationServer {
@@ -232,6 +264,13 @@ impl LocalAuthorizationServer {
             request.chio_sender_attestation_sha256.as_deref(),
             transaction_context.as_ref(),
         )?;
+        if !self.allow_unbound_tokens && !has_sender_constraint(sender_constraint.as_ref()) {
+            return Err(oauth_token_error(
+                StatusCode::BAD_REQUEST,
+                OAuthError::InvalidRequest,
+                SENDER_CONSTRAINT_REQUIRED,
+            ));
+        }
 
         let scopes = resolve_requested_scopes(request.scope.as_deref(), &self.supported_scopes)?;
         let code = generate_authorization_code();
@@ -499,7 +538,7 @@ impl LocalAuthorizationServer {
                 "resource parameter must match the advertised protected resource",
             ));
         }
-        let (claims, _) = self.validate_subject_token(subject_token)?;
+        let claims = self.validate_subject_token(subject_token, headers)?;
         let subject = claims.sub.clone().unwrap_or_else(|| self.subject.clone());
         let client_id = claims
             .client_id
@@ -526,17 +565,6 @@ impl LocalAuthorizationServer {
             &client_id,
             None,
         )?;
-
-        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers)
-        .map_err(|error| {
-            let mut response = oauth_token_error(
-                StatusCode::BAD_REQUEST,
-                OAuthError::InvalidGrant,
-                &error.to_string(),
-            );
-            response.extensions_mut().insert(Arc::new(error));
-            response
-        })?;
         let response = self.issue_token_response(TokenResponseInput {
             subject,
             client_id,
@@ -551,41 +579,33 @@ impl LocalAuthorizationServer {
         Ok(response)
     }
 
-    fn validate_subject_token(&self, token: &str) -> Result<(JwtClaims, String), Response> {
-        let (header, claims, signed_input, signature) = decode_jwt_parts(token, None)?;
-        let alg = JwtSignatureAlgorithm::from_header(&header, None)?;
-        if alg != JwtSignatureAlgorithm::EdDsa
-            || !verify_ed25519_jwt_signature(
-                &self.signing_key.public_key(),
-                signed_input.as_bytes(),
-                &signature,
+    /// Resolve a subject token through the token store, which checks its
+    /// lifetime and its sender constraint against `sender`.
+    fn validate_subject_token(
+        &self,
+        token: &str,
+        sender: SenderRequest<'_>,
+    ) -> Result<JwtClaims, Response> {
+        let resolved = self
+            .tokens
+            .resolve(&self.clock, token, sender)
+            .map_err(subject_token_refusal)?;
+        let claims = Value::Object(resolved.claims().clone());
+        let claims = serde_json::from_value::<JwtClaims>(claims).map_err(|error| {
+            input::with_source(
+                oauth_token_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    OAuthError::ServerError,
+                    "stored access token claims are invalid",
+                ),
+                error,
             )
-        {
-            return Err(oauth_token_error(
-                StatusCode::BAD_REQUEST,
-                OAuthError::InvalidGrant,
-                "subject token signature is invalid",
-            ));
-        }
+        })?;
         if claims.iss.as_deref() != Some(self.issuer.as_str()) {
             return Err(oauth_token_error(
                 StatusCode::BAD_REQUEST,
                 OAuthError::InvalidGrant,
                 "subject token issuer mismatch",
-            ));
-        }
-        let Some(exp) = claims.exp else {
-            return Err(oauth_token_error(
-                StatusCode::BAD_REQUEST,
-                OAuthError::InvalidGrant,
-                "subject token has no exp",
-            ));
-        };
-        if self.clock.seconds().map_err(clock::rejection)? >= exp {
-            return Err(oauth_token_error(
-                StatusCode::BAD_REQUEST,
-                OAuthError::InvalidGrant,
-                "subject token expired",
             ));
         }
         if let Some(value) = claims.authorization_details.clone() {
@@ -608,11 +628,11 @@ impl LocalAuthorizationServer {
                 )?;
             }
         }
-        Ok((claims, signed_input))
+        Ok(claims)
     }
 
     fn issue_token_response(&self, input: TokenResponseInput) -> Result<Value, Response> {
-        let access_token = self.sign_access_token(SignedAccessTokenInput {
+        let access_token = self.issue_access_token(AccessTokenInput {
             subject: &input.subject,
             client_id: &input.client_id,
             resource: &input.resource,
@@ -632,11 +652,27 @@ impl LocalAuthorizationServer {
         }))
     }
 
-    fn sign_access_token(&self, input: SignedAccessTokenInput<'_>) -> Result<String, Response> {
+    /// Issue an opaque access token for `input`: the claims stay in the
+    /// token store, keyed by the digest of the handle returned.
+    fn issue_access_token(&self, input: AccessTokenInput<'_>) -> Result<String, Response> {
+        let sender_constraint = input
+            .sender_constraint
+            .filter(|sender_constraint| !sender_constraint.is_empty());
+        if !self.allow_unbound_tokens && sender_constraint.is_none() {
+            return Err(oauth_token_error(
+                StatusCode::BAD_REQUEST,
+                OAuthError::InvalidRequest,
+                SENDER_CONSTRAINT_REQUIRED,
+            ));
+        }
         let now = input.issued_at;
         let expires_at = now
             .checked_add(self.access_token_ttl_secs)
             .filter(|expiry| *expiry > now)
+            .ok_or_else(|| clock::rejection(ClockError::Overflow))?;
+        let lifetime_ms = self
+            .access_token_ttl_secs
+            .checked_mul(1000)
             .ok_or_else(|| clock::rejection(ClockError::Overflow))?;
         let mut claims = json!({
             "iss": self.issuer,
@@ -655,25 +691,24 @@ impl LocalAuthorizationServer {
         if let Some(context) = input.transaction_context {
             claims[CHIO_OAUTH_REQUEST_TIME_TRANSACTION_CONTEXT_CLAIM] = json!(context);
         }
-        if let Some(sender_constraint) = input
-            .sender_constraint
-            .filter(|sender_constraint| !sender_constraint.is_empty())
-        {
+        if let Some(sender_constraint) = sender_constraint {
             claims["cnf"] = json!(sender_constraint);
         }
-        sign_jwt(&self.signing_key, &claims)
-    }
-
-    pub(super) fn jwks(&self) -> Value {
-        json!({
-            "keys": [{
-                "kty": "OKP",
-                "crv": "Ed25519",
-                "alg": "EdDSA",
-                "use": "sig",
-                "kid": jwk_key_id(&self.signing_key.public_key()),
-                "x": URL_SAFE_NO_PAD.encode(self.signing_key.public_key_bytes()),
-            }]
-        })
+        let Value::Object(claims) = claims else {
+            return Err(oauth_token_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                OAuthError::ServerError,
+                "access token claims are not an object",
+            ));
+        };
+        self.tokens.issue(
+            &self.clock,
+            AccessTokenGrant {
+                lifetime_ms,
+                expires_at,
+                claims,
+                sender_constraint: sender_constraint.cloned(),
+            },
+        )
     }
 }

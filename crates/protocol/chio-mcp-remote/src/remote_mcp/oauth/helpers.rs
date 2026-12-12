@@ -14,34 +14,6 @@ pub(super) fn generate_authorization_code() -> String {
     format!("code-{}", sha256_hex(entropy.as_bytes()))
 }
 
-pub(super) fn sign_jwt(keypair: &Keypair, claims: &serde_json::Value) -> Result<String, Response> {
-    let encode = |value: &Value| {
-        canonical_json_bytes(value)
-            .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-            .map_err(|error| {
-                crate::input::with_source(
-                    oauth_token_error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        OAuthError::ServerError,
-                        "token canonicalization failed",
-                    ),
-                    error,
-                )
-            })
-    };
-    let header =
-        encode(&json!({"alg": "EdDSA", "typ": "JWT", "kid": jwk_key_id(&keypair.public_key())}))?;
-    let payload = encode(claims)?;
-    let signing_input = format!("{header}.{payload}");
-    let signature = URL_SAFE_NO_PAD.encode(keypair.sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, signing_input.as_bytes()).to_bytes());
-    Ok(format!("{signing_input}.{signature}"))
-}
-
-pub(super) fn jwk_key_id(public_key: &PublicKey) -> String {
-    let hex = public_key.to_hex();
-    format!("chio-{}", &hex[..hex.len().min(16)])
-}
-
 pub(super) fn redirect_oauth_error(
     redirect_uri: &str,
     error: OAuthError,

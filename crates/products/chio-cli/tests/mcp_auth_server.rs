@@ -177,7 +177,6 @@ fn spawn_http_server_with_local_auth_and_proxy(
     let session_db_path = dir.join(format!("remote-session-{}.sqlite3", listen.port()));
     let resume_hmac_keyring_path = write_resume_hmac_keyring(dir);
     let authority_seed_path = dir.join("remote-authority.seed");
-    let auth_server_seed_path = dir.join("auth-server.seed");
     let public_base_url = format!("http://{listen}");
     let audience = format!("{public_base_url}/mcp");
     let target_command = mcp_security::resolve_executable("/usr/bin/python3");
@@ -218,10 +217,10 @@ fn spawn_http_server_with_local_auth_and_proxy(
         &listen.to_string(),
         "--public-base-url",
         &public_base_url,
-        "--auth-server-seed-file",
-        auth_server_seed_path
-            .to_str()
-            .expect("auth server seed path"),
+        "--auth-local-server",
+        // The test server listens on loopback, and most flows request no
+        // sender constraint.
+        "--auth-allow-unbound-local-tokens",
         "--auth-jwt-audience",
         &audience,
         "--auth-scope",
@@ -404,10 +403,18 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-fn decode_jwt_payload(token: &str) -> Value {
-    let payload = token.split('.').nth(1).expect("JWT payload segment");
-    let decoded = URL_SAFE_NO_PAD.decode(payload).expect("decode JWT payload");
-    serde_json::from_slice(&decoded).expect("parse JWT payload")
+/// A local access token is an opaque handle: 32 bytes as 43 characters of
+/// base64url, never a JWT.
+fn assert_opaque_handle(token: &str) {
+    assert_eq!(token.len(), 43, "{token}");
+    assert!(!token.contains('.'), "{token}");
+    assert_eq!(
+        URL_SAFE_NO_PAD
+            .decode(token)
+            .expect("base64url handle")
+            .len(),
+        32
+    );
 }
 
 #[test]
@@ -668,25 +675,8 @@ fn mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange() {
         .expect("access token")
         .to_string();
     assert_eq!(token_response["scope"].as_str(), Some("mcp:invoke"));
-    let access_payload = decode_jwt_payload(&access_token);
-    assert_eq!(access_payload["aud"].as_str(), Some(resource.as_str()));
-    assert_eq!(access_payload["resource"].as_str(), Some(resource.as_str()));
-    assert_eq!(
-        access_payload["authorization_details"][0]["type"].as_str(),
-        Some("chio_governed_tool")
-    );
-    assert_eq!(
-        access_payload["chio_transaction_context"]["intentId"].as_str(),
-        Some("intent-live-auth-1")
-    );
-    assert_eq!(
-        access_payload["chio_transaction_context"]["identityAssertion"]["subject"].as_str(),
-        Some("alice@example.com")
-    );
-    assert_eq!(
-        access_payload["chio_transaction_context"]["identityAssertion"]["continuityId"].as_str(),
-        Some("session-live-auth-1")
-    );
+    assert_eq!(token_response["expires_in"].as_u64(), Some(600));
+    assert_opaque_handle(&access_token);
 
     let initialize_response = post_mcp_json(
         &client,
@@ -737,19 +727,9 @@ fn mcp_serve_http_local_auth_server_supports_auth_code_and_token_exchange() {
         .as_str()
         .expect("exchanged access token");
     assert_ne!(exchanged_token, access_token);
-    let exchanged_payload = decode_jwt_payload(exchanged_token);
-    assert_eq!(
-        exchanged_payload["authorization_details"][0]["actions"][0].as_str(),
-        Some("echo_json")
-    );
-    assert_eq!(
-        exchanged_payload["chio_transaction_context"]["intentHash"].as_str(),
-        Some("intent-hash-live-auth-1")
-    );
-    assert_eq!(
-        exchanged_payload["chio_transaction_context"]["identityAssertion"]["verifierId"].as_str(),
-        Some("https://client.example/app")
-    );
+    assert_opaque_handle(exchanged_token);
+    assert_eq!(exchanged_response["scope"].as_str(), Some("mcp:invoke"));
+    assert_eq!(exchanged_response["expires_in"].as_u64(), Some(600));
 
     let exchanged_initialize = post_mcp_json(
         &client,
@@ -974,7 +954,7 @@ fn mcp_serve_http_local_auth_server_refuses_dpop_sender_constraint() {
         .as_str()
         .expect("access token")
         .to_string();
-    assert!(decode_jwt_payload(&access_token).get("cnf").is_none());
+    assert_opaque_handle(&access_token);
 
     let presented = post_mcp_json_with_headers(
         &client,
@@ -1121,15 +1101,8 @@ fn mcp_serve_http_local_auth_server_enforces_mtls_and_attestation_bound_sender_c
         .as_str()
         .expect("access token")
         .to_string();
-    let access_payload = decode_jwt_payload(&access_token);
-    assert_eq!(
-        access_payload["cnf"]["x5t#S256"].as_str(),
-        Some(mtls_thumbprint)
-    );
-    assert_eq!(
-        access_payload["cnf"]["chioAttestationSha256"].as_str(),
-        Some(attestation_hash)
-    );
+    assert_opaque_handle(&access_token);
+    assert_eq!(token_response["scope"].as_str(), Some("mcp:invoke"));
 
     let initialize_response = post_mcp_json_with_headers(
         &client,

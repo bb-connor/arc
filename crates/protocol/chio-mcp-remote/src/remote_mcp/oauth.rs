@@ -8,8 +8,11 @@ mod oauth_helpers;
 mod oauth_bearer_auth;
 #[path = "oauth/jwt_support.rs"]
 mod oauth_jwt_support;
+#[path = "oauth/token_store.rs"]
+mod oauth_token_store;
 
 use oauth_bearer_auth::*;
 use oauth_helpers::*;
 use oauth_jwt_support::*;
 use oauth_request_validation::*;
+use oauth_token_store::*;
