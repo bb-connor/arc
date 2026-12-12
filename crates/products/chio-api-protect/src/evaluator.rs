@@ -301,20 +301,10 @@ impl RequestEvaluator {
         self.authority.approval_store()
     }
 
-    #[cfg(test)]
-    pub fn enable_strict_execution_nonce_for_tests(&mut self) {
-        let cfg = chio_kernel::ExecutionNonceConfig {
-            nonce_ttl_secs: 30,
-            nonce_store_capacity: 1024,
-            require_nonce: true,
-        };
-        let store = Box::new(chio_kernel::InMemoryExecutionNonceStore::from_config(&cfg));
-        if let Err(error) = self.authority.set_execution_nonce_store(cfg, store) {
-            panic!("strict execution nonce test setup failed: {error}");
-        }
-    }
-
     /// Evaluate an incoming HTTP request against the route table.
+    ///
+    /// The direct proxy carries no execution nonce: the request body of
+    /// `/chio/evaluate` is the only nonce transport.
     pub fn evaluate(
         &self,
         method: HttpMethod,
@@ -324,34 +314,7 @@ impl RequestEvaluator {
         body_hash: Option<String>,
         body_length: u64,
     ) -> Result<EvaluationResult, crate::error::ProtectError> {
-        self.evaluate_with_execution_nonce(
-            method,
-            path,
-            query,
-            headers,
-            body_hash,
-            body_length,
-            None,
-        )
-    }
-
-    /// Evaluate an incoming HTTP request with an optional direct-proxy nonce.
-    #[allow(clippy::too_many_arguments)]
-    pub fn evaluate_with_execution_nonce(
-        &self,
-        method: HttpMethod,
-        path: &str,
-        query: &HashMap<String, String>,
-        headers: &HashMap<String, String>,
-        body_hash: Option<String>,
-        body_length: u64,
-        execution_nonce: Option<&SignedExecutionNonce>,
-    ) -> Result<EvaluationResult, crate::error::ProtectError> {
-        // A nonce retry is the same request; retain its signed idempotency identity.
-        let request_id = execution_nonce.map_or_else(
-            || uuid::Uuid::now_v7().to_string(),
-            |nonce| nonce.nonce.bound_to.request_id.clone(),
-        );
+        let request_id = uuid::Uuid::now_v7().to_string();
         let caller = caller_identity_from_headers(headers);
         let (route_pattern, matched_policy, matched) = self.match_route_with_status(method, path);
         let result = self.authority.evaluate(HttpAuthorityInput {
@@ -369,7 +332,7 @@ impl RequestEvaluator {
             requested_tool_server: None,
             requested_tool_name: None,
             requested_arguments: None,
-            execution_nonce,
+            execution_nonce: None,
             model_metadata: None,
             unsupported_authorization_extension: None,
             policy: self.authority_policy(matched_policy, matched),
