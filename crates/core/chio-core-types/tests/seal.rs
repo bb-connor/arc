@@ -19,6 +19,11 @@ use rand_core::RngCore as _;
 use sha2::{Digest, Sha256};
 use slh_dsa::{Sha2_256s, SigningKey, VerifyingKey};
 
+// SLH-DSA signing is hedged, so seal bytes must never order, hash or key
+// anything, the same as an ML-DSA `Signature`. Identity is the sealed
+// content.
+static_assertions::assert_not_impl_any!(SealSignature: core::hash::Hash, Ord, PartialOrd);
+
 const SCHEMA: &str = "chio.release-manifest.v1";
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
