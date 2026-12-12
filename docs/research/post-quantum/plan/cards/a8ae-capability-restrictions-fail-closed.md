@@ -20,7 +20,29 @@ Restriction members:
 | 4 | **`/v1/capabilities/validate`** (`chio-api-protect/src/proxy/sidecar.rs:664-820`) | Returns `valid: true` for tokens carrying a security-binding caveat, an unbound `attenuation_proof`, an aggregate budget, `dpop_required` or `max_*`. | The response replaces `valid` with `checked: ["signature", "revocation", "time", "scope"]` and `not_evaluated: [<restriction members present>]`. The route never returns a boolean that reads as authorization. A token with any member in `not_evaluated` gets status 200 with `authorizes: "not-evaluated"`. The route's doc and the SDK callers are updated in the same PR. |
 | 5 | **SDK invariant checkers** (Go `invariants/capability.go:205-249`, Python `capability.py:189-213`, TS `capability.ts:243+`) | They return `signature_valid` and `time_valid` for tokens with unexamined restrictions. They do not check that the final delegatee equals the subject. | They add the final-delegatee check. The result type gains `restrictions_not_evaluated: [...]`, and the doc states they never authorize. `root_anchor` is refused, as in the Rust token. |
 
-Not changed: the mediated `/v1/evaluate` (it delegates to the full kernel) and MCP wrap (it mints its own capability, with no presented token). The guards run under the kernel. Full `chio-kernel` enforcement was not audited in this read. The worker's step 1 reads `chio-kernel/src` for the same members, and any member it ignores joins row 1's rule (enforce or deny).
+Mediated `/v1/evaluate` delegates to the full kernel and inherits the refusal below. MCP wrap mints its own capability. Keep the same admission checks for any presented token.
+
+### A8AE-2 full-kernel disposition, 00:41 ET ruling
+
+W4D owns implementation. Refuse any **nonempty top-level** `scope_attenuations` with the existing typed attenuation error before authority or effects. Keep portable paths closed. Support requires independent review of complete enforcement against the authenticated parent and child for every restriction. Signing the list, triggering chain binding, checking a subset witness or verifying `link.attenuations` cannot establish that result. For example, `ShortenExpiry` concerns token time outside the scope hash.
+
+W4C static producer audit on `32cd20d7a62fc033c143e2b51baac67b62c7991a`, based on `adedc17ad6`, found 44 Rust `CapabilityToken::sign_attenuated` calls and 42 body literals. Of those literals, 39 explicitly supply empty lists, one copies the parent and two supply test inputs. The two calls outside tests are below.
+
+| Producer | Required disposition |
+|---|---|
+| `chio-cli/src/cli/process_host/provision.rs:65–111,169–207` and `lifecycle.rs:147–162` | Ordinary and aggregate roots omit the list. Static provisioning and dynamic spawn share a signer that copies the parent list and defaults absence to empty. Preserve valid narrowing, links and budget splits. Refuse inherited nonempty lists before granting child authority. Never strip them. |
+| `chio-conformance/src/native_suite.rs:870–887` | Preserve the empty-list, linked, proof-bearing child with a 10,000 bps share as a control on a route that enforces its budget. |
+
+The public signer also accepts caller-supplied bodies. Treat persisted and external tokens as inputs independent of current producers. `chio-core-types/src/capability/token.rs:142–143,185–186` omits absent and empty lists from both wire and signing bodies. Exercise both representations before and after round trip. The new check must treat them identically. Preserve independent route restrictions and explicitly review stricter presence checks at `recovery_actor.rs:106`, hosted-edge `auth.rs:402` and webhook `3e9c78b0d9` (`restrictions_test.go:93`). No implicit widening.
+
+**Required regression evidence**
+
+- Check direct and delegated leaves, authenticated roots and signed ancestors. Trace `capability_verify.rs:510–544` and `capability_verify/lineage.rs:49–55`. Exercise mismatched top-level and link restrictions and a valid link-only control. Cover cached and resumed decisions before any charge, reservation, child attachment or tool execution.
+- `chio-process/src/store/children.rs:82–102` can return stored work before the issuance callback at line 126. Prove upstream refusal on replay as well as fresh submission. A signer-only check cannot cover this path. Verify unchanged persisted state and no newly granted authority.
+- In `chio-kernel/src/kernel/tests/durable_admission/recovery_actor.rs:248–291`, retain `verified_then_denied` for the proof-only empty case. Assert typed pre-admission refusal separately for `cap-recovery-narrowed` (nonempty RemoveOperation) and `cap-recovery-shared` (root share, already refused by Q3(ii) at `capability_verify.rs:240–247`). Keep the recovery-specific denial for all three.
+- Preserve integrity-only coverage in `chio-core-types/src/capability/tests.rs:307–350`, the `chio.capability.v1/captured-2.json` shape example and the signed `scope-attenuations` ShortenExpiry vector. Distinguish diagnostic checks from authorization. Require an isolated nonempty-list refusal with an otherwise valid proof, trusted root and no confounding budget rejection.
+
+Hold landing for reviewed implementation and exact runtime receipts on the integrated stack. The inventory covers the pinned sources and fixtures. Recheck producer changes on rebase.
 
 ## 3. Tests (each kind gets one negative test at each point that refuses or enforces it)
 
