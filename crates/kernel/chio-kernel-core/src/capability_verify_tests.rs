@@ -1,20 +1,53 @@
 use super::*;
 use crate::test_keys::PinnedRoleKeys;
 use crate::InMemoryBudgetRegistry;
+#[cfg(not(target_has_atomic = "ptr"))]
+use alloc::boxed::Box as Shared;
+#[cfg(target_has_atomic = "ptr")]
+use alloc::sync::Arc as Shared;
 use alloc::vec;
 use chio_core_types::capability::{
     aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope},
     attenuation::{
         compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
-        DelegationLinkBody,
+        DelegationLinkBody, DelegationParent,
     },
     features,
     scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
     token::{CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{sign_wrapped, KeySet, Keypair, RoleSigner};
 use chio_core_types::delegation_receipt::ScopeAttenuation;
 use core::cell::Cell;
+
+fn capability_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Shared::new(key.clone()))
+}
+
+fn subject_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Shared::new(key.clone()))
+}
+
+fn delegator_keys<const N: usize>(keys: [PublicKey; N]) -> KeySet {
+    KeySet::from_untrusted_keys(keys).expect("distinct delegators")
+}
+
+// Negative fixtures only. Issuance rejects these malformed chains, but
+// admission must also reject them under an authentic outer signature.
+fn resign_invalid_chain(token: &mut CapabilityToken, issuer: &Keypair) {
+    assert_eq!(issuer.public_key().id(), token.issuer);
+    token.signature = sign_wrapped(
+        &capability_signer(issuer),
+        CHIO_CAPABILITY_SCHEMA,
+        &token.signing_body(),
+    )
+    .expect("sign deliberately malformed chain")
+    .0
+    .signature;
+    assert!(token
+        .verify_signature(&issuer.public_key())
+        .expect("outer signature"));
+}
 
 /// Pin every key in `issuers` for the `Capability` role.
 fn capability_keys<I: IntoIterator<Item = PublicKey>>(issuers: I) -> PinnedRoleKeys {
@@ -26,8 +59,8 @@ fn aggregate_invocation_budget_rejects_until_negotiated() -> Result<(), Capabili
     let issuer = Keypair::generate();
     let mut body = CapabilityTokenBody {
         id: "cap-aggregate-disabled".to_string(),
-        issuer: issuer.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: issuer.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: ChioScope::default(),
         issued_at: 100,
         expires_at: 200,
@@ -39,7 +72,7 @@ fn aggregate_invocation_budget_rejects_until_negotiated() -> Result<(), Capabili
         max_invocations: 1,
         root_binding: None,
     });
-    let token = CapabilityToken::sign(body, &issuer)
+    let token = CapabilityToken::sign(body, &capability_signer(&issuer))
         .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
 
@@ -122,8 +155,8 @@ fn aggregate_invocation_budget_accepts_only_when_negotiated() -> Result<(), Capa
     let issuer = Keypair::generate();
     let mut body = CapabilityTokenBody {
         id: "cap-aggregate-negotiated".to_string(),
-        issuer: issuer.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: issuer.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         scope: ChioScope::default(),
         issued_at: 100,
         expires_at: 200,
@@ -135,10 +168,10 @@ fn aggregate_invocation_budget_accepts_only_when_negotiated() -> Result<(), Capa
         max_invocations: 1,
         root_binding: None,
     });
-    let token = CapabilityToken::sign(body, &issuer)
+    let token = CapabilityToken::sign(body, &capability_signer(&issuer))
         .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &KeyId| None;
+    let resolver = counting_resolver_for(&issuer);
     let mut budgets = NoopBudgetRegistry;
 
     let verified = verify_capability_full(
@@ -160,22 +193,22 @@ fn full_verifier_rejects_malformed_peer_before_feature_use() {
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-malformed-peer".to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::generate().public_key(),
+            issuer: issuer.public_key().id(),
+            subject: Keypair::generate().public_key().id(),
             scope: ChioScope::default(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     );
     let Ok(token) = token else {
         panic!("test token must sign");
     };
     let mut peer = aggregate_peer();
     peer.schema = "chio.capabilities.invalid".to_string();
-    let resolver = |_issuer: &KeyId| None;
+    let resolver = counting_resolver_for(&issuer);
     let mut budgets = NoopBudgetRegistry;
 
     let result = verify_capability_full(
@@ -194,6 +227,38 @@ fn full_verifier_rejects_malformed_peer_before_feature_use() {
     ));
 }
 
+fn aggregate_child(
+    body: CapabilityTokenBody,
+    delegator: &Keypair,
+    issuer: &Keypair,
+) -> Result<CapabilityToken, CapabilityError> {
+    let policy = delegable_scope();
+    let proof = AttenuationProof {
+        parent_scope_hash: scope_hash(&policy).expect("aggregate parent scope"),
+        child_scope_hash: scope_hash(&body.scope).expect("aggregate child scope"),
+        normalized_subset_proof: compute_attenuation_witness(&policy, &body.scope)
+            .expect("aggregate child narrowing"),
+    };
+    CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body,
+            caveats: Vec::new(),
+            scope_attenuations: Vec::new(),
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        },
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(issuer),
+    )
+    .map_err(|error| CapabilityError::Internal(error.to_string()))
+}
+
+fn aggregate_policy(issuer: &Keypair) -> impl TrustRootResolver {
+    let id = issuer.public_key().id();
+    let hash = scope_hash(&delegable_scope()).expect("aggregate root scope");
+    move |candidate: &KeyId| (*candidate == id).then(|| hash.clone())
+}
+
 #[test]
 fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), CapabilityError> {
     let issuer = Keypair::generate();
@@ -202,8 +267,8 @@ fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), C
     let root = CapabilityToken::sign_aggregate_family_root(
         CapabilityTokenBody {
             id: "cap-aggregate-root".to_string(),
-            issuer: issuer.public_key(),
-            subject: root_subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: root_subject.public_key().id(),
             scope: delegable_scope(),
             issued_at: 100,
             expires_at: 200,
@@ -211,42 +276,39 @@ fn delegated_aggregate_mode_requires_root_and_detects_omission() -> Result<(), C
             aggregate_invocation_budget: None,
         },
         4,
-        &issuer,
+        &capability_signer(&issuer),
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: root.id.clone(),
-            delegator: root.subject.clone(),
-            delegatee: delegatee.public_key(),
+            delegator: root.subject,
+            delegatee: delegatee.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 120,
-            scope_hash: Some(
-                scope_hash(&root.scope)
-                    .map_err(|error| CapabilityError::Internal(error.to_string()))?,
-            ),
+            scope_hash: scope_hash(&delegable_scope()).expect("authorized root hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &root_subject,
+        &subject_signer(&root_subject),
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let child = CapabilityToken::sign(
+    let child = aggregate_child(
         CapabilityTokenBody {
             id: "cap-aggregate-omission".to_string(),
-            issuer: issuer.public_key(),
-            subject: delegatee.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: delegatee.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 120,
             expires_at: 190,
             delegation_chain: vec![link],
             aggregate_invocation_budget: None,
         },
+        &root_subject,
         &issuer,
-    )
-    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    )?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &KeyId| None;
+    let resolver = aggregate_policy(&issuer);
     let mut budgets = NoopBudgetRegistry;
 
     let missing_root = verify_capability_full(
@@ -290,8 +352,8 @@ fn delegated_aggregate_budget_accepts_authenticated_root() -> Result<(), Capabil
     let root = CapabilityToken::sign_aggregate_family_root(
         CapabilityTokenBody {
             id: "cap-aggregate-family".to_string(),
-            issuer: issuer.public_key(),
-            subject: root_subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: root_subject.public_key().id(),
             scope: delegable_scope(),
             issued_at: 100,
             expires_at: 200,
@@ -299,34 +361,38 @@ fn delegated_aggregate_budget_accepts_authenticated_root() -> Result<(), Capabil
             aggregate_invocation_budget: None,
         },
         4,
-        &issuer,
+        &capability_signer(&issuer),
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let receipt = delegate(
-        &root,
+        DelegationParent {
+            token: &root,
+            issuer_key: &issuer.public_key(),
+            trusted_scope_hash: &scope_hash(&delegable_scope()).expect("aggregate policy hash"),
+        },
         &ChioScope::default(),
-        &root_subject,
+        &subject_signer(&root_subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         120,
         [7_u8; 16],
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let child = CapabilityToken::sign(
+    let child = aggregate_child(
         CapabilityTokenBody {
             id: "cap-aggregate-child".to_string(),
-            issuer: issuer.public_key(),
-            subject: delegatee.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: delegatee.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 120,
             expires_at: 190,
             delegation_chain: receipt.complete_chain(),
             aggregate_invocation_budget: root.aggregate_invocation_budget.clone(),
         },
+        &root_subject,
         &issuer,
-    )
-    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let resolver = |_issuer: &KeyId| None;
+    )?;
+    let resolver = aggregate_policy(&issuer);
     let mut budgets = InMemoryBudgetRegistry::new();
     budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
 
@@ -352,19 +418,23 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-cumulative-direct".to_string(),
-            issuer: issuer.public_key(),
-            subject: Keypair::generate().public_key(),
+            issuer: issuer.public_key().id(),
+            subject: Keypair::generate().public_key().id(),
             scope: cumulative_scope(false, cumulative_constraint(None)),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &KeyId| None;
+    let resolver = CountingTrustRootResolver::new(
+        issuer.public_key().id(),
+        scope_hash(&cumulative_scope(false, cumulative_constraint(None)))
+            .expect("authorized direct scope"),
+    );
     let mut budgets = NoopBudgetRegistry;
 
     let disabled = verify_capability_full(
@@ -393,26 +463,32 @@ fn cumulative_approval_requires_negotiation() -> Result<(), CapabilityError> {
     Ok(())
 }
 
-fn cumulative_family(
+fn cumulative_root(
     root_issuer: &Keypair,
-    child_issuer: &Keypair,
-) -> Result<(CapabilityToken, CapabilityToken), CapabilityError> {
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
-    let root = CapabilityToken::sign_cumulative_approval_family_root(
+    root_subject: &Keypair,
+) -> Result<CapabilityToken, CapabilityError> {
+    CapabilityToken::sign_cumulative_approval_family_root(
         CapabilityTokenBody {
             id: "cap-cumulative-root".to_string(),
-            issuer: root_issuer.public_key(),
-            subject: root_subject.public_key(),
+            issuer: root_issuer.public_key().id(),
+            subject: root_subject.public_key().id(),
             scope: cumulative_scope(true, cumulative_constraint(None)),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        root_issuer,
+        &capability_signer(root_issuer),
     )
-    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    .map_err(|error| CapabilityError::Internal(error.to_string()))
+}
+
+fn cumulative_family(
+    root_issuer: &Keypair,
+    root_subject: &Keypair,
+) -> Result<(CapabilityToken, CapabilityToken, ScopeHash), CapabilityError> {
+    let delegatee = Keypair::generate();
+    let root = cumulative_root(root_issuer, root_subject)?;
     let binding = root
         .scope
         .grants
@@ -421,42 +497,56 @@ fn cumulative_family(
         .and_then(Constraint::cumulative_approval_root_binding)
         .cloned()
         .ok_or_else(|| CapabilityError::Internal("cumulative root binding missing".to_string()))?;
+    // Pin the locally issued policy, including its fresh signed binding.
+    // Reconstruct its grant from fixture policy before presenting the parent.
+    let authorized = cumulative_scope(true, cumulative_constraint(Some(binding.clone())));
+    let trusted_scope_hash = scope_hash(&authorized).expect("bound policy hash");
+    let issuer_key = root_issuer.public_key();
+    let parent = DelegationParent {
+        token: &root,
+        issuer_key: &issuer_key,
+        trusted_scope_hash: &trusted_scope_hash,
+    };
     let child_scope = cumulative_scope(false, cumulative_constraint(Some(binding)));
     let receipt = delegate(
-        &root,
+        parent,
         &child_scope,
-        &root_subject,
+        &subject_signer(root_subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         120,
         [8_u8; 16],
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let child = CapabilityToken::sign(
+    let child = CapabilityToken::sign_cumulative_descendant(
         CapabilityTokenBody {
             id: "cap-cumulative-child".to_string(),
-            issuer: child_issuer.public_key(),
-            subject: delegatee.public_key(),
+            issuer: root_issuer.public_key().id(),
+            subject: delegatee.public_key().id(),
             scope: child_scope,
             issued_at: 120,
             expires_at: 190,
             delegation_chain: receipt.complete_chain(),
             aggregate_invocation_budget: None,
         },
-        child_issuer,
+        delegator_keys([root_subject.public_key()]),
+        parent,
+        &capability_signer(root_issuer),
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    Ok((root, child))
+    Ok((root, child, trusted_scope_hash))
 }
 
 #[test]
 fn cumulative_root_requires_trust_and_the_child_issuer() -> Result<(), CapabilityError> {
     let root_issuer = Keypair::generate();
     let child_issuer = Keypair::generate();
-    let (root, child) = cumulative_family(&root_issuer, &child_issuer)?;
+    let root_subject = Keypair::generate();
+    let root = cumulative_root(&root_issuer, &root_subject)?;
+    let (_, child, authorized) = cumulative_family(&child_issuer, &root_subject)?;
     let clock = crate::FixedClock::new(150);
     let peer = cumulative_peer();
-    let resolver = |_issuer: &KeyId| None;
+    let resolver = CountingTrustRootResolver::new(child_issuer.public_key().id(), authorized);
     let mut budgets = InMemoryBudgetRegistry::new();
     budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
     let mut verify = |keys: &PinnedRoleKeys| {
@@ -492,9 +582,9 @@ fn cumulative_root_requires_trust_and_the_child_issuer() -> Result<(), Capabilit
 #[test]
 fn delegated_cumulative_approval_requires_authenticated_root() -> Result<(), CapabilityError> {
     let issuer = Keypair::generate();
-    let (root, child) = cumulative_family(&issuer, &issuer)?;
+    let (root, child, authorized) = cumulative_family(&issuer, &Keypair::generate())?;
     let clock = crate::FixedClock::new(150);
-    let resolver = |_issuer: &KeyId| None;
+    let resolver = CountingTrustRootResolver::new(issuer.public_key().id(), authorized);
     let mut budgets = InMemoryBudgetRegistry::new();
     budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
 
@@ -570,8 +660,8 @@ fn make_attenuated_token(id: &str, issuer: &Keypair, subject: &Keypair) -> Capab
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope,
                 issued_at: 100,
                 expires_at: 200,
@@ -583,7 +673,7 @@ fn make_attenuated_token(id: &str, issuer: &Keypair, subject: &Keypair) -> Capab
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .expect("sign attenuated token")
 }
@@ -702,49 +792,50 @@ fn full_verifier_rejects_expired_attenuated_token_before_resolver_lookup() {
     assert_eq!(resolver.calls(), 0);
 }
 
-#[test]
-fn full_verifier_accepts_plain_pass_through_delegation_when_chain_binding_feature_is_disabled() {
-    // A pass-through delegation that introduces no new attenuation does
-    // not require chain binding, so the negotiated
-    // `DELEGATION_CHAIN_BINDING=false` profile must NOT reject it. The
-    // leaf token is signed by its issuer and each `DelegationLink`
-    // carries its own signature; there is nothing about the leaf scope
-    // for the chain-binding rule to bind against.
-    let issuer = Keypair::generate();
+fn plain_child(issuer: &Keypair, delegator: &Keypair) -> CapabilityToken {
     let subject = Keypair::generate();
     let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "parent-capability".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: None,
+            scope_hash: scope_hash(&delegable_scope()).expect("parent scope hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(delegator),
     )
     .expect("sign delegation link");
-    let token = CapabilityToken::sign(
+    CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "delegated-current-v1-token".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope::default(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
+            scope: delegable_scope(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::from([parent_link]),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(issuer),
     )
-    .expect("sign delegated token");
+    .expect("sign delegated token")
+}
+
+#[test]
+fn full_verifier_accepts_plain_pass_through_delegation_when_chain_binding_feature_is_disabled() {
+    // Identical scopes need no attenuation witness, but the independently
+    // authorized issuer scope is still mandatory.
+    let issuer = Keypair::generate();
+    let token = plain_child(&issuer, &Keypair::generate());
     let clock = crate::FixedClock::new(150);
     let mut peer = CapabilityNegotiation::t1_default();
     peer.features
         .insert(features::DELEGATION_CHAIN_BINDING.to_string(), false);
-    let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
+    let trust_root_hash = scope_hash(&delegable_scope()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
     let trust_roots = move |candidate: &KeyId| {
@@ -778,43 +869,214 @@ fn full_verifier_accepts_plain_pass_through_delegation_when_chain_binding_featur
     assert_eq!(verified.id(), "delegated-current-v1-token");
 }
 
+fn check_plain_scope_refusal(
+    token: &CapabilityToken,
+    keys: &PinnedRoleKeys,
+    issuer: KeyId,
+    pin: Option<ScopeHash>,
+    reason: &str,
+) {
+    let clock = crate::FixedClock::new(150);
+    let refused = |result: Result<VerifiedCapability, CapabilityError>| {
+        let error = result.expect_err("invalid plain authority must be refused");
+        assert!(
+            matches!(&error, CapabilityError::AttenuationViolation(message) if message.contains(reason)),
+            "expected {reason}, got {error:?}"
+        );
+    };
+    if let Some(hash) = &pin {
+        refused(verify_capability_with_trust_root(token, keys, &clock, hash));
+    }
+    let resolver = |candidate: &KeyId| {
+        if *candidate == issuer {
+            pin.clone()
+        } else {
+            None
+        }
+    };
+    refused(verify_capability_with_resolver(
+        token, keys, &clock, &resolver,
+    ));
+    for enabled in [true, false] {
+        let mut peer = CapabilityNegotiation::t1_default();
+        peer.features
+            .insert(features::DELEGATION_CHAIN_BINDING.to_string(), enabled);
+        let mut budgets = InMemoryBudgetRegistry::new();
+        budgets
+            .register_parent("parent-capability".to_string(), crate::MAX_BUDGET_SHARE_BPS)
+            .expect("register parent");
+        refused(verify_capability_full(
+            token,
+            keys,
+            &clock,
+            &peer,
+            &resolver,
+            &mut budgets,
+        ));
+        let split = budgets
+            .split("parent-capability")
+            .expect("registered parent");
+        assert_eq!(split.child_count(), 0);
+        assert_eq!(split.current_total_child_bps(), Ok(0));
+    }
+}
+
+#[test]
+fn direct_and_pass_through_require_independent_scope_even_without_negotiated_binding() {
+    let issuer = Keypair::generate();
+    let id = issuer.public_key().id();
+    let keys = capability_keys([issuer.public_key()]);
+    let clock = crate::FixedClock::new(150);
+    let direct = direct_token("plain-direct", &issuer, &Keypair::generate());
+    let delegator = Keypair::generate();
+    let linked = plain_child(&issuer, &delegator);
+    let direct_pin = scope_hash(&ChioScope::default()).expect("direct policy");
+    let linked_pin = scope_hash(&delegable_scope()).expect("delegated policy");
+    assert_ne!(direct_pin, linked_pin);
+    // Prepend a second authentic, unchanged grant. The same policy applies
+    // to every pass-through hop even without intermediate scope witnesses.
+    let first = Keypair::generate();
+    let mut body = linked.body();
+    let first_link = DelegationLink::sign(
+        DelegationLinkBody {
+            capability_id: "earlier-parent".to_string(),
+            delegator: first.public_key().id(),
+            delegatee: delegator.public_key().id(),
+            attenuations: Vec::new(),
+            timestamp: 99,
+            scope_hash: linked_pin.clone(),
+            aggregate_budget: None,
+            cumulative_approval: None,
+        },
+        &subject_signer(&first),
+    )
+    .expect("sign first pass-through hop");
+    body.delegation_chain.insert(0, first_link);
+    let two_hops = CapabilityToken::sign_with_keys(
+        body,
+        delegator_keys([first.public_key(), delegator.public_key()]),
+        &capability_signer(&issuer),
+    )
+    .expect("sign two-hop pass-through");
+    let mut peer = CapabilityNegotiation::t1_default();
+    peer.features
+        .insert(features::DELEGATION_CHAIN_BINDING.to_string(), false);
+    assert!(verify_capability(&direct, &keys, &clock).is_ok());
+    assert!(verify_capability_with_negotiation(&direct, &keys, &clock, &peer).is_ok());
+    for (token, authorized, substituted) in [
+        (&direct, &direct_pin, &linked_pin),
+        (&linked, &linked_pin, &direct_pin),
+        (&two_hops, &linked_pin, &direct_pin),
+    ] {
+        check_plain_scope_refusal(
+            token,
+            &keys,
+            id,
+            None,
+            "no trust-root scope hash registered for issuer",
+        );
+        check_plain_scope_refusal(
+            token,
+            &keys,
+            id,
+            Some(substituted.clone()),
+            "pinned issuer scope",
+        );
+        let resolver = CountingTrustRootResolver::new(id, authorized.clone());
+        let mut budgets = InMemoryBudgetRegistry::new();
+        budgets
+            .register_parent("parent-capability".to_string(), crate::MAX_BUDGET_SHARE_BPS)
+            .expect("register parent");
+        for result in [
+            verify_capability_with_trust_root(token, &keys, &clock, authorized),
+            verify_capability_with_resolver(token, &keys, &clock, &resolver),
+            verify_capability_full(token, &keys, &clock, &peer, &resolver, &mut budgets),
+        ] {
+            assert_eq!(result.expect("matched scope").id(), token.id);
+        }
+        let split = budgets
+            .split("parent-capability")
+            .expect("registered parent");
+        let expected = if token.delegation_chain.is_empty() {
+            0
+        } else {
+            crate::MAX_BUDGET_SHARE_BPS
+        };
+        assert_eq!(split.current_total_child_bps(), Ok(u32::from(expected)));
+    }
+}
+
+#[test]
+fn matching_scope_pin_cannot_delegate_an_invoke_only_grant() {
+    let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
+    let mut token = plain_child(&issuer, &delegator);
+    // Retain an unrelated Delegate grant so a scope-wide check is insufficient.
+    let mut policy = delegable_scope();
+    let mut restricted = policy.grants.first().expect("delegable grant").clone();
+    restricted.operations = vec![Operation::Invoke];
+    restricted.tool_name = "invoke-only".to_string();
+    policy.grants.push(restricted);
+    let pin = scope_hash(&policy).expect("mixed authority policy");
+    token.scope = policy;
+    let link = token.delegation_chain.first_mut().expect("signed hop");
+    let mut body = link.body();
+    body.scope_hash = pin.clone();
+    *link = DelegationLink::sign(body, &subject_signer(&delegator)).expect("matching signed hop");
+    assert!(link
+        .verify_signature(&delegator.public_key())
+        .expect("authentic hop"));
+    resign_invalid_chain(&mut token, &issuer);
+    check_plain_scope_refusal(
+        &token,
+        &capability_keys([issuer.public_key()]),
+        issuer.public_key().id(),
+        Some(pin),
+        "authorizes delegation",
+    );
+}
+
 #[test]
 fn full_verifier_rejects_delegation_chain_with_wrong_final_delegatee() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let subject = Keypair::generate();
     let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "parent-capability".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: issuer.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: None,
+            scope_hash: scope_hash(&delegable_scope()).expect("parent scope hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign delegation link");
-    let token = CapabilityToken::sign(
+    let mut token = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "delegated-wrong-final-delegatee".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope::default(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
+            scope: delegable_scope(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::from([parent_link]),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign delegated token");
+    token.subject = Keypair::generate().public_key().id();
+    resign_invalid_chain(&mut token, &issuer);
     let clock = crate::FixedClock::new(150);
     let mut peer = CapabilityNegotiation::t1_default();
     peer.features
         .insert(features::DELEGATION_CHAIN_BINDING.to_string(), false);
-    let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
+    let trust_root_hash = scope_hash(&delegable_scope()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
     let trust_roots = move |candidate: &KeyId| {
@@ -847,41 +1109,48 @@ fn full_verifier_rejects_delegation_chain_with_wrong_final_delegatee() {
 #[test]
 fn full_verifier_rejects_tampered_delegation_link_payload() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let subject = Keypair::generate();
-    let mut parent_link = DelegationLink::sign(
+    let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "parent-capability".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: None,
+            scope_hash: scope_hash(&delegable_scope()).expect("parent scope hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign delegation link");
-    parent_link.capability_id = "tampered-parent".to_string();
-    let token = CapabilityToken::sign(
+    let mut token = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "delegated-tampered-link".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope::default(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
+            scope: delegable_scope(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::from([parent_link]),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign delegated token");
+    token
+        .delegation_chain
+        .first_mut()
+        .expect("signed link")
+        .capability_id = "tampered-parent".to_string();
+    resign_invalid_chain(&mut token, &issuer);
     let clock = crate::FixedClock::new(150);
     let mut peer = CapabilityNegotiation::t1_default();
     peer.features
         .insert(features::DELEGATION_CHAIN_BINDING.to_string(), false);
-    let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
+    let trust_root_hash = scope_hash(&delegable_scope()).expect("trust root hash");
     let issuer_public = issuer.public_key();
     let resolver_issuer = issuer_public.clone();
     let trust_roots = move |candidate: &KeyId| {
@@ -914,39 +1183,47 @@ fn full_verifier_rejects_tampered_delegation_link_payload() {
 #[test]
 fn resolver_entrypoints_reject_tampered_plain_delegation_link() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let subject = Keypair::generate();
-    let mut parent_link = DelegationLink::sign(
+    let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "parent-capability".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: None,
+            scope_hash: scope_hash(&delegable_scope()).expect("parent scope hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign delegation link");
-    parent_link.capability_id = "tampered-parent-capability".to_string();
-    let token = CapabilityToken::sign(
+    let mut token = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "plain-delegated-token-with-tampered-link".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope::default(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
+            scope: delegable_scope(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::from([parent_link]),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign outer token");
+    token
+        .delegation_chain
+        .first_mut()
+        .expect("signed link")
+        .capability_id = "tampered-parent-capability".to_string();
+    resign_invalid_chain(&mut token, &issuer);
     let clock = crate::FixedClock::new(150);
-    let trust_root_hash = scope_hash(&ChioScope::default()).expect("trust root hash");
-    let resolver = counting_resolver_for(&issuer);
+    let trust_root_hash = scope_hash(&delegable_scope()).expect("trust root hash");
+    let resolver =
+        CountingTrustRootResolver::new(issuer.public_key().id(), trust_root_hash.clone());
 
     let resolver_err = verify_capability_with_resolver(
         &token,
@@ -976,13 +1253,14 @@ fn resolver_entrypoints_reject_tampered_plain_delegation_link() {
 #[test]
 fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let subject = Keypair::generate();
     let authorized_scope = ChioScope::default();
     let inflated_scope = ChioScope {
         grants: vec![chio_core_types::capability::scope::ToolGrant {
             server_id: "*".to_string(),
             tool_name: "*".to_string(),
-            operations: vec![chio_core_types::capability::scope::Operation::Invoke],
+            operations: vec![Operation::Invoke, Operation::Delegate],
             constraints: Vec::new(),
             max_invocations: None,
             max_cost_per_invocation: None,
@@ -999,15 +1277,15 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
     let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "parent-capability".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: Some(inflated_hash.clone()),
+            scope_hash: inflated_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign delegation link");
     let proof = AttenuationProof {
@@ -1016,12 +1294,12 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
         normalized_subset_proof: compute_attenuation_witness(&inflated_scope, &authorized_scope)
             .expect("attenuation witness"),
     };
-    let token = CapabilityToken::sign_attenuated(
+    let token = CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "delegated-unbound-root".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: authorized_scope,
                 issued_at: 100,
                 expires_at: 200,
@@ -1033,7 +1311,8 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign attenuated token");
     let clock = crate::FixedClock::new(150);
@@ -1070,6 +1349,7 @@ fn full_verifier_rejects_delegated_attenuation_unbound_from_trust_root() {
 #[test]
 fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let intermediate = Keypair::generate();
     let subject = Keypair::generate();
     let authorized_scope = ChioScope::default();
@@ -1078,7 +1358,7 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
         grants: vec![chio_core_types::capability::scope::ToolGrant {
             server_id: "srv-a".to_string(),
             tool_name: "tool-a".to_string(),
-            operations: vec![chio_core_types::capability::scope::Operation::Invoke],
+            operations: vec![Operation::Invoke, Operation::Delegate],
             constraints: Vec::new(),
             max_invocations: None,
             max_cost_per_invocation: None,
@@ -1093,29 +1373,29 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
     let first_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "root-parent".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: intermediate.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: intermediate.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: Some(trust_root_hash.clone()),
+            scope_hash: trust_root_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign first delegation link");
     let second_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "intermediate-parent".to_string(),
-            delegator: intermediate.public_key(),
-            delegatee: subject.public_key(),
+            delegator: intermediate.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 101,
-            scope_hash: Some(intermediate_hash.clone()),
+            scope_hash: intermediate_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &intermediate,
+        &subject_signer(&intermediate),
     )
     .expect("sign second delegation link");
     let proof = AttenuationProof {
@@ -1127,16 +1407,16 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
         )
         .expect("attenuation witness"),
     };
-    let token = CapabilityToken::sign_attenuated(
+    let mut token = CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "delegated-multi-hop-without-witnesses".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: authorized_scope,
-                issued_at: 100,
+                issued_at: 101,
                 expires_at: 200,
-                delegation_chain: vec![first_link, second_link],
+                delegation_chain: vec![second_link],
                 aggregate_invocation_budget: None,
             },
             caveats: Vec::new(),
@@ -1144,9 +1424,16 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        delegator_keys([intermediate.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign attenuated token");
+    token.delegation_chain.insert(0, first_link);
+    token.keys = Some(delegator_keys([
+        delegator.public_key(),
+        intermediate.public_key(),
+    ]));
+    resign_invalid_chain(&mut token, &issuer);
     let clock = crate::FixedClock::new(150);
     let peer = CapabilityNegotiation::t1_default();
     let issuer_public = issuer.public_key();
@@ -1181,34 +1468,35 @@ fn full_verifier_rejects_multi_hop_attenuation_without_child_scope_witnesses() {
 #[test]
 fn delegated_budget_unknown_parent_fails_closed() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let subject = Keypair::generate();
     let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "missing-parent".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: issuer.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: None,
+            scope_hash: scope_hash(&delegable_scope()).expect("parent scope hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign delegation link");
-    let scope = ChioScope::default();
+    let scope = delegable_scope();
     let proof = AttenuationProof {
         parent_scope_hash: scope_hash(&scope).expect("parent scope hash"),
         child_scope_hash: scope_hash(&scope).expect("child scope hash"),
         normalized_subset_proof: compute_attenuation_witness(&scope, &scope)
             .expect("attenuation witness"),
     };
-    let token = CapabilityToken::sign_attenuated(
+    let token = CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "cap-child".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope,
                 issued_at: 100,
                 expires_at: 200,
@@ -1220,7 +1508,8 @@ fn delegated_budget_unknown_parent_fails_closed() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign child token");
     let clock = crate::FixedClock::new(150);
@@ -1244,15 +1533,15 @@ fn direct_token(id: &str, issuer: &Keypair, subject: &Keypair) -> CapabilityToke
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 100,
             expires_at: 200,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .expect("sign direct token")
 }
@@ -1417,7 +1706,7 @@ fn capability_carrying_a_trusted_issuer_id_but_signed_by_another_key_fails_signa
     let attacker = Keypair::generate();
     let mut token = direct_token("cap-forged-issuer", &attacker, &Keypair::generate());
     // The token names the trusted issuer, but the signature is the attacker's.
-    token.issuer = trusted.public_key();
+    token.issuer = trusted.public_key().id();
     let keys = capability_keys([trusted.public_key()]);
     let clock = crate::FixedClock::new(150);
 
@@ -1452,13 +1741,14 @@ fn capability_with_one_body_byte_changed_fails_signature() {
 
 #[test]
 fn issuer_key_carried_only_in_a_side_table_is_untrusted() {
-    use chio_core_types::crypto::{KeyResolver, KeySet};
+    use chio_core_types::crypto::KeyResolver;
 
     let issuer = Keypair::generate();
     let mut token = direct_token("cap-side-table", &issuer, &Keypair::generate());
     // The envelope's side table carries the issuer key, re-hashed to its id.
     let side_table = KeySet::from_untrusted_keys([issuer.public_key()]).expect("side table");
     assert!(side_table.resolve(&issuer.public_key().id()).is_some());
+    token.keys = Some(side_table);
     // The Capability role pins another key only.
     let keys = capability_keys([Keypair::generate().public_key()]);
     let clock = crate::FixedClock::new(150);
@@ -1483,46 +1773,54 @@ fn aggregate_root_signed_by_a_trusted_key_other_than_the_issuer_is_refused(
     let child_issuer = Keypair::generate();
     let root_subject = Keypair::generate();
     let delegatee = Keypair::generate();
-    let root = CapabilityToken::sign_aggregate_family_root(
-        CapabilityTokenBody {
-            id: "cap-aggregate-foreign-root".to_string(),
-            issuer: root_issuer.public_key(),
-            subject: root_subject.public_key(),
-            scope: delegable_scope(),
-            issued_at: 100,
-            expires_at: 200,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        4,
-        &root_issuer,
-    )
-    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+    let issue_root = |signer: &Keypair| {
+        CapabilityToken::sign_aggregate_family_root(
+            CapabilityTokenBody {
+                id: "cap-aggregate-foreign-root".to_string(),
+                issuer: signer.public_key().id(),
+                subject: root_subject.public_key().id(),
+                scope: delegable_scope(),
+                issued_at: 100,
+                expires_at: 200,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
+            },
+            4,
+            &capability_signer(signer),
+        )
+        .map_err(|error| CapabilityError::Internal(error.to_string()))
+    };
+    let root = issue_root(&root_issuer)?;
+    let child_root = issue_root(&child_issuer)?;
     let receipt = delegate(
-        &root,
+        DelegationParent {
+            token: &child_root,
+            issuer_key: &child_issuer.public_key(),
+            trusted_scope_hash: &scope_hash(&delegable_scope()).expect("aggregate policy hash"),
+        },
         &ChioScope::default(),
-        &root_subject,
+        &subject_signer(&root_subject),
         &delegatee.public_key(),
         ScopeAttenuation::empty(),
         120,
         [9_u8; 16],
     )
     .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let child = CapabilityToken::sign(
+    let child = aggregate_child(
         CapabilityTokenBody {
             id: "cap-aggregate-foreign-child".to_string(),
-            issuer: child_issuer.public_key(),
-            subject: delegatee.public_key(),
+            issuer: child_issuer.public_key().id(),
+            subject: delegatee.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 120,
             expires_at: 190,
             delegation_chain: receipt.complete_chain(),
-            aggregate_invocation_budget: root.aggregate_invocation_budget.clone(),
+            aggregate_invocation_budget: child_root.aggregate_invocation_budget.clone(),
         },
+        &root_subject,
         &child_issuer,
-    )
-    .map_err(|error| CapabilityError::Internal(error.to_string()))?;
-    let resolver = |_issuer: &KeyId| None;
+    )?;
+    let resolver = aggregate_policy(&child_issuer);
     let mut budgets = InMemoryBudgetRegistry::new();
     budgets.register_parent(root.id.clone(), crate::MAX_BUDGET_SHARE_BPS)?;
     // Both issuers are trusted Capability keys, and each token verifies on
@@ -1544,7 +1842,7 @@ fn aggregate_root_signed_by_a_trusted_key_other_than_the_issuer_is_refused(
     );
 
     assert!(
-        matches!(result, Err(CapabilityError::AttenuationViolation(_))),
+        matches!(&result, Err(CapabilityError::AttenuationViolation(reason)) if reason == "aggregate capability root issuer is not trusted"),
         "a family root signed by another trusted key was accepted: {result:?}"
     );
     Ok(())
@@ -1582,34 +1880,35 @@ fn trust_root_resolver_is_keyed_by_issuer_key_id() {
 #[test]
 fn verified_capability_carries_the_budget_admission_of_the_verified_token() {
     let issuer = Keypair::generate();
+    let delegator = Keypair::generate();
     let subject = Keypair::generate();
     let parent_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "parent-of-verified".to_string(),
-            delegator: issuer.public_key(),
-            delegatee: issuer.public_key(),
+            delegator: delegator.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: 100,
-            scope_hash: None,
+            scope_hash: scope_hash(&delegable_scope()).expect("parent scope hash"),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &issuer,
+        &subject_signer(&delegator),
     )
     .expect("sign delegation link");
-    let scope = ChioScope::default();
+    let scope = delegable_scope();
     let proof = AttenuationProof {
         parent_scope_hash: scope_hash(&scope).expect("parent scope hash"),
         child_scope_hash: scope_hash(&scope).expect("child scope hash"),
         normalized_subset_proof: compute_attenuation_witness(&scope, &scope)
             .expect("attenuation witness"),
     };
-    let token = CapabilityToken::sign_attenuated(
+    let token = CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "cap-verified-share".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope,
                 issued_at: 100,
                 expires_at: 200,
@@ -1621,7 +1920,8 @@ fn verified_capability_carries_the_budget_admission_of_the_verified_token() {
             attenuation_proof: proof,
             budget_share_bps: Some(2_500),
         },
-        &issuer,
+        delegator_keys([delegator.public_key()]),
+        &capability_signer(&issuer),
     )
     .expect("sign child token");
     let keys = capability_keys([issuer.public_key()]);

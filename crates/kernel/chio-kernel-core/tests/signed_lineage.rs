@@ -1,33 +1,42 @@
-use chio_core_types::canonical::CanonicalBytes;
 use chio_core_types::capability::{
     attenuation::{
-        compute_attenuation_witness, scope_hash, AttenuationProof, DelegationLink,
+        compute_attenuation_witness, scope_hash, Attenuation, AttenuationProof, DelegationLink,
         DelegationLinkBody,
     },
     features::CapabilityNegotiation,
     scope::{ChioScope, Operation, ToolGrant},
     token::{
         CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
-        CHIO_CAPABILITY_SCHEMA,
+        CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA,
     },
 };
-use chio_core_types::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, Signature};
+use chio_core_types::crypto::{
+    sign_wrapped_for_identity, AuthorityRole, KeyId, KeySet, Keypair, RoleSigner, Signature,
+};
 use chio_kernel_core::{
     verify_capability_full_with_evidence, CapabilityError, CapabilityEvidenceContext,
     CapabilityFeatureContext, FixedClock, NoopBudgetRegistry, VerifiedCapability,
 };
+use std::sync::Arc;
 
 #[path = "support/role_keys.rs"]
 mod role_keys;
-use role_keys::PinnedRoleKeys;
+use role_keys::{capability_signer, PinnedRoleKeys};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn subject_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
+}
+
 fn resign(issuer: &Keypair, token: &CapabilityToken) -> Result<Signature> {
-    Ok(issuer.sign_wrapped(
+    let (outcome, _) = sign_wrapped_for_identity(
+        &capability_signer(issuer),
+        &issuer.public_key(),
         CHIO_CAPABILITY_SCHEMA,
-        &CanonicalBytes::from_serializable(&token.signing_body())?,
-    )?)
+        &token.signing_body(),
+    )?;
+    Ok(outcome.signature)
 }
 
 fn scope(tools: &[&str]) -> ChioScope {
@@ -53,52 +62,95 @@ fn issue_child(
     parent: &CapabilityToken,
     signer: &Keypair,
     issuer: &Keypair,
-    subject: &PublicKey,
+    subject: KeyId,
     id: &str,
     scope: ChioScope,
     proof: bool,
 ) -> Result<CapabilityToken> {
+    assert_eq!(parent.subject, signer.public_key().id());
     let mut chain = parent.delegation_chain.clone();
     chain.push(DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent.id.clone(),
-            delegator: signer.public_key(),
-            delegatee: subject.clone(),
+            delegator: signer.public_key().id(),
+            delegatee: subject,
             attenuations: Vec::new(),
             timestamp: 110,
-            scope_hash: Some(scope_hash(&parent.scope)?),
+            scope_hash: scope_hash(&parent.scope)?,
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        signer,
+        &subject_signer(signer),
     )?);
     let body = CapabilityTokenBody {
         id: id.into(),
-        issuer: issuer.public_key(),
-        subject: subject.clone(),
+        issuer: issuer.public_key().id(),
+        subject,
         scope: scope.clone(),
         issued_at: 110,
         expires_at: 250,
         delegation_chain: chain,
         aggregate_invocation_budget: None,
     };
-    if !proof {
-        return Ok(CapabilityToken::sign(body, issuer)?);
+    let keys = KeySet::from_untrusted_keys(
+        parent
+            .keys
+            .iter()
+            .flat_map(|set| set.iter().map(|(_, key)| key.clone()))
+            .chain(std::iter::once(signer.public_key())),
+    )?;
+    let attenuation_proof = if proof {
+        Some(AttenuationProof {
+            parent_scope_hash: scope_hash(&parent.scope)?,
+            child_scope_hash: scope_hash(&scope)?,
+            normalized_subset_proof: compute_attenuation_witness(&parent.scope, &scope)?,
+        })
+    } else {
+        None
+    };
+    let ca = capability_signer(issuer);
+    let pin = issuer.public_key();
+    if !proof && scope_hash(&parent.scope)? == scope_hash(&body.scope)? {
+        let token = CapabilityToken::sign_with_keys(body, keys, &ca)?;
+        assert!(token.verify_signature(&pin)?);
+        return Ok(token);
     }
-    Ok(CapabilityToken::sign_attenuated(
-        CapabilityTokenAttenuationBody {
-            body,
-            caveats: Vec::new(),
-            scope_attenuations: Vec::new(),
-            budget_share_bps: Some(1000),
-            attenuation_proof: AttenuationProof {
-                parent_scope_hash: scope_hash(&parent.scope)?,
-                child_scope_hash: scope_hash(&scope)?,
-                normalized_subset_proof: compute_attenuation_witness(&parent.scope, &scope)?,
-            },
-        },
-        issuer,
-    )?)
+    if parent.delegation_chain.is_empty() && parent.scope.authorizes_delegation() {
+        if let Some(attenuation_proof) = attenuation_proof {
+            let token = CapabilityToken::sign_attenuated_with_keys(
+                CapabilityTokenAttenuationBody {
+                    body,
+                    caveats: Vec::new(),
+                    scope_attenuations: Vec::new(),
+                    budget_share_bps: Some(1000),
+                    attenuation_proof,
+                },
+                keys,
+                &ca,
+            )?;
+            assert!(token.verify_signature(&pin)?);
+            return Ok(token);
+        }
+    }
+
+    // Ordinary issuance refuses multi-hop attenuation, missing delegation
+    // grants and hidden widening. Exercise the verifier with real CA-signed
+    // records for these cases, carrying the ancestors separately.
+    let signed = CapabilityTokenSigningBody {
+        schema: CHIO_CAPABILITY_SCHEMA.into(),
+        body,
+        caveats: Vec::new(),
+        scope_attenuations: None,
+        budget_share_bps: proof.then_some(1000),
+        attenuation_proof,
+    };
+    let (outcome, _) = sign_wrapped_for_identity(&ca, &pin, CHIO_CAPABILITY_SCHEMA, &signed)?;
+    let mut wire = serde_json::to_value(&signed)?;
+    wire["signature"] = serde_json::to_value(outcome.signature)?;
+    wire["keys"] = serde_json::to_value(keys)?;
+    let token: CapabilityToken = serde_json::from_value(wire)?;
+    assert!(token.verify_signature(&pin)?);
+    Ok(token)
 }
 
 struct Fixture {
@@ -117,21 +169,21 @@ fn fixture() -> Result<Fixture> {
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "root".into(),
-            issuer: issuer.public_key(),
-            subject: root_key.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: root_key.public_key().id(),
             scope: scope(&["read", "write"]),
             issued_at: 100,
             expires_at: 300,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )?;
     let child = issue_child(
         &root,
         &root_key,
         &issuer,
-        &child_key.public_key(),
+        child_key.public_key().id(),
         "child",
         scope(&["read"]),
         true,
@@ -142,7 +194,7 @@ fn fixture() -> Result<Fixture> {
         &child,
         &child_key,
         &issuer,
-        &Keypair::generate().public_key(),
+        Keypair::generate().public_key().id(),
         "leaf",
         leaf_scope,
         true,
@@ -164,7 +216,8 @@ fn accepted(
     peer: &CapabilityNegotiation,
 ) -> Result<bool> {
     let root_hash = scope_hash(&f.root.scope)?;
-    let resolver = |_: &KeyId| Some(root_hash.clone());
+    let issuer_id = f.issuer.public_key().id();
+    let resolver = |id: &KeyId| (*id == issuer_id).then(|| root_hash.clone());
     let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
     Ok(verify_capability_full_with_evidence(
         leaf,
@@ -190,7 +243,8 @@ fn verify_with_root(
     direct_root: Option<&CapabilityToken>,
 ) -> Result<std::result::Result<VerifiedCapability, CapabilityError>> {
     let root_hash = scope_hash(&f.root.scope)?;
-    let resolver = |_: &KeyId| Some(root_hash.clone());
+    let issuer_id = f.issuer.public_key().id();
+    let resolver = |id: &KeyId| (*id == issuer_id).then(|| root_hash.clone());
     let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
     let peer = CapabilityNegotiation::v1_default();
     Ok(verify_capability_full_with_evidence(
@@ -243,12 +297,12 @@ fn signed_lineage_refuses_missing_delegate_for_each_grant_family() -> Result {
         }
         let mut root_body = f.root.body();
         root_body.scope = root_scope.clone();
-        f.root = CapabilityToken::sign(root_body, &f.issuer)?;
+        f.root = CapabilityToken::sign(root_body, &capability_signer(&f.issuer))?;
         f.child = issue_child(
             &f.root,
             &f.root_key,
             &f.issuer,
-            &f.child_key.public_key(),
+            f.child_key.public_key().id(),
             "child",
             root_scope.clone(),
             true,
@@ -257,7 +311,7 @@ fn signed_lineage_refuses_missing_delegate_for_each_grant_family() -> Result {
             &f.child,
             &f.child_key,
             &f.issuer,
-            &f.leaf.subject,
+            f.leaf.subject,
             "leaf",
             root_scope,
             true,
@@ -282,11 +336,11 @@ fn signed_lineage_refuses_invalid_link_times_at_the_validity_boundary() -> Resul
         body.timestamp = timestamp;
         leaf.delegation_chain[index] = DelegationLink::sign(
             body,
-            if index == 0 {
+            &subject_signer(if index == 0 {
                 &f.root_key
             } else {
                 &f.child_key
-            },
+            }),
         )?;
         if index == 0 {
             child.delegation_chain[0] = leaf.delegation_chain[0].clone();
@@ -321,7 +375,7 @@ fn negotiated_root_with_another_body_is_refused() -> Result {
     let f = fixture()?;
     let mut another_body = f.root.body();
     another_body.id = "other-root".into();
-    let other_root = CapabilityToken::sign(another_body, &f.issuer)?;
+    let other_root = CapabilityToken::sign(another_body, &capability_signer(&f.issuer))?;
     let error = lineage_refusal(
         &f,
         &[f.root.clone(), f.child.clone()],
@@ -370,7 +424,7 @@ fn tampered_signed_ancestors_and_disabled_binding_are_rejected() -> Result {
     assert!(!accepted(&f, &[f.root.clone(), bad], &f.leaf, &peer)?);
     let mut bad_root = f.root.body();
     bad_root.expires_at = 140;
-    let expired = CapabilityToken::sign(bad_root, &f.issuer)?;
+    let expired = CapabilityToken::sign(bad_root, &capability_signer(&f.issuer))?;
     assert!(!accepted(&f, &[expired, f.child.clone()], &f.leaf, &peer)?);
     peer.features
         .insert("delegation_chain_binding".into(), false);
@@ -393,7 +447,7 @@ fn correctly_signed_hidden_widening_is_rejected() -> Result {
         &f.root,
         &f.root_key,
         &f.issuer,
-        &f.child_key.public_key(),
+        f.child_key.public_key().id(),
         "child",
         scope(&["read", "write", "delete"]),
         false,
@@ -402,7 +456,7 @@ fn correctly_signed_hidden_widening_is_rejected() -> Result {
         &widened,
         &f.child_key,
         &f.issuer,
-        &f.leaf.subject,
+        f.leaf.subject,
         "leaf",
         scope(&["read"]),
         true,
@@ -417,12 +471,12 @@ fn signed_ancestor_from_another_prefix_is_rejected() -> Result {
     let peer = CapabilityNegotiation::v1_default();
     let mut body = f.root.body();
     body.id = "another-root".into();
-    let another = CapabilityToken::sign(body, &f.issuer)?;
+    let another = CapabilityToken::sign(body, &capability_signer(&f.issuer))?;
     let child = issue_child(
         &another,
         &f.root_key,
         &f.issuer,
-        &f.child_key.public_key(),
+        f.child_key.public_key().id(),
         "child",
         scope(&["read"]),
         true,
@@ -478,8 +532,10 @@ fn negotiated_root_resigned_over_the_same_body_is_accepted() -> Result {
 fn delegation_prefix_with_resigned_links_over_the_same_bodies_is_accepted() -> Result {
     let f = fixture()?;
     let mut child = f.child.clone();
-    child.delegation_chain[0] =
-        DelegationLink::sign(f.child.delegation_chain[0].body(), &f.root_key)?;
+    child.delegation_chain[0] = DelegationLink::sign(
+        f.child.delegation_chain[0].body(),
+        &subject_signer(&f.root_key),
+    )?;
     child.signature = resign(&f.issuer, &child)?;
     let peer = CapabilityNegotiation::v1_default();
 
@@ -495,13 +551,157 @@ fn delegation_prefix_with_a_changed_link_body_is_refused() -> Result {
     let mut child = f.child.clone();
     let mut changed = f.child.delegation_chain[0].body();
     changed.timestamp = 105;
-    child.delegation_chain[0] = DelegationLink::sign(changed, &f.root_key)?;
+    child.delegation_chain[0] = DelegationLink::sign(changed, &subject_signer(&f.root_key))?;
     child.signature = resign(&f.issuer, &child)?;
 
     let error = lineage_refusal(&f, &[f.root.clone(), child], &f.leaf, None)?;
     assert!(
         error.contains("signed ancestor does not match the exact delegation prefix"),
         "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn evaluate_full_pins_plain_root_and_pass_through_even_with_binding_disabled() -> Result {
+    use chio_kernel_core::{evaluate_full, EvaluateInput, PortableToolCallRequest};
+
+    let f = fixture()?;
+    let registered = scope(&["read", "write"]);
+    let exact = scope_hash(&registered)?;
+    let different = scope_hash(&scope(&["read"]))?;
+    let plain = issue_child(
+        &f.root,
+        &f.root_key,
+        &f.issuer,
+        f.child_key.public_key().id(),
+        "pass-through",
+        registered,
+        false,
+    )?;
+    let issuer_id = f.issuer.public_key().id();
+    let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [f.issuer.public_key()]);
+    let mut peer = CapabilityNegotiation::v1_default();
+    peer.features
+        .insert("delegation_chain_binding".into(), false);
+    let clock = FixedClock::new(150);
+    for (token, agent) in [(&f.root, &f.root_key), (&plain, &f.child_key)] {
+        let request = PortableToolCallRequest {
+            request_id: "root-check".into(),
+            tool_name: "read".into(),
+            server_id: "server".into(),
+            agent_id: agent.public_key().id().to_hex(),
+            arguments: serde_json::json!({}),
+        };
+        let run = |pinned: &str| {
+            let resolver = |id: &KeyId| (*id == issuer_id).then(|| pinned.to_string());
+            evaluate_full(
+                EvaluateInput {
+                    request: &request,
+                    capability: token,
+                    keys: &keys,
+                    clock: &clock,
+                    guards: &[],
+                    session_filesystem_roots: None,
+                },
+                &peer,
+                &resolver,
+                &mut NoopBudgetRegistry,
+            )
+        };
+        let valid = run(&exact);
+        assert!(valid.is_allow(), "{}: {valid:?}", token.id);
+        let denied = run(&different);
+        assert!(denied.is_deny(), "{}: {denied:?}", token.id);
+        assert!(denied.verified.is_none() && denied.matched_grant_index.is_none());
+        assert!(
+            denied
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.contains("pinned issuer scope")),
+            "{denied:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_lineage_enforces_each_delegators_declared_expiry() -> Result {
+    let f = fixture()?;
+    let pin = f.issuer.public_key();
+    for (index, key) in [(0, &f.root_key), (1, &f.child_key)] {
+        // Each child expires at 250. At the first hop keep the signed
+        // prefix identical in the intermediate and terminal records.
+        for bound in [250, 249] {
+            let mut child = f.child.clone();
+            let mut leaf = f.leaf.clone();
+            let mut link = leaf.delegation_chain[index].body();
+            link.attenuations.push(Attenuation::ShortenExpiry {
+                new_expires_at: bound,
+            });
+            let signed = DelegationLink::sign(link, &subject_signer(key))?;
+            assert!(signed.verify_signature(&key.public_key())?);
+            if index == 0 {
+                child.delegation_chain[0] = signed.clone();
+                child.signature = resign(&f.issuer, &child)?;
+            }
+            leaf.delegation_chain[index] = signed;
+            leaf.signature = resign(&f.issuer, &leaf)?;
+            assert!(child.verify_signature(&pin)?);
+            assert!(leaf.verify_signature(&pin)?);
+            let ancestors = [f.root.clone(), child];
+            if bound == 250 {
+                let verified = verify_with_root(&f, &ancestors, &leaf, None)?
+                    .map_err(|error| format!("valid link {index} expiry refused: {error:?}"))?;
+                assert_eq!(verified.id(), leaf.id);
+            } else {
+                let reason = lineage_refusal(&f, &ancestors, &leaf, None)?;
+                assert!(
+                    reason.contains("declared ShortenExpiry step"),
+                    "link {index}: {reason}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_lineage_refuses_delegation_from_a_security_bound_parent() -> Result {
+    use chio_core_types::capability::caveat::{
+        CapabilitySecurityBinding, CAPABILITY_SECURITY_BINDING_SCHEMA,
+    };
+
+    let f = fixture()?;
+    let pin = f.issuer.public_key();
+    let verified = verify_with_root(&f, std::slice::from_ref(&f.root), &f.child, None)?
+        .map_err(|error| format!("unbound parent refused: {error:?}"))?;
+    assert_eq!(verified.id(), f.child.id);
+
+    // Reissue the same parent body with a signed context. Keep the child's
+    // original link, subset proof, time window and issuer signature intact.
+    let binding = CapabilitySecurityBinding {
+        schema: CAPABILITY_SECURITY_BINDING_SCHEMA.into(),
+        tenant_id: "tenant-a".into(),
+        lineage_id: "lineage-a".into(),
+        session_id: "session-a".into(),
+        principal_id: f.root_key.public_key().id().to_hex(),
+        isolation_epoch_id: "epoch-a".into(),
+        context_generation: 1,
+        workload_id: "workload-a".into(),
+        server_id: "server".into(),
+        workload_signer_public_key: Keypair::generate().public_key().to_text(),
+    };
+    let bound = CapabilityToken::sign_with_security_binding(
+        f.root.body(),
+        binding.clone(),
+        &capability_signer(&f.issuer),
+    )?;
+    assert!(bound.verify_signature(&pin)?);
+    assert_eq!(bound.security_binding()?, Some(binding));
+    assert_eq!(
+        lineage_refusal(&f, &[bound], &f.child, None)?,
+        "a security-bound parent cannot be delegated"
     );
     Ok(())
 }

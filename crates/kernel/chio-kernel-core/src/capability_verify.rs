@@ -27,9 +27,7 @@ use alloc::string::{String, ToString};
 
 use chio_core_types::capability::{
     aggregate_invocation::verify_aggregate_invocation_budget,
-    attenuation::{
-        validate_delegation_chain, validate_delegation_chain_with_trust_root, ScopeHash,
-    },
+    attenuation::{validate_delegation_chain, ScopeHash},
     cumulative_approval::verify_cumulative_approval_constraints,
     features::{CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET},
     scope::ChioScope,
@@ -262,7 +260,7 @@ fn resolve_issuer(
     token: &CapabilityToken,
     keys: &dyn RoleKeyResolver,
 ) -> Result<PublicKey, CapabilityError> {
-    let issuer_id = token.issuer.id();
+    let issuer_id = token.issuer;
     keys.resolve(AuthorityRole::Capability, &issuer_id)
         .filter(|key| key.id() == issuer_id)
         .ok_or(CapabilityError::UntrustedIssuer)
@@ -281,8 +279,8 @@ fn verify_under_resolved_issuer(
         .map_err(|error| CapabilityError::Internal(error.to_string()))?;
     match token.verify_signature(resolved) {
         Ok(true) => Ok(()),
-        Ok(false) | Err(CoreError::SignatureRejected) => Err(CapabilityError::InvalidSignature),
-        Err(error) => Err(CapabilityError::Internal(error.to_string())),
+        Ok(false) => Err(CapabilityError::InvalidSignature),
+        Err(error) => Err(map_optional_feature_error(error)),
     }
 }
 
@@ -340,7 +338,7 @@ fn verify_capability_base(
     Ok(BaseVerification {
         verified: VerifiedCapability {
             id: token.id.clone(),
-            subject: token.subject.id(),
+            subject: token.subject,
             issuer: issuer_key.id(),
             scope: token.scope.clone(),
             issued_at: token.issued_at,
@@ -469,7 +467,8 @@ pub struct CapabilityEvidenceContext<'a> {
 /// - `delegation_chain.last().scope_hash` (when delegation has occurred:
 ///   the witness binds to the predecessor's signed scope_hash).
 ///
-/// Non-attenuated tokens are accepted unchanged.
+/// A plain token and every pass-through link must commit to the pinned
+/// issuer scope. A narrowed child requires an authenticated parent scope.
 pub fn verify_capability_with_trust_root(
     token: &CapabilityToken,
     keys: &dyn RoleKeyResolver,
@@ -478,7 +477,6 @@ pub fn verify_capability_with_trust_root(
 ) -> Result<VerifiedCapability, CapabilityError> {
     let BaseVerification { verified, .. } =
         verify_capability_base(token, keys, clock, false, false)?;
-    verify_delegation_chain_shape(token)?;
     verify_chain_binding_with_trust_root(token, trust_root_scope_hash)?;
 
     Ok(verified)
@@ -497,7 +495,6 @@ pub fn verify_capability_with_resolver(
 ) -> Result<VerifiedCapability, CapabilityError> {
     let BaseVerification { verified, .. } =
         verify_capability_base(token, keys, clock, false, false)?;
-    verify_delegation_chain_shape(token)?;
     verify_chain_binding_with_resolver(token, trust_root)?;
 
     Ok(verified)
@@ -594,11 +591,17 @@ pub fn verify_capability_full_with_evidence(
         cumulative_approval_enabled,
         direct_root,
     )?;
-    verify_delegation_chain_shape(token)?;
-    if ancestors.is_empty() {
+    // A negotiated, signed direct root supplies the complete parent for a
+    // single hop. Require the full ordered evidence for recursive narrowing.
+    let lineage = match (ancestors, token.delegation_chain.as_slice(), direct_root) {
+        ([], [_], Some(root)) => core::slice::from_ref(root),
+        _ => ancestors,
+    };
+    if lineage.is_empty() {
         verify_chain_binding_with_negotiation(token, peer, trust_root)?;
     } else {
-        lineage::verify_signed_lineage(token, ancestors, keys, clock, features, trust_root)?;
+        verify_delegation_chain_shape(token)?;
+        lineage::verify_signed_lineage(token, lineage, keys, clock, features, trust_root)?;
     }
     admit_delegated_budget(&verified, budgets)?;
     Ok(verified)
@@ -677,9 +680,9 @@ fn verify_negotiated_cumulative_approval(
 
 fn map_optional_feature_error(error: CoreError) -> CapabilityError {
     match error {
-        CoreError::SignatureVerificationFailed | CoreError::InvalidSignature(_) => {
-            CapabilityError::InvalidSignature
-        }
+        CoreError::SignatureRejected
+        | CoreError::SignatureVerificationFailed
+        | CoreError::InvalidSignature(_) => CapabilityError::InvalidSignature,
         CoreError::AttenuationViolation { reason }
         | CoreError::DelegationChainBroken { reason }
         | CoreError::ScopeMismatch { reason } => CapabilityError::AttenuationViolation(reason),
@@ -688,15 +691,21 @@ fn map_optional_feature_error(error: CoreError) -> CapabilityError {
 }
 
 fn verify_delegation_chain_shape(token: &CapabilityToken) -> Result<(), CapabilityError> {
-    if token.delegation_chain.is_empty() {
-        return Ok(());
-    }
-    validate_delegation_chain(&token.delegation_chain, None)
-        .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
+    validate_delegation_chain(
+        &token.delegation_chain,
+        None,
+        &token.issuer,
+        token.keys.as_ref(),
+    )
+    .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
+    verify_final_delegatee(token)
+}
+
+fn verify_final_delegatee(token: &CapabilityToken) -> Result<(), CapabilityError> {
     let Some(final_link) = token.delegation_chain.last() else {
         return Ok(());
     };
-    if final_link.delegatee.id() != token.subject.id() {
+    if final_link.delegatee != token.subject {
         return Err(CapabilityError::AttenuationViolation(
             "delegation chain final delegatee does not match capability subject".to_string(),
         ));
@@ -708,33 +717,24 @@ fn verify_chain_binding_with_trust_root(
     token: &CapabilityToken,
     trust_root_scope_hash: &ScopeHash,
 ) -> Result<(), CapabilityError> {
-    if token.requires_chain_binding() {
-        token
-            .validate_chain_binding(trust_root_scope_hash)
-            .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
-    }
-    Ok(())
+    verify_final_delegatee(token)?;
+    token
+        .validate_ordinary_scope(trust_root_scope_hash)
+        .map_err(map_optional_feature_error)
 }
 
 fn verify_chain_binding_with_resolver(
     token: &CapabilityToken,
     trust_root: &dyn TrustRootResolver,
 ) -> Result<(), CapabilityError> {
-    if token.requires_chain_binding() {
-        let issuer_root = trust_root
-            .trust_root_scope_hash(&token.issuer.id())
-            .ok_or_else(|| {
-                CapabilityError::AttenuationViolation(
-                    "chain-binding: no trust-root scope hash registered for issuer".to_string(),
-                )
-            })?;
-        validate_delegation_chain_with_trust_root(&token.delegation_chain, None, &issuer_root)
-            .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
-        token
-            .validate_chain_binding(&issuer_root)
-            .map_err(|err| CapabilityError::AttenuationViolation(err.to_string()))?;
-    }
-    Ok(())
+    let issuer_root = trust_root
+        .trust_root_scope_hash(&token.issuer)
+        .ok_or_else(|| {
+            CapabilityError::AttenuationViolation(
+                "chain-binding: no trust-root scope hash registered for issuer".to_string(),
+            )
+        })?;
+    verify_chain_binding_with_trust_root(token, &issuer_root)
 }
 
 fn verify_chain_binding_with_negotiation(
@@ -753,9 +753,8 @@ fn verify_chain_binding_with_negotiation(
                 "chain-binding: peer disabled delegation_chain_binding; attenuated tokens are rejected".to_string(),
             ));
         }
-        verify_chain_binding_with_resolver(token, trust_root)?;
     }
-    Ok(())
+    verify_chain_binding_with_resolver(token, trust_root)
 }
 
 #[cfg(test)]

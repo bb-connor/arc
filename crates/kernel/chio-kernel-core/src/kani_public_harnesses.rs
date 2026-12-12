@@ -53,6 +53,14 @@ fn public_key(seed: u8) -> PublicKey {
     PublicKey::from_bytes_with_id([seed; PUBLIC_KEY_LEN], KeyId::from_bytes([seed; 32]))
 }
 
+/// Project the fixture key to its modeled id without unwinding the shared
+/// key allocation's destructor. The SHA-256 link is ASSUME-KEYID-FROM-BYTES.
+fn fixture_key_id(key: PublicKey) -> KeyId {
+    let id = key.id();
+    core::mem::forget(key);
+    id
+}
+
 /// Resolves no key for any role: every issuer is untrusted.
 struct EmptyRoleKeys;
 
@@ -79,8 +87,8 @@ fn unsigned_capability(ttl: u64) -> CapabilityToken {
     CapabilityToken {
         schema: chio_core_types::capability::token::CHIO_CAPABILITY_SCHEMA.to_string(),
         id: "cap-public-kani".to_string(),
-        issuer: public_key(7),
-        subject: public_key(9),
+        issuer: fixture_key_id(public_key(7)),
+        subject: fixture_key_id(public_key(9)),
         scope: ChioScope {
             grants: vec![grant("s", "r")],
             ..ChioScope::default()
@@ -95,6 +103,7 @@ fn unsigned_capability(ttl: u64) -> CapabilityToken {
         aggregate_invocation_budget: None,
         signature: Signature::from_bytes(&[0; SIGNATURE_LEN])
             .unwrap_or_else(|_| unreachable!("all-zero signature fixture has the suite length")),
+        keys: None,
     }
 }
 
@@ -349,7 +358,7 @@ impl Signer for ModelSigner {
     }
 }
 
-fn receipt_body(kernel_key: PublicKey) -> ChioReceiptBody {
+fn receipt_body(signer_key: PublicKey) -> ChioReceiptBody {
     let action = ToolCallAction {
         parameters: Value::Null,
         parameter_hash: "h".to_string(),
@@ -377,8 +386,9 @@ fn receipt_body(kernel_key: PublicKey) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key,
-        bbs_projection_version: None,
+        signer: fixture_key_id(signer_key),
+        // The signing harness has no verified effective capability binding.
+        subject: None,
     }
 }
 
@@ -410,13 +420,15 @@ pub fn public_sign_receipt_accepts_matching_kernel_key() {
     let signer = ReceiptSigner::from_model(&model);
     let body = receipt_body(public_key(SIGNER_KEY_SEED));
 
-    // Accept path: the receipt keeps its id and names the signer's key id.
+    // The model carries the fixture id through signing. Production binds the
+    // nonce and rederives the id from canonical bytes under the documented
+    // ASSUME-CANONICAL-JSON and ASSUME-SHA256 assumptions.
     // That the signature is the signer's is a unit test
     // (`sign_receipt_returns_a_signature_that_verifies_under_the_signer`).
     let receipt = sign_receipt_relaying_trusted_body(body, &signer)
         .unwrap_or_else(|_| unreachable!("matching key signs"));
     assert_eq!(receipt.id, "rcpt-public-kani");
-    assert!(receipt.kernel_key.id() == KeyId::from_bytes([SIGNER_KEY_SEED; 32]));
+    assert!(receipt.signer == KeyId::from_bytes([SIGNER_KEY_SEED; 32]));
     core::mem::forget(receipt);
     kani::cover!(true, "public_sign_receipt_accepts_matching_kernel_key");
 }
@@ -467,7 +479,7 @@ pub fn public_sign_receipt_accepts_matching_content_hash() {
     let receipt = sign_receipt(body, &signer, canonical_content)
         .unwrap_or_else(|_| unreachable!("matching content hash and key signs"));
     assert_eq!(receipt.id, "rcpt-public-kani");
-    assert!(receipt.kernel_key.id() == KeyId::from_bytes([SIGNER_KEY_SEED; 32]));
+    assert!(receipt.signer == KeyId::from_bytes([SIGNER_KEY_SEED; 32]));
     core::mem::forget(receipt);
     kani::cover!(true, "public_sign_receipt_accepts_matching_content_hash");
 }
@@ -949,7 +961,7 @@ pub fn verify_delegation_chain_step() {
 // replay attack would do; key-tamper and signature-tamper arms are supporting
 // witnesses. Composition with
 // `public_sign_receipt_rejects_kernel_key_mismatch_before_signing` discharges
-// the orthogonal property that `kernel_key` in the body must name the signer
+// the orthogonal property that `body.signer` must name the signing key
 // before a signature is even issued.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1005,7 +1017,7 @@ pub fn verify_receipt_roundtrip() {
     // (3) Key-tamper rejection. A signature produced under one signing
     // identity must not verify under any other public key. This is the
     // forgery-resistance arm and matches the runtime's behaviour when
-    // the verifier holds a different `kernel_key` than the one that
+    // the verifier pins a different Receipt key from the one that
     // signed the body.
     let tampered_signer = kani::any::<u8>();
     kani::assume(tampered_signer != signer_id);

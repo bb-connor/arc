@@ -4,7 +4,18 @@
     reason = "shared by several test binaries, each using a subset"
 )]
 
-use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::{
+    AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+};
+
+/// Bind issuance to the Capability role. Verifiers receive an independent
+/// table of public keys, never a key selected from the token.
+pub fn capability_signer(issuer: &Keypair) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Capability,
+        std::sync::Arc::new(issuer.clone()),
+    )
+}
 
 /// Keys pinned per role. A key resolves only under the role it was pinned
 /// for and only under its own id.

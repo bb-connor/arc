@@ -33,7 +33,7 @@ use proptest::prelude::*;
 
 #[path = "support/role_keys.rs"]
 mod role_keys;
-use role_keys::PinnedRoleKeys;
+use role_keys::{capability_signer, PinnedRoleKeys};
 
 /// Build a `ProptestConfig` whose case count honours the `PROPTEST_CASES`
 /// environment variable used by the CI lanes (`256` for PR, `4096` for
@@ -117,15 +117,15 @@ fn signed_capability(
 ) -> Option<CapabilityToken> {
     let body = CapabilityTokenBody {
         id: "cap-property".to_string(),
-        issuer: issuer_kp.public_key(),
-        subject: subject_kp.public_key(),
+        issuer: issuer_kp.public_key().id(),
+        subject: subject_kp.public_key().id(),
         scope,
         issued_at,
         expires_at,
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer_kp).ok()
+    CapabilityToken::sign(body, &capability_signer(issuer_kp)).ok()
 }
 
 fn build_request(

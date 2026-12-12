@@ -137,7 +137,7 @@ fn check_chain_invariants(receipts: &[ChioReceipt]) {
         }
         prev_timestamp = Some(receipt.timestamp);
 
-        let receipt_signer = receipt.kernel_key.id();
+        let receipt_signer = receipt.signer;
         match signer {
             Some(first) => {
                 let _ = first == receipt_signer;

@@ -123,7 +123,7 @@ pub enum ReceiptSigningError {
 /// do **not** hold the content preimage, see
 /// [`sign_receipt_relaying_trusted_body`].
 ///
-/// The key id of `body.kernel_key` must equal the signer's key id; otherwise
+/// `body.signer` must equal the signer's key id; otherwise
 /// signing is refused with [`ReceiptSigningError::SignerKeyMismatch`] before
 /// any signing work.
 ///
@@ -131,7 +131,7 @@ pub enum ReceiptSigningError {
 ///
 /// - [`ReceiptSigningError::ContentHashMismatch`] when the body's claimed
 ///   `content_hash` does not match `sha256_hex(canonical_content)`.
-/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.kernel_key` does not
+/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.signer` does not
 ///   name the signer's key id.
 /// - [`ReceiptSigningError::SigningFailed`] when the signer identity cannot be
 ///   read or canonical signing fails.
@@ -186,13 +186,13 @@ pub fn sign_receipt(
 /// where caller `content_hash` is trusted, rather than that trust being the
 /// silent default of `sign_receipt`.
 ///
-/// The key id of `body.kernel_key` must equal the signer's key id; otherwise
+/// `body.signer` must equal the signer's key id; otherwise
 /// signing is refused with [`ReceiptSigningError::SignerKeyMismatch`] before
 /// any signing work.
 ///
 /// # Errors
 ///
-/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.kernel_key` does not
+/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.signer` does not
 ///   name the signer's key id.
 /// - [`ReceiptSigningError::SigningFailed`] when the signer identity cannot be
 ///   read or canonical signing fails.
@@ -217,7 +217,7 @@ pub fn sign_receipt_relaying_trusted_body(
         }
     };
     // One 32-byte key id comparison, before any signing work.
-    let key_mismatch = body.kernel_key.id() != signer_key.id();
+    let key_mismatch = body.signer != signer_key.id();
     // The proof models authorization and signing, not heap reclamation. Keep
     // the actual comparison but omit recursive key drop on either branch.
     #[cfg(kani)]
@@ -235,8 +235,9 @@ pub fn sign_receipt_relaying_trusted_body(
         // canonicalization stack. This model still exercises the successful
         // public branch: matching signer key, signing, the post-sign identity
         // check production makes in `ChioReceipt::sign`, and field
-        // preservation into the returned receipt. Move every body field, as
-        // production does, so this model neither resets metadata nor retains
+        // preservation into the returned receipt. Use the fixture ID here.
+        // Production rederives it during canonicalization. Move every
+        // body field so this model neither resets metadata nor retains
         // discarded fields whose destructors inflate the proof state.
         let model_wrapper = chio_core_types::crypto::SigningWrapper::from_digests([0; 64], [0; 64]);
         let outcome = signer
@@ -245,7 +246,7 @@ pub fn sign_receipt_relaying_trusted_body(
                 &model_wrapper,
             ))
             .map_err(|error| ReceiptSigningError::SigningFailed(error.to_string()))?;
-        if outcome.public_key.id() != body.kernel_key.id() {
+        if outcome.public_key.id() != body.signer {
             core::mem::forget(outcome);
             core::mem::forget(body);
             return Err(ReceiptSigningError::SignerKeyMismatch);
@@ -272,9 +273,8 @@ pub fn sign_receipt_relaying_trusted_body(
             metadata: body.metadata,
             trust_level: body.trust_level,
             tenant_id: body.tenant_id,
-            bbs_projection_version: body.bbs_projection_version,
-            kernel_key: body.kernel_key,
-            bbs_signature: None,
+            signer: body.signer,
+            subject: body.subject,
             signature,
         });
     }
@@ -315,7 +315,7 @@ pub fn sign_receipt_relaying_trusted_body(
 ///
 /// - [`ReceiptSigningError::ContentHashMismatch`] when the body's claimed
 ///   `content_hash` does not match the handle's recomputed hash.
-/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.kernel_key` does not
+/// - [`ReceiptSigningError::SignerKeyMismatch`] when `body.signer` does not
 ///   name the signer's key id.
 /// - [`ReceiptSigningError::SigningFailed`] when the signer identity cannot be
 ///   read or canonical signing fails.

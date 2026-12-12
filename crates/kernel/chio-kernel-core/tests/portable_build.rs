@@ -33,7 +33,7 @@ use serde_json::json;
 
 #[path = "support/role_keys.rs"]
 mod role_keys;
-use role_keys::PinnedRoleKeys;
+use role_keys::{capability_signer, PinnedRoleKeys};
 
 /// A `Receipt`-role signer over `keypair`.
 fn receipt_role_signer(keypair: &Keypair) -> RoleSigner {
@@ -73,15 +73,15 @@ fn make_capability_with_constraints(
     };
     let body = CapabilityTokenBody {
         id: "cap-1".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at: ISSUED_AT,
         expires_at: EXPIRES_AT,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer).unwrap()
+    CapabilityToken::sign(body, &capability_signer(issuer)).unwrap()
 }
 
 fn make_attenuated_capability(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
@@ -120,8 +120,8 @@ fn make_attenuated_capability(subject: &Keypair, issuer: &Keypair) -> Capability
     };
     let body = CapabilityTokenBody {
         id: "cap-attenuated-evaluate".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child_scope,
         issued_at: ISSUED_AT,
         expires_at: EXPIRES_AT,
@@ -136,7 +136,7 @@ fn make_attenuated_capability(subject: &Keypair, issuer: &Keypair) -> Capability
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        issuer,
+        &capability_signer(issuer),
     )
     .unwrap()
 }
@@ -452,8 +452,8 @@ fn resolve_matching_grants_fails_closed_when_target_match_has_unsupported_constr
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![
                     ToolGrant {
@@ -487,7 +487,7 @@ fn resolve_matching_grants_fails_closed_when_target_match_has_unsupported_constr
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
 
@@ -517,8 +517,8 @@ fn resolve_matching_grants_ignores_unsupported_constraints_on_unrelated_grants()
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![
                     ToolGrant {
@@ -552,7 +552,7 @@ fn resolve_matching_grants_ignores_unsupported_constraints_on_unrelated_grants()
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .unwrap();
 
@@ -656,8 +656,8 @@ fn sign_receipt_with_receipt_role_signer() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
 
     let receipt = sign_receipt_relaying_trusted_body(body, &signer).unwrap();
@@ -693,8 +693,8 @@ fn sign_receipt_preserves_signed_body_fields() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: Some("tenant-a".to_string()),
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
 
     let receipt = sign_receipt_relaying_trusted_body(body.clone(), &signer).unwrap();
@@ -737,8 +737,8 @@ fn sign_receipt_rejects_signer_key_mismatch() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: other_keypair.public_key(),
-        bbs_projection_version: None,
+        signer: other_keypair.public_key().id(),
+        subject: None,
     };
 
     let error = sign_receipt_relaying_trusted_body(body, &signer).unwrap_err();
@@ -782,8 +782,8 @@ fn economic_body(keypair: &Keypair, cost_charged: u64) -> ChioReceiptBody {
         })),
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     }
 }
 
@@ -841,8 +841,8 @@ fn wysiwys_body(keypair: &Keypair, content_hash: String) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     }
 }
 
@@ -1175,12 +1175,13 @@ fn sign_receipt_returns_a_signature_that_verifies_under_the_signer() {
 
     let receipt = sign_receipt(wysiwys_body(&keypair, hash), &signer, &canonical).unwrap();
 
-    assert_eq!(receipt.kernel_key.id(), keypair.public_key().id());
+    assert_eq!(receipt.signer, keypair.public_key().id());
     assert!(receipt.verify_signature(&keypair.public_key()).unwrap());
     let other = Keypair::generate();
-    assert!(!receipt
-        .verify_signature(&other.public_key())
-        .unwrap_or(false));
+    assert!(matches!(
+        receipt.verify_signature(&other.public_key()),
+        Err(chio_core_types::Error::SignerKeyMismatch)
+    ));
 }
 
 /// Hedged signing: two signatures over one body are both valid. Identity is

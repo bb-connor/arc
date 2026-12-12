@@ -531,15 +531,23 @@ mod tests {
     use super::*;
     use crate::test_keys::PinnedRoleKeys;
     use crate::{BudgetRegistry, InMemoryBudgetRegistry, MAX_BUDGET_SHARE_BPS};
+    #[cfg(not(target_has_atomic = "ptr"))]
+    use alloc::boxed::Box as Shared;
+    #[cfg(target_has_atomic = "ptr")]
+    use alloc::sync::Arc as Shared;
     use alloc::vec;
     use chio_core_types::capability::{
         aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope},
-        attenuation::{DelegationLink, DelegationLinkBody},
+        attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
         features::AGGREGATE_INVOCATION_BUDGET,
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core_types::crypto::{AuthorityRole, Keypair};
+    use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner};
+
+    fn capability_signer(issuer: &Keypair) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Capability, Shared::new(issuer.clone()))
+    }
 
     fn grant(server_id: &str, tool_name: &str) -> ToolGrant {
         ToolGrant {
@@ -564,44 +572,53 @@ mod tests {
         }
     }
 
+    fn delegated_scope() -> ChioScope {
+        let mut echo = grant("srv-a", "echo");
+        echo.operations.push(Operation::Delegate);
+        ChioScope {
+            grants: vec![echo],
+            ..ChioScope::default()
+        }
+    }
+
     fn delegated_capability(
         issuer: &Keypair,
         subject: &Keypair,
         parent_capability_id: &str,
     ) -> CapabilityToken {
+        let delegator = Keypair::generate();
+        let key = delegator.public_key();
+        let scope = delegated_scope();
         let parent_link = match DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: parent_capability_id.to_string(),
-                delegator: issuer.public_key(),
-                delegatee: issuer.public_key(),
+                delegator: key.id(),
+                delegatee: subject.public_key().id(),
                 attenuations: vec![],
                 timestamp: 100,
-                scope_hash: None,
+                scope_hash: scope_hash(&scope).expect("pass-through delegation scope"),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            issuer,
+            &RoleSigner::new(AuthorityRole::Subject, Shared::new(delegator)),
         ) {
             Ok(link) => link,
             Err(error) => panic!("failed to sign parent delegation link: {error:?}"),
         };
 
-        match CapabilityToken::sign(
+        match CapabilityToken::sign_with_keys(
             CapabilityTokenBody {
                 id: "child-capability".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
-                scope: ChioScope {
-                    grants: vec![grant("srv-a", "echo")],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
+                scope,
                 issued_at: 100,
                 expires_at: 200,
                 delegation_chain: vec![parent_link],
                 aggregate_invocation_budget: None,
             },
-            issuer,
+            KeySet::from_untrusted_keys([key]).expect("delegator key"),
+            &capability_signer(issuer),
         ) {
             Ok(token) => token,
             Err(error) => panic!("failed to sign delegated capability: {error:?}"),
@@ -612,8 +629,8 @@ mod tests {
         match CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "direct-capability".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: ChioScope {
                     grants: vec![grant("srv-a", "echo")],
                     resource_grants: vec![],
@@ -624,7 +641,7 @@ mod tests {
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            issuer,
+            &capability_signer(issuer),
         ) {
             Ok(token) => token,
             Err(error) => panic!("failed to sign direct capability: {error:?}"),
@@ -772,6 +789,12 @@ mod tests {
         );
 
         assert!(verdict.is_deny());
+        let expected = KernelCoreError::SubjectMismatch {
+            expected: subject.public_key().id(),
+            actual: request.agent_id.clone(),
+        }
+        .deny_reason();
+        assert_eq!(verdict.reason.as_deref(), Some(expected.as_str()));
         let split = match budgets.split(parent_capability_id) {
             Some(split) => split,
             None => panic!("registered parent budget split was missing"),
@@ -793,7 +816,9 @@ mod tests {
         let clock = crate::FixedClock::new(150);
         let guards: [&dyn Guard; 0] = [];
         let peer = CapabilityNegotiation::t1_default();
-        let trust_roots = |_issuer: &KeyId| None;
+        let issuer_id = issuer.public_key().id();
+        let authorized = scope_hash(&delegated_scope()).expect("delegation policy");
+        let trust_roots = |candidate: &KeyId| (*candidate == issuer_id).then(|| authorized.clone());
         let mut budgets = InMemoryBudgetRegistry::new();
         if let Err(error) =
             budgets.register_parent(parent_capability_id.to_string(), MAX_BUDGET_SHARE_BPS)
@@ -816,6 +841,12 @@ mod tests {
         );
 
         assert!(verdict.is_deny());
+        let expected = KernelCoreError::SubjectMismatch {
+            expected: subject.public_key().id(),
+            actual: request.agent_id.clone(),
+        }
+        .deny_reason();
+        assert_eq!(verdict.reason.as_deref(), Some(expected.as_str()));
         let split = match budgets.split(parent_capability_id) {
             Some(split) => split,
             None => panic!("registered parent budget split was missing"),
@@ -831,8 +862,8 @@ mod tests {
         let capability = match CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "aggregate-not-enforced".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: ChioScope {
                     grants: vec![grant("srv-a", "echo")],
                     ..ChioScope::default()
@@ -846,7 +877,7 @@ mod tests {
                     root_binding: None,
                 }),
             },
-            &issuer,
+            &capability_signer(&issuer),
         ) {
             Ok(capability) => capability,
             Err(error) => panic!("failed to sign aggregate capability: {error}"),
@@ -859,7 +890,13 @@ mod tests {
         let mut peer = CapabilityNegotiation::v1_default();
         peer.features
             .insert(AGGREGATE_INVOCATION_BUDGET.to_string(), true);
-        let trust_roots = |_issuer: &KeyId| None;
+        let issuer_id = issuer.public_key().id();
+        let authorized = scope_hash(&ChioScope {
+            grants: vec![grant("srv-a", "echo")],
+            ..ChioScope::default()
+        })
+        .expect("authorized direct scope");
+        let trust_roots = |candidate: &KeyId| (*candidate == issuer_id).then(|| authorized.clone());
         let mut budgets = InMemoryBudgetRegistry::new();
 
         let verdict = evaluate_full(
@@ -979,8 +1016,8 @@ mod tests {
         let bound = CapabilityToken::sign_with_security_binding(
             CapabilityTokenBody {
                 id: "bound-capability".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: ChioScope {
                     grants: vec![grant("srv-a", "echo")],
                     resource_grants: vec![],
@@ -992,7 +1029,7 @@ mod tests {
                 aggregate_invocation_budget: None,
             },
             binding,
-            &issuer,
+            &capability_signer(&issuer),
         )
         .unwrap();
         let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);

@@ -5,6 +5,10 @@ use chio_core_types::capability::attenuation::{scope_hash, validate_attenuation}
 use chio_core_types::capability::scope::Operation;
 use chio_core_types::crypto::canonical_json_bytes;
 
+fn invalid(message: &str) -> CapabilityError {
+    CapabilityError::AttenuationViolation(message.to_string())
+}
+
 pub(super) fn verify_signed_lineage(
     token: &CapabilityToken,
     ancestors: &[CapabilityToken],
@@ -13,7 +17,6 @@ pub(super) fn verify_signed_lineage(
     features: CapabilityFeatureContext<'_>,
     resolver: &dyn TrustRootResolver,
 ) -> Result<(), CapabilityError> {
-    let invalid = |message: &str| CapabilityError::AttenuationViolation(message.to_string());
     if ancestors.len() != token.delegation_chain.len() || ancestors.len() > 64 {
         return Err(invalid(
             "signed lineage must cover every delegation hop, at most 64",
@@ -23,7 +26,7 @@ pub(super) fn verify_signed_lineage(
         .first()
         .ok_or_else(|| invalid("signed lineage is empty"))?;
     let issuer_root = resolver
-        .trust_root_scope_hash(&token.issuer.id())
+        .trust_root_scope_hash(&token.issuer)
         .ok_or_else(|| invalid("signed lineage has no pinned issuer scope"))?;
     // Identity is over the signing bodies, never the signatures: hedged
     // ML-DSA gives two signatures over one body, and each copy's signature
@@ -66,10 +69,10 @@ pub(super) fn verify_signed_lineage(
             .delegation_chain
             .get(..index)
             .ok_or_else(|| invalid("invalid delegation prefix"))?;
-        if parent.issuer.id() != token.issuer.id()
+        if parent.issuer != token.issuer
             || parent.id != link.capability_id
-            || parent.subject.id() != link.delegator.id()
-            || child.subject.id() != link.delegatee.id()
+            || parent.subject != link.delegator
+            || child.subject != link.delegatee
             || !same_link_bodies(&parent.delegation_chain, token_prefix)?
         {
             return Err(invalid(
@@ -77,23 +80,20 @@ pub(super) fn verify_signed_lineage(
             ));
         }
         let parent_scope_hash = scope_hash(&parent.scope).map_err(map_optional_feature_error)?;
-        if link.scope_hash.as_ref() != Some(&parent_scope_hash) {
+        if link.scope_hash != parent_scope_hash {
             return Err(invalid(
                 "delegation link scope differs from its signed ancestor scope",
             ));
         }
-        if index == 0 && !parent.requires_chain_binding() && parent_scope_hash != issuer_root {
-            return Err(invalid(
-                "signed root scope differs from the pinned issuer scope",
-            ));
+        if index == 0 {
+            parent
+                .validate_ordinary_scope(&issuer_root)
+                .map_err(map_optional_feature_error)?;
         }
         if parent.requires_chain_binding() || child.requires_chain_binding() {
             if !binding_enabled {
                 return Err(invalid("peer disabled delegation_chain_binding"));
             }
-            parent
-                .validate_chain_binding(&issuer_root)
-                .map_err(map_optional_feature_error)?;
             child
                 .validate_chain_binding(&issuer_root)
                 .map_err(map_optional_feature_error)?;
@@ -109,33 +109,69 @@ pub(super) fn verify_signed_lineage(
                 "delegated validity or budget share widens its signed parent",
             ));
         }
-        validate_attenuation(&parent.scope, &child.scope).map_err(map_optional_feature_error)?;
-        if child.scope.grants.iter().any(|grant| {
-            !parent
-                .scope
-                .grants
-                .iter()
-                .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
-        }) || child.scope.resource_grants.iter().any(|grant| {
-            !parent
-                .scope
-                .resource_grants
-                .iter()
-                .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
-        }) || child.scope.prompt_grants.iter().any(|grant| {
-            !parent
-                .scope
-                .prompt_grants
-                .iter()
-                .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
-        }) {
-            return Err(invalid(
-                "signed parent does not grant delegation for the child scope",
-            ));
+        child
+            .validate_hop_declarations(parent)
+            .map_err(map_optional_feature_error)?;
+        if parent
+            .security_binding()
+            .map_err(map_optional_feature_error)?
+            .is_some()
+        {
+            return Err(invalid("a security-bound parent cannot be delegated"));
+        }
+        // The negotiated cumulative verifier has authenticated both copies
+        // of the single-hop binding and checked every grant under one issuer.
+        // Its signed body may have two different hedged signature encodings.
+        let cumulative_transition = ancestors.len() == 1
+            && cumulative
+            && features.direct_root.is_some()
+            && parent.scope.has_cumulative_approval()
+            && child.scope.has_cumulative_approval();
+        if !cumulative_transition {
+            verify_ordinary_transition(parent, child, &parent_scope_hash)?;
         }
         let family_root = (index != 0).then_some(root);
         verify_negotiated_aggregate_budget(parent, &parent_issuer_key, aggregate, family_root)?;
         verify_negotiated_cumulative_approval(parent, &parent_issuer_key, cumulative, family_root)?;
+    }
+    Ok(())
+}
+
+fn verify_ordinary_transition(
+    parent: &CapabilityToken,
+    child: &CapabilityToken,
+    parent_scope_hash: &ScopeHash,
+) -> Result<(), CapabilityError> {
+    if !child.requires_chain_binding()
+        && &scope_hash(&child.scope).map_err(map_optional_feature_error)? != parent_scope_hash
+    {
+        return Err(invalid(
+            "a plain delegation must preserve its signed parent scope",
+        ));
+    }
+    validate_attenuation(&parent.scope, &child.scope).map_err(map_optional_feature_error)?;
+    if child.scope.grants.iter().any(|grant| {
+        !parent
+            .scope
+            .grants
+            .iter()
+            .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
+    }) || child.scope.resource_grants.iter().any(|grant| {
+        !parent
+            .scope
+            .resource_grants
+            .iter()
+            .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
+    }) || child.scope.prompt_grants.iter().any(|grant| {
+        !parent
+            .scope
+            .prompt_grants
+            .iter()
+            .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
+    }) {
+        return Err(invalid(
+            "signed parent does not grant delegation for the child scope",
+        ));
     }
     Ok(())
 }

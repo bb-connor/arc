@@ -353,8 +353,8 @@ impl TryFrom<&CapabilityToken> for NormalizedCapability {
     fn try_from(capability: &CapabilityToken) -> Result<Self, Self::Error> {
         Ok(Self {
             id: capability.id.clone(),
-            issuer: capability.issuer.id(),
-            subject: capability.subject.id(),
+            issuer: capability.issuer,
+            subject: capability.subject,
             scope: NormalizedScope::try_from(&capability.scope)?,
             issued_at: capability.issued_at,
             expires_at: capability.expires_at,
@@ -679,7 +679,12 @@ fn unsupported_constraint_name(constraint: &Constraint) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_has_atomic = "ptr"))]
+    use alloc::boxed::Box as Shared;
+    #[cfg(target_has_atomic = "ptr")]
+    use alloc::sync::Arc as Shared;
     use alloc::vec;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 
     fn grant(constraints: Vec<Constraint>) -> ToolGrant {
         ToolGrant {
@@ -837,12 +842,14 @@ mod tests {
             agent_id: "agent-1".to_string(),
             arguments: serde_json::json!({"path":"/tmp/demo.txt"}),
         };
-        let issuer = chio_core_types::Keypair::generate();
+        let issuer = Keypair::generate();
+        let issuer_pin = issuer.public_key();
+        let subject = Keypair::generate().public_key().id();
         let token = chio_core_types::capability::token::CapabilityToken::sign(
             chio_core_types::capability::token::CapabilityTokenBody {
                 id: "cap-1".to_string(),
-                subject: chio_core_types::Keypair::generate().public_key(),
-                issuer: issuer.public_key(),
+                subject,
+                issuer: issuer_pin.id(),
                 scope: ChioScope {
                     grants: vec![grant(vec![Constraint::PathPrefix("/tmp".to_string())])],
                     resource_grants: vec![],
@@ -853,15 +860,18 @@ mod tests {
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            &issuer,
+            &RoleSigner::new(AuthorityRole::Capability, Shared::new(issuer)),
         )
         .expect("signed fixture");
         let keys = crate::test_keys::PinnedRoleKeys::pinned(
-            chio_core_types::crypto::AuthorityRole::Capability,
-            [issuer.public_key()],
+            AuthorityRole::Capability,
+            [issuer_pin.clone()],
         );
         let verified = crate::verify_capability(&token, &keys, &crate::FixedClock::new(15))
             .expect("verified fixture");
+        let projected = NormalizedCapability::try_from(&token).expect("token projection");
+        assert_eq!(projected.issuer, issuer_pin.id());
+        assert_eq!(projected.subject, subject);
         let verdict = EvaluationVerdict {
             verdict: Verdict::Allow,
             reason: None,
@@ -874,6 +884,14 @@ mod tests {
 
         assert_eq!(normalized.request.request_id, "req-1");
         assert_eq!(normalized.verdict, NormalizedVerdict::Allow);
+        assert_eq!(
+            normalized
+                .verified
+                .as_ref()
+                .expect("verified projection")
+                .capability,
+            projected
+        );
         assert_eq!(
             normalized
                 .verified
