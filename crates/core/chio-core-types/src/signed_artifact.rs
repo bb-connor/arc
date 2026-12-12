@@ -266,7 +266,6 @@ pub const CHIO_AGENT_WEB_EXTERNAL_PROJECTION_MANIFEST_V1_SCHEMA: &str =
     "chio.agent-web.external-projection-manifest.v1";
 pub const CHIO_AGENT_WEB_INTEROP_VERIFIER_REPORT_V1_SCHEMA: &str =
     "chio.agent-web.interop-verifier-report.v1";
-pub const CHIO_PROOF_ROOM_BUNDLE_V1_SCHEMA: &str = "chio.proof-room.bundle.v1";
 pub const CHIO_PROOF_ROOM_VERIFIER_REPORT_V1_SCHEMA: &str = "chio.proof-room.verifier-report.v1";
 pub const CHIO_PROOF_ROOM_FIXTURE_CATALOG_V1_SCHEMA: &str = "chio.proof-room.fixture-catalog.v1";
 pub const CHIO_PROOF_ROOM_FIXTURE_ROOT_CATALOG_V1_SCHEMA: &str =
@@ -341,6 +340,28 @@ const KNOWN_SIGNED_ARTIFACT_SCHEMA_LIST: [&str; SCHEMA_COUNT] = known_signed_art
 /// Known signed artifacts accepted by core validation.
 pub const KNOWN_SIGNED_ARTIFACT_SCHEMAS: &[&str] = &KNOWN_SIGNED_ARTIFACT_SCHEMA_LIST;
 
+/// DSSE payload types that are not wrapper schema ids. Each is signed only as
+/// DSSE input by an `ExemptDsse` signer, so it is outside
+/// [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] and has no schema-to-role row. Its
+/// `spec/schemas/registry.json` row stays: it names the payload's JSON
+/// schema.
+pub const EXEMPT_PAYLOAD_TYPES: &[&str] = &["chio.proof-room.bundle.v1"];
+
+/// Known schema ids that tag unsigned bodies (lead ruling B7, 2026-12-12).
+/// Each stays in [`KNOWN_SIGNED_ARTIFACT_SCHEMAS`] because live flows read the
+/// tag, but no signing wrapper may sign or verify under it: every signing
+/// and verifying entry point refuses it through [`registered_wrapper_schema`].
+/// Its `spec/schemas/registry.json` row has kind `unsigned-body`, and it has
+/// no schema-to-role row.
+pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
+    CHIO_DISCLOSURE_CAPSULE_V1_SCHEMA,
+    CHIO_DISCLOSURE_CRYPTO_CONTEXT_REPORT_V1_SCHEMA,
+    CHIO_DISCLOSURE_LEAKAGE_LEDGER_V1_SCHEMA,
+    CHIO_DISCLOSURE_LINEAGE_VERIFIER_REPORT_V1_SCHEMA,
+    CHIO_DISCLOSURE_VERIFIER_PRIVACY_PROFILE_V1_SCHEMA,
+    CHIO_LINEAGE_SIGNED_SUBGRAPH_V1_SCHEMA,
+];
+
 /// Lightweight registry entry for schema-aware verifiers and reports.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -356,10 +377,12 @@ pub fn is_supported_signed_artifact_schema(schema: &str) -> bool {
     KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema)
 }
 
-/// Whether the signing wrapper may sign or verify under `schema_id`.
+/// Whether the signing wrapper may sign or verify under `schema_id`: a known
+/// id that does not tag an unsigned body.
 #[must_use]
 pub fn registered_wrapper_schema(schema_id: &str) -> bool {
     KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id)
+        && !UNSIGNED_BODY_SCHEMAS.contains(&schema_id)
 }
 
 /// Fail closed on unknown signed-artifact schema IDs.

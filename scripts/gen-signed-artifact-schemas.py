@@ -521,7 +521,6 @@ UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.frost.authorization.v1",
     "chio.policy.activation-receipt.v1",
     "chio.policy.bundle.v1",
-    "chio.proof-room.bundle.v1",
     "chio.proof-room.fixture-catalog.v1",
     "chio.proof-room.fixture-root-catalog.v1",
     "chio.proof-room.verifier-report.v1",
@@ -988,13 +987,14 @@ def registry_text(root: Path, entries: list[dict[str, Any]]) -> str:
     shared = sorted({row.get("schemaFile") for row in kept} & owned_files)
     if shared:
         raise GenerationError(f"{REGISTRY}: hand-maintained rows use generated schema files {shared}")
+    kinds = {row.get("schema"): row["kind"] for row in registry["artifacts"] if "kind" in row}
     generated = []
     for entry in entries:
-        row = {
-            "schema": entry["schema"],
-            "artifactKind": entry["artifactKind"],
-            "introducedBy": entry["introducedBy"],
-        }
+        row = {"schema": entry["schema"]}
+        if entry["schema"] in kinds:
+            row["kind"] = kinds[entry["schema"]]
+        row["artifactKind"] = entry["artifactKind"]
+        row["introducedBy"] = entry["introducedBy"]
         if "envelopeSchemaFile" in entry:
             row["schemaFile"] = entry["envelopeSchemaFile"]
             row["payloadSchemaFile"] = entry["schemaFile"]

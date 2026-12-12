@@ -55,10 +55,17 @@ dependency.
 - `KeySet` indexes keys by the `KeyId` this crate recomputes from each key's
   bytes and refuses the whole set on a claimed id that does not match, two
   keys under one id, or a repeated entry.
-- `RoleSigner` binds a signer to one of 34 `AuthorityRole`s and refuses,
+- `RoleSigner` binds a signer to one of 33 `AuthorityRole`s and refuses,
   before the inner signer runs, any wrapper schema id whose row in the
   schema-to-role table names another role or that has no row. Only the two
   exempt roles sign JWS or DSSE input.
+- The signed registry (`KNOWN_SIGNED_ARTIFACT_SCHEMAS`) holds 448 wrapper
+  schema ids. Six of them, listed in `UNSIGNED_BODY_SCHEMAS`, tag unsigned
+  bodies: they stay registered, have no role row, and every signing and
+  verifying entry point refuses them. `EXEMPT_PAYLOAD_TYPES` lists DSSE
+  payload types such as `chio.proof-room.bundle.v1`: they are not wrapper
+  ids, have no role row, and only an `ExemptDsse` signer signs their DSSE
+  input.
 - `verify_seal` checks an SLH-DSA-SHA2-256s seal (`rpk1.` key, `rsig1.`
   signature, empty context) over a signing wrapper. The crate verifies seals
   and never makes them.

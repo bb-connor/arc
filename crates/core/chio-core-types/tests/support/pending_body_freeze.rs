@@ -30,7 +30,7 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
     ),
     (
         "chio.federation.transport.peer-auth.v1",
-        "TransportAuth role row; signed by WS3's per-connection transport key",
+        "deleted with iroh (lead ruling, 2026-12-12); in IDS_DELETED_PENDING_REMOVAL until wave 4 removes it",
     ),
     (
         "chio.release-manifest.v1",

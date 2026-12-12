@@ -46,44 +46,15 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.cluster-budget-anchor-signature.v1", Capability),
     ("chio.capability-lease.v1", Capability),
     // Ruled role table (2026-12-12): signed by the trust-service authority key.
-    ("chio.behavioral-feed.v1", Capability),
     ("chio.broker-capability.v1", Capability),
-    ("chio.market.auto-bind.v1", Capability),
-    ("chio.market.bound-coverage.v1", Capability),
-    ("chio.market.claim-adjudication.v1", Capability),
-    ("chio.market.claim-dispute.v1", Capability),
-    ("chio.market.claim-package.v1", Capability),
-    ("chio.market.claim-payout-instruction.v1", Capability),
-    ("chio.market.claim-payout-receipt.v1", Capability),
-    ("chio.market.claim-response.v1", Capability),
-    ("chio.market.claim-settlement-instruction.v1", Capability),
-    ("chio.market.claim-settlement-receipt.v1", Capability),
-    ("chio.market.placement.v1", Capability),
-    ("chio.market.pricing-authority.v1", Capability),
-    ("chio.market.provider.v1", Capability),
-    ("chio.market.quote-request.v1", Capability),
-    ("chio.market.quote-response.v1", Capability),
-    ("chio.portable-negative-event.v1", Capability),
-    ("chio.portable-reputation-summary.v1", Capability),
-    ("chio.public-discovery-transparency.v1", Capability),
-    ("chio.public-issuer-discovery.v1", Capability),
-    ("chio.public-verifier-discovery.v1", Capability),
-    ("chio.registry.namespace.v1", Capability),
-    ("chio.registry.trust-activation.v1", Capability),
     ("chio.reputation-credential.v1", Capability),
-    ("chio.runtime-attestation.appraisal-report.v1", Capability),
-    ("chio.runtime-attestation.appraisal-result.v1", Capability),
-    ("chio.underwriting.decision.v1", Capability),
-    ("chio.underwriting.policy-input.v1", Capability),
-    // Ruled role table D4: moved from Subject; the trust-service authority key
-    // is their only signer.
-    ("chio.credit.exposure-ledger.v1", Capability),
-    ("chio.credit.scorecard.v1", Capability),
-    ("chio.credit.bond.v1", Capability),
-    ("chio.credit.facility.v1", Capability),
+    // Market purchase ids are LIVE (lead change request, 2026-12-12).
+    ("chio.marketplace.ask-response.v1", Capability),
+    // Money-moving instructions and decisions stay on Capability (research
+    // ruling, 2026-12-12; the settlement split is owner question 9).
+    ("chio.market.claim-payout-instruction.v1", Capability),
+    ("chio.market.claim-settlement-instruction.v1", Capability),
     ("chio.credit.loss-lifecycle.v1", Capability),
-    ("chio.credit.provider-risk-package.v1", Capability),
-    ("chio.credit.capital-book.v1", Capability),
     ("chio.credit.capital-instruction.v1", Capability),
     ("chio.credit.capital-allocation.v1", Capability),
     // Checkpoint: Receipt-log checkpoints.
@@ -92,10 +63,14 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.active-response-submission.v1", ActiveResponse),
     // FindingPool: Finding-pool allocation.
     ("chio.finding.pool-allocation.v1", FindingPool),
+    // Market purchase ids are LIVE (lead change request, 2026-12-12).
+    ("chio.marketplace.reservation-receipt.v1", FindingPool),
     // Revocation: Revocation roots, snapshots and checkpoints.
     ("chio.trust.passport-revocation-root.v1", Revocation),
     ("chio.trust.revocation-snapshot.v1", Revocation),
     ("chio.federation.revocation-checkpoint.v1", Revocation),
+    // Lead rulings, freeze tranche 2 (2026-12-12).
+    ("chio.finding.status-intent-submission.v1", Revocation),
     // KeyLogOperator: Key-log operator statements.
     ("chio.key-log.checkpoint.v1", KeyLogOperator),
     ("chio.key-log.activation-commit.v1", KeyLogOperator),
@@ -107,9 +82,8 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.key-log.witness-readiness.v1", KeyLogWitness),
     // KeyLogTimeAnchor: Key-log artifact time anchors.
     ("chio.key-log.artifact-time-anchor.v1", KeyLogTimeAnchor),
-    // Recovery: Key-log events, enterprise migration and the recovery authority artifacts.
+    // Recovery: Key-log events and the recovery authority artifacts.
     ("chio.key-log.event.v1", Recovery),
-    ("chio.enterprise-migration-transition.v1", Recovery),
     ("chio.recovery.grant.v1", Recovery),
     ("chio.recovery.signed-authority-coverage.v1", Recovery),
     ("chio.recovery.signed-provider-finality.v1", Recovery),
@@ -149,9 +123,8 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.swarm.delegation-witness-hop-signature.v1", Swarm),
     // StopRoot: Stop operator configuration.
     ("chio.stop-operator-config.v1", StopRoot),
-    // ClusterPeer: Requests between cluster nodes and signer readiness probes.
+    // ClusterPeer: Requests between cluster nodes.
     ("chio.cluster.peer-signature.v1", ClusterPeer),
-    ("chio.signer-readiness-probe.v1", ClusterPeer),
     // Subject: Artifacts a party signs with its own identity key. The economy rows
     // (from `chio.clearing.*` on) are assumed, not read from their signers; the
     // body freeze re-derives them.
@@ -163,7 +136,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.agent-passport-presentation-response.v1", Subject),
     ("chio.passport-verifier-policy.v1", Subject),
     ("chio.certify.check.v1", Subject),
-    ("chio.workflow-receipt.v1", Subject),
     ("chio.key-binding-certificate.v1", Subject),
     ("chio.clearing.participant-snapshot.v1", Subject),
     (
@@ -280,7 +252,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.finding.hosted-api-key-lifecycle.v1", Subject),
     ("chio.finding.hosted-canary-observation.v1", Subject),
     ("chio.finding.operator-purchase-job.v1", Subject),
-    ("chio.finding.status-intent-submission.v1", Subject),
     ("chio.finding.voluntary-retraction-receipt.v1", Subject),
     ("chio.finding.hosted-principal-lifecycle.v1", Subject),
     ("chio.finding.hosted.aggregate-checkpoint.v1", Subject),
@@ -290,7 +261,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
         "chio.finding.hosted-principal-replication-event.v1",
         Subject,
     ),
-    ("chio.finding.hosted-replication-check.v1", Subject),
     ("chio.finding.hosted-authority-transition.v1", Subject),
     ("chio.finding.hosted-journal-checkpoint.v1", Subject),
     ("chio.finding.hosted-archive-manifest.v1", Subject),
@@ -299,11 +269,14 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.finding.hosted-quota-alert.v1", Subject),
     ("chio.finding.hosted-gc-receipt.v1", Subject),
     ("chio.finding.worker-capability.v1", Subject),
-    ("chio.finding.worker-attested-result.v1", Subject),
     // Ruled role table (2026-12-12).
     ("chio.broker-request-proof.v1", Subject),
     ("chio.registry.listing.v1", Subject),
     ("chio.release-qualification-manifest.v1", Subject),
+    // Market purchase ids are LIVE (lead change request, 2026-12-12).
+    ("chio.marketplace.bid-request.v1", Subject),
+    ("chio.marketplace.accepted-bid.v1", Subject),
+    ("chio.marketplace.listing-pricing-hint.v1", Subject),
     // QuorumMember: One quorum member's signature and its roster consent.
     ("chio.quorum.authorization.v1", QuorumMember),
     ("chio.quorum.roster-acceptance.v1", QuorumMember),
@@ -311,18 +284,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.quorum.epoch-checkpoint.v1", EpochAnchor),
     // SlotAnchor: Quorum authorization-slot checkpoints.
     ("chio.quorum.authorization-slot-checkpoint.v1", SlotAnchor),
-    // TransportAuth: Federation transport peer authentication.
-    ("chio.federation.transport.peer-auth.v1", TransportAuth),
-    // Ruled role table (2026-12-12).
-    (
-        "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
-        TransportAuth,
-    ),
-    (
-        "chio.pheromone.relay-alert-assurance-export-manifest.v1",
-        TransportAuth,
-    ),
-    ("chio.pheromone.relay-http-request.v1", TransportAuth),
     // FederationIdentity: The organisation's federation identity key.
     ("chio.federation-kernel-handshake.v1", FederationIdentity),
     (
@@ -332,19 +293,19 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.federation-policy.v1", FederationIdentity),
     // Ruled role table (2026-12-12).
     ("chio.federated-delegation-policy.v1", FederationIdentity),
-    // DirectoryIssuer: Federation peer directory bundles.
-    (
-        "chio.federation.transport.iroh.peer-directory-bundle.v1",
-        DirectoryIssuer,
-    ),
     // ReleaseBuilder: Release manifests, signed by the release builder key only.
     ("chio.release-manifest.v1", ReleaseBuilder),
-    // GovernanceAuthority: Governance receipts.
+    // GovernanceAuthority: Governance receipts and authority-bearing registry records.
     ("chio.governance-receipt.v1", GovernanceAuthority),
     // Ruled role table (2026-12-12).
     ("chio.registry.governance-case.v1", GovernanceAuthority),
     ("chio.registry.governance-charter.v1", GovernanceAuthority),
     ("chio.registry.market-penalty.v1", GovernanceAuthority),
+    // Authority-bearing registry records (lead correction, 2026-12-12): trust
+    // activation admits listings and gates penalties; the namespace names the
+    // listing signer.
+    ("chio.registry.namespace.v1", GovernanceAuthority),
+    ("chio.registry.trust-activation.v1", GovernanceAuthority),
     // OperatorConfig: Operator configuration that checks other roles' keys.
     ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
     ("chio.runtime.pheromone-policy.v1", OperatorConfig),
@@ -356,6 +317,8 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // Ruled role table (2026-12-12).
     ("chio.process.swarm-profile.v1", OperatorConfig),
     ("chio.registry.market-fee-schedule.v1", OperatorConfig),
+    // Lead rulings, freeze tranche 2 (2026-12-12).
+    ("chio.enterprise-migration-transition.v1", OperatorConfig),
     // SecretBroker: The `chio-secret-brokerd` sealed identity key, which must equal
     // the pinned `broker_identity`.
     ("chio.broker-admin-control-receipt.v1", SecretBroker),
@@ -368,6 +331,15 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // AttestationAuthority: The outside runtime-attestation verifier service; its
     // key is pinned and may not equal the appraisal key.
     ("chio.runtime-attestation-evidence.v1", AttestationAuthority),
+    // Lead rulings, freeze tranche 2 (2026-12-12).
+    (
+        "chio.finding.hosted-replication-check.v1",
+        AttestationAuthority,
+    ),
+    (
+        "chio.finding.worker-attested-result.v1",
+        AttestationAuthority,
+    ),
     // ProofBundleIssuer: The operator's proof-bundle seed, pinned by verifiers as
     // `trusted_root_signer_keys`.
     ("chio.proof.first-run.trust-roots.v1", ProofBundleIssuer),
@@ -375,6 +347,60 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // AuditRunner: The external audit runner, pinned as `trusted_audit_runner`; it
     // must differ from every broker, operator and approver key.
     ("chio.broker-audit-runner-authorization.v1", AuditRunner),
+    // TrustServiceAttestation: The trust service's attesting facts (reports,
+    // credit records and liability-market records); never the capability key,
+    // and never an instruction or decision that moves money.
+    ("chio.behavioral-feed.v1", TrustServiceAttestation),
+    ("chio.market.quote-request.v1", TrustServiceAttestation),
+    ("chio.market.quote-response.v1", TrustServiceAttestation),
+    ("chio.market.pricing-authority.v1", TrustServiceAttestation),
+    ("chio.market.placement.v1", TrustServiceAttestation),
+    ("chio.market.bound-coverage.v1", TrustServiceAttestation),
+    ("chio.market.auto-bind.v1", TrustServiceAttestation),
+    ("chio.market.claim-package.v1", TrustServiceAttestation),
+    ("chio.market.claim-response.v1", TrustServiceAttestation),
+    ("chio.market.claim-dispute.v1", TrustServiceAttestation),
+    ("chio.market.claim-adjudication.v1", TrustServiceAttestation),
+    (
+        "chio.market.claim-payout-receipt.v1",
+        TrustServiceAttestation,
+    ),
+    (
+        "chio.market.claim-settlement-receipt.v1",
+        TrustServiceAttestation,
+    ),
+    ("chio.market.provider.v1", TrustServiceAttestation),
+    ("chio.credit.exposure-ledger.v1", TrustServiceAttestation),
+    ("chio.credit.scorecard.v1", TrustServiceAttestation),
+    ("chio.credit.facility.v1", TrustServiceAttestation),
+    ("chio.credit.bond.v1", TrustServiceAttestation),
+    (
+        "chio.credit.provider-risk-package.v1",
+        TrustServiceAttestation,
+    ),
+    ("chio.credit.capital-book.v1", TrustServiceAttestation),
+    ("chio.underwriting.policy-input.v1", TrustServiceAttestation),
+    ("chio.underwriting.decision.v1", TrustServiceAttestation),
+    (
+        "chio.runtime-attestation.appraisal-report.v1",
+        TrustServiceAttestation,
+    ),
+    (
+        "chio.runtime-attestation.appraisal-result.v1",
+        TrustServiceAttestation,
+    ),
+    // Discovery and portable-reputation facts (f2-control-plane-registry).
+    ("chio.public-issuer-discovery.v1", TrustServiceAttestation),
+    ("chio.public-verifier-discovery.v1", TrustServiceAttestation),
+    (
+        "chio.public-discovery-transparency.v1",
+        TrustServiceAttestation,
+    ),
+    ("chio.portable-negative-event.v1", TrustServiceAttestation),
+    (
+        "chio.portable-reputation-summary.v1",
+        TrustServiceAttestation,
+    ),
 ];
 
 /// Schema ids every wrapper role may sign, each only about the custody of

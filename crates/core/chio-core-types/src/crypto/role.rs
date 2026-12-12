@@ -26,7 +26,8 @@ pub enum AuthorityRole {
     Receipt,
     /// Execution nonces and caller dispatch authorization.
     Dispatch,
-    /// Capability issuance, its roots and bindings, and the issuer lifecycle.
+    /// Capability issuance, its roots and bindings, the issuer lifecycle, and
+    /// the instructions and decisions that move money.
     Capability,
     /// Receipt-log checkpoints.
     Checkpoint,
@@ -45,7 +46,7 @@ pub enum AuthorityRole {
     KeyLogWitness,
     /// Key-log artifact time anchors.
     KeyLogTimeAnchor,
-    /// Key-log events, enterprise migration and the recovery authority.
+    /// Key-log events and the recovery authority.
     Recovery,
     /// Tool manifests.
     Manifest,
@@ -67,16 +68,12 @@ pub enum AuthorityRole {
     EpochAnchor,
     /// Quorum authorization-slot checkpoints.
     SlotAnchor,
-    /// Federation transport peer authentication.
-    TransportAuth,
     /// The organisation's federation identity.
     FederationIdentity,
-    /// Federation peer directory bundles.
-    DirectoryIssuer,
     /// Release manifests.
     ReleaseBuilder,
-    /// Governance receipts, governance charters and cases, and market
-    /// penalties.
+    /// Governance receipts, governance charters and cases, market penalties,
+    /// and the registry namespace and trust activation.
     GovernanceAuthority,
     /// Operator configuration that checks other roles' keys.
     OperatorConfig,
@@ -92,6 +89,11 @@ pub enum AuthorityRole {
     /// The external audit runner, pinned as `trusted_audit_runner`; never a
     /// broker, operator or approver key.
     AuditRunner,
+    /// The trust service's attesting facts: reports, credit records and
+    /// liability-market records. Never the capability key: a key that mints
+    /// capabilities must not sign facts about the world. Instructions and
+    /// decisions that move money stay on `Capability`.
+    TrustServiceAttestation,
     /// JWS signing input only (RFC 7515), never a wrapper.
     ExemptJws,
     /// DSSE pre-authentication encoding only, never a wrapper.
@@ -100,7 +102,7 @@ pub enum AuthorityRole {
 
 impl AuthorityRole {
     /// Every role, in declaration order.
-    pub const ALL: [AuthorityRole; 34] = [
+    pub const ALL: [AuthorityRole; 33] = [
         Self::Receipt,
         Self::Dispatch,
         Self::Capability,
@@ -123,9 +125,7 @@ impl AuthorityRole {
         Self::QuorumMember,
         Self::EpochAnchor,
         Self::SlotAnchor,
-        Self::TransportAuth,
         Self::FederationIdentity,
-        Self::DirectoryIssuer,
         Self::ReleaseBuilder,
         Self::GovernanceAuthority,
         Self::OperatorConfig,
@@ -133,6 +133,7 @@ impl AuthorityRole {
         Self::AttestationAuthority,
         Self::ProofBundleIssuer,
         Self::AuditRunner,
+        Self::TrustServiceAttestation,
         Self::ExemptJws,
         Self::ExemptDsse,
     ];
@@ -163,9 +164,7 @@ impl AuthorityRole {
             Self::QuorumMember => "quorum_member",
             Self::EpochAnchor => "epoch_anchor",
             Self::SlotAnchor => "slot_anchor",
-            Self::TransportAuth => "transport_auth",
             Self::FederationIdentity => "federation_identity",
-            Self::DirectoryIssuer => "directory_issuer",
             Self::ReleaseBuilder => "release_builder",
             Self::GovernanceAuthority => "governance_authority",
             Self::OperatorConfig => "operator_config",
@@ -173,6 +172,7 @@ impl AuthorityRole {
             Self::AttestationAuthority => "attestation_authority",
             Self::ProofBundleIssuer => "proof_bundle_issuer",
             Self::AuditRunner => "audit_runner",
+            Self::TrustServiceAttestation => "trust_service_attestation",
             Self::ExemptJws => "exempt_jws",
             Self::ExemptDsse => "exempt_dsse",
         }

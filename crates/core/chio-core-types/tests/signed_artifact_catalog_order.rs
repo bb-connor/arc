@@ -3,12 +3,12 @@
 
 use sha2::{Digest, Sha256};
 
-const CATALOG_ROWS: usize = 449;
+const CATALOG_ROWS: usize = 448;
 
 /// SHA-256 of the catalog serialized as one `schema\tartifact_kind\tintroduced_by\n`
 /// line per row, in catalog order, with empty metadata fields for a row that
 /// has no registry entry.
-const CATALOG_SHA256: &str = "4de072fe014db9f7925d685148e0fde3b570faba8069aa12ac9a58de05cc3ca9";
+const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
 #[test]
 fn built_in_catalog_matches_pinned_rows_in_order() {

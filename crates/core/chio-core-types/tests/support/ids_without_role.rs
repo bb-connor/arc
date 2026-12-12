@@ -17,5 +17,6 @@
 /// Empty after the ruled role table (2026-12-12): every registered id has a
 /// row, is an any-role id, or is in `IDS_DELETED_PENDING_REMOVAL`. The SCIM
 /// deprovision receipt (lead ruling Q-C) has no schema id of its own; it is
-/// signed as `chio.receipt.v1`, which stays Receipt-only.
+/// signed as `chio.receipt.v1`, which stays Receipt-only. Its producer is in
+/// `PRODUCERS_DELETED_PENDING_REMOVAL`.
 pub const IDS_WITHOUT_ROLE: &[(&str, &str)] = &[];

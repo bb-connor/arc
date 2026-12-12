@@ -1111,6 +1111,7 @@
     },
     {
       "schema": "chio.proof-room.bundle.v1",
+      "kind": "exempt-dsse-payload-type",
       "artifactKind": "proof_room_bundle",
       "introducedBy": "proof-room-v1",
       "schemaFile": "spec/schemas/chio-proof-room/v1/bundle.schema.json"
@@ -1243,6 +1244,7 @@
     },
     {
       "schema": "chio.disclosure.verifier-privacy-profile.v1",
+      "kind": "unsigned-body",
       "artifactKind": "disclosure_verifier_privacy_profile",
       "introducedBy": "crypto-context-v1",
       "schemaFile": "spec/schemas/chio-disclosure/v1/verifier-privacy-profile.schema.json"
@@ -1255,18 +1257,21 @@
     },
     {
       "schema": "chio.disclosure.capsule.v1",
+      "kind": "unsigned-body",
       "artifactKind": "disclosure_capsule",
       "introducedBy": "disclosure-lineage-v1",
       "schemaFile": "spec/schemas/chio-disclosure/v1/capsule.schema.json"
     },
     {
       "schema": "chio.disclosure.leakage-ledger.v1",
+      "kind": "unsigned-body",
       "artifactKind": "disclosure_leakage_ledger",
       "introducedBy": "disclosure-lineage-v1",
       "schemaFile": "spec/schemas/chio-disclosure/v1/leakage-ledger.schema.json"
     },
     {
       "schema": "chio.disclosure.lineage-verifier-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "disclosure_lineage_verifier_report",
       "introducedBy": "disclosure-lineage-v1",
       "schemaFile": "spec/schemas/chio-disclosure/v1/lineage-verifier-report.schema.json"
@@ -2863,6 +2868,7 @@
     },
     {
       "schema": "chio.disclosure.crypto-context-report.v1",
+      "kind": "unsigned-body",
       "artifactKind": "disclosure_crypto_context_report",
       "introducedBy": "crypto-context-v1",
       "schemaFile": "spec/schemas/chio-disclosure/v1/crypto-context-report.schema.json",
@@ -3614,6 +3620,7 @@
     },
     {
       "schema": "chio.lineage.signed-subgraph.v1",
+      "kind": "unsigned-body",
       "artifactKind": "lineage_signed_subgraph",
       "introducedBy": "disclosure-lineage-v1",
       "schemaFile": "spec/schemas/chio-lineage/v1/signed-subgraph.schema.json",

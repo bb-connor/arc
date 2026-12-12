@@ -766,10 +766,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("agent_web_interop_verifier_report", "agent-web-interop-v1")),
     ),
     (
-        CHIO_PROOF_ROOM_BUNDLE_V1_SCHEMA,
-        Some(("proof_room_bundle", "proof-room-v1")),
-    ),
-    (
         CHIO_PROOF_ROOM_VERIFIER_REPORT_V1_SCHEMA,
         Some(("proof_room_verifier_report", "proof-room-v1")),
     ),

@@ -189,6 +189,75 @@ fn known_ids_are_registered() {
     );
 }
 
+/// A `registry.json` row `kind` for a DSSE payload type that is not a
+/// wrapper id.
+const EXEMPT_DSSE_PAYLOAD_KIND: &str = "exempt-dsse-payload-type";
+
+/// A `registry.json` row `kind` for a known id that tags an unsigned body
+/// (lead ruling B7): no signing wrapper may sign or verify under it.
+const UNSIGNED_BODY_KIND: &str = "unsigned-body";
+
+/// The reverse of [`known_ids_are_registered`], by id membership only (the
+/// metadata parity test waits for the body freeze). `registry.json` also
+/// lists unsigned bodies, so a row is a signed wrapper row when the signing
+/// wrapper introduced it; each such row is a known id. A row marked with
+/// [`EXEMPT_DSSE_PAYLOAD_KIND`] is exactly an `EXEMPT_PAYLOAD_TYPES` entry and
+/// never a known id. The rows marked with [`UNSIGNED_BODY_KIND`] are exactly
+/// `UNSIGNED_BODY_SCHEMAS`, each a known id. A row with no `kind` is a signed
+/// wrapper row or an unsigned body outside the signed registry; no other
+/// `kind` value is allowed.
+#[test]
+fn every_registry_json_signed_row_is_known() {
+    let mut failures: Vec<String> = Vec::new();
+    let mut exempt_rows: BTreeSet<String> = BTreeSet::new();
+    let mut unsigned_rows: BTreeSet<String> = BTreeSet::new();
+    for row in registry_rows() {
+        let id = row["schema"].as_str().expect("row schema").to_string();
+        let known = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&id.as_str());
+        match row.get("kind").map(Value::as_str) {
+            None => {}
+            Some(Some(EXEMPT_DSSE_PAYLOAD_KIND)) => {
+                if known {
+                    failures.push(format!("{id}: exempt payload type is a known wrapper id"));
+                }
+                exempt_rows.insert(id.clone());
+                continue;
+            }
+            Some(Some(UNSIGNED_BODY_KIND)) => {
+                if !known {
+                    failures.push(format!("{id}: unsigned-body row is not a known id"));
+                }
+                unsigned_rows.insert(id.clone());
+                continue;
+            }
+            Some(other) => failures.push(format!("{id}: unexpected kind {other:?}")),
+        }
+        let introduced_by = row["introducedBy"].as_str().expect("row introducedBy");
+        if introduced_by.starts_with("signing-wrapper-") && !known {
+            failures.push(format!("{id}: signing-wrapper row is not a known id"));
+        }
+    }
+    let exempt: BTreeSet<String> = chio_core_types::EXEMPT_PAYLOAD_TYPES
+        .iter()
+        .map(|id| (*id).to_string())
+        .collect();
+    if exempt_rows != exempt {
+        failures.push(format!(
+            "exempt registry rows {exempt_rows:?} differ from EXEMPT_PAYLOAD_TYPES {exempt:?}"
+        ));
+    }
+    let unsigned: BTreeSet<String> = chio_core_types::UNSIGNED_BODY_SCHEMAS
+        .iter()
+        .map(|id| (*id).to_string())
+        .collect();
+    if unsigned_rows != unsigned {
+        failures.push(format!(
+            "unsigned-body registry rows {unsigned_rows:?} differ from UNSIGNED_BODY_SCHEMAS {unsigned:?}"
+        ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn wrapper_ids_are_unique_per_type() {
     let mut seen = BTreeSet::new();
