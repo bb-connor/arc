@@ -42,6 +42,9 @@ on:
   # PR runs are scoped to trust-boundary source and mutation-control changes.
   # Untouched matrix packages stop before installing Rust or cargo-mutants.
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - ".cargo/mutants.toml"
       - ".github/workflows/mutants.yml"

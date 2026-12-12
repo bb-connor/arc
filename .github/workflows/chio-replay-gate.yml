@@ -21,6 +21,9 @@ name: chio-replay-gate
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - ".cargo/**"
       - ".github/actions/setup-rust/**"
@@ -39,6 +42,8 @@ on:
     branches:
       - main
       - 'project/**'
+      - '!project/pq-cutover'  # pq-cutover: removed in wave 9
+      - '!project/pq-contracts'  # pq-cutover: removed in wave 9
 
 concurrency:
   group: chio-replay-gate-${{ github.workflow }}-${{ github.ref }}

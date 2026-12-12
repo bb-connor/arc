@@ -2,6 +2,9 @@ name: Paper Artifact Check
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - "docs/papers/programmable-sovereignty/**"
       - "crates/trust/chio-federation/**"

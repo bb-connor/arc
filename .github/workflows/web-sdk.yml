@@ -13,6 +13,9 @@ on:
       - 'sdks/typescript/packages/conformance/**'
       - '.github/workflows/web-sdk.yml'
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - 'crates/kernel/chio-kernel-browser/**'
       - 'sdks/typescript/packages/wasm-core/**'

@@ -2,6 +2,9 @@ name: Chio process workers
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - "crates/kernel/chio-process/**"
       - "crates/products/chio-cli/**"

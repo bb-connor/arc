@@ -1,0 +1,107 @@
+# pq-cutover-frontier.yml - the one meaningful check on the red cutover branch.
+#
+# frontier: fails when a crate listed in ci-gates/pq-cutover-frontier.toml fails.
+# beyond, markers: report only.
+# kani: fails when a harness of a frontier crate fails.
+
+name: pq-cutover-frontier
+
+on:
+  push:
+    branches:
+      - 'project/pq-cutover'
+      - 'project/pq-contracts'
+      - 'pq/w*'
+  pull_request:
+    branches:
+      - 'project/pq-cutover'
+      - 'project/pq-contracts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pq-cutover-frontier-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CHIO_KANI_VERSION: 0.68.0
+
+jobs:
+  frontier:
+    name: frontier (must pass)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Script self-test
+        run: python3 -I scripts/tests/check-pq-cutover-frontier.test.py
+      - name: Frontier crates
+        run: python3 scripts/check-pq-cutover-frontier.py run
+
+  markers:
+    name: ignore markers (report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Count pq-cutover-wave-8 and pq-cutover-freeze per crate
+        run: python3 -I scripts/check-pq-cutover-frontier.py markers | tee -a "$GITHUB_STEP_SUMMARY"
+
+  beyond:
+    name: beyond the frontier (report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-rust
+      - name: Which crates compile
+        run: python3 scripts/check-pq-cutover-frontier.py beyond | tee -a "$GITHUB_STEP_SUMMARY"
+
+  kani:
+    name: kani (frontier crates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Harnesses on and beyond the frontier
+        id: plan
+        run: |
+          set -euo pipefail
+          python3 -I scripts/check-pq-cutover-frontier.py kani --list | tee -a "$GITHUB_STEP_SUMMARY" > kani-plan.txt
+          if grep -q '^frontier ' kani-plan.txt; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Install Rust toolchain
+        if: steps.plan.outputs.run == 'true'
+        run: rustup toolchain install --profile minimal
+      - name: Install protobuf compiler
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: protobuf-compiler
+      - name: Install Kani
+        if: steps.plan.outputs.run == 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/chio-kani-tool-target
+        run: bash scripts/install-kani-toolchain.sh
+      - name: Run frontier harnesses
+        if: steps.plan.outputs.run == 'true'
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: python3 scripts/check-pq-cutover-frontier.py kani --run

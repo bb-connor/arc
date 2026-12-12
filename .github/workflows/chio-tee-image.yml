@@ -2,6 +2,9 @@ name: chio-tee-image
 
 on:
   pull_request:
+    branches-ignore:
+      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - deploy/docker/Dockerfile.tee
       - .github/workflows/chio-tee-image.yml
@@ -17,6 +20,8 @@ on:
     branches:
       - main
       - 'project/**'
+      - '!project/pq-cutover'  # pq-cutover: removed in wave 9
+      - '!project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - deploy/docker/Dockerfile.tee
       - .github/workflows/chio-tee-image.yml
