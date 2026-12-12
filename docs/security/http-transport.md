@@ -16,9 +16,32 @@ boundary-register row 12, and the hybrid groups offered to third parties are
 row 13 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). The P-384 leaf keys
 are the only classical private keys Chio holds.
 
+## Joint listener and client checks
+
+Review both sides of the connection together. In
+`crates/products/chio-cli/src/main_tests_parsing.rs`, the client candidate
+`359941e1b0` tests `--control-tls-root` before and after a subcommand in
+`control_tls_root_is_a_global_argument`. This outbound trust setting
+cannot select a server profile. Set the deployment root with
+`--control-tls-root` or `CHIO_CONTROL_TLS_ROOT`. The candidate reads
+a PEM file of at most 1 MiB before command dispatch. External client
+roots do not supply this control trust.
+
+The listener candidate `38dac448b7`
+requires the three refusal tests for TLS without a profile on
+`api protect`, `mcp serve-http` and `start`. Preserve those cases and
+`server_transport_profile_defaults_to_chio_and_parses_public` alongside
+the client test.
+
+The latter test parses a public profile for `trust serve` with a TLS
+pair. Parser acceptance alone cannot establish route isolation. Hold
+acceptance until the combined listener wiring rejects a public control
+profile and demonstrates that the separate web listener excludes writes,
+admin operations, peer routes and metrics.
+
 ## Trust service listeners
 
-`chio trust serve` assigns a profile by listener. It refuses
+The target for `chio trust serve` assigns a profile by listener and refuses
 `--tls-profile public`. To serve a browser or SDK client, configure the
 separate web listener and give the client its advertised URL.
 
