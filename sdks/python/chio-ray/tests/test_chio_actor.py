@@ -359,3 +359,44 @@ class TestAttenuation:
 
         with pytest.raises(ChioValidationError):
             await parent_grant.attenuate(chio, new_scope=broader)
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+
+class TestSidecarEvaluateToken:
+    def test_actor_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return allow_all()
+
+        monkeypatch.setattr("chio_ray.remote.ChioClient", _factory)
+        token = _local_token(_scope_for_tools("search"), token_id="tok-search")
+
+        class Agent(ChioActor):
+            def __init__(self) -> None:
+                super().__init__(
+                    token=token,
+                    tool_server="srv",
+                    sidecar_url="http://sidecar.test",
+                    sidecar_evaluate_token="sidecar-evaluate-test-token",
+                )
+
+            @ChioActor.requires("tools:search")
+            def search(self, query: str) -> list[str]:
+                return [f"hit:{query}"]
+
+        handle = ray.remote(Agent).remote()
+        assert ray.get(handle.search.remote("q")) == ["hit:q"]
+        assert built == [
+            (
+                ("http://sidecar.test",),
+                {"evaluate_token": "sidecar-evaluate-test-token"},
+            )
+        ]

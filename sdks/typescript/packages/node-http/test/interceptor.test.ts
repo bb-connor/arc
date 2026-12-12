@@ -11,6 +11,8 @@ import {
 import type { BuildRequestOptions } from "../src/interceptor.js";
 import type { EvaluateResponse } from "../src/types.js";
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
 function allowResponse(): EvaluateResponse {
   return {
     verdict: { verdict: "allow" },
@@ -332,7 +334,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar((body) => {
       observedQuery = JSON.parse(body).query as Record<string, string>;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     const server = http.createServer(async (req, res) => {
       const outcome = await interceptNodeRequest(req, res, resolved);
@@ -359,7 +361,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar((body) => {
       observed = JSON.parse(body) as { body_hash?: string; body_length?: number };
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     const server = http.createServer(async (req, res) => {
       (req as http.IncomingMessage & { body?: unknown }).body = {};
@@ -386,7 +388,7 @@ describe("request body preservation", () => {
 
   it("preserves IncomingMessage bodies for downstream consumers", async () => {
     const sidecar = await startMockSidecar();
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     const server = http.createServer(async (req, res) => {
       const outcome = await interceptNodeRequest(req, res, resolved);
@@ -426,7 +428,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar(() => {
       evaluateCalls += 1;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     const server = http.createServer((req, res) => {
       req.resume();
@@ -474,7 +476,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar(() => {
       evaluateCalls += 1;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     const server = http.createServer((req, res) => {
       req.resume();
@@ -518,7 +520,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar((body) => {
       lastEvaluateBody = body;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
     const body = "complete body";
     const req = new PassThrough() as PassThrough & http.IncomingMessage;
     req.method = "POST";
@@ -559,7 +561,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar((body) => {
       lastBodyHash = JSON.parse(body).body_hash as string | undefined;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     try {
       const request = new Request("http://example.com/upload?kind=text", {
@@ -587,6 +589,7 @@ describe("request body preservation", () => {
       lastEvaluateBody = body;
     });
     const resolved = resolveConfig({
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: sidecar.url,
       forwardHeaders: ["content-type", "x-tenant-id"],
     });
@@ -622,6 +625,7 @@ describe("request body preservation", () => {
 
   it("fails closed for Node sidecar errors", async () => {
     const resolved = resolveConfig({
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1",
       timeoutMs: 200,
     });
@@ -646,6 +650,7 @@ describe("request body preservation", () => {
 
   it("returns a controlled error for malformed Node query encoding", async () => {
     const resolved = resolveConfig({
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1",
       timeoutMs: 200,
     });
@@ -673,6 +678,7 @@ describe("request body preservation", () => {
 
   it("fails closed for Web sidecar errors", async () => {
     const resolved = resolveConfig({
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1",
       timeoutMs: 200,
     });
@@ -696,7 +702,7 @@ describe("request body preservation", () => {
       forwardedCapability = headers["x-chio-capability"];
       evaluatedCapabilityId = JSON.parse(body).capability_id as string | undefined;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     try {
       const { response } = await interceptWebRequest(
@@ -719,7 +725,7 @@ describe("request body preservation", () => {
     const sidecar = await startMockSidecar(() => {
       called = true;
     });
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
 
     try {
       const { response, result } = await interceptWebRequest(
@@ -739,7 +745,7 @@ describe("request body preservation", () => {
 
   it("fails closed when Web request bodies cannot be cloned", async () => {
     const sidecar = await startMockSidecar();
-    const resolved = resolveConfig({ sidecarUrl: sidecar.url });
+    const resolved = resolveConfig({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
     const request = new Request("http://example.com/upload", {
       method: "POST",
       body: "already consumed",

@@ -25,17 +25,20 @@ assert_eq!(tuple.reason_code, "urn:chio:error:capability:revoked");
 assert!(tuple.scope_set.is_empty());
 ```
 
-`run_driver(root, sidecar_url)` loads the corpus and produces a `DriverReport`.
-The binary finds the corpus by walking upward from its working directory and
-prints the report as JSON. It reads `CHIO_VERDICT_MATRIX_SIDECAR_URL`, falling
-back to `CHIO_SIDECAR_URL`. Neither variable is needed for the example above.
+`run_driver(root, sidecar_url, evaluate_token)` loads the corpus and produces a
+`DriverReport`. The binary finds the corpus by walking upward from its working
+directory and prints the report as JSON. It reads `CHIO_VERDICT_MATRIX_SIDECAR_URL`,
+falling back to `CHIO_SIDECAR_URL`, and the sidecar's evaluate credential from
+`CHIO_SIDECAR_EVALUATE_TOKEN`, which it sends as `Authorization: Bearer` on
+`POST /chio/evaluate`. None of these variables is needed for the example above.
 This package declares no Cargo features.
 
 ## Guarantees
 
 `load_scenarios` rejects symlinked roots and encountered symlinks, parses JSON,
 and checks `chio.verdict-matrix.scenario.v1`. `run_driver` reports every case as
-`unsupported` without a nonempty sidecar URL. Capability and revocation cases
+`unsupported` without a nonempty sidecar URL. With a sidecar URL and no
+evaluate credential, every attempted case fails before any request. Capability and revocation cases
 remain unsupported because the relay cannot construct signed tokens.
 
 Attempted requests have a five-second timeout. Transport errors, unsuccessful

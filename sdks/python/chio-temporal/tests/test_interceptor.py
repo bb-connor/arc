@@ -60,6 +60,8 @@ from chio_temporal.interceptor import (
 
 INVOKE_OPERATION = getattr(Operation, "INVOKE", Operation.invoke)
 
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
 
 def _scope_for_tools(*tool_names: str, server_id: str = "srv") -> ChioScope:
     grants = [
@@ -383,7 +385,7 @@ class TestIdOnlyPathRemoved:
             return_value=httpx.Response(500)
         )
 
-        async with ChioClient(base) as client:
+        async with ChioClient(base, evaluate_token=EVALUATE_TOKEN) as client:
 
             async def _id_only(**_kwargs: Any) -> Any:
                 raise AssertionError("the id-only evaluate path must never be called")
@@ -413,6 +415,10 @@ class TestIdOnlyPathRemoved:
         assert not advisory.called
         assert contract.open_holds == set()
         assert start.calls.last.request.headers["authorization"] == f"Bearer {CONTROL_TOKEN}"
+        assert (
+            evaluate.calls.last.request.headers["authorization"]
+            == f"Bearer {EVALUATE_TOKEN}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -609,6 +615,19 @@ class TestConfiguration:
             with pytest.raises(ChioTemporalConfigError):
                 await inbound.execute_activity(_make_input())
         assert chio.calls == []
+
+    def test_owned_client_receives_sidecar_evaluate_token(self) -> None:
+        chio = MediatedContractClient()
+        interceptor = ChioActivityInterceptor(
+            executor=chio.executor,
+            control_token=CONTROL_TOKEN,
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+        client = interceptor._arc()
+        assert isinstance(client, ChioClient)
+        assert client._evaluate_token == EVALUATE_TOKEN
+        assert client._control_token is None
 
     def test_executor_and_control_token_are_required(self) -> None:
         chio = MediatedContractClient()
@@ -1007,7 +1026,7 @@ class TestStartRejections:
         report = respx.post(f"{base}/v1/caller/report").mock(
             return_value=httpx.Response(500)
         )
-        async with ChioClient(base) as client:
+        async with ChioClient(base, evaluate_token=EVALUATE_TOKEN) as client:
             token = await contract.create_capability(
                 subject="agent:alice", scope=_scope_for_tools("send_email")
             )

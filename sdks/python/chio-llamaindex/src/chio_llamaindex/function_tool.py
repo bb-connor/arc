@@ -74,6 +74,11 @@ class ChioFunctionTool(FunctionTool):
         Capability token id that authorizes this invocation.
     sidecar_url:
         Base URL of the Chio sidecar.
+    sidecar_evaluate_token:
+        The sidecar's evaluate credential, used only when the tool builds
+        its own :class:`ChioClient` (no ``chio_client`` given). No default:
+        without it every invocation fails closed before the sidecar is
+        called. Held privately; not exposed as a property.
     chio_client:
         Optional pre-built :class:`ChioClient` (or test double) to reuse
         across calls. When supplied the tool does not close the client.
@@ -107,6 +112,7 @@ class ChioFunctionTool(FunctionTool):
         server_id: str = "",
         capability_id: str = "",
         sidecar_url: str = "http://127.0.0.1:9090",
+        sidecar_evaluate_token: str | None = None,
         chio_client: ChioClientLike | None = None,
         scope: ChioScope | None = None,
         raise_on_deny: bool = True,
@@ -131,6 +137,7 @@ class ChioFunctionTool(FunctionTool):
         self._server_id = server_id
         self._capability_id = capability_id
         self._sidecar_url = sidecar_url
+        self._sidecar_evaluate_token = sidecar_evaluate_token
         self._chio_client = chio_client
         self._scope = scope
         self._raise_on_deny = bool(raise_on_deny)
@@ -252,7 +259,9 @@ class ChioFunctionTool(FunctionTool):
         client = self._chio_client
         owns_client = False
         if client is None:
-            client = ChioClient(self._sidecar_url)
+            client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
             owns_client = True
 
         try:

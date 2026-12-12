@@ -1,9 +1,37 @@
 use super::*;
 
 pub(crate) fn build_app(state: Arc<ProxyState>) -> Router {
+    // Evaluate-class routes: asking for a decision, checking a receipt and
+    // submitting an approval request. SDK middleware may hold this credential;
+    // the control token never passes this gate. The layer runs before any
+    // handler reads a body.
+    let evaluate_routes = Router::new()
+        .route("/chio/evaluate", post(sidecar_evaluate_handler))
+        .route("/chio/verify", post(sidecar_verify_handler))
+        // Advisory tool-call evaluation. The SDK posts a
+        // `{capability_id, tool_server, tool_name, parameters,
+        // parameter_hash}` body and receives an explicit advisory wrapper
+        // with `authorization: false`. Advisory output is non-authoritative;
+        // use /v1/evaluate (kernel-mediated) for tool-call authorization.
+        .route(
+            "/v1/evaluate/advisory",
+            post(sidecar_evaluate_tool_call_handler),
+        )
+        .route(
+            "/v1/evaluate",
+            post(mediated::sidecar_evaluate_tool_call_mediated_handler),
+        )
+        // Verify a `ChioReceipt` signature against the embedded kernel
+        // public key.
+        .route("/v1/receipts/verify", post(sidecar_verify_receipt_handler))
+        .route("/approvals/submit", post(submit_approval_handler))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_sidecar_evaluate_middleware,
+        ));
+
     let approval_routes = Router::new()
         .route("/approvals/pending", get(list_pending_approvals_handler))
-        .route("/approvals/submit", post(submit_approval_handler))
         .route(
             "/approvals/batch/respond",
             post(batch_respond_approvals_handler),
@@ -58,13 +86,12 @@ pub(crate) fn build_app(state: Arc<ProxyState>) -> Router {
         ));
 
     Router::new()
-        .route("/chio/evaluate", post(sidecar_evaluate_handler))
-        .route("/chio/verify", post(sidecar_verify_handler))
         // Liveness is process-only; readiness is dependency-aware. Splitting them
         // lets a liveness probe keep a healthy process alive through a dependency
         // blip while a readiness probe pulls it from rotation when it can only deny.
         .route("/chio/live", get(sidecar_liveness_handler))
         .route("/chio/health", get(sidecar_health_handler))
+        .merge(evaluate_routes)
         .merge(approval_routes)
         .merge(stop_routes)
         .route("/v1/capabilities/mint", post(sidecar_mint_handler))
@@ -88,22 +115,6 @@ pub(crate) fn build_app(state: Arc<ProxyState>) -> Router {
             post(sidecar_attenuate_capability_handler),
         )
         .route("/v1/receipts", post(sidecar_submit_receipt_handler))
-        // Verify a `ChioReceipt` signature against the embedded kernel
-        // public key.
-        .route("/v1/receipts/verify", post(sidecar_verify_receipt_handler))
-        // Advisory tool-call evaluation. The SDK posts a
-        // `{capability_id, tool_server, tool_name, parameters,
-        // parameter_hash}` body and receives an explicit advisory wrapper
-        // with `authorization: false`. Advisory output is non-authoritative;
-        // use /v1/evaluate (kernel-mediated) for tool-call authorization.
-        .route(
-            "/v1/evaluate/advisory",
-            post(sidecar_evaluate_tool_call_handler),
-        )
-        .route(
-            "/v1/evaluate",
-            post(mediated::sidecar_evaluate_tool_call_mediated_handler),
-        )
         // Settle a reserved authorization by the execution nonce that names its
         // hold, producing an authoritative mediated-spend receipt and freeing the
         // reserved-minus-realized difference back to the grant. Behind the
@@ -151,9 +162,11 @@ pub(crate) async fn proxy_handler(
     State(state): State<Arc<ProxyState>>,
     request: Request<Body>,
 ) -> Response {
-    if let Err(error) =
-        check_proxy_control_credential(request.headers(), state.sidecar_control_token.as_deref())
-    {
+    if let Err(error) = check_proxy_reserved_credentials(
+        request.headers(),
+        state.sidecar_control_token.as_deref(),
+        state.sidecar_evaluate_token.as_deref(),
+    ) {
         return error.into_response();
     }
     let uri = request.uri().clone();

@@ -21,6 +21,10 @@ struct Options {
   std::string sidecar_url;
   chio::HttpTransportPtr transport;
   std::uint32_t timeout_ms = 5000;
+  // Sidecar evaluate credential, sent as `Authorization: Bearer <token>` on
+  // /chio/evaluate and /chio/verify. Required: when empty the middleware
+  // fails closed without calling the sidecar.
+  std::string sidecar_evaluate_token;
   std::vector<std::string> selected_headers = {
       "accept",
       "content-type",

@@ -52,6 +52,7 @@ fn strict_nonce_state_with_upstream(routes: Vec<RouteEntry>, upstream: String) -
         trusted_capability_issuers,
         trusted_receipt_signers,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         budget_store: None,
         mediation_hold_capable: false,
         mediation_kernel: None,

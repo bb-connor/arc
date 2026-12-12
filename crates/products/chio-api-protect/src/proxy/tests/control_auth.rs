@@ -5,6 +5,7 @@ use axum::extract::ConnectInfo;
 use axum::http::HeaderValue;
 
 pub(super) const TEST_CONTROL_TOKEN: &str = "api-protect-fixture-control-token";
+pub(super) const TEST_EVALUATE_TOKEN: &str = "api-protect-fixture-evaluate-token";
 
 pub(super) fn with_peer_addr(mut request: Request<Body>, peer: SocketAddr) -> Request<Body> {
     // Match the capped listener's actual extension type, including local peers.
@@ -22,11 +23,18 @@ pub(super) fn with_authenticated_control_peer(mut request: Request<Body>) -> Req
     with_loopback_peer(request)
 }
 
+pub(super) fn with_authenticated_evaluate_peer(mut request: Request<Body>) -> Request<Body> {
+    request.headers_mut().insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {TEST_EVALUATE_TOKEN}")).test_unwrap(),
+    );
+    with_loopback_peer(request)
+}
+
 const CONTROL_TOKEN: &str = "control-boundary-test-token";
 const CONTROL_ROUTES: &[(&str, &str)] = &[
     ("GET", "/approvals/pending"),
     ("GET", "/approvals/ap-control"),
-    ("POST", "/approvals/submit"),
     ("POST", "/approvals/batch/respond"),
     ("POST", "/approvals/ap-control/operator-respond"),
     ("POST", "/approvals/ap-control/respond"),

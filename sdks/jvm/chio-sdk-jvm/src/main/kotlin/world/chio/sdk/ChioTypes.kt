@@ -257,4 +257,5 @@ object ChioErrorCodes {
     const val EVALUATION_FAILED = "chio_evaluation_failed"
     const val INVALID_RECEIPT = "chio_invalid_receipt"
     const val TIMEOUT = "chio_timeout"
+    const val SIDECAR_EVALUATE_TOKEN_MISSING = "chio_sidecar_evaluate_token_missing"
 }

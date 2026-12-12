@@ -80,6 +80,11 @@ class ChioOperator(BaseOperator):
         Base URL of the Chio sidecar when the wrapper has to mint its
         own :class:`ChioClient`. Ignored when ``chio_client`` is
         supplied.
+    sidecar_evaluate_token:
+        The sidecar's evaluate credential, given to the client the
+        wrapper mints. Ignored when ``chio_client`` is supplied. No
+        default: without it every evaluation fails closed before the
+        sidecar is called. Never logged and not a template field.
     chio_client:
         Optional :class:`chio_sdk.client.ChioClient` or
         :class:`chio_sdk.testing.MockChioClient`. Tests inject a mock;
@@ -119,6 +124,7 @@ class ChioOperator(BaseOperator):
         tool_server: str,
         tool_name: str | None = None,
         sidecar_url: str | None = None,
+        sidecar_evaluate_token: str | None = None,
         chio_client: ChioClientLike | None = None,
         task_id: str | None = None,
         **operator_kwargs: Any,
@@ -151,6 +157,7 @@ class ChioOperator(BaseOperator):
         self.tool_server = tool_server
         self.tool_name = tool_name or inner_operator.task_id
         self.sidecar_url = sidecar_url or ChioClient.DEFAULT_BASE_URL
+        self._sidecar_evaluate_token = sidecar_evaluate_token
         self.chio_client = chio_client
 
     # ------------------------------------------------------------------
@@ -174,6 +181,7 @@ class ChioOperator(BaseOperator):
             receipt = evaluate_sync(
                 chio_client=self.chio_client,
                 sidecar_url=self.sidecar_url,
+                sidecar_evaluate_token=self._sidecar_evaluate_token,
                 capability_id=self.capability_id,
                 tool_server=self.tool_server,
                 tool_name=self.tool_name,

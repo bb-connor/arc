@@ -322,6 +322,7 @@ async fn durable_receipt_store_enables_mediation_without_external_budget(
     let evaluate = |request_id: &'static str| {
         reqwest::Client::new()
             .post(format!("http://{address}/v1/evaluate"))
+            .bearer_auth(DURABLE_EVALUATE_TOKEN)
             .json(&serde_json::json!({
                 "capability": sidecar.capability,
                 "tool_server": "budget-srv",
@@ -447,6 +448,7 @@ fn durable_sidecar(
     config.receipt_db = Some(directory.join("receipts.db").to_string_lossy().into_owned());
     config.signer_seed_file = Some(seed);
     config.sidecar_control_token = Some("durable-budget-control".into());
+    config.sidecar_evaluate_token = Some(DURABLE_EVALUATE_TOKEN.into());
     config.spec_content =
         Some("openapi: 3.0.3\ninfo:\n  title: Budget\n  version: 1.0.0\npaths: {}\n".into());
     let capability = CapabilityToken::sign(
@@ -479,6 +481,37 @@ fn durable_sidecar(
     Ok(DurableSidecar { config, capability })
 }
 
+const DURABLE_EVALUATE_TOKEN: &str = "durable-budget-evaluate";
+
+#[tokio::test]
+async fn startup_refuses_equal_control_and_evaluate_tokens(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let database = directory.path().join("state/receipts.db");
+    for (control, evaluate) in [
+        ("shared-sidecar-credential", "shared-sidecar-credential"),
+        ("shared-sidecar-credential", " shared-sidecar-credential\n"),
+    ] {
+        let mut config = minimal_config();
+        config.receipt_db = Some(database.to_string_lossy().into_owned());
+        config.allow_ephemeral_receipts = false;
+        config.sidecar_control_token = Some(control.into());
+        config.sidecar_evaluate_token = Some(evaluate.into());
+        let error = ProtectProxy::new(config)
+            .run_with_observer(|_| panic!("sidecar listened with equal credentials"))
+            .await
+            .err()
+            .ok_or("sidecar started with equal credentials")?;
+        assert!(
+            matches!(&error, ProtectError::Config(message) if message.contains("must be different values")),
+            "{error}"
+        );
+        assert!(!error.to_string().contains("shared-sidecar-credential"));
+        assert!(!database.parent().ok_or("receipt directory")?.exists());
+    }
+    Ok(())
+}
+
 fn minimal_config() -> ProtectConfig {
     ProtectConfig {
         transport: Default::default(),
@@ -491,6 +524,7 @@ fn minimal_config() -> ProtectConfig {
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,

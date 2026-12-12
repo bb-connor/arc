@@ -2,7 +2,8 @@
 //!
 //! Emits a JSON report on stdout per the verdict-matrix driver contract.
 //! When neither `CHIO_VERDICT_MATRIX_SIDECAR_URL` nor `CHIO_SIDECAR_URL`
-//! is set, every scenario is reported as `unsupported`.
+//! is set, every scenario is reported as `unsupported`. The sidecar's evaluate
+//! credential is read from `CHIO_SIDECAR_EVALUATE_TOKEN`.
 
 #![forbid(clippy::unwrap_used)]
 #![forbid(clippy::expect_used)]
@@ -10,7 +11,7 @@
 use std::process::ExitCode;
 
 use chio_verdict_matrix_driver_lambda::{
-    resolve_scenario_root, run_driver, SIDECAR_ENV, SIDECAR_FALLBACK_ENV,
+    resolve_scenario_root, run_driver, EVALUATE_TOKEN_ENV, SIDECAR_ENV, SIDECAR_FALLBACK_ENV,
 };
 
 fn main() -> ExitCode {
@@ -24,7 +25,12 @@ fn main() -> ExitCode {
     let sidecar_url = std::env::var(SIDECAR_ENV)
         .ok()
         .or_else(|| std::env::var(SIDECAR_FALLBACK_ENV).ok());
-    let report = match run_driver(&scenario_root, sidecar_url.as_deref()) {
+    let evaluate_token = std::env::var(EVALUATE_TOKEN_ENV).ok();
+    let report = match run_driver(
+        &scenario_root,
+        sidecar_url.as_deref(),
+        evaluate_token.as_deref(),
+    ) {
         Ok(report) => report,
         Err(err) => {
             eprintln!("error: {err}");

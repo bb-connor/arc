@@ -14,7 +14,10 @@ import re
 from typing import Any
 from unittest.mock import patch
 
+import httpx
 import pytest
+from chio_sdk.client import ChioClient
+from chio_sdk.errors import ChioValidationError
 from chio_sdk.models import ChioReceipt, ChioScope, Operation, ToolCallAction, ToolGrant
 from chio_sdk.testing import MockChioClient, MockVerdict, allow_all, deny_all
 
@@ -494,3 +497,132 @@ def test_task_parameters_include_kwargs_and_args() -> None:
         "args": ["ada"],
         "kwargs": {"excited": True},
     }
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class _ClientCapture:
+    """Stand-in for ``ChioClient`` that records constructor arguments."""
+
+    def __init__(self) -> None:
+        self.built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    def __call__(self, *args: Any, **kwargs: Any) -> MockChioClient:
+        self.built.append((args, kwargs))
+        return allow_all()
+
+
+class TestSidecarEvaluateToken:
+    def test_standalone_task_passes_token_to_minted_client(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        capture = _ClientCapture()
+        monkeypatch.setattr("chio_prefect.decorators.ChioClient", capture)
+
+        @chio_task(
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+        def double(x: int) -> int:
+            return x * 2
+
+        with _EventCapture():
+            assert double(21) == 42
+        assert capture.built == [
+            (("http://sidecar.test",), {"evaluate_token": EVALUATE_TOKEN})
+        ]
+
+    def test_task_inherits_flow_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        capture = _ClientCapture()
+        monkeypatch.setattr("chio_prefect.decorators.ChioClient", capture)
+
+        @chio_task()
+        def double(x: int) -> int:
+            return x * 2
+
+        @chio_flow(
+            scope=_scope_for_tools("double"),
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+        def myflow() -> int:
+            return double(21)
+
+        with _EventCapture():
+            assert myflow() == 42
+        assert capture.built == [
+            (("http://sidecar.test",), {"evaluate_token": EVALUATE_TOKEN})
+        ]
+
+    def test_task_with_own_sidecar_url_does_not_inherit_flow_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        capture = _ClientCapture()
+        monkeypatch.setattr("chio_prefect.decorators.ChioClient", capture)
+
+        @chio_task(sidecar_url="http://other-sidecar.test")
+        def double(x: int) -> int:
+            return x * 2
+
+        @chio_flow(
+            scope=_scope_for_tools("double"),
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+        def myflow() -> int:
+            return double(21)
+
+        with _EventCapture():
+            assert myflow() == 42
+        assert capture.built == [
+            (("http://other-sidecar.test",), {"evaluate_token": None})
+        ]
+
+    def test_minted_client_without_token_fails_before_any_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(500)
+
+        def _factory(*args: Any, **kwargs: Any) -> ChioClient:
+            client = ChioClient(*args, **kwargs)
+            client._http = httpx.AsyncClient(
+                base_url="http://sidecar.test",
+                transport=httpx.MockTransport(_handler),
+            )
+            return client
+
+        monkeypatch.setattr("chio_prefect.decorators.ChioClient", _factory)
+        ran: list[int] = []
+
+        @chio_task(
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+        )
+        def double(x: int) -> int:
+            ran.append(x)
+            return x * 2
+
+        with _EventCapture(), pytest.raises(
+            ChioValidationError, match="evaluate_token"
+        ):
+            double(21)
+        assert requests == []
+        assert ran == []

@@ -35,6 +35,14 @@ code does not issue, parse, or validate Chio capabilities directly.
 - The middleware is unconditionally fail-closed: if the sidecar is unreachable, requests are denied.
 - The app may depend on the sidecar URL only through `CHIO_SIDECAR_URL` or an
   injected `ChioASGIConfig`.
+- The sidecar has two credentials. The evaluate credential guards
+  `/chio/evaluate` and `/chio/verify` (and the other evaluate-class routes);
+  the control token guards every other `/chio/*`, `/v1/*` and `/approvals/*`
+  route. The app reads only `CHIO_SIDECAR_EVALUATE_TOKEN` and passes it to the
+  middleware as `sidecar_evaluate_token`. It never holds the control token.
+  Without the evaluate credential, every evaluated request is denied.
+  `smoke.sh` starts the sidecar with both credentials, set to different
+  values, and gives the app the evaluate credential only.
 - The `/echo` request schema in `app.py` and `openapi.yaml` must remain aligned.
 - Smoke evidence must prove all three HTTP decisions and persisted sidecar
   receipts.

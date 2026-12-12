@@ -69,6 +69,7 @@ Configure the filter through `application.yaml` under the `chio` prefix:
 ```yaml
 chio:
   sidecar-url: http://127.0.0.1:9090
+  sidecar-evaluate-token: ${CHIO_SIDECAR_EVALUATE_TOKEN}
   timeout-seconds: 5
   enabled: true
   url-patterns:
@@ -80,6 +81,14 @@ Or programmatically by supplying a `ChioFilterConfig` bean with custom
 `identityExtractor` and `routeResolver` functions for header-driven
 caller lookup and pattern-based route resolution. The `CHIO_SIDECAR_URL`
 environment variable is honoured when no explicit URL is configured.
+
+`chio.sidecar-evaluate-token` (or `ChioFilterConfig.sidecarEvaluateToken`)
+is required. It is the sidecar's evaluate credential, sent as
+`Authorization: Bearer <token>` on `/chio/evaluate` and `/chio/verify`.
+It has no default, and the starter reads no environment variable for it
+on its own; bind it explicitly as above. Without it every request fails
+closed with `502`. Never give the filter the sidecar control token; the
+two values must differ.
 
 ## Example
 

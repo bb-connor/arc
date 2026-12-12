@@ -13,6 +13,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	chio "github.com/backbay-labs/chio/sdks/go/chio-go-http"
 )
@@ -21,7 +22,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/pets", handlePets)
 
-	protected := chio.Protect(mux, chio.ConfigFile("chio.yaml"))
+	protected := chio.Protect(mux,
+		chio.ConfigFile("chio.yaml"),
+		chio.WithSidecarEvaluateToken(os.Getenv("CHIO_SIDECAR_EVALUATE_TOKEN")),
+	)
 	http.ListenAndServe(":8080", protected)
 }
 
@@ -39,6 +43,8 @@ The Go SDK communicates with the Chio Rust kernel through localhost HTTP. The ke
 - **Configurable via**: `CHIO_SIDECAR_URL` environment variable or `WithSidecarURL()` option
 - **No native compilation or FFI**: pure Go over HTTP using `net/http`
 - **Fail-closed by default**: when the sidecar is unreachable, requests are denied with a 502 response.
+
+The sidecar requires its evaluate credential on `POST /chio/evaluate` and `POST /chio/verify`. Pass it with `WithSidecarEvaluateToken(token)`; the client sends it as `Authorization: Bearer <token>`. It has no default and the SDK reads no environment variable for it, so the application must supply it (for example from `CHIO_SIDECAR_EVALUATE_TOKEN`, the variable the sidecar reads). Without it, every request is denied before any sidecar call, with a `*SidecarError` whose code is `chio_sidecar_evaluate_token_missing`. `/chio/health` sends no credential. The sidecar control token is a separate value for trusted tool servers and operators; the SDK never takes it.
 
 ---
 
@@ -74,6 +80,7 @@ Pass options as variadic arguments to `Protect`:
 protected := chio.Protect(handler,
 	chio.ConfigFile("chio.yaml"),
 	chio.WithSidecarURL("http://127.0.0.1:9090"),
+	chio.WithSidecarEvaluateToken(os.Getenv("CHIO_SIDECAR_EVALUATE_TOKEN")),
 	chio.WithTimeout(10),
 	chio.WithIdentityExtractor(myExtractor),
 	chio.WithRouteResolver(myResolver),
@@ -262,6 +269,7 @@ const (
 	ErrEvaluationFailed   = "chio_evaluation_failed"
 	ErrInvalidReceipt     = "chio_invalid_receipt"
 	ErrTimeout            = "chio_timeout"
+	ErrSidecarEvaluateTokenMissing = "chio_sidecar_evaluate_token_missing"
 )
 ```
 
@@ -272,7 +280,7 @@ const (
 For advanced use cases, you can use the sidecar client directly:
 
 ```go
-client := chio.NewSidecarClient("http://127.0.0.1:9090", 5)
+client := chio.NewSidecarClient("http://127.0.0.1:9090", 5, evaluateToken)
 
 // Evaluate a request
 result, err := client.Evaluate(ctx, chioHTTPRequest)

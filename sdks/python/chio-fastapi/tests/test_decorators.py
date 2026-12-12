@@ -160,6 +160,34 @@ class TestChioRequires:
 
         set_chio_client(None)
 
+    def test_client_without_evaluate_token_fails_closed_before_sidecar_call(self) -> None:
+        import respx
+
+        from chio_sdk.client import ChioClient
+
+        app = FastAPI()
+        set_chio_client(ChioClient("http://127.0.0.1:9090"))
+
+        @app.post("/deploy")
+        @chio_requires("deploy-server", "deploy")
+        async def deploy(request: Request) -> dict:
+            return {"status": "deployed"}
+
+        try:
+            with respx.mock(
+                base_url="http://127.0.0.1:9090", assert_all_called=False
+            ) as router:
+                evaluate = router.post("/chio/evaluate")
+                resp = TestClient(app).post(
+                    "/deploy",
+                    headers={"X-Chio-Capability": "cap-123"},
+                )
+            assert resp.status_code == 502
+            assert "evaluate_token" in resp.json()["error"]["message"]
+            assert not evaluate.called
+        finally:
+            set_chio_client(None)
+
     def test_metadata_attached(self) -> None:
         @chio_requires("srv", "tool", ["invoke", "read_result"])
         async def handler(request: Request) -> dict:

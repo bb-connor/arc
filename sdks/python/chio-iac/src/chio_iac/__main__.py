@@ -33,6 +33,13 @@ Usage
 Arguments after the ``--`` sentinel are passed through to ``terraform``
 verbatim.
 
+The sidecar's evaluate credential is read from the
+``CHIO_SIDECAR_EVALUATE_TOKEN`` environment variable (never from a
+command-line flag, so it does not appear in process listings) and passed
+explicitly to :func:`chio_iac.terraform.run_terraform`. Without it every
+run fails closed with a configuration error before the sidecar is
+called.
+
 The CLI prints a short allow / deny line on stderr, forwards
 Terraform's own stdout / stderr, and exits with ``terraform``'s
 returncode on the allow path. Deny verdicts exit 2 so CI pipelines can
@@ -44,16 +51,20 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Sequence
 from typing import Any
 
-from chio_sdk.errors import ChioError
+from chio_sdk.errors import ChioError, ChioValidationError
 
 from chio_iac.errors import ChioIACConfigError, ChioIACError, ChioIACPlanReviewError
 from chio_iac.plan_review import ResourceTypeAllowlist, ResourceTypeDenylist
 from chio_iac.terraform import TerraformResult, run_terraform
 
+#: Environment variable the CLI reads the sidecar evaluate credential from.
+#: Only this application entry point reads it; the library never does.
+SIDECAR_EVALUATE_TOKEN_ENV = "CHIO_SIDECAR_EVALUATE_TOKEN"
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -68,6 +79,11 @@ def _build_parser() -> argparse.ArgumentParser:
     terraform = subparsers.add_parser(
         "terraform",
         help="run a Terraform subcommand under Chio capability enforcement",
+        epilog=(
+            f"The sidecar evaluate credential is read from the "
+            f"{SIDECAR_EVALUATE_TOKEN_ENV} environment variable (required; "
+            f"without it the run fails closed before the sidecar is called)."
+        ),
     )
     terraform.add_argument(
         "subcommand",
@@ -116,7 +132,10 @@ def _build_parser() -> argparse.ArgumentParser:
     terraform.add_argument(
         "--sidecar-url",
         default=None,
-        help="Chio sidecar base URL (default: http://127.0.0.1:9090)",
+        help=(
+            "Chio sidecar base URL (default: http://127.0.0.1:9090); the "
+            f"evaluate credential comes from {SIDECAR_EVALUATE_TOKEN_ENV}"
+        ),
     )
     terraform.add_argument(
         "--terraform-binary",
@@ -190,6 +209,7 @@ async def _run_terraform_cmd(namespace: argparse.Namespace) -> int:
                 True if namespace.allow_destroy else None
             ),
             sidecar_url=namespace.sidecar_url,
+            sidecar_evaluate_token=os.environ.get(SIDECAR_EVALUATE_TOKEN_ENV),
             terraform_binary=namespace.terraform_binary,
             capture_output=False,
         )
@@ -201,6 +221,14 @@ async def _run_terraform_cmd(namespace: argparse.Namespace) -> int:
         return 2
     except ChioIACConfigError as exc:
         sys.stderr.write(f"chio-iac: configuration error: {exc}\n")
+        return 3
+    except ChioValidationError as exc:
+        # Raised before any request, e.g. when the evaluate credential is
+        # missing; a configuration problem, not a retryable sidecar error.
+        sys.stderr.write(
+            f"chio-iac: configuration error: {exc} "
+            f"(set {SIDECAR_EVALUATE_TOKEN_ENV})\n"
+        )
         return 3
     except ChioError as exc:
         sys.stderr.write(f"chio-iac: sidecar error: {exc}\n")

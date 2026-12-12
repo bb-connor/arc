@@ -55,10 +55,27 @@ export function resolveSidecarUrl(config: ChioConfig): string {
 export class ChioSidecarClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly evaluateToken: string | undefined;
 
   constructor(config: ChioConfig) {
     this.baseUrl = resolveSidecarUrl(config);
     this.timeoutMs = config.timeoutMs ?? 5000;
+    this.evaluateToken = config.sidecarEvaluateToken;
+  }
+
+  /**
+   * Authorization header for evaluate-class routes. Throws before any
+   * request when `sidecarEvaluateToken` is unset or blank.
+   */
+  private evaluateAuthorization(): string {
+    const token = this.evaluateToken;
+    if (token == null || token.trim().length === 0) {
+      throw new SidecarError(
+        "sidecar_evaluate_token_missing",
+        "sidecarEvaluateToken is required for sidecar evaluate and verify calls",
+      );
+    }
+    return `Bearer ${token}`;
   }
 
   /**
@@ -69,11 +86,13 @@ export class ChioSidecarClient {
     request: ChioHttpRequest,
     capabilityToken?: string,
   ): Promise<EvaluateResponse> {
+    const authorization = this.evaluateAuthorization();
     const url = `${this.baseUrl}/chio/evaluate`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      Authorization: authorization,
     };
     if (capabilityToken != null && capabilityToken.length > 0) {
       headers["X-Chio-Capability"] = capabilityToken;
@@ -157,6 +176,7 @@ export class ChioSidecarClient {
    * Verify a receipt against the sidecar's trusted kernel authority.
    */
   async verifyReceipt(receipt: HttpReceipt): Promise<VerifyReceiptResponse> {
+    const authorization = this.evaluateAuthorization();
     const url = `${this.baseUrl}/chio/verify`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -164,7 +184,7 @@ export class ChioSidecarClient {
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: authorization },
         body: JSON.stringify(receipt),
         signal: controller.signal,
       });

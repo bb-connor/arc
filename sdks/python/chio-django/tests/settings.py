@@ -17,5 +17,6 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Chio settings for tests
 CHIO_SIDECAR_URL = "http://127.0.0.1:9090"
+CHIO_SIDECAR_EVALUATE_TOKEN = "django-test-evaluate-credential"
 CHIO_EXCLUDE_PATHS = ["/health"]
 CHIO_EXCLUDE_METHODS = ["OPTIONS"]

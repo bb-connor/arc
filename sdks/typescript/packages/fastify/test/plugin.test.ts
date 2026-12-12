@@ -5,6 +5,8 @@ import Fastify from "fastify";
 import { chio } from "../src/index.js";
 import type { EvaluateResponse } from "@chio-protocol/node-http";
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
 function allowResponse(): EvaluateResponse {
   return {
     verdict: { verdict: "allow" },
@@ -93,6 +95,7 @@ describe("chio fastify plugin", () => {
   it("registers without error", async () => {
     const fastify = Fastify();
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1",
       skip: ["/health"],
     });
@@ -109,6 +112,7 @@ describe("chio fastify plugin", () => {
   it("skipped routes bypass Chio evaluation", async () => {
     const fastify = Fastify();
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1", // Unreachable
       skip: ["/health"],
     });
@@ -132,6 +136,7 @@ describe("chio fastify plugin", () => {
 
     // Register Chio plugin
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1", // Unreachable
       timeoutMs: 1000,
     });
@@ -158,6 +163,7 @@ describe("chio fastify plugin", () => {
     const fastify = Fastify();
     let handlerReached = false;
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1",
       timeoutMs: 500,
     });
@@ -181,6 +187,7 @@ describe("chio fastify plugin", () => {
   it("skip patterns with regex work", async () => {
     const fastify = Fastify();
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: "http://127.0.0.1:1", // Unreachable
       skip: [/^\/internal\//],
     });
@@ -209,6 +216,7 @@ describe("chio fastify plugin", () => {
 
     const fastify = Fastify();
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: sidecar.url,
     });
 
@@ -242,6 +250,7 @@ describe("chio fastify plugin", () => {
 
     const fastify = Fastify();
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: sidecar.url,
       forwardHeaders: ["content-type", "x-tenant-id"],
     });
@@ -279,6 +288,7 @@ describe("chio fastify plugin", () => {
 
     const fastify = Fastify();
     await fastify.register(chio, {
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       sidecarUrl: sidecar.url,
     });
 

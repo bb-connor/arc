@@ -17,6 +17,12 @@
 // variable, every scenario is reported as unsupported with a diagnostic that
 // names the missing variable, because the controller has no in-process kernel
 // and therefore no verdict it can honestly emit on its own.
+//
+// Evaluate credential: /chio/evaluate requires the sidecar evaluate
+// credential. The driver reads it from CHIO_SIDECAR_EVALUATE_TOKEN and sends
+// it as "Authorization: Bearer <token>". When a sidecar URL is set but the
+// credential is empty, every evaluated scenario fails before any request with
+// a diagnostic that names the missing variable.
 
 package main
 
@@ -42,6 +48,7 @@ const (
 	underlyingDriver   = "rust-kernel"
 	sidecarEnv         = "CHIO_VERDICT_MATRIX_SIDECAR_URL"
 	sidecarFallbackEnv = "CHIO_SIDECAR_URL"
+	evaluateTokenEnv   = "CHIO_SIDECAR_EVALUATE_TOKEN"
 	scenarioSchema     = "chio.verdict-matrix.scenario.v1"
 	matrixServerID     = "verdict-matrix"
 	reasonNone         = "urn:chio:error:none"
@@ -101,7 +108,9 @@ func main() {
 		sidecarURL = strings.TrimSpace(os.Getenv(sidecarFallbackEnv))
 	}
 
-	r, err := runDriver(*root, sidecarURL)
+	evaluateToken := strings.TrimSpace(os.Getenv(evaluateTokenEnv))
+
+	r, err := runDriver(*root, sidecarURL, evaluateToken)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -334,8 +343,13 @@ func tupleEqual(a, b verdictTuple) bool {
 	return true
 }
 
-func evaluateScenario(client *http.Client, baseURL string, s scenario) outcome {
+func evaluateScenario(client *http.Client, baseURL, evaluateToken string, s scenario) outcome {
 	expected := normalize(s.Expected)
+	if strings.TrimSpace(evaluateToken) == "" {
+		return failOutcome(s.ID, expected, fmt.Sprintf(
+			"set %s to the sidecar evaluate credential; /chio/evaluate refuses requests without it",
+			evaluateTokenEnv))
+	}
 	body, err := json.Marshal(scenarioToHTTPRequest(s))
 	if err != nil {
 		return failOutcome(s.ID, expected, fmt.Sprintf("failed to encode request: %v", err))
@@ -346,6 +360,7 @@ func evaluateScenario(client *http.Client, baseURL string, s scenario) outcome {
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("x-chio-capability", capabilityTokenFor(s))
+	req.Header.Set("authorization", "Bearer "+evaluateToken)
 	resp, err := client.Do(req)
 	if err != nil {
 		return failOutcome(s.ID, expected, fmt.Sprintf("sidecar POST failed: %v", err))
@@ -379,7 +394,7 @@ func failOutcome(id string, expected verdictTuple, diagnostic string) outcome {
 	return outcome{ScenarioID: id, Status: "fail", Expected: expected, Diagnostic: diagnostic}
 }
 
-func runDriver(root, sidecarURL string) (*report, error) {
+func runDriver(root, sidecarURL, evaluateToken string) (*report, error) {
 	scenarios, err := loadScenarios(root)
 	if err != nil {
 		return nil, err
@@ -419,7 +434,7 @@ func runDriver(root, sidecarURL string) (*report, error) {
 			continue
 		}
 
-		outcomes = append(outcomes, evaluateScenario(client, sidecar, s))
+		outcomes = append(outcomes, evaluateScenario(client, sidecar, evaluateToken, s))
 	}
 	r := &report{
 		Driver:           driverName,

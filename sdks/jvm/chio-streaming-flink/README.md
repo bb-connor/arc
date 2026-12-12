@@ -72,7 +72,7 @@ val config =
         .capabilityId("cap-fraud")
         .toolServer("flink://fraud-job")
         .subjectExtractor { "transactions" }
-        .clientFactory { ChioClient("http://127.0.0.1:9090") }
+        .clientFactory { ChioClient("http://127.0.0.1:9090", sidecarEvaluateToken = evaluateToken) }
         .dlqRouterFactory { DlqRouter(defaultTopic = "chio-fraud-dlq") }
         .scopeMap(mapOf("transactions" to "events:consume:transactions"))
         .receiptTopic("chio-fraud-receipts")

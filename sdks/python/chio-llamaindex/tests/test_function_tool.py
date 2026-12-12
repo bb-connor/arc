@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
+import respx
+from chio_sdk.errors import ChioError, ChioValidationError
 from chio_sdk.models import ChioScope, Operation, ToolGrant
 from chio_sdk.testing import (
     MockChioClient,
@@ -353,3 +356,56 @@ class TestRecordedInvocation:
         assert recorded.capability_id == "cap-42"
         # Parameters flow through as-is.
         assert recorded.parameters == {"q": "hi", "top_k": 3}
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class TestSidecarEvaluateToken:
+    @respx.mock
+    async def test_self_built_client_sends_sidecar_evaluate_token(self) -> None:
+        route = respx.post("http://sidecar.test/v1/evaluate/advisory").mock(
+            return_value=httpx.Response(503)
+        )
+        tool = ChioFunctionTool(
+            fn=lambda q: f"hit:{q}",
+            name="search",
+            description="search the index",
+            server_id="srv",
+            capability_id="cap-1",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+
+        with pytest.raises(ChioError):
+            await tool.acall(q="quantum")
+
+        assert route.called
+        assert (
+            route.calls.last.request.headers["authorization"]
+            == f"Bearer {EVALUATE_TOKEN}"
+        )
+
+    @respx.mock(assert_all_mocked=True)
+    async def test_self_built_client_without_token_fails_before_any_request(
+        self,
+    ) -> None:
+        called: list[str] = []
+        tool = ChioFunctionTool(
+            fn=lambda q: called.append(q),
+            name="search",
+            description="search the index",
+            server_id="srv",
+            capability_id="cap-1",
+            sidecar_url="http://sidecar.test",
+        )
+
+        with pytest.raises(ChioValidationError, match="evaluate_token"):
+            await tool.acall(q="quantum")
+
+        assert respx.calls.call_count == 0
+        assert called == []

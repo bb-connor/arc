@@ -32,6 +32,8 @@ All Chio Python SDKs communicate with the Chio Rust kernel through localhost HTT
 - **No native compilation or FFI**: pure Python over HTTP
 - **Fail-closed by default**: when the sidecar is unreachable, requests are denied (503). Configure `fail_open=True` to forward without a receipt and expose an explicit `ChioPassthrough` marker.
 
+**Evaluate credential.** The sidecar requires its evaluate credential (`CHIO_SIDECAR_EVALUATE_TOKEN` on the sidecar) as `Authorization: Bearer <token>` on six routes: `/chio/evaluate`, `/chio/verify`, `/v1/evaluate/advisory`, `/v1/evaluate`, `/v1/receipts/verify` and `/approvals/submit`. Pass it as `ChioClient(evaluate_token=...)`, `ChioASGIConfig(sidecar_evaluate_token=...)` or the Django setting `CHIO_SIDECAR_EVALUATE_TOKEN`. It has no default and the SDK reads no environment variable for it: without it, those calls fail before any request (`ChioValidationError` naming `evaluate_token`; the middlewares deny the request). Every other sidecar route (mint, approvals listing and responding, caller start and report) takes the separate control token, which agent-side code must not hold. `/chio/health` takes no credential.
+
 ---
 
 ## 1. chio-sdk-python
@@ -68,6 +70,8 @@ async with ChioClient() as client:
 |-----------|------|---------|-------------|
 | `base_url` | `str \| None` | `"http://127.0.0.1:9090"` | Base URL of the Chio sidecar |
 | `timeout` | `float` | `5.0` | Request timeout in seconds |
+| `evaluate_token` | `str \| None` | `None` | Sidecar evaluate credential for the six evaluate-class routes; required by those methods |
+| `control_token` | `str \| None` | `None` | Operator bearer for minting and approval listing and responding |
 
 ### Capability Operations
 
@@ -341,6 +345,7 @@ app = Litestar(middleware=[ChioASGIMiddleware])
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `sidecar_url` | `str` | `"http://127.0.0.1:9090"` | Sidecar base URL |
+| `sidecar_evaluate_token` | `str \| None` | `None` | Sidecar evaluate credential; without it every evaluated request is denied |
 | `timeout` | `float` | `5.0` | Sidecar request timeout in seconds |
 | `exclude_paths` | `frozenset[str]` | `frozenset()` | Paths to skip evaluation |
 | `exclude_methods` | `frozenset[str]` | `frozenset({"OPTIONS"})` | HTTP methods to skip |

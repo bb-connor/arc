@@ -36,6 +36,9 @@ is invoked as a subprocess; the package never links a Terraform library.
 ## Terraform CLI wrapper
 
 ```bash
+# The sidecar evaluate credential comes from the environment.
+export CHIO_SIDECAR_EVALUATE_TOKEN="$(your-secret-tool read chio/sidecar-evaluate)"
+
 # Plan: requires infra:plan scope. Never mutates the cloud.
 python -m chio_iac terraform plan \
     --capability-id cap-infra-plan-42 \
@@ -67,6 +70,12 @@ python -m chio_iac terraform plan \
     -var-file=envs/prod.tfvars
 ```
 
+The CLI reads the sidecar's evaluate credential from the
+`CHIO_SIDECAR_EVALUATE_TOKEN` environment variable (there is no flag, so
+the value never shows in process listings) and passes it explicitly to
+`run_terraform`. Without it every run exits 3 before the sidecar is
+called.
+
 Exit codes:
 
 | Code | Meaning                                              |
@@ -81,6 +90,7 @@ Exit codes:
 
 ```python
 import asyncio
+import os
 
 from chio_iac import (
     PlanReviewGuard,
@@ -90,12 +100,16 @@ from chio_iac import (
 )
 
 
+SIDECAR_EVALUATE_TOKEN = os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"]
+
+
 async def ship_database() -> None:
     # Plan phase.
     await run_terraform(
         "plan",
         capability_id="cap-plan-42",
         working_dir="./terraform",
+        sidecar_evaluate_token=SIDECAR_EVALUATE_TOKEN,
     )
 
     # Apply phase, with plan-review.
@@ -103,6 +117,7 @@ async def ship_database() -> None:
         "apply",
         capability_id="cap-apply-42",
         working_dir="./terraform",
+        sidecar_evaluate_token=SIDECAR_EVALUATE_TOKEN,
         plan_review_guard=PlanReviewGuard(
             allowlist=ResourceTypeAllowlist(patterns=["aws_db_*"]),
             denylist=ResourceTypeDenylist(patterns=["aws_iam_*"]),
@@ -113,6 +128,14 @@ async def ship_database() -> None:
 asyncio.run(ship_database())
 ```
 
+`sidecar_evaluate_token=` is the sidecar's evaluate credential for the
+`ChioClient` that `run_terraform` and `@chio_pulumi` build when no
+`chio_client=` is given. Read it from your application's own
+configuration; the library never reads it from the environment. It has
+no default: without it every evaluation fails closed with
+`ChioValidationError` before the sidecar is called. An injected
+`chio_client` carries its own credential and the option is ignored.
+
 Deny paths raise `ChioIACPlanReviewError` (when the plan contains
 out-of-scope resource types) or `ChioIACError` (when the sidecar denies
 the operation). Both expose the structured deny context via `to_dict()`
@@ -121,11 +144,14 @@ for structured logging.
 ## Pulumi decorator
 
 ```python
+import os
+
 from chio_iac import chio_pulumi, record_resource, ResourceTypeAllowlist
 
 
 @chio_pulumi(
     capability_id="cap-apply-42",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
     allowlist=ResourceTypeAllowlist(patterns=["aws:rds/*", "aws:elasticache/*"]),
 )
 def staging_program() -> None:

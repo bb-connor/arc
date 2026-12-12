@@ -335,6 +335,7 @@ impl Fixture {
             trusted_capability_issuers: vec![signer.public_key()],
             trusted_receipt_signers: vec![signer.public_key()],
             sidecar_control_token: None,
+            sidecar_evaluate_token: None,
             budget_store: Some(budget),
             mediation_hold_capable: true,
             mediation_kernel: Some(Arc::new(Mutex::new(kernel))),

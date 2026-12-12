@@ -45,6 +45,7 @@ def chio_task(
     tool_server: str = "",
     tool_name: str | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     chio_client: ChioClientLike | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **task_kwargs: Any,
@@ -59,6 +60,7 @@ def chio_task(
     tool_server: str = "",
     tool_name: str | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     chio_client: ChioClientLike | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **task_kwargs: Any,
@@ -66,7 +68,10 @@ def chio_task(
     """Decorator for Chio-governed Airflow TaskFlow tasks.
 
     ``capability_id`` is required (raises :class:`ChioAirflowConfigError`
-    at decoration time when omitted). ``redaction_policy`` defaults to
+    at decoration time when omitted). ``sidecar_evaluate_token`` is the
+    sidecar's evaluate credential for the client the decorator mints; it
+    is ignored when ``chio_client`` is supplied, and without it every
+    evaluation fails closed before the sidecar is called. ``redaction_policy`` defaults to
     :meth:`RedactionPolicy.chio_default`. ``**task_kwargs`` pass straight
     through to :func:`airflow.sdk.task`. Async TaskFlow bodies are
     supported.
@@ -103,6 +108,7 @@ def chio_task(
                     tool_name=resolved_tool_name,
                     scope=scope,
                     sidecar_url=resolved_sidecar,
+                    sidecar_evaluate_token=sidecar_evaluate_token,
                     chio_client=chio_client,
                     redaction_policy=resolved_policy,
                     fn=fn,
@@ -124,6 +130,7 @@ def chio_task(
                     tool_name=resolved_tool_name,
                     scope=scope,
                     sidecar_url=resolved_sidecar,
+                    sidecar_evaluate_token=sidecar_evaluate_token,
                     chio_client=chio_client,
                     redaction_policy=resolved_policy,
                     fn=fn,
@@ -149,6 +156,7 @@ def _evaluate_and_push(
     tool_name: str,
     scope: ChioScope | None,
     sidecar_url: str,
+    sidecar_evaluate_token: str | None,
     chio_client: ChioClientLike | None,
     redaction_policy: RedactionPolicy,
     fn: Callable[..., Any] | None = None,
@@ -168,6 +176,7 @@ def _evaluate_and_push(
         receipt = evaluate_sync(
             chio_client=chio_client,
             sidecar_url=sidecar_url,
+            sidecar_evaluate_token=sidecar_evaluate_token,
             capability_id=capability_id,
             tool_server=tool_server,
             tool_name=tool_name,
@@ -196,6 +205,7 @@ async def _evaluate_and_push_async(
     tool_name: str,
     scope: ChioScope | None,
     sidecar_url: str,
+    sidecar_evaluate_token: str | None,
     chio_client: ChioClientLike | None,
     redaction_policy: RedactionPolicy,
     fn: Callable[..., Any] | None = None,
@@ -211,7 +221,11 @@ async def _evaluate_and_push_async(
         policy=redaction_policy,
         fn=fn,
     )
-    owner = _ChioClientOwner(client=chio_client, sidecar_url=sidecar_url)
+    owner = _ChioClientOwner(
+        client=chio_client,
+        sidecar_url=sidecar_url,
+        sidecar_evaluate_token=sidecar_evaluate_token,
+    )
     try:
         try:
             receipt = await _evaluate(

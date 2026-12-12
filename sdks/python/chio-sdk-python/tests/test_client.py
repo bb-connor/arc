@@ -39,6 +39,7 @@ from chio_sdk.models import (
 # ---------------------------------------------------------------------------
 
 BASE = "http://127.0.0.1:9090"
+EVALUATE_TOKEN = "test-evaluate-credential"
 # RFC 8032 Ed25519 public key, test vector 1. No private material is transmitted.
 CALLER_PUBLIC_KEY = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
 
@@ -200,7 +201,7 @@ class TestHealth:
         respx.get(f"{BASE}/chio/health").mock(
             return_value=httpx.Response(200, json={"status": "healthy"})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             data = await client.health()
             assert data["status"] == "healthy"
 
@@ -209,7 +210,7 @@ class TestHealth:
         respx.get(f"{BASE}/chio/health").mock(
             return_value=httpx.Response(403, text="forbidden")
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.health()
         assert exc_info.value.message == "denied"
@@ -230,7 +231,7 @@ class TestCreateCapability:
         route = respx.post(f"{BASE}/v1/capabilities").mock(
             return_value=httpx.Response(200, json=response_token)
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             scope = ChioScope(
                 grants=[
                     ToolGrant(
@@ -262,7 +263,9 @@ class TestCreateCapability:
         evaluated = respx.post(f"{BASE}/v1/evaluate").mock(
             return_value=httpx.Response(200, json={"status": "deny"})
         )
-        async with ChioClient(BASE, control_token=control_token) as client:
+        async with ChioClient(
+            BASE, evaluate_token=EVALUATE_TOKEN, control_token=control_token
+        ) as client:
             assert control_token not in repr(client)
             token = await client.create_capability(subject=CALLER_PUBLIC_KEY, scope=ChioScope())
             assert token.subject == CALLER_PUBLIC_KEY
@@ -273,7 +276,7 @@ class TestCreateCapability:
             assert result["status"] == "deny"
         assert minted.calls[0].request.headers["authorization"] == f"Bearer {control_token}"
         assert "authorization" not in health.calls[0].request.headers
-        assert "authorization" not in evaluated.calls[0].request.headers
+        assert evaluated.calls[0].request.headers["authorization"] == f"Bearer {EVALUATE_TOKEN}"
         for route in [minted, health, evaluated]:
             assert control_token.encode() not in route.calls[0].request.content
         assert control_token not in caplog.text
@@ -287,7 +290,7 @@ class TestCreateCapability:
                 "message": "subject must be a valid public key",
             })
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as error:
                 await client.create_capability(subject=subject, scope=ChioScope())
         assert error.value.code == "HTTP_400"
@@ -301,7 +304,7 @@ class TestValidateCapability:
         respx.post(f"{BASE}/v1/capabilities/validate").mock(
             return_value=httpx.Response(200, json={"valid": True})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             token = CapabilityToken.model_validate(_make_token_dict())
             result = await client.validate_capability(token)
             assert result is True
@@ -329,7 +332,7 @@ class TestAttenuateCapability:
                 },
             )
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             parent = CapabilityToken.model_validate(_make_token_dict())
             with pytest.raises(ChioDeniedError) as exc:
                 await client.attenuate_capability(parent, new_scope=new_scope)
@@ -350,7 +353,7 @@ class TestAttenuateCapability:
         respx.post(f"{BASE}/v1/capabilities/attenuate").mock(
             return_value=httpx.Response(200, json=_make_token_dict())
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             parent = CapabilityToken.model_validate(_make_token_dict())
             with pytest.raises(ChioDeniedError) as exc:
                 await client.attenuate_capability(parent, new_scope=new_scope)
@@ -368,7 +371,7 @@ class TestVerifyReceipt:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json=_verify_report(True))
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             receipt = ChioReceipt.model_validate(_make_receipt_dict())
             assert await client.verify_receipt(receipt) is True
 
@@ -377,7 +380,7 @@ class TestVerifyReceipt:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json={"valid": True})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             receipt = ChioReceipt.model_validate(_make_receipt_dict())
             assert await client.verify_receipt(receipt) is False
 
@@ -390,7 +393,7 @@ class TestVerifyReceipt:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json=report)
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             receipt = ChioReceipt.model_validate(_make_receipt_dict())
             assert await client.verify_receipt(receipt) is False
 
@@ -401,7 +404,7 @@ class TestVerifyHttpReceipt:
         respx.post(f"{BASE}/chio/verify").mock(
             return_value=httpx.Response(200, json=_verify_report(True))
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             receipt = HttpReceipt.model_validate(_make_http_receipt_dict())
             report = await client.verify_http_receipt(receipt)
             assert report.ok is True
@@ -410,11 +413,11 @@ class TestVerifyHttpReceipt:
 
 class TestReceiptChain:
     async def test_empty_chain(self) -> None:
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             assert await client.verify_receipt_chain([]) is True
 
     async def test_single_receipt(self) -> None:
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             r = ChioReceipt.model_validate(_make_receipt_dict())
             assert await client.verify_receipt_chain([r]) is True
 
@@ -429,7 +432,7 @@ class TestReceiptChain:
         r2_dict["content_hash"] = r1_hash
         r2 = ChioReceipt.model_validate(r2_dict)
 
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             assert await client.verify_receipt_chain([r1, r2]) is True
 
     async def test_broken_chain(self) -> None:
@@ -439,7 +442,7 @@ class TestReceiptChain:
         r2_dict["content_hash"] = "b" * 64
         r2 = ChioReceipt.model_validate(r2_dict)
 
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             assert await client.verify_receipt_chain([r1, r2]) is False
 
 
@@ -458,7 +461,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json=_advisory_verify_report())
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             receipt = await client.evaluate_tool_call_advisory(
                 capability_id="cap-1",
                 tool_server="srv",
@@ -486,7 +489,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json=_advisory_verify_report())
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -513,7 +516,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json=_advisory_verify_report())
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -538,7 +541,7 @@ class TestEvaluateToolCall:
         route = respx.post(f"{BASE}/v1/evaluate").mock(
             return_value=httpx.Response(200, json=expected)
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             result = await client.evaluate_tool_call_mediated(
                 capability=_make_token_dict(),
                 tool_server="srv",
@@ -559,7 +562,7 @@ class TestEvaluateToolCall:
         route = respx.post(f"{BASE}/v1/reconcile").mock(
             return_value=httpx.Response(200, json=expected)
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioValidationError, match="Unsigned caller reconciliation"):
                 await client.reconcile_mediated_authorization(
                     control_token="ctl-secret",
@@ -590,7 +593,7 @@ class TestEvaluateToolCall:
         )
         governed_intent = {"kind": "eip3009_transfer", "amount": {"units": 5}}
         dpop_proof = {"jkt": "thumb", "proof": "p" * 32}
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             await client.evaluate_tool_call_mediated(
                 capability=_make_token_dict(),
                 tool_server="srv",
@@ -611,7 +614,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/evaluate/advisory").mock(
             return_value=httpx.Response(200, json=_make_receipt_dict())
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_tool_call_advisory(
                     capability_id="cap-1",
@@ -629,7 +632,7 @@ class TestEvaluateToolCall:
                 json=_advisory_wrapper(_make_receipt_dict()),
             )
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_tool_call_advisory(
                     capability_id="cap-1",
@@ -648,7 +651,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/receipts/verify").mock(
             return_value=httpx.Response(200, json=_advisory_verify_report() | {"signature_valid": False})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_tool_call_advisory(
                     capability_id="cap-1",
@@ -682,7 +685,7 @@ class TestEvaluateToolCall:
         mediated_route = respx.post(f"{BASE}/v1/evaluate").mock(
             return_value=httpx.Response(200, json={})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -708,7 +711,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/evaluate/advisory").mock(
             return_value=httpx.Response(503, json={"error": "unavailable"})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -726,7 +729,7 @@ class TestEvaluateToolCall:
         respx.post(f"{BASE}/v1/evaluate/advisory").mock(
             side_effect=httpx.ConnectError("connection refused")
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -749,7 +752,7 @@ class TestEvaluateToolCall:
                 },
             )
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -766,7 +769,7 @@ class TestAuthenticatedCallerDelivery:
         respx.post(f"{BASE}/v1/evaluate").mock(return_value=httpx.Response(200, json={
             "status": "authorized", "execution_nonce": {"legacy": True},
         }))
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioValidationError, match="Reservation-only"):
                 await client.evaluate_tool_call_mediated(
                     capability=_make_token_dict(), tool_server="srv", tool_name="read", parameters={},
@@ -788,7 +791,7 @@ class TestAuthenticatedCallerDelivery:
         completed = {"status": "reconciled", "protocol": "chio.caller-delivery.v1", "execution_authorized": False, "receipt": _make_receipt_dict()}
         start = respx.post(f"{BASE}/v1/caller/start").mock(return_value=httpx.Response(200, json=started))
         delivered = respx.post(f"{BASE}/v1/caller/report").mock(return_value=httpx.Response(200, json=completed))
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             assert await client.start_mediated_execution(
                 control_token="executor-control", execution_nonce={"nonce": "original"}, arguments={"x": 1},
             ) == started
@@ -809,7 +812,7 @@ class TestAuthenticatedCallerDelivery:
     @respx.mock
     async def test_lost_start_reply_is_not_retried(self) -> None:
         route = respx.post(f"{BASE}/v1/caller/start").mock(side_effect=httpx.ReadTimeout("lost reply"))
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioTimeoutError):
                 await client.start_mediated_execution(
                     control_token="executor-control", execution_nonce={}, arguments={},
@@ -833,7 +836,7 @@ class TestEvaluateHttpRequest:
         respx.post(f"{BASE}/chio/verify").mock(
             return_value=httpx.Response(200, json=_verify_report(True))
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             result = await client.evaluate_http_request(
                 request_id="req-1",
                 method="GET",
@@ -859,7 +862,7 @@ class TestEvaluateHttpRequest:
         respx.post(f"{BASE}/chio/verify").mock(
             return_value=httpx.Response(200, json=_verify_report(False))
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_http_request(
                     request_id="req-1",
@@ -885,7 +888,7 @@ class TestEvaluateHttpRequest:
                 },
             )
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.evaluate_http_request(
                     request_id="req-1",
@@ -895,6 +898,178 @@ class TestEvaluateHttpRequest:
                     caller=CallerIdentity.anonymous(),
                 )
             assert exc_info.value.code == "INVALID_RECEIPT"
+
+
+# ---------------------------------------------------------------------------
+# Sidecar credentials
+# ---------------------------------------------------------------------------
+
+
+def _evaluate_http(client: ChioClient):
+    return client.evaluate_http_request(
+        request_id="req-1",
+        method="GET",
+        route_pattern="/pets/{petId}",
+        path="/pets/42",
+        caller=CallerIdentity.anonymous(),
+    )
+
+
+class TestEvaluateCredential:
+    @respx.mock
+    async def test_evaluate_sends_evaluate_credential(self) -> None:
+        evaluated = respx.post(f"{BASE}/chio/evaluate").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "verdict": {"verdict": "allow"},
+                    "receipt": _make_http_receipt_dict(),
+                    "evidence": [],
+                },
+            )
+        )
+        verified = respx.post(f"{BASE}/chio/verify").mock(
+            return_value=httpx.Response(200, json=_verify_report(True))
+        )
+        async with ChioClient(
+            BASE, evaluate_token=EVALUATE_TOKEN, control_token="ctl-only"
+        ) as client:
+            await client.evaluate_http_request(
+                request_id="req-1",
+                method="GET",
+                route_pattern="/pets/{petId}",
+                path="/pets/42",
+                caller=CallerIdentity.anonymous(),
+                capability_token='{"id":"cap-1"}',
+            )
+        request = evaluated.calls[0].request
+        assert request.headers["authorization"] == f"Bearer {EVALUATE_TOKEN}"
+        assert request.headers["x-chio-capability"] == '{"id":"cap-1"}'
+        assert verified.calls[0].request.headers["authorization"] == f"Bearer {EVALUATE_TOKEN}"
+        assert EVALUATE_TOKEN.encode() not in request.content
+
+    @respx.mock
+    async def test_verify_sends_evaluate_credential(self) -> None:
+        http_verify = respx.post(f"{BASE}/chio/verify").mock(
+            return_value=httpx.Response(200, json=_verify_report(True))
+        )
+        receipt_verify = respx.post(f"{BASE}/v1/receipts/verify").mock(
+            return_value=httpx.Response(200, json=_verify_report(True))
+        )
+        async with ChioClient(
+            BASE, evaluate_token=EVALUATE_TOKEN, control_token="ctl-only"
+        ) as client:
+            await client.verify_http_receipt(HttpReceipt(**_make_http_receipt_dict()))
+            await client.verify_receipt(ChioReceipt(**_make_receipt_dict()))
+        for route in (http_verify, receipt_verify):
+            assert route.calls[0].request.headers["authorization"] == f"Bearer {EVALUATE_TOKEN}"
+
+    @respx.mock
+    @pytest.mark.parametrize("token", [None, "", "   "])
+    async def test_evaluate_fails_without_evaluate_token_before_any_request(
+        self, token: str | None
+    ) -> None:
+        routes = [
+            respx.post(f"{BASE}/chio/evaluate"),
+            respx.post(f"{BASE}/v1/evaluate/advisory"),
+            respx.post(f"{BASE}/v1/evaluate"),
+        ]
+        async with ChioClient(BASE, evaluate_token=token, control_token="ctl-only") as client:
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await _evaluate_http(client)
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await client.evaluate_tool_call_advisory(
+                    capability_id="cap-1", tool_server="s", tool_name="t", parameters={}
+                )
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await client.evaluate_tool_call(
+                    capability_id="cap-1", tool_server="s", tool_name="t", parameters={}
+                )
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await client.evaluate_tool_call_mediated(
+                    capability=_make_token_dict(), tool_server="s", tool_name="t", parameters={}
+                )
+        assert all(not route.called for route in routes)
+
+    @respx.mock
+    @pytest.mark.parametrize("token", [None, "", "   "])
+    async def test_verify_fails_without_evaluate_token_before_any_request(
+        self, token: str | None
+    ) -> None:
+        routes = [
+            respx.post(f"{BASE}/chio/verify"),
+            respx.post(f"{BASE}/v1/receipts/verify"),
+        ]
+        async with ChioClient(BASE, evaluate_token=token, control_token="ctl-only") as client:
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await client.verify_http_receipt(HttpReceipt(**_make_http_receipt_dict()))
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await client.verify_receipt(ChioReceipt(**_make_receipt_dict()))
+        assert all(not route.called for route in routes)
+
+    @respx.mock
+    async def test_health_sends_no_credential(self) -> None:
+        health = respx.get(f"{BASE}/chio/health").mock(
+            return_value=httpx.Response(200, json={"status": "healthy"})
+        )
+        async with ChioClient(
+            BASE, evaluate_token=EVALUATE_TOKEN, control_token="ctl-only"
+        ) as client:
+            await client.health()
+        assert "authorization" not in health.calls[0].request.headers
+
+    @respx.mock
+    async def test_submit_for_approval_sends_evaluate_credential_not_control_token(self) -> None:
+        submitted = respx.post(f"{BASE}/approvals/submit").mock(
+            return_value=httpx.Response(
+                201,
+                json={
+                    "approval_id": "ap-1",
+                    "created_at": 1,
+                    "expires_at": 301,
+                    "trusted_approvers": [],
+                },
+            )
+        )
+        token = _make_token_dict()
+        async with ChioClient(
+            BASE, evaluate_token=EVALUATE_TOKEN, control_token="ctl-only"
+        ) as client:
+            approval_id = await client.submit_for_approval(
+                capability=token,
+                requested_by=token["subject"],
+                tool_name="t",
+                tool_args={},
+            )
+        assert approval_id == "ap-1"
+        request = submitted.calls[0].request
+        assert request.headers["authorization"] == f"Bearer {EVALUATE_TOKEN}"
+        assert b"ctl-only" not in request.content
+
+        async with ChioClient(BASE, control_token="ctl-only") as client:
+            with pytest.raises(ChioValidationError, match="evaluate_token"):
+                await client.submit_for_approval(
+                    capability=token,
+                    requested_by=token["subject"],
+                    tool_name="t",
+                    tool_args={},
+                )
+        assert submitted.call_count == 1
+
+    @respx.mock
+    async def test_mint_sends_control_token_not_evaluate_credential(self) -> None:
+        response_token = _make_token_dict()
+        response_token["subject"] = CALLER_PUBLIC_KEY
+        minted = respx.post(f"{BASE}/v1/capabilities").mock(
+            return_value=httpx.Response(200, json=response_token)
+        )
+        async with ChioClient(
+            BASE, evaluate_token=EVALUATE_TOKEN, control_token="ctl-only"
+        ) as client:
+            await client.create_capability(subject=CALLER_PUBLIC_KEY, scope=ChioScope())
+        request = minted.calls[0].request
+        assert request.headers["authorization"] == "Bearer ctl-only"
+        assert EVALUATE_TOKEN.encode() not in request.content
 
 
 # ---------------------------------------------------------------------------
@@ -915,7 +1090,7 @@ class TestErrorHandling:
                 },
             )
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.evaluate_tool_call(
                     capability_id="cap-1",
@@ -930,7 +1105,7 @@ class TestErrorHandling:
         respx.get(f"{BASE}/chio/health").mock(
             return_value=httpx.Response(403, text="<html>forbidden</html>")
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioDeniedError) as exc_info:
                 await client.health()
             assert exc_info.value.message == "denied"
@@ -942,7 +1117,7 @@ class TestErrorHandling:
         respx.get(f"{BASE}/chio/health").mock(
             return_value=httpx.Response(200, text="not json")
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError) as exc_info:
                 await client.health()
             assert exc_info.value.code == "INVALID_RESPONSE"
@@ -952,7 +1127,7 @@ class TestErrorHandling:
         respx.get(f"{BASE}/chio/health").mock(
             return_value=httpx.Response(500, json={"error": "internal"})
         )
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             with pytest.raises(ChioError):
                 await client.health()
 

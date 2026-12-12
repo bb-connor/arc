@@ -35,6 +35,7 @@ from chio_sdk.models import (
 
 
 BASE = "http://127.0.0.1:9090"
+EVALUATE_TOKEN = "test-evaluate-credential"
 
 
 def _receipt_dict() -> dict:
@@ -276,6 +277,7 @@ class TestE2ELangChainTool:
             server_id="ai-server",
             capability_id="cap-e2e",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
             input_schema_def={
                 "type": "object",
                 "properties": {
@@ -326,7 +328,7 @@ class TestE2ELangChainTool:
             return_value=httpx.Response(200, json=health_data)
         )
 
-        toolkit = ChioToolkit(capability_id="cap-e2e", sidecar_url=BASE)
+        toolkit = ChioToolkit(capability_id="cap-e2e", sidecar_url=BASE, sidecar_evaluate_token=EVALUATE_TOKEN)
         tools = await toolkit.get_tools()
 
         assert len(tools) == 1
@@ -381,7 +383,7 @@ class TestReceiptChainVerification:
             signature="a" * 128,
         )
 
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
             assert await client.verify_receipt_chain([r1, r2]) is True
 
             # Broken chain

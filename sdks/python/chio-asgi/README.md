@@ -19,20 +19,31 @@ The package depends on `chio-sdk-python`.
 ## Quickstart
 
 ```python
+import os
+
 from chio_asgi import ChioASGIMiddleware, ChioASGIConfig
 
 # Starlette / FastAPI
 app.add_middleware(
     ChioASGIMiddleware,
-    config=ChioASGIConfig(sidecar_url="http://127.0.0.1:9090"),
+    config=ChioASGIConfig(
+        sidecar_url="http://127.0.0.1:9090",
+        sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+    ),
 )
 ```
 
 ```python
-from litestar import Litestar
-from chio_asgi import ChioASGIMiddleware
+import os
 
-app = Litestar(middleware=[ChioASGIMiddleware])
+from litestar import Litestar
+from litestar.middleware import DefineMiddleware
+from chio_asgi import ChioASGIMiddleware, ChioASGIConfig
+
+config = ChioASGIConfig(
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+)
+app = Litestar(middleware=[DefineMiddleware(ChioASGIMiddleware, config=config)])
 ```
 
 ## Identity extraction
@@ -50,6 +61,11 @@ Caller identity is resolved by pluggable extractors. The package ships
   structured rejection response.
 - The middleware fails closed: if the sidecar is unreachable, requests are
   denied.
+- `sidecar_evaluate_token` is the sidecar's evaluate credential. The
+  middleware sends it as `Authorization: Bearer <token>` on `/chio/evaluate`
+  and `/chio/verify`. It has no default: without it, every evaluated request
+  is denied before the sidecar is called. Give the middleware the evaluate
+  credential only, never the sidecar control token.
 - The receipt id for the evaluated request is exposed on the response via
   the configurable `receipt_header` (default `X-Chio-Receipt`) so
   downstream systems can correlate the verdict.

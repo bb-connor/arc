@@ -32,7 +32,7 @@ func Protect(handler http.Handler, opts ...Option) http.Handler {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	client := NewSidecarClient(cfg.SidecarURL, cfg.TimeoutSeconds)
+	client := NewSidecarClient(cfg.SidecarURL, cfg.TimeoutSeconds, cfg.SidecarEvaluateToken)
 	return &chioMiddleware{
 		inner:             handler,
 		client:            client,

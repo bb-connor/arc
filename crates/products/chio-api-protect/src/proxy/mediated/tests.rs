@@ -118,6 +118,10 @@ fn issue_invocation_capability(
 /// The reconcile control gate requires it; `/v1/evaluate` does not use this gate.
 const MEDIATED_CONTROL_TOKEN: &str = "tool-server-control-token";
 
+/// Evaluate credential the SDK middleware presents to `/v1/evaluate` and
+/// `/approvals/submit` in tests. It differs from the control token.
+const MEDIATED_EVALUATE_TOKEN: &str = "sdk-middleware-evaluate-token";
+
 /// Build proxy state for the mediated route with the standard reconcile
 /// control token configured.
 fn mediated_test_state(
@@ -334,6 +338,7 @@ fn mediated_test_state_with_durable_admission(
         trusted_capability_issuers,
         trusted_receipt_signers,
         sidecar_control_token,
+        sidecar_evaluate_token: Some(MEDIATED_EVALUATE_TOKEN.to_owned()),
         budget_store: Some(budget_store),
         mediation_hold_capable: hold_capable,
         mediation_kernel: Some(Arc::new(mediation_kernel)),
@@ -562,7 +567,7 @@ async fn post_evaluate(
     state: Arc<ProxyState>,
     body: &serde_json::Value,
 ) -> (StatusCode, serde_json::Value) {
-    post_json(state, "/v1/evaluate", body).await
+    post_json_with_bearer(state, "/v1/evaluate", body, Some(MEDIATED_EVALUATE_TOKEN)).await
 }
 
 /// POST a body to `/v1/reconcile` presenting the standard control token, so
@@ -1121,6 +1126,7 @@ fn build_budget_store_local_sqlite_when_no_control_url() {
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,
@@ -1159,6 +1165,7 @@ fn build_budget_store_remote_is_not_hold_capable() {
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,
@@ -1199,6 +1206,7 @@ fn build_budget_store_prefers_local_hold_capable_when_both_configured() {
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,
@@ -1239,6 +1247,7 @@ fn revocation_db_config(revocation_db: Option<String>) -> ProtectConfig {
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,

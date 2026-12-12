@@ -23,6 +23,12 @@
 //!   `unsupported` with a diagnostic naming the missing variable. This is a
 //!   real availability gate, not a placeholder: this driver has no in-process
 //!   kernel, so there is no verdict it can honestly emit without a sidecar.
+//!
+//! `/chio/evaluate` is an evaluate-class sidecar route: the driver presents
+//! the sidecar's evaluate credential, read from `CHIO_SIDECAR_EVALUATE_TOKEN`,
+//! as `Authorization: Bearer`. The operator starts the sidecar with the same
+//! value. With a sidecar URL set and no credential, every attempted scenario
+//! fails before any request, with a diagnostic naming the variable.
 
 #![forbid(clippy::unwrap_used)]
 #![forbid(clippy::expect_used)]
@@ -41,6 +47,7 @@ pub const MATRIX_ROLE: &str = "deployment-shape";
 pub const UNDERLYING_DRIVER: &str = "rust-kernel";
 pub const SIDECAR_ENV: &str = "CHIO_VERDICT_MATRIX_SIDECAR_URL";
 pub const SIDECAR_FALLBACK_ENV: &str = "CHIO_SIDECAR_URL";
+pub const EVALUATE_TOKEN_ENV: &str = "CHIO_SIDECAR_EVALUATE_TOKEN";
 pub const SCENARIO_SCHEMA: &str = "chio.verdict-matrix.scenario.v1";
 
 const MATRIX_SERVER_ID: &str = "verdict-matrix";
@@ -195,12 +202,19 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn run_driver(scenario_root: &Path, sidecar_url: Option<&str>) -> Result<DriverReport, String> {
+pub fn run_driver(
+    scenario_root: &Path,
+    sidecar_url: Option<&str>,
+    evaluate_token: Option<&str>,
+) -> Result<DriverReport, String> {
     let scenarios = load_scenarios(scenario_root)?;
     let sidecar = sidecar_url
         .map(str::trim)
         .filter(|url| !url.is_empty())
         .map(|url| url.trim_end_matches('/').to_string());
+    let evaluate_token = evaluate_token
+        .map(str::trim)
+        .filter(|token| !token.is_empty());
 
     let mut outcomes = Vec::with_capacity(scenarios.len());
     match sidecar {
@@ -231,7 +245,19 @@ pub fn run_driver(scenario_root: &Path, sidecar_url: Option<&str>) -> Result<Dri
                     });
                     continue;
                 }
-                outcomes.push(evaluate_scenario(&client, &base_url, &scenario));
+                let Some(token) = evaluate_token else {
+                    let expected = scenario.expected.clone().normalized();
+                    outcomes.push(fail(
+                        scenario.id,
+                        expected,
+                        format!(
+                            "set {EVALUATE_TOKEN_ENV} to the sidecar's evaluate credential; \
+                             /chio/evaluate refuses requests without it"
+                        ),
+                    ));
+                    continue;
+                };
+                outcomes.push(evaluate_scenario(&client, &base_url, token, &scenario));
             }
         }
     }
@@ -267,6 +293,7 @@ fn build_client() -> Result<reqwest::blocking::Client, String> {
 fn evaluate_scenario(
     client: &reqwest::blocking::Client,
     base_url: &str,
+    evaluate_token: &str,
     scenario: &Scenario,
 ) -> ScenarioOutcome {
     let expected = scenario.expected.clone().normalized();
@@ -276,6 +303,7 @@ fn evaluate_scenario(
         .post(&url)
         .header("content-type", "application/json")
         .header("x-chio-capability", capability_token_for(scenario))
+        .bearer_auth(evaluate_token)
         .json(&request_body)
         // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: paired with builder above.
         .send()
@@ -573,7 +601,7 @@ mod tests {
             Ok(root) => root,
             Err(err) => panic!("could not resolve scenario root: {err}"),
         };
-        let report = match run_driver(&root, None) {
+        let report = match run_driver(&root, None, None) {
             Ok(report) => report,
             Err(err) => panic!("run_driver failed: {err}"),
         };
@@ -608,7 +636,11 @@ mod tests {
             Err(err) => panic!("could not resolve scenario root: {err}"),
         };
         // 127.0.0.1:1 is reserved and refuses connections fast.
-        let report = match run_driver(&root, Some("http://127.0.0.1:1")) {
+        let report = match run_driver(
+            &root,
+            Some("http://127.0.0.1:1"),
+            Some("verdict-matrix-evaluate-token"),
+        ) {
             Ok(report) => report,
             Err(err) => panic!("run_driver failed: {err}"),
         };
@@ -623,6 +655,31 @@ mod tests {
             "attempted scenarios must fail against an unreachable sidecar, not skip"
         );
         assert_eq!(report.unsupported + report.failed, report.total);
+    }
+
+    #[test]
+    fn run_driver_fails_attempted_scenarios_without_evaluate_token() {
+        let root = match resolve_scenario_root() {
+            Ok(root) => root,
+            Err(err) => panic!("could not resolve scenario root: {err}"),
+        };
+        for token in [None, Some(""), Some("   ")] {
+            // The sidecar address is never contacted: the credential check
+            // runs before any request.
+            let report = match run_driver(&root, Some("http://127.0.0.1:1"), token) {
+                Ok(report) => report,
+                Err(err) => panic!("run_driver failed: {err}"),
+            };
+            assert_eq!(report.passed, 0);
+            assert!(report.failed > 0, "attempted scenarios must fail");
+            for outcome in report.outcomes.iter().filter(|o| o.status == "fail") {
+                let diagnostic = outcome.diagnostic.as_deref().unwrap_or_default();
+                assert!(
+                    diagnostic.contains(EVALUATE_TOKEN_ENV),
+                    "diagnostic should name the evaluate credential, got `{diagnostic}`"
+                );
+            }
+        }
     }
 
     #[test]

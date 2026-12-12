@@ -24,6 +24,16 @@ JSON, SHA-256, Ed25519 signing, and signed Chio artifact verification.
   activation, reserve a replay nonce or authorize execution.
 - `chio::http::Evaluator` and HTTP request models for `spec/HTTP-SUBSTRATE.md`.
 
+## Sidecar Evaluate Credential
+
+`chio::http::Evaluator` takes the sidecar evaluate credential as its fourth
+constructor argument, `sidecar_evaluate_token`. `evaluate` (`POST
+/chio/evaluate`) and `verify_receipt` (`POST /chio/verify`) send it as
+`Authorization: Bearer <token>`. When it is empty or blank, both methods return
+an error that names `sidecar_evaluate_token` before any transport call.
+`health` (`GET /chio/health`) sends no credential. The SDK does not read the
+credential from the environment; the application passes it in.
+
 ## Build
 
 ```bash

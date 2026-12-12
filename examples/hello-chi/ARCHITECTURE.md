@@ -30,6 +30,15 @@ sidecar over `/chio/evaluate`, verifies accepted receipts through
 `/chio/verify`, denies failed evaluations, and attaches `X-Chio-Receipt-Id` to
 accepted responses.
 
+The sidecar takes two distinct credentials. `/chio/evaluate` and
+`/chio/verify` need the evaluate credential, which `main.go` reads from
+`CHIO_SIDECAR_EVALUATE_TOKEN` and passes with
+`chio.WithSidecarEvaluateToken`; without it the middleware denies every
+governed request before calling the sidecar. The sidecar control token
+(`CHIO_SIDECAR_CONTROL_TOKEN`) is for trusted tool servers and operators only.
+`smoke.sh` starts the sidecar with both values, different from each other, and
+gives the app the evaluate credential only.
+
 ## Architectural Constraints
 
 - Route tests must be able to exercise the Chi router without the Chio

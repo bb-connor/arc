@@ -224,6 +224,121 @@ async function expectSidecarError(
   expect(sidecarError.statusCode).toBe(statusCode);
 }
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
+interface SeenRequest {
+  method: string | undefined;
+  url: string | undefined;
+  authorization: string | string[] | undefined;
+}
+
+/** Sidecar that records each request's Authorization header. */
+async function startRecordingSidecar(
+  result: EvaluateResponse,
+): Promise<{ server: http.Server; url: string; seen: SeenRequest[] }> {
+  const seen: SeenRequest[] = [];
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      await discardRequestBody(req);
+      seen.push({ method: req.method, url: req.url, authorization: req.headers["authorization"] });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (req.url === "/chio/evaluate") {
+        res.end(JSON.stringify(result));
+      } else if (req.url === "/chio/verify") {
+        res.end(JSON.stringify(verifyResponse(true)));
+      } else {
+        res.end("{}");
+      }
+    })().catch((error: unknown) => {
+      res.writeHead(500, { "Content-Type": "text/plain" });
+      res.end(error instanceof Error ? error.message : String(error));
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const address = server.address();
+  if (address == null || typeof address === "string") {
+    throw new Error("server not listening");
+  }
+  return { server, url: `http://127.0.0.1:${address.port}`, seen };
+}
+
+describe("ChioSidecarClient evaluate credential", () => {
+  const denyResult: EvaluateResponse = {
+    verdict: { verdict: "deny", reason: "no", guard: "TestGuard", http_status: 403 },
+    evidence: [],
+  };
+
+  it("evaluate_sends_evaluate_credential", async () => {
+    const { server, url, seen } = await startRecordingSidecar(denyResult);
+    try {
+      const client = new ChioSidecarClient({ sidecarUrl: url, sidecarEvaluateToken: TEST_EVALUATE_TOKEN });
+      await client.evaluate(testRequest());
+      expect(seen).toEqual([
+        { method: "POST", url: "/chio/evaluate", authorization: `Bearer ${TEST_EVALUATE_TOKEN}` },
+      ]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("verify_sends_evaluate_credential", async () => {
+    const { server, url, seen } = await startRecordingSidecar(denyResult);
+    try {
+      const client = new ChioSidecarClient({ sidecarUrl: url, sidecarEvaluateToken: TEST_EVALUATE_TOKEN });
+      await client.verifyReceipt(authoritativeAllowReceipt());
+      expect(seen).toEqual([
+        { method: "POST", url: "/chio/verify", authorization: `Bearer ${TEST_EVALUATE_TOKEN}` },
+      ]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("evaluate_fails_without_evaluate_token_before_any_request", async () => {
+    const { server, url, seen } = await startRecordingSidecar(denyResult);
+    try {
+      for (const token of [undefined, "", "   "]) {
+        const client = new ChioSidecarClient({ sidecarUrl: url, sidecarEvaluateToken: token });
+        const error = await client.evaluate(testRequest()).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(SidecarError);
+        expect((error as SidecarError).code).toBe("sidecar_evaluate_token_missing");
+        expect((error as SidecarError).message).toContain("sidecarEvaluateToken");
+      }
+      expect(seen).toEqual([]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("verify_fails_without_evaluate_token_before_any_request", async () => {
+    const { server, url, seen } = await startRecordingSidecar(denyResult);
+    try {
+      for (const token of [undefined, "", "   "]) {
+        const client = new ChioSidecarClient({ sidecarUrl: url, sidecarEvaluateToken: token });
+        const error = await client.verifyReceipt(authoritativeAllowReceipt()).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(SidecarError);
+        expect((error as SidecarError).code).toBe("sidecar_evaluate_token_missing");
+        expect((error as SidecarError).message).toContain("sidecarEvaluateToken");
+      }
+      expect(seen).toEqual([]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("health_sends_no_credential", async () => {
+    const { server, url, seen } = await startRecordingSidecar(denyResult);
+    try {
+      const client = new ChioSidecarClient({ sidecarUrl: url, sidecarEvaluateToken: TEST_EVALUATE_TOKEN });
+      await expect(client.healthCheck()).resolves.toBe(true);
+      expect(seen).toEqual([{ method: "GET", url: "/chio/health", authorization: undefined }]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+});
+
 describe("resolveSidecarUrl", () => {
   it("uses config sidecarUrl when provided", () => {
     expect(resolveSidecarUrl({ sidecarUrl: "http://localhost:8080" })).toBe(
@@ -286,7 +401,7 @@ describe("ChioSidecarClient.evaluate", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expect(client.evaluate(testRequest())).resolves.toEqual(result);
       expect(verifyCalls).toBe(1);
     } finally {
@@ -305,7 +420,7 @@ describe("ChioSidecarClient.evaluate", () => {
       verifyCalls += 1;
     });
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(client.evaluate(testRequest()), "chio_invalid_receipt");
       expect(verifyCalls).toBe(0);
     } finally {
@@ -324,7 +439,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       const evaluated = await client.evaluate(testRequest());
       expect(evaluated.receipt.evidence).toEqual([]);
     } finally {
@@ -341,7 +456,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_invalid_receipt",
@@ -360,7 +475,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_invalid_receipt",
@@ -379,7 +494,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, false);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_invalid_receipt",
@@ -398,7 +513,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_invalid_receipt",
@@ -424,7 +539,7 @@ describe("ChioSidecarClient.evaluate", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expect(client.evaluate(testRequest())).resolves.toEqual(result);
       expect(verifyCalls).toBe(0);
     } finally {
@@ -440,7 +555,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expect(client.evaluate(testRequest())).resolves.toEqual(result);
     } finally {
       await closeServer(server);
@@ -456,7 +571,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_invalid_receipt",
@@ -478,7 +593,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_evaluation_failed",
@@ -502,7 +617,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_evaluation_failed",
@@ -526,7 +641,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar(result, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_evaluation_failed",
@@ -540,7 +655,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateRawSidecar("{not json");
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_evaluation_failed",
@@ -554,7 +669,7 @@ describe("ChioSidecarClient.evaluate", () => {
     const { server, url } = await startEvaluateSidecar({}, true);
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.evaluate(testRequest()),
         "chio_evaluation_failed",
@@ -573,7 +688,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expect(client.verifyReceipt(unstructuredReceipt())).resolves.toEqual(
         verifyResponse(false),
       );
@@ -592,7 +707,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
       });
 
       try {
-        const client = new ChioSidecarClient({ sidecarUrl: url });
+        const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
         await expectSidecarError(
           client.verifyReceipt(unstructuredReceipt()),
           "chio_invalid_receipt",
@@ -614,7 +729,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
       });
 
       try {
-        const client = new ChioSidecarClient({ sidecarUrl: url });
+        const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
         await expectSidecarError(
           client.verifyReceipt(unstructuredReceipt()),
           "chio_evaluation_failed",
@@ -636,7 +751,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
       });
 
       try {
-        const client = new ChioSidecarClient({ sidecarUrl: url });
+        const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
         await expectSidecarError(
           client.verifyReceipt(unstructuredReceipt()),
           "chio_sidecar_unavailable",
@@ -655,7 +770,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.verifyReceipt(unstructuredReceipt()),
         "chio_sidecar_unavailable",
@@ -673,7 +788,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
     });
     await closeServer(server);
 
-    const client = new ChioSidecarClient({ sidecarUrl: url, timeoutMs: 250 });
+    const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url, timeoutMs: 250 });
     await expectSidecarError(
       client.verifyReceipt(unstructuredReceipt()),
       "chio_sidecar_unreachable",
@@ -687,7 +802,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.verifyReceipt(unstructuredReceipt()),
         "chio_evaluation_failed",
@@ -704,7 +819,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       await expectSidecarError(
         client.verifyReceipt(unstructuredReceipt()),
         "chio_evaluation_failed",
@@ -721,7 +836,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
     });
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url, timeoutMs: 25 });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url, timeoutMs: 25 });
       await expectSidecarError(
         client.verifyReceipt(unstructuredReceipt()),
         "chio_timeout",
@@ -745,7 +860,7 @@ describe("ChioSidecarClient.verifyReceipt", () => {
       }) as Response) as typeof fetch;
 
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: "http://127.0.0.1:9090" });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: "http://127.0.0.1:9090" });
       await expectSidecarError(
         client.verifyReceipt(unstructuredReceipt()),
         "chio_sidecar_unreachable",
@@ -803,7 +918,7 @@ describe("ChioSidecarClient duplicate-key responses", () => {
       verifyCalls += 1;
     });
     try {
-      const client = new ChioSidecarClient({ sidecarUrl: url });
+      const client = new ChioSidecarClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: url });
       const outcome = await client.evaluate(testRequest()).then(
         (value) => ({ value }),
         (error: unknown) => ({ error }),

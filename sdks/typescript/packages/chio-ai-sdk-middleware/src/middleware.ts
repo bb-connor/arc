@@ -77,6 +77,14 @@ export interface ChioMiddlewareOptions {
   provider?: string | undefined;
   modelId?: string | undefined;
   sidecarUrl?: string | undefined;
+  /**
+   * Evaluate credential for the sidecar. Sent as `Authorization: Bearer <token>`
+   * on `POST /chio/evaluate` and `POST /chio/verify`. Required whenever the
+   * middleware calls the sidecar: there is no default and no
+   * environment-variable fallback. When unset or blank, the sidecar evaluate
+   * call throws before any request, and the `/chio/verify` fallback denies.
+   */
+  sidecarEvaluateToken?: string | undefined;
   fetch?: typeof fetch | undefined;
   evaluate?: ChioEvaluator | undefined;
   /**

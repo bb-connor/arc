@@ -47,6 +47,18 @@ dependencies {
 }
 ```
 
+## Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every route this client
+posts to (`/v1/evaluate/advisory`, `/chio/evaluate`, `/v1/receipts/verify`,
+`/chio/verify`). Pass it as `sidecarEvaluateToken`; the client sends it as
+`Authorization: Bearer <token>`. The option has no default and the
+client reads no environment variable. When it is null or blank, those
+methods throw `ChioError` with code `chio_sidecar_evaluate_token_missing`
+before any network call. `/chio/health` takes no credential. The
+sidecar control token (mint, release, approvals, emergency stop) is for
+the trusted tool server and operators only; this client never takes it.
+
 ## Quickstart
 
 ```kotlin
@@ -55,7 +67,11 @@ import world.chio.sdk.ChioClient
 import world.chio.sdk.ChioHttpRequest
 import world.chio.sdk.errors.ChioDeniedError
 
-val client = ChioClient("http://127.0.0.1:9090")
+val client =
+    ChioClient(
+        baseUrl = "http://127.0.0.1:9090",
+        sidecarEvaluateToken = evaluateToken, // the sidecar's CHIO_SIDECAR_EVALUATE_TOKEN value
+    )
 
 val advisory =
     client.evaluateToolCallAdvisory(

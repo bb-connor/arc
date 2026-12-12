@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
+import respx
+from chio_sdk.errors import ChioError
 from chio_sdk.models import ChioScope, Constraint, Operation, ToolGrant
 from chio_sdk.testing import MockChioClient, MockVerdict, allow_all, deny_all
 from llama_index.core.base.base_query_engine import BaseQueryEngine
@@ -308,3 +311,34 @@ class TestBindCapability:
         # And subsequent calls use the new scope for the allowlist check.
         output = await tool.acall("why")
         assert isinstance(output, ToolOutput)
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+
+class TestSidecarEvaluateToken:
+    @respx.mock
+    async def test_self_built_client_sends_sidecar_evaluate_token(self) -> None:
+        route = respx.post("http://sidecar.test/v1/evaluate/advisory").mock(
+            return_value=httpx.Response(503)
+        )
+        engine = _FakeQueryEngine(label="prod")
+        tool = ChioQueryEngineTool(
+            query_engine=engine,
+            collection="prod-docs",
+            capability_id="cap-analyst",
+            server_id="rag-srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token="sidecar-evaluate-test-token",
+        )
+
+        with pytest.raises(ChioError):
+            await tool.acall("quarterly earnings")
+
+        assert (
+            route.calls.last.request.headers["authorization"]
+            == "Bearer sidecar-evaluate-test-token"
+        )
+        assert engine.queries == []

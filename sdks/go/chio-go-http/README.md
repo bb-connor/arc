@@ -31,6 +31,7 @@ package main
 import (
     "fmt"
     "net/http"
+    "os"
 
     chio "github.com/backbay-labs/chio/sdks/go/chio-go-http"
 )
@@ -43,7 +44,11 @@ func main() {
     mux := http.NewServeMux()
     mux.HandleFunc("/pets", handlePets)
 
-    protected := chio.Protect(mux, chio.ConfigFile("chio.yaml"))
+    protected := chio.Protect(
+        mux,
+        chio.ConfigFile("chio.yaml"),
+        chio.WithSidecarEvaluateToken(os.Getenv("CHIO_SIDECAR_EVALUATE_TOKEN")),
+    )
     http.ListenAndServe(":8080", protected)
 }
 ```
@@ -56,16 +61,26 @@ response headers.
 
 Options are passed via functional `chio.Option` values:
 
-| Option                     | Purpose                                                             |
-| -------------------------- | ------------------------------------------------------------------- |
-| `ConfigFile(path)`         | Path to `chio.yaml` (routes and policies).                          |
-| `WithSidecarURL(url)`      | Override sidecar base URL.                                          |
-| `WithTimeout(seconds)`     | Sidecar HTTP timeout (default 5).                                   |
-| `WithIdentityExtractor(f)` | Custom caller extraction; defaults to Bearer/API key/Cookie lookup. |
-| `WithRouteResolver(f)`     | Map `(method, path)` to a route pattern (e.g. `/pets/{petId}`).     |
+| Option                            | Purpose                                                             |
+| --------------------------------- | ------------------------------------------------------------------- |
+| `ConfigFile(path)`                | Path to `chio.yaml` (routes and policies).                          |
+| `WithSidecarURL(url)`             | Override sidecar base URL.                                          |
+| `WithSidecarEvaluateToken(token)` | Sidecar evaluate credential (required; no default).                 |
+| `WithTimeout(seconds)`            | Sidecar HTTP timeout (default 5).                                   |
+| `WithIdentityExtractor(f)`        | Custom caller extraction; defaults to Bearer/API key/Cookie lookup. |
+| `WithRouteResolver(f)`            | Map `(method, path)` to a route pattern (e.g. `/pets/{petId}`).     |
 
 Environment variable `CHIO_SIDECAR_URL` is honoured when no explicit
 sidecar URL is provided.
+
+The sidecar requires its evaluate credential on `POST /chio/evaluate` and
+`POST /chio/verify`. Set it with `WithSidecarEvaluateToken`; the client sends
+it as `Authorization: Bearer <token>`. It has no default and the package reads
+no environment variable for it. Without it, every request fails closed before
+any sidecar call with a `*SidecarError` (code
+`chio_sidecar_evaluate_token_missing`). `/chio/health` sends no credential.
+The sidecar's other credential, for trusted tool servers and operators, is a
+different value; this package never takes it.
 
 ## Example
 
@@ -84,6 +99,7 @@ protected := chio.Protect(
     mux,
     chio.ConfigFile("chio.yaml"),
     chio.WithSidecarURL("http://127.0.0.1:9090"),
+    chio.WithSidecarEvaluateToken(evaluateToken),
     chio.WithRouteResolver(resolver),
 )
 ```

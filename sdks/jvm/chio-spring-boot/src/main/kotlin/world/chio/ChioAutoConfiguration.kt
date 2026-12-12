@@ -8,6 +8,7 @@
  * Usage in application.properties:
  *   chio.sidecar-url=http://127.0.0.1:9090
  *   chio.timeout-seconds=5
+ *   chio.sidecar-evaluate-token=<sidecar evaluate credential>
  */
 package world.chio
 
@@ -26,6 +27,8 @@ data class ChioProperties(
     val sidecarUrl: String = System.getenv("CHIO_SIDECAR_URL") ?: "http://127.0.0.1:9090",
     /** HTTP timeout for sidecar calls in seconds. */
     val timeoutSeconds: Long = 5,
+    /** Sidecar evaluate credential. Required: without it every request fails closed. */
+    val sidecarEvaluateToken: String? = null,
     /** Whether Chio protection is enabled. Defaults to true. */
     val enabled: Boolean = true,
     /** URL patterns to protect. Defaults to all routes. */
@@ -46,6 +49,7 @@ open class ChioAutoConfiguration {
             ChioFilterConfig(
                 sidecarUrl = properties.sidecarUrl,
                 timeoutSeconds = properties.timeoutSeconds,
+                sidecarEvaluateToken = properties.sidecarEvaluateToken,
             )
 
         val filter = ChioFilter(config)

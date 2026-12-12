@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
+import respx
+from chio_sdk.errors import ChioError, ChioValidationError
 from chio_sdk.models import (
     ChioScope,
     Operation,
@@ -313,3 +316,58 @@ class TestAttenuatedDelegation:
         broader = _scope_for_tools("search", "browse", "write")
         with pytest.raises(ChioValidationError):
             await chio.attenuate_capability(parent, new_scope=broader)
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class TestSidecarEvaluateToken:
+    @respx.mock
+    async def test_self_built_client_sends_sidecar_evaluate_token(self) -> None:
+        route = respx.post("http://sidecar.test/v1/evaluate/advisory").mock(
+            return_value=httpx.Response(503)
+        )
+        tool = ChioBaseTool(
+            name="search",
+            description="search the web",
+            server_id="srv",
+            capability_id="cap-1",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+            executor=lambda **_: "never",
+        )
+
+        with pytest.raises(ChioError):
+            await tool._arun(q="hello")
+
+        assert route.called
+        assert (
+            route.calls.last.request.headers["authorization"]
+            == f"Bearer {EVALUATE_TOKEN}"
+        )
+        assert EVALUATE_TOKEN not in repr(tool)
+        assert "sidecar_evaluate_token" not in tool.model_dump()
+
+    @respx.mock(assert_all_mocked=True)
+    async def test_self_built_client_without_token_fails_before_any_request(
+        self,
+    ) -> None:
+        ran: list[Any] = []
+        tool = ChioBaseTool(
+            name="search",
+            description="search the web",
+            server_id="srv",
+            capability_id="cap-1",
+            sidecar_url="http://sidecar.test",
+            executor=lambda **kw: ran.append(kw),
+        )
+
+        with pytest.raises(ChioValidationError, match="evaluate_token"):
+            await tool._arun(q="hello")
+
+        assert respx.calls.call_count == 0
+        assert ran == []

@@ -32,14 +32,22 @@ pub struct ProtectConfig {
     /// proxy runs with in-memory receipts and revocations that are lost on every
     /// restart. Leave it `false` for durable-by-default embedding.
     pub allow_ephemeral_receipts: bool,
-    /// Bearer token required for all sidecar control requests, including loopback.
-    /// Missing or blank configuration disables control routes without disabling
-    /// public liveness or the independently authorized proxy path. Keep this
-    /// operator/tool-server credential separate from agent credentials.
+    /// Operator and trusted tool-server credential: the bearer token required on
+    /// every control-class sidecar route (mint, release, reconcile, approval
+    /// listing and decisions, emergency stop, metrics), including loopback. It is
+    /// never given to agent-side or middleware SDK code; those hold
+    /// `sidecar_evaluate_token` instead. Missing or blank configuration makes the
+    /// control routes refuse every request without disabling public liveness or
+    /// the independently authorized proxy path.
     /// Nonempty values must use the RFC 6750 bearer-token alphabet and be at most
     /// 512 bytes after trimming; invalid configuration rejects before startup I/O.
     /// Proxy routes reject this token's bytes in any header value before egress.
     pub sidecar_control_token: Option<String>,
+    /// Bearer token required on evaluate-class sidecar routes, including loopback.
+    /// Missing or blank configuration makes those routes refuse every request.
+    /// Same alphabet and length rule as `sidecar_control_token`. Must differ from it.
+    /// Proxy routes reject this token's bytes in any header value before egress.
+    pub sidecar_evaluate_token: Option<String>,
     /// Explicit archive policy. Disabled when absent.
     pub receipt_retention: Option<super::ProtectRetentionConfig>,
     /// Existing private signing custody, required with a durable receipt store.
@@ -103,6 +111,10 @@ impl std::fmt::Debug for ProtectConfig {
             .field(
                 "sidecar_control_token",
                 &self.sidecar_control_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "sidecar_evaluate_token",
+                &self.sidecar_evaluate_token.as_ref().map(|_| "<redacted>"),
             )
             .field(
                 "signer_seed_hex",

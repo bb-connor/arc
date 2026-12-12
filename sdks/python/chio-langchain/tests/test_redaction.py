@@ -18,6 +18,7 @@ from chio_adapter_base.redact import RedactionPolicy
 from chio_langchain.tool import ChioTool, ChioToolkit
 
 BASE = "http://127.0.0.1:9090"
+EVALUATE_TOKEN = "test-evaluate-credential"
 
 
 def _make_receipt_dict() -> dict:
@@ -91,6 +92,7 @@ class TestDefaultPolicyRedacts:
             server_id="fs",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         await tool._arun(path="/tmp/x", content="PROD_SECRET=abc123")
 
@@ -122,6 +124,7 @@ class TestDefaultPolicyRedacts:
             server_id="fs",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         await tool._arun(path="/tmp/x", patch="--- a\n+++ b\n@@ secret @@")
 
@@ -150,6 +153,7 @@ class TestDefaultPolicyRedacts:
             server_id="fs",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         await tool._arun(query="quantum", content="not redacted here")
 
@@ -184,6 +188,7 @@ class TestCustomPolicy:
             server_id="fs",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
             redaction_policy=custom,
         )
         await tool._arun(label="hello", body="SECRET_TOKEN=xyz")
@@ -216,6 +221,7 @@ class TestCustomPolicy:
             server_id="fs",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
             redaction_policy=custom,
         )
         await tool._arun(path="/tmp/x", content="not-redacted-now")
@@ -232,7 +238,7 @@ class TestCustomPolicy:
 
 class TestToolkitForwardsPolicy:
     def test_create_tool_uses_default_policy(self) -> None:
-        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE)
+        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE, sidecar_evaluate_token=EVALUATE_TOKEN)
         tool = toolkit.create_tool(
             name="chio_file_write",
             description="Write",
@@ -246,6 +252,7 @@ class TestToolkitForwardsPolicy:
         toolkit = ChioToolkit(
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
             redaction_policy=custom,
         )
         tool = toolkit.create_tool(

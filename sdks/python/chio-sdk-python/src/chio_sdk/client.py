@@ -313,9 +313,17 @@ class ChioClient:
         Base URL of the Chio sidecar (default ``http://127.0.0.1:9090``).
     timeout:
         Request timeout in seconds (default 5).
+    evaluate_token:
+        Evaluate credential for the sidecar's evaluate-class routes
+        (``/chio/evaluate``, ``/chio/verify``, ``/v1/evaluate/advisory``,
+        ``/v1/evaluate``, ``/v1/receipts/verify`` and ``/approvals/submit``).
+        Sent as ``Authorization: Bearer <token>`` on those routes only. It has
+        no default: when it is unset or blank, those methods raise
+        :class:`ChioValidationError` before any request is sent.
     control_token:
-        Optional operator bearer for capability minting and approval workflow
-        routes. It is never a shared header or sent on evaluation requests.
+        Optional operator bearer for capability minting and the approval
+        listing and responding routes. It is never a shared header or sent on
+        evaluate-class requests. Agent-side code should not hold it.
     """
 
     DEFAULT_BASE_URL = "http://127.0.0.1:9090"
@@ -325,8 +333,10 @@ class ChioClient:
         base_url: str | None = None,
         *,
         timeout: float = 5.0,
+        evaluate_token: str | None = None,
         control_token: str | None = None,
     ) -> None:
+        self._evaluate_token = evaluate_token
         self._control_token = control_token
         self._base_url = (base_url or self.DEFAULT_BASE_URL).rstrip("/")
         self._http = httpx.AsyncClient(
@@ -445,7 +455,9 @@ class ChioClient:
 
     async def _verify_receipt_integrity(self, receipt: ChioReceipt) -> bool:
         """Verify signature and structural fields without requiring mediation."""
-        data = await self._post("/v1/receipts/verify", receipt)
+        data = await self._post(
+            "/v1/receipts/verify", receipt, headers=self._evaluate_headers()
+        )
         try:
             report = VerifyReceiptResponse.model_validate(data)
         except ValueError:
@@ -467,6 +479,7 @@ class ChioClient:
         data = await self._post(
             "/v1/receipts/verify",
             receipt,
+            headers=self._evaluate_headers(),
         )
         try:
             report = VerifyReceiptResponse.model_validate(data)
@@ -479,6 +492,7 @@ class ChioClient:
         data = await self._post(
             "/chio/verify",
             receipt,
+            headers=self._evaluate_headers(),
         )
         return VerifyReceiptResponse.model_validate(data)
 
@@ -600,6 +614,7 @@ class ChioClient:
         parameters: dict[str, Any],
     ) -> ChioReceipt:
         """Run advisory tool-call evaluation for observability only."""
+        evaluate_headers = self._evaluate_headers()
         param_canonical = _canonical_json(parameters)
         param_hash = _sha256_hex(param_canonical)
 
@@ -610,7 +625,9 @@ class ChioClient:
             "parameters": parameters,
             "parameter_hash": param_hash,
         }
-        data = await self._post("/v1/evaluate/advisory", body)
+        data = await self._post(
+            "/v1/evaluate/advisory", body, headers=evaluate_headers
+        )
         if not _is_advisory_evaluation_wrapper(data):
             raise ChioError(
                 "Chio sidecar advisory evaluation response did not use the "
@@ -675,6 +692,7 @@ class ChioClient:
             Forward this for a ``dpop_required`` grant; without it the grant is
             denied.
         """
+        evaluate_headers = self._evaluate_headers()
         body: dict[str, Any] = {
             "capability": capability,
             "tool_server": tool_server,
@@ -689,7 +707,7 @@ class ChioClient:
             body["approval_id"] = approval_id
         if dpop_proof is not None:
             body["dpop_proof"] = dpop_proof
-        data = await self._post("/v1/evaluate", body)
+        data = await self._post("/v1/evaluate", body, headers=evaluate_headers)
         if data.get("status") == "reserved":
             if (
                 data.get("protocol") != "chio.caller-delivery.v1"
@@ -799,6 +817,7 @@ class ChioClient:
         timestamp: int | None = None,
     ) -> EvaluateResponse:
         """Evaluate an HTTP request through the sidecar kernel."""
+        request_headers = self._evaluate_headers()
         resolved_capability_id = capability_id or _capability_id_from_token(
             capability_token
         )
@@ -817,9 +836,8 @@ class ChioClient:
             model_metadata=model_metadata,
             timestamp=timestamp or int(time.time()),
         )
-        request_headers: dict[str, str] | None = None
         if capability_token is not None:
-            request_headers = {"X-Chio-Capability": capability_token}
+            request_headers["X-Chio-Capability"] = capability_token
         data = await self._post(
             "/chio/evaluate",
             request_model,
@@ -929,6 +947,7 @@ class ChioClient:
         """
         from chio_sdk.approval_contract import require_capability
 
+        evaluate_headers = self._evaluate_headers()
         token = require_capability(_jsonable(capability), capability_id, requested_by)
         if not tool_name:
             raise ChioValidationError("tool_name is required to submit an approval")
@@ -944,7 +963,7 @@ class ChioClient:
             body["summary"] = summary
         if triggered_by:
             body["triggered_by"] = list(triggered_by)
-        data = await self._post("/approvals/submit", body, headers=self._approval_headers())
+        data = await self._post("/approvals/submit", body, headers=evaluate_headers)
         result = SubmitApprovalResult.model_validate(data)
         return result.approval_id
 
@@ -965,6 +984,15 @@ class ChioClient:
     # ------------------------------------------------------------------
     # Internal HTTP helpers
     # ------------------------------------------------------------------
+
+    def _evaluate_headers(self) -> dict[str, str]:
+        token = self._evaluate_token
+        if token is None or not token.strip():
+            raise ChioValidationError(
+                "evaluate_token is required for evaluate-class sidecar routes; "
+                "configure ChioClient(evaluate_token=...)"
+            )
+        return {"Authorization": f"Bearer {token}"}
 
     def _approval_headers(self) -> dict[str, str] | None:
         return {"Authorization": f"Bearer {self._control_token}"} if self._control_token else None

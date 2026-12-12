@@ -40,6 +40,7 @@ import pytest
 
 INTEGRATION_FLAG = "CHIO_INTEGRATION"
 _SIDECAR_CONTROL_TOKEN = secrets.token_urlsafe(32)
+_SIDECAR_EVALUATE_TOKEN = secrets.token_urlsafe(32)
 
 pytestmark = pytest.mark.skipif(
     os.environ.get(INTEGRATION_FLAG) != "1",
@@ -115,7 +116,11 @@ def live_sidecar(chio_binary: Path) -> Iterator[str]:
         stderr=subprocess.PIPE,
         text=True,
         bufsize=1,
-        env={**os.environ, "CHIO_SIDECAR_CONTROL_TOKEN": _SIDECAR_CONTROL_TOKEN},
+        env={
+            **os.environ,
+            "CHIO_SIDECAR_CONTROL_TOKEN": _SIDECAR_CONTROL_TOKEN,
+            "CHIO_SIDECAR_EVALUATE_TOKEN": _SIDECAR_EVALUATE_TOKEN,
+        },
     )
 
     base_url: str | None = None
@@ -225,6 +230,7 @@ def test_runtime_handle_allows_file_read(
     monkeypatch.setenv("CHIO_SIDECAR_URL", live_sidecar)
     monkeypatch.setenv("CHIO_CAPABILITY_ID", capability_id)
     monkeypatch.setenv("CHIO_WORKSPACE_ROOT", str(tmp_workspace))
+    monkeypatch.setenv("CHIO_SIDECAR_EVALUATE_TOKEN", _SIDECAR_EVALUATE_TOKEN)
 
     from chio_hermes.handlers import make_handler
     from chio_hermes.manifest import TOOL_TABLE
@@ -258,6 +264,7 @@ def test_runtime_handle_denies_env_write(
     monkeypatch.setenv("CHIO_SIDECAR_URL", live_sidecar)
     monkeypatch.setenv("CHIO_CAPABILITY_ID", capability_id)
     monkeypatch.setenv("CHIO_WORKSPACE_ROOT", str(tmp_workspace))
+    monkeypatch.setenv("CHIO_SIDECAR_EVALUATE_TOKEN", _SIDECAR_EVALUATE_TOKEN)
 
     from chio_hermes.handlers import make_handler
     from chio_hermes.manifest import TOOL_TABLE

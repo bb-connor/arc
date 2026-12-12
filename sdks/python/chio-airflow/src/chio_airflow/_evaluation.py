@@ -35,19 +35,30 @@ class _ChioClientOwner:
     If the caller supplied their own client (operator kwarg, test
     fixture), we do not close it. If we had to mint one pointing at
     ``sidecar_url``, we close it after the evaluation to avoid leaking
-    httpx connections between task invocations.
+    httpx connections between task invocations. The minted client
+    carries ``sidecar_evaluate_token``; an injected client carries its
+    own credential and the token is ignored.
     """
 
-    __slots__ = ("_client", "_owns", "_sidecar_url")
+    __slots__ = ("_client", "_owns", "_sidecar_evaluate_token", "_sidecar_url")
 
-    def __init__(self, *, client: ChioClientLike | None, sidecar_url: str) -> None:
+    def __init__(
+        self,
+        *,
+        client: ChioClientLike | None,
+        sidecar_url: str,
+        sidecar_evaluate_token: str | None = None,
+    ) -> None:
         self._client = client
         self._owns = client is None
         self._sidecar_url = sidecar_url
+        self._sidecar_evaluate_token = sidecar_evaluate_token
 
     def get(self) -> ChioClientLike:
         if self._client is None:
-            self._client = ChioClient(self._sidecar_url)
+            self._client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
         return self._client
 
     async def close(self) -> None:
@@ -166,6 +177,7 @@ def evaluate_sync(
     *,
     chio_client: ChioClientLike | None,
     sidecar_url: str,
+    sidecar_evaluate_token: str | None = None,
     capability_id: str,
     tool_server: str,
     tool_name: str,
@@ -183,7 +195,11 @@ def evaluate_sync(
     safely. The per-call cost is dominated by the sidecar round-trip,
     not loop creation.
     """
-    owner = _ChioClientOwner(client=chio_client, sidecar_url=sidecar_url)
+    owner = _ChioClientOwner(
+        client=chio_client,
+        sidecar_url=sidecar_url,
+        sidecar_evaluate_token=sidecar_evaluate_token,
+    )
 
     async def _run() -> ChioReceipt:
         try:

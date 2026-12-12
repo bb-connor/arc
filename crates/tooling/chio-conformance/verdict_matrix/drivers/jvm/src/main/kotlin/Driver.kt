@@ -18,6 +18,12 @@
 // sidecar URL is set every scenario is reported as `unsupported` with a
 // diagnostic that names the missing variable, because the JVM SDK has no
 // in-process kernel and therefore no verdict it can honestly emit on its own.
+//
+// Evaluate credential: `/chio/evaluate` requires the sidecar evaluate
+// credential. The driver reads it from `CHIO_SIDECAR_EVALUATE_TOKEN` and sends
+// it as `Authorization: Bearer <token>`. When a sidecar URL is set but the
+// credential is empty, every evaluated scenario fails before any request with
+// a diagnostic that names the missing variable.
 
 package world.chio.verdictmatrix.jvm
 
@@ -39,6 +45,7 @@ const val MATRIX_ROLE: String = "deployment-shape"
 const val UNDERLYING_DRIVER: String = "rust-kernel"
 private const val SIDECAR_ENV: String = "CHIO_VERDICT_MATRIX_SIDECAR_URL"
 private const val SIDECAR_FALLBACK_ENV: String = "CHIO_SIDECAR_URL"
+const val EVALUATE_TOKEN_ENV: String = "CHIO_SIDECAR_EVALUATE_TOKEN"
 private const val MATRIX_SERVER_ID: String = "verdict-matrix"
 private const val REASON_NONE: String = "urn:chio:error:none"
 private const val REASON_KERNEL_INTERNAL: String = "urn:chio:error:kernel:internal-error"
@@ -233,13 +240,25 @@ private fun reasonFromVerdict(verdictTag: String, verdictNode: JsonNode?): Strin
         else -> REASON_KERNEL_INTERNAL
     }
 
-private fun evaluateScenario(
+internal fun evaluateScenario(
     client: HttpClient,
     baseUrl: String,
+    evaluateToken: String?,
     scenarioId: String,
     expected: VerdictTuple,
     script: Map<String, Any?>,
 ): ScenarioOutcome {
+    val token = evaluateToken?.trim()
+    if (token.isNullOrEmpty()) {
+        return ScenarioOutcome(
+            scenarioId,
+            "fail",
+            expected,
+            null,
+            "set $EVALUATE_TOKEN_ENV to the sidecar evaluate credential; " +
+                "/chio/evaluate refuses requests without it",
+        )
+    }
     val body = MAPPER.writeValueAsString(scenarioToHttpRequest(scenarioId, script))
     val request =
         HttpRequest.newBuilder()
@@ -247,6 +266,7 @@ private fun evaluateScenario(
             .timeout(Duration.ofSeconds(5))
             .header("content-type", "application/json")
             .header("x-chio-capability", capabilityTokenFor(scenarioId, script))
+            .header("authorization", "Bearer $token")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
     val response =
@@ -293,7 +313,11 @@ private fun evaluateScenario(
     )
 }
 
-fun runDriver(scenarioRoot: Path, sidecarUrl: String?): DriverReport {
+fun runDriver(
+    scenarioRoot: Path,
+    sidecarUrl: String?,
+    evaluateToken: String?,
+): DriverReport {
     val scenarios = loadScenarios(scenarioRoot)
     val sidecar = sidecarUrl?.trim()?.takeIf { it.isNotEmpty() }?.trimEnd('/')
     val client: HttpClient? =
@@ -336,7 +360,7 @@ fun runDriver(scenarioRoot: Path, sidecarUrl: String?): DriverReport {
                 )
             continue
         }
-        outcomes += evaluateScenario(client, sidecar, id, expected, scenarioScript(scenario))
+        outcomes += evaluateScenario(client, sidecar, evaluateToken, id, expected, scenarioScript(scenario))
     }
     return DriverReport(
         driver = DRIVER_NAME,
@@ -355,7 +379,8 @@ fun main(args: Array<String>) {
     val sidecarUrl =
         System.getenv(SIDECAR_ENV)?.takeIf { it.isNotBlank() }
             ?: System.getenv(SIDECAR_FALLBACK_ENV)?.takeIf { it.isNotBlank() }
-    val report = runDriver(scenarioRoot, sidecarUrl)
+    val evaluateToken = System.getenv(EVALUATE_TOKEN_ENV)
+    val report = runDriver(scenarioRoot, sidecarUrl, evaluateToken)
     println(MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(report))
     if (report.failed > 0) {
         System.exit(1)

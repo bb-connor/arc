@@ -133,6 +133,79 @@ fn deployment_shapes_declare_sidecar_availability_gate() {
 }
 
 #[test]
+fn deployment_shapes_declare_evaluate_credential_env() {
+    // `/chio/evaluate` is an evaluate-class sidecar route. Each deployment
+    // shape must name the variable that carries the sidecar's evaluate
+    // credential, and its driver source must read it.
+    let manifest_path = verdict_matrix_root().join(verdict_matrix::MANIFEST_PATH);
+    let raw = match fs::read_to_string(&manifest_path) {
+        Ok(raw) => raw,
+        Err(error) => panic!("failed to read {}: {error}", manifest_path.display()),
+    };
+    let value = match raw.parse::<toml::Value>() {
+        Ok(value) => value,
+        Err(error) => panic!("failed to parse {}: {error}", manifest_path.display()),
+    };
+    let drivers = value
+        .get("drivers")
+        .and_then(|drivers| drivers.as_table())
+        .unwrap_or_else(|| panic!("manifest must declare a [drivers] table"));
+
+    for (id, _wire, entry) in DEPLOYMENT_SHAPES {
+        let gate = drivers
+            .get(id)
+            .and_then(|driver| driver.get("requires_sidecar_evaluate_env"))
+            .and_then(|gate| gate.as_array())
+            .unwrap_or_else(|| {
+                panic!("deployment-shape driver `{id}` must declare requires_sidecar_evaluate_env")
+            });
+        let names: Vec<&str> = gate.iter().filter_map(|value| value.as_str()).collect();
+        assert_eq!(
+            names,
+            ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+            "deployment-shape driver `{id}` must name the evaluate credential variable"
+        );
+        let source = driver_source_text(&verdict_matrix_root().join(entry));
+        assert!(
+            source.contains("CHIO_SIDECAR_EVALUATE_TOKEN"),
+            "deployment-shape driver `{id}` source must read CHIO_SIDECAR_EVALUATE_TOKEN"
+        );
+    }
+}
+
+/// Concatenated text of the driver's source files (not build output).
+fn driver_source_text(dir: &Path) -> String {
+    let mut text = String::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if !matches!(
+                    name.as_ref(),
+                    "bin" | "obj" | "build" | "target" | ".gradle"
+                ) {
+                    pending.push(path);
+                }
+            } else if matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("rs" | "go" | "kt" | "cs")
+            ) {
+                if let Ok(source) = fs::read_to_string(&path) {
+                    text.push_str(&source);
+                }
+            }
+        }
+    }
+    text
+}
+
+#[test]
 fn manifest_emits_wire_shape_labels_per_driver() {
     let manifest_path = verdict_matrix_root().join(verdict_matrix::MANIFEST_PATH);
     let raw = match fs::read_to_string(&manifest_path) {

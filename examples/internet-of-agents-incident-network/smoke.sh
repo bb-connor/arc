@@ -27,6 +27,10 @@ BROKER_PORT="$(pick_free_port)"
 COORD_PORT="$(pick_free_port)"
 EXEC_PORT="$(pick_free_port)"
 COORD_SIDECAR_PORT="$(pick_free_port)"
+# Two distinct coordinator-sidecar credentials. The coordinator gets the
+# evaluate credential only.
+COORD_SIDECAR_CONTROL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+COORD_SIDECAR_EVALUATE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 EXEC_SIDECAR_PORT="$(pick_free_port)"
 
 export INCIDENT_NETWORK_CUSTOMER_WORKSPACE="${EXAMPLE_ROOT}/workspaces/customer-lab"
@@ -86,6 +90,8 @@ done
 wait_for_http "http://127.0.0.1:${TRUST_PORT}/health"
 
 # -- Chio api protect sidecars (the chio_asgi middleware in services talks to these) --
+CHIO_SIDECAR_CONTROL_TOKEN="${COORD_SIDECAR_CONTROL_TOKEN}" \
+CHIO_SIDECAR_EVALUATE_TOKEN="${COORD_SIDECAR_EVALUATE_TOKEN}" \
 "${CHIO_BIN}" \
   --control-authority-public-key "$(chio_control_authority_public_key "http://127.0.0.1:${TRUST_PORT}" "${SERVICE_TOKEN}")" \
   api protect \
@@ -105,6 +111,7 @@ uv run --project "${EXAMPLE_ROOT}" python "${EXAMPLE_ROOT}/services/acp_broker.p
 BG_PIDS+=($!)
 
 CHIO_SIDECAR_URL="http://127.0.0.1:${COORD_SIDECAR_PORT}" \
+CHIO_SIDECAR_EVALUATE_TOKEN="${COORD_SIDECAR_EVALUATE_TOKEN}" \
   uv run --project "${EXAMPLE_ROOT}" python "${EXAMPLE_ROOT}/services/coordinator.py" \
   --port "${COORD_PORT}" >"${LOG_DIR}/coordinator.log" 2>&1 &
 BG_PIDS+=($!)

@@ -24,6 +24,12 @@ func (failingReadCloser) Close() error {
 func mockSidecar(t *testing.T, verdict Verdict) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.URL.Path == "/chio/evaluate" || r.URL.Path == "/chio/verify") &&
+			r.Header.Get("Authorization") != "Bearer "+testEvaluateToken {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"chio_sidecar_evaluate_forbidden","message":"evaluate credential required"}`))
+			return
+		}
 		switch r.URL.Path {
 		case "/chio/evaluate":
 			body, err := io.ReadAll(r.Body)
@@ -94,7 +100,7 @@ func TestProtect_AllowedGET(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
 	rec := httptest.NewRecorder()
@@ -127,7 +133,7 @@ func TestProtect_DeniedPOST(t *testing.T) {
 		t.Fatal("inner handler should not be called for denied requests")
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodPost, "/pets", strings.NewReader(`{"name":"Fido"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -163,7 +169,7 @@ func TestProtect_IncompleteFailsClosed(t *testing.T) {
 		t.Fatal("inner handler should not be called for incomplete evaluation")
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
 	rec := httptest.NewRecorder()
@@ -228,7 +234,7 @@ func TestProtect_UnverifiedAllowFailsClosed(t *testing.T) {
 		t.Fatal("inner handler should not be called for unverified allow")
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
 	rec := httptest.NewRecorder()
@@ -298,7 +304,7 @@ func TestProtect_VerifierWithoutFullAuthorityTupleFailsClosed(t *testing.T) {
 		t.Fatal("inner handler should not be called for verifier authority mismatch")
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
 	rec := httptest.NewRecorder()
 
@@ -317,7 +323,7 @@ func TestProtect_UnsupportedMethod(t *testing.T) {
 		t.Fatal("inner handler should not be called")
 	})
 
-	handler := Protect(inner, WithSidecarURL("http://127.0.0.1:1"))
+	handler := Protect(inner, WithSidecarURL("http://127.0.0.1:1"), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest("FOOBAR", "/pets", nil)
 	rec := httptest.NewRecorder()
@@ -334,7 +340,7 @@ func TestProtect_BodyReadFailureFailsClosed(t *testing.T) {
 		t.Fatal("inner handler should not be called when request body cannot be read")
 	})
 
-	handler := Protect(inner, WithSidecarURL("http://127.0.0.1:1"))
+	handler := Protect(inner, WithSidecarURL("http://127.0.0.1:1"), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodPost, "/pets", nil)
 	req.Body = failingReadCloser{}
@@ -359,7 +365,7 @@ func TestProtect_SidecarUnreachable_FailClosed(t *testing.T) {
 		t.Fatal("inner handler should not be called when sidecar is down and fail-closed")
 	})
 
-	handler := Protect(inner, WithSidecarURL("http://127.0.0.1:1"))
+	handler := Protect(inner, WithSidecarURL("http://127.0.0.1:1"), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
 	rec := httptest.NewRecorder()
@@ -418,7 +424,7 @@ func TestProtect_BearerIdentityExtraction(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
 	req.Header.Set("Authorization", "Bearer my-secret-token")
@@ -484,6 +490,7 @@ func TestProtect_CustomRouteResolver(t *testing.T) {
 
 	handler := Protect(inner,
 		WithSidecarURL(sidecar.URL),
+		WithSidecarEvaluateToken(testEvaluateToken),
 		WithRouteResolver(resolver),
 	)
 
@@ -542,7 +549,7 @@ func TestProtect_ForwardsQueryCapabilityTokenToSidecar(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+	handler := Protect(inner, WithSidecarURL(sidecar.URL), WithSidecarEvaluateToken(testEvaluateToken))
 
 	req := httptest.NewRequest(http.MethodPost, "/pets?chio_capability=query-token", strings.NewReader(`{"name":"Fido"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -776,5 +783,36 @@ func TestIdentity_DefaultExtractor_APIKey(t *testing.T) {
 	}
 	if caller.AuthMethod.Method != "api_key" {
 		t.Fatalf("expected api_key method, got %s", caller.AuthMethod.Method)
+	}
+}
+
+func TestProtect_MissingEvaluateTokenFailsClosedBeforeSidecar(t *testing.T) {
+	requests := 0
+	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer sidecar.Close()
+
+	innerCalled := false
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		innerCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := Protect(inner, WithSidecarURL(sidecar.URL))
+
+	req := httptest.NewRequest(http.MethodGet, "/pets", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if innerCalled {
+		t.Fatal("inner handler must not run without an evaluate credential")
+	}
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d", rec.Code)
+	}
+	if requests != 0 {
+		t.Fatalf("expected no request to the sidecar, got %d", requests)
 	}
 }

@@ -86,11 +86,13 @@ async def _evaluate_allow_or_raise(
     parameters: dict[str, Any],
     actor_class: str | None = None,
     method_name: str | None = None,
+    sidecar_evaluate_token: str | None = None,
 ) -> ChioReceipt:
     """Shared allow/deny path for :func:`chio_remote` and :class:`ChioActor`.
 
-    When ``chio_client`` is ``None`` a fresh client is minted, used,
-    and closed inside this call.
+    When ``chio_client`` is ``None`` a fresh client is minted with
+    ``sidecar_evaluate_token``, used, and closed inside this call. An
+    injected client carries its own credential.
     """
     if not capability_id:
         raise _permission_error(
@@ -106,7 +108,7 @@ async def _evaluate_allow_or_raise(
     owned = False
     client = chio_client
     if client is None:
-        client = ChioClient(sidecar_url)
+        client = ChioClient(sidecar_url, evaluate_token=sidecar_evaluate_token)
         owned = True
 
     try:
@@ -155,6 +157,7 @@ def chio_remote(
     tool_name: str | None = None,
     chio_client: ChioClientLike | None = None,
     sidecar_url: str = "http://127.0.0.1:9090",
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **ray_options: Any,
 ) -> Any:
@@ -164,6 +167,12 @@ def chio_remote(
     otherwise). ``redaction_policy`` only governs receipt-log
     parameters; Ray's object store still holds the pickled originals.
     ``**ray_options`` pass straight through to :func:`ray.remote`.
+
+    ``sidecar_evaluate_token`` is the sidecar's evaluate credential for
+    the client each invocation mints when no ``chio_client`` is given.
+    No default: without it every invocation fails closed before the
+    sidecar is called. It is captured in the task closure, so Ray ships
+    it to workers with the pickled function, like ``sidecar_url``.
     """
     import ray  # lazy: ray is heavy
 
@@ -185,6 +194,7 @@ def chio_remote(
         bound_capability_id = capability_id
         bound_tool_server = tool_server
         bound_sidecar_url = sidecar_url
+        bound_sidecar_evaluate_token = sidecar_evaluate_token
         bound_chio_client = chio_client
         bound_redaction_policy = (
             redaction_policy
@@ -203,6 +213,7 @@ def chio_remote(
                 await _evaluate_allow_or_raise(
                     chio_client=bound_chio_client,
                     sidecar_url=bound_sidecar_url,
+                    sidecar_evaluate_token=bound_sidecar_evaluate_token,
                     capability_id=bound_capability_id,
                     tool_server=bound_tool_server,
                     tool_name=resolved_tool_name,
@@ -227,6 +238,7 @@ def chio_remote(
                     _evaluate_allow_or_raise(
                         chio_client=bound_chio_client,
                         sidecar_url=bound_sidecar_url,
+                        sidecar_evaluate_token=bound_sidecar_evaluate_token,
                         capability_id=bound_capability_id,
                         tool_server=bound_tool_server,
                         tool_name=resolved_tool_name,

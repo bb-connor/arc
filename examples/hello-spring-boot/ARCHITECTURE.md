@@ -33,6 +33,14 @@ The Spring filter calls the sidecar over `/chio/evaluate`, verifies accepted
 receipts, and attaches `X-Chio-Receipt-Id` to accepted responses. Denied
 requests return the structured Chio denial body before the controller runs.
 
+The sidecar holds two different credentials. The app reads the evaluate
+credential from `CHIO_SIDECAR_EVALUATE_TOKEN` and passes it to
+`ChioFilterConfig.sidecarEvaluateToken`; the filter sends it as
+`Authorization: Bearer <token>` on `/chio/evaluate` and `/chio/verify`.
+Without it every governed request fails closed. The sidecar control token
+(`CHIO_SIDECAR_CONTROL_TOKEN`) is set only on the sidecar process that
+`smoke.sh` starts, never on the app.
+
 ## Architectural Constraints
 
 - Health checks must remain outside Chio evaluation so readiness does not

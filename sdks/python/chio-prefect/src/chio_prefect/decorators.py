@@ -16,7 +16,7 @@ import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar, cast, overload
 
 from chio_adapter_base.redact import (
@@ -50,6 +50,9 @@ class _FlowContext:
     flow_run_id: str | None
     # ``None`` means "use the chio-default policy at the task boundary".
     redaction_policy: RedactionPolicy | None = None
+    # The sidecar's evaluate credential for clients minted against
+    # ``sidecar_url``. Kept out of ``repr`` so it never reaches logs.
+    sidecar_evaluate_token: str | None = field(default=None, repr=False)
 
 
 _current_flow: ContextVar[_FlowContext | None] = ContextVar(
@@ -76,20 +79,31 @@ def _current_task_run_id() -> str | None:
 
 
 class _ChioClientOwner:
-    """Lazy :class:`ChioClient` owner; only closes clients it created itself."""
+    """Lazy :class:`ChioClient` owner; only closes clients it created itself.
 
-    __slots__ = ("_client", "_owns", "_sidecar_url")
+    A minted client carries ``sidecar_evaluate_token``; an injected client
+    carries its own credential and the token is ignored.
+    """
+
+    __slots__ = ("_client", "_owns", "_sidecar_evaluate_token", "_sidecar_url")
 
     def __init__(
-        self, *, client: ChioClientLike | None, sidecar_url: str
+        self,
+        *,
+        client: ChioClientLike | None,
+        sidecar_url: str,
+        sidecar_evaluate_token: str | None = None,
     ) -> None:
         self._client = client
         self._owns = client is None
         self._sidecar_url = sidecar_url
+        self._sidecar_evaluate_token = sidecar_evaluate_token
 
     def get(self) -> ChioClientLike:
         if self._client is None:
-            self._client = ChioClient(self._sidecar_url)
+            self._client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
         return self._client
 
     async def close(self) -> None:
@@ -269,6 +283,7 @@ def chio_task(
     tool_name: str | None = None,
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **task_options: Any,
 ) -> Callable[[F], F]: ...
@@ -283,6 +298,7 @@ def chio_task(
     tool_name: str | None = None,
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **task_options: Any,
 ) -> Any:
@@ -298,6 +314,13 @@ def chio_task(
     :meth:`RedactionPolicy.chio_default`. The wrapped body always sees
     the original arguments. ``**task_options`` pass straight through to
     :func:`prefect.task`.
+
+    ``sidecar_evaluate_token`` is the sidecar's evaluate credential for
+    the client the task mints when no ``chio_client`` is given or
+    inherited. A task inside a flow inherits the flow's token unless it
+    overrides ``sidecar_url``, in which case it must pass its own. No
+    default: without it every evaluation fails closed before the sidecar
+    is called.
     """
     # Lazy import: keeps unit tests that do not exercise Prefect importable.
     from prefect import task as prefect_task
@@ -324,6 +347,7 @@ def chio_task(
                     tool_name_override=resolved_tool_name,
                     chio_client_override=chio_client,
                     sidecar_url_override=sidecar_url,
+                    sidecar_evaluate_token_override=sidecar_evaluate_token,
                     redaction_policy_override=redaction_policy,
                     is_async=True,
                 )
@@ -345,6 +369,7 @@ def chio_task(
                     tool_name_override=resolved_tool_name,
                     chio_client_override=chio_client,
                     sidecar_url_override=sidecar_url,
+                    sidecar_evaluate_token_override=sidecar_evaluate_token,
                     redaction_policy_override=redaction_policy,
                     is_async=False,
                 )
@@ -370,6 +395,7 @@ async def _invoke_task(
     sidecar_url_override: str | None,
     redaction_policy_override: RedactionPolicy | None,
     is_async: bool,
+    sidecar_evaluate_token_override: str | None = None,
 ) -> Any:
     """Resolve scope, evaluate via the sidecar, then invoke the wrapped function."""
     flow_ctx, cap_id, _resolved_scope, server = _resolve_task_context(
@@ -389,6 +415,15 @@ async def _invoke_task(
         or (flow_ctx.sidecar_url if flow_ctx is not None else None)
         or ChioClient.DEFAULT_BASE_URL
     )
+    # The flow's credential belongs to the flow's sidecar: a task that
+    # overrides ``sidecar_url`` must bring its own token.
+    resolved_evaluate_token = sidecar_evaluate_token_override
+    if (
+        resolved_evaluate_token is None
+        and sidecar_url_override is None
+        and flow_ctx is not None
+    ):
+        resolved_evaluate_token = flow_ctx.sidecar_evaluate_token
 
     # Policy resolution: per-task override > flow policy > chio default.
     resolved_policy = redaction_policy_override
@@ -400,7 +435,11 @@ async def _invoke_task(
     flow_run_id = _current_flow_run_id()
     task_run_id = _current_task_run_id()
 
-    owner = _ChioClientOwner(client=resolved_client, sidecar_url=resolved_sidecar)
+    owner = _ChioClientOwner(
+        client=resolved_client,
+        sidecar_url=resolved_sidecar,
+        sidecar_evaluate_token=resolved_evaluate_token,
+    )
     try:
         await _evaluate_and_emit(
             chio_client=owner.get(),
@@ -636,6 +675,7 @@ def chio_flow(
     tool_server: str = "",
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **flow_options: Any,
 ) -> Callable[[F], F]: ...
@@ -649,6 +689,7 @@ def chio_flow(
     tool_server: str = "",
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
     **flow_options: Any,
 ) -> Any:
@@ -659,7 +700,10 @@ def chio_flow(
     with :class:`ChioPrefectConfigError`. ``redaction_policy`` is the
     default policy for enclosed tasks (otherwise
     :meth:`RedactionPolicy.chio_default`). ``**flow_options`` pass
-    straight through to :func:`prefect.flow`.
+    straight through to :func:`prefect.flow`. ``sidecar_evaluate_token``
+    is the sidecar's evaluate credential that enclosed tasks use when
+    they mint their own client; it is ignored when ``chio_client`` is
+    given.
     """
     from prefect import flow as prefect_flow
 
@@ -683,6 +727,7 @@ def chio_flow(
                     tool_server=tool_server,
                     chio_client=chio_client,
                     sidecar_url=sidecar_url,
+                    sidecar_evaluate_token=sidecar_evaluate_token,
                     redaction_policy=redaction_policy,
                 )
                 try:
@@ -702,6 +747,7 @@ def chio_flow(
                 tool_server=tool_server,
                 chio_client=chio_client,
                 sidecar_url=sidecar_url,
+                sidecar_evaluate_token=sidecar_evaluate_token,
                 redaction_policy=redaction_policy,
             )
             try:
@@ -724,6 +770,7 @@ def _enter_flow_context(
     chio_client: ChioClientLike | None,
     sidecar_url: str | None,
     redaction_policy: RedactionPolicy | None = None,
+    sidecar_evaluate_token: str | None = None,
 ) -> Any:
     flow_run_id = _current_flow_run_id() or f"adhoc-{uuid.uuid4().hex[:8]}"
     ctx = _FlowContext(
@@ -734,6 +781,7 @@ def _enter_flow_context(
         sidecar_url=sidecar_url or ChioClient.DEFAULT_BASE_URL,
         flow_run_id=flow_run_id,
         redaction_policy=redaction_policy,
+        sidecar_evaluate_token=sidecar_evaluate_token,
     )
     return _current_flow.set(ctx)
 

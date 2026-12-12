@@ -30,6 +30,14 @@ The Fastify plugin calls the sidecar over `/chio/evaluate`, verifies accepted
 receipts, stores the result on `request.chioResult`, and attaches
 `X-Chio-Receipt-Id` to accepted responses.
 
+The sidecar holds two credentials. The evaluate credential authorizes
+`/chio/evaluate` and `/chio/verify`; the app reads it from
+`CHIO_SIDECAR_EVALUATE_TOKEN` and passes it to the plugin as
+`sidecarEvaluateToken`. The control token (`CHIO_SIDECAR_CONTROL_TOKEN`) guards
+the sidecar's control routes and is never given to the app. `smoke.sh` starts
+the sidecar with two different values and gives the app the evaluate credential
+only.
+
 ## Architectural Constraints
 
 - Health checks must remain skipped by Chio evaluation.

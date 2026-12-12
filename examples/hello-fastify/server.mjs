@@ -35,12 +35,14 @@ export function parseEchoPayload(payload) {
 export async function createServer({
   enableChio = true,
   sidecarUrl = process.env["CHIO_SIDECAR_URL"] ?? "http://127.0.0.1:9090",
+  sidecarEvaluateToken = process.env["CHIO_SIDECAR_EVALUATE_TOKEN"],
 } = {}) {
   const fastify = Fastify({ logger: false });
 
   if (enableChio) {
     await fastify.register(chio, {
       sidecarUrl,
+      sidecarEvaluateToken,
       skip: ["/healthz"],
     });
   }

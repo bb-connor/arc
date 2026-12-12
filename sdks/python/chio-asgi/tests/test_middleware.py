@@ -509,6 +509,41 @@ class TestSidecarUnavailable:
             assert start_msg["status"] == 503
 
 
+class TestEvaluateCredential:
+    def test_client_receives_configured_evaluate_token(self) -> None:
+        with patch(
+            "chio_asgi.middleware.ChioClient", autospec=True
+        ) as MockClient:
+            config = ChioASGIConfig(
+                sidecar_url="http://mock:9090",
+                sidecar_evaluate_token="asgi-evaluate-credential",
+            )
+            ChioASGIMiddleware(_echo_app, config=config)._get_client()
+            MockClient.assert_called_once_with(
+                "http://mock:9090",
+                timeout=config.timeout,
+                evaluate_token="asgi-evaluate-credential",
+            )
+
+    def test_evaluate_token_is_not_in_config_repr(self) -> None:
+        config = ChioASGIConfig(sidecar_evaluate_token="asgi-evaluate-credential")
+        assert "asgi-evaluate-credential" not in repr(config)
+
+    async def test_missing_evaluate_token_fails_closed_before_sidecar_call(self) -> None:
+        mw = ChioASGIMiddleware(
+            _echo_app, config=ChioASGIConfig(sidecar_url="http://127.0.0.1:1")
+        )
+        send, messages = _make_send()
+        await mw(_make_scope(), _make_receive(), send)
+
+        start_msg = next(
+            m for m in messages if m.get("type") == "http.response.start"
+        )
+        assert start_msg["status"] == 502
+        body_msg = next(m for m in messages if m.get("type") == "http.response.body")
+        assert "evaluate_token" in json.loads(body_msg["body"])["message"]
+
+
 class TestReceiptCallback:
     async def test_on_receipt_called(self) -> None:
         evaluation = _make_evaluation(allowed=True)
@@ -600,6 +635,7 @@ class TestConfig:
         assert "OPTIONS" in config.exclude_methods
         assert config.receipt_header == "X-Chio-Receipt"
         assert config.max_body_bytes == 8 * 1024 * 1024
+        assert config.sidecar_evaluate_token is None
 
     def test_custom(self) -> None:
         config = ChioASGIConfig(

@@ -16,10 +16,15 @@ class EchoRequest(BaseModel):
     count: StrictInt = Field(default=1, ge=1)
 
 
-def build_chio_config(sidecar_url: str | None = None) -> ChioASGIConfig:
+def build_chio_config(
+    sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
+) -> ChioASGIConfig:
     return ChioASGIConfig(
         sidecar_url=sidecar_url
         or os.environ.get("CHIO_SIDECAR_URL", "http://127.0.0.1:9090"),
+        sidecar_evaluate_token=sidecar_evaluate_token
+        or os.environ.get("CHIO_SIDECAR_EVALUATE_TOKEN"),
         exclude_paths=frozenset({"/healthz"}),
     )
 

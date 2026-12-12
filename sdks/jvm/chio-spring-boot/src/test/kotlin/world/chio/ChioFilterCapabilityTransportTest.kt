@@ -13,6 +13,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ChioFilterCapabilityTransportTest {
+    private companion object {
+        const val EVALUATE_TOKEN = "test-evaluate-token"
+    }
+
     private fun structuredVerifyResponse(authorized: Boolean): ByteArray =
         """
         {
@@ -33,9 +37,11 @@ class ChioFilterCapabilityTransportTest {
     @Test
     fun `query capability token is forwarded to sidecar`() {
         val observedCapability = AtomicReference<String?>()
+        val observedAuthorization = AtomicReference<String?>()
         val sidecar = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         sidecar.createContext("/chio/evaluate") { exchange ->
             observedCapability.set(exchange.requestHeaders.getFirst("X-Chio-Capability"))
+            observedAuthorization.set(exchange.requestHeaders.getFirst("Authorization"))
             val body =
                 """
                 {
@@ -78,7 +84,10 @@ class ChioFilterCapabilityTransportTest {
         try {
             val filter =
                 ChioFilter(
-                    ChioFilterConfig(sidecarUrl = "http://127.0.0.1:${sidecar.address.port}"),
+                    ChioFilterConfig(
+                        sidecarUrl = "http://127.0.0.1:${sidecar.address.port}",
+                        sidecarEvaluateToken = EVALUATE_TOKEN,
+                    ),
                 )
             val request =
                 MockHttpServletRequest().apply {
@@ -96,6 +105,7 @@ class ChioFilterCapabilityTransportTest {
 
             assertTrue(chainCalled.get())
             assertEquals("query-token", observedCapability.get())
+            assertEquals("Bearer $EVALUATE_TOKEN", observedAuthorization.get())
             assertEquals("receipt-query-capability", response.getHeader("X-Chio-Receipt-Id"))
         } finally {
             sidecar.stop(0)
@@ -109,6 +119,7 @@ class ChioFilterCapabilityTransportTest {
                 ChioFilterConfig(
                     sidecarUrl = "http://127.0.0.1:1",
                     timeoutSeconds = 1,
+                    sidecarEvaluateToken = EVALUATE_TOKEN,
                 ),
             )
         val request =
@@ -173,7 +184,10 @@ class ChioFilterCapabilityTransportTest {
         try {
             val filter =
                 ChioFilter(
-                    ChioFilterConfig(sidecarUrl = "http://127.0.0.1:${sidecar.address.port}"),
+                    ChioFilterConfig(
+                        sidecarUrl = "http://127.0.0.1:${sidecar.address.port}",
+                        sidecarEvaluateToken = EVALUATE_TOKEN,
+                    ),
                 )
             val request =
                 MockHttpServletRequest().apply {
@@ -191,6 +205,41 @@ class ChioFilterCapabilityTransportTest {
             assertFalse(chainCalled.get())
             assertEquals(502, response.status)
             assertEquals(null, response.getHeader("X-Chio-Receipt-Id"))
+        } finally {
+            sidecar.stop(0)
+        }
+    }
+
+    @Test
+    fun `missing evaluate token fails closed before calling the sidecar`() {
+        val called = AtomicBoolean(false)
+        val sidecar = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        sidecar.createContext("/") { exchange ->
+            called.set(true)
+            exchange.sendResponseHeaders(500, -1)
+            exchange.close()
+        }
+        sidecar.start()
+
+        try {
+            val filter =
+                ChioFilter(
+                    ChioFilterConfig(sidecarUrl = "http://127.0.0.1:${sidecar.address.port}"),
+                )
+            val request =
+                MockHttpServletRequest().apply {
+                    method = "GET"
+                    requestURI = "/echo"
+                }
+            val response = MockHttpServletResponse()
+            val chainCalled = AtomicBoolean(false)
+            val chain = FilterChain { _, _ -> chainCalled.set(true) }
+
+            filter.doFilter(request, response, chain)
+
+            assertFalse(chainCalled.get())
+            assertFalse(called.get())
+            assertEquals(502, response.status)
         } finally {
             sidecar.stop(0)
         }

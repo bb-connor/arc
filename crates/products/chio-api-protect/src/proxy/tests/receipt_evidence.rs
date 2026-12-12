@@ -23,12 +23,14 @@ async fn submitted_observation_verifies_without_authorizing_execution() {
         .test_unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let receipt = state.receipt_log.lock().await.receipts[0].clone();
-    let request = Request::builder()
-        .method("POST")
-        .uri("/chio/verify")
-        .header("content-type", "application/json")
-        .body(Body::from(serde_json::to_vec(&receipt).test_unwrap()))
-        .test_unwrap();
+    let request = with_authenticated_evaluate_peer(
+        Request::builder()
+            .method("POST")
+            .uri("/chio/verify")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&receipt).test_unwrap()))
+            .test_unwrap(),
+    );
     let response = build_app(state).oneshot(request).await.test_unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = to_bytes(response.into_body(), 1024 * 1024)

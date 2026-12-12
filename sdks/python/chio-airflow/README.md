@@ -25,6 +25,8 @@ The package depends on `chio-sdk-python`, `apache-airflow>=2.8,<4`, and
 ### Wrap an existing operator
 
 ```python
+import os
+
 from airflow import DAG
 from airflow.providers.standard.operators.python import PythonOperator
 from chio_sdk.models import ChioScope, Operation, ToolGrant
@@ -56,6 +58,7 @@ with DAG("agent_pipeline", schedule="@hourly") as dag:
         scope=SEARCH_SCOPE,
         capability_id="cap-agent-pipeline",
         tool_server="search-srv",
+        sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
     )
 ```
 
@@ -66,9 +69,12 @@ operator is constructed once and owned by the wrapper.
 ### TaskFlow API
 
 ```python
+import os
+
 from airflow.decorators import dag
 from chio_airflow import chio_task
 
+SIDECAR_EVALUATE_TOKEN = os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 
 @dag(schedule="@daily")
 def agent_pipeline():
@@ -77,6 +83,7 @@ def agent_pipeline():
         scope=SEARCH_SCOPE,
         capability_id="cap-agent-pipeline",
         tool_server="search-srv",
+        sidecar_evaluate_token=SIDECAR_EVALUATE_TOKEN,
     )
     def search(query: str) -> list[dict]:
         return search_engine.search(query)
@@ -85,6 +92,7 @@ def agent_pipeline():
         scope=ANALYSE_SCOPE,
         capability_id="cap-agent-pipeline",
         tool_server="search-srv",
+        sidecar_evaluate_token=SIDECAR_EVALUATE_TOKEN,
     )
     def analyse(documents: list[dict]) -> dict:
         return analyser.run(documents)
@@ -94,6 +102,19 @@ def agent_pipeline():
 
 agent_pipeline()
 ```
+
+### Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every evaluation. When
+the wrapper builds its own `ChioClient` (no `chio_client=` given), pass
+the credential with `sidecar_evaluate_token=` on `ChioOperator` or
+`@chio_task`. Read it from your deployment's own configuration (an
+Airflow connection, secret backend or environment variable); the
+library never reads it from the environment itself. It has no default:
+without it every evaluation fails closed with `ChioValidationError`
+before the sidecar is called. An injected `chio_client` carries its own
+credential and the option is ignored. The token is not a template field
+and is never logged.
 
 ### DAG listener
 

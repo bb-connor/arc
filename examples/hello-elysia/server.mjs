@@ -36,6 +36,7 @@ export function parseEchoPayload(payload) {
 export function createApp({
   enableChio = true,
   sidecarUrl = process.env["CHIO_SIDECAR_URL"] ?? "http://127.0.0.1:9090",
+  sidecarEvaluateToken = process.env["CHIO_SIDECAR_EVALUATE_TOKEN"],
 } = {}) {
   const app = new Elysia();
 
@@ -43,6 +44,7 @@ export function createApp({
     app.use(
       chio({
         sidecarUrl,
+        sidecarEvaluateToken,
         skip: ["/healthz"],
       }),
     );

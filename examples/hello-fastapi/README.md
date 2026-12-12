@@ -15,7 +15,8 @@ same local sidecar model.
 - `GET /hello` is allowed and returns a receipt header
 - `POST /echo` is denied without a capability token
 - `POST /echo` succeeds with a trust-issued capability token and a receipt header
-- the app talks to a real local Chio sidecar over `/chio/evaluate`
+- the app talks to a real local Chio sidecar over `/chio/evaluate`, with the
+  sidecar's evaluate credential
 - the smoke flow lists persisted receipts from the sidecar SQLite store
 
 ## Files
@@ -39,6 +40,13 @@ Start the app only:
 ```bash
 ./run.sh
 ```
+
+The sidecar requires its evaluate credential on `/chio/evaluate` and
+`/chio/verify`. Set `CHIO_SIDECAR_EVALUATE_TOKEN` for the app to the same value
+the sidecar uses; without it, the middleware denies every evaluated request.
+The app never needs the sidecar control token (`CHIO_SIDECAR_CONTROL_TOKEN`),
+which must be a different value. `smoke.sh` generates both and gives the app
+the evaluate credential only.
 
 Run the full end-to-end smoke flow:
 

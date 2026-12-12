@@ -317,3 +317,38 @@ class TestToolNameMapping:
         with pytest.raises(ChioIACError) as exc_info:
             apply_program()
         assert exc_info.value.subcommand == "apply"
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+
+class TestSidecarEvaluateToken:
+    def test_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return allow_all()
+
+        monkeypatch.setattr("chio_iac.pulumi.ChioClient", _factory)
+
+        @chio_pulumi(
+            capability_id="cap-plan",
+            phase="plan",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token="sidecar-evaluate-test-token",
+        )
+        def program() -> str:
+            return "ok"
+
+        assert program() == "ok"
+        assert built == [
+            (
+                ("http://sidecar.test",),
+                {"evaluate_token": "sidecar-evaluate-test-token"},
+            )
+        ]

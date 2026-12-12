@@ -34,6 +34,13 @@ public class ChioMiddlewareOptions
     public int TimeoutSeconds { get; set; } = 5;
 
     /// <summary>
+    /// Sidecar evaluate credential, sent as <c>Authorization: Bearer &lt;token&gt;</c>
+    /// on <c>/chio/evaluate</c> and <c>/chio/verify</c>. Required: it has no
+    /// default, and without it every request fails closed with 502.
+    /// </summary>
+    public string? SidecarEvaluateToken { get; set; }
+
+    /// <summary>
     /// Custom identity extractor. Defaults to header-based extraction.
     /// </summary>
     public IdentityExtractorDelegate? IdentityExtractor { get; set; }
@@ -70,7 +77,11 @@ public class ChioProtectMiddleware
     {
         _next = next;
         _options = options.Value;
-        _client = new ChioSidecarClient(_options.SidecarUrl, _options.TimeoutSeconds);
+        _client = new ChioSidecarClient(
+            _options.SidecarUrl,
+            _options.TimeoutSeconds,
+            _options.SidecarEvaluateToken
+        );
         _identityExtractor = _options.IdentityExtractor ?? ChioIdentityExtractor.DefaultExtract;
         _routeResolver = _options.RouteResolver ?? ((_, path) => path);
         _logger = logger;

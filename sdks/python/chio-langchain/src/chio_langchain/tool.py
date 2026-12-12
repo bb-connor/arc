@@ -13,6 +13,7 @@ Usage::
     toolkit = ChioToolkit(
         capability_id="cap-123",
         sidecar_url="http://127.0.0.1:9090",
+        sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
     )
     tools = await toolkit.get_tools()
     # tools is a list of LangChain Tool objects
@@ -43,6 +44,12 @@ class ChioTool(BaseTool):
     server_id: str = ""
     capability_id: str = ""
     sidecar_url: str = "http://127.0.0.1:9090"
+    # The sidecar's evaluate credential, sent on advisory evaluation and
+    # receipt verification. Without it every invocation fails closed before
+    # the sidecar is called.
+    sidecar_evaluate_token: str | None = Field(
+        default=None, repr=False, exclude=True
+    )
 
     # Store the input schema JSON from the manifest
     input_schema_def: dict[str, Any] = Field(default_factory=dict)
@@ -91,7 +98,9 @@ class ChioTool(BaseTool):
         recorded_args = redact_args(
             self.name, kwargs, policy=self.redaction_policy
         )
-        async with ChioClient(self.sidecar_url) as client:
+        async with ChioClient(
+            self.sidecar_url, evaluate_token=self.sidecar_evaluate_token
+        ) as client:
             try:
                 receipt = await client.evaluate_tool_call_advisory(
                     capability_id=self.capability_id,
@@ -143,6 +152,10 @@ class ChioToolkit:
         Chio capability token ID presented during advisory evaluation.
     sidecar_url:
         Base URL of the Chio sidecar (default ``http://127.0.0.1:9090``).
+    sidecar_evaluate_token:
+        The sidecar's evaluate credential, given to every tool this toolkit
+        creates. No default: without it every invocation fails closed before
+        the sidecar is called.
     """
 
     def __init__(
@@ -150,10 +163,12 @@ class ChioToolkit:
         capability_id: str,
         sidecar_url: str = "http://127.0.0.1:9090",
         *,
+        sidecar_evaluate_token: str | None = None,
         redaction_policy: RedactionPolicy | None = None,
     ) -> None:
         self._capability_id = capability_id
         self._sidecar_url = sidecar_url
+        self._sidecar_evaluate_token = sidecar_evaluate_token
         self._redaction_policy = (
             redaction_policy
             if redaction_policy is not None
@@ -188,6 +203,7 @@ class ChioToolkit:
                     server_id=sid,
                     capability_id=self._capability_id,
                     sidecar_url=self._sidecar_url,
+                    sidecar_evaluate_token=self._sidecar_evaluate_token,
                     input_schema_def=tool_def.get("input_schema", {}),
                     redaction_policy=self._redaction_policy,
                 )
@@ -214,6 +230,7 @@ class ChioToolkit:
             server_id=server_id,
             capability_id=self._capability_id,
             sidecar_url=self._sidecar_url,
+            sidecar_evaluate_token=self._sidecar_evaluate_token,
             input_schema_def=input_schema or {},
             redaction_policy=self._redaction_policy,
         )

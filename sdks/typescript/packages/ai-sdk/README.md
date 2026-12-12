@@ -115,7 +115,7 @@ because Chio cannot mediate execution that happens outside this process.
 | `execute`         | `(input, options) => T`               | Required. Underlying tool implementation; called when Chio allows the call. |
 | `scope`           | `ChioToolScope`                        | Chio evaluation binding (`toolServer`, `toolName`, `capabilityToken`, ...). |
 | `client`          | `ChioClient`                           | Optional shared client.                                                 |
-| `clientOptions`   | `ChioClientOptions`                    | Inline client options (`sidecarUrl`, `timeoutMs`, `fetch`, `debug`).    |
+| `clientOptions`   | `ChioClientOptions`                    | Inline client options (`sidecarUrl`, `sidecarEvaluateToken`, `timeoutMs`, `fetch`, `debug`). |
 | `debug`           | `(message, data?) => void`            | Optional debug hook; the wrapper never writes to stdout.                |
 | `resolveCapabilityToken` | `(capabilityId) => token`       | Optional resolver when `scope.capabilityId` is only an indirection key. |
 | `streaming`       | `boolean`                             | Treat `execute` as a streaming generator. Defaults to native async generator detection. |
@@ -144,6 +144,13 @@ Minimal HTTP client for `POST /chio/evaluate`. Can be shared across many
 canonical `EvaluateResponse { verdict, receipt, evidence }` shape and
 normalizes it into the `ChioReceipt` API. Other response shapes, including the
 Lambda evaluator's `{ receipt_id, decision }`, are rejected.
+
+The sidecar requires its evaluate credential on `/chio/evaluate` and
+`/chio/verify`. Pass it as `sidecarEvaluateToken` in `ChioClientOptions`; the
+client sends it as `Authorization: Bearer <token>`. It has no default and is not
+read from the environment. When it is unset or blank, `evaluateToolCall` and
+`verifyReceipt` throw `ChioClientError` with code
+`sidecar_evaluate_token_missing` before any request is made.
 
 ## License
 

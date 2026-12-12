@@ -14,7 +14,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from chio_sdk.client import ChioClient
+from chio_sdk.errors import ChioValidationError
 from chio_sdk.testing import MockChioClient, MockVerdict, allow_all, deny_all
 
 from chio_iac import (
@@ -532,3 +535,125 @@ class TestInputValidation:
             chio_client=chio,
         )
         assert result.resource_types == ["aws_s3_bucket"]
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class TestSidecarEvaluateToken:
+    async def test_minted_client_receives_sidecar_evaluate_token(
+        self,
+        recorder: _Recorder,
+        fake_terraform_binary: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return allow_all()
+
+        monkeypatch.setattr(terraform_module, "ChioClient", _factory)
+        recorder.show_json = _tf_plan(
+            ("aws_db_instance", ["create"], "aws_db_instance.primary"),
+        )
+
+        result = await run_terraform(
+            "plan",
+            capability_id="cap-plan",
+            working_dir=tmp_path,
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+
+        assert result.returncode == 0
+        assert built == [
+            (("http://sidecar.test",), {"evaluate_token": EVALUATE_TOKEN})
+        ]
+
+    async def test_minted_client_without_token_fails_before_any_request(
+        self,
+        recorder: _Recorder,
+        fake_terraform_binary: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(500)
+
+        def _factory(*args: Any, **kwargs: Any) -> ChioClient:
+            client = ChioClient(*args, **kwargs)
+            client._http = httpx.AsyncClient(
+                base_url="http://sidecar.test",
+                transport=httpx.MockTransport(_handler),
+            )
+            return client
+
+        monkeypatch.setattr(terraform_module, "ChioClient", _factory)
+
+        with pytest.raises(ChioValidationError, match="evaluate_token"):
+            await run_terraform(
+                "plan",
+                capability_id="cap-plan",
+                working_dir=tmp_path,
+                sidecar_url="http://sidecar.test",
+            )
+
+        assert requests == []
+        assert recorder.calls == []
+
+
+class TestCliEvaluateToken:
+    def test_cli_passes_env_evaluate_token_explicitly(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from chio_iac import __main__ as cli
+
+        seen: list[dict[str, Any]] = []
+
+        async def _fake_run_terraform(*_args: Any, **kwargs: Any) -> Any:
+            seen.append(kwargs)
+            raise ChioIACConfigError("stop after capture")
+
+        monkeypatch.setattr(cli, "run_terraform", _fake_run_terraform)
+        monkeypatch.setenv(cli.SIDECAR_EVALUATE_TOKEN_ENV, EVALUATE_TOKEN)
+
+        assert cli.main(["terraform", "--capability-id", "cap-plan", "plan"]) == 3
+        assert seen[0]["sidecar_evaluate_token"] == EVALUATE_TOKEN
+
+    def test_cli_without_env_token_exits_with_config_error(
+        self,
+        recorder: _Recorder,
+        fake_terraform_binary: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from chio_iac import __main__ as cli
+
+        monkeypatch.delenv(cli.SIDECAR_EVALUATE_TOKEN_ENV, raising=False)
+
+        code = cli.main(
+            [
+                "terraform",
+                "--capability-id",
+                "cap-plan",
+                "--working-dir",
+                str(tmp_path),
+                "--sidecar-url",
+                "http://127.0.0.1:9",
+                "plan",
+            ]
+        )
+
+        assert code == 3
+        assert cli.SIDECAR_EVALUATE_TOKEN_ENV in capsys.readouterr().err
+        assert recorder.calls == []

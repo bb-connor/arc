@@ -165,6 +165,7 @@ fn service_clock_is_shared_by_durable_admission_and_configured_budget_owners(
         receipt_db: None,
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
+        sidecar_evaluate_token: None,
         dpop_replay_authority: None,
         receipt_retention: None,
         signer_seed_file: None,

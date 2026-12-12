@@ -16,6 +16,8 @@ async fn post_original_json(state: Arc<ProxyState>, uri: &str, body: String) -> 
         .header("content-type", "application/json");
     if uri == "/v1/reconcile" {
         builder = builder.header("authorization", format!("Bearer {MEDIATED_CONTROL_TOKEN}"));
+    } else if uri == "/v1/evaluate" {
+        builder = builder.header("authorization", format!("Bearer {MEDIATED_EVALUATE_TOKEN}"));
     }
     let request = with_loopback_peer(builder.body(Body::from(body)).test_unwrap());
     build_app(state).oneshot(request).await.test_unwrap()

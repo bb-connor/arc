@@ -388,6 +388,7 @@ public static class ChioErrorCodes
     public const string EvaluationFailed = "chio_evaluation_failed";
     public const string InvalidReceipt = "chio_invalid_receipt";
     public const string Timeout = "chio_timeout";
+    public const string SidecarEvaluateTokenMissing = "chio_sidecar_evaluate_token_missing";
 }
 
 public static class ChioContextKeys

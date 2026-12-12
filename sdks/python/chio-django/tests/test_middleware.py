@@ -181,6 +181,56 @@ class TestMiddlewareSidecarDown(TestCase):
 
         assert response.status_code == 503
 
+class TestMiddlewareEvaluateCredential(TestCase):
+    @patch("chio_django.middleware.httpx.post")
+    def test_evaluate_and_verify_send_evaluate_credential(self, mock_post: MagicMock) -> None:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "verdict": {"verdict": "allow"},
+            "receipt": _allow_http_receipt("receipt-cred"),
+        }
+        verify_resp = MagicMock()
+        verify_resp.status_code = 200
+        verify_resp.json.return_value = _verify_report(True)
+        mock_post.side_effect = [mock_resp, verify_resp]
+
+        mw = ChioDjangoMiddleware(lambda request: JsonResponse({"status": "ok"}))
+        request = RequestFactory().get(
+            "/protected", HTTP_X_CHIO_CAPABILITY='{"id":"cap-1"}'
+        )
+        response = mw(request)
+
+        assert response.status_code == 200
+        evaluate_call, verify_call = mock_post.call_args_list
+        assert evaluate_call.args[0].endswith("/chio/evaluate")
+        assert evaluate_call.kwargs["headers"] == {
+            "Authorization": "Bearer django-test-evaluate-credential",
+            "X-Chio-Capability": '{"id":"cap-1"}',
+        }
+        assert verify_call.args[0].endswith("/chio/verify")
+        assert verify_call.kwargs["headers"] == {
+            "Authorization": "Bearer django-test-evaluate-credential",
+        }
+
+    @patch("chio_django.middleware.httpx.post")
+    def test_missing_evaluate_token_fails_closed_before_sidecar_call(
+        self, mock_post: MagicMock
+    ) -> None:
+        for token in (None, "", "   "):
+            with self.subTest(token=token), override_settings(
+                CHIO_SIDECAR_EVALUATE_TOKEN=token
+            ):
+                mw = ChioDjangoMiddleware(
+                    lambda request: JsonResponse({"status": "ok"})
+                )
+                response = mw(RequestFactory().get("/protected"))
+                assert response.status_code == 503
+                body = json.loads(response.content)
+                assert body["error"]["code"] == "CHIO_SIDECAR_UNAVAILABLE"
+        mock_post.assert_not_called()
+
+
 class TestMiddlewareReceiptVerification(TestCase):
     @patch("chio_django.middleware.httpx.post")
     def test_legacy_valid_true_fails_closed(self, mock_post: MagicMock) -> None:

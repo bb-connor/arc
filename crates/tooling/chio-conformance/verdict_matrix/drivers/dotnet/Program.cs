@@ -17,12 +17,19 @@
 // sidecar URL is set every scenario is reported as unsupported with a
 // diagnostic that names the missing variable, because the dotnet SDK has no
 // in-process kernel and therefore no verdict it can honestly emit on its own.
+//
+// Evaluate credential: /chio/evaluate requires the sidecar evaluate
+// credential (the sidecar's CHIO_SIDECAR_EVALUATE_TOKEN value). RunDriver takes
+// it as a parameter and sends it as "Authorization: Bearer <token>". When a
+// sidecar URL is set but the credential is empty, every evaluated scenario
+// fails before any request with a diagnostic that names the variable.
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -59,6 +66,7 @@ public static class Driver
     public const string UnderlyingDriver = "rust-kernel";
     private const string SidecarEnv = "CHIO_VERDICT_MATRIX_SIDECAR_URL";
     private const string SidecarFallbackEnv = "CHIO_SIDECAR_URL";
+    public const string EvaluateTokenEnv = "CHIO_SIDECAR_EVALUATE_TOKEN";
     private const string ScenarioSchema = "chio.verdict-matrix.scenario.v1";
     private const string MatrixServerId = "verdict-matrix";
     private const string ReasonNone = "urn:chio:error:none";
@@ -309,13 +317,20 @@ public static class Driver
             _ => ReasonKernelInternal,
         };
 
-    private static ScenarioOutcome EvaluateScenario(
+    public static ScenarioOutcome EvaluateScenario(
         HttpClient client,
         string baseUrl,
+        string? evaluateToken,
         string scenarioId,
         VerdictTuple expected,
         JsonElement script)
     {
+        if (string.IsNullOrWhiteSpace(evaluateToken))
+        {
+            return new ScenarioOutcome(scenarioId, "fail", expected, null,
+                $"set {EvaluateTokenEnv} to the sidecar evaluate credential; "
+                + "/chio/evaluate refuses requests without it");
+        }
         try
         {
             var body = ScenarioToHttpRequest(scenarioId, script);
@@ -325,6 +340,7 @@ public static class Driver
                 Content = content,
             };
             message.Headers.TryAddWithoutValidation("x-chio-capability", CapabilityTokenFor(scenarioId, script));
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", evaluateToken.Trim());
             using var response = client.Send(message);
             var responseBody = new StreamReader(response.Content.ReadAsStream()).ReadToEnd();
             if (!response.IsSuccessStatusCode)
@@ -354,7 +370,7 @@ public static class Driver
         && left.ReasonCode == right.ReasonCode
         && left.ScopeSet.SequenceEqual(right.ScopeSet);
 
-    public static DriverReport RunDriver(string scenarioRoot, string? sidecarUrl)
+    public static DriverReport RunDriver(string scenarioRoot, string? sidecarUrl, string? evaluateToken)
     {
         var scenarios = LoadScenarios(scenarioRoot);
         var sidecar = string.IsNullOrWhiteSpace(sidecarUrl) ? null : sidecarUrl.Trim().TrimEnd('/');
@@ -398,7 +414,7 @@ public static class Driver
                 var script = scenario.TryGetProperty("script", out var scriptEl)
                     ? scriptEl
                     : default;
-                outcomes.Add(EvaluateScenario(client, sidecar, id, expected, script));
+                outcomes.Add(EvaluateScenario(client, sidecar, evaluateToken, id, expected, script));
             }
             return new DriverReport(
                 Driver: DriverName,
@@ -419,6 +435,76 @@ public static class Driver
 
 public sealed class DriverTests
 {
+    private const string TestEvaluateToken = "test-sidecar-evaluate-token";
+
+    private static int GetFreePort()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static JsonElement ReadScript() =>
+        JsonDocument.Parse(
+            "{\"operation\":\"tool.call\",\"tool\":\"files.read\",\"input_json\":\"{}\","
+            + "\"capability_scopes\":[\"tool:read\"]}").RootElement.Clone();
+
+    [Fact]
+    public async Task EvaluateScenarioSendsEvaluateCredential()
+    {
+        var port = GetFreePort();
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+
+        var observed = "";
+        var sidecarTask = Task.Run(async () =>
+        {
+            var ctx = await listener.GetContextAsync();
+            observed = ctx.Request.Headers["Authorization"] ?? "";
+            var bytes = Encoding.UTF8.GetBytes(
+                "{\"verdict\":{\"verdict\":\"allow\"},\"receipt\":{\"metadata\":{\"verdict_matrix\":"
+                + "{\"reason_code\":\"urn:chio:error:none\",\"scope_set\":[\"tool:read\"]}}}}");
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentType = "application/json";
+            await ctx.Response.OutputStream.WriteAsync(bytes);
+            ctx.Response.Close();
+        });
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var expected = new VerdictTuple("allow", "urn:chio:error:none", new[] { "tool:read" });
+        var outcome = Driver.EvaluateScenario(
+            client, $"http://127.0.0.1:{port}", TestEvaluateToken, "credential-001", expected, ReadScript());
+        await sidecarTask;
+
+        Assert.Equal("pass", outcome.Status);
+        Assert.Equal($"Bearer {TestEvaluateToken}", observed);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void EvaluateScenarioFailsWithoutEvaluateTokenBeforeAnyRequest(string? token)
+    {
+        var port = GetFreePort();
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        var contextTask = listener.GetContextAsync();
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var expected = new VerdictTuple("allow", "urn:chio:error:none", new[] { "tool:read" });
+        var outcome = Driver.EvaluateScenario(
+            client, $"http://127.0.0.1:{port}", token, "credential-002", expected, ReadScript());
+
+        Assert.Equal("fail", outcome.Status);
+        Assert.Contains(Driver.EvaluateTokenEnv, outcome.Diagnostic ?? string.Empty);
+        Assert.False(contextTask.IsCompleted);
+    }
+
     [Fact]
     public void DriverNameIsStable()
     {
@@ -448,7 +534,7 @@ public sealed class DriverTests
             // corpus is not co-located.
             return;
         }
-        var report = Driver.RunDriver(root, sidecarUrl: null);
+        var report = Driver.RunDriver(root, sidecarUrl: null, evaluateToken: null);
         Assert.Equal("dotnet-sdk", report.Driver);
         Assert.True(report.Total > 0);
         Assert.Equal(report.Total, report.Unsupported);
@@ -470,7 +556,7 @@ public sealed class DriverTests
         {
             return;
         }
-        var report = Driver.RunDriver(root, sidecarUrl: "http://127.0.0.1:1");
+        var report = Driver.RunDriver(root, sidecarUrl: "http://127.0.0.1:1", evaluateToken: TestEvaluateToken);
         Assert.True(report.Total > 0);
         Assert.Equal(0, report.Unsupported);
         Assert.Equal(0, report.Passed);

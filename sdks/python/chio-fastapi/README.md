@@ -18,10 +18,20 @@ The package depends on `chio-sdk-python`, `chio-asgi`, and `fastapi`.
 ## Quickstart
 
 ```python
+import os
+
 from fastapi import FastAPI, Request
 from chio_fastapi import chio_requires
+from chio_fastapi.dependencies import set_chio_client
+from chio_sdk.client import ChioClient
 
 app = FastAPI()
+set_chio_client(
+    ChioClient(
+        "http://127.0.0.1:9090",
+        evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+    )
+)
 
 
 @app.post("/search")
@@ -52,6 +62,11 @@ error response.
 Enforcement fails closed: a missing capability, a deny verdict, or an
 unreachable sidecar results in a denial response rather than letting the
 request through.
+
+The decorators call the sidecar's evaluate-class routes (`/chio/evaluate` and
+`/chio/verify`), which require the sidecar's evaluate credential. Give the
+client the evaluate credential only, never the sidecar control token. Without
+it, every evaluated request is denied before the sidecar is called.
 
 ## License
 

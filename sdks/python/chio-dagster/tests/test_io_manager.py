@@ -335,3 +335,40 @@ class TestAdapterIntegration:
         )
         adapter = manager.as_io_manager()
         assert isinstance(adapter, DagsterIOManager)
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+
+class TestSidecarEvaluateToken:
+    def test_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return allow_all()
+
+        monkeypatch.setattr("chio_dagster.io_manager.ChioClient", _factory)
+        inner = _FakeInnerManager()
+        manager = ChioIOManager(
+            inner,
+            capability_id="cap-1",
+            tool_server="chio_data",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token="sidecar-evaluate-test-token",
+        )
+        context = _FakeOutputContext(asset_key=_FakeAssetKey("my_asset"))
+
+        manager.handle_output(context, {"hello": "world"})
+
+        assert inner.written == [(context, {"hello": "world"})]
+        assert built == [
+            (
+                ("http://sidecar.test",),
+                {"evaluate_token": "sidecar-evaluate-test-token"},
+            )
+        ]

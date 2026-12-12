@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
         ChioASGIMiddleware,
         config=ChioASGIConfig(
             sidecar_url=sidecar_url,
+            sidecar_evaluate_token=os.environ.get("CHIO_SIDECAR_EVALUATE_TOKEN"),
             exclude_paths=frozenset({"/health"}),
         ),
     )

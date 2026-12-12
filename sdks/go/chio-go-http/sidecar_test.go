@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,6 +16,7 @@ import (
 const (
 	authorizedReceiptID   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	authorizedContentHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	testEvaluateToken     = "test-sidecar-evaluate-token"
 )
 
 // verifyServer returns a test server whose /chio/verify endpoint replies with
@@ -73,7 +75,7 @@ func TestVerifyReceipt_Success(t *testing.T) {
 	srv := verifyServer(t, http.StatusOK, verifyReceiptBody(true, true))
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -89,7 +91,7 @@ func TestVerifyReceipt_InvalidReceiptValidFalse(t *testing.T) {
 	srv := verifyServer(t, http.StatusOK, verifyReceiptBody(false, false))
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -118,7 +120,7 @@ func TestEvaluate_VerifiesAllowReceiptBeforeReturning(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	result, err := client.Evaluate(context.Background(), ChioHTTPRequest{
 		RequestID:    "req-1",
 		Method:       "GET",
@@ -155,7 +157,7 @@ func TestEvaluate_RejectsUnverifiedAllowReceipt(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	_, err := client.Evaluate(context.Background(), ChioHTTPRequest{
 		RequestID:    "req-1",
 		Method:       "GET",
@@ -192,7 +194,7 @@ func TestEvaluate_RejectsVerifierWithoutFullAuthorityTuple(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	_, err := client.Evaluate(context.Background(), ChioHTTPRequest{
 		RequestID:    "req-1",
 		Method:       "GET",
@@ -214,7 +216,7 @@ func TestVerifyReceipt_Non200ValidFalseClassifiedAsInvalidReceipt(t *testing.T) 
 	srv := verifyServer(t, http.StatusUnprocessableEntity, map[string]bool{"valid": false})
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if verification.OK {
 		t.Fatalf("expected valid=false on definitive invalid receipt verdict")
@@ -235,7 +237,7 @@ func TestVerifyReceipt_Non200InvalidReceiptErrorClassifiedAsInvalidReceipt(t *te
 	srv := verifyServer(t, http.StatusUnprocessableEntity, map[string]string{"error": ErrInvalidReceipt})
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if verification.OK {
 		t.Fatalf("expected valid=false on definitive invalid receipt error")
@@ -265,7 +267,7 @@ func TestVerifyReceipt_NonVerdictFourXXClassifiedAsEvaluationFailed(t *testing.T
 			srv := verifyServer(t, status, map[string]string{"error": "bad receipt"})
 			defer srv.Close()
 
-			client := NewSidecarClient(srv.URL, 5)
+			client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 			verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 			if verification.OK {
 				t.Fatalf("expected valid=false on %d", status)
@@ -297,7 +299,7 @@ func TestVerifyReceipt_NonVerdictUnavailableStatusesClassifiedAsSidecarUnavailab
 			srv := verifyServer(t, status, map[string]string{"error": "sidecar unavailable"})
 			defer srv.Close()
 
-			client := NewSidecarClient(srv.URL, 5)
+			client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 			verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 			if verification.OK {
 				t.Fatalf("expected valid=false on %d", status)
@@ -329,7 +331,7 @@ func TestVerifyReceipt_FiveXXClassifiedAsSidecarUnavailable(t *testing.T) {
 			srv := verifyServer(t, status, nil)
 			defer srv.Close()
 
-			client := NewSidecarClient(srv.URL, 5)
+			client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 			verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 			if verification.OK {
 				t.Fatalf("expected valid=false on %d", status)
@@ -352,7 +354,7 @@ func TestVerifyReceipt_RequestTimeout408ClassifiedAsSidecarUnavailable(t *testin
 	srv := verifyServer(t, http.StatusRequestTimeout, nil)
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if verification.OK {
 		t.Fatalf("expected valid=false on 408")
@@ -369,7 +371,7 @@ func TestVerifyReceipt_RequestTimeout408ClassifiedAsSidecarUnavailable(t *testin
 func TestVerifyReceipt_TransportError(t *testing.T) {
 	// Point the client at an address that is not listening to force a
 	// transport-level failure (connection refused).
-	client := NewSidecarClient("http://127.0.0.1:1", 1)
+	client := NewSidecarClient("http://127.0.0.1:1", 1, testEvaluateToken)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -404,7 +406,7 @@ func TestVerifyReceipt_BodyReadFailureClassifiedAsSidecarUnreachable(t *testing.
 		_, _ = fmt.Fprint(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{\"valid\":")
 	}()
 
-	client := NewSidecarClient("http://"+ln.Addr().String(), 5)
+	client := NewSidecarClient("http://"+ln.Addr().String(), 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	<-done
 	if verification.OK {
@@ -431,7 +433,7 @@ func TestVerifyReceipt_BodyReadTimeoutClassifiedAsSidecarUnreachable(t *testing.
 	}))
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	client.client.Timeout = 25 * time.Millisecond
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if verification.OK {
@@ -450,7 +452,7 @@ func TestVerifyReceipt_MissingValidFieldClassifiedAsProtocolError(t *testing.T) 
 	srv := verifyServer(t, http.StatusOK, map[string]string{"status": "ok"})
 	defer srv.Close()
 
-	client := NewSidecarClient(srv.URL, 5)
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
 	verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
 	if verification.OK {
 		t.Fatalf("expected valid=false on malformed verify response")
@@ -464,5 +466,150 @@ func TestVerifyReceipt_MissingValidFieldClassifiedAsProtocolError(t *testing.T) 
 	}
 	if sErr.Code != ErrEvaluationFailed {
 		t.Fatalf("expected %q for malformed verify response, got %q", ErrEvaluationFailed, sErr.Code)
+	}
+}
+
+func testEvaluateRequest() ChioHTTPRequest {
+	return ChioHTTPRequest{
+		RequestID:    "req-1",
+		Method:       "GET",
+		RoutePattern: "/pets",
+		Path:         "/pets",
+		Caller:       CallerIdentity{Subject: "test", AuthMethod: AuthMethod{Method: "anonymous"}},
+		Timestamp:    time.Now().Unix(),
+	}
+}
+
+func TestEvaluateSendsEvaluateCredential(t *testing.T) {
+	observed := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		observed[r.URL.Path] = r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/chio/evaluate":
+			_ = json.NewEncoder(w).Encode(EvaluateResponse{
+				Verdict:  Verdict{Verdict: "allow"},
+				Receipt:  authorizedTestReceipt("req-1"),
+				Evidence: []GuardEvidence{},
+			})
+		case "/chio/verify":
+			writeVerifyResponse(w, true)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
+	if _, err := client.Evaluate(context.Background(), testEvaluateRequest(), ""); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := "Bearer " + testEvaluateToken
+	if got := observed["/chio/evaluate"]; got != want {
+		t.Fatalf("expected /chio/evaluate Authorization %q, got %q", want, got)
+	}
+	if got := observed["/chio/verify"]; got != want {
+		t.Fatalf("expected /chio/verify Authorization %q, got %q", want, got)
+	}
+}
+
+func TestVerifySendsEvaluateCredential(t *testing.T) {
+	observed := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chio/verify" {
+			http.NotFound(w, r)
+			return
+		}
+		observed = r.Header.Get("Authorization")
+		writeVerifyResponse(w, true)
+	}))
+	defer srv.Close()
+
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
+	if _, err := client.VerifyReceipt(context.Background(), HTTPReceipt{}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := "Bearer " + testEvaluateToken; observed != want {
+		t.Fatalf("expected Authorization %q, got %q", want, observed)
+	}
+}
+
+func assertEvaluateTokenMissing(t *testing.T, err error) {
+	t.Helper()
+	var sErr *SidecarError
+	if !errors.As(err, &sErr) {
+		t.Fatalf("expected *SidecarError, got %T: %v", err, err)
+	}
+	if sErr.Code != ErrSidecarEvaluateTokenMissing {
+		t.Fatalf("expected %q, got %q", ErrSidecarEvaluateTokenMissing, sErr.Code)
+	}
+	if !strings.Contains(sErr.Message, "WithSidecarEvaluateToken") {
+		t.Fatalf("expected error to name WithSidecarEvaluateToken, got %q", sErr.Message)
+	}
+}
+
+func TestEvaluateFailsWithoutEvaluateTokenBeforeAnyRequest(t *testing.T) {
+	for _, token := range []string{"", "   "} {
+		requests := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+
+		client := NewSidecarClient(srv.URL, 5, token)
+		result, err := client.Evaluate(context.Background(), testEvaluateRequest(), "")
+		srv.Close()
+		if result != nil {
+			t.Fatalf("expected no result, got %#v", result)
+		}
+		assertEvaluateTokenMissing(t, err)
+		if requests != 0 {
+			t.Fatalf("expected no request to the sidecar, got %d", requests)
+		}
+	}
+}
+
+func TestVerifyFailsWithoutEvaluateTokenBeforeAnyRequest(t *testing.T) {
+	for _, token := range []string{"", "   "} {
+		requests := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+
+		client := NewSidecarClient(srv.URL, 5, token)
+		verification, err := client.VerifyReceipt(context.Background(), HTTPReceipt{})
+		srv.Close()
+		if verification.OK {
+			t.Fatalf("expected no verification result")
+		}
+		assertEvaluateTokenMissing(t, err)
+		if requests != 0 {
+			t.Fatalf("expected no request to the sidecar, got %d", requests)
+		}
+	}
+}
+
+func TestHealthSendsNoCredential(t *testing.T) {
+	observed := "unset"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chio/health" {
+			http.NotFound(w, r)
+			return
+		}
+		observed = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	client := NewSidecarClient(srv.URL, 5, testEvaluateToken)
+	healthy, err := client.HealthCheck(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !healthy {
+		t.Fatalf("expected healthy sidecar")
+	}
+	if observed != "" {
+		t.Fatalf("expected no Authorization header on /chio/health, got %q", observed)
 	}
 }

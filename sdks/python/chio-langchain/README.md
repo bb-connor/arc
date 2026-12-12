@@ -22,6 +22,8 @@ The package depends on `chio-sdk-python`, `chio-adapter-base`, and
 Discover the tools associated with a capability and hand them to an agent:
 
 ```python
+import os
+
 from chio_langchain import ChioToolkit
 
 
@@ -29,6 +31,7 @@ async def build_tools() -> list:
     toolkit = ChioToolkit(
         capability_id="cap-123",
         sidecar_url="http://127.0.0.1:9090",
+        sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
     )
     # Fetch tool definitions from the sidecar and wrap them.
     return await toolkit.get_tools(server_id="search-srv")
@@ -51,6 +54,11 @@ tool = toolkit.create_tool(
   `create_tool(...)` to declare one explicitly.
 - `ChioTool` -- a LangChain `BaseTool` whose invocation is evaluated through
   the sidecar for advisory audit and bound to a capability id.
+
+`sidecar_evaluate_token` is the sidecar's evaluate credential. Each tool sends
+it on advisory evaluation and receipt verification. It has no default: without
+it, every invocation returns a `chio_error` result before the sidecar is
+called.
 
 ## Verified MCP tools
 

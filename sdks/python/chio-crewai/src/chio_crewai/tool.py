@@ -60,6 +60,11 @@ class ChioBaseTool(BaseTool):
         this field on assignment.
     sidecar_url:
         Base URL of the Chio sidecar.
+    sidecar_evaluate_token:
+        The sidecar's evaluate credential, used only when the tool builds
+        its own :class:`ChioClient` (no ``chio_client`` given or bound).
+        No default: without it every invocation fails closed before the
+        sidecar is called. Excluded from ``repr`` and ``model_dump``.
     chio_client:
         Optional pre-built :class:`chio_sdk.ChioClient` (or
         ``MockChioClient``) to use instead of constructing one per call.
@@ -85,6 +90,9 @@ class ChioBaseTool(BaseTool):
     server_id: str = ""
     capability_id: str = ""
     sidecar_url: str = "http://127.0.0.1:9090"
+    sidecar_evaluate_token: str | None = Field(
+        default=None, repr=False, exclude=True
+    )
     scope: ChioScope | None = None
 
     # Implementation + runtime collaborators are kept in private attrs so
@@ -229,7 +237,9 @@ class ChioBaseTool(BaseTool):
         client = self._chio_client
         owns_client = False
         if client is None:
-            client = ChioClient(self.sidecar_url)
+            client = ChioClient(
+                self.sidecar_url, evaluate_token=self.sidecar_evaluate_token
+            )
             owns_client = True
 
         try:
