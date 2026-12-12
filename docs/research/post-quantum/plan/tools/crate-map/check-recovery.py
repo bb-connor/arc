@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check ARC #2054 CR-2/CR-7 and B3 by reading named Git blobs and the local plan."""
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -80,6 +81,35 @@ def check_disjoint(groups):
     require(sum(map(len, groups)) == len(set().union(*groups)), "overlapping registry homes")
 
 
+MANIFEST = "spec/schemas/MANIFEST.sha256"
+REGISTRY = "spec/schemas/registry.json"
+
+
+def check_manifest(payload, manifest):
+    # Match manifest_text in scripts/gen-signed-artifact-schemas.py. The
+    # self-hash excludes exactly its own line. Hash raw blobs, never a checkout.
+    lines = manifest.decode("utf-8").splitlines(keepends=True)
+    rows = []
+    for line in lines:
+        match = re.fullmatch(r"([a-f0-9]{64})  (spec/schemas/[^\r\n]+)\n", line)
+        require(match, "invalid manifest entry")
+        digest, path = match.groups()
+        rows.append((path, digest))
+    hashes = unique(rows, "manifest path")
+    require(list(hashes) == sorted(hashes), "unsorted manifest")
+    registry_digest = hashlib.sha256(payload).hexdigest()
+    require(hashes.get(REGISTRY) == registry_digest,
+            f"registry manifest mismatch: expected {registry_digest}, got {hashes.get(REGISTRY)}")
+    preimage = "".join(line for line, (path, _) in zip(lines, rows) if path != MANIFEST)
+    require(hashes.get(MANIFEST) == hashlib.sha256(preimage.encode()).hexdigest(),
+            "manifest self-hash mismatch")
+
+
+def blob(ref, path):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "show", f"{ref}:{path}"], cwd=HERE)
+
+
 def read_registry(ref):
     def source(path):
         raw = git("show", f"{ref}:{CORE}{path}")
@@ -130,10 +160,12 @@ def read_registry(ref):
     if ref == PIN:
         require([len(names), *map(len, groups)] == [33, 286, 2, 39, 121, 0], "pin drift")
     require(not missing, "unassigned ids")
-    catalog = json.loads(git("show", f"{ref}:spec/schemas/registry.json"))["artifacts"]
+    payload = blob(ref, REGISTRY)
+    catalog = json.loads(payload)["artifacts"]
     kinds = unique([(item["schema"], item.get("kind")) for item in catalog], "JSON schema")
-    require(unsigned == {k for k, v in kinds.items() if v == "unsigned-body"},
-            "unsigned ids differ between source and JSON")
+    changed = unsigned ^ {k for k, v in kinds.items() if v == "unsigned-body"}
+    require(not changed, f"unsigned ids differ between source and JSON: {sorted(changed)}")
+    check_manifest(payload, blob(ref, MANIFEST))
     frozen_later = ids(source("tests/support/pending_body_freeze.rs"),
                        "PENDING_BODY_FREEZE_IDS", r'\(\s*"([^"]+)"\s*,')
     require(set().union(*groups) - kinds.keys() == frozen_later, "metadata exceptions differ")
@@ -226,6 +258,13 @@ def controls(plan, checkpoint, split):
             return
         raise ValueError("bad control passed " + function.__name__)
 
+    payload, manifest = blob(RECOVERY_PIN, REGISTRY), blob(RECOVERY_PIN, MANIFEST)
+    check_manifest(payload, manifest)
+    reject(check_manifest, payload + b" ", manifest)
+    altered = re.sub(rb"(?m)^[a-f0-9]{64}  spec/schemas/MANIFEST[.]sha256$",
+                     b"0" * 64 + b"  spec/schemas/MANIFEST.sha256", manifest)
+    reject(check_manifest, payload, altered)
+    reject(check_manifest, payload, manifest + manifest.splitlines(keepends=True)[-1])
     example = next(line for line in plan.splitlines() if line.startswith("| `" + AUTH + "`"))
     for before, after in [(PIN[:10], "0000000000"), (RECOVERY_PIN[:10], "badref"),
                           ("36 roles", "35 roles"), ("39 roles", "38 roles"),

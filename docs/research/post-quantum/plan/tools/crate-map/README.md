@@ -25,3 +25,14 @@ signers, missing roles, stale wire names and unexpected schema changes.
 Use isolated commits. Unrelated registry changes fail the comparison. These
 are static source checks. Run compiled registry, resolver and signature
 refusal tests separately.
+
+### Registry provenance regression
+
+The checker also hashes the exact registry blob and verifies the manifest
+self-hash using the generator's sorted rows. It checks the registry row and
+manifest structure only. Other schema file contents still require the full
+schema gate. These comparisons require local access to the named Git objects.
+
+- `--channel-candidate 1301f72200` must fail on missing unsigned-body metadata.
+- `--channel-candidate da59ace017` must fail on the stale registry digest.
+- `--channel-candidate c18fb537ed` must pass both checks and the isolated B3 set comparison.
