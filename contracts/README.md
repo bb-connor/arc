@@ -3,23 +3,37 @@
 This package is the Solidity settlement and anchoring adapter package for
 Chio's official web3 contract family:
 
-- `ChioRootRegistry`
+- `ChioAnchorRegistry`
 - `ChioEscrow`
 - `ChioBondVault`
-- `ChioIdentityRegistry`
 - `ChioPriceResolver`
+- `ChioLmots`, the LM-OTS verifier library
 
-The implementation tightens three contract-shape gaps deliberately:
+`TODO(pq-code)`: specified, not built. Card c2 adds `ChioLmots`. Card c7
+replaces `ChioRootRegistry` with `ChioAnchorRegistry` and deletes
+`ChioIdentityRegistry` and `ChioMerkle`.
 
-1. RFC6962 proof verification needs `leafIndex` and `treeSize`. The reference
-   and prototype interface examples omitted those fields in the public methods,
-   so the contracts add `*Detailed` overloads and make the under-specified
-   methods revert fail closed.
-2. Signature-based escrow release must bind `escrowId`, `settledAmount`, and
+`ChioLmots` verifies one `LMOTS_SHA256_N32_W4` signature (RFC 8554). It
+tracks nothing. One-time use is the caller's rule. The reference contract
+under `src/mocks/` is a test and audit aid. It is not part of the product.
+
+`ChioAnchorRegistry` records the first block time at which a checkpoint
+tuple (`operatorKeyId`, sequence, Merkle root, tree size) was seen. Anyone may
+call `anchor`. A repeat call keeps the first time and does not revert. The
+registry has no admin, no delegates and no sequence check. It gives a root no
+authority: a verifier also needs the ML-DSA-87-signed checkpoint. Inclusion
+proofs are checked off chain.
+
+No contract in this package holds an operator table. No contract contains
+`ecrecover`, EIP-712 code, `permit` or an ERC-1271 call. Every signed
+on-chain message is a Keccak digest with a type hash, the chain id and the
+contract address.
+
+The implementation tightens one contract-shape gap deliberately:
+
+1. Signature-based escrow release must bind `escrowId`, `settledAmount`, and
    chain context into the signed payload. Verifying a bare `receiptHash` would
    leave the amount under-specified.
-3. Root publication supports explicit delegate publishers so Chio can authorize
-   automation or HA anchoring infrastructure without widening operator trust.
 
 The compiled interface artifacts under `contracts/artifacts/interfaces/` are
 also the canonical binding input for `crates/economy/chio-web3-bindings/`. Chio now
@@ -31,6 +45,14 @@ The money-handling boundary is intentionally narrow:
 - `ChioBondVault` locks collateral on-chain and preserves reserve requirement
   metadata from the signed Chio bond artifact for parity checks; it does not
   create a second on-chain reserve ledger.
+- `ChioBondVault` settles each bond once. One LM-OTS-signed settlement
+  carries the whole slash distribution, for up to 16 beneficiaries. Settling
+  moves no tokens. Each beneficiary collects by a separate `claim` call, and
+  the principal collects the remainder by `withdraw`. Anyone may send either
+  call; each pays only the recorded payee. `TODO(pq-code)`: card c3.
+- Pause blocks creation only. Release, settlement, claims and remainder
+  payments always work. Creation consults no registry. `TODO(pq-code)`: card
+  c3.
 - `ChioPriceResolver` is an auxiliary on-chain feed reader for bounded contract
   parity and review. The canonical runtime FX authority remains the off-chain
   `chio-link` receipt-evidence path.
@@ -51,6 +73,15 @@ Compile locally with:
 pnpm --dir contracts install
 pnpm --dir contracts compile
 ```
+
+Run the contract tests and the gas measurement with:
+
+```bash
+pnpm --dir contracts test
+pnpm --dir contracts test:gas
+```
+
+`TODO(pq-code)`: specified, not built. Card c2 adds both commands.
 
 Run the local qualification harness with:
 

@@ -19,14 +19,15 @@ Before enabling a live settlement lane for an operator deployment:
 
 1. Review the bounded runtime profile in
    `docs/standards/CHIO_SETTLE_PROFILE.md`.
-2. Confirm the chain config pins the intended escrow, bond-vault, operator
-   directory, and root-registry contract addresses.
+2. Confirm the chain config pins the intended escrow, bond-vault, and
+   anchor-registry contract addresses. There is no operator directory or
+   identity registry.
 3. Confirm the operator binding certificate still covers `settle` purpose and
    the intended chain scope.
 4. Confirm the settlement token minor-unit decimals and the Chio
    amount-scaling policy still match the deployed token.
 5. Confirm `chio-anchor` is publishing and verifying the same operator
-   namespace and root registry, so settled receipts have anchored inclusion
+   `KeyId` and anchor registry, so settled receipts have anchored inclusion
    evidence.
 6. Run the local qualification commands:
    - `CARGO_TARGET_DIR=target/chio-settle-verify CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 cargo test -p chio-settle -- --test-threads=1`
@@ -75,8 +76,10 @@ Expected behavior:
   contract address
 - the contract accepts exactly one valid LM-OTS signature under the escrow's
   release key and pays only the fixed beneficiary
-- a used release key cannot be re-armed: the release secret store is keyed to
-  the master secret's identity, so a restored backup refuses to sign again
+- a used release key cannot be re-armed by a restored database file: the
+  release secret store is keyed to the master secret's identity and refuses an
+  earlier copy. A whole-volume snapshot restore is not detected, and after any
+  restore every issued and unsigned key is abandoned
 - receipt inclusion under an anchored checkpoint remains Chio evidence for the
   settlement; it is not a second on-chain release path
 
@@ -120,18 +123,26 @@ Recovery:
 
 Expected behavior:
 
-- bond lock, release, impairment, and expiry are explicit transaction paths
-- lifecycle observation distinguishes active, released, impaired, and expired
-  vaults
-- impairment or release remains an operator-controlled action, not an automatic
-  hidden side effect
+- each bond settles once. One LM-OTS-signed settlement carries the whole slash
+  distribution, for up to 16 beneficiaries
+- settlement moves no tokens. Each beneficiary collects its share by a separate
+  claim call, and the principal collects the remainder by withdraw. Anyone may
+  send these calls; each pays only the recorded payee
+- pause blocks bond lock only. Settlement, claims and withdraw always work
+- an unsettled bond returns all collateral to the principal through withdraw
+  after it expires
 
 Recovery:
 
-1. If a bond becomes impaired, stop treating it as healthy collateral and move
-   the case into manual review.
-2. If a bond expires without release, close it through the explicit expiry path
-   rather than mutating local reserve state off-chain.
+1. If a bond is settled with a slash, stop treating the slashed amount as
+   healthy collateral and move the case into manual review.
+2. If a beneficiary's claim reverts, its credit stays recorded. It does not
+   block the other beneficiaries or the principal. Retry the claim once the
+   beneficiary can receive tokens.
+3. If a bond expires unsettled, close it through withdraw rather than
+   mutating local reserve state off-chain.
+
+`TODO(pq-code)`: specified, not built, cards c3 and c4.
 
 ## Custody And Regulated-Role Notes
 

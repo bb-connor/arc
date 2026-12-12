@@ -124,12 +124,10 @@ overlay artifacts parse against the bounded types in `chio-anchor` and
 
 The official package freezes one contract family:
 
-- root registry
+- anchor registry, permissionless, with no admin
 - escrow
 - bond vault
-- identity registry as the only owner-managed mutable contract in the package;
-  it stays mutable because operator registration and key bindings change over
-  time
+- LM-OTS verifier library
 - price resolver as an auxiliary on-chain reference contract only; runtime FX
   authority remains `chio-link`
 
@@ -144,10 +142,13 @@ references:
 This is a reviewable deployment model, not a permissionless contract
 marketplace.
 
-The current package is not uniformly immutable. Four contracts are immutable
-(`root-registry`, `escrow`, `bond-vault`, and `price-resolver`), while the
-identity registry remains owner-managed and mutable by design. Chio does not
-claim proxy-free immutability for every contract surface.
+No contract has an upgrade proxy. No contract holds an operator table: the
+identity registry is deleted and not replaced. The escrow and bond vault
+admins can pause creation, allow tokens and hand over the admin role. Pause
+never blocks release, settlement or a payment call. The price resolver keeps
+its admin. The anchor registry has no admin. `TODO(pq-code)`:
+specified, not built. Cards c3 and c7 build this package; card c6 updates the
+contract package and deployment policy files.
 
 ## Settlement Model
 
@@ -159,8 +160,11 @@ The shipped dispatch and receipt surface claims only what Chio can verify:
 - execution receipts capture observed execution, settlement lifecycle, anchor
   reconciliation, and explicit `chio_link_runtime_v1` oracle evidence when
   cross-currency settlement paths require it
-- Merkle-proof and dual-signature settlement paths are both modeled, but the
-  official examples qualify the Merkle-proof path first
+- each escrow and each bond settles once, on one LM-OTS signature under the
+  release key fixed in its terms ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+  section 14). Settling moves no tokens; each payee collects by a separate
+  claim call that pays only the recorded payee. There is no Merkle-proof or
+  dual-signature settlement path. `TODO(pq-code)`: cards c3 and c4
 - FX-sensitive flows keep oracle provenance as an explicit side artifact rather
   than mutating the original receipt, and the optional `ChioPriceResolver`
   contract remains reference-only for contract-side review
@@ -198,8 +202,8 @@ The shipped boundary also keeps the following residual gaps explicit:
 
 - local qualification is necessary but not sufficient for external
   publication; hosted `CI` and hosted `Release Qualification` remain required
-- the identity registry is the one mutable contract in the official package;
-  the public docs must not describe the entire contract family as immutable
+- no contract checks the operator on chain; the depositor and beneficiary
+  check it through the ML-DSA-87-signed release-key offer
 - `ChioPriceResolver` remains a contract-side reference reader only; receipt-
   side FX authority stays with `chio-link`
 - permissionless operator discovery, unattended mainnet rollout, and ambient

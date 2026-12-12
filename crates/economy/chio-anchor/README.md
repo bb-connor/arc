@@ -1,7 +1,7 @@
 # chio-anchor
 
 `chio-anchor` builds signed checkpoint-ID batches and normalizes checkpoint
-proofs across EVM root registries, Bitcoin OTS, and Solana memo records.
+proofs across the EVM anchor registry, Bitcoin OTS, and Solana memo records.
 It consumes kernel checkpoints and evidence exports, with separate APIs for
 local proof checks, EVM publication, and public-witness verification.
 
@@ -57,8 +57,13 @@ embedded signer key. Callers independently authorize that key.
 policies; use `verify_anchor_batch_with_witness_policy_async` for that route.
 Its stale fallback uses verifier-owned cache times keyed by `batch_body_hash`.
 
-`confirm_root_publication` checks the transaction receipt, matching
-`RootPublished` event, and registry state at the publication block.
+`confirm_root_publication` recomputes the anchor id locally and requires
+`anchoredAt(id)` to be nonzero. An anchor proves only when a root was first
+seen. A verifier also needs the ML-DSA-87-signed checkpoint for that root.
+There are no delegate publishers and no on-chain sequence check. Inclusion is
+verified locally with SHA-256. `TODO(pq-code)`: specified, not built. Card c7
+defines `ChioAnchorRegistry`; the wave 4 card that holds `chio-anchor`
+rewires this module.
 `verify_proof_bundle` checks carried proof material locally; external chain
 observations and finality remain separate inputs.
 

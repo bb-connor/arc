@@ -63,22 +63,23 @@ transactional or prove that a payment occurred.
 | `default` | Yes | Enables `web3`. |
 | `web3` | Yes | Enables the entire crate API and optional ABI, HTTP, cryptographic, and Chio artifact dependencies. |
 
-`--no-default-features` removes all public items. Payment, channel, Solana,
-watchdog, and CCIP helpers share the `web3` gate.
+`--no-default-features` removes all public items. Payment, channel, watchdog,
+and CCIP helpers share the `web3` gate.
 
 ## Guarantees
 
 - `SettlementChainConfig::validate` checks required configuration, evidence
   flags, amount policy, a nonempty trusted kernel key set, and the
   dispatchable pinned-DNS RPC egress contract.
-- `prepare_dual_sign_release` and `prepare_merkle_release` only prepare a
-  release for a receipt whose `kernel_key` is a member of
-  `kernel_authority.trusted_keys`, then verify it.
-- `prepare_solana_settlement` requires a nonempty
-  `SolanaSettlementConfig::kernel_authority`, refuses a receipt whose
-  `kernel_key` is outside it, and accepts only a binding certificate naming
-  that same trusted kernel key.
-  Evidence flags declare integration prerequisites; they do not inspect a store.
+- Release and bond settlement are authorised on chain by one LM-OTS
+  signature under the key fixed in the terms. `chio-web3-release` issues the
+  ML-DSA-87-signed release-key offer, verifies it against a pinned operator
+  `KeyId`, and produces the one release authorisation through the one-time
+  signer of `chio-lms`. There is no dual-signature, Merkle-proof or
+  `ecrecover` release path. Evidence flags declare integration prerequisites;
+  they do not inspect a store. `TODO(pq-code)`: specified, not built. Card c4
+  builds `chio-web3-release`. The card that rewires `chio-settle` to call it
+  is not written yet.
 - `SettlementHook` requires bounded local acceptance, concurrent-call safety,
   receipt-id deduplication across lease versions, and ordered batching by
   `(finalized_at, receipt_id)`. Observations arrive after signing and persistence;
@@ -94,11 +95,7 @@ watchdog, and CCIP helpers share the `web3` gate.
 
 Implemented library surfaces include EVM call preparation/submission,
 finality observation, finding-enforcement verification and publisher contracts,
-channel verification, and payment compatibility artifacts. Solana helpers
-verify carried binding/receipt signatures, check key equality, and prepare
-canonical instruction data. They accept multiple signature algorithms and copy
-the carried signature/key into Ed25519-labeled output. Callers must enforce
-Ed25519 compatibility for the native lane. Preparation provides no broadcast.
+channel verification, and payment compatibility artifacts.
 
 CCIP and watchdog helpers model preparation and reconciliation; they provide
 no scheduler or cross-chain broadcaster. Circle and paymaster helpers evaluate

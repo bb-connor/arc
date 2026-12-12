@@ -2913,7 +2913,9 @@ block: chain, vault contract and id, seller, allocation, the locked, held,
 and slashed amounts in one currency, the block number and hash, the finality
 policy and the observed finality (`finalized`, or a nonzero confirmation
 depth), the observing operator's identity registry record, key hash, and key
-epoch, and the observation time. The block number MUST be nonzero, hashes
+epoch, and the observation time. `TODO(pq-code)`: card c7 deletes the
+identity registry, so the registry record, key hash and key epoch members
+need a replacement. No card fixes it yet. The block number MUST be nonzero, hashes
 MUST be 32 bytes of lowercase hex with an optional `0x` prefix, and
 `held + slashed` MUST NOT exceed `locked`. A signed allocation states what
 was promised; only this snapshot states what the chain held.
@@ -5141,10 +5143,12 @@ capital state without mutating prior signed truth or hiding custody
 assumptions. That surface is now backed locally by one packaged Solidity
 contract family in `contracts/`, one artifact-derived Rust Alloy bindings
 target in `crates/economy/chio-web3-bindings/`, and one bounded local-devnet
-qualification run. Four contracts in that package are immutable; the one
-exception is `IChioIdentityRegistry`, which remains owner-managed and mutable
-for operator registration and key-binding changes. Chio therefore does not
-claim universal immutability for every contract surface in the package.
+qualification run. No contract in that package has an upgrade proxy or an
+operator table. The identity registry is deleted and not replaced. The root
+registry is replaced by the permissionless `ChioAnchorRegistry`, which records
+when a checkpoint root was first seen and gives it no authority
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14.6). `TODO(pq-code)`: specified, not
+built, card c7.
 
 The shipped bounded `chio-link` oracle-runtime surface is explicit rather than
 ambient. It consists of one `chio-link` runtime profile plus a pinned operator
@@ -5174,7 +5178,11 @@ create/release/refund, and bond-vault lifecycle calls; projects chain state
 back into canonical `chio.web3-settlement-execution-receipt.v1` artifacts with
 tiered confirmation and dispute-window policy; preserves reserve requirement
 metadata from signed bond artifacts while only locking collateral on-chain in
-the bond vault. Escrow and bond release is authorised on chain by an LM-OTS
+the bond vault. Each bond settles once, with one signed settlement carrying
+the whole slash distribution. Settling moves no tokens; each payee collects
+by a separate claim call. Pause blocks creation only. Creation consults no
+operator registry. `TODO(pq-code)`: specified, not built, card c3. Escrow and
+bond release is authorised on chain by an LM-OTS
 signature from a single-use key bound off chain by an ML-DSA-87-signed offer
 ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14); `ecrecover`, EIP-712 release
 signing and `permit` are not used. The secp256k1 account that submits a

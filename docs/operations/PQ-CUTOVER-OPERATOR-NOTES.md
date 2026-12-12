@@ -164,7 +164,60 @@ deployment starts clean:
 - **Mobile.** No Chio key is held in a phone's secure hardware. The host
   application supplies a software seed.
 
-## 5. Releases
+## 5. Contracts
+
+This section covers the escrow, bond vault and anchor contracts. The
+normative text is section 14 of the spec. `TODO(pq-code)`: specified, not
+built. Cards c1, c2, c3, c4 and c7 build it.
+
+- **Release keys.** Each escrow and each bond gets its own LM-OTS release
+  key. The key signs one release or one settlement, and nothing else.
+- **The signed offer.** The operator binds each release key with an
+  ML-DSA-87-signed offer. The terms commit to the offer as
+  `releaseKeyOfferDigest`, and name the operator's key as `operatorKeyId`.
+  The chain does not check the offer.
+  - A depositor verifies the offer before funding. It pins the operator
+    `KeyId` from its own configuration.
+  - A beneficiary verifies the offer before performing. It pins the
+    `operatorKeyId` it reads from the terms on chain, and checks that the
+    on-chain terms equal the offered terms.
+- **No operator check on chain.** Creating an escrow or locking a bond does
+  not consult any registry. The depositor's offer check is the only operator
+  check. A depositor that skips it has no other protection.
+- **The release secret store.** The operator keeps one store per master
+  secret. It records each issued key and the one message each key signs. It
+  refuses a database file restored from an earlier copy. A whole-volume
+  snapshot restore is not detected, and after any restore every issued and
+  unsigned key is abandoned. Those escrows and bonds then return their funds
+  after their deadlines. Never restore the store to sign again.
+  `TODO(pq-code)`: the command that abandons unsigned keys, card c1.
+- **Pause.** Pause blocks creation only. Release, settlement and every
+  payment call keep working while the contract is paused.
+- **Bonds settle once.** A bond has one settlement. That settlement carries
+  the whole slash distribution, for up to 16 beneficiaries. A bond can no
+  longer be impaired several times before release.
+- **Payees claim.** Settling moves no tokens. It records what each payee is
+  owed. Each payee then collects by a separate claim call. Anyone may send
+  the call, and it pays only the recorded payee. A payee that cannot receive
+  tokens today does not block anyone else, and can claim later. The
+  depositor or principal collects the remainder by its own call. Update
+  monitoring and reconciliation that expected settlement to move tokens.
+- **Signed messages.** Every on-chain message is a Keccak digest with a type
+  hash, the chain id and the contract address. `ecrecover`, EIP-712 release
+  signing and `permit` are deleted. Approve the token before creating an
+  escrow; there is no permit path. The Solana settlement path is deleted.
+  The `chio-anchor` Solana memo lane stays (boundary register row 2).
+- **Registries.** The identity registry is deleted and not replaced. Remove
+  its address and any operator registration step from deployment
+  configuration. The root registry is replaced by `ChioAnchorRegistry`.
+  Anyone may anchor a checkpoint root there, and a repeat anchor keeps the
+  first time. There are no delegate publishers and no on-chain sequence
+  check. An anchor proves only when a root was first seen. A verifier also
+  needs the ML-DSA-87-signed checkpoint for that root.
+- **New deployment.** The contracts change their interfaces. Deploy the new
+  contract set.
+
+## 6. Releases
 
 Verify a release with `verify-release.sh` and OpenSSL 3.5 or later. It checks
 the builder's ML-DSA-87 signature, the SLH-DSA release seal and the manifest

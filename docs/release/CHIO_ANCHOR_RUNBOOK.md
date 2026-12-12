@@ -20,8 +20,9 @@ Before enabling a live anchoring lane for an operator deployment:
    `docs/standards/CHIO_ANCHOR_DISCOVERY_EXAMPLE.json`.
 2. Confirm the operator binding certificate still covers `anchor` purpose and
    the intended chain scope.
-3. Confirm each EVM lane has the intended operator address, publisher address,
-   and canonical root-registry contract address.
+3. Confirm each EVM lane has the intended operator `KeyId` and canonical
+   `ChioAnchorRegistry` contract address. The sending account is only a
+   transaction sender.
 4. If Bitcoin secondary anchoring is enabled, confirm the configured
    OpenTimestamps calendar list and expected checkpoint aggregation window.
 5. If Solana memo publication is enabled, confirm the intended cluster and the
@@ -36,21 +37,23 @@ Use the EVM lane as the primary anchor path.
 
 Expected behavior:
 
-- publication readiness checks surface the latest checkpoint sequence and
-  whether the current publisher is authorized
-- checkpoint publication fails closed if the next sequence would replay or if
-  the publisher is not authorized
-- confirmation re-reads the stored root entry and rejects metadata drift
+- any account may send `anchor`; the registry authenticates nobody
+- a repeat anchor of the same tuple keeps the first time and does not revert
+- confirmation recomputes the anchor id from the signed checkpoint and requires
+  `anchoredAt(id)` to be nonzero at a finalized block
+- the chain does not order checkpoints; sequencing is the checkpoint log's job
 
 Recovery:
 
-1. If the publisher is unauthorized, fix the operator or delegate binding on
-   the root registry before retrying.
-2. If the checkpoint sequence is stale, reconcile local checkpoint progression
-   against the latest on-chain sequence and publish only the next valid root.
-3. If confirmation mismatches the checkpoint metadata, treat the lane as
-   suspect and stop publication until operator identity and chain state are
-   reconciled.
+1. If an anchor transaction fails, check RPC reachability and the account's
+   gas balance, then resend. A third party that anchored the tuple first does
+   not make the lane fail.
+2. If two roots appear for the same `operatorKeyId` and sequence, treat it as
+   equivocation. Follow the ML-DSA-87-signed checkpoint you hold, and stop
+   publication until the checkpoint log is reconciled.
+
+`TODO(pq-code)`: specified, not built. Card c7 defines `ChioAnchorRegistry`;
+the wave 4 card that holds `chio-anchor` rewires the EVM lane.
 
 ## Bitcoin Secondary Lane
 
@@ -109,8 +112,8 @@ affected lane.
 
 - The operator's `did:chio` identity remains the root discovery and ownership
   anchor.
-- Delegate publishers do not become the owner of a checkpoint root; they only
-  exercise bounded publication authority granted by the operator on the root
-  registry.
+- An anchor gives a root no authority. A root is authentic only when the
+  verifier holds the ML-DSA-87-signed checkpoint for it and the anchor id
+  computed from that checkpoint is on chain.
 - Bitcoin and Solana lanes are secondary evidence surfaces and do not replace
   the primary EVM lane for Chio proof ownership.

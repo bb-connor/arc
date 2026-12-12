@@ -1,27 +1,32 @@
 # chio-web3-bindings
 
 `chio-web3-bindings` packages Alloy call/event types and compiled artifacts for
-Chio's root registry, identity registry, escrow, bond vault, and price resolver.
-The bindings are generated from bundled interface JSON at compile time.
+Chio's anchor registry, escrow, bond vault, price resolver, and LM-OTS verifier
+library. `TODO(pq-code)`: specified, not built. Card c7 replaces the root
+registry with the anchor registry and deletes the identity registry. The
+bindings are generated from bundled interface JSON at compile time.
 Anchor and settlement runtimes use them to encode and decode contract data.
 
 ## Usage
 
-Encode a root-registry read locally with the default `web3` feature:
+Encode an anchor-registry call locally with the default `web3` feature
+(`TODO(pq-code)`: card c7 adds `IChioAnchorRegistry`):
 
 ```rust
-use alloy::{primitives::Address, sol_types::SolCall};
-use chio_web3_bindings::IChioRootRegistry;
+use alloy::{primitives::B256, sol_types::SolCall};
+use chio_web3_bindings::IChioAnchorRegistry;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let call = IChioRootRegistry::getRootCall {
-        operator: Address::from([0x11; 20]),
+    let call = IChioAnchorRegistry::anchorCall {
+        operatorKeyId: B256::from([0x11; 32]),
         checkpointSeq: 42,
+        merkleRoot: B256::from([0x22; 32]),
+        treeSize: 7,
     };
     let encoded = call.abi_encode();
-    let decoded = IChioRootRegistry::getRootCall::abi_decode(&encoded)?;
+    let decoded = IChioAnchorRegistry::anchorCall::abi_decode(&encoded)?;
     assert_eq!(decoded.checkpointSeq, 42);
-    assert_eq!(decoded.operator, call.operator);
+    assert_eq!(decoded.operatorKeyId, call.operatorKeyId);
     Ok(())
 }
 ```
@@ -38,10 +43,10 @@ provider, and chain configuration for an actual call.
 
 ## Guarantees
 
-`interfaces` derives function/event shapes from the five interface artifacts.
-`ChioMerkleProof` converts into each generated proof type for the root registry,
-escrow, and bond vault, preserving audit path and indexes. Conversion performs
-no Merkle verification.
+`interfaces` derives function/event shapes from the interface artifacts. No
+contract takes a Merkle proof, so the crate has no proof conversion. Inclusion
+proofs are checked off chain. `TODO(pq-code)`: cards c3 and c7 delete
+`ChioMerkleProof`.
 
 Artifact tests check nonempty implementation bytecode and recompute its hashes.
 Parity tests compare generated signatures/selectors with interface JSON and

@@ -386,7 +386,9 @@ Rules beside the enum:
   own signing key never signs configuration.
 - FederationIdentity signs the federation policy and the federation
   open-admission policy. Subject signs the two agent passport presentation
-  responses and the passport verifier policy. `TODO(pq-code)`: card a8q makes
+  responses and the passport verifier policy. Subject also signs
+  `chio.key-binding-certificate.v1` and the two release-key offers of
+  section 14.2. `TODO(pq-code)`: card a8q makes
   verifiers of these three policies require configured trusted signer keys;
   today each is checked only against the key it carries.
 - Multi-hop federated issuance is same organization only. Issuance through
@@ -621,12 +623,92 @@ artifact of another suite.
 
 ## 14. On-chain release authorisation
 
-Escrow and bond release is authorised on chain by an LM-OTS signature
-(`LMOTS_SHA256_N32_W4`, RFC 8554 section 4), one key per escrow or bond. The
-key is bound off chain by an ML-DSA-87-signed offer, and the escrow terms
-commit to the offer digest. LM-OTS is a named exception for contracts only
-and is never used for a Chio-native artifact. `ecrecover`, EIP-712 release
-signing and `permit` are not used.
+`TODO(pq-code)`: this section is specified, not built. Cards c1 (`chio-lms`),
+c2 (`ChioLmots.sol`), c3 (escrow and bond vault), c4 (`chio-web3-release`)
+and c7 (registries) build it.
+
+### 14.1 Release keys
+
+- Escrow and bond release is authorised on chain by one LM-OTS signature
+  (`LMOTS_SHA256_N32_W4`, RFC 8554 section 4).
+- Each escrow and each bond has its own release key. A release key signs one
+  message.
+- LM-OTS is a named exception for contracts only. It is never used for a
+  Chio-native artifact. It is not a Chio signer and has no authority role.
+- The release key is derived from a master secret with HKDF-SHA-512. The
+  HKDF `info` is 137 bytes of fixed-width fields: purpose, chain id, contract
+  address, capability id or bond id, depositor or principal, and a fresh
+  nonce.
+
+### 14.2 The release-key offer
+
+- The operator binds each release key off chain with an ML-DSA-87-signed
+  offer. The schema ids are `chio.web3-escrow-release-key-offer.v1` and
+  `chio.web3-bond-release-key-offer.v1`. The Subject role signs both.
+- The offer digest is the SHA-256 of the offer's 152-byte signing wrapper.
+  The escrow or bond terms carry it as `releaseKeyOfferDigest`. The terms
+  also carry `operatorKeyId`, the `KeyId` of the operator's ML-DSA-87 key.
+  So the escrow id or vault id commits to the exact offer.
+- The chain does not check the offer. The depositor verifies it before
+  funding. The beneficiary verifies it before performing.
+- Each verifier pins the operator by exact `KeyId`. The depositor uses the
+  operator `KeyId` from its own configuration. The beneficiary uses the
+  `operatorKeyId` it reads from the terms on chain, and then checks that the
+  on-chain terms equal the offered terms. A key that is only a member of the
+  Subject set is not enough.
+
+### 14.3 The release secret store
+
+- The operator's release secret store records each issued key. It records
+  the message a key signs before the signature leaves the store.
+- The store is bound to the identity of one master secret. A key signs only
+  in the store that issued it.
+- The store refuses a database file restored from an earlier copy.
+- A whole-volume snapshot restore is not detected, and after any restore
+  every issued and unsigned key is abandoned. The escrow or bond then returns
+  its funds after its deadline.
+- The contracts do not check that a release key is unique. Such a check
+  would let anyone block a creation by front-running it. The one-message rule
+  lives in the store.
+
+### 14.4 On-chain messages
+
+- Every message a release key signs is a Keccak-256 digest. It carries a type
+  hash, the chain id and the contract address. A signature made for one
+  escrow or bond does not verify for another escrow or bond, on another
+  chain, or on another deployment.
+- `ecrecover`, EIP-712 release signing and `permit` are deleted. No Chio
+  contract contains signature-recovery code or an ERC-1271 call.
+- The Solana settlement path is deleted. The `chio-anchor` Solana memo lane
+  stays. It is a timestamp memo, and Chio verifies no signature there
+  (boundary register row 2).
+
+### 14.5 Contract rules
+
+- **No on-chain operator gate.** Creating an escrow or locking a bond reads
+  no registry. The depositor checks the operator through the signed offer.
+- **Pause blocks creation only.** The admin account can stop new escrows and
+  bonds. Release, settlement and every payment call always work.
+- **Each escrow and each bond settles once.** A bond's one settlement carries
+  the whole slash distribution.
+- **Payees pull.** Settling moves no tokens. It records what each payee is
+  owed. Each payee is paid by a separate claim call. Anyone may send that
+  call, and it pays only the recorded payee. The depositor or principal
+  collects the remainder by its own call.
+
+### 14.6 Registries and anchoring
+
+- The identity registry is deleted and not replaced. No Chio contract holds
+  an operator table.
+- The root registry is replaced by `ChioAnchorRegistry`. Its `anchor` call is
+  permissionless. It records the first block time at which a tuple
+  (`operatorKeyId`, checkpoint sequence, Merkle root, tree size) was seen. A
+  repeat call changes nothing and does not revert.
+- An anchor gives a root no authority. A root is authentic only when the
+  verifier holds the ML-DSA-87-signed checkpoint for it (Checkpoint role) and
+  the anchor id computed from that checkpoint is on chain.
+- Delegate publishers, on-chain sequencing and on-chain Merkle verification
+  are deleted. Inclusion proofs are checked off chain with SHA-256.
 
 ---
 

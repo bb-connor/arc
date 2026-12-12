@@ -29,8 +29,12 @@ runtime example at `docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json`.
   chain by one LM-OTS signature (`LMOTS_SHA256_N32_W4`) under a release key
   fixed in the escrow terms, and each escrow settles once
   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14)
-- bond lock, release, impairment, and expiry calls against the official
-  `ChioBondVault` contract
+- bond lock, settlement, claim, and withdraw calls against the official
+  `ChioBondVault` contract. Each bond settles once. One LM-OTS-signed
+  settlement carries the whole slash distribution. Settling moves no tokens;
+  each beneficiary collects by a separate claim, and the principal collects
+  the remainder by withdraw. Pause blocks lock only. `TODO(pq-code)`:
+  specified, not built, cards c3 and c4
 - deterministic mapping from approved Chio capital instructions into on-chain
   transaction sequences with fail-closed binding, rail, and jurisdiction checks
 - tiered finality and dispute-window policy over chain confirmations, with
@@ -114,8 +118,9 @@ The shipped settlement lanes are:
   `TODO(pq-code)`: the release lane name and evidence fields
   (`release_authorization`), from the WS6 contracts branch
 - EVM timeout refund after the configured deadline elapses
-- EVM bond lifecycle observation for active, released, impaired, and expired
-  vault state
+- EVM bond lifecycle observation for locked, settled, claimed, and withdrawn
+  vault state. `TODO(pq-code)`: the observed state names, from the card that
+  rewires `chio-settle`
 - integrated FX-backed release execution plus recovery qualification over the
   generated `target/web3-e2e-qualification/` artifact family
 
@@ -144,7 +149,8 @@ Observed settlement remains explicit rather than optimistic:
 - canonical-chain drift yields `reorged`
 - timeout refund yields `timed_out`
 - release absence after a confirmed transaction yields `failed`
-- bond impairment or expiry stays visible instead of implicit
+- bond settlement, unclaimed shares, and withdrawal stay visible instead of
+  implicit
 
 ## Non-Goals
 

@@ -296,8 +296,8 @@ EVM chains, projects on-chain state back into the Chio receipt family.
 
 **Key modules:**
 
-- `evm` -- EVM contract integration: escrow dispatch, bond lock/release/impair/
-  expiry, LM-OTS-authorised release, ERC-20 approval, gas estimation,
+- `evm` -- EVM contract integration: escrow dispatch, bond lock and one-time
+  settlement, LM-OTS-authorised release, ERC-20 approval, gas estimation,
   transaction submission and confirmation, on-chain state reading
 - `ccip` -- Chainlink CCIP cross-chain messaging for cross-chain settlement
 - `payments` -- x402 payment requirements, Circle nanopayment evaluation,
@@ -689,9 +689,12 @@ The EVM module provides typed functions for:
 - **Escrow dispatch:** `prepare_web3_escrow_dispatch` + `finalize_escrow_dispatch`
   for creating and finalizing escrow contracts linked to Chio capabilities and
   receipts
-- **Bond management:** `prepare_bond_lock` / `prepare_bond_release` /
-  `prepare_bond_impair` / `prepare_bond_expiry` for on-chain collateral
-  management
+- **Bond management:** lock collateral, then settle the bond once. One
+  LM-OTS-signed settlement carries the whole slash distribution. Settling
+  moves no tokens. Each beneficiary collects by a separate claim call, and the
+  principal collects the remainder. `TODO(pq-code)`: specified, not built,
+  card c3; the preparation function names come from the card that rewires
+  `chio-settle`
 - **Release:** one settlement per escrow or bond, with any remainder
   refunded. The contract authorises the release with an LM-OTS signature
   (`LMOTS_SHA256_N32_W4`, RFC 8554), one key per escrow or bond. The key is

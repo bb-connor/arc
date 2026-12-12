@@ -13,8 +13,8 @@ pre-release v1 workspace for multi-chain checkpoint anchoring.
 
 It covers four connected surfaces:
 
-- direct Base and Arbitrum root-registry publication plus inclusion-proof
-  verification
+- direct Base and Arbitrum anchor-registry publication plus off-chain
+  inclusion-proof verification
 - Bitcoin OpenTimestamps aggregation and imported proof inspection tied to Chio
   super-roots
 - Solana memo publication descriptors plus imported memo-record verification
@@ -28,8 +28,13 @@ runtime example at `docs/standards/CHIO_ANCHOR_RUNTIME_REPORT_EXAMPLE.json`.
 
 `chio-anchor` now claims one bounded multi-lane anchoring runtime only:
 
-- EVM publication requests, publisher-authorization guards, confirmation, and
-  on-chain inclusion verification against the official root-registry contract
+- EVM publication requests and confirmation against the official
+  `ChioAnchorRegistry` contract. `anchor` is permissionless. It records the
+  first block time of a tuple (`operatorKeyId`, checkpoint sequence, Merkle
+  root, tree size), and a repeat call keeps that time. Inclusion is verified
+  off chain with SHA-256. `TODO(pq-code)`: specified, not built. Card c7
+  defines the contract; the wave 4 card that holds `chio-anchor` rewires the
+  EVM module
 - OpenTimestamps submission preparation over contiguous Chio checkpoints, plus
   imported `.ots` proof inspection that requires a SHA-256 document digest
   matching the Chio super-root and at least one Bitcoin attestation
@@ -60,12 +65,12 @@ The shipped discovery and ownership posture is explicit:
 
 - verifier discovery starts with one `did:chio` service entry of type
   `ChioAnchorService`
-- every configured EVM lane names one canonical contract address, one operator
-  address, and one publisher address
-- the operator address remains the owner of anchored checkpoint roots even when
-  a delegate publisher is used
-- delegate publication is allowed only when the root registry authorizes that
-  publisher on-chain
+- every configured EVM lane names one canonical contract address and the
+  operator `KeyId`. The sending account is only a transaction sender
+- an anchor gives a root no authority. A root is authentic only when the
+  verifier holds the ML-DSA-87-signed checkpoint for it (Checkpoint role) and
+  the anchor id computed from that checkpoint is on chain
+- there are no delegate publishers and no publisher authorization on chain
 
 ## Bitcoin Lane
 
@@ -97,8 +102,8 @@ The Solana lane stays narrowly defined:
 
 Anchoring or verification is denied when:
 
-- the publisher is not authorized for the operator on the target registry
-- the checkpoint sequence would replay or regress the latest on-chain sequence
+- the anchor id recomputed from the signed checkpoint is not anchored at a
+  finalized block
 - the imported OTS payload is invalid, pending-only, or tied to the wrong
   document digest
 - the Solana memo record does not exactly encode the canonical checkpoint data
@@ -111,7 +116,7 @@ Anchoring or verification is denied when:
 
 The qualification matrix proves the bounded runtime claim across:
 
-- EVM publication readiness and sequencing
+- EVM publication readiness and anchor confirmation
 - primary proof projection and on-chain verification
 - Bitcoin super-root linkage and pending-proof denial
 - Solana memo normalization

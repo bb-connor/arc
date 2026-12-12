@@ -146,7 +146,7 @@ was committed to every lane that matters to the relying party.
 
 | Lane | Module | Purpose |
 |------|--------|---------|
-| EVM root registry | `crates/economy/chio-anchor/src/evm.rs` | Direct publish of the Merkle root to a ChioRootRegistry contract (`prepare_root_publication`, `confirm_root_publication`). |
+| EVM anchor registry | `crates/economy/chio-anchor/src/evm.rs` | Permissionless anchor of the checkpoint root in the ChioAnchorRegistry contract (`prepare_root_publication`, `confirm_root_publication`). The anchor records when the root was first seen and gives it no authority. `TODO(pq-code)`: cards c7 and wave 4. |
 | Bitcoin via OTS | `crates/economy/chio-anchor/src/bitcoin.rs` | Super-root aggregation timestamped via OpenTimestamps (`prepare_ots_submission`, `verify_ots_proof_for_submission`). |
 | Solana memo | `crates/economy/chio-anchor/src/solana.rs` | Canonical memo publication (`prepare_solana_memo_publication`, `verify_solana_anchor`). |
 | Chainlink Functions | `crates/economy/chio-anchor/src/functions.rs` | Off-chain attestation verification path with fallback assessment. |
@@ -177,7 +177,7 @@ freshness against a published discovery artifact
 1. Let checkpoints accumulate in the kernel receipt store.
 2. For each checkpoint you want to anchor, call
    `prepare_root_publication` for each configured EVM target; submit the
-   call with your operator key; then `confirm_root_publication` once
+   call from any account; then `confirm_root_publication` once
    finality is reached.
 3. For Bitcoin coverage, call `prepare_ots_submission` over the set of EVM
    anchor records; submit via your OTS client; record the resulting
@@ -217,10 +217,12 @@ actual transfer happens off-chain.
 Primary entry points (`crates/economy/chio-settle/src/evm`):
 
 - `prepare_web3_escrow_dispatch` + `finalize_escrow_dispatch`
-- `prepare_bond_lock` / `prepare_bond_release` / `prepare_bond_impair` /
-  `prepare_bond_expiry`
-- `prepare_dual_sign_release` -- operator + counterparty sign-off
-- `prepare_merkle_release` -- batch settlement via Merkle proof
+- bond lock and one-time bond settlement. Settling moves no tokens; each
+  beneficiary collects by a separate claim call. `TODO(pq-code)`: card c3;
+  function names from the card that rewires `chio-settle`
+- release authorisation through `chio-web3-release` (one LM-OTS signature
+  per escrow or bond). There is no dual-signature or Merkle-proof release.
+  `TODO(pq-code)`: card c4
 - `prepare_erc20_approval` + `scale_chio_amount_to_token_minor_units`
 - `static_validate_call` (runs before every submission)
 - `submit_call` + `confirm_transaction`
