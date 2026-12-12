@@ -1,0 +1,9 @@
+a8e4b4b132b1539651ef53e9d680ef16a5b2806c6a0f28697a19dcadea11b997  crates/tooling/chio-pq-crosscheck/vectors/SOURCES.md
+5b227aaf60d54ce5b72c03e54a75cd6d5a823dfd7bf3e88599d4efb59d1b4288  crates/tooling/chio-pq-crosscheck/vectors/acvp/ML-DSA-keyGen-FIPS204.json
+5e8d0c237a61b39418ba6143d7071468d2b7dfaef8a3402b3a95da0e8410d13f  crates/tooling/chio-pq-crosscheck/vectors/acvp/ML-DSA-sigGen-FIPS204.json
+b607a3aae764e91f9ac74d64f6307e6a94f6deae5e97e582a056667ddbdea1bf  crates/tooling/chio-pq-crosscheck/vectors/acvp/ML-DSA-sigVer-FIPS204.json
+05774a27ac2c4d51f6ecf3e7bca017d546e9ad06f822b55e3378dd70483d27e7  crates/tooling/chio-pq-crosscheck/vectors/acvp/SLH-DSA-keyGen-FIPS205.json
+53461d510c883daee9c9469dd73cec57e23dc63c0a148d81c6b3336818f08085  crates/tooling/chio-pq-crosscheck/vectors/acvp/SLH-DSA-sigGen-FIPS205.json
+e5b3f073c1d650886d45e4a87c2dfc1d3a5418b19810a064ab5f4dad44ac2f63  crates/tooling/chio-pq-crosscheck/vectors/acvp/SLH-DSA-sigVer-FIPS205.json
+6e801c2916fee64e71cd845928513726cdbfe688ef41be4544e472e4d8742c8e  crates/tooling/chio-pq-crosscheck/vectors/wycheproof/mldsa_87_sign_seed_test.json
+54adffe10f6dad7941ffd97f77ad4e5c85cb3a54d44cf5ce1c95cb1757b9ba14  crates/tooling/chio-pq-crosscheck/vectors/wycheproof/mldsa_87_verify_test.json

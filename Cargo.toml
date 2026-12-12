@@ -209,6 +209,7 @@ members = [
     #
     # Tests
     "crates/tooling/chio-fixture-rng",
+    "crates/tooling/chio-pq-crosscheck",
     "crates/tooling/chio-test-support",
     "formal/diff-tests",
     "tests/e2e",
@@ -385,6 +386,81 @@ opt-level = 3
 opt-level = 3
 
 [profile.test.package.libsqlite3-sys]
+opt-level = 3
+
+# Post-quantum signature code (chio-pq-crosscheck, then the suite). Unoptimized,
+# the portable ML-DSA verifier runs about 130 times slower than aws-lc and the
+# aws-lc C build runs at -O0 (lead decision D3, a0-results.md row 23).
+[profile.dev.package.ml-dsa]
+opt-level = 3
+
+[profile.test.package.ml-dsa]
+opt-level = 3
+
+[profile.dev.package.module-lattice]
+opt-level = 3
+
+[profile.test.package.module-lattice]
+opt-level = 3
+
+[profile.dev.package.slh-dsa]
+opt-level = 3
+
+[profile.test.package.slh-dsa]
+opt-level = 3
+
+[profile.dev.package.fips204]
+opt-level = 3
+
+[profile.test.package.fips204]
+opt-level = 3
+
+[profile.dev.package.fips205]
+opt-level = 3
+
+[profile.test.package.fips205]
+opt-level = 3
+
+[profile.dev.package.sha3]
+opt-level = 3
+
+[profile.test.package.sha3]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.test.package.keccak]
+opt-level = 3
+
+[profile.dev.package.shake]
+opt-level = 3
+
+[profile.test.package.shake]
+opt-level = 3
+
+[profile.dev.package.hybrid-array]
+opt-level = 3
+
+[profile.test.package.hybrid-array]
+opt-level = 3
+
+[profile.dev.package.sponge-cursor]
+opt-level = 3
+
+[profile.test.package.sponge-cursor]
+opt-level = 3
+
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
+
+[profile.test.package.aws-lc-sys]
+opt-level = 3
+
+[profile.dev.package.aws-lc-rs]
+opt-level = 3
+
+[profile.test.package.aws-lc-rs]
 opt-level = 3
 
 [workspace.dependencies]
