@@ -18,7 +18,6 @@ fn governed_call_chain_provenance_separates_asserted_and_verified_views() {
     };
     let provenance = GovernedCallChainProvenance::verified(verified_context.clone())
         .with_asserted_context(asserted_context.clone())
-        .with_continuation_token_id("continuation-1")
         .with_session_anchor_id("anchor-1")
         .with_receipt_lineage_statement_id("statement-1");
 
@@ -27,7 +26,8 @@ fn governed_call_chain_provenance_separates_asserted_and_verified_views() {
     assert!(provenance.is_verified());
     assert_eq!(provenance.asserted_context(), Some(&asserted_context));
     assert_eq!(provenance.verified_context(), Some(&verified_context));
-    assert_eq!(encoded["continuationTokenId"], "continuation-1");
+    assert!(encoded.get("continuationTokenId").is_none());
+    assert!(encoded.get("upstreamProof").is_none());
     assert_eq!(encoded["sessionAnchorId"], "anchor-1");
     assert_eq!(encoded["receiptLineageStatementId"], "statement-1");
     assert_eq!(
@@ -56,7 +56,6 @@ fn pinned_call_chain_provenance() -> GovernedCallChainProvenance {
         origin_subject: "origin-asserted".to_string(),
         delegator_subject: "delegator-asserted".to_string(),
     })
-    .with_continuation_token_id("continuation-wire-1")
     .with_session_anchor_id("anchor-wire-1")
     .with_receipt_lineage_statement_id("statement-wire-1")
 }
@@ -71,7 +70,6 @@ fn pinned_call_chain_provenance_wire() -> serde_json::Value {
             "originSubject": "origin-asserted",
             "delegatorSubject": "delegator-asserted"
         },
-        "continuationTokenId": "continuation-wire-1",
         "sessionAnchorId": "anchor-wire-1",
         "receiptLineageStatementId": "statement-wire-1",
         "chainId": "chain-wire-1",
@@ -126,6 +124,33 @@ fn governed_call_chain_provenance_refuses_an_unknown_member() {
 
     let error = serde_json::from_value::<GovernedCallChainProvenance>(padded).unwrap_err();
     assert!(error.to_string().contains("unknown field `pad`"), "{error}");
+}
+
+#[test]
+fn governed_call_chain_provenance_refuses_retired_evidence_even_when_null() {
+    for (field, evidence) in [
+        (
+            "upstreamProof",
+            serde_json::json!({"chainId": "chain-wire-1"}),
+        ),
+        (
+            "continuationTokenId",
+            serde_json::json!("continuation-wire-1"),
+        ),
+    ] {
+        for value in [serde_json::Value::Null, evidence] {
+            let mut wire = pinned_call_chain_provenance_wire();
+            wire[field] = value;
+            let raw = serde_json::to_string(&wire).unwrap();
+            let error = serde_json::from_str::<GovernedCallChainProvenance>(&raw).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("unknown field `{field}`")),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -2,9 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::capability::governance::{
-    CallChainContinuationToken, CallChainContinuationTokenBody, CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-};
 use chio_core_types::receipt::lineage::{
     ReceiptLineageEndpoints, ReceiptLineageRelationKind, ReceiptLineageStatement,
     ReceiptLineageStatementBody,
@@ -744,7 +741,6 @@ fn known_signed_artifact_schemas_match_public_registry_or_internal_exemption() {
         .collect();
     let internal_only_schemas: BTreeSet<&str> = [
         "chio.session_anchor.v1",
-        "chio.request_lineage_record.v1",
         "chio.runtime-attestation.azure-maa.jwt.v1",
         "chio.runtime-attestation.aws-nitro-attestation.v1",
         "chio.runtime-attestation.google-confidential-vm.jwt.v1",
@@ -802,7 +798,6 @@ fn built_in_signed_artifact_registry_matches_public_metadata() {
         .collect();
     let internal_only_schemas: BTreeSet<&str> = [
         "chio.session_anchor.v1",
-        "chio.request_lineage_record.v1",
         "chio.runtime-attestation.azure-maa.jwt.v1",
         "chio.runtime-attestation.aws-nitro-attestation.v1",
         "chio.runtime-attestation.google-confidential-vm.jwt.v1",
@@ -1436,30 +1431,6 @@ fn receipt_lineage_body(kernel: &Keypair) -> ReceiptLineageStatementBody {
     )
 }
 
-fn continuation_body(signer: &Keypair) -> CallChainContinuationTokenBody {
-    CallChainContinuationTokenBody {
-        schema: CHIO_CALL_CHAIN_CONTINUATION_SCHEMA.to_string(),
-        token_id: "continuation-schema".to_string(),
-        signer: signer.public_key(),
-        subject: Keypair::generate().public_key(),
-        chain_id: "chain-schema".to_string(),
-        parent_request_id: "parent-req-schema".to_string(),
-        parent_receipt_id: Some("parent-receipt-schema".to_string()),
-        parent_receipt_hash: Some(sha256_hex(b"parent-receipt")),
-        parent_session_anchor: None,
-        current_subject: "current-subject".to_string(),
-        delegator_subject: "delegator-subject".to_string(),
-        origin_subject: "origin-subject".to_string(),
-        parent_capability_id: Some("cap-parent".to_string()),
-        delegation_link_hash: Some(sha256_hex(b"delegation-link")),
-        governed_intent_hash: Some(sha256_hex(b"governed-intent")),
-        audience: None,
-        nonce: Some("nonce-schema".to_string()),
-        issued_at: 1_710_000_000,
-        expires_at: 1_710_003_600,
-    }
-}
-
 fn request_lineage_record() -> RequestLineageRecord {
     RequestLineageRecord::new(
         RequestId::new("request-lineage-schema"),
@@ -1518,32 +1489,25 @@ fn receipt_lineage_from_body(
     }
 }
 
-fn continuation_from_body(
-    body: CallChainContinuationTokenBody,
-    signature: Signature,
-) -> CallChainContinuationToken {
-    CallChainContinuationToken {
-        schema: body.schema,
-        token_id: body.token_id,
-        signer: body.signer,
-        subject: body.subject,
-        chain_id: body.chain_id,
-        parent_request_id: body.parent_request_id,
-        parent_receipt_id: body.parent_receipt_id,
-        parent_receipt_hash: body.parent_receipt_hash,
-        parent_session_anchor: body.parent_session_anchor,
-        current_subject: body.current_subject,
-        delegator_subject: body.delegator_subject,
-        origin_subject: body.origin_subject,
-        parent_capability_id: body.parent_capability_id,
-        delegation_link_hash: body.delegation_link_hash,
-        governed_intent_hash: body.governed_intent_hash,
-        audience: body.audience,
-        nonce: body.nonce,
-        issued_at: body.issued_at,
-        expires_at: body.expires_at,
-        signature,
-    }
+// W3a D1 and D2 remove these wire IDs from both sides of the wrapper.
+const RETIRED_CALL_CHAIN_SCHEMAS: [&str; 2] = [
+    "chio.call_chain_continuation.v1",
+    "chio.governed-upstream-call-chain-proof.v1",
+];
+
+fn assert_unregistered(schema: &str) {
+    assert!(!chio_core_types::is_supported_signed_artifact_schema(
+        schema
+    ));
+    assert!(!chio_core_types::registered_wrapper_schema(schema));
+    assert!(!chio_core_types::built_in_signed_artifact_registry()
+        .iter()
+        .any(|entry| entry.schema == schema));
+    assert!(matches!(
+        chio_core_types::validate_signed_artifact_schema(schema),
+        Err(chio_core_types::Error::CanonicalJson(message))
+            if message == format!("unsupported signed-artifact schema: {schema}")
+    ));
 }
 
 #[test]
@@ -1558,9 +1522,14 @@ fn schema_tagged_signers_reject_unsupported_schema_ids() {
     lineage_body.schema = UNSUPPORTED_SCHEMA.to_string();
     assert!(ReceiptLineageStatement::sign(lineage_body, &keypair).is_err());
 
-    let mut continuation_body = continuation_body(&keypair);
-    continuation_body.schema = UNSUPPORTED_SCHEMA.to_string();
-    assert!(CallChainContinuationToken::sign(continuation_body, &keypair).is_err());
+    let body = session_anchor_body(&keypair);
+    for schema in RETIRED_CALL_CHAIN_SCHEMAS {
+        assert_unregistered(schema);
+        assert!(matches!(
+            chio_core_types::crypto::sign_wrapped(&keypair, schema, &body),
+            Err(chio_core_types::Error::UnregisteredSchemaId(id)) if id == schema
+        ));
+    }
 }
 
 #[test]
@@ -1587,21 +1556,43 @@ fn schema_tagged_verifiers_reject_supported_key_with_unsupported_schema() {
     let lineage = receipt_lineage_from_body(lineage_body, lineage_signature);
     assert!(lineage.verify_integrity_embedded_key().is_err());
 
-    let mut continuation_body = continuation_body(&keypair);
-    continuation_body.schema = UNSUPPORTED_SCHEMA.to_string();
-    let continuation_signature = sign_body(
-        chio_core_types::capability::governance::CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-        &continuation_body,
-        &keypair,
-    );
-    let continuation = continuation_from_body(continuation_body, continuation_signature);
-    assert!(continuation.verify_integrity_embedded_key().is_err());
+    // Use a valid signature and the same body and pin throughout. The
+    // retired identifier must fail before signature verification.
+    let body = session_anchor_body(&keypair);
+    let active = chio_core_types::session::CHIO_SESSION_ANCHOR_SCHEMA;
+    let signature = sign_body(active, &body, &keypair);
+    let pin = keypair.public_key();
+    chio_core_types::crypto::verify_wrapped(&pin, active, &body, &signature)
+        .expect("the control signature verifies");
+    for schema in RETIRED_CALL_CHAIN_SCHEMAS {
+        assert!(matches!(
+            chio_core_types::crypto::verify_wrapped(&pin, schema, &body, &signature),
+            Err(chio_core_types::Error::UnregisteredSchemaId(id)) if id == schema
+        ));
+    }
 }
 
 #[test]
 fn schema_tagged_request_lineage_record_rejects_unsupported_schema_id() {
     let mut record = request_lineage_record();
     assert!(record.validate_schema().is_ok());
+    assert_eq!(record.schema, "chio.request_lineage_record.v1");
+    assert_unregistered(&record.schema);
+    let continued = RequestLineageRecord::new(
+        record.request_id.clone(),
+        record.session_anchor.clone(),
+        OperationKind::ToolCall,
+        RequestLineageMode::Continued,
+        record.started_at,
+    )
+    .with_parent_request_id(RequestId::new("parent-request"))
+    .with_continuation_token_id("stored-token");
+    let stored = serde_json::to_value(&continued).expect("stored lineage serializes");
+    assert_eq!(stored["continuationTokenId"], "stored-token");
+    assert_eq!(
+        serde_json::from_value::<RequestLineageRecord>(stored).expect("stored lineage decodes"),
+        continued
+    );
 
     record.schema = UNSUPPORTED_SCHEMA.to_string();
     assert!(record.validate_schema().is_err());

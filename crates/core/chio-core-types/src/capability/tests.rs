@@ -4,7 +4,6 @@ use crate::canonical::canonical_json_bytes;
 use crate::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
 use crate::error::{Error, Result};
 use crate::runtime_attestation::AttestationVerifierFamily;
-use crate::session::SessionAnchorReference;
 use alloc::sync::Arc;
 
 use super::attenuation::*;
@@ -992,26 +991,8 @@ fn governed_approval_token_signature_roundtrip() {
     assert_ne!(artifact_digest, changed_token.artifact_digest().unwrap());
 }
 
-#[test]
-fn governed_upstream_call_chain_proof_roundtrip_and_context_extraction() {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
-    let proof = GovernedUpstreamCallChainProof::sign(
-        GovernedUpstreamCallChainProofBody {
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: "chain-proof-1".to_string(),
-            parent_request_id: "req-parent-proof-1".to_string(),
-            parent_receipt_id: Some("rc-parent-proof-1".to_string()),
-            origin_subject: "origin-subject".to_string(),
-            delegator_subject: "delegator-subject".to_string(),
-            issued_at: 1000,
-            expires_at: 2000,
-        },
-        &signer,
-    )
-    .unwrap();
-    let intent = GovernedTransactionIntent {
+fn governed_intent_with_context() -> GovernedTransactionIntent {
+    GovernedTransactionIntent {
         id: "intent-proof-1".to_string(),
         server_id: "srv-pay".to_string(),
         tool_name: "charge".to_string(),
@@ -1028,88 +1009,63 @@ fn governed_upstream_call_chain_proof_roundtrip_and_context_extraction() {
             delegator_subject: "delegator-subject".to_string(),
         }),
         autonomy: None,
-        context: Some(serde_json::json!({
-            GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY: proof.clone(),
-            "note": "preserve-other-context"
-        })),
+        context: Some(serde_json::json!({"note": "preserve-other-context"})),
         body: GovernedTransactionIntentBody::ToolInvocation,
-    };
-
-    assert!(proof.verify_integrity_embedded_key().unwrap());
-    assert!(proof.is_valid_at(1500));
-    assert!(!proof.is_valid_at(2000));
-    assert!(proof.matches_context(intent.call_chain.as_ref().unwrap()));
-    assert_eq!(intent.upstream_call_chain_proof().unwrap(), Some(proof));
+    }
 }
 
 #[test]
-fn call_chain_continuation_token_roundtrip_and_matching_helpers() {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
-    let session_anchor = SessionAnchorReference::new("anchor-1", "anchor-hash-1");
-    let call_chain = GovernedCallChainContext {
-        chain_id: "chain-cont-1".to_string(),
-        parent_request_id: "req-parent-cont-1".to_string(),
-        parent_receipt_id: Some("rc-parent-cont-1".to_string()),
-        origin_subject: "origin-subject".to_string(),
-        delegator_subject: "delegator-subject".to_string(),
-    };
-    let token = CallChainContinuationToken::sign(
-        CallChainContinuationTokenBody {
-            schema: CHIO_CALL_CHAIN_CONTINUATION_SCHEMA.to_string(),
-            token_id: "continuation-1".to_string(),
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: call_chain.chain_id.clone(),
-            parent_request_id: call_chain.parent_request_id.clone(),
-            parent_receipt_id: call_chain.parent_receipt_id.clone(),
-            parent_receipt_hash: Some("receipt-hash-1".to_string()),
-            parent_session_anchor: Some(session_anchor.clone()),
-            current_subject: subject.public_key().to_text(),
-            delegator_subject: call_chain.delegator_subject.clone(),
-            origin_subject: call_chain.origin_subject.clone(),
-            parent_capability_id: Some("cap-parent-1".to_string()),
-            delegation_link_hash: Some("delegation-link-hash-1".to_string()),
-            governed_intent_hash: Some("intent-hash-1".to_string()),
-            audience: Some(CallChainContinuationAudience {
-                server_id: "srv-pay".to_string(),
-                tool_name: "charge".to_string(),
-            }),
-            nonce: Some("nonce-1".to_string()),
-            issued_at: 1000,
-            expires_at: 2000,
-        },
-        &signer,
-    )
-    .unwrap();
-    let intent = GovernedTransactionIntent {
-        id: "intent-cont-1".to_string(),
-        server_id: "srv-pay".to_string(),
-        tool_name: "charge".to_string(),
-        purpose: "pay supplier".to_string(),
-        max_amount: None,
-        commerce: None,
-        metered_billing: None,
-        runtime_attestation: None,
-        call_chain: Some(call_chain.clone()),
-        autonomy: None,
-        context: Some(serde_json::json!({
-            GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY: token.clone()
-        })),
-        body: GovernedTransactionIntentBody::ToolInvocation,
-    };
+fn governed_intent_retains_and_binds_unrelated_context() {
+    let intent = governed_intent_with_context();
+    let hash = intent.binding_hash().unwrap();
+    let wire = serde_json::to_string(&intent).unwrap();
+    let mut restored: GovernedTransactionIntent = serde_json::from_str(&wire).unwrap();
+    assert_eq!(restored, intent);
+    assert_eq!(restored.binding_hash().unwrap(), hash);
+    restored.context.as_mut().unwrap()["note"] = serde_json::json!("changed");
+    assert_ne!(restored.binding_hash().unwrap(), hash);
+}
 
-    assert!(token.verify_integrity_embedded_key().unwrap());
-    assert!(token.matches_context(&call_chain));
-    assert!(token.matches_session_anchor(&session_anchor));
-    assert!(token.matches_target("srv-pay", "charge"));
-    assert!(token.matches_intent_hash("intent-hash-1"));
-    assert!(token.matches_subject(&subject.public_key()));
-    assert_eq!(
-        intent.explicit_continuation_token().unwrap(),
-        Some(token.clone())
-    );
-    assert_eq!(intent.continuation_token().unwrap(), Some(token));
+#[test]
+fn governed_intent_refuses_retired_call_chain_context_before_binding_and_on_wire() {
+    const REFUSAL: &str = "retired call-chain evidence in governed intent context";
+    for (field, evidence) in [
+        (
+            "callChainContinuation",
+            serde_json::json!({"tokenId": "continuation-1"}),
+        ),
+        (
+            "callChainUpstreamProof",
+            serde_json::json!({"chainId": "chain-proof-1"}),
+        ),
+    ] {
+        for has_call_chain in [true, false] {
+            for value in [serde_json::Value::Null, evidence.clone()] {
+                let mut intent = governed_intent_with_context();
+                if !has_call_chain {
+                    intent.call_chain = None;
+                }
+                // Seed the wire independently in case serialization also rejects the retired keys.
+                let mut wire = serde_json::to_value(&intent).unwrap();
+                wire["context"][field] = value.clone();
+                intent.context.as_mut().unwrap()[field] = value;
+                assert!(
+                    matches!(
+                        intent.binding_hash(),
+                        Err(Error::CanonicalJson(reason)) if reason == REFUSAL
+                    ),
+                    "{field}"
+                );
+                let raw = serde_json::to_string(&wire).unwrap();
+                for err in [
+                    serde_json::from_str::<GovernedTransactionIntent>(&raw).unwrap_err(),
+                    serde_json::from_value::<GovernedTransactionIntent>(wire).unwrap_err(),
+                ] {
+                    assert!(err.to_string().contains(REFUSAL), "{field}: {err}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -2300,105 +2256,6 @@ fn bac573_approval_token_verify_at_bad_signature_fails_first() {
     let (_approver, mut token) = bac573_approval_token(1000, 2000);
     // Break the signature; expired and forged -> signature failure first.
     token.subject = Keypair::generate().public_key();
-    assert!(!token.verify_integrity_embedded_key_at(9999).unwrap());
-}
-
-fn bac573_upstream_proof(
-    issued_at: u64,
-    expires_at: u64,
-) -> (Keypair, GovernedUpstreamCallChainProof) {
-    let signer = Keypair::generate();
-    let proof = GovernedUpstreamCallChainProof::sign(
-        GovernedUpstreamCallChainProofBody {
-            signer: signer.public_key(),
-            subject: Keypair::generate().public_key(),
-            chain_id: "chain-1".to_string(),
-            parent_request_id: "req-parent-1".to_string(),
-            parent_receipt_id: Some("rc-parent-1".to_string()),
-            origin_subject: "origin-subject".to_string(),
-            delegator_subject: "delegator-subject".to_string(),
-            issued_at,
-            expires_at,
-        },
-        &signer,
-    )
-    .unwrap();
-    (signer, proof)
-}
-
-#[test]
-fn bac573_upstream_proof_verify_at_window_enforced() {
-    let (_signer, proof) = bac573_upstream_proof(1000, 2000);
-    assert!(proof.verify_integrity_embedded_key_at(1500).unwrap());
-    assert!(matches!(
-        proof.verify_integrity_embedded_key_at(2000),
-        Err(Error::CapabilityExpired { expires_at: 2000 })
-    ));
-    assert!(matches!(
-        proof.verify_integrity_embedded_key_at(999),
-        Err(Error::CapabilityNotYetValid { not_before: 1000 })
-    ));
-}
-
-#[test]
-fn bac573_upstream_proof_verify_at_bad_signature_fails_first() {
-    let (_signer, mut proof) = bac573_upstream_proof(1000, 2000);
-    proof.subject = Keypair::generate().public_key(); // breaks the signature
-    assert!(!proof.verify_integrity_embedded_key_at(9999).unwrap());
-}
-
-fn bac573_continuation_token(
-    issued_at: u64,
-    expires_at: u64,
-) -> (Keypair, CallChainContinuationToken) {
-    let signer = Keypair::generate();
-    let subject = Keypair::generate();
-    let token = CallChainContinuationToken::sign(
-        CallChainContinuationTokenBody {
-            schema: CHIO_CALL_CHAIN_CONTINUATION_SCHEMA.to_string(),
-            token_id: "continuation-1".to_string(),
-            signer: signer.public_key(),
-            subject: subject.public_key(),
-            chain_id: "chain-1".to_string(),
-            parent_request_id: "req-parent-1".to_string(),
-            parent_receipt_id: Some("rc-parent-1".to_string()),
-            parent_receipt_hash: Some("receipt-hash-1".to_string()),
-            parent_session_anchor: None,
-            current_subject: subject.public_key().to_text(),
-            delegator_subject: "delegator-subject".to_string(),
-            origin_subject: "origin-subject".to_string(),
-            parent_capability_id: Some("cap-parent-1".to_string()),
-            delegation_link_hash: Some("delegation-link-hash-1".to_string()),
-            governed_intent_hash: Some("intent-hash-1".to_string()),
-            audience: None,
-            nonce: Some("nonce-1".to_string()),
-            issued_at,
-            expires_at,
-        },
-        &signer,
-    )
-    .unwrap();
-    (signer, token)
-}
-
-#[test]
-fn bac573_continuation_token_verify_at_window_enforced() {
-    let (_signer, token) = bac573_continuation_token(1000, 2000);
-    assert!(token.verify_integrity_embedded_key_at(1500).unwrap());
-    assert!(matches!(
-        token.verify_integrity_embedded_key_at(2000),
-        Err(Error::CapabilityExpired { expires_at: 2000 })
-    ));
-    assert!(matches!(
-        token.verify_integrity_embedded_key_at(999),
-        Err(Error::CapabilityNotYetValid { not_before: 1000 })
-    ));
-}
-
-#[test]
-fn bac573_continuation_token_verify_at_bad_signature_fails_first() {
-    let (_signer, mut token) = bac573_continuation_token(1000, 2000);
-    token.subject = Keypair::generate().public_key(); // breaks the signature
     assert!(!token.verify_integrity_embedded_key_at(9999).unwrap());
 }
 

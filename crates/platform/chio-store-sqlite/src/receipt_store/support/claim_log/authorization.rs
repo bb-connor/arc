@@ -1,37 +1,27 @@
 use super::*;
+use chio_core::capability::governance::{
+    GovernedCallChainEvidenceSource, GovernedCallChainProvenance, GovernedProvenanceEvidenceClass,
+};
 
-fn delegated_call_chain_is_sender_bound(
-    call_chain: Option<&chio_core::capability::governance::GovernedCallChainProvenance>,
-) -> bool {
+fn delegated_call_chain_is_sender_bound(call_chain: Option<&GovernedCallChainProvenance>) -> bool {
     let Some(call_chain) = call_chain else {
         return false;
     };
-    if call_chain.evidence_class
-        == chio_core::capability::governance::GovernedProvenanceEvidenceClass::Asserted
-    {
-        return false;
-    }
+    let verified = match call_chain.evidence_class {
+        GovernedProvenanceEvidenceClass::Asserted => return false,
+        GovernedProvenanceEvidenceClass::Observed => false,
+        GovernedProvenanceEvidenceClass::Verified => true,
+    };
 
-    let has_local_lineage_link = call_chain.evidence_sources.iter().any(|source| {
-        matches!(
-            source,
-            chio_core::capability::governance::GovernedCallChainEvidenceSource::SessionParentRequestLineage
-                | chio_core::capability::governance::GovernedCallChainEvidenceSource::LocalParentReceiptLinkage
-                | chio_core::capability::governance::GovernedCallChainEvidenceSource::UpstreamDelegatorProof
-        )
-    });
-    let has_capability_subject_binding = call_chain.evidence_sources.iter().any(|source| {
-        matches!(
-            source,
-            chio_core::capability::governance::GovernedCallChainEvidenceSource::CapabilityDelegatorSubject
-                | chio_core::capability::governance::GovernedCallChainEvidenceSource::CapabilityOriginSubject
-        )
-    });
-
-    has_local_lineage_link
-        || (call_chain.evidence_class
-            == chio_core::capability::governance::GovernedProvenanceEvidenceClass::Verified
-            && has_capability_subject_binding)
+    call_chain
+        .evidence_sources
+        .iter()
+        .any(|source| match source {
+            GovernedCallChainEvidenceSource::SessionParentRequestLineage
+            | GovernedCallChainEvidenceSource::LocalParentReceiptLinkage => true,
+            GovernedCallChainEvidenceSource::CapabilityDelegatorSubject
+            | GovernedCallChainEvidenceSource::CapabilityOriginSubject => verified,
+        })
 }
 
 pub(crate) fn resolve_sender_constraint_subject_key(
@@ -435,14 +425,14 @@ pub(crate) fn validate_chio_oauth_authorization_row(
                 parent_receipt_id,
             )?;
         }
-        if row.sender_constraint.delegated_call_chain_bound
-            && !delegated_call_chain_is_sender_bound(Some(call_chain))
-        {
-            return Err(invalid_chio_oauth_authorization_profile(
-                &row.receipt_id,
-                "senderConstraint.delegatedCallChainBound requires corroborated call-chain provenance",
-            ));
-        }
+    }
+    if row.sender_constraint.delegated_call_chain_bound
+        && !delegated_call_chain_is_sender_bound(row.transaction_context.call_chain.as_ref())
+    {
+        return Err(invalid_chio_oauth_authorization_profile(
+            &row.receipt_id,
+            "senderConstraint.delegatedCallChainBound requires corroborated call-chain provenance",
+        ));
     }
 
     if row.transaction_context.runtime_assurance_tier.is_some() {
@@ -620,5 +610,124 @@ pub(crate) fn compliance_export_scope_note(
         None
     } else {
         Some(notes.join(" "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        delegated_call_chain_is_sender_bound, validate_chio_oauth_authorization_row,
+        AuthorizationContextRow, GovernedTransactionReceiptMetadata,
+        CHIO_OAUTH_AUTHORIZATION_TOOL_DETAIL_TYPE,
+    };
+    use serde_json::{json, Value};
+
+    fn governed_metadata(class: &str, sources: &[&str]) -> Value {
+        json!({
+            "intent_id": "intent",
+            "intent_hash": "hash",
+            "purpose": "audit",
+            "server_id": "server",
+            "tool_name": "tool",
+            "call_chain": {
+                "chainId": "chain",
+                "parentRequestId": "parent",
+                "parentReceiptId": "receipt",
+                "originSubject": "origin",
+                "delegatorSubject": "delegator",
+                "evidenceClass": class,
+                "evidenceSources": sources,
+            }
+        })
+    }
+
+    #[test]
+    fn sender_binding_requires_corroborated_lineage_or_a_verified_subject() -> serde_json::Result<()>
+    {
+        assert!(!delegated_call_chain_is_sender_bound(None));
+        let cases: [(&str, &[&str], bool); 8] = [
+            ("asserted", &["session_parent_request_lineage"], false),
+            ("observed", &["session_parent_request_lineage"], true),
+            ("observed", &["local_parent_receipt_linkage"], true),
+            ("observed", &["capability_delegator_subject"], false),
+            ("observed", &["capability_origin_subject"], false),
+            ("verified", &["capability_delegator_subject"], true),
+            ("verified", &["capability_origin_subject"], true),
+            ("verified", &[], false),
+        ];
+        for (class, sources, bound) in cases {
+            let metadata: GovernedTransactionReceiptMetadata =
+                serde_json::from_value(governed_metadata(class, sources))?;
+            assert_eq!(
+                delegated_call_chain_is_sender_bound(metadata.call_chain.as_ref()),
+                bound,
+                "{class} {sources:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_sender_binding_claim_requires_a_present_call_chain(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut row: AuthorizationContextRow = serde_json::from_value(json!({
+            "receiptId": "receipt",
+            "timestamp": 10,
+            "capabilityId": "capability",
+            "subjectKey": "subject",
+            "toolServer": "server",
+            "toolName": "tool",
+            "authorizationDetails": [{
+                "type": CHIO_OAUTH_AUTHORIZATION_TOOL_DETAIL_TYPE,
+                "locations": ["server"],
+                "actions": ["tool"]
+            }],
+            "transactionContext": {"intentId": "intent", "intentHash": "hash"},
+            "senderConstraint": {
+                "subjectKey": "subject",
+                "subjectKeySource": "receipt_attribution",
+                "issuerKey": "issuer",
+                "issuerKeySource": "receipt_attribution",
+                "matchedGrantIndex": 0,
+                "proofRequired": false,
+                "runtimeAssuranceBound": false,
+                "delegatedCallChainBound": false
+            }
+        }))?;
+        validate_chio_oauth_authorization_row(&row)?;
+        row.sender_constraint.delegated_call_chain_bound = true;
+        assert!(validate_chio_oauth_authorization_row(&row).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn retired_call_chain_evidence_rejects_the_whole_governed_metadata(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let retired: [&[&str]; 2] = [
+            &["upstream_delegator_proof"],
+            &["session_parent_request_lineage", "upstream_delegator_proof"],
+        ];
+        for sources in retired {
+            let stored = governed_metadata("verified", sources);
+            assert!(serde_json::from_value::<GovernedTransactionReceiptMetadata>(stored).is_err());
+        }
+        for (field, value) in [
+            ("upstreamProof", Value::Null),
+            ("upstreamProof", json!({"chainId": "chain"})),
+            ("continuationTokenId", Value::Null),
+            ("continuationTokenId", json!("continuation")),
+        ] {
+            let mut stored = governed_metadata("verified", &["local_parent_receipt_linkage"]);
+            let chain = stored
+                .get_mut("call_chain")
+                .and_then(Value::as_object_mut)
+                .ok_or("call chain")?;
+            assert!(chain.insert(field.to_string(), value).is_none());
+            assert!(
+                serde_json::from_value::<GovernedTransactionReceiptMetadata>(stored).is_err(),
+                "{field}"
+            );
+        }
+        Ok(())
     }
 }

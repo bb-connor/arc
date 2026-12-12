@@ -928,7 +928,7 @@ fn chio_identity_assertion_rejects_remaining_invalid_fields() {
 }
 
 #[test]
-fn signed_artifact_capture_request_lineage_record() {
+fn request_lineage_record_is_stored_but_never_a_signed_artifact() {
     let record = RequestLineageRecord::new(
         RequestId::new("req-child-1"),
         SessionAnchorReference::new("anchor-1", "anchor-hash-1"),
@@ -942,14 +942,15 @@ fn signed_artifact_capture_request_lineage_record() {
     .with_continuation_token_id("continuation-1");
     let keypair = Keypair::from_seed(&[7; 32]);
     let canonical = crate::CanonicalBytes::from_serializable(&record).unwrap();
-    let signature = keypair
-        .sign_wrapped(CHIO_REQUEST_LINEAGE_RECORD_SCHEMA, &canonical)
-        .unwrap();
-    crate::crypto::verify_wrapped(
-        &keypair.public_key(),
-        CHIO_REQUEST_LINEAGE_RECORD_SCHEMA,
-        &record,
-        &signature,
-    )
-    .unwrap();
+    let stored = serde_json::to_vec(&record).unwrap();
+    let decoded: RequestLineageRecord = serde_json::from_slice(&stored).unwrap();
+    assert_eq!(decoded, record);
+    assert_eq!(
+        decoded.continuation_token_id.as_deref(),
+        Some("continuation-1")
+    );
+    assert!(matches!(
+        keypair.sign_wrapped(CHIO_REQUEST_LINEAGE_RECORD_SCHEMA, &canonical),
+        Err(crate::Error::UnregisteredSchemaId(id)) if id == CHIO_REQUEST_LINEAGE_RECORD_SCHEMA
+    ));
 }

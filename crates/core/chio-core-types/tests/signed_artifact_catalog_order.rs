@@ -10,8 +10,40 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
+// ARC #2054 W3a. The first two wrappers were retired. The last id still
+// describes a stored record and never authorizes a signing operation.
+const RETIRED: [&str; 3] = [
+    "chio.call_chain_continuation.v1",
+    "chio.governed-upstream-call-chain-proof.v1",
+    "chio.request_lineage_record.v1",
+];
+
+// Authenticate the entire original catalog before projecting the permitted
+// removals. In particular, never filter unexpected rows out of the live set.
+fn expected_catalog() -> Result<String, serde_json::Error> {
+    let rows: Vec<[String; 3]> = serde_json::from_str(include_str!(
+        "support/signed_catalog_before_retirements.json"
+    ))?;
+    assert_eq!(rows.len(), CATALOG_ROWS);
+    let mut original = String::new();
+    let mut expected = String::new();
+    for [schema, kind, introduced_by] in rows {
+        let line = format!("{schema}\t{kind}\t{introduced_by}\n");
+        original.push_str(&line);
+        if !RETIRED.contains(&schema.as_str()) {
+            expected.push_str(&line);
+        }
+    }
+    assert_eq!(
+        hex::encode(Sha256::digest(original.as_bytes())),
+        CATALOG_SHA256
+    );
+    assert_eq!(expected.lines().count(), CATALOG_ROWS - RETIRED.len());
+    Ok(expected)
+}
+
 #[test]
-fn built_in_catalog_matches_pinned_rows_in_order() {
+fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Error> {
     let mut registry = chio_core_types::built_in_signed_artifact_registry()
         .into_iter()
         .peekable();
@@ -35,11 +67,11 @@ fn built_in_catalog_matches_pinned_rows_in_order() {
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS + 3,
+        CATALOG_ROWS - RETIRED.len() + 3,
         "catalog row count changed"
     );
     // Preserve the original catalog digest and pin the exact CR-7 and B3 appends.
-    let Some(original) = serialized.strip_suffix(concat!(
+    let Some(current) = serialized.strip_suffix(concat!(
         "chio.authority-recovery.v1\t\t\n",
         "chio.channel.reservation-payer.v1\t\t\n",
         "chio.channel.reservation-authority.v1\t\t\n",
@@ -47,8 +79,9 @@ fn built_in_catalog_matches_pinned_rows_in_order() {
         panic!("expected the pending CR-7 and B3 rows last");
     };
     assert_eq!(
-        hex::encode(Sha256::digest(original.as_bytes())),
-        CATALOG_SHA256,
-        "catalog rows, metadata or order changed:\n{serialized}"
+        current,
+        expected_catalog()?,
+        "catalog rows, metadata or order changed"
     );
+    Ok(())
 }

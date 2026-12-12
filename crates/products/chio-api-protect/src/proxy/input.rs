@@ -53,10 +53,6 @@ fn validate_governed_fields(
     value: &serde_json::value::RawValue,
     bound: usize,
 ) -> Result<(), UntrustedJsonError> {
-    use chio_core_types::capability::governance::{
-        GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY,
-        GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY,
-    };
     type Fields<'a> = std::collections::BTreeMap<String, &'a serde_json::value::RawValue>;
     let fields: Option<Fields<'_>> =
         serde_json::from_str(value.get()).map_err(UntrustedJsonError::Decode)?;
@@ -71,13 +67,16 @@ fn validate_governed_fields(
                 if field.get().trim_start().starts_with('{') {
                     let context: Fields<'_> =
                         serde_json::from_str(field.get()).map_err(UntrustedJsonError::Decode)?;
-                    for key in [
-                        GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY,
-                        GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY,
-                    ] {
-                        if let Some(proof) = context.get(key) {
-                            validate_signed_value(proof, bound)?;
-                        }
+                    // Reject the member itself. Even null or a well-formed
+                    // object must not be projected away as ordinary context.
+                    if context.contains_key("callChainContinuation")
+                        || context.contains_key("callChainUpstreamProof")
+                    {
+                        return Err(UntrustedJsonError::SignedInput(
+                            chio_core_types::Error::CanonicalJson(
+                                "retired call-chain evidence in governed intent context".into(),
+                            ),
+                        ));
                     }
                 }
             }
@@ -147,6 +146,25 @@ mod tests {
             ));
         }
         Ok(())
+    }
+
+    #[test]
+    fn governed_context_rejects_retired_members_before_projection() {
+        for key in ["callChainContinuation", "callChainUpstreamProof"] {
+            for value in ["null", "{}", "false", r#"{"n":1}"#] {
+                let json = format!(
+                    r#"{{"governed_intent":{{"context":{{"measurement":0.50,"{key}":{value}}}}}}}"#
+                );
+                assert!(matches!(
+                    decode_arguments::<serde_json::Value>(json.as_bytes(), 1024),
+                    Err(UntrustedJsonError::SignedInput(_))
+                ));
+            }
+        }
+        let escaped = br#"{"governed_intent":{"context":{"callChain\u0055pstreamProof":null}}}"#;
+        assert!(decode_arguments::<serde_json::Value>(escaped, 1024).is_err());
+        let allowed = br#"{"governed_intent":{"context":{"label":"callChainContinuation","measurement":0.50}}}"#;
+        assert!(decode_arguments::<serde_json::Value>(allowed, 1024).is_ok());
     }
 
     #[tokio::test]

@@ -11,8 +11,6 @@ use crate::crypto::{
 };
 use crate::error::{Error, Result};
 use crate::hashing::Hash;
-use crate::schema_binding::ensure_schema_matches;
-use crate::session::SessionAnchorReference;
 use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence};
@@ -28,9 +26,6 @@ const GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN: &[u8] = b"chio.governed-approval-to
 /// Signing-wrapper schema id of a governed approval token.
 pub const GOVERNED_APPROVAL_TOKEN_SCHEMA: &str = "chio.governed-approval-token.v1";
 
-/// Signing-wrapper schema id of a governed upstream call-chain proof.
-pub const GOVERNED_UPSTREAM_CALL_CHAIN_PROOF_SCHEMA: &str =
-    "chio.governed-upstream-call-chain-proof.v1";
 pub const THRESHOLD_APPROVAL_PROPOSAL_SCHEMA: &str = "chio.threshold-approval-proposal.v1";
 
 const THRESHOLD_APPROVAL_PROPOSAL_DIGEST_DOMAIN: &[u8] = b"chio.threshold-approval-proposal.v1\0";
@@ -212,411 +207,6 @@ pub struct GovernedCallChainContext {
     pub delegator_subject: String,
 }
 
-/// Reserved key inside `GovernedTransactionIntent.context` for upstream call-chain proofs.
-pub const GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY: &str = "callChainUpstreamProof";
-
-/// Signable upstream proof for delegated governed call-chain provenance.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GovernedUpstreamCallChainProofBody {
-    /// Public key that authenticated the upstream delegated handoff.
-    pub signer: PublicKey,
-    /// Capability subject key this handoff was issued to.
-    pub subject: PublicKey,
-    /// Stable identifier for the delegated transaction or call chain.
-    pub chain_id: String,
-    /// Upstream parent request identifier inside the trusted domain.
-    pub parent_request_id: String,
-    /// Optional upstream parent receipt identifier when already available.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_receipt_id: Option<String>,
-    /// Root or originating subject for the governed chain.
-    pub origin_subject: String,
-    /// Immediate delegator subject that handed control to the current subject.
-    pub delegator_subject: String,
-    /// Unix timestamp (seconds) when this proof was issued.
-    pub issued_at: u64,
-    /// Unix timestamp (seconds) when this proof expires.
-    pub expires_at: u64,
-}
-
-/// Signed upstream proof Chio can validate and promote to verified provenance.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GovernedUpstreamCallChainProof {
-    pub signer: PublicKey,
-    pub subject: PublicKey,
-    pub chain_id: String,
-    pub parent_request_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_receipt_id: Option<String>,
-    pub origin_subject: String,
-    pub delegator_subject: String,
-    pub issued_at: u64,
-    pub expires_at: u64,
-    pub signature: Signature,
-}
-
-impl GovernedUpstreamCallChainProof {
-    #[must_use]
-    pub fn body(&self) -> GovernedUpstreamCallChainProofBody {
-        GovernedUpstreamCallChainProofBody {
-            signer: self.signer.clone(),
-            subject: self.subject.clone(),
-            chain_id: self.chain_id.clone(),
-            parent_request_id: self.parent_request_id.clone(),
-            parent_receipt_id: self.parent_receipt_id.clone(),
-            origin_subject: self.origin_subject.clone(),
-            delegator_subject: self.delegator_subject.clone(),
-            issued_at: self.issued_at,
-            expires_at: self.expires_at,
-        }
-    }
-
-    pub fn sign(body: GovernedUpstreamCallChainProofBody, signer: &dyn Signer) -> Result<Self> {
-        ensure_signer_matches_embedded_key(signer, &body.signer, "call-chain proof", "signer")?;
-        let signature = sign_wrapped_for_embedded_key(
-            &body.signer,
-            signer,
-            GOVERNED_UPSTREAM_CALL_CHAIN_PROOF_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?
-        .signature;
-        Ok(Self {
-            signer: body.signer,
-            subject: body.subject,
-            chain_id: body.chain_id,
-            parent_request_id: body.parent_request_id,
-            parent_receipt_id: body.parent_receipt_id,
-            origin_subject: body.origin_subject,
-            delegator_subject: body.delegator_subject,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            signature,
-        })
-    }
-
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
-    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.signer, pinned)?;
-        let body = self.body();
-        wrapped_verdict(verify_wrapped(
-            pinned,
-            GOVERNED_UPSTREAM_CALL_CHAIN_PROOF_SCHEMA,
-            &body,
-            &self.signature,
-        ))
-    }
-
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.signer)
-    }
-
-    /// Verify the signature under `pinned` and enforce the validity window.
-    pub fn verify_signature_at(&self, pinned: &PublicKey, now: u64) -> Result<bool> {
-        if !self.verify_signature(pinned)? {
-            return Ok(false);
-        }
-        self.validate_time(now)?;
-        Ok(true)
-    }
-
-    /// Verify the signature AND enforce the validity window in one pass.
-    ///
-    /// Sanctioned entry point when freshness matters: fails closed on expiry /
-    /// not-yet-valid proofs, which the bare
-    /// [`GovernedUpstreamCallChainProof::verify_integrity_embedded_key`] does not check. A
-    /// clock is threaded explicitly via `now` (unix seconds).
-    ///
-    /// Fail-closed ordering: the signature is checked FIRST. A proof with an
-    /// invalid signature is rejected before the time window is consulted.
-    /// Returns `Ok(true)` only when the signature verifies and `now` is within
-    /// `[issued_at, expires_at)`.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_at(&self, now: u64) -> Result<bool> {
-        self.verify_signature_at(&self.signer, now)
-    }
-
-    #[must_use]
-    pub fn is_valid_at(&self, now: u64) -> bool {
-        now >= self.issued_at && now < self.expires_at
-    }
-
-    pub fn validate_time(&self, now: u64) -> Result<()> {
-        if now < self.issued_at {
-            return Err(Error::CapabilityNotYetValid {
-                not_before: self.issued_at,
-            });
-        }
-        if now >= self.expires_at {
-            return Err(Error::CapabilityExpired {
-                expires_at: self.expires_at,
-            });
-        }
-        Ok(())
-    }
-
-    #[must_use]
-    pub fn matches_context(&self, context: &GovernedCallChainContext) -> bool {
-        self.chain_id == context.chain_id
-            && self.parent_request_id == context.parent_request_id
-            && self.parent_receipt_id == context.parent_receipt_id
-            && self.origin_subject == context.origin_subject
-            && self.delegator_subject == context.delegator_subject
-    }
-}
-
-/// Reserved key inside `GovernedTransactionIntent.context` for continuation tokens.
-pub const GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY: &str = "callChainContinuation";
-/// Versioned schema identifier for continuation tokens.
-pub const CHIO_CALL_CHAIN_CONTINUATION_SCHEMA: &str = "chio.call_chain_continuation.v1";
-
-/// Audience binding for a continuation token.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CallChainContinuationAudience {
-    pub server_id: String,
-    pub tool_name: String,
-}
-
-/// Stronger cross-kernel continuation artifact for governed provenance transfer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CallChainContinuationTokenBody {
-    pub schema: String,
-    pub token_id: String,
-    pub signer: PublicKey,
-    pub subject: PublicKey,
-    pub chain_id: String,
-    pub parent_request_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_receipt_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_receipt_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_session_anchor: Option<SessionAnchorReference>,
-    pub current_subject: String,
-    pub delegator_subject: String,
-    pub origin_subject: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_capability_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegation_link_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub governed_intent_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<CallChainContinuationAudience>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nonce: Option<String>,
-    pub issued_at: u64,
-    pub expires_at: u64,
-}
-
-/// Signed continuation token used to move governed provenance across kernels.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CallChainContinuationToken {
-    pub schema: String,
-    pub token_id: String,
-    pub signer: PublicKey,
-    pub subject: PublicKey,
-    pub chain_id: String,
-    pub parent_request_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_receipt_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_receipt_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_session_anchor: Option<SessionAnchorReference>,
-    pub current_subject: String,
-    pub delegator_subject: String,
-    pub origin_subject: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_capability_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegation_link_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub governed_intent_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<CallChainContinuationAudience>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nonce: Option<String>,
-    pub issued_at: u64,
-    pub expires_at: u64,
-    pub signature: Signature,
-}
-
-impl CallChainContinuationToken {
-    #[must_use]
-    pub fn body(&self) -> CallChainContinuationTokenBody {
-        CallChainContinuationTokenBody {
-            schema: self.schema.clone(),
-            token_id: self.token_id.clone(),
-            signer: self.signer.clone(),
-            subject: self.subject.clone(),
-            chain_id: self.chain_id.clone(),
-            parent_request_id: self.parent_request_id.clone(),
-            parent_receipt_id: self.parent_receipt_id.clone(),
-            parent_receipt_hash: self.parent_receipt_hash.clone(),
-            parent_session_anchor: self.parent_session_anchor.clone(),
-            current_subject: self.current_subject.clone(),
-            delegator_subject: self.delegator_subject.clone(),
-            origin_subject: self.origin_subject.clone(),
-            parent_capability_id: self.parent_capability_id.clone(),
-            delegation_link_hash: self.delegation_link_hash.clone(),
-            governed_intent_hash: self.governed_intent_hash.clone(),
-            audience: self.audience.clone(),
-            nonce: self.nonce.clone(),
-            issued_at: self.issued_at,
-            expires_at: self.expires_at,
-        }
-    }
-
-    pub fn sign(body: CallChainContinuationTokenBody, signer: &dyn Signer) -> Result<Self> {
-        ensure_schema_matches(
-            &body.schema,
-            CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-            "call-chain continuation token",
-        )?;
-        ensure_signer_matches_embedded_key(signer, &body.signer, "continuation token", "signer")?;
-        let signature = sign_wrapped_for_embedded_key(
-            &body.signer,
-            signer,
-            CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?
-        .signature;
-        Ok(Self {
-            schema: body.schema,
-            token_id: body.token_id,
-            signer: body.signer,
-            subject: body.subject,
-            chain_id: body.chain_id,
-            parent_request_id: body.parent_request_id,
-            parent_receipt_id: body.parent_receipt_id,
-            parent_receipt_hash: body.parent_receipt_hash,
-            parent_session_anchor: body.parent_session_anchor,
-            current_subject: body.current_subject,
-            delegator_subject: body.delegator_subject,
-            origin_subject: body.origin_subject,
-            parent_capability_id: body.parent_capability_id,
-            delegation_link_hash: body.delegation_link_hash,
-            governed_intent_hash: body.governed_intent_hash,
-            audience: body.audience,
-            nonce: body.nonce,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            signature,
-        })
-    }
-
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
-    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.signer, pinned)?;
-        ensure_schema_matches(
-            &self.schema,
-            CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-            "call-chain continuation token",
-        )?;
-        let body = self.body();
-        wrapped_verdict(verify_wrapped(
-            pinned,
-            CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-            &body,
-            &self.signature,
-        ))
-    }
-
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.signer)
-    }
-
-    /// Verify the signature under `pinned` and enforce the validity window.
-    pub fn verify_signature_at(&self, pinned: &PublicKey, now: u64) -> Result<bool> {
-        if !self.verify_signature(pinned)? {
-            return Ok(false);
-        }
-        self.validate_time(now)?;
-        Ok(true)
-    }
-
-    /// Verify the signature AND enforce the validity window in one pass.
-    ///
-    /// Sanctioned entry point when freshness matters: fails closed on expiry /
-    /// not-yet-valid tokens, which the bare
-    /// [`CallChainContinuationToken::verify_integrity_embedded_key`] does not check. A clock
-    /// is threaded explicitly via `now` (unix seconds).
-    ///
-    /// Fail-closed ordering: schema + signature are checked FIRST. A token with
-    /// an invalid signature (or schema) is rejected before the time window is
-    /// consulted. Returns `Ok(true)` only when the signature verifies and `now`
-    /// is within `[issued_at, expires_at)`.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_at(&self, now: u64) -> Result<bool> {
-        self.verify_signature_at(&self.signer, now)
-    }
-
-    #[must_use]
-    pub fn is_valid_at(&self, now: u64) -> bool {
-        now >= self.issued_at && now < self.expires_at
-    }
-
-    pub fn validate_time(&self, now: u64) -> Result<()> {
-        if now < self.issued_at {
-            return Err(Error::CapabilityNotYetValid {
-                not_before: self.issued_at,
-            });
-        }
-        if now >= self.expires_at {
-            return Err(Error::CapabilityExpired {
-                expires_at: self.expires_at,
-            });
-        }
-        Ok(())
-    }
-
-    #[must_use]
-    pub fn matches_context(&self, context: &GovernedCallChainContext) -> bool {
-        self.chain_id == context.chain_id
-            && self.parent_request_id == context.parent_request_id
-            && self.parent_receipt_id == context.parent_receipt_id
-            && self.origin_subject == context.origin_subject
-            && self.delegator_subject == context.delegator_subject
-    }
-
-    #[must_use]
-    pub fn matches_session_anchor(&self, session_anchor: &SessionAnchorReference) -> bool {
-        self.parent_session_anchor.as_ref() == Some(session_anchor)
-    }
-
-    #[must_use]
-    pub fn matches_target(&self, server_id: &str, tool_name: &str) -> bool {
-        self.audience.as_ref().is_some_and(|audience| {
-            audience.server_id == server_id && audience.tool_name == tool_name
-        })
-    }
-
-    #[must_use]
-    pub fn matches_intent_hash(&self, intent_hash: &str) -> bool {
-        self.governed_intent_hash.as_deref() == Some(intent_hash)
-    }
-
-    #[must_use]
-    pub fn matches_subject(&self, subject: &PublicKey) -> bool {
-        &self.subject == subject
-    }
-}
-
 /// Evidence class describing how Chio learned or validated provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -645,8 +235,6 @@ pub enum GovernedCallChainEvidenceSource {
     CapabilityDelegatorSubject,
     /// The asserted origin subject matched the root delegator visible in capability lineage.
     CapabilityOriginSubject,
-    /// Chio validated a signed upstream handoff against the capability's delegator key.
-    UpstreamDelegatorProof,
 }
 
 /// Typed provenance envelope for delegated governed call-chain metadata.
@@ -655,7 +243,7 @@ pub enum GovernedCallChainEvidenceSource {
 /// members and refuses unknown members.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
-    from = "GovernedCallChainProvenanceWire",
+    from = "crate::canonical::JsonObject<GovernedCallChainProvenanceWire>",
     into = "GovernedCallChainProvenanceWire"
 )]
 pub struct GovernedCallChainProvenance {
@@ -663,12 +251,8 @@ pub struct GovernedCallChainProvenance {
     pub evidence_class: GovernedProvenanceEvidenceClass,
     /// Specific authoritative local evidence Chio used when it upgraded the caller assertion.
     pub evidence_sources: Vec<GovernedCallChainEvidenceSource>,
-    /// Optional signed upstream proof Chio validated before upgrading to verified provenance.
-    pub upstream_proof: Option<GovernedUpstreamCallChainProof>,
     /// Optional preserved caller assertion when Chio upgraded or rewrote the effective context.
     pub asserted_context: Option<GovernedCallChainContext>,
-    /// Optional continuation token identifier that backed a verified upgrade.
-    pub continuation_token_id: Option<String>,
     /// Optional session-anchor identifier that scoped the verified lineage edge.
     pub session_anchor_id: Option<String>,
     /// Optional receipt-lineage statement identifier that authenticated the receipt edge.
@@ -685,11 +269,7 @@ struct GovernedCallChainProvenanceWire {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     evidence_sources: Vec<GovernedCallChainEvidenceSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    upstream_proof: Option<GovernedUpstreamCallChainProof>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     asserted_context: Option<GovernedCallChainContext>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    continuation_token_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_anchor_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -702,14 +282,18 @@ struct GovernedCallChainProvenanceWire {
     delegator_subject: String,
 }
 
-impl From<GovernedCallChainProvenanceWire> for GovernedCallChainProvenance {
-    fn from(wire: GovernedCallChainProvenanceWire) -> Self {
+impl From<crate::canonical::JsonObject<GovernedCallChainProvenanceWire>>
+    for GovernedCallChainProvenance
+{
+    fn from(
+        crate::canonical::JsonObject(wire): crate::canonical::JsonObject<
+            GovernedCallChainProvenanceWire,
+        >,
+    ) -> Self {
         Self {
             evidence_class: wire.evidence_class,
             evidence_sources: wire.evidence_sources,
-            upstream_proof: wire.upstream_proof,
             asserted_context: wire.asserted_context,
-            continuation_token_id: wire.continuation_token_id,
             session_anchor_id: wire.session_anchor_id,
             receipt_lineage_statement_id: wire.receipt_lineage_statement_id,
             context: GovernedCallChainContext {
@@ -735,9 +319,7 @@ impl From<GovernedCallChainProvenance> for GovernedCallChainProvenanceWire {
         Self {
             evidence_class: provenance.evidence_class,
             evidence_sources: provenance.evidence_sources,
-            upstream_proof: provenance.upstream_proof,
             asserted_context: provenance.asserted_context,
-            continuation_token_id: provenance.continuation_token_id,
             session_anchor_id: provenance.session_anchor_id,
             receipt_lineage_statement_id: provenance.receipt_lineage_statement_id,
             chain_id,
@@ -758,9 +340,7 @@ impl GovernedCallChainProvenance {
         Self {
             evidence_class,
             evidence_sources: Vec::new(),
-            upstream_proof: None,
             asserted_context: None,
-            continuation_token_id: None,
             session_anchor_id: None,
             receipt_lineage_statement_id: None,
             context,
@@ -777,20 +357,8 @@ impl GovernedCallChainProvenance {
     }
 
     #[must_use]
-    pub fn with_upstream_proof(mut self, upstream_proof: GovernedUpstreamCallChainProof) -> Self {
-        self.upstream_proof = Some(upstream_proof);
-        self
-    }
-
-    #[must_use]
     pub fn with_asserted_context(mut self, asserted_context: GovernedCallChainContext) -> Self {
         self.asserted_context = Some(asserted_context);
-        self
-    }
-
-    #[must_use]
-    pub fn with_continuation_token_id(mut self, continuation_token_id: impl Into<String>) -> Self {
-        self.continuation_token_id = Some(continuation_token_id.into());
         self
     }
 
@@ -1313,7 +881,11 @@ pub struct GovernedTransactionIntent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autonomy: Option<GovernedAutonomyContext>,
     /// Optional structured context for downstream policy or operator inspection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "intent_context"
+    )]
     pub context: Option<serde_json::Value>,
     /// Typed governed-action body. Tool invocation remains the wire-compatible default.
     #[serde(
@@ -1321,6 +893,41 @@ pub struct GovernedTransactionIntent {
         skip_serializing_if = "GovernedTransactionIntentBody::is_tool_invocation"
     )]
     pub body: GovernedTransactionIntentBody,
+}
+
+// These names used to affect provenance. A present field, even null, must
+// never be interpreted as an ordinary request with no upstream evidence.
+mod intent_context {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::Value;
+
+    pub(super) fn validate(context: &Option<Value>) -> Result<(), &'static str> {
+        if context
+            .as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(|fields| {
+                fields.contains_key("callChainContinuation")
+                    || fields.contains_key("callChainUpstreamProof")
+            })
+        {
+            return Err("retired call-chain evidence in governed intent context");
+        }
+        Ok(())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+        let context = Option::<Value>::deserialize(d)?;
+        validate(&context).map_err(serde::de::Error::custom)?;
+        Ok(context)
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        context: &Option<Value>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        validate(context).map_err(serde::ser::Error::custom)?;
+        context.serialize(s)
+    }
 }
 
 impl GovernedTransactionIntent {
@@ -1354,6 +961,8 @@ impl GovernedTransactionIntent {
 
     /// Compute a stable canonical hash for approval-token binding and receipts.
     pub fn binding_hash(&self) -> Result<String> {
+        intent_context::validate(&self.context)
+            .map_err(|reason| Error::CanonicalJson(reason.into()))?;
         if let GovernedTransactionIntentBody::ActiveResponsePlan(plan) = &self.body {
             plan.validate()?;
         }
@@ -1368,48 +977,6 @@ impl GovernedTransactionIntent {
             | GovernedTransactionIntentBody::BoundToolInvocation { .. } => None,
             GovernedTransactionIntentBody::ActiveResponsePlan(plan) => Some(plan.expires_at),
         }
-    }
-
-    /// Extract the reserved upstream call-chain proof from the optional context object.
-    pub fn upstream_call_chain_proof(&self) -> Result<Option<GovernedUpstreamCallChainProof>> {
-        let Some(context) = self.context.as_ref() else {
-            return Ok(None);
-        };
-        let Some(object) = context.as_object() else {
-            return Ok(None);
-        };
-        let Some(value) = object.get(GOVERNED_CALL_CHAIN_UPSTREAM_PROOF_CONTEXT_KEY) else {
-            return Ok(None);
-        };
-        if value.is_null() {
-            return Ok(None);
-        }
-
-        Ok(Some(serde_json::from_value(value.clone())?))
-    }
-
-    /// Extract an explicitly attached continuation token.
-    pub fn explicit_continuation_token(&self) -> Result<Option<CallChainContinuationToken>> {
-        let Some(context) = self.context.as_ref() else {
-            return Ok(None);
-        };
-        let Some(object) = context.as_object() else {
-            return Ok(None);
-        };
-
-        let Some(value) = object.get(GOVERNED_CALL_CHAIN_CONTINUATION_CONTEXT_KEY) else {
-            return Ok(None);
-        };
-        if value.is_null() {
-            return Ok(None);
-        }
-
-        Ok(Some(serde_json::from_value(value.clone())?))
-    }
-
-    /// Extract the explicit continuation token, if present.
-    pub fn continuation_token(&self) -> Result<Option<CallChainContinuationToken>> {
-        self.explicit_continuation_token()
     }
 }
 

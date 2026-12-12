@@ -475,10 +475,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("session_anchor", "signing-wrapper-v2")),
     ),
     (
-        CHIO_REQUEST_LINEAGE_RECORD_SCHEMA,
-        Some(("request_lineage_record", "signing-wrapper-v2")),
-    ),
-    (
         CHIO_TRANSACTION_PASSPORT_V1_SCHEMA,
         Some(("transaction_passport", "transaction-passport-v1")),
     ),
@@ -872,14 +868,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     (
         crate::capability::attenuation::CHIO_DELEGATION_LINK_SCHEMA,
         Some(("delegation_link", "signing-wrapper-v2")),
-    ),
-    (
-        crate::capability::governance::GOVERNED_UPSTREAM_CALL_CHAIN_PROOF_SCHEMA,
-        Some(("governed_upstream_call_chain_proof", "signing-wrapper-v2")),
-    ),
-    (
-        crate::capability::governance::CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-        Some(("call_chain_continuation", "signing-wrapper-v2")),
     ),
     (
         crate::capability::governance::GOVERNED_APPROVAL_TOKEN_SCHEMA,

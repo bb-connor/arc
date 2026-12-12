@@ -16,7 +16,7 @@ use crate::economic_continuity::{
 use crate::error::{Error, Result};
 use crate::oracle::CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA;
 use crate::receipt::{body::CHIO_RECEIPT_SCHEMA, lineage::CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA};
-use crate::session::{CHIO_REQUEST_LINEAGE_RECORD_SCHEMA, CHIO_SESSION_ANCHOR_SCHEMA};
+use crate::session::CHIO_SESSION_ANCHOR_SCHEMA;
 
 /// Anchor-batch signed artifact schema. Defined here so non-anchor verifiers
 /// can reject unknown signed artifacts before loading the `chio-anchor` crate.

@@ -6,11 +6,7 @@ use chio_core_types::{Error, Result};
 
 use chio_core_types::capability::{
     attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
-    governance::{
-        CallChainContinuationToken, CallChainContinuationTokenBody, GovernedApprovalDecision,
-        GovernedApprovalToken, GovernedApprovalTokenBody, GovernedUpstreamCallChainProof,
-        GovernedUpstreamCallChainProofBody, CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-    },
+    governance::{GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody},
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
@@ -155,50 +151,6 @@ fn approval_token_body(
     }
 }
 
-fn upstream_call_chain_proof_body(
-    signer: chio_core_types::PublicKey,
-    subject: chio_core_types::PublicKey,
-) -> GovernedUpstreamCallChainProofBody {
-    GovernedUpstreamCallChainProofBody {
-        signer,
-        subject,
-        chain_id: "chain-mismatch".to_string(),
-        parent_request_id: "parent-req-mismatch".to_string(),
-        parent_receipt_id: Some("parent-receipt-mismatch".to_string()),
-        origin_subject: "origin-subject".to_string(),
-        delegator_subject: "delegator-subject".to_string(),
-        issued_at: 1_710_000_000,
-        expires_at: 1_710_003_600,
-    }
-}
-
-fn continuation_token_body(
-    signer: chio_core_types::PublicKey,
-    subject: chio_core_types::PublicKey,
-) -> CallChainContinuationTokenBody {
-    CallChainContinuationTokenBody {
-        schema: CHIO_CALL_CHAIN_CONTINUATION_SCHEMA.to_string(),
-        token_id: "continuation-mismatch".to_string(),
-        signer,
-        subject,
-        chain_id: "chain-mismatch".to_string(),
-        parent_request_id: "parent-req-mismatch".to_string(),
-        parent_receipt_id: Some("parent-receipt-mismatch".to_string()),
-        parent_receipt_hash: Some(sha256_hex(b"parent-receipt")),
-        parent_session_anchor: None,
-        current_subject: "current-subject".to_string(),
-        delegator_subject: "delegator-subject".to_string(),
-        origin_subject: "origin-subject".to_string(),
-        parent_capability_id: Some("cap-parent".to_string()),
-        delegation_link_hash: Some(sha256_hex(b"delegation-link")),
-        governed_intent_hash: Some(sha256_hex(b"governed-intent")),
-        audience: None,
-        nonce: Some("nonce-mismatch".to_string()),
-        issued_at: 1_710_000_000,
-        expires_at: 1_710_003_600,
-    }
-}
-
 fn assert_signer_mismatch<T>(result: chio_core_types::Result<T>, artifact: &str, field: &str) {
     match result {
         Err(chio_core_types::Error::InvalidPublicKey(message)) => {
@@ -237,37 +189,25 @@ fn capability_sign_rejects_embedded_issuer_mismatch() -> chio_core_types::Result
 }
 
 #[test]
-fn delegated_artifact_signers_reject_embedded_key_mismatches() -> chio_core_types::Result<()> {
-    let embedded_signer = Keypair::generate();
-    let actual_signer = Keypair::generate();
-    let subject = Keypair::generate();
-
-    assert_signer_mismatch(
-        GovernedUpstreamCallChainProof::sign(
-            upstream_call_chain_proof_body(embedded_signer.public_key(), subject.public_key()),
-            &actual_signer,
-        ),
-        "call-chain proof",
-        "signer",
-    );
-    GovernedUpstreamCallChainProof::sign(
-        upstream_call_chain_proof_body(embedded_signer.public_key(), subject.public_key()),
-        &embedded_signer,
-    )?;
-
-    assert_signer_mismatch(
-        CallChainContinuationToken::sign(
-            continuation_token_body(embedded_signer.public_key(), subject.public_key()),
-            &actual_signer,
-        ),
-        "continuation token",
-        "signer",
-    );
-    CallChainContinuationToken::sign(
-        continuation_token_body(embedded_signer.public_key(), subject.public_key()),
-        &embedded_signer,
-    )?;
-    Ok(())
+fn retired_call_chain_artifacts_have_no_signing_role() {
+    for schema in [
+        "chio.call_chain_continuation.v1",
+        "chio.governed-upstream-call-chain-proof.v1",
+    ] {
+        assert_eq!(
+            chio_core_types::registered_wrapper_schema_role(schema),
+            None
+        );
+        for role in AuthorityRole::ALL {
+            assert!(
+                matches!(
+                    chio_core_types::crypto::ensure_schema_role(schema, role),
+                    Err(Error::RoleRefusedSchema { role: refused }) if refused == role
+                ),
+                "{schema} under {role:?}"
+            );
+        }
+    }
 }
 
 #[test]

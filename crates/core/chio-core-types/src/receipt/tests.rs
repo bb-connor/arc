@@ -41,8 +41,7 @@ use super::{
 };
 use crate::capability::governance::{
     GovernedAutonomyTier, GovernedCallChainContext, GovernedCallChainEvidenceSource,
-    GovernedCallChainProvenance, GovernedUpstreamCallChainProof,
-    GovernedUpstreamCallChainProofBody, MeteredBillingQuote, MeteredSettlementMode,
+    GovernedCallChainProvenance, MeteredBillingQuote, MeteredSettlementMode,
 };
 use crate::capability::runtime_attestation::RuntimeAssuranceTier;
 use crate::capability::scope::MonetaryAmount;
@@ -1061,8 +1060,7 @@ fn settlement_status_serde_roundtrip() {
 
 #[test]
 fn governed_transaction_receipt_metadata_serde_roundtrip() {
-    let proof_signer = Keypair::generate();
-    let proof_subject = Keypair::generate();
+    let receipt_key = Keypair::generate();
     let economic_authorization = make_economic_authorization_receipt_metadata();
     let metadata = GovernedTransactionReceiptMetadata {
         intent_id: "intent-1".to_string(),
@@ -1123,27 +1121,9 @@ fn governed_transaction_receipt_metadata_serde_roundtrip() {
                 origin_subject: "origin-subject".to_string(),
                 delegator_subject: "delegator-subject".to_string(),
             })
-            .with_upstream_proof(
-                GovernedUpstreamCallChainProof::sign(
-                    GovernedUpstreamCallChainProofBody {
-                        signer: proof_signer.public_key(),
-                        subject: proof_subject.public_key(),
-                        chain_id: "chain-1".to_string(),
-                        parent_request_id: "req-parent-1".to_string(),
-                        parent_receipt_id: Some("rc-parent-1".to_string()),
-                        origin_subject: "origin-subject".to_string(),
-                        delegator_subject: "delegator-subject".to_string(),
-                        issued_at: 1000,
-                        expires_at: 1600,
-                    },
-                    &proof_signer,
-                )
-                .unwrap(),
-            )
             .with_evidence_sources([
                 GovernedCallChainEvidenceSource::SessionParentRequestLineage,
                 GovernedCallChainEvidenceSource::LocalParentReceiptLinkage,
-                GovernedCallChainEvidenceSource::UpstreamDelegatorProof,
             ]),
         ),
         autonomy: Some(GovernedAutonomyReceiptMetadata {
@@ -1162,16 +1142,47 @@ fn governed_transaction_receipt_metadata_serde_roundtrip() {
         serde_json::from_value(value["governed_transaction"].clone()).unwrap();
     assert_eq!(restored, metadata);
 
+    let governed = &value["governed_transaction"];
+    for (field, retired) in [
+        ("upstreamProof", serde_json::json!({"chainId": "chain-1"})),
+        ("continuationTokenId", serde_json::json!("continuation-1")),
+    ] {
+        assert!(governed["call_chain"].get(field).is_none());
+        for former in [serde_json::Value::Null, retired] {
+            let mut invalid = governed.clone();
+            invalid["call_chain"][field] = former;
+            let err =
+                serde_json::from_value::<GovernedTransactionReceiptMetadata>(invalid).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("unknown field `{field}`")),
+                "{err}"
+            );
+        }
+    }
+    let mut invalid = governed.clone();
+    invalid["call_chain"]["evidenceSources"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("upstream_delegator_proof"));
+    let err = serde_json::from_value::<GovernedTransactionReceiptMetadata>(invalid).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("unknown variant `upstream_delegator_proof`"),
+        "{err}"
+    );
+
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             metadata: Some(serde_json::json!({
                 "governed_transaction": metadata.clone()
             })),
-            ..make_receipt_body(&proof_signer)
+            ..make_receipt_body(&receipt_key)
         },
-        &proof_signer,
+        &receipt_key,
     )
     .unwrap();
+    assert!(receipt.verify_signature(&receipt_key.public_key()).unwrap());
     assert_eq!(receipt.governed_transaction_metadata(), Some(metadata));
 }
 
