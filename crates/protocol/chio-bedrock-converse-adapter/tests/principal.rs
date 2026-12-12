@@ -385,3 +385,27 @@ fn absent_notes_round_trips() {
 
     assert_eq!(loaded, config);
 }
+
+#[test]
+fn config_with_notes_round_trips() {
+    let keypair = operator_key();
+    let mut exact = mapping("arn:aws:iam::123456789012:role/ChioAgentRole", "team-alpha");
+    exact.notes = Some("example exact role mapping".to_string());
+    let config = mapping_config(vec![
+        exact,
+        mapping("arn:aws:iam::987654321098:*", "team-providence"),
+        mapping(
+            "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*",
+            "team-alpha",
+        ),
+    ]);
+    let path = write_signed_config("with-notes", &config, &keypair);
+    assert_eq!(
+        read_value(&path)["body"]["mapping"][0]["notes"],
+        Value::String("example exact role mapping".to_string())
+    );
+
+    let loaded = load_signed_from_path(&path, &trusted(&[&keypair])).unwrap();
+
+    assert_eq!(loaded, config);
+}

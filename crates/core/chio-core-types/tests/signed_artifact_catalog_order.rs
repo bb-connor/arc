@@ -8,7 +8,7 @@ const CATALOG_ROWS: usize = 443;
 /// SHA-256 of the catalog serialized as one `schema\tartifact_kind\tintroduced_by\n`
 /// line per row, in catalog order, with empty metadata fields for a row that
 /// has no registry entry.
-const CATALOG_SHA256: &str = "4fe546e13748714a971992874aed54114a127326e70eb083f16bf72b4351baea";
+const CATALOG_SHA256: &str = "9ee68edf4aa2d0ee477fc0fd8d90c6f01f614dfa12386b51bde15354b4821456";
 
 #[test]
 fn built_in_catalog_matches_pinned_rows_in_order() {
