@@ -1,0 +1,52 @@
+name: Native outcome review
+
+# Manual review on the default branch only. No PR code, input refs or uploads.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-outcomes-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.repository == 'bb-connor/arc' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      REVIEW_SOURCE: f047ae723992c576f23aaa146cf2acb7364f11df
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ env.REVIEW_SOURCE }}
+          persist-credentials: false
+      - name: Verify source and host before building
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVIEW_SOURCE"
+          test "$(uname -s):$(uname -m)" = Linux:x86_64
+          test "$(findmnt -n -o FSTYPE -T /dev/shm)" = tmpfs
+          docker info >/dev/null
+          python3 -IB scripts/tests/review-native-outcomes.test.py
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/native-build" >> "$GITHUB_ENV"
+          rustup toolchain install --profile minimal --component clippy --component rustfmt
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: protobuf-compiler
+      - uses: ./.github/actions/enforced-native-fixture
+      - name: Recapture into ephemeral storage and verify both exact tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i HOME="$HOME" PATH="$PATH" REVIEW_SOURCE="$REVIEW_SOURCE" \
+            CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" CARGO_INCREMENTAL=0 \
+            CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+            CARGO_TARGET_DIR="$CARGO_TARGET_DIR" python3 -IB scripts/review-native-outcomes.py
