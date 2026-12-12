@@ -22,14 +22,6 @@ npm run build
   reconstructing totals client-side from paged receipt subsets.
 - Delegation inspection comes from `/v1/lineage/:capabilityId` and
   `/v1/lineage/:capabilityId/chain`.
-- Relay alert cards read canonical alert and trend reports independently. A
-  missing trend report renders `none` and must not hide a firing alert.
-- The relay primary route is selected from the highest-severity firing alert,
-  not from report array order.
-- Relay alert assurance cards read archive package, extraction, restore drill,
-  physical readback, retention handoff, and external retention review reports
-  independently. Missing lifecycle reports render `unknown` and must not hide
-  firing alert, delivery, closeout, or restore state.
 
 ## Production notes
 

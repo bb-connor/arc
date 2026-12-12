@@ -10,7 +10,7 @@
 /// acknowledge/drift for delivery), cargo tests, optional sre-metrics, npm
 /// test/build, then recurse. The orchestration runs in both `all` and
 /// `negative-only` (it precedes the scripts' negative-only exit); npm + recursion
-/// only in `all`. The dashboard `npm test` arguments differ per facet.
+/// only in `all`. Each facet runs the whole dashboard test suite and the build.
 fn handle_alert_with_npm(
     root: &Path,
     manifest: &Manifest,
@@ -26,7 +26,7 @@ fn handle_alert_with_npm(
         return Ok(());
     }
     if facet.needs_dashboard_npm {
-        run_dashboard_test_and_build(root, dashboard_test_args(&facet.name))?;
+        run_dashboard_test_and_build(root, &[])?;
     }
     run_recursion(root, manifest, facet)
 }
@@ -289,18 +289,11 @@ fn alert_run_delivery(
     Ok(())
 }
 
-fn dashboard_test_args(facet_name: &str) -> &'static [&'static str] {
-    match facet_name {
-        "relay-alert-delivery" => &["--", "RelayAlertDeliverySummary", "RelayAlertRoutingSummary"],
-        "relay-alert-handoff" => &["--", "RelayAlertRoutingSummary"],
-        _ => &[],
-    }
-}
-
 /// The assurance facet runs the full end-to-end assurance CLI pipeline and its
 /// inline-token normalize negative, the cargo tests, then (in `all`) recursion
-/// and its dashboard build (the script order). The pipeline + negative run in
-/// both `all` and `negative-only`; npm + recursion only in `all`.
+/// and the whole dashboard test suite and build (the script order). The
+/// pipeline + negative run in both `all` and `negative-only`; npm + recursion
+/// only in `all`.
 fn handle_alert_assurance(
     root: &Path,
     manifest: &Manifest,
@@ -314,7 +307,7 @@ fn handle_alert_assurance(
     }
     run_recursion(root, manifest, facet)?;
     if facet.needs_dashboard_npm {
-        run_dashboard_test_and_build(root, &["--", "RelayAlertAssuranceSummary", "api", "App"])?;
+        run_dashboard_test_and_build(root, &[])?;
     }
     Ok(())
 }
