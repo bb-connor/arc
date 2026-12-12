@@ -241,11 +241,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "runtime security artifact verifier with trusted join and overflow hardening; capped until split",
         max_lines=2_322,
     ),
-    "crates/products/chio-cli/tests/proof_cli_contract/fixture.rs": allow(
-        "2026-11-30",
-        "launch proof CLI fixture contract suite; capped to current size until split",
-        max_lines=2_210,
-    ),
     "crates/products/chio-proof-room/src/lib.rs": allow(
         "2026-10-31",
         "Proof Room product surface; capped to current size until split",
