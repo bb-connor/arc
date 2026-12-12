@@ -39,6 +39,11 @@ refuse. Use the parser for the field and retain any stricter rule of the
 artifact family. The seed parser above describes a Rust helper, not the
 format of an operator seed file.
 
+The [ABI 2 error assignments](../reference/BINDINGS_API.md#abi-2-error-assignments)
+distinguish a malformed key ID (38) from a well-formed ID that cannot
+be resolved for the required role (41). Neither case permits a signature
+verification attempt.
+
 See `src/crypto/key_id.rs`, `src/crypto/wire.rs` (`seed_from_hex`) and
 `src/hashing.rs` (`Hash` and `hash_serde`).
 
