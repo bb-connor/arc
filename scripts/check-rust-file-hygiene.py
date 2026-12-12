@@ -498,11 +498,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=2_332,
         max_fragments=1,
     ),
-    "crates/security/chio-cage/src/lib.rs": allow(
-        "2026-10-31",
-        "cage crate surface assembled from include! fragments; capped until the fragments become modules",
-        max_lines=1_975,
-    ),
     "crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs": allow(
         "2026-11-30",
         "SQLite admission-operation store assembled from include! fragments; capped until the fragments become modules",

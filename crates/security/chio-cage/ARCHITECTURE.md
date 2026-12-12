@@ -23,7 +23,8 @@ responsibilities. The configured process limit is `RLIMIT_NOFILE`.
 
 | Module | Responsibility |
 | --- | --- |
-| `lib.rs` | Admission, retained ownership, compilation, canonical commitments, and shared-type reexports. |
+| `lib.rs` | Retained resource types, operator ceilings, canonical commitments, and public reexports. |
+| `compiler.rs` | Manifest admission, resource retention, deterministic plan compilation, and compiled binding checks. |
 | `linux.rs` | Strict path resolution, bounded directory scans, file creation, descriptor inspection, hashing, and ELF validation. |
 | `seccomp.rs` | Closed minimal, standard, and brokered syscall profiles with argument restrictions. |
 | `launch.rs` | Preparation/launch API, child ownership, waits, termination, and bounded custody handoff. |
