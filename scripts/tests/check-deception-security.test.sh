@@ -27,6 +27,13 @@ def rust_tests(relative_path: str) -> list[str]:
     return re.findall(r"#\[test\]\s*fn\s+([A-Za-z0-9_]+)\s*\(", source)
 
 
+# The name extractor only counts active tests. A writer parked behind
+# #[ignore] would still break the unfiltered Cargo inventory.
+watermark = ROOT / "crates/security/chio-decoy/tests/watermark_vectors.rs"
+if re.search(r"#\[ignore\b", watermark.read_text(encoding="utf-8")):
+    raise SystemExit("signed watermark validation must not contain ignored tests")
+
+
 def rust_tests_with_exact_includes(
     relative_path: str, expected_includes: set[str], expected_modules: dict[str, str]
 ) -> list[str]:
@@ -253,8 +260,8 @@ for label, (expected_filtered, expected_inventory, expected_command) in expected
         )
 
 total = sum(len(inventory) for _, inventory, _ in calls.values())
-if total != 122:
-    raise SystemExit(f"deception exact inventory total changed: expected=122 observed={total}")
+if total != 123:
+    raise SystemExit(f"deception exact inventory total changed: expected=123 observed={total}")
 PY
 }
 
@@ -378,4 +385,4 @@ for mutant in "${work}"/*.sh; do
   fi
 done
 
-echo "Deception security gate contract passed (12 exact inventories, 122 tests)"
+echo "Deception security gate contract passed (12 exact inventories, 123 tests)"
