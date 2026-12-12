@@ -523,6 +523,20 @@ impl CapabilityTokenSigningBody {
     }
 }
 
+fn validate_id_and_window(id: &str, issued_at: u64, expires_at: u64) -> Result<()> {
+    if id.is_empty() {
+        return Err(Error::AttenuationViolation {
+            reason: "capability id must not be empty".into(),
+        });
+    }
+    if issued_at >= expires_at {
+        return Err(Error::AttenuationViolation {
+            reason: "capability issuance must precede expiry".into(),
+        });
+    }
+    Ok(())
+}
+
 fn validate_predecessor(proof: &AttenuationProof, last: &DelegationLink) -> Result<()> {
     if proof.parent_scope_hash != last.scope_hash {
         return Err(Error::AttenuationViolation {
@@ -570,6 +584,15 @@ impl CapabilityToken {
         self.signing_body().validate_schema(self.keys.as_ref())
     }
 
+    /// Enforce the local checks for an ordinary token, including each signed
+    /// link and its grant coverage. Caller verifies the issuer separately.
+    /// This does not establish an independent trust root for attenuation.
+    pub fn validate_ordinary_delegation(&self) -> Result<()> {
+        validate_id_and_window(&self.id, self.issued_at, self.expires_at)?;
+        self.signing_body()
+            .validate_issuance(self.keys.as_ref(), Issuance::Ordinary)
+    }
+
     /// Check an ordinary token against an independently pinned issuer scope.
     ///
     /// Call after verifying the issuer signature. Replay the same link,
@@ -578,8 +601,7 @@ impl CapabilityToken {
     /// pinned scope at every hop. Recursive narrowing and cumulative family
     /// transitions require separately authenticated parent evidence.
     pub fn validate_ordinary_scope(&self, trusted_scope_hash: &ScopeHash) -> Result<()> {
-        self.signing_body()
-            .validate_issuance(self.keys.as_ref(), Issuance::Ordinary)?;
+        self.validate_ordinary_delegation()?;
         if self.requires_chain_binding() {
             if let Some(first) = self.delegation_chain.first() {
                 if &first.scope_hash != trusted_scope_hash {
@@ -746,16 +768,7 @@ impl CapabilityToken {
     ) -> Result<PublicKey> {
         ensure_schema_role(CHIO_CAPABILITY_SCHEMA, signer.role())?;
         validate_delegation_keys(&body.delegation_chain, &body.issuer, keys)?;
-        if body.id.is_empty() {
-            return Err(Error::AttenuationViolation {
-                reason: "capability id must not be empty".into(),
-            });
-        }
-        if body.issued_at >= body.expires_at {
-            return Err(Error::AttenuationViolation {
-                reason: "capability issuance must precede expiry".into(),
-            });
-        }
+        validate_id_and_window(&body.id, body.issued_at, body.expires_at)?;
         let key = signer.public_key()?;
         if key.id() != body.issuer {
             return Err(Error::SignerKeyMismatch);
@@ -1029,12 +1042,18 @@ impl CapabilityToken {
         signing_body.validate_schema(self.keys.as_ref())?;
         verify_aggregate_binding(self.aggregate_invocation_budget.as_ref(), pinned)?;
         verify_cumulative_approval_bindings(&self.scope, pinned)?;
-        wrapped_verdict(verify_wrapped(
+        let valid = wrapped_verdict(verify_wrapped(
             pinned,
             CHIO_CAPABILITY_SCHEMA,
             &signing_body,
             &self.signature,
-        ))
+        ))?;
+        // Never let a skew allowance turn an empty signed interval into a
+        // usable one. Report malformed fields only after authentication.
+        if valid {
+            validate_id_and_window(&self.id, self.issued_at, self.expires_at)?;
+        }
+        Ok(valid)
     }
 
     /// Verify the signature AND enforce the validity window in one pass.
