@@ -11,6 +11,8 @@ mod verify;
 #[cfg(test)]
 pub(crate) use registry::revocation_capacity;
 #[cfg(test)]
+pub(crate) use registry::test_fixtures;
+#[cfg(test)]
 pub(crate) use schema::CERTIFICATION_SCHEMA;
 
 pub use commands::{
@@ -34,4 +36,10 @@ pub use types::{
     CertificationSupportedProfile, CertificationTransparencyEvent,
     CertificationTransparencyEventKind, CertificationTransparencyQuery,
     CertificationTransparencyResponse, CertificationVerdict, SignedCertificationCheck,
+};
+pub use verify::TrustedCertifierKeys;
+pub(crate) use verify::{certifier_pin_refusal, verify_signed_certification_check};
+#[cfg(test)]
+pub(crate) use verify::{
+    CERTIFICATION_SIGNER_UNTRUSTED, CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
 };

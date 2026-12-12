@@ -76,6 +76,7 @@ fn empty_config() -> TrustServiceConfig {
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
+        trusted_certifier_keys: Default::default(),
         issuance_policy: None,
         runtime_assurance_policy: None,
         advertise_url: None,

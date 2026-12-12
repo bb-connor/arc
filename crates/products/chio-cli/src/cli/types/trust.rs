@@ -104,6 +104,13 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         certification_discovery_file: Option<PathBuf>,
 
+        /// Trusted certifier public key (hex). Repeat for each key. A
+        /// certification check is published, fanned out or admitted only
+        /// when its signer is one of these keys; with none, every check is
+        /// refused.
+        #[arg(long = "trusted-certifier-key")]
+        trusted_certifier_keys: Vec<String>,
+
         /// Pinned fiscal genesis policy JSON loaded before the service binds.
         #[arg(
             long,

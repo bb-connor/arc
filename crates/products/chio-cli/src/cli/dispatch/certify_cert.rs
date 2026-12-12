@@ -30,14 +30,23 @@ pub(crate) fn dispatch_certify(
             &signing_seed_file,
             json_output,
         ),
-        CertifyCommands::Verify { input } => certify::cmd_certify_verify(&input, json_output),
+        CertifyCommands::Verify {
+            input,
+            trusted_certifier_keys,
+        } => certify::cmd_certify_verify(
+            &input,
+            &certify::TrustedCertifierKeys::from_flag_values(&trusted_certifier_keys)?,
+            json_output,
+        ),
         CertifyCommands::Registry { command } => match command {
             CertifyRegistryCommands::Publish {
                 input,
                 certification_registry_file,
+                trusted_certifier_keys,
             } => admin::cmd_certify_registry_publish(
                 &input,
                 certification_registry_file.as_deref(),
+                &certify::TrustedCertifierKeys::from_flag_values(&trusted_certifier_keys)?,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -46,10 +55,12 @@ pub(crate) fn dispatch_certify(
                 input,
                 certification_discovery_file,
                 operator_ids,
+                trusted_certifier_keys,
             } => certify::network::cmd_certify_registry_publish_network(
                 &input,
                 certification_discovery_file.as_deref(),
                 &operator_ids,
+                &certify::TrustedCertifierKeys::from_flag_values(&trusted_certifier_keys)?,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -128,12 +139,14 @@ pub(crate) fn dispatch_certify(
                 operator_ids,
                 allowed_criteria_profiles,
                 allowed_evidence_profiles,
+                trusted_certifier_keys,
             } => certify::cmd_certify_registry_consume(
                 certification_discovery_file.as_deref(),
                 &tool_server_id,
                 &operator_ids,
                 &allowed_criteria_profiles,
                 &allowed_evidence_profiles,
+                &certify::TrustedCertifierKeys::from_flag_values(&trusted_certifier_keys)?,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),

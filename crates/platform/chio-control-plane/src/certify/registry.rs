@@ -20,12 +20,12 @@ use super::types::{
 };
 use super::verify::{
     certification_artifact_id, verify_certification_registry_entry,
-    verify_signed_certification_check,
+    verify_signed_certification_check, TrustedCertifierKeys,
 };
 
 #[cfg(test)]
 #[path = "registry/fixtures.rs"]
-mod test_fixtures;
+pub(crate) mod test_fixtures;
 
 #[cfg(test)]
 #[path = "registry/revocation_capacity.rs"]
@@ -100,12 +100,14 @@ impl CertificationRegistry {
         self.artifacts.get(artifact_id)
     }
 
+    /// Publishes `artifact` when its signer is one of the `trusted` keys.
     pub(crate) fn publish(
         &mut self,
         artifact: SignedCertificationCheck,
+        trusted: &TrustedCertifierKeys,
     ) -> Result<CertificationRegistryEntry, CliError> {
+        verify_signed_certification_check(&artifact, trusted)?;
         let clock_now = unix_now()?;
-        verify_signed_certification_check(&artifact)?;
         self.version = CERTIFICATION_REGISTRY_VERSION.to_string();
         let artifact_id = certification_artifact_id(&artifact)?;
         if let Some(existing) = self.artifacts.get(&artifact_id) {
@@ -456,4 +458,105 @@ fn largest_revoked_entry(
     largest.revoked_at = Some(u64::MAX);
     largest.revoked_reason = Some(largest_revocation_reason(entry.revoked_reason.as_deref())?);
     Ok(largest)
+}
+
+#[cfg(test)]
+mod certifier_pin_tests {
+    use super::test_fixtures::{
+        artifact, artifact_signed_by, published_entry, trusted, untrusted_signer, Fallible,
+        CHECKED_AT,
+    };
+    use super::*;
+    use crate::certify::verify::{
+        certifier_pin_refusal, CERTIFICATION_SIGNER_UNTRUSTED,
+        CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+    };
+
+    type TestResult = Fallible<()>;
+
+    /// A registry holding one entry published under the fixture set.
+    fn seeded() -> Fallible<CertificationRegistry> {
+        let mut registry = CertificationRegistry::default();
+        registry.publish(artifact("tool-server-seed", 0)?, &trusted())?;
+        Ok(registry)
+    }
+
+    fn refused_publish(
+        artifact: SignedCertificationCheck,
+        set: &TrustedCertifierKeys,
+        identifier: &str,
+    ) -> TestResult {
+        let mut registry = seeded()?;
+        let before = registry.clone();
+        let error = registry
+            .publish(artifact, set)
+            .err()
+            .ok_or("an unpinned publish must be refused")?;
+        assert_eq!(certifier_pin_refusal(&error), Some(identifier), "{error}");
+        assert_eq!(registry, before);
+        Ok(())
+    }
+
+    #[test]
+    fn publish_accepts_trusted_certifier() -> TestResult {
+        let mut registry = seeded()?;
+        let entry = registry.publish(artifact("tool-server-pinned", 0)?, &trusted())?;
+        assert_eq!(entry.status, CertificationRegistryState::Active);
+        assert_eq!(registry.get(&entry.artifact_id), Some(&entry));
+        assert_eq!(registry.artifacts.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn publish_refuses_untrusted_certifier() -> TestResult {
+        refused_publish(
+            artifact_signed_by("tool-server-unpinned", 0, &untrusted_signer())?,
+            &trusted(),
+            CERTIFICATION_SIGNER_UNTRUSTED,
+        )
+    }
+
+    #[test]
+    fn publish_refuses_when_no_certifier_is_trusted() -> TestResult {
+        refused_publish(
+            artifact("tool-server-pinned", 0)?,
+            &TrustedCertifierKeys::default(),
+            CERTIFICATION_TRUSTED_CERTIFIERS_UNCONFIGURED,
+        )
+    }
+
+    #[test]
+    fn load_keeps_entries_from_unpinned_signer_readable_and_revocable() -> TestResult {
+        let directory = chio_test_support::private_tempdir()?;
+        let path = directory.path().join("certifications.json");
+        let unpinned = artifact_signed_by("tool-server-unpinned", 0, &untrusted_signer())?;
+        assert!(!trusted().contains(&unpinned.signer_public_key));
+        let entry = published_entry(unpinned, CHECKED_AT + 60)?;
+        let artifact_id = entry.artifact_id.clone();
+        let mut registry = CertificationRegistry::default();
+        registry
+            .artifacts
+            .insert(artifact_id.clone(), entry.clone());
+        registry.save(&path)?;
+
+        let loaded = CertificationRegistry::load(&path)?;
+        assert_eq!(loaded.artifacts.len(), 1);
+        assert_eq!(loaded.get(&artifact_id), Some(&entry));
+
+        let revoked = CertificationRegistry::update(&path, |registry| {
+            registry.revoke(
+                &artifact_id,
+                Some("signer not pinned"),
+                Some(CHECKED_AT + 61),
+            )
+        })
+        .map_err(|error| error.to_string())?;
+        assert_eq!(revoked.status, CertificationRegistryState::Revoked);
+        let reloaded = CertificationRegistry::load(&path)?;
+        assert_eq!(
+            reloaded.get(&artifact_id).map(|entry| entry.status),
+            Some(CertificationRegistryState::Revoked)
+        );
+        Ok(())
+    }
 }

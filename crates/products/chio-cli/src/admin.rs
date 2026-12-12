@@ -412,9 +412,12 @@ pub(crate) fn cmd_trust_federation_policy_evaluate(
     Ok(())
 }
 
+/// With `control_url` the service's own trusted set decides and `trusted`
+/// is not consulted.
 pub(crate) fn cmd_certify_registry_publish(
     input_path: &Path,
     certification_registry_file: Option<&Path>,
+    trusted: &certify::TrustedCertifierKeys,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -437,7 +440,7 @@ pub(crate) fn cmd_certify_registry_publish(
         Ok(())
     } else {
         let path = require_certification_registry_file(certification_registry_file)?;
-        certify::cmd_certify_registry_publish_local(input_path, path, json_output)
+        certify::cmd_certify_registry_publish_local(input_path, path, trusted, json_output)
     }
 }
 

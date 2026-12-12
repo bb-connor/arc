@@ -18723,6 +18723,7 @@
     "crates/platform/chio-control-plane/src/certify/network.rs": [
       "cmd_certify_registry_discover::shared-reader::crates/platform/chio-control-plane/src/certify/network.rs::discover_certifications_across_network",
       "cmd_certify_registry_publish_network::shared-reader::crates/platform/chio-control-plane/src/certify/helpers.rs::load_signed_certification_check",
+      "cmd_certify_registry_publish_network::shared-reader::crates/platform/chio-control-plane/src/signed_input.rs::read",
       "consume_public_certification_across_network::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/public_registry.rs::resolve_public_certification",
       "consume_public_certification_across_network::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/public_registry.rs::resolve_public_certification_metadata",
       "discover_certifications_across_network::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_runtime/public_registry.rs::resolve_public_certification",
