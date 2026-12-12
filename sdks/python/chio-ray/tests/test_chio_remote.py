@@ -13,8 +13,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 import ray
+from chio_sdk.client import ChioClient
+from chio_sdk.errors import ChioValidationError
 from chio_sdk.models import ChioScope, Operation, ToolGrant
 from chio_sdk.testing import MockChioClient, MockVerdict, allow_all, deny_all
 
@@ -232,3 +235,73 @@ class TestScopeAwarePolicy:
         # Out-of-scope call denied.
         with pytest.raises(PermissionError):
             ray.get(write.remote("/tmp/x"))
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class TestSidecarEvaluateToken:
+    def test_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return allow_all()
+
+        monkeypatch.setattr("chio_ray.remote.ChioClient", _factory)
+
+        @chio_remote(
+            scope="tools:search",
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+        def search(query: str) -> list[str]:
+            return [f"hit:{query}"]
+
+        assert ray.get(search.remote("hello")) == ["hit:hello"]
+        assert built == [
+            (("http://sidecar.test",), {"evaluate_token": EVALUATE_TOKEN})
+        ]
+
+    def test_minted_client_without_token_fails_before_any_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(500)
+
+        def _factory(*args: Any, **kwargs: Any) -> ChioClient:
+            client = ChioClient(*args, **kwargs)
+            client._http = httpx.AsyncClient(
+                base_url="http://sidecar.test",
+                transport=httpx.MockTransport(_handler),
+            )
+            return client
+
+        monkeypatch.setattr("chio_ray.remote.ChioClient", _factory)
+        ran: list[str] = []
+
+        @chio_remote(
+            scope="tools:search",
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+        )
+        def search(query: str) -> list[str]:
+            ran.append(query)
+            return [f"hit:{query}"]
+
+        with pytest.raises(ChioValidationError, match="evaluate_token"):
+            ray.get(search.remote("hello"))
+        assert requests == []
+        assert ran == []

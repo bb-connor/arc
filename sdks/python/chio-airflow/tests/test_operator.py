@@ -11,9 +11,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import httpx
 import pytest
 from airflow.exceptions import AirflowException
 from airflow.models import BaseOperator
+from chio_sdk.client import ChioClient
+from chio_sdk.errors import ChioValidationError
 from chio_sdk.models import ChioScope, Operation, ToolGrant
 from chio_sdk.testing import MockChioClient, MockVerdict, allow_all, deny_all
 
@@ -309,3 +312,67 @@ class TestPolicyEnforcement:
         cause = exc_info.value.__cause__
         assert isinstance(cause, PermissionError)
         assert "tool 'write' not allowed" in str(cause)
+
+
+# ---------------------------------------------------------------------------
+# (e) Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class TestSidecarEvaluateToken:
+    def test_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        chio = allow_all()
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return chio
+
+        monkeypatch.setattr("chio_airflow._evaluation.ChioClient", _factory)
+        op = ChioOperator(
+            inner_operator=_EchoOperator(value="ok"),
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+
+        assert op.execute(_context()) == "ok"
+        assert built == [
+            (("http://sidecar.test",), {"evaluate_token": EVALUATE_TOKEN})
+        ]
+        assert EVALUATE_TOKEN not in repr(op)
+
+    def test_minted_client_without_token_fails_before_any_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(500)
+
+        def _factory(*args: Any, **kwargs: Any) -> ChioClient:
+            client = ChioClient(*args, **kwargs)
+            client._http = httpx.AsyncClient(
+                base_url="http://sidecar.test",
+                transport=httpx.MockTransport(_handler),
+            )
+            return client
+
+        monkeypatch.setattr("chio_airflow._evaluation.ChioClient", _factory)
+        inner = _EchoOperator(value="ok")
+        op = ChioOperator(
+            inner_operator=inner,
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+        )
+
+        with pytest.raises(ChioValidationError, match="evaluate_token"):
+            op.execute(_context())
+        assert requests == []

@@ -66,6 +66,10 @@ class ChioIOManager:
     sidecar_url:
         Fallback sidecar URL when the manager has to mint its own
         client. Defaults to ``http://127.0.0.1:9090``.
+    sidecar_evaluate_token:
+        The sidecar's evaluate credential for the client the manager
+        mints. Ignored when ``chio_client`` is given. No default: without
+        it every evaluation fails closed before the sidecar is called.
     """
 
     def __init__(
@@ -78,6 +82,7 @@ class ChioIOManager:
         read_tool_name: str = "io:read",
         chio_client: ChioClientLike | None = None,
         sidecar_url: str | None = None,
+        sidecar_evaluate_token: str | None = None,
     ) -> None:
         if inner is None:
             raise ChioDagsterConfigError(
@@ -100,6 +105,7 @@ class ChioIOManager:
         self._read_tool_name = read_tool_name
         self._chio_client = chio_client
         self._sidecar_url = sidecar_url or ChioClient.DEFAULT_BASE_URL
+        self._sidecar_evaluate_token = sidecar_evaluate_token
         self._owns_client = chio_client is None
 
     # ------------------------------------------------------------------
@@ -217,7 +223,9 @@ class ChioIOManager:
         client_owned: bool = False
         client = self._chio_client
         if client is None:
-            client = ChioClient(self._sidecar_url)
+            client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
             client_owned = True
 
         try:

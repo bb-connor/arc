@@ -289,3 +289,34 @@ class TestPolicyEnforcement:
         cause = exc_info.value.__cause__
         assert isinstance(cause, PermissionError)
         assert "tool 'write' not allowed" in str(cause)
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+
+class TestSidecarEvaluateToken:
+    def test_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[dict[str, Any]] = []
+        chio = allow_all()
+
+        def _factory(*_args: Any, **kwargs: Any) -> MockChioClient:
+            built.append(kwargs)
+            return chio
+
+        monkeypatch.setattr("chio_airflow._evaluation.ChioClient", _factory)
+
+        @chio_task(
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_evaluate_token="sidecar-evaluate-test-token",
+        )
+        def double(x: int) -> int:
+            return x * 2
+
+        with _install_context(_RecordingTI(task_id="double")):
+            assert _wrapped_function(double)(21) == 42
+        assert built == [{"evaluate_token": "sidecar-evaluate-test-token"}]

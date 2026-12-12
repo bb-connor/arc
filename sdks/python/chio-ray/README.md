@@ -21,6 +21,8 @@ The package depends on `chio-sdk-python`, `ray[default]>=2.10,<3`, and
 ### 1. `@chio_remote` -- per-call capability check on Ray tasks
 
 ```python
+import os
+
 import ray
 from chio_ray import chio_remote
 
@@ -31,6 +33,7 @@ capability_id = "cap-researcher-1"
     scope="tools:search",
     capability_id=capability_id,
     tool_server="tools-srv",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
 )
 def search(query: str) -> list[dict]:
     return search_engine.search(query)
@@ -53,6 +56,8 @@ passes straight through.
 ### 2. `ChioActor` -- standing grants for long-lived Ray actors
 
 ```python
+import os
+
 import ray
 from chio_ray import ChioActor, StandingGrant
 from chio_sdk import ChioClient
@@ -78,8 +83,10 @@ async def mint_search_grant() -> StandingGrant:
 
 @ray.remote
 class ResearchAgent(ChioActor):
-    def __init__(self, *, grant: StandingGrant) -> None:
-        super().__init__(standing_grant=grant)
+    def __init__(self, *, grant: StandingGrant, evaluate_token: str) -> None:
+        super().__init__(
+            standing_grant=grant, sidecar_evaluate_token=evaluate_token
+        )
 
     @ChioActor.requires("tools:search")
     def search(self, query: str) -> list[dict]:
@@ -91,7 +98,9 @@ class ResearchAgent(ChioActor):
 
 
 grant = await mint_search_grant()
-agent = ResearchAgent.remote(grant=grant)
+agent = ResearchAgent.remote(
+    grant=grant, evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"]
+)
 
 # In-scope -- allowed.
 hits = ray.get(agent.search.remote("quantum"))
@@ -104,6 +113,19 @@ try:
 except PermissionError as err:
     print(err.chio_error.reason)  # "scope_exceeds_standing_grant"
 ```
+
+#### Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every evaluation. When
+`@chio_remote` or `ChioActor` builds its own `ChioClient` (no
+`chio_client=` given or bound), pass the credential with
+`sidecar_evaluate_token=`. Read it from your application's own
+configuration on the driver; the library never reads it from the
+environment itself. It has no default: without it every call fails
+closed with `ChioValidationError` before the sidecar is called. An
+injected `chio_client` carries its own credential and the option is
+ignored. Like `sidecar_url`, the value travels to workers inside the
+pickled task closure or actor constructor arguments.
 
 `ChioActor.__init__` accepts several construction forms:
 

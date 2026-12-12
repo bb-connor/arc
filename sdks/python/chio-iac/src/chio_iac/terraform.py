@@ -173,6 +173,7 @@ async def run_terraform(
     allow_destroy: bool | None = None,
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     terraform_binary: str | None = None,
     env: dict[str, str] | None = None,
     capture_output: bool = True,
@@ -184,7 +185,10 @@ async def run_terraform(
     and writes a JSON dump to ``<plan_path>.json``. ``apply`` / ``destroy``
     load that JSON, run :class:`PlanReviewGuard`, evaluate ``infra:apply``,
     then dispatch. ``redaction_policy`` defaults to
-    :meth:`RedactionPolicy.chio_default`.
+    :meth:`RedactionPolicy.chio_default`. ``sidecar_evaluate_token`` is
+    the sidecar's evaluate credential for the client this call mints; it
+    is ignored when ``chio_client`` is given, and without it every
+    evaluation fails closed before the sidecar is called.
     """
     if subcommand not in _SUBCOMMAND_SCOPE:
         raise ChioIACConfigError(
@@ -226,7 +230,11 @@ async def run_terraform(
         else RedactionPolicy.chio_default()
     )
 
-    owner = _ChioClientOwner(client=chio_client, sidecar_url=sidecar_url)
+    owner = _ChioClientOwner(
+        client=chio_client,
+        sidecar_url=sidecar_url,
+        sidecar_evaluate_token=sidecar_evaluate_token,
+    )
     try:
         client = owner.get()
         if subcommand == "plan":
@@ -489,23 +497,31 @@ async def _load_plan_payload(
 
 
 class _ChioClientOwner:
-    """Lazy :class:`ChioClient` owner; only closes clients it created itself."""
+    """Lazy :class:`ChioClient` owner; only closes clients it created itself.
 
-    __slots__ = ("_client", "_owns", "_sidecar_url")
+    A minted client carries ``sidecar_evaluate_token``; an injected client
+    carries its own credential and the token is ignored.
+    """
+
+    __slots__ = ("_client", "_owns", "_sidecar_evaluate_token", "_sidecar_url")
 
     def __init__(
         self,
         *,
         client: ChioClientLike | None,
         sidecar_url: str | None,
+        sidecar_evaluate_token: str | None = None,
     ) -> None:
         self._client = client
         self._owns = client is None
         self._sidecar_url = sidecar_url or ChioClient.DEFAULT_BASE_URL
+        self._sidecar_evaluate_token = sidecar_evaluate_token
 
     def get(self) -> ChioClientLike:
         if self._client is None:
-            self._client = ChioClient(self._sidecar_url)
+            self._client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
         return self._client
 
     async def close(self) -> None:

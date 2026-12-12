@@ -22,6 +22,8 @@ The package depends on `chio-sdk-python`, `dagster>=1.8,<2`, and
 ## Quickstart
 
 ```python
+import os
+
 from chio_sdk.models import ChioScope, Operation, ToolGrant
 from dagster import (
     AssetExecutionContext,
@@ -50,6 +52,7 @@ EMBED_SCOPE = ChioScope(
     scope=EMBED_SCOPE,
     capability_id="cap-ml-embed",
     tool_server="ml-srv",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
     partitions_def=REGION_PARTITIONS,
 )
 def customer_embeddings(
@@ -63,6 +66,19 @@ def customer_embeddings(
 
 defs = Definitions(assets=[customer_embeddings])
 ```
+
+### Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every evaluation. When
+`@chio_asset`, `@chio_op` or `ChioIOManager` builds its own `ChioClient`
+(no `chio_client=` given), pass the credential with
+`sidecar_evaluate_token=`. Read it from your deployment's own
+configuration (a Dagster resource, secret store or environment
+variable); the library never reads it from the environment itself. It
+has no default: without it every evaluation fails closed with
+`ChioValidationError` before the sidecar is called and the step fails.
+An injected `chio_client` carries its own credential and the option is
+ignored.
 
 ## Behaviour
 
@@ -103,6 +119,7 @@ chio_governed_fs = ChioIOManager(
     FilesystemIOManager(base_dir="/var/dagster/storage"),
     capability_id="cap-data-governance",
     tool_server="chio_data",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
 ).as_io_manager()
 
 defs = Definitions(

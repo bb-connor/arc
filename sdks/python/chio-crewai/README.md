@@ -20,6 +20,7 @@ The package depends on `chio-sdk-python`, `crewai>=0.80,<1`, and
 
 ```python
 import asyncio
+import os
 
 from chio_crewai import ChioBaseTool, ChioCrew
 from chio_sdk.client import ChioClient
@@ -79,7 +80,10 @@ task = Task(
 
 
 async def main() -> None:
-    async with ChioClient("http://127.0.0.1:9090") as chio:
+    async with ChioClient(
+        "http://127.0.0.1:9090",
+        evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+    ) as chio:
         crew = ChioCrew(
             capability_scope={
                 "researcher": ChioScope(grants=[search_grant()]),
@@ -104,6 +108,32 @@ At runtime:
 * The writer can call `write` but not `search`.
 * Delegation between agents mints attenuated child tokens that are a
   strict subset of the delegator's scope.
+
+## Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every tool evaluation.
+`ChioCrew` binds its `chio_client` to each tool, so configure that
+client with `evaluate_token=` as above. A tool used on its own, with no
+client injected or bound, builds its own client; give it the credential
+with `sidecar_evaluate_token=`:
+
+```python
+search_tool = ChioBaseTool(
+    name="search",
+    description="Search the web",
+    server_id="tools-srv",
+    capability_id="cap-123",
+    sidecar_url="http://127.0.0.1:9090",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+    executor=lambda q: {"results": [f"hit for {q!r}"]},
+)
+```
+
+Read the value from your application's own configuration; the library
+never reads it from the environment. It has no default: without it
+every invocation fails closed with `ChioValidationError` before the
+sidecar is called. The field is excluded from `repr` and `model_dump`,
+and it is ignored when a client is injected or bound.
 
 ## Delegation attenuation
 

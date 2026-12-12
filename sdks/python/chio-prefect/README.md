@@ -21,6 +21,8 @@ The package depends on `chio-sdk-python`, `prefect>=3,<4`, and
 ## Quickstart
 
 ```python
+import os
+
 from chio_sdk.client import ChioClient
 from chio_sdk.models import ChioScope, Operation, ToolGrant
 from chio_prefect import chio_flow, chio_task
@@ -67,6 +69,7 @@ def analyze_results(documents: list[dict]) -> dict:
     scope=PIPELINE_SCOPE,
     capability_id="cap-research-pipeline",
     tool_server="search-srv",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
 )
 def research_pipeline(query: str) -> dict:
     docs = search_documents(query)
@@ -76,6 +79,20 @@ def research_pipeline(query: str) -> dict:
 if __name__ == "__main__":
     print(research_pipeline("capability-based security"))
 ```
+
+### Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every evaluation. When
+no `chio_client=` is given, each task builds its own `ChioClient`; pass
+the credential with `sidecar_evaluate_token=` on `@chio_flow` (enclosed
+tasks inherit it) or on a standalone `@chio_task`. A task that sets its
+own `sidecar_url` does not inherit the flow's token and must pass its
+own. Read the value from your deployment's own configuration (a Prefect
+Secret block, secret store or environment variable); the library never
+reads it from the environment itself. It has no default: without it
+every evaluation fails closed with `ChioValidationError` before the
+sidecar is called. An injected `chio_client` carries its own credential
+and the option is ignored.
 
 ## Behaviour
 

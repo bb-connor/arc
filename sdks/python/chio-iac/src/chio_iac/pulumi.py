@@ -166,6 +166,7 @@ def chio_pulumi(
     allow_destroy: bool | None = None,
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
 ) -> Callable[[F], F]: ...
 
@@ -182,6 +183,7 @@ def chio_pulumi(
     allow_destroy: bool | None = None,
     chio_client: ChioClientLike | None = None,
     sidecar_url: str | None = None,
+    sidecar_evaluate_token: str | None = None,
     redaction_policy: RedactionPolicy | None = None,
 ) -> Any:
     """Gate a Pulumi program on a Chio capability.
@@ -191,6 +193,11 @@ def chio_pulumi(
     ``allowlist`` / ``denylist`` / ``allow_destroy`` mirror
     :func:`chio_iac.terraform.run_terraform`; they are ignored on
     ``plan``.
+
+    ``sidecar_evaluate_token`` is the sidecar's evaluate credential for the
+    client the decorator mints. It is ignored when ``chio_client`` is
+    given. No default: without it every evaluation fails closed before
+    the sidecar is called.
 
     ``redaction_policy`` defaults to :meth:`RedactionPolicy.chio_default`;
     pass a custom policy to redact additional fields before the sidecar
@@ -249,6 +256,7 @@ def chio_pulumi(
                     guard=guard,
                     chio_client_override=chio_client,
                     sidecar_url_override=sidecar_url,
+                    sidecar_evaluate_token=sidecar_evaluate_token,
                     is_async=True,
                     redaction_policy=effective_redaction_policy,
                 )
@@ -268,6 +276,7 @@ def chio_pulumi(
                     guard=guard,
                     chio_client_override=chio_client,
                     sidecar_url_override=sidecar_url,
+                    sidecar_evaluate_token=sidecar_evaluate_token,
                     is_async=False,
                     redaction_policy=effective_redaction_policy,
                 )
@@ -315,6 +324,7 @@ async def _invoke_pulumi(
     sidecar_url_override: str | None,
     is_async: bool,
     redaction_policy: RedactionPolicy,
+    sidecar_evaluate_token: str | None = None,
 ) -> Any:
     scope_label = _PHASE_SCOPE[phase]
     tool_name = _PHASE_TOOL_NAME[phase]
@@ -322,6 +332,7 @@ async def _invoke_pulumi(
     owner = _ChioClientOwner(
         client=chio_client_override,
         sidecar_url=sidecar_url_override,
+        sidecar_evaluate_token=sidecar_evaluate_token,
     )
     try:
         client = owner.get()
@@ -398,23 +409,31 @@ def _collected_to_plan(
 
 
 class _ChioClientOwner:
-    """Lazy :class:`ChioClient` owner; only closes clients it created itself."""
+    """Lazy :class:`ChioClient` owner; only closes clients it created itself.
 
-    __slots__ = ("_client", "_owns", "_sidecar_url")
+    A minted client carries ``sidecar_evaluate_token``; an injected client
+    carries its own credential and the token is ignored.
+    """
+
+    __slots__ = ("_client", "_owns", "_sidecar_evaluate_token", "_sidecar_url")
 
     def __init__(
         self,
         *,
         client: ChioClientLike | None,
         sidecar_url: str | None,
+        sidecar_evaluate_token: str | None = None,
     ) -> None:
         self._client = client
         self._owns = client is None
         self._sidecar_url = sidecar_url or ChioClient.DEFAULT_BASE_URL
+        self._sidecar_evaluate_token = sidecar_evaluate_token
 
     def get(self) -> ChioClientLike:
         if self._client is None:
-            self._client = ChioClient(self._sidecar_url)
+            self._client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
         return self._client
 
     async def close(self) -> None:

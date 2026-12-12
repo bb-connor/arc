@@ -17,6 +17,9 @@ with :class:`dagster.AssetExecutionContext` must keep eager annotations.
 import hashlib
 from typing import Any
 
+import httpx
+import pytest
+from chio_sdk.client import ChioClient
 from chio_sdk.models import ChioReceipt, ChioScope, Operation, ToolCallAction, ToolGrant
 from chio_sdk.testing import MockChioClient, MockVerdict, allow_all, deny_all
 from dagster import (
@@ -464,3 +467,85 @@ def _error_chain_class_names(error: Any) -> list[str]:
         if candidate in tb and candidate not in names:
             names.append(candidate)
     return names
+
+
+# ---------------------------------------------------------------------------
+# Sidecar evaluate credential on the self-built client
+# ---------------------------------------------------------------------------
+
+EVALUATE_TOKEN = "sidecar-evaluate-test-token"
+
+
+class TestSidecarEvaluateToken:
+    def test_minted_client_receives_sidecar_evaluate_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def _factory(*args: Any, **kwargs: Any) -> MockChioClient:
+            built.append((args, kwargs))
+            return allow_all()
+
+        monkeypatch.setattr("chio_dagster.decorators.ChioClient", _factory)
+
+        @chio_asset(
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        )
+        def token_asset(context: AssetExecutionContext) -> int:
+            return 1
+
+        result = materialize([token_asset], instance=_ephemeral_instance())
+        assert result.success
+        assert built == [
+            (("http://sidecar.test",), {"evaluate_token": EVALUATE_TOKEN})
+        ]
+
+    def test_minted_client_without_token_fails_before_any_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(500)
+
+        def _factory(*args: Any, **kwargs: Any) -> ChioClient:
+            client = ChioClient(*args, **kwargs)
+            client._http = httpx.AsyncClient(
+                base_url="http://sidecar.test",
+                transport=httpx.MockTransport(_handler),
+            )
+            return client
+
+        monkeypatch.setattr("chio_dagster.decorators.ChioClient", _factory)
+        ran: list[int] = []
+
+        @chio_asset(
+            capability_id="cap-1",
+            tool_server="srv",
+            sidecar_url="http://sidecar.test",
+        )
+        def no_token_asset(context: AssetExecutionContext) -> int:
+            ran.append(1)
+            return 1
+
+        result = materialize(
+            [no_token_asset],
+            instance=_ephemeral_instance(),
+            raise_on_error=False,
+        )
+        assert not result.success
+        failure_events = [
+            e
+            for e in result.all_events
+            if getattr(e, "event_type_value", None) == "STEP_FAILURE"
+        ]
+        assert failure_events
+        assert "ChioValidationError" in _error_chain_class_names(
+            failure_events[0].event_specific_data.error
+        )
+        assert requests == []
+        assert ran == []

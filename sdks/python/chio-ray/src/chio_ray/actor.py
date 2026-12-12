@@ -45,6 +45,11 @@ class ChioActor:
     Pass one of ``standing_grant`` / ``standing_grants`` / ``token`` (+
     optional ``scope``). ``redaction_policy`` only governs receipt-log
     parameters; Ray's object store still holds the pickled originals.
+
+    ``sidecar_evaluate_token`` is the sidecar's evaluate credential for
+    the client each dispatch mints when no ``chio_client`` is given or
+    bound. No default: without it every dispatch fails closed before the
+    sidecar is called.
     """
 
     def __init__(
@@ -57,6 +62,7 @@ class ChioActor:
         tool_server: str = "",
         chio_client: ChioClientLike | None = None,
         sidecar_url: str = "http://127.0.0.1:9090",
+        sidecar_evaluate_token: str | None = None,
         redaction_policy: RedactionPolicy | None = None,
     ) -> None:
         grant = _resolve_standing_grant(
@@ -70,6 +76,7 @@ class ChioActor:
         self._chio_grant: StandingGrant = grant
         self._chio_client: ChioClientLike | None = chio_client
         self._chio_sidecar_url: str = sidecar_url
+        self._chio_sidecar_evaluate_token: str | None = sidecar_evaluate_token
         self._chio_redaction_policy: RedactionPolicy = (
             redaction_policy
             if redaction_policy is not None
@@ -237,6 +244,9 @@ async def _enforce_actor_method(
 
     chio_client: ChioClientLike | None = getattr(actor, "_chio_client", None)
     sidecar_url: str = getattr(actor, "_chio_sidecar_url", "http://127.0.0.1:9090")
+    sidecar_evaluate_token: str | None = getattr(
+        actor, "_chio_sidecar_evaluate_token", None
+    )
 
     redaction_policy: RedactionPolicy = getattr(
         actor, "_chio_redaction_policy", _DEFAULT_REDACTION_POLICY
@@ -261,6 +271,7 @@ async def _enforce_actor_method(
         parameters={"args": bound_args, "kwargs": bound_kwargs},
         actor_class=grant.actor_class,
         method_name=method_name,
+        sidecar_evaluate_token=sidecar_evaluate_token,
     )
     actor._chio_receipts.append(receipt)
 

@@ -22,6 +22,7 @@ and `pydantic>=2.5`.
 
 ```python
 import asyncio
+import os
 
 from chio_llamaindex import ChioAgentRunner, ChioFunctionTool, ChioQueryEngineTool
 from chio_sdk.client import ChioClient
@@ -69,7 +70,10 @@ rag_tool = ChioQueryEngineTool(
 
 
 async def main() -> None:
-    async with ChioClient("http://127.0.0.1:9090") as chio:
+    async with ChioClient(
+        "http://127.0.0.1:9090",
+        evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+    ) as chio:
         worker = OpenAIAgentWorker.from_tools(
             [search_tool, rag_tool],
             llm=MockLLM(),
@@ -101,6 +105,31 @@ At runtime:
 * Attempting to construct an `ChioQueryEngineTool` bound to a collection
   the capability does not cover is denied client-side before the
   retriever runs.
+
+## Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on every tool evaluation.
+`ChioAgentRunner` binds its `chio_client` to each tool, so configure
+that client with `evaluate_token=` as above. A tool used on its own,
+with no client injected or bound, builds its own client; give it the
+credential with `sidecar_evaluate_token=`:
+
+```python
+search_tool = ChioFunctionTool(
+    fn=search_documents,
+    name="search_documents",
+    server_id="tools-srv",
+    capability_id="cap-analyst",
+    sidecar_url="http://127.0.0.1:9090",
+    sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+)
+```
+
+`ChioQueryEngineTool` takes the same option. Read the value from your
+application's own configuration; the library never reads it from the
+environment. It has no default: without it every invocation fails
+closed with `ChioValidationError` before the sidecar is called. It is
+ignored when a client is injected or bound.
 
 ## Collection scoping
 

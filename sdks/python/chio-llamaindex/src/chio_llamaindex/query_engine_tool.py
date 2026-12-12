@@ -79,7 +79,8 @@ class ChioQueryEngineTool(QueryEngineTool):
         Convenience shortcut: provide a list of collections and the
         wrapper synthesises a local allowlist without requiring a full
         :class:`ChioScope`.
-    server_id, capability_id, sidecar_url, chio_client, raise_on_deny:
+    server_id, capability_id, sidecar_url, sidecar_evaluate_token,
+    chio_client, raise_on_deny:
         As on :class:`chio_llamaindex.ChioFunctionTool`.
     """
 
@@ -96,6 +97,7 @@ class ChioQueryEngineTool(QueryEngineTool):
         server_id: str = "",
         capability_id: str = "",
         sidecar_url: str = "http://127.0.0.1:9090",
+        sidecar_evaluate_token: str | None = None,
         chio_client: ChioClientLike | None = None,
         raise_on_deny: bool = True,
     ) -> None:
@@ -128,6 +130,7 @@ class ChioQueryEngineTool(QueryEngineTool):
         self._server_id = server_id
         self._capability_id = capability_id
         self._sidecar_url = sidecar_url
+        self._sidecar_evaluate_token = sidecar_evaluate_token
         self._chio_client = chio_client
         self._raise_on_deny = bool(raise_on_deny)
         self._last_receipt: ChioReceipt | None = None
@@ -310,7 +313,9 @@ class ChioQueryEngineTool(QueryEngineTool):
         client = self._chio_client
         owns_client = False
         if client is None:
-            client = ChioClient(self._sidecar_url)
+            client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
             owns_client = True
 
         try:
