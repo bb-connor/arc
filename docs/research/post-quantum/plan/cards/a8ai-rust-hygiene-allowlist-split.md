@@ -14,7 +14,7 @@ Lead owns the split and integration. W4C independently verified the parent `2949
 
 - Reviewed `git diff --color-moved=dimmed-zebra 2949907fc5 7ba01d6d98`. Adding `--color-moved-ws=allow-indentation-change` marked all 490 moved lines on both sides. Only the inline module boundary became a path declaration under the same test configuration. No production or public item changed.
 - Restored one indentation level to nonblank test lines and the inline module braces. Rebuilt bytes equal the original 1,103-line root, SHA-256 `e701b6f168bf9c214ae1353cadfc2859b01ec138e999dd6faff3d43aa978355f`. All 22 distinct test names are unchanged.
-- The hygiene script differs only by deletion of the HTTP session exception. The two modules pass its size checks at 613 and 490 lines. Running each pinned allowlist validator reduced entries from 88 to 87 and expirations from 41 to 40 (20 October and 20 November remain). The full gate still fails. Require worker test execution and fresh integration evidence before acceptance.
+- The hygiene script differs only by deletion of the HTTP session exception. The two modules pass its size checks at 613 and 490 lines. Running each pinned allowlist validator reduced entries from 88 to 87 and expirations from 41 to 40 (20 October and 20 November remain). The full gate still fails. W4D reports `cargo test --locked -p chio-http-session` at `7ba01d6d98` passed 22 tests with zero ignored and zero doc tests, exit 0 in 121 seconds. Runtime evidence is from the worker. Require fresh integration evidence before acceptance.
 
 ### Second split review, 00:21 ET
 
@@ -53,7 +53,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 
 | Path | Cap (lines / fragments) | Crate | Original expiry | Stack-modified | PR and result |
 |---|---|---|---|---|---|
-| `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | [Draft #2091](https://github.com/bb-connor/arc/pull/2091), move verified at `7ba01d6d98`, runtime pending |
+| `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | [Draft #2091](https://github.com/bb-connor/arc/pull/2091), move verified at `7ba01d6d98`, W4D reports 22 passed |
 | `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | [Draft #2093](https://github.com/bb-connor/arc/pull/2093), move verified at `e151aa7d4a`, runtime pending |
 | `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | [Draft #2094](https://github.com/bb-connor/arc/pull/2094), move verified at `4f045ea7b2`, runtime pending |
 | `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | pending |

@@ -217,6 +217,8 @@ Bare `assert!(x.is_err())` is forbidden where the crate is listed in the negativ
 
 ## 8. Acceptance evidence
 
+**Static review only.** W4C checked `690dd70224` on `ab644b4f7a`. All eleven named tests are defined. Three direct `test-util` selections occur in dev dependencies under resolver 2. Require actual feature graph and runtime checks below. At this pin the root lock lacks direct `chio-tls` edges for `chio-http-core` and `chio-tower`. The CLI Docker lock lacks that edge for `chio-http-core`. W4D owns joint reconciliation. The tower adapter reads the extension. The proxy passes no evidence until `56ba39865e`, which takes the accepted stream peer at `transport.rs:244` and routes evidence at `proxy/router.rs:232`. The revoked receipt at line 402 still uses headers only. Require A8I-1b and A7I checks before landing.
+
 Run from the arc repo root on the build host.
 
 1. `cargo check --workspace --all-targets` must end with `Finished`.
