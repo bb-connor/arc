@@ -50,7 +50,7 @@ refuse at startup.
   (CHIO-PQ-1 section 8.1). Pending: the command that performs the
   derivation; no card names one.
 - `chio key generate --role <ROLE> --out <PATH>` generates a role-key seed
-  file (card w8k). `--role` takes one of the 34 role names in their
+  file (card w8k). `--role` takes one of the 33 role names in their
   `snake_case` form (for example `receipt`, `capability`, `checkpoint`,
   `key_log_operator`, `recovery`), or `key_log_bootstrap` for the bootstrap
   key. Any other value is refused (card w8k).
@@ -255,6 +255,7 @@ chio key authorize --event suspend.json --policy receipt-policy.json --slot reco
 | Internal listener TLS key | None (X.509) | ML-DSA-87 | Pending: the certificate option for `internal_listen`; card a7i names the listener, not its certificate | `chio pki issue-leaf` (card a7i section 3, `docs/security/http-transport.md` row) | Re-issue within 7 days |
 | Web listener TLS key | None (X.509) | P-384 (classical, register row 12) | `--web-tls-key` (card a7i) | `chio pki public-csr`, then a public CA signs the request (cards a7b, a7c) | Pending: no source states a rotation procedure |
 | Capability authority key | Capability | ML-DSA-87 | Trust service authority seed or authority database | `chio key generate --role capability` (card w8k) | Key-log events. Pending: role-table re-read (card role-table-part1, Q1) |
+| Trust-service attestation key | TrustServiceAttestation (reports, credit records and liability-market records; CHIO-PQ-1 section 9.36) | ML-DSA-87 | Trust service: the trust-service authority key (`load_behavioral_feed_signing_keypair`). It is not the Capability authority key | Pending: no source names how it is generated or loaded | Key-log events |
 | Revocation key | Revocation | ML-DSA-87 | Trust service, a dedicated key that is not the authority key (CHIO-PQ-1 section 9.7) | `chio key generate --role <role>` (card w8k) | Key-log events. Partners pin it by `KeyId` (CHIO-PQ-1 section 9.7). `TODO(pq-code)`: specified, not built. |
 | Cluster peer key | ClusterPeer | ML-DSA-87 | Each cluster node (CHIO-PQ-1 section 9.18) | `chio key generate --role <role>` (card w8k) | Key-log events |
 
@@ -719,15 +720,17 @@ not raised (card a8a, "Lifetime"; card a8a-2). The setting is
 | `--trusted-deployment-approval-key` | GovernanceAuthority, `chio.web3.deployment-promotion-approval.v1` | `chio web3 deployment-approval verify` | Refuses before the approval file is opened: `deployment_approval_trusted_signers_unconfigured` | cutover-wave-items, CR-8 |
 | `--trusted-kernel-key` (repeatable, with a config-file equivalent) | The kernel keys whose tool receipts the trust service accepts. The service's own authority key is in the set only if listed. | `chio trust serve`: receipt append (`POST /v1/receipts/tools`), cluster replication, and every receipt consumer (receipt analytics, shared evidence, the behavioral feed, underwriting input). `chio trust receipt checkpoint create` requires the flag too. | Consumers return `TrustedKernelSetEmpty`, never an empty report. Start is refused if append or replication is enabled (`EmptyTrustSet`). | card a8ab |
 | `--trusted-anchor-kernel-key` (`trusted_kernel_keys`) | The kernel key that signed the bundle's receipt and checkpoint | Pending: a host binary. Card a8u names the flag and adds none, because no binary calls the verifier. | The library refuses every bundle: `anchor_kernel_trusted_signers_unconfigured` | card a8u |
-| `trusted_verifier_keys` (runtime admission hook) | OperatorConfig, the four runtime configuration artifacts | The runtime admission hook. Pending: how a process host loads them (OWNER-QUESTIONS item 8) | Construction fails: `runtime_trusted_verifier_keys_unconfigured` | card a8r; CHIO-PQ-1 section 9.26 |
+| `trusted_verifier_keys` (runtime admission hook) | OperatorConfig: `chio.runtime.verifier-trust-bundle.v1` and `chio.runtime.peer-weights.v1` | The runtime admission hook. Pending: how a process host loads them (OWNER-QUESTIONS item 8) | Construction fails: `runtime_trusted_verifier_keys_unconfigured` | card a8r; CHIO-PQ-1 section 9.26 |
+
+Destructive admission in `chio-runtime-core` refuses; replacement pending
+(GovernanceAuthority destructive-action approval). It refuses with
+`DestructiveAdmissionGateUnavailable` (OWNER-QUESTIONS item 19).
 
 Other pins the sources name:
 
 - The federated delegation policy's signer must be one of this
   organisation's own FederationIdentity keys. An empty own-key set is
   refused (CHIO-PQ-1 section 9.23).
-- A workflow receipt with an empty required-vendor list is an error
-  (card a8p-1).
 - A partner mirror pins the Revocation feed key,
   `passport_revocation_root_verifier` (CHIO-PQ-1 section 9.7).
 - The key-log policy pins the time-anchor key in `artifact_time_public_keys`.

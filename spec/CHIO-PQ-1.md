@@ -397,9 +397,9 @@ Recovery, Manifest, GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer,
 Subject, QuorumMember, EpochAnchor, SlotAnchor,
 FederationIdentity, ReleaseBuilder, GovernanceAuthority,
 OperatorConfig, ExemptJws, ExemptDsse, SecretBroker, AttestationAuthority,
-ProofBundleIssuer, AuditRunner.
+ProofBundleIssuer, AuditRunner, TrustServiceAttestation.
 
-The set is closed at these 32 roles.
+The set is closed at these 33 roles.
 
 Rules beside the enum:
 
@@ -412,8 +412,9 @@ Rules beside the enum:
   `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.peer-weights.v1`,
   `chio.mcp.cage-launch-policy.v1`, `chio.root-policy.v1`,
   `chio.treaty-epoch.v1`, `chio.process.swarm-profile.v1`,
-  `chio.registry.market-fee-schedule.v1`, `chio.bedrock.iam-principals.v1`
-  and `chio.weights.model-card.v1`. A model card is signed by its publisher; in
+  `chio.registry.market-fee-schedule.v1`, `chio.bedrock.iam-principals.v1`,
+  `chio.weights.model-card.v1` and
+  `chio.enterprise-migration-transition.v1`. A model card is signed by its publisher; in
   the pinned mode the operator is the publisher. The key is held by the local operator and pinned by each
   verifier; a verifier with no trusted signers configured refuses. A kernel's
   own signing key never signs configuration.
@@ -445,16 +446,22 @@ Rules beside the enum:
 - SecretBroker signs the secret broker daemon's receipts, audit comparisons,
   authority requests and privileged audit challenges with the
   `chio-secret-brokerd` sealed identity key.
-- AttestationAuthority signs runtime-attestation evidence. Its holder is an
-  outside verifier service whose key Chio pins. A verifier refuses the key if
-  it equals the appraisal key.
+- AttestationAuthority signs runtime-attestation evidence, the finding
+  hosted replication check and the finding worker-attested result. The
+  holder of runtime-attestation evidence is an outside verifier service whose
+  key Chio pins. A verifier refuses the key if it equals the appraisal key.
+- Revocation also signs the finding status-intent submission
+  (`chio.finding.status-intent-submission.v1`).
 - ProofBundleIssuer signs the transaction passport and the proof trust roots
   with the operator's proof-bundle seed.
 - AuditRunner signs the broker audit runner authorization. Its holder is an
   external audit runner whose key differs from every broker and operator
   key.
-- Subject signs the vendor co-signatures on `chio.workflow-receipt.v1` (a
-  workflow receipt carries no kernel signature) and `chio.certify.check.v1`.
+- Subject signs `chio.certify.check.v1`.
+- TrustServiceAttestation signs the trust service's signed facts: its
+  reports, its credit records and the liability-market records it attests
+  (section 9.36). It is separate from Capability, because a key that mints
+  capabilities must not sign facts about the world.
 - Some schema ids are tags that are never signed. Section 9.33 lists them.
 - Some registered ids are deleted. They have no role and every signer and
   verifier refuses them. Section 9.34 lists them.
@@ -503,15 +510,16 @@ deployments use independent keys per role.
 
 ## 9. Role table (body freeze target)
 
-This section is the document the wave-1 body freeze delivers against. Each
-subsection below is one role of section 8, in enum order. At the freeze each
+This section is the document the wave-1 body freeze delivers against.
+Sections 9.1 to 9.32 and section 9.36 are the roles of section 8, in enum
+order. At the freeze each
 row is checked against code and copied into `spec/schemas/registry.json` and
 `SCHEMA_ROLES` (`crates/core/chio-core-types/src/signed_artifact/roles.rs`).
 
 This table applies the ruled role table and the lead rulings of 2026-12-12.
-Every registered id has a role (sections 9.1 to 9.32), is a tag that is never
-signed (section 9.33), or is deleted (section 9.34). The one exception is the
-SCIM deprovision receipt (section 9.35).
+Every registered id has a role (sections 9.1 to 9.32 and 9.36), is a tag
+that is never signed (section 9.33), or is deleted (section 9.34). The one
+exception is the SCIM deprovision receipt (section 9.35).
 
 Rules:
 
@@ -572,7 +580,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
   it (test `capability_key_is_refused_for_chio_receipt_v1`). On main the trust
   service signs a SCIM deprovision receipt as `chio.receipt.v1` with its
   authority key; that path stops (section 9.35). Receipt never signs a
-  dispatch artifact (section 9.2) or `chio.workflow-receipt.v1` (CR-2). CR-6
+  dispatch artifact (section 9.2). CR-6
   moves the finding-pool mutation receipt off `chio.receipt.v1` (section 9.6).
   On main the kernel signs its half of the bilateral DSSE statement with the
   receipt key; the freeze moves it to a dedicated ExemptDsse key (section
@@ -605,37 +613,23 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.threshold-approval-proposal.v1`;
   `chio.budget-snapshot-anchor-commitment.v1`;
   `chio.cluster-budget-anchor-signature.v1`; `chio.broker-capability.v1`;
-  `chio.reputation-credential.v1`. Signed by the trust-service authority key:
-  `chio.behavioral-feed.v1`; `chio.credit.exposure-ledger.v1`;
-  `chio.credit.scorecard.v1`; `chio.credit.bond.v1`;
-  `chio.credit.facility.v1`; `chio.credit.loss-lifecycle.v1`;
-  `chio.credit.provider-risk-package.v1`; `chio.credit.capital-book.v1`;
-  `chio.credit.capital-instruction.v1`; `chio.credit.capital-allocation.v1`;
-  `chio.market.auto-bind.v1`; `chio.market.bound-coverage.v1`;
-  `chio.market.claim-adjudication.v1`; `chio.market.claim-dispute.v1`;
-  `chio.market.claim-package.v1`; `chio.market.claim-payout-instruction.v1`;
-  `chio.market.claim-payout-receipt.v1`; `chio.market.claim-response.v1`;
-  `chio.market.claim-settlement-instruction.v1`;
-  `chio.market.claim-settlement-receipt.v1`; `chio.market.placement.v1`;
-  `chio.market.pricing-authority.v1`; `chio.market.provider.v1`;
-  `chio.market.quote-request.v1`; `chio.market.quote-response.v1`;
+  `chio.reputation-credential.v1`. Signed by the trust service:
   `chio.portable-negative-event.v1`; `chio.portable-reputation-summary.v1`;
   `chio.public-discovery-transparency.v1`; `chio.public-issuer-discovery.v1`;
   `chio.public-verifier-discovery.v1`; `chio.registry.namespace.v1`;
-  `chio.registry.trust-activation.v1`;
-  `chio.runtime-attestation.appraisal-report.v1`;
-  `chio.runtime-attestation.appraisal-result.v1`;
-  `chio.underwriting.decision.v1`; `chio.underwriting.policy-input.v1`.
+  `chio.registry.trust-activation.v1`.
   `chio.authority-lifecycle.v1` covers every transition except `Recover`.
+  The trust service's reports, credit records and liability-market records
+  are TrustServiceAttestation ids (section 9.36).
 - **Finding-market purchase:** `chio.marketplace.ask-response.v1`, signed
   by the seller (`POST /v1/findings/{id}/purchase`).
 - **Key holder:** The capability authority (the current capability issuer)
   signs the capability token, lease, lifecycle, snapshot, budget and approval
   ids, and `chio.reputation-credential.v1` (loaded by
   `load_or_create_authority_keypair`). The per-route broker capability issuer
-  seed (`issuer_seed_file`) signs `chio.broker-capability.v1`. The
-  trust-service authority key (`load_behavioral_feed_signing_keypair`) signs
-  the second list.
+  seed (`issuer_seed_file`) signs `chio.broker-capability.v1`. The trust
+  service's Capability key signs the second list. It is not the
+  TrustServiceAttestation key.
 - **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
 - **Pin rule:** Mode A or mode B. The SDK verifier's `trustedIssuers` is
   required, not optional.
@@ -643,8 +637,10 @@ Where a subsection names no other pin, these general rules are the pin rule.
   transition is `Recover` (section 9.12). CR-9: every reader that resolves a
   snapshot `issuer_key` through Capability refuses or skips synthetic anchors
   (`provenance: SyntheticAnchor`), with a test per reader. Capability refuses
-  every GovernanceAuthority id, the federated delegation policy and every
-  OperatorConfig id.
+  every GovernanceAuthority id, the federated delegation policy, every
+  OperatorConfig id and every TrustServiceAttestation id. Whether the seven
+  trust-service ids of the second list also move to TrustServiceAttestation
+  is open (section 9.35).
 
 ### 9.4 Checkpoint
 
@@ -685,7 +681,9 @@ Where a subsection names no other pin, these general rules are the pin rule.
 
 - **Schema ids:** `chio.trust.passport-revocation-root.v1`;
   `chio.trust.revocation-snapshot.v1`;
-  `chio.federation.revocation-checkpoint.v1` (unverified). The leaves page
+  `chio.federation.revocation-checkpoint.v1` (unverified);
+  `chio.finding.status-intent-submission.v1` (lead ruling, freeze tranche 2).
+  The leaves page
   `chio.trust.passport-revocation-leaves.v1` is an unsigned page tag, not a
   Revocation id (section 9.33). The signed root covers its leaves.
 - **Key holder:** The trust service, with a dedicated Revocation key. It is
@@ -697,7 +695,8 @@ Where a subsection names no other pin, these general rules are the pin rule.
 - **Open:** Specified, not built (cutover item). Required tests: a Capability
   key cannot sign the root; a page whose leaves do not rebuild the signed root
   is refused. Not read: whether `SignedEpochRoot::sign` signs through the
-  wrapper on main.
+  wrapper on main. The holder of the Revocation key that signs
+  `chio.finding.status-intent-submission.v1` is open at the freeze.
 
 ### 9.8 KeyLogOperator
 
@@ -746,7 +745,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
 ### 9.12 Recovery
 
 - **Schema ids:** `chio.key-log.event.v1`; `chio.authority-recovery.v1`;
-  `chio.enterprise-migration-transition.v1`; `chio.recovery-setup-probe.v1`;
+  `chio.recovery-setup-probe.v1`;
   `chio.recovery-setup-report.v1`; `chio.recovery.grant.v1`;
   `chio.recovery.signed-archive-manifest.v1`;
   `chio.recovery.signed-artifact-certificate.v1`;
@@ -901,7 +900,6 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.finding.hosted-principal-lifecycle.v1`;
   `chio.finding.hosted-principal-replication-event.v1`;
   `chio.finding.hosted-quota-alert.v1`;
-  `chio.finding.hosted-replication-check.v1`;
   `chio.finding.hosted-replication-event.v1`;
   `chio.finding.hosted-restore-verification.v1`;
   `chio.finding.hosted-sqlite-import-batch.v1`;
@@ -911,12 +909,11 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.finding.pool-debit-authorization.v1`;
   `chio.finding.purchase-record.v1`; `chio.finding.purchase-result.v1`;
   `chio.finding.seller-authorization.v1`; `chio.finding.status-epoch.v1`;
-  `chio.finding.status-intent-submission.v1`; `chio.finding.v1`;
+  `chio.finding.v1`;
   `chio.finding.verified-fix-submission.v1`;
   `chio.finding.verifier-report.v1`;
   `chio.finding.voluntary-retraction-receipt.v1`;
   `chio.finding.voluntary-retraction.v1`;
-  `chio.finding.worker-attested-result.v1`;
   `chio.finding.worker-capability.v1`; `chio.fiscal.activation.v1`;
   `chio.fiscal.approval.v1`; `chio.fiscal.charter.v1`;
   `chio.fiscal.consumer-readiness.v1`; `chio.fiscal.continuity-checkpoint.v1`;
@@ -939,8 +936,7 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.transaction.verifier-policy.v1`;
   `chio.transaction.verifier-report.v1`;
   `chio.web3-bond-release-key-offer.v1`;
-  `chio.web3-escrow-release-key-offer.v1`; `chio.workflow-receipt.v1`.
-  `chio.workflow-receipt.v1` covers the vendor co-signatures only.
+  `chio.web3-escrow-release-key-offer.v1`.
   `chio.sd.presentation.v1`, `chio.web3-escrow-release-key-offer.v1` and
   `chio.web3-bond-release-key-offer.v1` are new ids, registered with their
   rows at the freeze (the offers by card c4).
@@ -961,8 +957,6 @@ Where a subsection names no other pin, these general rules are the pin rule.
 - **Enrolment and delegation:** Open at the freeze. The sources do not say how
   a party's own identity key is enrolled.
 - **Pin rule:**
-  - Workflow receipt: each vendor co-signature is checked against a key the
-    verifier pins. An empty required-vendor list is an error (card a8p-1).
   - Certify check: the signer is pinned (card a8o). The local `chio trust`
     report subcommands take `--trusted-certification-key`, used only without
     `--control-url` (card a8o-2).
@@ -1072,17 +1066,22 @@ Where a subsection names no other pin, these general rules are the pin rule.
   `chio.process.swarm-profile.v1`; `chio.registry.market-fee-schedule.v1`;
   `chio.bedrock.iam-principals.v1` (registered on main by card a8s; the row
   lands at the sync after a8s merges); `chio.weights.model-card.v1` (new id,
-  row and registration at the freeze).
+  row and registration at the freeze);
+  `chio.enterprise-migration-transition.v1`.
 - **Key holder:** The local operator. A model card is signed by its publisher;
   in the pinned mode the operator is the publisher. The fee schedule is signed
   by the venue fee-schedule operator key, which is never a key the penalty
-  lane signs with. A kernel's own signing key never signs configuration.
+  lane signs with. `chio.enterprise-migration-transition.v1` is signed by a
+  key loaded from `RoleSeedDirectory`, which is never generated. A kernel's
+  own signing key never signs configuration.
 - **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
 - **Pin rule:**
   - The role keeps every other role's key out. It does not tell the operator
     keys apart, so each verifier keeps its own pin:
   - `trusted_verifier_keys` for the runtime configuration artifacts. Card a8r
     refuses an artifact on the admission hook without a non-empty key list.
+    Destructive admission in `chio-runtime-core` refuses; replacement
+    pending (GovernanceAuthority destructive-action approval).
   - The cage policy trust root, and the pinned root policy key.
   - `chio.treaty-epoch.v1`: the authority key pinned for that verifier and
     treaty (table `runtime_treaty_epoch_pins`).
@@ -1091,6 +1090,8 @@ Where a subsection names no other pin, these general rules are the pin rule.
   - Model cards: `trusted_model_card_keys`, flag `--trusted-model-card-key`.
   - Bedrock IAM principals: `trusted_iam_principals_keys`, flag
     `--trusted-bedrock-iam-principals-key`.
+  - Migration transition: a key that signs it is refused for key-log events
+    (test `migration_transition_key_is_refused_for_key_log_events`).
   - For the files of the Sigstore conversion, an empty trusted set refuses
     before any file is read. The refusals start with
     `<family>_trusted_signers_unconfigured` or `<family>_signer_untrusted`.
@@ -1146,13 +1147,18 @@ Where a subsection names no other pin, these general rules are the pin rule.
 
 ### 9.30 AttestationAuthority
 
-- **Schema ids:** `chio.runtime-attestation-evidence.v1`.
+- **Schema ids:** `chio.runtime-attestation-evidence.v1`;
+  `chio.finding.hosted-replication-check.v1`;
+  `chio.finding.worker-attested-result.v1`. The two finding ids join by lead
+  ruling (freeze tranche 2).
 - **Key holder:** An outside runtime-attestation verifier service whose key
-  Chio pins (`trusted_signer_keys`, `trusted_authority`).
+  Chio pins (`trusted_signer_keys`, `trusted_authority`) signs the evidence.
+  The holder of the two finding ids is open at the freeze.
 - **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
 - **Pin rule:** Pinned key only. A verifier refuses the key if it equals the
   appraisal key.
-- **Open:** None.
+- **Open:** The holder and pin of the hosted replication check and the
+  worker-attested result.
 
 ### 9.31 ProofBundleIssuer
 
@@ -1284,7 +1290,11 @@ refused (section 9.12).
   `chio.financial.cross-issuer.lifecycle-generation-pin.v1`,
   `chio.financial.cross-issuer.lifecycle-result.v1`,
   `chio.cross-issuer-migration.v1`.
-- **Portable agent passport.** `chio.portable-agent-passport.v1`.
+- **Portable agent passport.** `chio.portable-agent-passport.v1`. Its
+  verifiers are deleted with it, including the public Swift SDK
+  `Chio.verifyPassport` and the mobile and C ABI passport bindings.
+- **Workflow receipt.** `chio.workflow-receipt.v1`, deleted after its owner
+  card's Step 1. Its vendor co-signature check goes with it.
 - **FROST (card w2d).** `chio.frost.authorization.v1`,
   `chio.frost.authorization-slot-checkpoint.v1`, `chio.frost.dkg-package.v1`,
   `chio.frost.dkg-round2-sealed.v1`, `chio.frost.epoch-checkpoint.v1`,
@@ -1381,10 +1391,52 @@ the w1b constant `EXEMPT_PAYLOAD_TYPES`.
 | Delegation path | Multi-hop issuance works only within one organisation (CR-9). Whether it should work across organisations is owner question 10. Whether synthetic anchor rows count in reputation scoring. | Body freeze, then the wave that holds `chio-control-plane` |
 | Anchor discovery artifact | It is unsigned. Make it a signed id (Subject or OperatorConfig) verified against the pinned operator `KeyId`, or delete the discovery-aware verifier. | Body freeze (card a8u question) |
 | Seal schema bodies | The bodies of `chio.seal.key-delegation.v1` (B1) and `chio.seal.operator-enrolment.v1` (B2), registered at the freeze as seal schemas with no role (section 3.1). | Body freeze (card w2a) |
-| Workflow receipt body | The new `workflow-receipt.schema.json` without `kernel_key` and without a receipt-level `signature`. | WS2 with WS1 |
 | `keys` side table | Where each envelope carries its `keys` side table. | Body freeze |
 | Late rows | `chio.finding.pool-mutation-receipt.v1`, `chio.authority-recovery.v1`, `chio.weights.model-card.v1`, `chio.web3.deployment-promotion-approval.v1`, `chio.sd.presentation.v1` and the two release-key offers land with their registration. | Body freeze |
 | Pending list | `PENDING_BODY_FREEZE_IDS` is empty and deleted. | Body freeze |
+| Trust-service Capability ids | The trust service signs seven Capability ids (section 9.3): the portable negative event and reputation summary, the three public discovery documents, the registry namespace and the registry trust activation. Decide whether each moves to TrustServiceAttestation (section 9.36) or stays Capability under a key that is not the TrustServiceAttestation key. | Body freeze (card w1b) |
+| Finding ids moved by tranche 2 | Name the holders of `chio.finding.hosted-replication-check.v1` and `chio.finding.worker-attested-result.v1` (AttestationAuthority) and of `chio.finding.status-intent-submission.v1` (Revocation). | Body freeze |
+
+### 9.36 TrustServiceAttestation
+
+- **Schema ids:** `chio.behavioral-feed.v1`;
+  `chio.credit.exposure-ledger.v1`; `chio.credit.scorecard.v1`;
+  `chio.credit.bond.v1`; `chio.credit.facility.v1`;
+  `chio.credit.loss-lifecycle.v1`; `chio.credit.provider-risk-package.v1`;
+  `chio.credit.capital-book.v1`; `chio.credit.capital-instruction.v1`;
+  `chio.credit.capital-allocation.v1`; `chio.market.auto-bind.v1`;
+  `chio.market.bound-coverage.v1`; `chio.market.claim-adjudication.v1`;
+  `chio.market.claim-dispute.v1`; `chio.market.claim-package.v1`;
+  `chio.market.claim-payout-instruction.v1`;
+  `chio.market.claim-payout-receipt.v1`; `chio.market.claim-response.v1`;
+  `chio.market.claim-settlement-instruction.v1`;
+  `chio.market.claim-settlement-receipt.v1`; `chio.market.placement.v1`;
+  `chio.market.pricing-authority.v1`; `chio.market.provider.v1`;
+  `chio.market.quote-request.v1`; `chio.market.quote-response.v1`;
+  `chio.runtime-attestation.appraisal-report.v1`;
+  `chio.runtime-attestation.appraisal-result.v1`;
+  `chio.underwriting.decision.v1`; `chio.underwriting.policy-input.v1`.
+  These are the 29 ids of card `f2-trust-service-capability.md` (F-10,
+  S-TS5), moved from Capability by lead ruling (freeze tranche 2).
+- **Key holder:** The trust-service authority key
+  (`load_behavioral_feed_signing_keypair`). The role signs the trust
+  service's signed facts: reports, credit records and the liability-market
+  records the service attests. It is not a Capability key: a key that mints
+  capabilities never signs facts about the world, and a TrustServiceAttestation
+  key never mints a capability.
+- **Enrolment and delegation:** Unsealed leaf enrolment. No seal scope.
+- **Pin rule:** Mode A or mode B. Verifiers of these ids resolve keys under
+  TrustServiceAttestation only. A TrustServiceAttestation key is refused for
+  every other role (test
+  `trust_service_attestation_key_is_refused_for_every_other_role`).
+- **Open:**
+  - On main one key signs capability material, these records and the
+    kernel trusted-key set for reputation scoring (F-10). The freeze splits
+    the trust-service authority key from the Capability key, and card w1b
+    moves the rows.
+  - Whether the seven trust-service ids still under Capability move here
+    (section 9.35).
+  - How the trust service loads the key, and how it is generated.
 
 ---
 
