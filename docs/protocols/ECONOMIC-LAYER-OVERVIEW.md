@@ -693,8 +693,7 @@ The EVM module provides typed functions for:
   LM-OTS-signed settlement carries the whole slash distribution. Settling
   moves no tokens. Each beneficiary collects by a separate claim call, and the
   principal collects the remainder. `TODO(pq-code)`: specified, not built,
-  card c3; the preparation function names come from the card that rewires
-  `chio-settle`
+  card c3; the preparation function names come from the wave 3 chio-settle cutover (`cutover-wave-items.md`)
 - **Release:** one settlement per escrow or bond, with any remainder
   refunded. The contract authorises the release with an LM-OTS signature
   (`LMOTS_SHA256_N32_W4`, RFC 8554), one key per escrow or bond. The key is

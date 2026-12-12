@@ -119,8 +119,7 @@ The shipped settlement lanes are:
   (`release_authorization`), from the WS6 contracts branch
 - EVM timeout refund after the configured deadline elapses
 - EVM bond lifecycle observation for locked, settled, claimed, and withdrawn
-  vault state. `TODO(pq-code)`: the observed state names, from the card that
-  rewires `chio-settle`
+  vault state. `TODO(pq-code)`: the observed state names, from the wave 3 chio-settle cutover (`cutover-wave-items.md`)
 - integrated FX-backed release execution plus recovery qualification over the
   generated `target/web3-e2e-qualification/` artifact family
 

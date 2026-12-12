@@ -78,8 +78,8 @@ and CCIP helpers share the `web3` gate.
   signer of `chio-lms`. There is no dual-signature, Merkle-proof or
   `ecrecover` release path. Evidence flags declare integration prerequisites;
   they do not inspect a store. `TODO(pq-code)`: specified, not built. Card c4
-  builds `chio-web3-release`. The card that rewires `chio-settle` to call it
-  is not written yet.
+  builds `chio-web3-release`; the wave 3 chio-settle cutover (`cutover-wave-items.md`) rewires `chio-settle`
+  to call it.
 - `SettlementHook` requires bounded local acceptance, concurrent-call safety,
   receipt-id deduplication across lease versions, and ordered batching by
   `(finalized_at, receipt_id)`. Observations arrive after signing and persistence;

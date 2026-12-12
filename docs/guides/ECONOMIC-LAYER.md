@@ -219,7 +219,7 @@ Primary entry points (`crates/economy/chio-settle/src/evm`):
 - `prepare_web3_escrow_dispatch` + `finalize_escrow_dispatch`
 - bond lock and one-time bond settlement. Settling moves no tokens; each
   beneficiary collects by a separate claim call. `TODO(pq-code)`: card c3;
-  function names from the card that rewires `chio-settle`
+  function names from the wave 3 chio-settle cutover (`cutover-wave-items.md`)
 - release authorisation through `chio-web3-release` (one LM-OTS signature
   per escrow or bond). There is no dual-signature or Merkle-proof release.
   `TODO(pq-code)`: card c4

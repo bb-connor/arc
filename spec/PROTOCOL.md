@@ -2915,7 +2915,8 @@ policy and the observed finality (`finalized`, or a nonzero confirmation
 depth), the observing operator's identity registry record, key hash, and key
 epoch, and the observation time. `TODO(pq-code)`: card c7 deletes the
 identity registry, so the registry record, key hash and key epoch members
-need a replacement. No card fixes it yet. The block number MUST be nonzero, hashes
+need a replacement. Owner: the body freeze, with the wave 3 chio-settle
+cutover (`cutover-wave-items.md`). The block number MUST be nonzero, hashes
 MUST be 32 bytes of lowercase hex with an optional `0x` prefix, and
 `held + slashed` MUST NOT exceed `locked`. A signed allocation states what
 was promised; only this snapshot states what the chain held.
