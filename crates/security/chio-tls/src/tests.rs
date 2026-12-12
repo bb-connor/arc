@@ -521,6 +521,102 @@ fn external_provider_parts_end_with_the_operator_roots() -> TestResult<()> {
 }
 
 #[test]
+fn chio_identity_with_another_ml_dsa_87_key_is_refused() -> TestResult<()> {
+    let first = ml_dsa_root_and_leaf(&[NAME])?;
+    let second = ml_dsa_root_and_leaf(&[NAME])?;
+    let result = chio_server(
+        Identity::new(vec![first.leaf.clone()], second.key.clone_key())?,
+        ClientAuth::None,
+        &[],
+    );
+    assert!(
+        matches!(result, Err(TlsError::KeyMismatch)),
+        "unexpected result: {result:?}"
+    );
+    let trust = ChioTrust::from_roots(vec![first.root.clone()])?;
+    let result = chio_client(
+        &trust,
+        Some(Identity::new(vec![first.leaf.clone()], second.key)?),
+        &[],
+    );
+    assert!(
+        matches!(result, Err(TlsError::KeyMismatch)),
+        "unexpected result: {result:?}"
+    );
+    // The matching pair is accepted by both constructors.
+    chio_server(
+        Identity::new(vec![first.leaf.clone()], first.key.clone_key())?,
+        ClientAuth::None,
+        &[],
+    )?;
+    chio_client(
+        &trust,
+        Some(Identity::new(vec![first.leaf], first.key)?),
+        &[],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn external_identity_with_another_p384_key_is_refused() -> TestResult<()> {
+    let first = p384_root_and_leaf(&[NAME])?;
+    let second = p384_root_and_leaf(&[NAME])?;
+    let result = public_server(
+        Identity::new(vec![first.leaf.clone()], second.key.clone_key())?,
+        ClientAuth::None,
+        &[],
+    );
+    assert!(
+        matches!(result, Err(TlsError::KeyMismatch)),
+        "unexpected result: {result:?}"
+    );
+    let trust = ExternalTrust::web_pki_with(vec![first.root.clone()])?;
+    let result = external_client(
+        &trust,
+        Some(Identity::new(vec![first.leaf.clone()], second.key)?),
+        &[],
+    );
+    assert!(
+        matches!(result, Err(TlsError::KeyMismatch)),
+        "unexpected result: {result:?}"
+    );
+    public_server(
+        Identity::new(vec![first.leaf.clone()], first.key.clone_key())?,
+        ClientAuth::None,
+        &[],
+    )?;
+    external_client(
+        &trust,
+        Some(Identity::new(vec![first.leaf], first.key)?),
+        &[],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn identity_with_a_malformed_leaf_is_refused() -> TestResult<()> {
+    let chain = ml_dsa_root_and_leaf(&[NAME])?;
+    let mut trailing = chain.leaf.to_vec();
+    trailing.push(0);
+    for leaf in [
+        CertificateDer::from(vec![0x30_u8, 0x03, 1, 2, 3]),
+        CertificateDer::from(vec![0x30_u8, 0x85, 0, 0, 0, 0, 1]),
+        CertificateDer::from(trailing),
+    ] {
+        let result = chio_server(
+            Identity::new(vec![leaf], chain.key.clone_key())?,
+            ClientAuth::None,
+            &[],
+        );
+        assert!(
+            matches!(result, Err(TlsError::MalformedLeaf)),
+            "unexpected result: {result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn identity_debug_does_not_print_key_bytes() -> TestResult<()> {
     let chain = ml_dsa_root_and_leaf(&[NAME])?;
     let prefix: String = chain

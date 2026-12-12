@@ -11,6 +11,7 @@ use rustls::{
 
 use crate::check::ensure_client_profile;
 use crate::error::TlsError;
+use crate::key_binding::{certified_key, OneCertifiedKey};
 use crate::profile::Profile;
 use crate::trust::{leaf_sha256, root_store, ChioTrust, ExternalTrust, Identity};
 
@@ -71,6 +72,13 @@ fn build_client(
     alpn: &[&[u8]],
 ) -> Result<ClientConfig, TlsError> {
     let provider = profile.provider()?;
+    let certified = match identity {
+        Some(identity) => {
+            let (chain, key) = identity.into_parts();
+            Some(certified_key(profile, &provider, chain, key)?)
+        }
+        None => None,
+    };
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(TlsError::Config)?;
@@ -86,13 +94,8 @@ fn build_client(
                 sha256,
             })),
     };
-    let mut config = match identity {
-        Some(identity) => {
-            let (chain, key) = identity.into_parts();
-            builder
-                .with_client_auth_cert(chain, key)
-                .map_err(TlsError::Config)?
-        }
+    let mut config = match certified {
+        Some(certified) => builder.with_client_cert_resolver(Arc::new(OneCertifiedKey(certified))),
         None => builder.with_no_client_auth(),
     };
     config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();

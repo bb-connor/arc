@@ -17,7 +17,8 @@ boundary and gets no config from here. QUIC and iroh are not covered yet.
 
 `src/profile.rs` holds the providers and the ML-DSA-87 key loader,
 `src/trust.rs` the identity and trust inputs, `src/client.rs` and
-`src/server.rs` the constructors, and `src/check.rs` the profile checks.
+`src/server.rs` the constructors, `src/key_binding.rs` the binding of a
+private key to its leaf certificate, and `src/check.rs` the profile checks.
 
 ## Trust and invariants
 
@@ -42,6 +43,13 @@ boundary and gets no config from here. QUIC and iroh are not covered yet.
   root, a key of the wrong type, or a provider that is missing an algorithm is
   an error, never a fallback. Errors carry no key bytes, certificate bytes or
   paths.
+- An identity's private key is bound to its leaf certificate before any
+  config exists. For `Chio` the crate derives the ML-DSA-87 public key from
+  the private key through aws-lc-rs; for both profiles it compares the public
+  key with the leaf's `SubjectPublicKeyInfo` bytes. A mismatch, a key whose
+  public half cannot be determined, and a malformed leaf are errors. The
+  crate does not rely on rustls's own key consistency check, which accepts a
+  pair it cannot judge.
 - `install_process_default` installs the External provider as the process
   default at startup and refuses to run when a foreign provider is already
   installed.
@@ -57,7 +65,9 @@ through a HelloRetryRequest; an External client that offers only
 `X25519`-only client, a stock rustls client, an External server, a P-384 key, an ML-DSA-65 chain and a
 classical-only peer; the leaf pin; required client authentication; an
 External handshake on `X25519MLKEM768`; the profile checks; empty and invalid
-inputs; the provider parts; and that `Identity` does not print key bytes.
+inputs; a leaf paired with another key of the right type (refused for both
+profiles, as server and client identity, with a matching-pair control); a
+malformed leaf; the provider parts; and that `Identity` does not print key bytes.
 
 Two integration test binaries, `tests/process_default.rs` and
 `tests/foreign_default.rs`, each own a process, because the default provider

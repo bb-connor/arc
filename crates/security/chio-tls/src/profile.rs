@@ -31,6 +31,10 @@ const EXTERNAL_SUITES: &[CipherSuite] = &[
 /// CertificateVerify.
 const CHIO_SIGNATURE_SCHEME: SignatureScheme = SignatureScheme::ML_DSA_87;
 
+/// The refusal for a `Chio` identity whose private key is not ML-DSA-87.
+pub(crate) const ML_DSA_87_KEY_ONLY: &str =
+    "the Chio profile accepts only an ML-DSA-87 private key";
+
 type CachedProvider = Result<Arc<CryptoProvider>, &'static str>;
 
 static CHIO_PROVIDER: OnceLock<CachedProvider> = OnceLock::new();
@@ -162,9 +166,7 @@ impl KeyProvider for MlDsa87Keys {
         // `SigningKey::algorithm()` reports an unknown value for ML-DSA, so
         // the scheme the key can sign with is the test.
         if key.choose_scheme(&[CHIO_SIGNATURE_SCHEME]).is_none() {
-            return Err(rustls::Error::General(
-                "the Chio profile accepts only an ML-DSA-87 private key".to_owned(),
-            ));
+            return Err(rustls::Error::General(ML_DSA_87_KEY_ONLY.to_owned()));
         }
         Ok(key)
     }

@@ -7,6 +7,7 @@ use rustls::ServerConfig;
 
 use crate::check::ensure_server_profile;
 use crate::error::TlsError;
+use crate::key_binding::{certified_key, OneCertifiedKey};
 use crate::profile::Profile;
 use crate::trust::{root_store, ClientAuth, Identity};
 
@@ -36,6 +37,8 @@ fn build_server(
     alpn: &[&[u8]],
 ) -> Result<ServerConfig, TlsError> {
     let provider = profile.provider()?;
+    let (chain, key) = identity.into_parts();
+    let certified = certified_key(profile, &provider, chain, key)?;
     let builder = ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(TlsError::Config)?;
@@ -48,10 +51,7 @@ fn build_server(
             builder.with_client_cert_verifier(client_verifier(&roots, provider, false)?)
         }
     };
-    let (chain, key) = identity.into_parts();
-    let mut config = builder
-        .with_single_cert(chain, key)
-        .map_err(TlsError::Config)?;
+    let mut config = builder.with_cert_resolver(Arc::new(OneCertifiedKey(certified)));
     config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
     ensure_server_profile(&config, profile)?;
     Ok(config)

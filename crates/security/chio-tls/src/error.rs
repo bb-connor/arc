@@ -25,6 +25,12 @@ pub enum TlsError {
     ForeignProcessDefault,
     #[error("TLS configuration does not match the {expected:?} profile")]
     ProfileMismatch { expected: Profile },
+    #[error("the private key does not match the leaf certificate")]
+    KeyMismatch,
+    #[error("the public key of the private key could not be determined")]
+    KeyUnverifiable,
+    #[error("the leaf certificate is not a well-formed X.509 certificate")]
+    MalformedLeaf,
     #[error("the handshake is not complete")]
     HandshakeIncomplete,
     #[error("the connection is not TLS 1.3")]

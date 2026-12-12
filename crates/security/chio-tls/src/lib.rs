@@ -29,6 +29,7 @@
 mod check;
 mod client;
 mod error;
+mod key_binding;
 mod profile;
 mod server;
 mod trust;
