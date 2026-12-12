@@ -222,6 +222,7 @@ SLICES: tuple[ReviewSlice, ...] = (
             "crates/tooling/chio-trace-validate/**",
             "crates/trust/chio-tee/**",
             "crates/trust/chio-tee-frame/**",
+            "crates/tooling/chio-pq-crosscheck/**",
             "crates/tooling/chio-test-support/**",
             "crates/tooling/chio-profile-probe/**",
             ".dst/**",

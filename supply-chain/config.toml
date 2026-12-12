@@ -875,6 +875,10 @@ criteria = "safe-to-deploy"
 version = "0.5.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.cmov]]
+version = "0.5.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.colorchoice]]
 version = "1.0.5"
 criteria = "safe-to-deploy"
@@ -1011,6 +1015,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.ctutils]]
 version = "0.4.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.ctutils]]
+version = "0.4.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.curve25519-dalek]]
@@ -1266,6 +1274,14 @@ criteria = "safe-to-deploy"
 [[exemptions.find-msvc-tools]]
 version = "0.1.9"
 criteria = "safe-to-deploy"
+
+[[exemptions.fips204]]
+version = "0.5.0"
+criteria = "safe-to-run"
+
+[[exemptions.fips205]]
+version = "0.5.0"
+criteria = "safe-to-run"
 
 [[exemptions.fixed-hash]]
 version = "0.8.0"
@@ -1663,6 +1679,10 @@ criteria = "safe-to-deploy"
 version = "0.1.6"
 criteria = "safe-to-deploy"
 
+[[exemptions.keccak]]
+version = "0.2.2"
+criteria = "safe-to-run"
+
 [[exemptions.keccak-asm]]
 version = "0.1.6"
 criteria = "safe-to-deploy"
@@ -1780,6 +1800,14 @@ notes = "Bootstrap exemption; not yet formally audited."
 [[exemptions.mio]]
 version = "1.1.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.ml-dsa]]
+version = "0.1.3"
+criteria = "safe-to-run"
+
+[[exemptions.module-lattice]]
+version = "0.2.6"
+criteria = "safe-to-run"
 
 [[exemptions.moka]]
 version = "0.12.15"
@@ -2666,9 +2694,17 @@ criteria = "safe-to-deploy"
 version = "0.10.8"
 criteria = "safe-to-deploy"
 
+[[exemptions.sha3]]
+version = "0.10.9"
+criteria = "safe-to-deploy"
+
 [[exemptions.sha3-asm]]
 version = "0.1.6"
 criteria = "safe-to-deploy"
+
+[[exemptions.shake]]
+version = "0.1.0"
+criteria = "safe-to-run"
 
 [[exemptions.signal-hook]]
 version = "0.3.18"
@@ -2722,6 +2758,10 @@ criteria = "safe-to-deploy"
 version = "0.4.12"
 criteria = "safe-to-deploy"
 
+[[exemptions.slh-dsa]]
+version = "0.2.0"
+criteria = "safe-to-run"
+
 [[exemptions.snafu]]
 version = "0.8.9"
 criteria = "safe-to-deploy"
@@ -2761,6 +2801,10 @@ criteria = "safe-to-deploy"
 [[exemptions.spki]]
 version = "0.8.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.sponge-cursor]]
+version = "0.1.0"
+criteria = "safe-to-run"
 
 [[exemptions.sqlite-wasm-rs]]
 version = "0.5.2"
