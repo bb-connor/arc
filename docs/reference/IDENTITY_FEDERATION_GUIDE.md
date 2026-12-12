@@ -357,6 +357,58 @@ When admission denies in the enterprise-provider lane, trust-control returns a
 structured error body that still includes the enterprise audit context so the
 operator can see which provider, organization, group, or role inputs failed.
 
+## Trusted policy signer keys
+
+Three signed policy families are applied only when their signer is one of the
+operator's configured trusted keys. Each flag is repeatable and takes a public
+key in hex. An empty or missing set refuses every policy of that family. The
+signer check runs before the signature check.
+
+| Policy | Configured by | Refusal identifiers |
+| --- | --- | --- |
+| Open-admission federation policy (`chio.permissionless-federation-policy.v1`) | `--trusted-federation-admission-policy-key` on `chio trust serve` and `chio trust federation-policy upsert` | `federation_admission_policy_trusted_signers_unconfigured`, `federation_admission_policy_signer_untrusted` |
+| Evidence federation policy (`chio.federation-policy.v1`) | `--trusted-federation-policy-key` on `chio trust serve` and `chio evidence export`; the trust file's `federation_policy_keys` for `chio evidence verify`, `chio evidence import` and `chio-verify` | `federation_policy_trusted_signers_unconfigured`, `federation_policy_signer_untrusted` |
+| Passport verifier policy (`chio.passport-verifier-policy.v1`) | `--trusted-passport-verifier-policy-key` on `chio trust serve`, `chio passport policy create` and `upsert`, and `chio passport challenge create` and `verify` | `passport_verifier_policy_trusted_signers_unconfigured`, `passport_verifier_policy_signer_untrusted` |
+
+Each identifier starts the error message. Upserts and challenge creation that
+name a refused policy answer 400 over HTTP.
+
+`federation_policy_keys` in a `chio.verifier-trust.v1` file is optional in the
+schema, never in behaviour: when it is absent or empty, importing or verifying
+any package that carries a federation policy fails. A key in it may not hold
+another role in the same trust file. An operator who signs a federation policy
+with the kernel seed is refused at import; use a separate key.
+`chio evidence federation-policy create` prints the signer key to give to
+importers and exporters.
+
+Registry entries written before a signer was pinned, or by a signer that is
+later removed from the set, stay readable and deletable through `list`, `get`
+and `delete`. They are never applied: admission evaluation, evidence export,
+challenge creation and challenge verification refuse them. There is no
+migration: re-sign each policy with a pinned key and upsert it again.
+
+```bash
+chio trust serve \
+  --listen 127.0.0.1:8940 \
+  --access-config ./trust-access.toml \
+  --federation-policies-file ./federation-policies.json \
+  --trusted-federation-admission-policy-key <admission-policy-signer-hex> \
+  --trusted-federation-policy-key <evidence-policy-signer-hex> \
+  --verifier-policies-file ./verifier-policies.json \
+  --trusted-passport-verifier-policy-key <verifier-policy-signer-hex>
+
+chio trust federation-policy upsert \
+  --input ./admission-policy.json \
+  --federation-policies-file ./federation-policies.json \
+  --trusted-federation-admission-policy-key <admission-policy-signer-hex>
+
+chio --receipt-db receipts.sqlite3 evidence export \
+  --kernel-seed-file ./kernel-seed.txt \
+  --output ./evidence-package \
+  --federation-policy ./federation-policy.json \
+  --trusted-federation-policy-key <evidence-policy-signer-hex>
+```
+
 ## Current Boundaries
 
 - This is a bearer-authenticated alpha for `serve-http`.

@@ -1463,6 +1463,48 @@ pub(crate) fn parse_capital_authority_keys(
         .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 
+/// Parses the hex public keys given to a repeatable trusted-signer flag. A
+/// malformed key is an argument error.
+fn parse_trusted_signer_flag(
+    flag: &str,
+    keys: &[String],
+) -> Result<Vec<chio_core::crypto::PublicKey>, CliError> {
+    keys.iter()
+        .map(|key| {
+            chio_core::crypto::PublicKey::from_hex(key).map_err(|error| {
+                CliError::cli_other_error(format!("invalid --{flag} `{key}`: {error}"))
+            })
+        })
+        .collect()
+}
+
+/// Parses `--trusted-federation-admission-policy-key` values. No keys yields
+/// the empty set, which refuses every federation admission policy.
+pub(crate) fn parse_trusted_federation_admission_policy_keys(
+    keys: &[String],
+) -> Result<federation_policy::TrustedFederationAdmissionPolicyKeys, CliError> {
+    parse_trusted_signer_flag("trusted-federation-admission-policy-key", keys)
+        .map(federation_policy::TrustedFederationAdmissionPolicyKeys::new)
+}
+
+/// Parses `--trusted-federation-policy-key` values. No keys yields the empty
+/// set, which refuses every federation policy.
+pub(crate) fn parse_trusted_federation_policy_keys(
+    keys: &[String],
+) -> Result<evidence_export::TrustedFederationPolicyKeys, CliError> {
+    parse_trusted_signer_flag("trusted-federation-policy-key", keys)
+        .map(evidence_export::TrustedFederationPolicyKeys::new)
+}
+
+/// Parses `--trusted-passport-verifier-policy-key` values. No keys yields the
+/// empty set, which refuses every registry verifier policy.
+pub(crate) fn parse_trusted_passport_verifier_policy_keys(
+    keys: &[String],
+) -> Result<passport_verifier::TrustedPassportVerifierPolicyKeys, CliError> {
+    parse_trusted_signer_flag("trusted-passport-verifier-policy-key", keys)
+        .map(passport_verifier::TrustedPassportVerifierPolicyKeys::new)
+}
+
 /// Local capital issuance requires at least one `--capital-authority-key`.
 pub(crate) fn require_local_capital_authority(
     keys: &[String],
@@ -1511,6 +1553,9 @@ pub(crate) fn cmd_trust_serve(
     authority_replication_max_future_skew_seconds: u64,
     roster_policy_file: Option<&Path>,
     capital_authority_keys: &[String],
+    trusted_federation_admission_policy_keys: &[String],
+    trusted_federation_policy_keys: &[String],
+    trusted_passport_verifier_policy_keys: &[String],
 ) -> Result<(), CliError> {
     // Validate identity before CLI-side key creation or policy/store work.
     chio_control_plane::server_transport::prepare(&transport, listen)?;
@@ -1524,6 +1569,12 @@ pub(crate) fn cmd_trust_serve(
         .unwrap_or((None, None));
     let roster_policy = roster_policy_file.map(load_roster_policy).transpose()?;
     let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
+    let trusted_federation_admission_policy_keys =
+        parse_trusted_federation_admission_policy_keys(trusted_federation_admission_policy_keys)?;
+    let trusted_federation_policy_keys =
+        parse_trusted_federation_policy_keys(trusted_federation_policy_keys)?;
+    let trusted_passport_verifier_policy_keys =
+        parse_trusted_passport_verifier_policy_keys(trusted_passport_verifier_policy_keys)?;
     let fiscal_runtime = match (
         fiscal_genesis_policy,
         fiscal_anchor_url,
@@ -1569,6 +1620,9 @@ pub(crate) fn cmd_trust_serve(
         federation_policies_file: federation_policies_file.map(Path::to_path_buf),
         scim_lifecycle_file: scim_lifecycle_file.map(Path::to_path_buf),
         verifier_policies_file: verifier_policies_file.map(Path::to_path_buf),
+        trusted_federation_admission_policy_keys,
+        trusted_federation_policy_keys,
+        trusted_passport_verifier_policy_keys,
         verifier_challenge_db_path: verifier_challenge_db.map(Path::to_path_buf),
         passport_statuses_file: passport_statuses_file.map(Path::to_path_buf),
         revocation_partners_file: revocation_partners_file.map(Path::to_path_buf),

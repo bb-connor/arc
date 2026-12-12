@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core::{canonical_json_bytes, sha256_hex, Keypair, PublicKey};
 use chio_credentials::{
     build_oid4vci_passport_offer, ensure_signed_passport_verifier_policy_active,
     issue_chio_passport_jwt_vc_json, issue_chio_passport_sd_jwt_vc, verify_agent_passport,
@@ -75,6 +75,62 @@ fn sqlite_u64(value: i64, field: &str) -> Result<u64, CliError> {
             "{field} value {value} is outside the supported u64 range"
         ))
     })
+}
+
+/// The keys a registry passport verifier policy may be signed by, from
+/// `--trusted-passport-verifier-policy-key`. An empty set accepts no policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedPassportVerifierPolicyKeys(Vec<PublicKey>);
+
+impl TrustedPassportVerifierPolicyKeys {
+    /// The set of `keys`, deduplicated, first occurrence kept.
+    #[must_use]
+    pub fn new(keys: Vec<PublicKey>) -> Self {
+        let mut unique: Vec<PublicKey> = Vec::with_capacity(keys.len());
+        for key in keys {
+            if !unique.contains(&key) {
+                unique.push(key);
+            }
+        }
+        Self(unique)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn contains(&self, key: &PublicKey) -> bool {
+        self.0.contains(key)
+    }
+}
+
+/// Accept a registry passport verifier policy: its signer must be in
+/// `trusted`, then `verify_signed_passport_verifier_policy` must pass. The
+/// pin runs first, so an untrusted signer costs no signature work. This is
+/// the only check that may be used to store or apply a registry policy.
+pub fn verify_trusted_passport_verifier_policy(
+    document: &SignedPassportVerifierPolicy,
+    trusted: &TrustedPassportVerifierPolicyKeys,
+) -> Result<(), CliError> {
+    if trusted.is_empty() {
+        return Err(CliError::policy_error(
+            "passport_verifier_policy_trusted_signers_unconfigured: no \
+             --trusted-passport-verifier-policy-key is configured; every registry verifier policy \
+             is refused"
+                .to_string(),
+        ));
+    }
+    if !trusted.contains(&document.body.signer_public_key) {
+        return Err(CliError::policy_error(format!(
+            "passport_verifier_policy_signer_untrusted: passport verifier policy signer {} is not \
+             a trusted signer",
+            document.body.signer_public_key.to_hex()
+        )));
+    }
+    verify_signed_passport_verifier_policy(document)
+        .map_err(|error| CliError::policy_error(error.to_string()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,26 +206,32 @@ impl VerifierPolicyRegistry {
         self.policies.get(policy_id)
     }
 
+    /// The policy `policy_id`, when its signer is in `trusted`, it is intact
+    /// and it is valid at `now`.
     pub fn active_policy(
         &self,
         policy_id: &str,
         now: u64,
+        trusted: &TrustedPassportVerifierPolicyKeys,
     ) -> Result<&SignedPassportVerifierPolicy, CliError> {
         let Some(document) = self.get(policy_id) else {
             return Err(CliError::policy_error(format!(
                 "verifier policy `{policy_id}` was not found"
             )));
         };
-        verify_signed_passport_verifier_policy(document)
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
+        verify_trusted_passport_verifier_policy(document, trusted)?;
         ensure_signed_passport_verifier_policy_active(document, now)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         Ok(document)
     }
 
-    pub fn upsert(&mut self, document: SignedPassportVerifierPolicy) -> Result<(), CliError> {
-        verify_signed_passport_verifier_policy(&document)
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
+    /// Store `document` when its signer is in `trusted` and it is intact.
+    pub fn upsert(
+        &mut self,
+        document: SignedPassportVerifierPolicy,
+        trusted: &TrustedPassportVerifierPolicyKeys,
+    ) -> Result<(), CliError> {
+        verify_trusted_passport_verifier_policy(&document, trusted)?;
         self.policies
             .insert(document.body.policy_id.clone(), document);
         Ok(())

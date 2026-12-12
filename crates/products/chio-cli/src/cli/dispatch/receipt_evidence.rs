@@ -188,8 +188,11 @@ pub(crate) fn dispatch_evidence(
             admin_all,
             policy_file,
             federation_policy,
+            trusted_federation_policy_keys,
             require_proofs,
         } => {
+            let trusted_federation_policy_keys =
+                parse_trusted_federation_policy_keys(&trusted_federation_policy_keys)?;
             let signing_key =
                 chio_control_plane::load_existing_authority_keypair(&kernel_seed_file)?;
             evidence_export::cmd_evidence_export(
@@ -202,6 +205,7 @@ pub(crate) fn dispatch_evidence(
                 admin_all,
                 policy_file.as_deref(),
                 federation_policy.as_deref(),
+                &trusted_federation_policy_keys,
                 require_proofs,
                 receipt_db.as_deref(),
                 control_url.as_deref(),

@@ -67,6 +67,7 @@ pub(super) fn write_chio_evidence_package(
         true,
         None,
         None,
+        &evidence_export::TrustedFederationPolicyKeys::default(),
         false,
         Some(&receipt_db_path),
         None,

@@ -384,13 +384,18 @@ chio passport policy create \
   --signing-seed-file verifier-seed.txt \
   --policy examples/policies/passport-verifier.yaml \
   --expires-at 1900000000 \
-  --verifier-policies-file verifier-policies.json
+  --verifier-policies-file verifier-policies.json \
+  --trusted-passport-verifier-policy-key <verifier-public-key-hex>
 
 chio passport policy verify --input verifier-policy.json
 
 chio passport policy list \
   --verifier-policies-file verifier-policies.json
 ```
+
+A registry applies a verifier policy only when its signer is one of the
+configured `--trusted-passport-verifier-policy-key` values. See
+[Trusted policy signer keys](IDENTITY_FEDERATION_GUIDE.md#trusted-policy-signer-keys).
 
 Verifier policy artifacts are now signed documents that bind:
 
@@ -534,6 +539,7 @@ chio passport challenge create \
   --ttl-secs 300 \
   --policy-id rp-default \
   --verifier-policies-file verifier-policies.json \
+  --trusted-passport-verifier-policy-key <verifier-public-key-hex> \
   --verifier-challenge-db verifier-challenges.sqlite3
 
 chio passport challenge respond \
@@ -550,6 +556,7 @@ chio passport challenge verify \
   --input response.json \
   --challenge challenge.json \
   --verifier-policies-file verifier-policies.json \
+  --trusted-passport-verifier-policy-key <verifier-public-key-hex> \
   --verifier-challenge-db verifier-challenges.sqlite3 \
   --passport-statuses-file passport-statuses.json
 ```
@@ -654,6 +661,7 @@ chio trust serve \
   --access-config trust-access.toml \
   --passport-statuses-file passport-statuses.json \
   --verifier-policies-file verifier-policies.json \
+  --trusted-passport-verifier-policy-key <verifier-public-key-hex> \
   --verifier-challenge-db verifier-challenges.sqlite3
 
 chio \

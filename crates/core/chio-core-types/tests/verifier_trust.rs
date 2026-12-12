@@ -158,3 +158,67 @@ fn nested_duplicate_key_refuses_as_signed_json() {
         other => panic!("nested duplicate key must refuse as signed JSON: {other:?}"),
     }
 }
+
+fn federation_policy_key(value: &serde_json::Value) -> serde_json::Value {
+    value["exchange_keys"][0].clone()
+}
+
+fn assert_shape_refusal(value: &serde_json::Value, field: &str) {
+    match load(value) {
+        Err(VerifierTrustError::Shape(error)) => assert!(
+            error.to_string().contains(field),
+            "expected a `{field}` refusal, got: {error}"
+        ),
+        other => panic!("expected a `{field}` shape refusal, got: {other:?}"),
+    }
+}
+
+#[test]
+fn federation_policy_keys_default_to_empty() {
+    let trust = load(&example("valid/verifier-trust.json")).test_unwrap();
+    assert!(trust.federation_policy_keys.is_empty());
+    assert!(!trust.is_federation_policy_key(&trust.kernel_keys[0]));
+}
+
+#[test]
+fn staged_federation_policy_keys_example_loads() {
+    let value = example("valid/verifier-trust.federation-policy-keys.json");
+    let trust = load(&value).test_unwrap();
+    assert_eq!(trust.federation_policy_keys.len(), 1);
+    assert!(trust.is_federation_policy_key(&trust.federation_policy_keys[0]));
+    assert!(!trust.is_federation_policy_key(&trust.kernel_keys[0]));
+    assert!(!trust.is_kernel_key(&trust.federation_policy_keys[0]));
+}
+
+#[test]
+fn federation_policy_key_in_another_role_refuses() {
+    let mut value = example("valid/verifier-trust.json");
+    value["federation_policy_keys"] = serde_json::json!([kernel_key(&value)]);
+    assert!(matches!(
+        load(&value),
+        Err(VerifierTrustError::KeyInTwoRoles)
+    ));
+
+    let mut exchange = example("valid/verifier-trust.json");
+    exchange["federation_policy_keys"] = serde_json::json!([federation_policy_key(&exchange)]);
+    assert!(matches!(
+        load(&exchange),
+        Err(VerifierTrustError::KeyInTwoRoles)
+    ));
+}
+
+#[test]
+fn duplicate_federation_policy_key_refuses() {
+    let mut value = example("valid/verifier-trust.federation-policy-keys.json");
+    let key = value["federation_policy_keys"][0].clone();
+    value["federation_policy_keys"] = serde_json::json!([key.clone(), key]);
+    assert_shape_refusal(&value, "federation_policy_keys");
+}
+
+#[test]
+fn more_than_64_federation_policy_keys_refuses() {
+    let mut value = example("valid/verifier-trust.federation-policy-keys.json");
+    let key = value["federation_policy_keys"][0].clone();
+    value["federation_policy_keys"] = serde_json::Value::Array(vec![key; 65]);
+    assert_shape_refusal(&value, "federation_policy_keys");
+}

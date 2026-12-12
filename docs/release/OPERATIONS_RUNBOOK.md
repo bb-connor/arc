@@ -72,7 +72,13 @@ disabled and deny rather than bypass witnessed signing custody.
 Optional shared registries and federation state:
 
 - `--enterprise-providers-file <path>`
-- `--verifier-policies-file <path>`
+- `--verifier-policies-file <path>`, with one or more
+  `--trusted-passport-verifier-policy-key <hex>` values; a verifier policy
+  from any other signer is never applied, and an empty set refuses them all
+- `--federation-policies-file <path>`, with one or more
+  `--trusted-federation-admission-policy-key <hex>` values, under the same rule
+- one or more `--trusted-federation-policy-key <hex>` values when serving
+  evidence export with a federation policy
 - `--verifier-challenge-db <path>`
 - `--certification-registry-file <path>`
 - `--policy <path>` when using reputation-gated issuance or runtime-assurance
@@ -238,6 +244,7 @@ single source of truth.
      --session-db /var/lib/chio/trust-sessions.sqlite3 \
      --enterprise-providers-file /etc/chio/enterprise-providers.json \
      --verifier-policies-file /etc/chio/verifier-policies.json \
+     --trusted-passport-verifier-policy-key <verifier-policy-signer-hex> \
      --verifier-challenge-db /var/lib/chio/verifier-challenges.sqlite3 \
      --certification-registry-file /etc/chio/certifications.json
    ```

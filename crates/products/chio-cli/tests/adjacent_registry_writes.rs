@@ -66,10 +66,14 @@ fn hold(path: &Path) -> TestResult<File> {
     Ok(file)
 }
 
+fn policy_signer() -> Keypair {
+    Keypair::from_seed(&[41; 32])
+}
+
 fn policy(id: &str) -> TestResult<SignedPassportVerifierPolicy> {
     let now = chio_test_support::clock::unix_seconds();
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[41; 32]),
+        &policy_signer(),
         id,
         "verifier",
         now,
@@ -86,6 +90,16 @@ fn local_policy_create_upsert_and_delete_observe_cross_process_busy_then_progres
     let raw = directory.path().join("policy.yaml");
     let output = directory.path().join("created.json");
     let seed = directory.path().join("verifier.seed");
+    {
+        use std::io::Write;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&seed)?
+            .write_all(policy_signer().seed_hex().as_bytes())?;
+    }
+    let trusted = policy_signer().public_key().to_hex();
     let removed = policy("removed")?;
     let unrelated = policy("unrelated")?;
     let mut registry = VerifierPolicyRegistry::default();
@@ -115,6 +129,8 @@ fn local_policy_create_upsert_and_delete_observe_cross_process_busy_then_progres
         "1900000000",
         "--verifier-policies-file",
         text(&path)?,
+        "--trusted-passport-verifier-policy-key",
+        &trusted,
     ];
     let upsert = [
         "--json",
@@ -125,6 +141,8 @@ fn local_policy_create_upsert_and_delete_observe_cross_process_busy_then_progres
         text(&input)?,
         "--verifier-policies-file",
         text(&path)?,
+        "--trusted-passport-verifier-policy-key",
+        &trusted,
     ];
     let delete = [
         "--json",

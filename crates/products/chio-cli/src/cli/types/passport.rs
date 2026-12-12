@@ -164,6 +164,11 @@ pub(crate) enum PassportChallengeCommands {
         /// Optional verifier policy registry file used when resolving --policy-id locally.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+        /// Trusted passport verifier policy signer public key (hex). Repeat for
+        /// each key. Resolving --policy-id locally refuses when no
+        /// key is configured; with --control-url the service's keys decide.
+        #[arg(long = "trusted-passport-verifier-policy-key")]
+        trusted_passport_verifier_policy_keys: Vec<String>,
         /// Optional SQLite challenge-state database used for replay-safe local verification.
         #[arg(long)]
         verifier_challenge_db: Option<PathBuf>,
@@ -212,6 +217,12 @@ pub(crate) enum PassportChallengeCommands {
         /// Optional verifier policy registry file used to resolve policy references locally.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+        /// Trusted passport verifier policy signer public key (hex). Repeat for
+        /// each key. Resolving a policy reference locally refuses
+        /// when no key is configured; with --control-url the service's keys
+        /// decide.
+        #[arg(long = "trusted-passport-verifier-policy-key")]
+        trusted_passport_verifier_policy_keys: Vec<String>,
         /// Optional SQLite challenge-state database used for replay-safe local verification.
         #[arg(long)]
         verifier_challenge_db: Option<PathBuf>,
@@ -335,6 +346,12 @@ pub(crate) enum PassportPolicyCommands {
         /// Optional local verifier policy registry to update after creation.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+        /// Trusted passport verifier policy signer public key (hex). Repeat for
+        /// each key. Updating --verifier-policies-file refuses
+        /// when no key is configured; with --control-url the service's keys
+        /// decide.
+        #[arg(long = "trusted-passport-verifier-policy-key")]
+        trusted_passport_verifier_policy_keys: Vec<String>,
     },
 
     /// Verify a signed verifier-policy artifact.
@@ -372,6 +389,12 @@ pub(crate) enum PassportPolicyCommands {
         /// Local verifier policy registry file to update when not using --control-url.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+        /// Trusted passport verifier policy signer public key (hex). Repeat for
+        /// each key. A local upsert without --control-url refuses
+        /// when no key is configured; with --control-url the service's keys
+        /// decide.
+        #[arg(long = "trusted-passport-verifier-policy-key")]
+        trusted_passport_verifier_policy_keys: Vec<String>,
     },
 
     /// Delete one verifier-policy artifact from a local registry or remote service.

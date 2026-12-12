@@ -64,6 +64,7 @@ pub(super) fn export_fixture_package(receipt_db_path: &Path, output_dir: &Path) 
         true,
         None,
         None,
+        &evidence_export::TrustedFederationPolicyKeys::default(),
         false,
         Some(receipt_db_path),
         None,

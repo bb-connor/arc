@@ -111,6 +111,7 @@ pub(crate) fn dispatch_passport(
                 policy,
                 expires_at,
                 verifier_policies_file,
+                trusted_passport_verifier_policy_keys,
             } => {
                 passport::verifier::cmd_passport_policy_create(passport::PassportPolicyCreateArgs {
                     output: &output,
@@ -120,6 +121,10 @@ pub(crate) fn dispatch_passport(
                     policy_path: &policy,
                     expires_at,
                     verifier_policies_file: verifier_policies_file.as_deref(),
+                    trusted_passport_verifier_policy_keys:
+                        &parse_trusted_passport_verifier_policy_keys(
+                            &trusted_passport_verifier_policy_keys,
+                        )?,
                     json_output,
                     control_url: control_url.as_deref(),
                     control_token: control_token.as_deref(),
@@ -149,10 +154,14 @@ pub(crate) fn dispatch_passport(
             PassportPolicyCommands::Upsert {
                 input,
                 verifier_policies_file,
+                trusted_passport_verifier_policy_keys,
             } => passport::verifier::cmd_passport_policy_upsert(
                 &input,
                 json_output,
                 verifier_policies_file.as_deref(),
+                &parse_trusted_passport_verifier_policy_keys(
+                    &trusted_passport_verifier_policy_keys,
+                )?,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),
@@ -177,6 +186,7 @@ pub(crate) fn dispatch_passport(
                 policy,
                 policy_id,
                 verifier_policies_file,
+                trusted_passport_verifier_policy_keys,
                 verifier_challenge_db,
             } => passport::verifier::cmd_passport_challenge_create(
                 passport::PassportChallengeCreateArgs {
@@ -188,6 +198,10 @@ pub(crate) fn dispatch_passport(
                     policy_path: policy.as_deref(),
                     policy_id: policy_id.as_deref(),
                     verifier_policies_file: verifier_policies_file.as_deref(),
+                    trusted_passport_verifier_policy_keys:
+                        &parse_trusted_passport_verifier_policy_keys(
+                            &trusted_passport_verifier_policy_keys,
+                        )?,
                     verifier_challenge_db: verifier_challenge_db.as_deref(),
                     json_output,
                     control_url: control_url.as_deref(),
@@ -217,6 +231,7 @@ pub(crate) fn dispatch_passport(
                 input,
                 challenge,
                 verifier_policies_file,
+                trusted_passport_verifier_policy_keys,
                 verifier_challenge_db,
                 passport_statuses_file,
                 at,
@@ -224,6 +239,9 @@ pub(crate) fn dispatch_passport(
                 &input,
                 challenge.as_deref(),
                 verifier_policies_file.as_deref(),
+                &parse_trusted_passport_verifier_policy_keys(
+                    &trusted_passport_verifier_policy_keys,
+                )?,
                 verifier_challenge_db.as_deref(),
                 passport_statuses_file.as_deref(),
                 at,

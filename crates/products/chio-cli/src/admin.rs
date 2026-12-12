@@ -5,7 +5,7 @@ use crate::enterprise_federation::{EnterpriseProviderRecord, EnterpriseProviderR
 use crate::federation_policy::{
     FederationAdmissionEvaluationRequest, FederationAdmissionPolicyDeleteResponse,
     FederationAdmissionPolicyListResponse, FederationAdmissionPolicyRecord,
-    FederationAdmissionPolicyRegistry,
+    FederationAdmissionPolicyRegistry, TrustedFederationAdmissionPolicyKeys,
 };
 use crate::policy::{load_policy, DefaultCapability};
 use crate::{
@@ -300,6 +300,7 @@ pub(crate) fn cmd_trust_federation_policy_upsert(
     input_path: &Path,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    trusted: &TrustedFederationAdmissionPolicyKeys,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -312,7 +313,7 @@ pub(crate) fn cmd_trust_federation_policy_upsert(
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
         let mut registry = load_federation_policy_registry_local(path)?;
-        registry.upsert(record.clone())?;
+        registry.upsert(record.clone(), trusted)?;
         registry.save(path)?;
         registry
             .get(&record.policy.body.policy_id)

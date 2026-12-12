@@ -462,7 +462,8 @@ pub(crate) async fn handle_upsert_federation_policy(
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    if let Err(error) = registry.upsert(record.clone()) {
+    let trusted = &state.config.trusted_federation_admission_policy_keys;
+    if let Err(error) = registry.upsert(record.clone(), trusted) {
         return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let Some(saved) = registry.get(&policy_id).cloned() else {

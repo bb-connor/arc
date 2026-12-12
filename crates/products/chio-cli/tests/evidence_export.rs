@@ -38,7 +38,21 @@ fn fixture_keypair() -> Keypair {
     Keypair::from_seed(&[87; 32])
 }
 
+/// The signer of every federation policy these tests create. It is a key
+/// separate from the kernel key: a trust file refuses one key in two roles.
+fn federation_policy_keypair() -> Keypair {
+    Keypair::from_seed(&[88; 32])
+}
+
+fn federation_policy_key() -> String {
+    federation_policy_keypair().public_key().to_hex()
+}
+
 fn write_fixture_seed(path: &Path) {
+    write_seed(path, &fixture_keypair());
+}
+
+fn write_seed(path: &Path, keypair: &Keypair) {
     use std::io::Write;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -50,7 +64,7 @@ fn write_fixture_seed(path: &Path) {
     options
         .open(path)
         .test_unwrap()
-        .write_all(fixture_keypair().seed_hex().as_bytes())
+        .write_all(keypair.seed_hex().as_bytes())
         .test_unwrap();
 }
 
@@ -68,8 +82,8 @@ fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{nonce}{suffix}"))
 }
 
-/// A `chio.verifier-trust.v1` file pinning `kernel_keys` and, when given, a
-/// checkpoint trust anchor.
+/// A `chio.verifier-trust.v1` file pinning `kernel_keys`, the fixtures'
+/// federation policy signer and, when given, a checkpoint trust anchor.
 fn trust_file(kernel_keys: &[String], anchor: Option<serde_json::Value>) -> PathBuf {
     let path = unique_path("verifier-trust", ".json");
     let mut trust = serde_json::json!({
@@ -77,6 +91,7 @@ fn trust_file(kernel_keys: &[String], anchor: Option<serde_json::Value>) -> Path
         "kernel_keys": kernel_keys,
         "exchange_keys": [],
         "root_policy_keys": [],
+        "federation_policy_keys": [federation_policy_key()],
     });
     if let Some(anchor) = anchor {
         trust["checkpoint_trust_anchor"] = anchor;
@@ -137,6 +152,8 @@ fn spawn_trust_service(
             &listen.to_string(),
             "--access-config",
             &trust_access::write_access_config(service_token, &[]),
+            "--trusted-federation-policy-key",
+            &federation_policy_key(),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -288,6 +305,7 @@ fn create_federation_policy(
     capability_id: &str,
     expires_at: u64,
 ) {
+    write_seed(signing_seed_path, &federation_policy_keypair());
     let output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -592,6 +610,8 @@ fn evidence_export_with_signed_federation_policy_roundtrips() {
         .arg(&output_dir)
         .arg("--federation-policy")
         .arg(&federation_policy_path)
+        .arg("--trusted-federation-policy-key")
+        .arg(federation_policy_key())
         .output()
         .expect("run chio evidence export with federation policy");
 
@@ -717,6 +737,8 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
         .arg(&output_dir)
         .arg("--federation-policy")
         .arg(&federation_policy_path)
+        .arg("--trusted-federation-policy-key")
+        .arg(federation_policy_key())
         .output()
         .expect("run chio evidence export");
     assert!(
@@ -843,6 +865,8 @@ fn evidence_export_rejects_scope_outside_federation_policy() {
         .arg(&output_dir)
         .arg("--federation-policy")
         .arg(&federation_policy_path)
+        .arg("--trusted-federation-policy-key")
+        .arg(federation_policy_key())
         .arg("--capability")
         .arg("cap-two")
         .output()
@@ -964,6 +988,8 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
             federation_policy_path
                 .to_str()
                 .expect("federation policy path"),
+            "--trusted-federation-policy-key",
+            &federation_policy_key(),
         ])
         .output()
         .expect("run remote chio evidence export");

@@ -69,6 +69,8 @@ fn federated_package(directory: &Path) -> PathBuf {
         .arg(fixture_seed_file(&db))
         .arg("--federation-policy")
         .arg(&policy)
+        .arg("--trusted-federation-policy-key")
+        .arg(federation_policy_key())
         .output()
         .test_unwrap();
     assert!(
@@ -208,6 +210,7 @@ fn remote_import_request(output: &Path) -> serde_json::Value {
             "kernel_keys": [fixture_keypair().public_key().to_hex()],
             "exchange_keys": [],
             "root_policy_keys": [],
+            "federation_policy_keys": [federation_policy_key()],
         }
     })
 }

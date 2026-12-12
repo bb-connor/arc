@@ -370,6 +370,7 @@ pub(crate) async fn handle_evidence_export(
         query,
         request.require_proofs,
         request.federation_policy,
+        &state.config.trusted_federation_policy_keys,
     ) {
         Ok(prepared) => prepared,
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),

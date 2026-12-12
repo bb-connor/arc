@@ -1,14 +1,72 @@
 //! Signed federation policies and the export scope they bound.
 
+use chio_core_types::crypto::PublicKey;
 use chio_core_types::receipt::evidence::{
     EvidenceExportQuery, FederationPolicyDocument, ReceiptReadBoundary, FEDERATION_POLICY_SCHEMA,
 };
 
 use crate::error::BundleVerifyError;
 
-/// Check a federation policy's schema, validity window, signature and read
-/// boundary.
+/// The keys a federation policy may be signed by. Exporters configure it with
+/// `--trusted-federation-policy-key`; importers read it from the trust file's
+/// `federation_policy_keys`. An empty set accepts no federation policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedFederationPolicyKeys(Vec<PublicKey>);
+
+impl TrustedFederationPolicyKeys {
+    /// The set of `keys`, deduplicated, first occurrence kept.
+    #[must_use]
+    pub fn new(keys: Vec<PublicKey>) -> Self {
+        let mut unique: Vec<PublicKey> = Vec::with_capacity(keys.len());
+        for key in keys {
+            if !unique.contains(&key) {
+                unique.push(key);
+            }
+        }
+        Self(unique)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn contains(&self, key: &PublicKey) -> bool {
+        self.0.contains(key)
+    }
+}
+
+/// Accept a federation policy: its signer must be in `trusted`, then
+/// [`verify_federation_policy_integrity`] must pass. The pin runs first, so
+/// an untrusted signer costs no signature work. This is the only check that
+/// may be used to trust a federation policy.
 pub fn verify_federation_policy(
+    policy: &FederationPolicyDocument,
+    trusted: &TrustedFederationPolicyKeys,
+) -> Result<(), BundleVerifyError> {
+    if trusted.is_empty() {
+        return Err(BundleVerifyError::trust_missing(
+            "federation_policy_trusted_signers_unconfigured: no trusted federation policy key is \
+             configured; every federation policy is refused",
+        ));
+    }
+    if !trusted.contains(&policy.body.signer_public_key) {
+        return Err(BundleVerifyError::trust_missing(format!(
+            "federation_policy_signer_untrusted: federation policy signer {} is not a trusted \
+             signer",
+            policy.body.signer_public_key.to_hex()
+        )));
+    }
+    verify_federation_policy_integrity(policy)
+}
+
+/// Check a federation policy's schema, validity window, signature and read
+/// boundary. The signature is checked under the key the policy carries, so
+/// this proves only that the bytes were not altered after signing; it does
+/// not make the policy trusted. Use [`verify_federation_policy`] to accept
+/// one.
+pub fn verify_federation_policy_integrity(
     policy: &FederationPolicyDocument,
 ) -> Result<(), BundleVerifyError> {
     if policy.body.schema != FEDERATION_POLICY_SCHEMA {

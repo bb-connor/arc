@@ -568,7 +568,8 @@ pub(crate) fn evaluate_federation_policy_request(
             request.policy_id
         ))
     })?;
-    verify_federation_admission_policy_record(&record)?;
+    let trusted = &state.config.trusted_federation_admission_policy_keys;
+    verify_federation_admission_policy_record(&record, trusted)?;
 
     let policy = &record.policy.body;
     let proof_of_work_required = record.anti_sybil.proof_of_work_bits.is_some();

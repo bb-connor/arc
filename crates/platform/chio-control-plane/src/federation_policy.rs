@@ -7,7 +7,7 @@ use chio_core::federation::open_admission::{
     SignedFederatedOpenAdmissionPolicy,
 };
 use chio_core::listing::GenericTrustAdmissionClass;
-use chio_core::sha256_hex;
+use chio_core::{sha256_hex, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::CliError;
@@ -114,6 +114,36 @@ pub struct FederationAdmissionEvaluationResponse {
     pub rate_limit: Option<FederationAdmissionRateLimitStatus>,
 }
 
+/// The keys a federation open-admission policy may be signed by, from
+/// `--trusted-federation-admission-policy-key`. An empty set accepts no
+/// policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedFederationAdmissionPolicyKeys(Vec<PublicKey>);
+
+impl TrustedFederationAdmissionPolicyKeys {
+    /// The set of `keys`, deduplicated, first occurrence kept.
+    #[must_use]
+    pub fn new(keys: Vec<PublicKey>) -> Self {
+        let mut unique: Vec<PublicKey> = Vec::with_capacity(keys.len());
+        for key in keys {
+            if !unique.contains(&key) {
+                unique.push(key);
+            }
+        }
+        Self(unique)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn contains(&self, key: &PublicKey) -> bool {
+        self.0.contains(key)
+    }
+}
+
 impl Default for FederationAdmissionPolicyRegistry {
     fn default() -> Self {
         Self {
@@ -144,7 +174,7 @@ impl FederationAdmissionPolicyRegistry {
                                 .to_string(),
                         ));
                     }
-                    verify_federation_admission_policy_record(record)?;
+                    verify_federation_admission_policy_record_integrity(record)?;
                 }
                 Ok(registry)
             }
@@ -165,8 +195,13 @@ impl FederationAdmissionPolicyRegistry {
         self.policies.get(policy_id)
     }
 
-    pub fn upsert(&mut self, record: FederationAdmissionPolicyRecord) -> Result<(), CliError> {
-        verify_federation_admission_policy_record(&record)?;
+    /// Store `record` when its signer is in `trusted` and it is intact.
+    pub fn upsert(
+        &mut self,
+        record: FederationAdmissionPolicyRecord,
+        trusted: &TrustedFederationAdmissionPolicyKeys,
+    ) -> Result<(), CliError> {
+        verify_federation_admission_policy_record(&record, trusted)?;
         self.policies
             .insert(record.policy.body.policy_id.clone(), record);
         Ok(())
@@ -177,7 +212,36 @@ impl FederationAdmissionPolicyRegistry {
     }
 }
 
+/// Accept a federation admission policy record: its signer must be in
+/// `trusted`, then the integrity check must pass. The pin runs first, so an
+/// untrusted signer costs no signature work. This is the only check that may
+/// be used to store or evaluate a policy.
 pub fn verify_federation_admission_policy_record(
+    record: &FederationAdmissionPolicyRecord,
+    trusted: &TrustedFederationAdmissionPolicyKeys,
+) -> Result<(), CliError> {
+    if trusted.is_empty() {
+        return Err(CliError::cli_other_error(
+            "federation_admission_policy_trusted_signers_unconfigured: no \
+             --trusted-federation-admission-policy-key is configured; every federation admission \
+             policy is refused"
+                .to_string(),
+        ));
+    }
+    if !trusted.contains(&record.policy.signer_key) {
+        return Err(CliError::cli_other_error(format!(
+            "federation_admission_policy_signer_untrusted: federation admission policy signer {} \
+             is not a trusted signer",
+            record.policy.signer_key.to_hex()
+        )));
+    }
+    verify_federation_admission_policy_record_integrity(record)
+}
+
+/// Schema, signature under the key the record carries, policy rules and
+/// anti-Sybil controls. Proves only that the record was not altered after
+/// signing; it does not make the policy trusted.
+pub(crate) fn verify_federation_admission_policy_record_integrity(
     record: &FederationAdmissionPolicyRecord,
 ) -> Result<(), CliError> {
     if record.schema != FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA {
@@ -310,10 +374,22 @@ mod federation_policy_error_tests {
         }
     }
 
+    fn signer() -> Keypair {
+        Keypair::from_seed(&[41; 32])
+    }
+
+    fn trusted() -> TrustedFederationAdmissionPolicyKeys {
+        TrustedFederationAdmissionPolicyKeys::new(vec![signer().public_key()])
+    }
+
     fn signed_record() -> FederationAdmissionPolicyRecord {
+        signed_record_with(&signer(), "open-admission-alpha")
+    }
+
+    fn signed_record_with(keypair: &Keypair, policy_id: &str) -> FederationAdmissionPolicyRecord {
         let artifact = FederatedOpenAdmissionPolicyArtifact {
             schema: CHIO_FEDERATION_OPEN_ADMISSION_POLICY_SCHEMA.to_string(),
-            policy_id: "open-admission-alpha".to_string(),
+            policy_id: policy_id.to_string(),
             issued_at: 1_700_000_000,
             namespace: "chio://federation/open".to_string(),
             governing_operator_id: "operator-alpha".to_string(),
@@ -333,8 +409,7 @@ mod federation_policy_error_tests {
             visibility_only_without_activation: true,
             note: None,
         };
-        let keypair = Keypair::generate();
-        let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, &keypair).test_unwrap();
+        let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, keypair).test_unwrap();
         FederationAdmissionPolicyRecord {
             schema: FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
             published_at: 1_700_000_100,
@@ -360,7 +435,8 @@ mod federation_policy_error_tests {
         let mut record = signed_record();
         record.schema = "unsupported".to_string();
 
-        let error = verify_federation_admission_policy_record(&record).test_unwrap_err();
+        let error =
+            verify_federation_admission_policy_record(&record, &trusted()).test_unwrap_err();
 
         assert_cli_other_error(error, "unsupported federation admission policy schema");
     }
@@ -370,7 +446,8 @@ mod federation_policy_error_tests {
         let mut record = signed_record();
         record.minimum_reputation_score = Some(1.1);
 
-        let error = verify_federation_admission_policy_record(&record).test_unwrap_err();
+        let error =
+            verify_federation_admission_policy_record(&record, &trusted()).test_unwrap_err();
 
         assert_cli_other_error(error, "minimum_reputation_score");
     }
@@ -380,7 +457,8 @@ mod federation_policy_error_tests {
         let mut record = signed_record();
         record.anti_sybil.proof_of_work_bits = Some(25);
 
-        let error = verify_federation_admission_policy_record(&record).test_unwrap_err();
+        let error =
+            verify_federation_admission_policy_record(&record, &trusted()).test_unwrap_err();
 
         assert_cli_other_error(error, "anti_sybil.proof_of_work_bits");
     }
@@ -402,5 +480,120 @@ mod federation_policy_error_tests {
             error,
             "federation policy map key must match signed policy body policy_id",
         );
+    }
+    fn assert_registry_unchanged(registry: &FederationAdmissionPolicyRegistry) {
+        assert!(
+            registry.policies.is_empty(),
+            "a refused upsert changed the registry"
+        );
+    }
+
+    #[test]
+    fn upsert_accepts_trusted_signer() {
+        let mut registry = FederationAdmissionPolicyRegistry::default();
+
+        registry.upsert(signed_record(), &trusted()).test_unwrap();
+
+        assert!(registry.get("open-admission-alpha").is_some());
+    }
+
+    #[test]
+    fn upsert_refuses_untrusted_signer() {
+        let mut registry = FederationAdmissionPolicyRegistry::default();
+        let other = Keypair::from_seed(&[42; 32]);
+        let record = signed_record_with(&other, "open-admission-alpha");
+
+        let error = registry.upsert(record, &trusted()).test_unwrap_err();
+
+        assert_cli_other_error(error, "federation_admission_policy_signer_untrusted");
+        assert_registry_unchanged(&registry);
+    }
+
+    #[test]
+    fn upsert_refuses_when_no_signer_is_trusted() {
+        let mut registry = FederationAdmissionPolicyRegistry::default();
+        let none = TrustedFederationAdmissionPolicyKeys::default();
+
+        let error = registry.upsert(signed_record(), &none).test_unwrap_err();
+
+        assert_cli_other_error(
+            error,
+            "federation_admission_policy_trusted_signers_unconfigured",
+        );
+        assert_registry_unchanged(&registry);
+    }
+
+    #[test]
+    fn pin_is_checked_before_signature() {
+        let other = Keypair::from_seed(&[42; 32]);
+        let mut record = signed_record_with(&other, "open-admission-alpha");
+        record.policy.body.namespace = "chio://federation/tampered".to_string();
+        assert!(verify_federation_admission_policy_record_integrity(&record).is_err());
+
+        let error =
+            verify_federation_admission_policy_record(&record, &trusted()).test_unwrap_err();
+
+        assert_cli_other_error(error, "federation_admission_policy_signer_untrusted");
+    }
+
+    #[test]
+    fn integrity_check_alone_does_not_trust() {
+        let other = Keypair::from_seed(&[42; 32]);
+        let record = signed_record_with(&other, "open-admission-alpha");
+
+        verify_federation_admission_policy_record_integrity(&record).test_unwrap();
+        let error =
+            verify_federation_admission_policy_record(&record, &trusted()).test_unwrap_err();
+
+        assert_cli_other_error(error, "federation_admission_policy_signer_untrusted");
+    }
+
+    #[test]
+    fn trusted_keys_are_deduplicated_in_order() {
+        let first = signer().public_key();
+        let second = Keypair::from_seed(&[42; 32]).public_key();
+        let keys =
+            TrustedFederationAdmissionPolicyKeys::new(vec![first.clone(), second.clone(), first]);
+
+        assert_eq!(
+            keys,
+            TrustedFederationAdmissionPolicyKeys::new(vec![signer().public_key(), second])
+        );
+        assert!(!keys.is_empty());
+    }
+
+    #[test]
+    fn load_keeps_policies_from_unpinned_signer_readable_and_deletable() {
+        let path = temp_registry_path();
+        let unpinned = Keypair::from_seed(&[43; 32]);
+        let mut registry = FederationAdmissionPolicyRegistry::default();
+        registry.policies.insert(
+            "open-admission-unpinned".to_string(),
+            signed_record_with(&unpinned, "open-admission-unpinned"),
+        );
+        registry.save(&path).test_unwrap();
+
+        let loaded = FederationAdmissionPolicyRegistry::load(&path);
+        let mut loaded = match loaded {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let _ = fs::remove_file(&path);
+                panic!("registry with an unpinned signer must still load: {error}");
+            }
+        };
+        assert!(loaded.get("open-admission-unpinned").is_some());
+        let unpinned_record = loaded.get("open-admission-unpinned").cloned().test_unwrap();
+        let refused = verify_federation_admission_policy_record(&unpinned_record, &trusted());
+        assert!(loaded.remove("open-admission-unpinned"));
+        let saved = loaded.save(&path);
+        let reloaded = FederationAdmissionPolicyRegistry::load(&path);
+        let _ = fs::remove_file(&path);
+
+        assert_cli_other_error(
+            refused.test_unwrap_err(),
+            "federation_admission_policy_signer_untrusted",
+        );
+        saved.test_unwrap();
+        assert!(reloaded.test_unwrap().policies.is_empty());
     }
 }

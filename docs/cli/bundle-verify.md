@@ -32,6 +32,16 @@ can make publication claims `trust_anchored`; every publication must carry
 exactly that binding. No key may be pinned in two roles, and weak Ed25519 keys
 refuse.
 
+`federation_policy_keys` is optional and holds 0 to 64 keys. A key in it may
+not hold another role. A package that carries a federation policy verifies
+only when the policy's signer is listed: an absent or empty member refuses with
+`federation_policy_trusted_signers_unconfigured`, and an unlisted signer
+refuses with `federation_policy_signer_untrusted`, both as
+`attest:bundle-trust-missing`. The signer check runs before the policy
+signature check. A package without a federation policy does not read the
+member. An operator who signs a federation policy with the kernel seed is
+refused at import; use a separate key.
+
 `required_columns` names the report columns that must be `verified` for every
 receipt. `chio-verify`, `chio evidence verify`, `chio evidence import` and the
 trust-control `POST /v1/evidence/import` route apply it the same way: a
