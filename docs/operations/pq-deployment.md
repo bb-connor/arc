@@ -721,11 +721,41 @@ They describe test coverage only.
 | `src/passport/wallet/tests.rs` | `failures_never_redirect_replay_or_echo_secrets`, `public_status_encodes_one_segment_without_bearer` | Refuse redirects and replay, keep secrets out of errors and send no bearer on public status. |
 | `src/passport/wallet/tests.rs` | `web_status_binds_requested_id_and_validates_state_even_when_missing`, `required_lifecycle_accepts_only_the_presented_passport_and_subject` | Check the requested ID even on a missing record, reject subject swaps and deny missing status when active lifecycle is required. |
 
-The CLI tests use missing files to check ordering. The exchange tests use
-a loopback mock. Separately verify the External handshake, issuer path
-binding, credential redemption and authenticated Chio status against
-distinct listeners. Include a control refusal and check that no anonymous
-request follows. Keep deployment on hold until that evidence is reviewed.
+The CLI tests above use missing files to check ordering. The exchange
+tests use a loopback mock. Use the following checks for the separate
+HTTPS integration step.
+
+#### Split HTTPS wallet tests
+
+At `0f138821ca`, three cases in `crates/products/chio-cli/tests/passport.rs`
+use `tests/passport/wallet_service.rs` in the same crate. The fixture
+starts a trust service on separate loopback ports and generates a
+temporary web CA using OpenSSL. Confirm the runner can bind loopback
+and has `openssl` on its path. Keep these temporary roots out of
+deployment configuration.
+
+1. Check each listener with its intended client. The control client
+   uses the Chio root. The External client reads issuer metadata with
+   the web root. Keep each profile fixed and swap only the root.
+   Require connection failure in both directions.
+2. Check the CLI environments separately. The control command receives
+   `--control-tls-root` and a deployment credential with all caller
+   scopes. Check least privilege separately. The web command
+   starts with a cleared environment and uses `CHIO_TLS_EXTRA_ROOTS`
+   for the fixture web CA. Its explicit `--web-url` selects the issuer.
+3. Require a result for each named case on the reviewed build.
+
+| Test | Expected observation |
+| --- | --- |
+| `passport_issuance_remote_roundtrip_uses_public_metadata_and_remote_registry` | Metadata and the control-issued offer identify the web issuer. Redemption returns the expected credential format and subject. |
+| `passport_oid4vci_remote_metadata_and_fail_closed_profile_validation` | Check the advertised credential endpoint. Refuse an unsupported configuration, then redeem the same offer with the correct configuration and check the saved subject. |
+| `passport_issuance_remote_requires_published_status_and_exposes_public_resolution` | Refuse an offer before publication. After publication, verify the public status URL, active status and the passport ID and resolution URL attached to the credential. |
+
+These cases exercise public status. Separately check authenticated
+control status, refusal without anonymous fallback and issuer path
+binding. Keep deployment on hold pending reviewed runtime results.
+A lockfile update or a successful metadata check cannot establish that
+any of these tests ran.
 
 ### 4.4 Certificates
 

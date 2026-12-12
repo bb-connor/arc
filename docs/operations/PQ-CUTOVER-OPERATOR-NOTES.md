@@ -59,8 +59,10 @@ deployment starts clean:
 - **Trust service listeners.** `chio trust serve --listen` (the control
   listener) and the internal listener use the Chio profile, so only Chio's
   own Rust processes reach them. Require rejection of `--tls-profile public`
-  on control before deployment. The candidate parser alone accepts this
-  value. Verify the final listener wiring separately.
+  on control before deployment. At `0f138821ca`, the CLI test
+  `trust_serve_refuses_the_public_profile_on_listen` in
+  `crates/products/chio-cli/src/cli/dispatch/trust.rs` checks the
+  listener configuration. Verify the negotiated profiles separately.
   Add `--web-listen`, `--web-tls-cert`, `--web-tls-key` and
   `--web-advertise-url` if browsers, wallets, third parties or SDK
   receipt-query clients must reach the service. Without it there is no such
@@ -73,7 +75,12 @@ deployment starts clean:
     reach it after the cutover.
   - Operator writes forward over control. Public passport challenge
     forwarding uses an authenticated internal peer route (card a7i).
-  `TODO(pq-code)`: verify the three listeners against the a7i implementation.
+  - Check the [listener tests](pq-deployment.md#candidate-test-coverage)
+    and [split HTTPS wallet tests](pq-deployment.md#split-https-wallet-tests)
+    against the same build. Keep control settings out of the wallet
+    process, including an inherited `CHIO_CONTROL_TOKEN`. Verify both
+    directions of the wrong-root check before relying on the split.
+  `TODO(pq-code)`: verify the three listeners against the integrated build.
 - **Kubernetes admission webhook.** Set both `TLS_CERT_FILE` and
   `TLS_KEY_FILE`. Missing either stops startup with
   `webhook_tls_unconfigured`. The webhook requires TLS 1.3.
