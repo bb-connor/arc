@@ -29,6 +29,11 @@ use crate::{
     HttpMethod, HttpReceipt, HttpReceiptBody, Verdict, CHIO_KERNEL_RECEIPT_ID_KEY,
 };
 
+mod route_restrictions;
+pub use route_restrictions::{
+    DELEGATED_CAPABILITY_NOT_SUPPORTED_ON_THIS_ROUTE, RESTRICTION_NOT_ENFORCED_ON_THIS_ROUTE,
+};
+
 /// Tool server id for HTTP-sidecar capability grants.
 pub const HTTP_AUTHORITY_SERVER_ID: &str = "chio_http_authority";
 /// Tool name for HTTP-sidecar capability grants.
@@ -1248,31 +1253,24 @@ fn validate_presented_capability(
     }
 }
 
-/// Reject a presented capability whose id, or any id in its delegation chain,
-/// is revoked. Returns `Ok(None)` when nothing is revoked, `Ok(Some(reason))`
-/// when a revoked id is found, and `Err(reason)` when the revocation store
+/// Reject a presented capability whose id is revoked. A delegated token never
+/// reaches this check: `validate_capability_token` refuses every non-empty
+/// delegation chain. Returns `Ok(None)` when the id is not revoked,
+/// `Ok(Some(reason))` when it is, and `Err(reason)` when the revocation store
 /// cannot be consulted, so an unavailable revocation store denies (fail-closed)
 /// rather than silently projecting the capability as valid.
 fn presented_capability_revocation(
     token: &CapabilityToken,
     is_revoked: &dyn Fn(&str) -> Result<bool, HttpAuthorityError>,
 ) -> Result<Option<String>, String> {
-    let chain_ids = token
-        .delegation_chain
-        .iter()
-        .map(|link| link.capability_id.as_str());
-    for capability_id in std::iter::once(token.id.as_str()).chain(chain_ids) {
-        match is_revoked(capability_id) {
-            Ok(false) => {}
-            Ok(true) => {
-                return Ok(Some(format!(
-                    "presented capability {capability_id} has been revoked"
-                )))
-            }
-            Err(error) => return Err(format!("capability revocation status unavailable: {error}")),
-        }
+    match is_revoked(token.id.as_str()) {
+        Ok(false) => Ok(None),
+        Ok(true) => Ok(Some(format!(
+            "presented capability {} has been revoked",
+            token.id
+        ))),
+        Err(error) => Err(format!("capability revocation status unavailable: {error}")),
     }
-    Ok(None)
 }
 
 fn projected_verdict(
@@ -1377,30 +1375,24 @@ fn validate_capability_token(
             .to_string()
             .into());
     }
-    if token.attenuation_proof.is_some() {
-        return Err(
-            "chain-binding requires a trust-root resolver on the HTTP authority path"
-                .to_string()
-                .into(),
-        );
-    }
     token
         .validate_time(now)
         .map_err(|e| format!("invalid capability token: {e}"))?;
 
-    // The internal capability minted by this projection cannot carry the
-    // original token's authenticated workload and invocation context.
-    if token
-        .security_binding()
-        .map_err(|error| format!("invalid capability security binding: {error}"))?
-        .is_some()
-    {
-        return Err(
-            "security-bound capabilities require authenticated context-preserving kernel dispatch"
-                .to_string()
-                .into(),
-        );
-    }
+    // The embedded kernel evaluates a capability this authority mints, never
+    // the presented one, so the presented token's restrictions are enforced
+    // here or the token is refused. Token members (including any delegation
+    // chain) are decided before grant matching.
+    route_restrictions::refuse_unenforced_token_restrictions(&token)
+        .map_err(|refusal| refusal.to_string())?;
+    route_restrictions::refuse_unenforced_grant_restrictions(
+        &token,
+        requested_tool.map(|requested| route_restrictions::NamedTool {
+            server_id: requested.server_id,
+            tool_name: requested.tool_name,
+        }),
+    )
+    .map_err(|refusal| refusal.to_string())?;
 
     if let Some(ref requested_tool) = requested_tool {
         let matches = chio_kernel::capability_matches_request_with_model_metadata(
@@ -1418,30 +1410,6 @@ fn validate_capability_token(
             )
             .into());
         }
-    }
-    // Projection mints a separate internal capability and cannot preserve the caller
-    // proof domain. Refuse required proof instead of stripping its constraint.
-    let requires_proof = match requested_tool {
-        Some(ref requested) => chio_kernel::capability_request_requires_dpop_with_model_metadata(
-            &token,
-            requested.tool_name,
-            requested.server_id,
-            requested.arguments,
-            model_metadata,
-        )
-        .map_err(|error| format!("failed to evaluate capability proof requirement: {error}"))?,
-        None => token
-            .scope
-            .grants
-            .iter()
-            .any(|grant| grant.dpop_required == Some(true)),
-    };
-    if requires_proof {
-        return Err(
-            "proof-required capabilities require kernel-mediated dispatch"
-                .to_string()
-                .into(),
-        );
     }
     Ok(token)
 }
@@ -1541,3 +1509,6 @@ fn extract_approval_id(reason: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod restriction_tests;

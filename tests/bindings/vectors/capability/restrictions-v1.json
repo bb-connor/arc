@@ -1,0 +1,1439 @@
+{
+  "version": 1,
+  "description": "Capability restriction vectors. Each case carries one restriction member or constraint kind on a token signed by issuer_seed_hex. expect.http_authority is the verdict of the HTTP authority projection (api-protect proxy, /chio/evaluate, chio-tower) for a deny-by-default route; a refusal's reason starts with reason_code. expect.validate_route is the /v1/capabilities/validate report: authorizes is always not-evaluated. restriction_members lists every member an implementation must classify; a member without a case fails the gate. Regenerate with generate_restrictions_v1.py.",
+  "issuer_seed_hex": "a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8",
+  "issuer_public_key_hex": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+  "subject_public_key_hex": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+  "restriction_members": [
+    "caveats",
+    "scope_attenuations",
+    "attenuation_proof",
+    "aggregate_invocation_budget",
+    "budget_share_bps",
+    "delegation_chain",
+    "constraints",
+    "dpop_required",
+    "max_invocations",
+    "max_cost_per_invocation",
+    "max_total_cost"
+  ],
+  "cases": [
+    {
+      "id": "baseline",
+      "description": "No restriction member: the projection admits it.",
+      "restrictions": [],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-baseline",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "65927fec0d61b5a549ac57ef132151643433069f5d580d56e455c902fdc6d2ecb35838f9de22269bdfde5e6abea57a4aa133a97088456a5fa9d976de1232b20f"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "allow"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": []
+        }
+      }
+    },
+    {
+      "id": "caveats",
+      "description": "A security-context caveat needs authenticated invocation context.",
+      "restrictions": [
+        "caveats"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-caveats",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "caveats": [
+          {
+            "kind": "bind_security_context",
+            "predicate": "{\"contextGeneration\":7,\"isolationEpochId\":\"epoch-1\",\"lineageId\":\"lineage-1\",\"principalId\":\"agent-1\",\"schema\":\"chio.capability-security-binding.v1\",\"serverId\":\"server-1\",\"sessionId\":\"session-1\",\"tenantId\":\"tenant-1\",\"workloadId\":\"workload-1\",\"workloadSignerPublicKey\":\"66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a\"}"
+          }
+        ],
+        "signature": "5090f3b30df91a500e764e9eedf9140248ed6322f29787ec9a91c6a66410fe9e69d5eb16805612fcf0408223acdf79062391d76e34b69ccc823a4ea7af972f0c"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "caveats"
+          ]
+        }
+      }
+    },
+    {
+      "id": "attenuation-proof",
+      "description": "An attenuation proof needs the issuer trust-root scope for chain binding.",
+      "restrictions": [
+        "attenuation_proof"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-attenuation-proof",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "attenuation_proof": {
+          "parentScopeHash": "0cd834718b4ad179042b4dc64747d00c8fd6c3d12a6c0c623bb0ae8ff9534f19",
+          "childScopeHash": "0cd834718b4ad179042b4dc64747d00c8fd6c3d12a6c0c623bb0ae8ff9534f19",
+          "normalizedSubsetProof": {
+            "normalizedParentScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"chio_http_authority\",\"tool_name\":\"authorize_http_request\"}]}",
+            "normalizedChildScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"chio_http_authority\",\"tool_name\":\"authorize_http_request\"}]}",
+            "subsetRelations": [
+              {
+                "grantKind": "tool",
+                "childIndex": 0,
+                "parentIndex": 0,
+                "subset": true
+              }
+            ]
+          }
+        },
+        "signature": "24e96b527a82b4600c810b0a89d11b54db311b8a2e4ed06a4dce44cf33ad1d41f19b3c77f52c674ab0dea3a100e0307c77d27c1f0786056f86039d8bd1c52d0c"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "attenuation_proof"
+          ]
+        }
+      }
+    },
+    {
+      "id": "scope-attenuations",
+      "description": "Scope attenuations ride with an attenuation proof.",
+      "restrictions": [
+        "scope_attenuations",
+        "attenuation_proof"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-scope-attenuations",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "scope_attenuations": [
+          {
+            "type": "shorten_expiry",
+            "new_expires_at": 4102444800
+          }
+        ],
+        "attenuation_proof": {
+          "parentScopeHash": "0cd834718b4ad179042b4dc64747d00c8fd6c3d12a6c0c623bb0ae8ff9534f19",
+          "childScopeHash": "0cd834718b4ad179042b4dc64747d00c8fd6c3d12a6c0c623bb0ae8ff9534f19",
+          "normalizedSubsetProof": {
+            "normalizedParentScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"chio_http_authority\",\"tool_name\":\"authorize_http_request\"}]}",
+            "normalizedChildScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"chio_http_authority\",\"tool_name\":\"authorize_http_request\"}]}",
+            "subsetRelations": [
+              {
+                "grantKind": "tool",
+                "childIndex": 0,
+                "parentIndex": 0,
+                "subset": true
+              }
+            ]
+          }
+        },
+        "signature": "31b1e9c2fedd34b1b1f51a81fbc8cd68c160757675b6c3e70a2b062e22294db8bafa16e18fa6bc8303f228d81279cd8ee790320e10721034a0b8d02789dded08"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "scope_attenuations",
+            "attenuation_proof"
+          ]
+        }
+      }
+    },
+    {
+      "id": "budget-share-bps",
+      "description": "A budget share needs sibling-sum admission and chain binding.",
+      "restrictions": [
+        "attenuation_proof",
+        "budget_share_bps"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-budget-share-bps",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "attenuation_proof": {
+          "parentScopeHash": "0cd834718b4ad179042b4dc64747d00c8fd6c3d12a6c0c623bb0ae8ff9534f19",
+          "childScopeHash": "0cd834718b4ad179042b4dc64747d00c8fd6c3d12a6c0c623bb0ae8ff9534f19",
+          "normalizedSubsetProof": {
+            "normalizedParentScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"chio_http_authority\",\"tool_name\":\"authorize_http_request\"}]}",
+            "normalizedChildScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"chio_http_authority\",\"tool_name\":\"authorize_http_request\"}]}",
+            "subsetRelations": [
+              {
+                "grantKind": "tool",
+                "childIndex": 0,
+                "parentIndex": 0,
+                "subset": true
+              }
+            ]
+          }
+        },
+        "budget_share_bps": 5000,
+        "signature": "d53e3fd6792d8b824136bc3d5c4311299f2834fa7c5cf4f3beeefafe90ddc07466654beca9f462c367098dbb5f7d56c953b94a21eb78cbf5da6f922efa719706"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "attenuation_proof",
+            "budget_share_bps"
+          ]
+        }
+      }
+    },
+    {
+      "id": "aggregate-invocation-budget",
+      "description": "An aggregate invocation budget must be counted.",
+      "restrictions": [
+        "aggregate_invocation_budget"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-aggregate-invocation-budget",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "aggregate_invocation_budget": {
+          "scope": "capability",
+          "max_invocations": 3
+        },
+        "signature": "0948bfba9d271c52b5aeadec5112c37405e17cd463c64823bf3f9bc343de87f6a761ed66686121c6c09f3d30b1e79237f111746797e527e4b21a1a2ac7fc6207"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "aggregate_invocation_budget"
+          ]
+        }
+      }
+    },
+    {
+      "id": "delegation-chain",
+      "description": "A genuine one-link chain: its links verify, but lineage and sibling share need state.",
+      "restrictions": [
+        "delegation_chain"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-delegation-chain",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "delegation_chain": [
+          {
+            "capability_id": "cap-parent",
+            "delegator": "6ee091fd280a9b68554fa73c588125d47d3425c68a26ba236b4dad90f90a8f92",
+            "delegatee": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+            "timestamp": 1700000100,
+            "signature": "91d0b46d784642f0a8d97321674b12bab642f7b76bab4ff636309b68d2e8a957670e05e0080dc42d6f5b902b53c50cd0f6409b7afb479f4119289d3f0a91da00"
+          }
+        ],
+        "signature": "17480c68e972554f54235fdb583170da7144f527515015c01a9e0ed3ddfdf27296dcb890575c4bb337126b71ef3cc839e16419b4b94b60066fa8f66767273f0a"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "delegated_capability_not_supported_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "delegation_chain"
+          ]
+        }
+      }
+    },
+    {
+      "id": "delegation-chain-forged-link",
+      "description": "A link signed by a key that is not its delegator, on a token the issuer signed.",
+      "restrictions": [
+        "delegation_chain"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-delegation-chain-forged-link",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "delegation_chain": [
+          {
+            "capability_id": "cap-parent",
+            "delegator": "6ee091fd280a9b68554fa73c588125d47d3425c68a26ba236b4dad90f90a8f92",
+            "delegatee": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+            "timestamp": 1700000100,
+            "signature": "c5284c67db1ae6cdb6d534f34d1db744224aa7497d62f7eea4fa77fea32b1a4aa1402b01578532cbe911fbc646420d45fa21a658af8662a52ef0e5066ef80f06"
+          }
+        ],
+        "signature": "0d9e7d979758add3c044b47398e65155b24c52f8a2367f41442faa3d7018f1516138477ef22ca156d08cb9c1cfc3397c83ac1ab3490c57afc2f71cbda1c4190e"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "delegated_capability_not_supported_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "rejected",
+          "reason_contains": "delegation chain rejected",
+          "not_evaluated": [
+            "delegation_chain"
+          ]
+        }
+      }
+    },
+    {
+      "id": "delegation-chain-wrong-final-delegatee",
+      "description": "A genuine link whose delegatee is not the token subject.",
+      "restrictions": [
+        "delegation_chain"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-delegation-chain-wrong-final-delegatee",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "delegation_chain": [
+          {
+            "capability_id": "cap-parent",
+            "delegator": "6ee091fd280a9b68554fa73c588125d47d3425c68a26ba236b4dad90f90a8f92",
+            "delegatee": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+            "timestamp": 1700000100,
+            "signature": "d198070a2a5f8170d9b52adcd43b6a137a1faccbc68159c352b115451d605975b79c7bad476f5b52e79c4a7a78947c09a3ae73dce1af829fa8d0d603311e3f0e"
+          }
+        ],
+        "signature": "fb8dceaade5092158bd0e59c862987b55983a63a7c055903da321557df30556b9fa53f0fe4783adf90d1c1f69e0675d360c445ea24e656cb54a461af7d49710e"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "delegated_capability_not_supported_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "rejected",
+          "reason_contains": "final delegatee does not match capability subject",
+          "not_evaluated": [
+            "delegation_chain"
+          ]
+        }
+      }
+    },
+    {
+      "id": "dpop-required",
+      "description": "Grant dpop_required needs proof or accounting the projection does not hold.",
+      "restrictions": [
+        "dpop_required"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-dpop-required",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "dpop_required": true
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "7f12719ed7138c3c4dc38e47fb936ab8a27197f628bb11315286c5c8051e11a371de17622ec7c263b27cbafd065c26b9fa6d86854eb784753b0ad42adab12308"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "dpop_required"
+          ]
+        }
+      }
+    },
+    {
+      "id": "max-invocations",
+      "description": "Grant max_invocations needs proof or accounting the projection does not hold.",
+      "restrictions": [
+        "max_invocations"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-max-invocations",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "max_invocations": 5
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "ac813aeb931aa3d18ed856a1553f28e78ff83d0b2be1332585bf7285e09a0c8975e5bbf36282cdefe3906d5dc06c0224c25435259f1d78d070f7cda5a6b4360d"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "max_invocations"
+          ]
+        }
+      }
+    },
+    {
+      "id": "max-cost-per-invocation",
+      "description": "Grant max_cost_per_invocation needs proof or accounting the projection does not hold.",
+      "restrictions": [
+        "max_cost_per_invocation"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-max-cost-per-invocation",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "max_cost_per_invocation": {
+                "units": 100,
+                "currency": "USD"
+              }
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "43ff586ad9c5c1c7fb27c8c51f84c81b6c80a6c283931737bb4bec3128616d2a8d9a1d86e2fcf2062252dc3b4f254ec01bef6a40bbadfc6274bbac3b78c05e01"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "max_cost_per_invocation"
+          ]
+        }
+      }
+    },
+    {
+      "id": "max-total-cost",
+      "description": "Grant max_total_cost needs proof or accounting the projection does not hold.",
+      "restrictions": [
+        "max_total_cost"
+      ],
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-max-total-cost",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "max_total_cost": {
+                "units": 1000,
+                "currency": "USD"
+              }
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "5006905d80ec8b63a4756b9fbc44b341e1fdba798244f8df738ebe5a01343abbeae2c093043eb6b9f82e64a631ce85128e32d9a084f61cdfa4bad59118bf5802"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "max_total_cost"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-max-args-size",
+      "description": "An argument-level constraint the projection's scope match enforces.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "max_args_size",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-max-args-size",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "max_args_size",
+                  "value": 65536
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "b6e532d8fc699c65503c064c3bd33b11e863a419297218231d527b01df5b5ecf2b20d23774c15b6ce34c0feb77582f3872b03afc5f903caa344ff4615ed14402"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "allow"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-governed-intent-required",
+      "description": "A governed_intent_required constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "governed_intent_required",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-governed-intent-required",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "governed_intent_required"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "02023824795d96ab74100db560edf0ae7d32b7542e1b7640fc09a7c26c8b57b916f1d25781eb91b59046b3972e760f164cbe8c07af9a5c2b66c356b125c1ef05"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-require-approval-above",
+      "description": "A require_approval_above constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "require_approval_above",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-require-approval-above",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "require_approval_above",
+                  "value": {
+                    "threshold_units": 100
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "4063437db6ba3cfffb6b2ecd116929baa9b276eb21a0cd656c214474295f980803e34048476e898dc310287682099001a1e804f2f25ec2446704cc46fa7f4a0f"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-require-cumulative-approval-above",
+      "description": "A require_cumulative_approval_above constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "require_cumulative_approval_above",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-require-cumulative-approval-above",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "require_cumulative_approval_above",
+                  "value": {
+                    "threshold": {
+                      "units": 500,
+                      "currency": "USD"
+                    },
+                    "approval_budget_id": "approval-budget-1",
+                    "approval_budget_epoch": 0
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "cf733ce10733af5e08aaac90d53a57e338366b95441c00016619604b8de1c0c04c7f8e69acbca9a0c138074e1392d4b002112e9c6f02bc2a22bd190f35e93305"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-seller-exact",
+      "description": "A seller_exact constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "seller_exact",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-seller-exact",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "seller_exact",
+                  "value": "seller-1"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "82d5172242859b250d416d55b8059fb03ea645f891f411f7ebcd153cf9cb20e55f1d4dc770a701aab032c210922a76c38af157700a0f883c25d622dfd275060d"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-minimum-runtime-assurance",
+      "description": "A minimum_runtime_assurance constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "minimum_runtime_assurance",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-minimum-runtime-assurance",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "minimum_runtime_assurance",
+                  "value": "attested"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "e42e4dd62b34573811dfa9ee331e360a94419ea1a4518c6aa9f1e50cdb2aab13ae31361ced0be218169bb17c46e811e05034129bb7f9bdebd3cc1621deb9210e"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-minimum-autonomy-tier",
+      "description": "A minimum_autonomy_tier constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "minimum_autonomy_tier",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-minimum-autonomy-tier",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "minimum_autonomy_tier",
+                  "value": "delegated"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "c693533d6be8405a15700366116014096bb2c5468739e4f406a955e52779a46c2912cc14e3058cfdfc5392c9e01852b755feeae583f7a572f1a604e8f27b130e"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-output-digest-sha256",
+      "description": "A output_digest_sha256 constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "output_digest_sha256",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-output-digest-sha256",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "output_digest_sha256",
+                  "value": "abababababababababababababababababababababababababababababababab"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "5cbb4dbfd17028bdfc02ae6104240a5e2b2ba669402e836f166123d9a95cf914aaed376901d15da15467835f1cf630983e402c01440f4046e7cbf596b54bb100"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-require-finding-purchase",
+      "description": "A require_finding_purchase constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "require_finding_purchase",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-require-finding-purchase",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "require_finding_purchase",
+                  "value": {
+                    "finding_id": "finding-1",
+                    "listing_id": "listing-1",
+                    "settlement": {
+                      "mode": "local_reversible_hold"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "81caac6b8f1345062814d0c0b4ecbaee29316fa41c31638b80083bc57396c1a19fe369d89f2cfcd95f1c8d3be8436f8abb3db62018df6d7859eb299dad3df90b"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-require-finding-recovery",
+      "description": "A require_finding_recovery constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "require_finding_recovery",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-require-finding-recovery",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "require_finding_recovery",
+                  "value": {
+                    "recovery_id": "abababababababababababababababababababababababababababababababab",
+                    "finding_id": "finding-1",
+                    "listing_id": "listing-1",
+                    "original_capability_id": "cap-original",
+                    "original_delivery_receipt_id": "receipt-original",
+                    "purchase_key": "purchase-1",
+                    "max_recoveries": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "597319c6740ef857e9cfb390ca43985890748eeb34b53a768468f2013e7a8f4966dc3aa0002236fe453067ac007c1c02d942c52013303460b218f2e1f9c15203"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-table-allowlist",
+      "description": "A table_allowlist constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "table_allowlist",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-table-allowlist",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "table_allowlist",
+                  "value": [
+                    "accounts"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "7277ceb3506b97c4d47fd8244f8fd80df60b50600cf14447b9ae52afb62611e5801203e6b3086f134757dac5110068e56a46df16c6f9dfaff98a7d4b7e488907"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-column-denylist",
+      "description": "A column_denylist constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "column_denylist",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-column-denylist",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "column_denylist",
+                  "value": [
+                    "accounts.ssn"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "c79a7f5c25566c33b1e260c5b315bfaf1d9d03f574e31253b1bfeb73d9f8b876ad0a51c7ce390ab88ba1f0bbdb8d39743b5b498959d0bb48f1c3a6554e22490a"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-max-rows-returned",
+      "description": "A max_rows_returned constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "max_rows_returned",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-max-rows-returned",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "max_rows_returned",
+                  "value": 10
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "9b033fe3e4af0c6c0f9876c0df28499d6ee0fb0a7d03a7bc6d41b57eed95bc521bcc091a07312f9c9e14180df7cc71f6c0b64b368874b26d8ad8cb2dd601710c"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-operation-class",
+      "description": "A operation_class constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "operation_class",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-operation-class",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "operation_class",
+                  "value": "read_only"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "4a2847f349e7eb791c2ee06d7a07daee3f6c57b59e11681fa610e4aa73f8de19d07b169f5a591843112a363ca2207260781f3f86fa4d19aa63f466092f45e00b"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-content-review-tier",
+      "description": "A content_review_tier constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "content_review_tier",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-content-review-tier",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "content_review_tier",
+                  "value": "strict"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "357d27386088dcdd543c6808939ba1d537af217df28193840942b672352571694209e54def289f1f558b31da51e0771ead00b15b1efdb0d3c20dec7c62739c0a"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-max-transaction-amount-usd",
+      "description": "A max_transaction_amount_usd constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "max_transaction_amount_usd",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-max-transaction-amount-usd",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "max_transaction_amount_usd",
+                  "value": "100.00"
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "0d7cac5872b7eca35cd4289397f3243b6251cdfc6abcdfbab40e4acb347d0f46742e4e383c81fa8ce913805f212516f4e04a120acfdddfa8047f7c6d9b4ec30e"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    },
+    {
+      "id": "constraint-require-dual-approval",
+      "description": "A require_dual_approval constraint is enforced only by a kernel stage the projection never reaches.",
+      "restrictions": [
+        "constraints"
+      ],
+      "constraint_kind": "require_dual_approval",
+      "capability": {
+        "schema": "chio.capability.v1",
+        "id": "cap-restriction-constraint-require-dual-approval",
+        "issuer": "be9a7e379e19f4cc4ac7ed687d0e64775667fecbbf9a8769a045fe2eecb507e1",
+        "subject": "6b734a8eff246fe734b38d4046c148eee5f04fe87b3a0a423955a77956de066b",
+        "scope": {
+          "grants": [
+            {
+              "server_id": "chio_http_authority",
+              "tool_name": "authorize_http_request",
+              "operations": [
+                "invoke"
+              ],
+              "constraints": [
+                {
+                  "type": "require_dual_approval",
+                  "value": true
+                }
+              ]
+            }
+          ]
+        },
+        "issued_at": 1700000000,
+        "expires_at": 4102444800,
+        "signature": "8872208a824858913814e513df278b71b4c3e1ef805e78897fce6575f5b8db833edca61c4928ceee27b7afeb0199ca84f68c0c000d952f2162e377e26a09f501"
+      },
+      "expect": {
+        "http_authority": {
+          "verdict": "refuse",
+          "reason_code": "restriction_not_enforced_on_this_route"
+        },
+        "validate_route": {
+          "outcome": "checks_passed",
+          "not_evaluated": [
+            "constraints"
+          ]
+        }
+      }
+    }
+  ]
+}

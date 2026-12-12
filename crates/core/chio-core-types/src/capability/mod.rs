@@ -11,6 +11,7 @@ pub mod crypto_floor;
 pub mod cumulative_approval;
 pub mod features;
 pub mod governance;
+pub mod restriction;
 pub mod runtime_attestation;
 pub mod scope;
 pub mod supplemental_authorization;

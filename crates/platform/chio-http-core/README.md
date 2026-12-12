@@ -47,7 +47,12 @@ assert!(result.receipt.verify_integrity_embedded_key()?);
 `HttpAuthority::prepare` reads the kernel authority clock, validates
 presented capability binding, and rejects unsupported authorization
 extensions. `evaluate` prepares and signs a decision receipt. Invalid
-presented capabilities deny even otherwise session-allowed requests.
+presented capabilities deny even otherwise session-allowed requests. A
+presented restriction the projection cannot enforce (a delegation chain,
+caveats, attenuation members, budgets, DPoP, invocation or cost limits, or a
+constraint enforced only by a later kernel stage) is refused with a stable
+reason code, `delegated_capability_not_supported_on_this_route` or
+`restriction_not_enforced_on_this_route`.
 
 `ChioHttpRequest::content_hash` canonically binds method, route pattern,
 actual path, query, and supplied body hash. `HttpReceipt::verify_integrity_embedded_key`

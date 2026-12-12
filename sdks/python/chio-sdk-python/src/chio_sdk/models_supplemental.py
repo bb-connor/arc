@@ -1,14 +1,15 @@
 # Hand-typed models with no generated equivalent in chio_sdk._generated.
 # Re-exported through chio_sdk.models: AuthMethod, CallerIdentity,
 # CapabilityTokenBody, ChioHttpRequest, ChioPassthrough, EvaluateResponse,
-# GovernedAutonomyTier, HttpReceipt, Verdict, VerifyReceiptResponse.
+# GovernedAutonomyTier, HttpReceipt, Verdict, VerifyReceiptResponse,
+# CapabilityValidation.
 
 from __future__ import annotations
 
 import enum
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +316,68 @@ class VerifyReceiptResponse(BaseModel):
             and self.trust_level == "mediated"
             and self.result == "allow"
         )
+
+
+# ---------------------------------------------------------------------------
+# Capability validation report
+# ---------------------------------------------------------------------------
+
+CapabilityRestriction = Literal[
+    "caveats",
+    "scope_attenuations",
+    "attenuation_proof",
+    "aggregate_invocation_budget",
+    "budget_share_bps",
+    "delegation_chain",
+    "constraints",
+    "dpop_required",
+    "max_invocations",
+    "max_cost_per_invocation",
+    "max_total_cost",
+]
+
+CapabilityValidationCheck = Literal[
+    "revocation",
+    "issuer_trust",
+    "signature",
+    "time",
+    "delegation_links",
+    "ancestor_revocation",
+    "subject",
+    "scope",
+]
+
+
+class CapabilityValidation(BaseModel):
+    """Report returned by ``POST /v1/capabilities/validate``.
+
+    The route never authorizes a tool call: ``authorizes`` is always
+    ``"not-evaluated"``. ``checked`` lists the checks that ran and passed, and
+    ``not_evaluated`` lists every restriction member the token carries that the
+    route cannot evaluate without a request. Use ``/v1/evaluate`` for an
+    authorization decision. Unknown members or values are rejected.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    capability_id: str
+    expires_at: int
+    outcome: Literal["rejected", "checks_passed"]
+    reason: str | None = None
+    checked: list[CapabilityValidationCheck]
+    not_evaluated: list[CapabilityRestriction]
+    authorizes: Literal["not-evaluated"]
+
+    @model_validator(mode="after")
+    def _reason_matches_outcome(self) -> CapabilityValidation:
+        if (self.outcome == "rejected") != (self.reason is not None):
+            raise ValueError("a rejected validation carries a reason and only then")
+        return self
+
+    @property
+    def checks_passed(self) -> bool:
+        """Whether every check in ``checked`` passed. Not an authorization."""
+        return self.outcome == "checks_passed"
 
 
 # ---------------------------------------------------------------------------

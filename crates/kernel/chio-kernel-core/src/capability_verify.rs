@@ -643,7 +643,12 @@ fn map_optional_feature_error(error: CoreError) -> CapabilityError {
     }
 }
 
-fn verify_delegation_chain_shape(token: &CapabilityToken) -> Result<(), CapabilityError> {
+/// Verify a token's delegation chain on its own: every link signature, each
+/// link's delegator equals the previous link's delegatee, link timestamps do
+/// not go backwards, and the final delegatee equals the token subject. An
+/// empty chain passes. Ancestor lineage, chain binding and sibling-sum budget
+/// admission are not checked here.
+pub fn verify_delegation_chain_shape(token: &CapabilityToken) -> Result<(), CapabilityError> {
     if token.delegation_chain.is_empty() {
         return Ok(());
     }

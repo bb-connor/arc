@@ -75,10 +75,13 @@ pub(crate) fn build_app(state: Arc<ProxyState>) -> Router {
         // concurrent release.
         .route("/v1/capabilities", post(sidecar_capabilities_alias_handler))
         .route("/v1/capabilities/release", post(sidecar_release_handler))
-        // Capability validation route the SDK calls. Validate verifies the
-        // embedded Ed25519 signature and checks the local revocation set and
-        // `expires_at`. Attenuation is a fail-closed boundary because the
-        // sidecar must not hold the parent subject's private key.
+        // Capability validation route the SDK calls. Validate reports the
+        // checks it ran (revocation, issuer trust, signature, validity window,
+        // delegation-link signatures, ancestor revocation, and the optional
+        // expected subject and scope) and lists every restriction member it
+        // cannot evaluate without a request. It never reports authorization.
+        // Attenuation is a fail-closed boundary because the sidecar must not
+        // hold the parent subject's private key.
         .route(
             "/v1/capabilities/validate",
             post(sidecar_validate_capability_handler),

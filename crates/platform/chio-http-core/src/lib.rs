@@ -44,7 +44,8 @@ pub use approvals::{
 pub use authority::{
     http_authority_tool_grant, HttpAuthority, HttpAuthorityBuilder, HttpAuthorityError,
     HttpAuthorityEvaluation, HttpAuthorityInput, HttpAuthorityPolicy, PreparedHttpEvaluation,
-    TransportDenyInput, HTTP_AUTHORITY_SERVER_ID, HTTP_AUTHORITY_TOOL_NAME,
+    TransportDenyInput, DELEGATED_CAPABILITY_NOT_SUPPORTED_ON_THIS_ROUTE, HTTP_AUTHORITY_SERVER_ID,
+    HTTP_AUTHORITY_TOOL_NAME, RESTRICTION_NOT_ENFORCED_ON_THIS_ROUTE,
 };
 pub use compliance::{
     handle_compliance_score, ComplianceScoreError, ComplianceScoreRequest, ComplianceScoreResponse,

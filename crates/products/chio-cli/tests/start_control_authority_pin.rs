@@ -113,7 +113,8 @@ fn start_trusts_the_pinned_control_authority() {
 
     let pinned = spawn_start(Some(&authority.public_key()));
     let response = validate(&pinned, &token);
-    assert_eq!(response["valid"], true, "{response}");
+    assert_eq!(response["outcome"], "checks_passed", "{response}");
+    assert_eq!(response["authorizes"], "not-evaluated", "{response}");
 }
 
 #[test]
@@ -123,6 +124,7 @@ fn start_without_a_pin_does_not_trust_the_authority() {
 
     let unpinned = spawn_start(None);
     let response = validate(&unpinned, &token);
-    assert_eq!(response["valid"], false, "{response}");
+    assert_eq!(response["outcome"], "rejected", "{response}");
+    assert_eq!(response["authorizes"], "not-evaluated", "{response}");
     assert_eq!(response["reason"], NOT_TRUSTED, "{response}");
 }

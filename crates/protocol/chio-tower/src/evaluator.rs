@@ -1073,4 +1073,76 @@ mod tests {
             .verify_integrity_embedded_key()
             .unwrap_or_else(|e| panic!("verify failed: {e}")));
     }
+
+    const RESTRICTION_VECTORS: &str =
+        include_str!("../../../../tests/bindings/vectors/capability/restrictions-v1.json");
+
+    fn vector_capability(vectors: &serde_json::Value, id: &str) -> serde_json::Value {
+        vectors["cases"]
+            .as_array()
+            .and_then(|cases| cases.iter().find(|case| case["id"] == id))
+            .map(|case| case["capability"].clone())
+            .unwrap_or_else(|| panic!("vector {id} is missing"))
+    }
+
+    fn evaluate_presented(
+        evaluator: &ChioEvaluator,
+        capability: &serde_json::Value,
+    ) -> EvaluationResult {
+        let mut headers = http::HeaderMap::new();
+        let capability = serde_json::to_string(capability)
+            .unwrap_or_else(|e| panic!("capability serialize failed: {e}"));
+        headers.insert(
+            "x-chio-capability",
+            http::HeaderValue::from_str(&capability)
+                .unwrap_or_else(|e| panic!("header build failed: {e}")),
+        );
+        evaluate(
+            evaluator,
+            "POST",
+            "/pets",
+            &HashMap::new(),
+            CallerIdentity::anonymous(),
+            &headers,
+        )
+        .unwrap_or_else(|e| panic!("evaluation failed: {e}"))
+    }
+
+    #[test]
+    fn forged_link_signed_by_a_non_delegator_and_appended_to_a_genuine_token_is_refused() {
+        let vectors: serde_json::Value = serde_json::from_str(RESTRICTION_VECTORS)
+            .unwrap_or_else(|e| panic!("vectors parse failed: {e}"));
+        let seed = vectors["issuer_seed_hex"]
+            .as_str()
+            .unwrap_or_else(|| panic!("issuer seed is missing"));
+        let issuer =
+            Keypair::from_seed_hex(seed).unwrap_or_else(|e| panic!("issuer seed failed: {e}"));
+        let evaluator = ChioEvaluator::new_ephemeral(issuer, "test-policy".to_string());
+
+        let baseline = vector_capability(&vectors, "baseline");
+        assert!(evaluate_presented(&evaluator, &baseline)
+            .verdict
+            .is_allowed());
+
+        // The forged link appended after issuance.
+        let mut appended = baseline;
+        appended["delegation_chain"] =
+            vector_capability(&vectors, "delegation-chain-forged-link")["delegation_chain"].clone();
+        let result = evaluate_presented(&evaluator, &appended);
+        assert!(result.verdict.is_denied());
+        assert!(result.receipt.capability_id.is_none());
+
+        // The forged link signed into the token by the trusted issuer.
+        let resigned = vector_capability(&vectors, "delegation-chain-forged-link");
+        let result = evaluate_presented(&evaluator, &resigned);
+        assert!(result.verdict.is_denied());
+        assert!(result.receipt.capability_id.is_none());
+        assert!(result.receipt.evidence.iter().any(|evidence| evidence
+            .details
+            .as_deref()
+            .is_some_and(|details| details.contains(&format!(
+                "{}: ",
+                chio_http_core::DELEGATED_CAPABILITY_NOT_SUPPORTED_ON_THIS_ROUTE
+            )))));
+    }
 }

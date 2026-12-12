@@ -46,7 +46,18 @@ evaluation and finalization.
 
 Presented capabilities are decoded through the original JSON boundary,
 verified against selected issuer keys, and checked for expiry, revocation,
-and requested grant bindings. Unsupported governed
+and requested grant bindings. The embedded kernel evaluates a capability the
+authority mints, so it never charges or proves anything on the presented
+token. `authority/route_restrictions.rs` therefore admits a presented
+restriction only when the presented-token scope match enforces it. Every
+other member is refused: a delegation chain with
+`delegated_capability_not_supported_on_this_route`, and caveats, attenuation
+members, aggregate budgets, DPoP, invocation and cost limits, and deferred
+constraint kinds with `restriction_not_enforced_on_this_route`. The match
+over `CapabilityRestriction` and `Constraint` is exhaustive, so a new member
+is unclassified until it is decided here. The shared
+`tests/bindings/vectors/capability/restrictions-v1.json` vectors pin each
+decision. Unsupported governed
 intent/approval/supplemental fields are retained for explicit rejection.
 `CallerIdentity` serialization carries a verified flag; decoding it does not
 authenticate credentials.
