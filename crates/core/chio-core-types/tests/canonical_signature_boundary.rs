@@ -32,8 +32,8 @@ fn receipt_body(keypair: &Keypair) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     }
 }
 
@@ -60,7 +60,7 @@ fn receipt_signature_body_excludes_signature_field() {
 
     assert!(!signed_body_text.contains("signature"));
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify signed receipt"));
 }
 
@@ -72,13 +72,13 @@ fn tampering_any_signed_receipt_field_fails_verification() {
     let mut tampered_tool = receipt.clone();
     tampered_tool.tool_name = "other".to_string();
     assert!(!tampered_tool
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify tampered tool receipt"));
 
     let mut tampered_policy = receipt.clone();
     tampered_policy.policy_hash = sha256_hex(b"other-policy");
     assert!(!tampered_policy
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify tampered policy receipt"));
 
     let mut tampered_decision = receipt.clone();
@@ -87,7 +87,7 @@ fn tampering_any_signed_receipt_field_fails_verification() {
         guard: "test".to_string(),
     });
     assert!(!tampered_decision
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify tampered decision receipt"));
 }
 
@@ -167,7 +167,11 @@ fn sign_with_handle_rejects_render_a_sign_b() {
 
     let result = ChioReceipt::sign_with_handle(body, &keypair, handle);
     assert!(
-        result.is_err(),
+        matches!(
+            result,
+            Err(chio_core_types::Error::CanonicalJson(ref reason))
+                if reason.starts_with("receipt content_hash mismatch:")
+        ),
         "render-A/sign-B must be refused at the keypair signing boundary"
     );
 }
@@ -184,7 +188,7 @@ fn sign_with_handle_accepts_matching_content() {
     let receipt =
         ChioReceipt::sign_with_handle(body, &keypair, handle).test_unwrap("sign with handle");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify handle-signed receipt"));
     assert_eq!(receipt.content_hash, recomputed);
 }
@@ -202,10 +206,10 @@ fn json_formatting_does_not_change_receipt_verification() {
         serde_json::from_str(&compact).test_unwrap("parse compact receipt");
 
     assert!(from_pretty
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify pretty receipt"));
     assert!(from_compact
-        .verify_integrity_embedded_key()
+        .verify_signature(&keypair.public_key())
         .test_unwrap("verify compact receipt"));
     assert_eq!(
         from_pretty.signature.to_text(),

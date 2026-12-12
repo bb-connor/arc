@@ -1,9 +1,11 @@
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner, Signature};
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, KeySet, RoleSigner, Signature,
+};
 use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::{Error, Result};
 
 use chio_core_types::capability::{
-    attenuation::{DelegationLink, DelegationLinkBody},
+    attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
     governance::{
         CallChainContinuationToken, CallChainContinuationTokenBody, GovernedApprovalDecision,
         GovernedApprovalToken, GovernedApprovalTokenBody, GovernedUpstreamCallChainProof,
@@ -30,10 +32,7 @@ use chio_core_types::{
     SessionId,
 };
 
-fn capability_body(
-    issuer: chio_core_types::PublicKey,
-    subject: chio_core_types::PublicKey,
-) -> CapabilityTokenBody {
+fn capability_body(issuer: KeyId, subject: KeyId) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: "cap-mismatch".to_string(),
         issuer,
@@ -46,9 +45,7 @@ fn capability_body(
     }
 }
 
-fn receipt_body(
-    kernel_key: chio_core_types::PublicKey,
-) -> chio_core_types::Result<ChioReceiptBody> {
+fn receipt_body(signer: KeyId) -> chio_core_types::Result<ChioReceiptBody> {
     Ok(ChioReceiptBody {
         id: "receipt-mismatch".to_string(),
         timestamp: 1_710_000_000,
@@ -71,8 +68,8 @@ fn receipt_body(
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key,
-        bbs_projection_version: None,
+        signer,
+        subject: None,
     })
 }
 
@@ -215,24 +212,27 @@ fn assert_signer_mismatch<T>(result: chio_core_types::Result<T>, artifact: &str,
     }
 }
 
+fn role_signer(role: AuthorityRole, seed: u8) -> RoleSigner {
+    RoleSigner::new(role, std::sync::Arc::new(Keypair::from_seed(&[seed; 32])))
+}
+
 #[test]
 fn capability_sign_rejects_embedded_issuer_mismatch() -> chio_core_types::Result<()> {
-    let embedded_issuer = Keypair::generate();
-    let actual_signer = Keypair::generate();
-    let subject = Keypair::generate();
+    let pinned = Keypair::from_seed(&[41; 32]).public_key();
+    let wrong = Keypair::from_seed(&[42; 32]).public_key();
+    let subject = Keypair::generate().public_key().id();
+    let body = || capability_body(pinned.id(), subject);
 
-    assert_signer_mismatch(
-        CapabilityToken::sign(
-            capability_body(embedded_issuer.public_key(), subject.public_key()),
-            &actual_signer,
-        ),
-        "capability token",
-        "issuer",
-    );
-    CapabilityToken::sign(
-        capability_body(embedded_issuer.public_key(), subject.public_key()),
-        &embedded_issuer,
-    )?;
+    assert!(matches!(
+        CapabilityToken::sign(body(), &role_signer(AuthorityRole::Capability, 42)),
+        Err(Error::SignerKeyMismatch)
+    ));
+    let token = CapabilityToken::sign(body(), &role_signer(AuthorityRole::Capability, 41))?;
+    assert!(token.verify_signature(&pinned)?);
+    assert!(matches!(
+        token.verify_signature(&wrong),
+        Err(Error::SignerKeyMismatch)
+    ));
     Ok(())
 }
 
@@ -293,44 +293,55 @@ fn approval_signers_reject_embedded_approver_mismatches() -> chio_core_types::Re
 
 #[test]
 fn delegation_link_sign_rejects_embedded_delegator_mismatch() -> chio_core_types::Result<()> {
-    let embedded_delegator = Keypair::generate();
-    let actual_signer = Keypair::generate();
-    let delegatee = Keypair::generate();
-
+    let pinned = Keypair::from_seed(&[43; 32]).public_key();
+    let wrong = Keypair::from_seed(&[44; 32]).public_key();
+    let delegatee = Keypair::generate().public_key().id();
+    let parent_hash = scope_hash(&ChioScope::default())?;
     let body = || DelegationLinkBody {
         capability_id: "cap-parent".to_string(),
-        delegator: embedded_delegator.public_key(),
-        delegatee: delegatee.public_key(),
+        delegator: pinned.id(),
+        delegatee,
         attenuations: Vec::new(),
         timestamp: 1_710_000_000,
-        scope_hash: None,
+        scope_hash: parent_hash.clone(),
         aggregate_budget: None,
         cumulative_approval: None,
     };
 
-    assert_signer_mismatch(
-        DelegationLink::sign(body(), &actual_signer),
-        "delegation link",
-        "delegator",
-    );
-    DelegationLink::sign(body(), &embedded_delegator)?;
+    assert!(matches!(
+        DelegationLink::sign(body(), &role_signer(AuthorityRole::Subject, 44)),
+        Err(Error::SignerKeyMismatch)
+    ));
+    let link = DelegationLink::sign(body(), &role_signer(AuthorityRole::Subject, 43))?;
+    assert!(link.verify_signature(&pinned)?);
+    assert!(matches!(
+        link.verify_signature(&wrong),
+        Err(Error::SignerKeyMismatch)
+    ));
     Ok(())
 }
 
 #[test]
-fn receipt_sign_rejects_embedded_kernel_key_mismatch() -> chio_core_types::Result<()> {
-    let embedded_kernel = Keypair::generate();
-    let actual_signer = Keypair::generate();
+fn receipt_sign_rejects_embedded_signer_mismatch() -> chio_core_types::Result<()> {
+    let pinned = Keypair::from_seed(&[45; 32]).public_key();
+    let wrong = Keypair::from_seed(&[46; 32]).public_key();
 
-    assert_signer_mismatch(
-        ChioReceipt::sign(receipt_body(embedded_kernel.public_key())?, &actual_signer),
-        "receipt",
-        "kernel_key",
-    );
-    ChioReceipt::sign(
-        receipt_body(embedded_kernel.public_key())?,
-        &embedded_kernel,
+    assert!(matches!(
+        ChioReceipt::sign(
+            receipt_body(pinned.id())?,
+            &role_signer(AuthorityRole::Receipt, 46)
+        ),
+        Err(Error::SignerKeyMismatch)
+    ));
+    let receipt = ChioReceipt::sign(
+        receipt_body(pinned.id())?,
+        &role_signer(AuthorityRole::Receipt, 45),
     )?;
+    assert!(receipt.verify_signature(&pinned)?);
+    assert!(matches!(
+        receipt.verify_signature(&wrong),
+        Err(Error::SignerKeyMismatch)
+    ));
     Ok(())
 }
 
@@ -395,10 +406,7 @@ fn session_anchor_sign_rejects_embedded_kernel_key_mismatch() -> chio_core_types
 }
 
 fn export_signer(seed: u8) -> RoleSigner {
-    RoleSigner::new(
-        AuthorityRole::Receipt,
-        std::sync::Arc::new(Keypair::from_seed(&[seed; 32])),
-    )
+    role_signer(AuthorityRole::Receipt, seed)
 }
 
 #[test]

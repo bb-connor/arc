@@ -2,7 +2,7 @@
 mod backend_identity;
 
 use super::{
-    body::{chio_receipt_id, prepare_receipt_body_for_signing, ChioReceipt, ChioReceiptBody},
+    body::{chio_receipt_id, ChioReceipt, ChioReceiptBody, ChioReceiptIdInput},
     checkpoint::{
         CheckpointPublicationIdentity, CheckpointPublicationIdentityKind,
         CheckpointPublicationTrustAnchorBinding, CheckpointTrustAnchorIdentity,
@@ -35,10 +35,8 @@ use super::{
     },
     metadata::{ActorRef, GuardEvidence, ReceiptAttributionMetadata, ReceiptSemanticFields},
     signing::{
-        bind_receipt_signing_nonce, BbsReceiptSignature, ChioReceiptSigningBody,
-        ReceiptSigningHandle, CHIO_RECEIPT_BBS_MESSAGE_COUNT_V1,
-        CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1, CHIO_RECEIPT_BBS_SIGNATURE_ALGORITHM,
-        CHIO_RECEIPT_BBS_SIGNATURE_SCHEMA, CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
+        bind_receipt_signing_nonce, ChioReceiptSigningBody, ReceiptSigningHandle,
+        CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
     },
 };
 use crate::capability::governance::{
@@ -97,8 +95,8 @@ fn make_receipt_body(kp: &Keypair) -> ChioReceiptBody {
         })),
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kp.public_key().id(),
+        subject: None,
     }
 }
 
@@ -117,19 +115,6 @@ fn make_child_receipt_body(kp: &Keypair) -> ChildRequestReceiptBody {
             "outcome": "result"
         })),
         kernel_key: kp.public_key(),
-    }
-}
-
-fn bbs_signature_fixture() -> BbsReceiptSignature {
-    BbsReceiptSignature {
-        schema: CHIO_RECEIPT_BBS_SIGNATURE_SCHEMA.to_string(),
-        projection_version: CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string(),
-        algorithm: CHIO_RECEIPT_BBS_SIGNATURE_ALGORITHM.to_string(),
-        ciphersuite: "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_".to_string(),
-        issuer_fingerprint: "issuer:chio:test-bbs".to_string(),
-        issuer_public_key_hex: "11".repeat(96),
-        message_count: CHIO_RECEIPT_BBS_MESSAGE_COUNT_V1,
-        signature_hex: "22".repeat(80),
     }
 }
 
@@ -219,7 +204,7 @@ fn receipt_sign_and_verify() {
     let expected_id = chio_receipt_id(&expected_body).unwrap();
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
     assert_eq!(receipt.id, expected_id);
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_allowed());
     assert!(!receipt.is_denied());
     assert_eq!(
@@ -242,7 +227,7 @@ fn receipt_id_is_authoritative_and_content_addressed() {
 
     let mut tampered = receipt.clone();
     tampered.id = "not-the-content-address".to_string();
-    assert!(!tampered.verify_integrity_embedded_key().unwrap());
+    assert!(!tampered.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -273,8 +258,8 @@ fn receipt_signing_nonce_preserves_repeated_invocation_identity() {
             .and_then(serde_json::Value::as_str),
         Some("request-2")
     );
-    assert!(first_receipt.verify_integrity_embedded_key().unwrap());
-    assert!(second_receipt.verify_integrity_embedded_key().unwrap());
+    assert!(first_receipt.verify_signature(&kp.public_key()).unwrap());
+    assert!(second_receipt.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -287,7 +272,7 @@ fn receipt_signature_binds_typed_id_and_body_wrapper() {
     assert_eq!(signing_body.id, receipt.id);
     assert_eq!(chio_receipt_id(&body).unwrap(), receipt.id);
     crate::crypto::verify_wrapped(
-        &receipt.kernel_key,
+        &kp.public_key(),
         super::body::CHIO_RECEIPT_SCHEMA,
         &signing_body,
         &receipt.signature,
@@ -295,7 +280,7 @@ fn receipt_signature_binds_typed_id_and_body_wrapper() {
     .unwrap();
     assert!(matches!(
         crate::crypto::verify_wrapped(
-            &receipt.kernel_key,
+            &kp.public_key(),
             super::body::CHIO_RECEIPT_SCHEMA,
             &body,
             &receipt.signature,
@@ -356,7 +341,7 @@ fn chio_internal_tool_origin_roundtrips_as_closed_vocabulary() {
 
     let decoded: ChioReceipt = serde_json::from_value(json).unwrap();
     assert_eq!(decoded.tool_origin, ToolOrigin::ChioInternal);
-    assert!(decoded.verify_integrity_embedded_key().unwrap());
+    assert!(decoded.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -425,7 +410,7 @@ fn trace_receipt_omits_decision_field() {
     assert!(json.get("decision").is_none());
     assert!(receipt.decision.is_none());
     assert!(!receipt.is_allowed());
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]
@@ -572,7 +557,7 @@ fn receipt_deny_decision() {
         ..make_receipt_body(&kp)
     };
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_denied());
     assert!(!receipt.is_allowed());
 }
@@ -593,7 +578,7 @@ fn receipt_cancelled_decision() {
         ..make_receipt_body(&kp)
     };
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_cancelled());
     assert!(!receipt.is_allowed());
     assert!(!receipt.is_denied());
@@ -615,7 +600,7 @@ fn receipt_incomplete_decision() {
         ..make_receipt_body(&kp)
     };
     let receipt = ChioReceipt::sign(body, &kp).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
     assert!(receipt.is_incomplete());
     assert!(!receipt.is_allowed());
     assert!(!receipt.is_denied());
@@ -634,149 +619,105 @@ fn receipt_serde_roundtrip() {
     assert_eq!(receipt.capability_id, restored.capability_id);
     assert_eq!(receipt.tool_name, restored.tool_name);
     assert_eq!(receipt.content_hash, restored.content_hash);
-    assert!(restored.verify_integrity_embedded_key().unwrap());
+    assert!(restored.verify_signature(&kp.public_key()).unwrap());
+}
+
+// The cutover retires the entire optional BBS projection (refs #2054).
+// Even otherwise well-formed material must not survive as unsigned data.
+#[test]
+fn receipt_rejects_retired_projection_at_every_body_boundary() {
+    let kp = Keypair::generate();
+    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let wrapper = ChioReceiptSigningBody::from(&receipt.body());
+    for (field, value) in [
+        ("kernel_key", serde_json::json!(kp.public_key())),
+        ("bbs_signature", serde_json::json!({"signature_hex":"abc"})),
+        (
+            "bbs_projection_version",
+            serde_json::json!("chio.bbs-projection.receipt.v1"),
+        ),
+        ("disclosure", serde_json::json!({})),
+    ] {
+        let mut full = serde_json::to_value(&receipt).unwrap();
+        full[field] = value.clone();
+        let mut body = serde_json::to_value(receipt.body()).unwrap();
+        body[field] = value.clone();
+        let mut signing = serde_json::to_value(&wrapper).unwrap();
+        signing["body"][field] = value;
+        for error in [
+            serde_json::from_value::<ChioReceipt>(full).unwrap_err(),
+            serde_json::from_value::<ChioReceiptBody>(body).unwrap_err(),
+            serde_json::from_value::<ChioReceiptIdInput>(signing["body"].clone()).unwrap_err(),
+            serde_json::from_value::<ChioReceiptSigningBody>(signing).unwrap_err(),
+        ] {
+            assert!(
+                error.to_string().contains("unknown field"),
+                "{field}: {error}"
+            );
+        }
+    }
 }
 
 #[test]
-fn receipt_round_trips_bbs_projection_metadata() {
+fn receipt_handle_rejects_render_a_sign_b() {
     let kp = Keypair::generate();
     let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-    let bbs_signature = bbs_signature_fixture();
-
-    let receipt = ChioReceipt::sign_with_bbs(body, &kp, bbs_signature.clone()).unwrap();
-    assert_eq!(
-        receipt.bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(
-        receipt.body().bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(receipt.bbs_signature.as_ref(), Some(&bbs_signature));
-
-    let json = serde_json::to_string_pretty(&receipt).unwrap();
-    let restored: ChioReceipt = serde_json::from_str(&json).unwrap();
-
-    assert_eq!(
-        restored.bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(
-        restored.body().bbs_projection_version.as_deref(),
-        Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1)
-    );
-    assert_eq!(restored.bbs_signature.as_ref(), Some(&bbs_signature));
-    assert!(restored.verify_integrity_embedded_key().unwrap());
-}
-
-#[test]
-fn sign_prepared_with_bbs_using_handle_rejects_render_a_sign_b() {
-    // The older BBS prepared-signing entrypoint does not recompute content_hash.
-    // A prepared body whose content_hash claims the hash of content B while the
-    // handle is bound to content A MUST be refused before any signature is
-    // produced.
-    let kp = Keypair::generate();
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-    body.content_hash = sha256_hex(br#"{"signed":"B"}"#);
-    let prepared = prepare_receipt_body_for_signing(body).unwrap();
-
-    // Handle bound to content A, not the body's claimed hash of B.
+    body.content_hash = sha256_hex(br#"{"shown":"B"}"#);
     let handle = ReceiptSigningHandle::from_content_preimage(br#"{"shown":"A"}"#.to_vec());
-
-    let result = ChioReceipt::sign_prepared_with_bbs_using_handle(
-        prepared,
-        &kp,
-        bbs_signature_fixture(),
-        handle,
-    );
-    assert!(
-        result.is_err(),
-        "render-A/sign-B must be refused at the prepared BBS signing boundary"
-    );
+    assert!(matches!(
+        ChioReceipt::sign_with_handle(body, &kp, handle),
+        Err(crate::Error::CanonicalJson(message)) if message.contains("content_hash mismatch")
+    ));
 }
 
 #[test]
-fn sign_prepared_with_bbs_using_handle_accepts_matching_content() {
+fn receipt_handle_accepts_matching_content_and_binds_subject() {
     let kp = Keypair::generate();
+    let subject = Keypair::generate().public_key().id();
     let content = br#"{"shown":"A"}"#;
     let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
     body.content_hash = sha256_hex(content);
-    let prepared = prepare_receipt_body_for_signing(body).unwrap();
-
+    body.subject = Some(subject);
     let handle = ReceiptSigningHandle::from_content_preimage(content.to_vec());
-
-    let receipt = ChioReceipt::sign_prepared_with_bbs_using_handle(
-        prepared,
-        &kp,
-        bbs_signature_fixture(),
-        handle,
-    )
-    .unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
-    assert_eq!(receipt.content_hash, sha256_hex(content));
+    let receipt = ChioReceipt::sign_with_handle(body, &kp, handle).unwrap();
+    assert!(receipt
+        .verify_signature_for_subject(&kp.public_key(), &subject)
+        .unwrap());
 }
 
 #[test]
-fn receipt_rejects_invalid_bbs_projection_bindings() {
+fn receipt_id_commits_to_signer_and_optional_subject() {
     let kp = Keypair::generate();
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some("chio.bbs-projection.receipt.v999".to_string());
-    let mut bbs_signature = bbs_signature_fixture();
-    bbs_signature.projection_version = "chio.bbs-projection.receipt.v999".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body, &kp, bbs_signature).is_err());
-
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-    let bbs_signature = bbs_signature_fixture();
-    let mut receipt = ChioReceipt::sign_with_bbs(body, &kp, bbs_signature).unwrap();
-
-    receipt.bbs_projection_version = None;
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
-
-    receipt.bbs_projection_version = Some("chio.bbs-projection.receipt.v999".to_string());
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
+    let second = Keypair::generate().public_key().id();
+    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let mut changed = receipt.body();
+    changed.signer = second;
+    assert_ne!(chio_receipt_id(&changed).unwrap(), receipt.id);
+    changed = receipt.body();
+    changed.subject = Some(second);
+    assert_ne!(chio_receipt_id(&changed).unwrap(), receipt.id);
+    let mut forged = receipt;
+    forged.subject = Some(second);
+    forged.id = chio_receipt_id(&forged.body()).unwrap();
+    assert!(!forged
+        .verify_signature_for_subject(&kp.public_key(), &second)
+        .unwrap());
 }
 
 #[test]
-fn receipt_rejects_schema_invalid_bbs_signature_material() {
+fn receipt_wire_rejects_null_subject_at_every_body_boundary() {
     let kp = Keypair::generate();
-    let mut body = make_receipt_body(&kp);
-    body.bbs_projection_version = Some(CHIO_RECEIPT_BBS_PROJECTION_VERSION_V1.to_string());
-
-    let mut wrong_ciphersuite = bbs_signature_fixture();
-    wrong_ciphersuite.ciphersuite = "BBS_BLS12381G2_XMD:SHA-256_SSWU_RO_".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, wrong_ciphersuite).is_err());
-
-    let mut short_public_key = bbs_signature_fixture();
-    short_public_key.issuer_public_key_hex = "11".repeat(95);
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, short_public_key).is_err());
-
-    let mut wrong_message_count = bbs_signature_fixture();
-    wrong_message_count.message_count = CHIO_RECEIPT_BBS_MESSAGE_COUNT_V1 + 1;
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, wrong_message_count).is_err());
-
-    let mut whitespace_fingerprint = bbs_signature_fixture();
-    whitespace_fingerprint.issuer_fingerprint = "issuer chio test-bbs".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, whitespace_fingerprint).is_err());
-
-    let mut empty_after_trim_fingerprint = bbs_signature_fixture();
-    empty_after_trim_fingerprint.issuer_fingerprint = "   ".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, empty_after_trim_fingerprint).is_err());
-
-    let mut control_fingerprint = bbs_signature_fixture();
-    control_fingerprint.issuer_fingerprint = "issuer:chio:\nkey".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, control_fingerprint).is_err());
-
-    let mut overlong_fingerprint = bbs_signature_fixture();
-    overlong_fingerprint.issuer_fingerprint = "a".repeat(129);
-    assert!(ChioReceipt::sign_with_bbs(body.clone(), &kp, overlong_fingerprint).is_err());
-
-    let mut odd_length_signature = bbs_signature_fixture();
-    odd_length_signature.signature_hex = "abc".to_string();
-    assert!(ChioReceipt::sign_with_bbs(body, &kp, odd_length_signature).is_err());
+    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let mut full = serde_json::to_value(&receipt).unwrap();
+    assert!(full.get("subject").is_none());
+    full["subject"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ChioReceipt>(full).is_err());
+    let mut body = serde_json::to_value(receipt.body()).unwrap();
+    body["subject"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ChioReceiptBody>(body).is_err());
+    let mut signing = serde_json::to_value(ChioReceiptSigningBody::from(&receipt.body())).unwrap();
+    signing["body"]["subject"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ChioReceiptSigningBody>(signing).is_err());
 }
 
 #[test]
@@ -785,9 +726,13 @@ fn receipt_wrong_key_fails() {
     let other_kp = Keypair::generate();
     let body = make_receipt_body(&kp);
     let mut receipt = ChioReceipt::sign(body, &kp).unwrap();
-    receipt.kernel_key = other_kp.public_key();
-    // Tampering the embedded verifier key after signing should fail.
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
+    receipt.signer = other_kp.public_key().id();
+    assert!(matches!(
+        receipt.verify_signature(&kp.public_key()),
+        Err(crate::Error::SignerKeyMismatch)
+    ));
+    receipt.id = chio_receipt_id(&receipt.body()).unwrap();
+    assert!(!receipt.verify_signature(&other_kp.public_key()).unwrap());
 }
 
 #[test]
@@ -1382,7 +1327,7 @@ fn receipt_wire_carries_no_algorithm_member() {
     let wire = serde_json::to_string(&receipt).unwrap();
     assert!(!wire.contains("\"algorithm\""));
     let restored: ChioReceipt = serde_json::from_str(&wire).unwrap();
-    assert!(restored.verify_integrity_embedded_key().unwrap());
+    assert!(restored.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]

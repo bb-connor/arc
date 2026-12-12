@@ -432,8 +432,7 @@ fn mutate_at_path(value: &mut Value, path: &[JsonPathSegment]) -> bool {
     }
 }
 
-fn signed_active_defense_receipt(kind: ActiveDefenseReceiptKind) -> ChioReceipt {
-    let keypair = Keypair::from_seed(&[83_u8; 32]);
+fn signed_active_defense_receipt(kind: ActiveDefenseReceiptKind, keypair: &Keypair) -> ChioReceipt {
     let active_defense_body = fixture(kind);
     let body = ChioReceiptBody {
         id: format!("active-defense-field-matrix-{kind:?}"),
@@ -458,10 +457,10 @@ fn signed_active_defense_receipt(kind: ActiveDefenseReceiptKind) -> ChioReceipt 
         metadata: Some(json!({"active_defense_body": active_defense_body})),
         trust_level: TrustLevel::Verified,
         tenant_id: Some("tenant-a".to_string()),
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, &keypair)
+    ChioReceipt::sign(body, keypair)
         .unwrap_or_else(|error| panic!("sign active-defense receipt: {error}"))
 }
 
@@ -483,8 +482,13 @@ fn closed_vocabulary_round_trips_every_kind() {
 
 #[test]
 fn every_active_defense_body_field_tamper_fails_closed() {
+    let keypair = Keypair::from_seed(&[83_u8; 32]);
+    let pinned = keypair.public_key();
     for kind in all_kinds() {
-        let signed = signed_active_defense_receipt(kind);
+        let signed = signed_active_defense_receipt(kind, &keypair);
+        assert!(signed
+            .verify_signature(&pinned)
+            .unwrap_or_else(|error| panic!("verify original {kind:?}: {error}")));
         let encoded = serde_json::to_value(&signed)
             .unwrap_or_else(|error| panic!("encode signed active-defense receipt: {error}"));
         let active_defense_body = encoded
@@ -510,11 +514,9 @@ fn every_active_defense_body_field_tamper_fails_closed() {
             );
             if let Ok(receipt) = serde_json::from_value::<ChioReceipt>(tampered) {
                 assert!(
-                    !receipt
-                        .verify_integrity_embedded_key()
-                        .unwrap_or_else(|error| {
-                            panic!("verify tampered {kind:?} receipt at {path:?}: {error}")
-                        }),
+                    !receipt.verify_signature(&pinned).unwrap_or_else(|error| {
+                        panic!("verify tampered {kind:?} receipt at {path:?}: {error}")
+                    }),
                     "{kind:?} field tamper retained a valid signature at {path:?}"
                 );
             }

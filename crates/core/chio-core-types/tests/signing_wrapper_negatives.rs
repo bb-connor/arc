@@ -1,13 +1,15 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::Arc;
 
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{
     assemble_wrapper, sign_wrapped, sign_wrapped_bytes, sign_wrapped_for_identity, verify_wrapped,
-    verify_wrapped_bytes, verify_wrapper, ExemptFormat, Keypair, PublicKey, Signature, Signer,
-    SigningMessage, SigningOutcome, SigningWrapper, SIGNING_WRAPPER_LEN,
+    verify_wrapped_bytes, verify_wrapper, AuthorityRole, ExemptFormat, Keypair, PublicKey,
+    RoleSigner, Signature, Signer, SigningMessage, SigningOutcome, SigningWrapper,
+    SIGNING_WRAPPER_LEN,
 };
 use chio_core_types::{CanonicalBytes, Error, Result};
 use chio_test_support::stack::on_big_stack;
@@ -61,11 +63,11 @@ fn body() -> CanonicalBytes {
     CanonicalBytes::from_serializable(&serde_json::json!({"a": 1})).unwrap()
 }
 
-fn capability_body(issuer: PublicKey) -> CapabilityTokenBody {
+fn capability_body(issuer: &PublicKey) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: "cap-algorithm-member".to_string(),
-        issuer,
-        subject: Keypair::from_seed(&[12; 32]).public_key(),
+        issuer: issuer.id(),
+        subject: Keypair::from_seed(&[12; 32]).public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv".to_string(),
@@ -148,15 +150,16 @@ fn unregistered_schema_id_refuses_verification() {
 
 #[test]
 fn unreadable_identity_refuses_artifact_signing() {
-    let signer = UnreadableIdentity {
+    let inner = Arc::new(UnreadableIdentity {
         signed: AtomicBool::new(false),
-    };
+    });
+    let signer = RoleSigner::new(AuthorityRole::Capability, inner.clone());
     let issuer = Keypair::from_seed(&[7u8; 32]).public_key();
     assert!(matches!(
-        CapabilityToken::sign(capability_body(issuer), &signer),
+        CapabilityToken::sign(capability_body(&issuer), &signer),
         Err(Error::InvalidPublicKey(ref m)) if m == "selector unreadable"
     ));
-    assert!(!signer.signed.load(SeqCst));
+    assert!(!inner.signed.load(SeqCst));
 }
 
 #[test]
@@ -304,11 +307,12 @@ mod algorithm_member {
     use chio_core_types::receipt::decision::{Decision, ToolCallAction};
     use chio_core_types::receipt::kinds::TrustLevel;
 
-    fn capability(key: &Keypair) -> CapabilityToken {
-        CapabilityToken::sign(capability_body(key.public_key()), key).unwrap()
+    fn fixture(role: AuthorityRole, seed: [u8; 32]) -> (RoleSigner, PublicKey) {
+        let signer = RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed)));
+        (signer, Keypair::from_seed(&seed).public_key())
     }
 
-    fn receipt_body(key: &Keypair, metadata: Option<serde_json::Value>) -> ChioReceiptBody {
+    fn receipt_body(key: &PublicKey, metadata: Option<serde_json::Value>) -> ChioReceiptBody {
         ChioReceiptBody {
             id: String::new(),
             timestamp: 1_792_234_800,
@@ -329,8 +333,8 @@ mod algorithm_member {
             metadata,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: key.public_key(),
-            bbs_projection_version: None,
+            signer: key.id(),
+            subject: None,
         }
     }
 
@@ -342,23 +346,30 @@ mod algorithm_member {
 
     #[test]
     fn capability_with_algorithm_member_fails_decoding() {
-        let token = capability(&Keypair::from_seed(&[11; 32]));
-        assert!(token.verify_integrity_embedded_key().unwrap());
+        let (signer, pinned) = fixture(AuthorityRole::Capability, [11; 32]);
+        let token = CapabilityToken::sign(capability_body(&pinned), &signer).unwrap();
+        assert!(token.verify_signature(&pinned).unwrap());
         for algorithm in ["ed25519", "ml-dsa-87"] {
             assert!(
-                serde_json::from_value::<CapabilityToken>(with_member(&token, algorithm)).is_err()
+                serde_json::from_value::<CapabilityToken>(with_member(&token, algorithm))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unknown field `algorithm`")
             );
         }
     }
 
     #[test]
     fn receipt_with_algorithm_member_fails_decoding() {
-        let key = Keypair::from_seed(&[11; 32]);
-        let receipt = ChioReceipt::sign(receipt_body(&key, None), &key).unwrap();
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        let (signer, pinned) = fixture(AuthorityRole::Receipt, [14; 32]);
+        let receipt = ChioReceipt::sign(receipt_body(&pinned, None), &signer).unwrap();
+        assert!(receipt.verify_signature(&pinned).unwrap());
         for algorithm in ["ed25519", "ml-dsa-87"] {
             assert!(
-                serde_json::from_value::<ChioReceipt>(with_member(&receipt, algorithm)).is_err()
+                serde_json::from_value::<ChioReceipt>(with_member(&receipt, algorithm))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unknown field `algorithm`")
             );
         }
     }
@@ -405,8 +416,8 @@ mod algorithm_member {
 
     #[test]
     fn receipt_id_survives_outer_signature_change() {
-        let key = Keypair::from_seed(&[11; 32]);
-        let mut receipt = ChioReceipt::sign(receipt_body(&key, None), &key).unwrap();
+        let (signer, pinned) = fixture(AuthorityRole::Receipt, [14; 32]);
+        let mut receipt = ChioReceipt::sign(receipt_body(&pinned, None), &signer).unwrap();
         let id = receipt.id.clone();
         receipt.signature = Keypair::from_seed(&[13; 32])
             .sign_exempt(ExemptFormat::JwsSigningInput, b"aGVhZGVy.b3RoZXI")
@@ -416,11 +427,11 @@ mod algorithm_member {
 
     #[test]
     fn receipt_id_follows_nested_signature_change() {
-        let key = Keypair::from_seed(&[11; 32]);
+        let (signer, pinned) = fixture(AuthorityRole::Receipt, [14; 32]);
         let nested =
             |signature: &str| Some(serde_json::json!({"child_receipt_signature": signature}));
-        let first = ChioReceipt::sign(receipt_body(&key, nested("aa")), &key).unwrap();
-        let second = ChioReceipt::sign(receipt_body(&key, nested("bb")), &key).unwrap();
+        let first = ChioReceipt::sign(receipt_body(&pinned, nested("aa")), &signer).unwrap();
+        let second = ChioReceipt::sign(receipt_body(&pinned, nested("bb")), &signer).unwrap();
         assert_ne!(first.id, second.id);
     }
 }

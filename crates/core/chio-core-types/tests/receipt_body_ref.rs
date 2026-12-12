@@ -44,8 +44,8 @@ fn receipt_body(pin: &PublicKey) -> Result<ChioReceiptBody> {
         metadata: Some(serde_json::json!({"z": 1, "a": "é"})),
         trust_level: TrustLevel::default(),
         tenant_id: Some("tenant-1".into()),
-        kernel_key: pin.clone(),
-        bbs_projection_version: None,
+        signer: pin.id(),
+        subject: None,
     })
 }
 

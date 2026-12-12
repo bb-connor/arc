@@ -4,9 +4,8 @@
 //! These tests anchor two invariants:
 //!
 //! 1. Setting `tenant_id` survives a serde roundtrip intact.
-//! 2. Omitting `tenant_id` (i.e. `None`) produces a JSON document that is
-//!    byte-identical to receipts issued before this field existed -- so
-//!    single-tenant deployments on the wire are unaffected.
+//! 2. An absent `tenant_id` stays omitted across a byte-stable round trip
+//!    of the signed receipt.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -45,8 +44,8 @@ fn body_with(kp: &Keypair, tenant_id: Option<String>) -> ChioReceiptBody {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id,
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kp.public_key().id(),
+        subject: None,
     }
 }
 
@@ -67,15 +66,14 @@ fn tenant_id_serde_roundtrip_present() {
     let restored: ChioReceipt = serde_json::from_str(&json).unwrap();
     assert_eq!(restored.tenant_id.as_deref(), Some("tenant-a"));
     assert!(
-        restored.verify_integrity_embedded_key().unwrap(),
+        restored.verify_signature(&kp.public_key()).unwrap(),
         "signature must still verify after tenant_id roundtrip"
     );
 }
 
 #[test]
 fn tenant_id_absent_is_byte_identical_on_the_wire() {
-    // A receipt produced without tenant_id must serialize without the field,
-    // so upgrades remain byte-identical for single-tenant deployments.
+    // An unbound tenant must leave no tenant_id member on the wire.
     let kp = Keypair::generate();
     let receipt = ChioReceipt::sign(body_with(&kp, None), &kp).unwrap();
     assert!(receipt.tenant_id.is_none());
@@ -89,7 +87,8 @@ fn tenant_id_absent_is_byte_identical_on_the_wire() {
     // Round-trip: absence stays absence.
     let restored: ChioReceipt = serde_json::from_str(&json).unwrap();
     assert!(restored.tenant_id.is_none());
-    assert!(restored.verify_integrity_embedded_key().unwrap());
+    assert_eq!(serde_json::to_string(&restored).unwrap(), json);
+    assert!(restored.verify_signature(&kp.public_key()).unwrap());
 }
 
 #[test]

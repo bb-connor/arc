@@ -264,8 +264,8 @@ mod receipt_fixture {
             })),
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         };
         body.id = chio_receipt_id(&body).unwrap();
         let signature = kernel
@@ -372,12 +372,12 @@ mod receipt_fixture {
         )
     }
 
-    pub fn reference_receipt_verifies() -> bool {
+    pub fn reference_receipt_verifies(pinned: &chio_core_types::PublicKey) -> bool {
         let mut receipt = reference_receipt();
         receipt["tool_origin"] = json!("caller_executed");
         serde_json::from_value::<ChioReceipt>(receipt)
             .unwrap()
-            .verify_integrity_embedded_key()
+            .verify_signature(pinned)
             .unwrap()
     }
 }
@@ -397,7 +397,8 @@ fn protocol_primitives_receipt_cases_are_current() {
         "fixture {} is out of date",
         path.display()
     );
-    assert!(receipt_fixture::reference_receipt_verifies());
+    let pinned = chio_core_types::Keypair::from_seed(&[7; 32]).public_key();
+    assert!(receipt_fixture::reference_receipt_verifies(&pinned));
 }
 
 #[test]

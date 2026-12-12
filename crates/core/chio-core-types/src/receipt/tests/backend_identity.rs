@@ -44,7 +44,7 @@ fn unsigned_json(receipt: &ChioReceipt) -> Result<serde_json::Value> {
 }
 
 #[test]
-fn receipt_signing_uses_only_the_embedded_identity_entrypoint() -> Result<()> {
+fn receipt_signing_pins_the_selected_key_through_the_atomic_result() -> Result<()> {
     let key = Keypair::generate();
     let signer = IdentitySigner {
         inner: key.clone(),
@@ -56,9 +56,24 @@ fn receipt_signing_uses_only_the_embedded_identity_entrypoint() -> Result<()> {
     let expected = ChioReceipt::sign(body.clone(), &signer.inner)?;
     let receipt = ChioReceipt::sign(body, &signer)?;
     assert_eq!(signer.calls.load(Ordering::SeqCst), 1);
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verify_signature(&key.public_key())?);
     assert_eq!(unsigned_json(&receipt)?, unsigned_json(&expected)?);
     Ok(())
+}
+
+#[test]
+fn receipt_rejects_mismatched_signer_before_invoking_the_backend() {
+    let signer = IdentitySigner {
+        inner: Keypair::generate(),
+        other: Keypair::generate(),
+        fault: 0,
+        calls: AtomicUsize::new(0),
+    };
+    assert!(matches!(
+        ChioReceipt::sign(make_receipt_body(&signer.other), &signer),
+        Err(Error::SignerKeyMismatch)
+    ));
+    assert_eq!(signer.calls.load(Ordering::SeqCst), 0);
 }
 
 #[test]

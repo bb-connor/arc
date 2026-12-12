@@ -1,15 +1,18 @@
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
+mod wire;
+
 use crate::canonical::CanonicalBytes;
 use crate::crypto::{
-    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer,
+    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, KeyId, PublicKey, Signature,
+    Signer,
 };
 use crate::error::{Error, Result};
-use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
+use crate::signer_binding::sign_wrapped_for_embedded_key;
 
 use super::decision::{Decision, ToolCallAction};
 use super::economics::{
@@ -24,17 +27,13 @@ use super::metadata::{
     BUDGET_AUTHORITY_METADATA_KEY, CHANNEL_METADATA_KEY, DELIVERY_CONTRACT_METADATA_KEY,
     FINANCIAL_METADATA_KEY, GOVERNED_TRANSACTION_METADATA_KEY,
 };
-use super::signing::{
-    bind_receipt_signing_nonce, validate_bbs_receipt_binding, BbsReceiptSignature,
-    ChioReceiptSigningBody, ReceiptSigningHandle,
-};
+use super::signing::{bind_receipt_signing_nonce, ChioReceiptSigningBody, ReceiptSigningHandle};
 
 /// Current signed receipt schema.
 pub const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 
 /// A Chio receipt. Signed proof that a tool call was evaluated by the Kernel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ChioReceipt {
     /// Content-addressed receipt ID derived from the canonical receipt body.
     pub id: String,
@@ -49,31 +48,31 @@ pub struct ChioReceipt {
     /// The action that was evaluated.
     pub action: ToolCallAction,
     /// The Kernel's decision. Present only for mediated decisions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
     /// Signed receipt semantic kind.
     pub receipt_kind: ReceiptKind,
     /// Signed runtime boundary class.
     pub boundary_class: BoundaryClass,
     /// Signed observation outcome for trace and advisory records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_outcome: Option<ObservationOutcome>,
     /// Signed tool-origin classification.
     pub tool_origin: ToolOrigin,
     /// Signed redaction mode.
     pub redaction_mode: RedactionMode,
     /// Signed actor attribution chain.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actor_chain: Vec<ActorRef>,
     /// SHA-256 hash of the evaluated content for this receipt.
     pub content_hash: String,
     /// SHA-256 hash of the policy that was applied.
     pub policy_hash: String,
     /// Per-guard evidence collected during evaluation.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<GuardEvidence>,
     /// Optional receipt metadata for stream/accounting details.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Value>,
     /// Strength of kernel mediation that produced this receipt.
     pub trust_level: TrustLevel,
@@ -84,25 +83,21 @@ pub struct ChioReceipt {
     /// choice would defeat the isolation intent).
     ///
     /// Serialized only when set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
-    /// BBS projection version bound into the receipt id when BBS material is
-    /// present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bbs_projection_version: Option<String>,
-    /// The Kernel's public key (for verification without out-of-band lookup).
-    pub kernel_key: PublicKey,
-    /// Optional BBS material for selective disclosure over this receipt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bbs_signature: Option<BbsReceiptSignature>,
+    /// Id of the signing key. Resolve independently under the Receipt role.
+    pub signer: KeyId,
+    /// Subject of the verified effective capability for this operation and tenant.
+    /// Omit when no such binding exists. A missing subject precludes presentation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<KeyId>,
     /// Signature over the signing wrapper of the canonical
     /// [`ChioReceiptSigningBody`] under `chio.receipt.v1`.
     pub signature: Signature,
 }
 
 /// The body of a receipt (everything except the signature), used for signing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ChioReceiptBody {
     pub id: String,
     pub timestamp: u64,
@@ -110,30 +105,33 @@ pub struct ChioReceiptBody {
     pub tool_server: String,
     pub tool_name: String,
     pub action: ToolCallAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
     pub receipt_kind: ReceiptKind,
     pub boundary_class: BoundaryClass,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_outcome: Option<ObservationOutcome>,
     pub tool_origin: ToolOrigin,
     pub redaction_mode: RedactionMode,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actor_chain: Vec<ActorRef>,
     pub content_hash: String,
     pub policy_hash: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<GuardEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Value>,
     pub trust_level: TrustLevel,
     /// Tenant id on the canonical signing body. Omitted from canonical JSON
     /// when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
-    pub kernel_key: PublicKey,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bbs_projection_version: Option<String>,
+    /// Id of the signing key. Resolve independently under the Receipt role.
+    pub signer: KeyId,
+    /// Subject of the verified effective capability for this operation and tenant.
+    /// Omit when no such binding exists. A missing subject precludes presentation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<KeyId>,
 }
 
 impl ChioReceiptBody {
@@ -172,36 +170,38 @@ impl ChioReceiptBody {
 }
 
 /// Receipt fields that define the authoritative receipt id.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ChioReceiptIdInput {
     pub timestamp: u64,
     pub capability_id: String,
     pub tool_server: String,
     pub tool_name: String,
     pub action: ToolCallAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
     pub receipt_kind: ReceiptKind,
     pub boundary_class: BoundaryClass,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_outcome: Option<ObservationOutcome>,
     pub tool_origin: ToolOrigin,
     pub redaction_mode: RedactionMode,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actor_chain: Vec<ActorRef>,
     pub content_hash: String,
     pub policy_hash: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<GuardEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Value>,
     pub trust_level: TrustLevel,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
-    pub kernel_key: PublicKey,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bbs_projection_version: Option<String>,
+    /// Id of the signing key. Resolve independently under the Receipt role.
+    pub signer: KeyId,
+    /// Subject of the verified effective capability for this operation and tenant.
+    /// Omit when no such binding exists. A missing subject precludes presentation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<KeyId>,
 }
 
 impl From<&ChioReceiptBody> for ChioReceiptIdInput {
@@ -225,8 +225,8 @@ impl From<&ChioReceiptBody> for ChioReceiptIdInput {
             metadata: body.metadata.clone(),
             trust_level: body.trust_level,
             tenant_id: body.tenant_id.clone(),
-            kernel_key: body.kernel_key.clone(),
-            bbs_projection_version: body.bbs_projection_version.clone(),
+            signer: body.signer,
+            subject: body.subject,
         }
     }
 }
@@ -247,11 +247,7 @@ pub fn prepare_receipt_body_for_signing(mut body: ChioReceiptBody) -> Result<Chi
 }
 
 impl ChioReceipt {
-    fn from_signed_body(
-        body: ChioReceiptBody,
-        bbs_signature: Option<BbsReceiptSignature>,
-        signature: Signature,
-    ) -> Self {
+    fn from_signed_body(body: ChioReceiptBody, signature: Signature) -> Self {
         Self {
             id: body.id,
             timestamp: body.timestamp,
@@ -272,30 +268,28 @@ impl ChioReceipt {
             metadata: body.metadata,
             trust_level: body.trust_level,
             tenant_id: body.tenant_id,
-            bbs_projection_version: body.bbs_projection_version,
-            kernel_key: body.kernel_key,
-            bbs_signature,
+            signer: body.signer,
+            subject: body.subject,
             signature,
         }
     }
 
     /// Sign a receipt body.
     ///
-    /// The `body.kernel_key` must equal the atomic signing identity. The
-    /// returned identity and signature are independently checked.
+    /// The caller supplies the verified capability subject before signing.
+    /// Check the requested key id before the operation and verify the atomic
+    /// result against that same key, including across signer rotation.
     pub fn sign(body: ChioReceiptBody, signer: &dyn Signer) -> Result<Self> {
-        validate_bbs_receipt_binding(&body, None)?;
-        ensure_signer_matches_embedded_key(signer, &body.kernel_key, "receipt", "kernel_key")?;
+        let selected = signer.public_key()?;
+        if selected.id() != body.signer {
+            return Err(Error::SignerKeyMismatch);
+        }
         let body = prepare_receipt_body_for_signing(body)?;
         let signing_body = ChioReceiptSigningBody::from(&body);
         let canonical = CanonicalBytes::from_serializable(&signing_body)?;
-        let outcome = sign_wrapped_for_embedded_key(
-            &body.kernel_key,
-            signer,
-            CHIO_RECEIPT_SCHEMA,
-            &canonical,
-        )?;
-        Ok(Self::from_signed_body(body, None, outcome.signature))
+        let outcome =
+            sign_wrapped_for_embedded_key(&selected, signer, CHIO_RECEIPT_SCHEMA, &canonical)?;
+        Ok(Self::from_signed_body(body, outcome.signature))
     }
 
     /// WYSIWYS receipt signing: recompute `content_hash` inside the trust
@@ -311,9 +305,8 @@ impl ChioReceipt {
     /// # Errors
     ///
     /// Returns an error (fail-closed) when the body's `content_hash` does not
-    /// equal the hash recomputed over the handle's content, when the BBS
-    /// binding is invalid, when `body.kernel_key` does not match the signer's
-    /// key, or when canonical signing fails.
+    /// equal the hash recomputed over the handle's content, when `body.signer`
+    /// differs from the signing key id, or when canonical signing fails.
     pub fn sign_with_handle(
         body: ChioReceiptBody,
         signer: &dyn Signer,
@@ -324,92 +317,6 @@ impl ChioReceipt {
         // used afterwards, enforcing one-time consumption per signature.
         handle.ensure_body_matches(&body)?;
         Self::sign(body, signer)
-    }
-
-    /// Sign a receipt body while binding already-produced BBS material into
-    /// the authoritative receipt signature.
-    pub fn sign_with_bbs(
-        body: ChioReceiptBody,
-        signer: &dyn Signer,
-        bbs_signature: BbsReceiptSignature,
-    ) -> Result<Self> {
-        validate_bbs_receipt_binding(&body, Some(&bbs_signature))?;
-        ensure_signer_matches_embedded_key(signer, &body.kernel_key, "receipt", "kernel_key")?;
-        let body = prepare_receipt_body_for_signing(body)?;
-        let signing_body = ChioReceiptSigningBody::from_body_and_bbs(&body, Some(&bbs_signature));
-        let signature = sign_wrapped_for_embedded_key(
-            &body.kernel_key,
-            signer,
-            CHIO_RECEIPT_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?
-        .signature;
-        Ok(Self::from_signed_body(body, Some(bbs_signature), signature))
-    }
-
-    /// Sign a body that has already had its nonce bound and receipt id
-    /// computed. This is for producers that must project the final receipt
-    /// body before producing BBS material.
-    pub fn sign_prepared_with_bbs(
-        body: ChioReceiptBody,
-        signer: &dyn Signer,
-        bbs_signature: BbsReceiptSignature,
-    ) -> Result<Self> {
-        body.validate_signable_semantics()?;
-        validate_bbs_receipt_binding(&body, Some(&bbs_signature))?;
-        ensure_signer_matches_embedded_key(signer, &body.kernel_key, "receipt", "kernel_key")?;
-        let expected_id = chio_receipt_id(&body)?;
-        if body.id != expected_id {
-            return Err(Error::CanonicalJson(
-                "prepared receipt body id does not match canonical receipt id".to_string(),
-            ));
-        }
-        let signing_body = ChioReceiptSigningBody::from_body_and_bbs(&body, Some(&bbs_signature));
-        let signature = sign_wrapped_for_embedded_key(
-            &body.kernel_key,
-            signer,
-            CHIO_RECEIPT_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?
-        .signature;
-        Ok(Self::from_signed_body(body, Some(bbs_signature), signature))
-    }
-
-    /// WYSIWYS BBS receipt signing: recompute `content_hash` inside the trust
-    /// boundary and refuse to sign if the prepared body's claimed hash differs.
-    ///
-    /// This is the BBS/selective-disclosure analogue of
-    /// [`ChioReceipt::sign_with_handle`]. The handle signer recomputes
-    /// `content_hash` over a one-time [`ReceiptSigningHandle`] and refuses on
-    /// mismatch; the older
-    /// [`ChioReceipt::sign_prepared_with_bbs`] entrypoint does not recompute
-    /// `content_hash`. This entrypoint signs only after the recompute matches.
-    ///
-    /// The `handle` is bound to the exact canonical content the producer
-    /// evaluated. The signer recomputes `content_hash` over that content and
-    /// consumes the handle by value, so a BBS signature produced here
-    /// corresponds to *that* content, not an arbitrary caller-supplied
-    /// `content_hash`. `prepare_receipt_body_for_signing` does not mutate
-    /// `content_hash` (it only binds the nonce and computes the id), so the
-    /// gate runs identically whether the body is checked before or after
-    /// preparation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error (fail-closed) when the body's `content_hash` does not
-    /// equal the hash recomputed over the handle's content, or for any error
-    /// surfaced by [`ChioReceipt::sign_prepared_with_bbs`].
-    pub fn sign_prepared_with_bbs_using_handle(
-        body: ChioReceiptBody,
-        signer: &dyn Signer,
-        bbs_signature: BbsReceiptSignature,
-        handle: ReceiptSigningHandle,
-    ) -> Result<Self> {
-        // Recompute-and-refuse FIRST, before any signing work, so a hash
-        // mismatch can never produce a BBS-bound signature. `handle` is moved
-        // in and not used afterwards, enforcing one-time consumption.
-        handle.ensure_body_matches(&body)?;
-        Self::sign_prepared_with_bbs(body, signer, bbs_signature)
     }
 
     /// Extract the body for re-verification.
@@ -435,45 +342,46 @@ impl ChioReceipt {
             metadata: self.metadata.clone(),
             trust_level: self.trust_level,
             tenant_id: self.tenant_id.clone(),
-            kernel_key: self.kernel_key.clone(),
-            bbs_projection_version: self.bbs_projection_version.clone(),
+            signer: self.signer,
+            subject: self.subject,
         }
     }
 
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
+    /// Verify under a key independently resolved for the Receipt role.
+    /// Recompute the id from the stored body without binding another nonce.
     pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.kernel_key, pinned)?;
-        self.verify_signature_against(pinned)
-    }
-
-    /// Verify the receipt signature against the embedded kernel key.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.kernel_key)
-    }
-
-    fn verify_signature_against(&self, key: &PublicKey) -> Result<bool> {
+        if self.signer != pinned.id() {
+            return Err(Error::SignerKeyMismatch);
+        }
         let body = self.body();
         if body.validate_signable_semantics().is_err() {
-            return Ok(false);
-        }
-        if validate_bbs_receipt_binding(&body, self.bbs_signature.as_ref()).is_err() {
             return Ok(false);
         }
         if chio_receipt_id(&body)? != self.id {
             return Ok(false);
         }
-        let signing_body =
-            ChioReceiptSigningBody::from_body_and_bbs(&body, self.bbs_signature.as_ref());
+        let signing_body = ChioReceiptSigningBody::from(&body);
         wrapped_verdict(verify_wrapped(
-            key,
+            pinned,
             CHIO_RECEIPT_SCHEMA,
             &signing_body,
             &self.signature,
         ))
+    }
+
+    /// Check the receipt signature and its binding to an independently
+    /// expected subject. A subjectless record cannot satisfy this check.
+    /// A presentation also requires the grant, tenant, holder proof, ordered
+    /// receipt set and single-use challenge to be verified by the buyer.
+    pub fn verify_signature_for_subject(
+        &self,
+        pinned: &PublicKey,
+        expected_subject: &KeyId,
+    ) -> Result<bool> {
+        if self.subject.as_ref() != Some(expected_subject) {
+            return Ok(false);
+        }
+        self.verify_signature(pinned)
     }
 
     /// Derive v1 receipt semantics for display, SIEM, and bridge gates.
