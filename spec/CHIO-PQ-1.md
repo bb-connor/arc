@@ -1139,7 +1139,8 @@ them as written):
   unsigned event body)`.
 - The key-log event body has no `algorithm` member and includes the
   `suspend` operation.
-- The time anchor has no `external` variant.
+- The time anchor has one kind, the key-log checkpoint. The `external` and
+  `receipt-checkpoint` kinds are deleted.
 - Key-log leaves use these domains: `chio.key-log.leaf.key-event.v1`, and
   for federation `chio.key-log.leaf.quorum-roster-link.v1`,
   `chio.key-log.leaf.quorum-epoch-checkpoint.v1` and
@@ -1156,10 +1157,9 @@ record if it is on the wire, and the sync response with `sealed_heads`.
    that its time anchor names. The anchor is
    `chio.key-log.artifact-time-anchor.v1`, signed under KeyLogTimeAnchor.
 2. A time anchor of any other kind gives no log position. A verifier MUST
-   refuse it. The time anchor has no `External`
-   variant. `TODO(pq-code)`: `ReceiptCheckpoint` is deleted unless the body
-   freeze keeps it; a refused kind's error is
-   `InvalidArtifactTimeEvidence`.
+   refuse it. The only time-anchor kind is the
+   key-log checkpoint. The `External` and `ReceiptCheckpoint` kinds are
+   deleted.
 3. An artifact anchored at `p` is judged by the honoured events with
    `sequence < p`, never by the log's current state. The key verifies the
    artifact only if its status in that state is `Active`, or

@@ -628,7 +628,7 @@ section states what every Chio verifier relies on.
   returns a bare success.
 
 The key-authorization body, the event body (no `algorithm`, with
-`suspend`), the time anchor (no `external` variant) and the key-log leaf and
+`suspend`), the time anchor (key-log checkpoint kind only) and the key-log leaf and
 node hashing are fixed in [CHIO-PQ-1.md](CHIO-PQ-1.md), key status and
 revocation section. `TODO(pq-code)`: the sync-response body, from the body
 freeze.
