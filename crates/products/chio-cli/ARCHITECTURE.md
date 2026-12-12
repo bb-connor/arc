@@ -37,8 +37,8 @@ command and its flags determine those effects.
 | `src/cert/`, `src/cert.rs` | Session receipt coverage, compliance profiles, certificate generation/verification. |
 | `src/doctor/`, `src/scaffold.rs`, `templates/init/` | Environment probes and embedded project templates. |
 
-`build.rs` includes `../proof_fixture_build.rs` to prepare proof
-fixture support. Command-specific tests are compiled into the binary through
+`build.rs` calls the shared generator in `../proof_fixture_build.rs` to
+prepare proof fixtures. Command-specific tests are compiled into the binary through
 `main_tests_*.rs`; black-box tests invoke the `chio` executable from `tests/`.
 
 ## Data and control flow
