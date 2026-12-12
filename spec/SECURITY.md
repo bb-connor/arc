@@ -154,9 +154,6 @@ Existing controls:
   native lane
 - Chio-to-Chio links use `Profile::Chio` TLS with ML-DSA-87 certificates from
   `chio-pki` (section 3)
-- on the iroh lanes, peers complete exporter-bound mutual ML-DSA-87
-  authentication (`PeerAuthV1`) before any application data; the iroh Ed25519
-  endpoint key is a dial address, not an identity (register row 11)
 
 Required mitigations:
 
@@ -180,9 +177,6 @@ Residual risk:
 - trust rests on the integrity of the pinned key ids or cold root pin; the
   release root pin, installers and docs reach users over WebPKI (register
   row 16)
-- the iroh Ed25519 endpoint key is held but carries no security weight
-  (register row 11); `PeerAuthV1` gates every iroh lane, gossip and blobs
-  included, and a lane that cannot be gated is not offered
 - database links negotiate the driver's default groups and may fall back to a
   classical group (register row 17)
 - an attacker who can forge ML-DSA-87 can impersonate a kernel on every live
@@ -1146,7 +1140,7 @@ What does not survive:
 
 - capabilities, delegation links, and quorum certificates
 - DPoP proofs and session traffic authentication, including `Profile::Chio`
-  certificates and `PeerAuthV1`
+  certificates
 - receipts and key-log events anchored after the most recent sealed head
 - leaf-key enrolment and rotation, which rest on the operator key's ML-DSA-87
   signature
@@ -1193,9 +1187,8 @@ offers two profiles ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 14):
   listeners use P-384 leaf keys. These are the only classical private keys
   Chio holds.
 
-The iroh lanes use a third `chio-tls` provider limited to `MLKEM1024`, with
-`PeerAuthV1` above it (section 2.2). There are no Chio KEM keys outside TLS,
-no HPKE, and no sealing of data to a recipient key.
+There are no Chio KEM keys outside TLS, no HPKE, and no sealing of data to a
+recipient key.
 
 Transport requirements are surface-specific. The matrix below defines the
 minimum rules.

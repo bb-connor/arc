@@ -3,7 +3,6 @@
 - Status: Implemented (2026-07-11)
 - Theme: C - Turn verification into product surface
 - Depends on: `formal/tla/RevocationPropagation.tla` and Apalache 0.50.1
-- Product surface: `chio trust trace-verify`
 
 ## Summary
 
@@ -164,8 +163,6 @@ validation as `not_run` and contain no generated trace artifact hashes.
 - The known-good checked fixture passes; the allow-after-revoke fixture fails.
 - Strict qualification binds all models, logs, ITFs, witnesses, keys, reports,
   the checker executable, and the negative registry.
-- `chio trust trace-verify` runs the same offline validation path and fails
-  closed when Apalache or any trust input is unavailable.
 
 ## Decisions
 

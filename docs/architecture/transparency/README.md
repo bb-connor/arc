@@ -205,15 +205,7 @@ return `trust_anchored` at all. The label-only, untrusted-signer,
 tampered-root, partial-body, field-smuggling, multiple-candidate, and
 unbound-subject cases are pinned by tests in
 `crates/platform/chio-transaction-passport/tests/transaction_passport.rs`.
-The registered `chio.transparency.inclusion-proof.v1` remains the
-selective-disclosure format, whose subject-digest leaf and unprefixed node
-hashing are not RFC 6962 receipt-tree semantics. It remains preview-only.
-Checkpoint-anchored receipt proofs use
-`chio.transparency.receipt-inclusion-proof.v1`, whose schema requires the signed
-checkpoint statement and whose leaf is the RFC 6962 hash of the receipt bytes.
-Web3 projections use `chio.anchor-inclusion-proof.v1`, which embeds a
-`chio.checkpoint_statement.v1` statement and preserves its optional chain
-commitment. Sequence 1 statements must carry `chain_root`, and later
+Sequence 1 statements must carry `chain_root`, and later
 statements carry a signature-bound chain commitment only when `chain_root` is
 present. Cross-checkpoint consistency requires the checkpoint
 transparency verifier or a consistency proof.

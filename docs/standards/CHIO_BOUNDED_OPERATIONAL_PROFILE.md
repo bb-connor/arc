@@ -40,12 +40,10 @@ bounded Chio release. Anything stronger stays out of the ship-facing claim.
 - signed receipts and checkpoints are the authoritative Chio evidence layer
 - authorization-context and reviewer-pack exports are derived views over signed
   receipt metadata
-- `chio.session_anchor.v1`, `chio.request_lineage_record.v1`,
-  `chio.receipt_lineage_statement.v1`, and `chio.call_chain_continuation.v1`
-  define Chio's normative provenance substrate
-- session anchors and request-lineage records now provide local provenance
-  continuity; receipt-lineage statements and continuation tokens strengthen that
-  claim only when present and validated
+- `chio.session_anchor.v1` and `chio.receipt_lineage_statement.v1` define
+  Chio's normative provenance substrate
+- session anchors provide local provenance continuity; receipt-lineage
+  statements strengthen that claim only when present and validated
 - delegated `call_chain` fields remain `asserted` on outward surfaces unless
   Chio can back them with observed local lineage or verified signed provenance
   artifacts

@@ -87,9 +87,6 @@ including the reserved call-chain proof and continuation keys inside context.
 Signed plan/outcome fields, headers, delivery reports, receipts and nonces retain
 their signed reader. CLI operator policies and normalized runtime evidence use
 an explicit document reader; signed appraisal and mixed imports remain strict.
-Private relay/iroh seed DTOs have a separate closed, direct typed reader so secret
-strings enter zeroizing fields without an intermediate JSON value tree. Formatting
-is permitted; duplicate/unknown fields and insecure file custody are rejected.
 
 | Boundary | Current entry point and protection | Disposition |
 |---|---|---|

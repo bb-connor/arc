@@ -254,8 +254,7 @@ discharged one", that the model "does NOT model multiple gossip peers,
 vector-clock-ordered delivery, or any other cross-peer ordering primitive", and
 that "the formal discharge is deferred until a distributed-time TLA model
 ships". The runtime defenses (signer-id pin in
-`crates/trust/chio-federation/src/revocation_gossip.rs`, `CatchupGap` in
-`crates/trust/chio-federation-transport-iroh/src/catchup.rs`, monotone
+`crates/trust/chio-federation/src/revocation_gossip.rs` and monotone
 `install_if_newer` in
 `crates/kernel/chio-kernel-core/src/revocation_view.rs`) each fail closed but
 their cross-peer composition is unmodeled.
@@ -565,9 +564,9 @@ route to the load-chaos program plan (PLAN-load-chaos):
 - Sustained-p99, TTFRH, and healthcare-capacity measurement (the synthetic
   benches the review flagged) are load-chaos and benchmark work; formal methods
   does not measure latency.
-- F48's multi-peer integration test (adversarially reorder/replay catchup frames
-  across three-plus iroh peers, assert every anomaly ends in deny/reject) is
-  load-chaos over the iroh transport. What formal methods owns for F48 is the
+- F48's multi-peer integration test (adversarially reorder/replay revocation gossip frames
+  across three-plus federation peers, assert every anomaly ends in deny/reject) is
+  load-chaos over the federation transport. What formal methods owns for F48 is the
   deferred distributed-time extension of `RevocationPropagation.tla`
   (per-peer logical clocks plus a gossip channel with reorder/duplicate/drop
   actions), scheduled after Workstream 2 as the natural follow-on to
@@ -659,7 +658,7 @@ and the new proptest and loom test files are source, not wire artifacts.
 - `receipt_store::tests::lifecycle_state_machine` is registered in
   `check-proptest-coverage.sh` and passes.
 - The scope-fence section is reflected in the load-chaos program plan's backlog
-  (fault-injection harness, iroh multi-peer reorder test) with explicit
+  (fault-injection harness, multi-peer reorder test) with explicit
   ownership.
 
 ## Risks and alternatives

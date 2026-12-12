@@ -7,7 +7,7 @@ that the provider and key-exchange groups are the expected ones
 
 | Profile | Used for | TLS | Key exchange | Certificates and keys |
 | --- | --- | --- | --- | --- |
-| `Profile::Chio` | Chio-to-Chio links, including the trust-control internal listener, cluster peers and iroh links | 1.3 only | `MLKEM1024` only | ML-DSA-87 certificates from `chio-pki` (root and leaf, 7-day leaves) |
+| `Profile::Chio` | Chio-to-Chio links, including the trust-control internal listener and cluster peers | 1.3 only | `MLKEM1024` only | ML-DSA-87 certificates from `chio-pki` (root and leaf, 7-day leaves) |
 | `Profile::External` | Listeners reached by third parties and browsers | 1.3 only | `X25519MLKEM768` or `SECP384R1MLKEM1024` required | WebPKI certificate chains; browser-facing listeners use a P-384 leaf key |
 
 The WebPKI chain and the P-384 leaf key of an external listener are

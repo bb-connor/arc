@@ -235,9 +235,6 @@ does not decode MUST fail closed (`disclosure.subject_receipt_unresolved`).
 
 ## 6. Cross-Spec Consistency
 
-- [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 points to this
-  specification for deposits. A signed deposit is presented the same way,
-  whole.
 - [CHIO_BILATERAL_COSIGN_INVOCATION.md](./CHIO_BILATERAL_COSIGN_INVOCATION.md):
   a presentation binds to the verifier context through
   `statement.verifier_nonce` and `statement.audience`. A presentation
@@ -289,8 +286,7 @@ reproducible.
    -> `presentation_stale`.
 
 CI MUST regenerate each fixture and diff against checked-in canonical
-JSON to guard against silent format drift, mirroring
-[CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 12.
+JSON to guard against silent format drift.
 
 ---
 

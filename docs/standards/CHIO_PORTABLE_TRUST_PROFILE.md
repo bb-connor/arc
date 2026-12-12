@@ -213,33 +213,14 @@ The profile does not cover:
   Chio has an explicit mapping contract, and must not raise normalized
   assurance above raw `attested` before explicit `trusted_verifiers` policy is
   applied
-- Chio defines one bounded verifier-metadata layer over that appraisal
-  boundary:
-  one signed `chio.runtime-attestation.verifier-descriptor.v1`,
-  one signed `chio.runtime-attestation.reference-values.v1`,
-  and one signed `chio.runtime-attestation.trust-bundle.v1`
-- verifier descriptors must make verifier identity, verifier family, adapter,
-  compatible attestation schemas, canonical appraisal schemas, signer-key
-  fingerprints, and validity window explicit
-- reference-value sets must bind to one descriptor id and one attestation
-  schema, preserve one explicit lifecycle state of `active`, `superseded`, or
-  `revoked`, and carry replacement or revocation metadata only when that state
-  requires it
-- trust bundles must be versioned and signed, and they must not blur portable
-  verifier metadata into local trust activation or policy admission
 - `trusted_verifiers` rules may additionally constrain verifier family and a
   bounded set of normalized assertion/value pairs; this profile does not
   standardize vendor claim vocabularies beyond those explicit Chio rule fields
 - Chio defines one bounded cross-issuer composition layer over
-  existing passport artifacts:
-  one `chio.cross-issuer-portfolio.v1`,
-  one signed `chio.financial.cross-issuer-trust-pack.v1`,
-  and one signed `chio.cross-issuer-migration.v1`
-- cross-issuer migration remains explicit and time-bounded; consumers must not
-  infer subject continuity from overlapping display claims, issuer names, or
-  discovery metadata alone
-- trust packs may activate issuers, credential families, profile families,
-  source kinds, and certification references, but they must not manufacture a universal cross-issuer trust score
+  existing passport artifacts: one `chio.cross-issuer-portfolio.v1`
+- consumers must not infer subject continuity from overlapping display claims,
+  issuer names, or discovery metadata, and must not manufacture a universal
+  cross-issuer trust score
 - Chio defines one bounded public discovery layer over those issuer
   and verifier surfaces:
   one signed `chio.public-issuer-discovery.v1`,
@@ -305,15 +286,12 @@ The profile does not cover:
   must not widen it into generic wallet or verifier compatibility claims
 - imported evidence must remain distinguishable from native local receipts in
   reporting and analytics
-- imported or migrated passport portfolio entries must remain distinguishable
-  from native local entries, and visibility of a portfolio entry must not be
-  treated as admission unless one explicit local trust pack activates it
-- cross-subject portfolio composition must fail closed without one explicit
-  signed migration artifact that links the entry subject to the portfolio
-  subject
-- duplicate migration ids, empty trust-pack activation values, or mismatched
-  lifecycle projections must be rejected fail closed rather than heuristically
-  repaired
+- imported passport portfolio entries must remain distinguishable from native
+  local entries, and visibility of a portfolio entry must not be treated as
+  admission
+- cross-subject portfolio composition must fail closed
+- mismatched lifecycle projections must be rejected fail closed rather than
+  heuristically repaired
 - portable consumers may preserve unknown runtime-attestation claim fields, but
   they must not reinterpret them as standardized cross-verifier semantics
 - imported signed appraisal results must fail closed when signature
@@ -321,14 +299,6 @@ The profile does not cover:
   or evidence is stale, the nested evidence schema and verifier family do not
   match Chio's bounded bridge inventory, or the local import policy cannot map
   the portable claim set truthfully
-- verifier descriptors must fail closed when they are stale, unsigned, name an
-  empty verifier identity, advertise empty signer-key fingerprints, or drift
-  away from Chio's canonical appraisal artifact or result schemas
-- trust bundles must fail closed when they are stale, unsigned, contain
-  duplicate descriptor or reference-value ids, carry unknown descriptor
-  references, mismatch descriptor verifier family or attestation schema, or
-  present ambiguous active reference values for one
-  `{descriptorId, attestationSchema}` slot
 - portable consumers must not assume one-time consume or replay-registry
   semantics for imported appraisal results; Chio's current replay defense at
   that boundary is explicit signature plus freshness validation

@@ -1321,7 +1321,8 @@ refused (section 9.12).
   `chio.lineage.frontier-signature.v1`, `chio.lineage.signed-subgraph.v1`,
   `chio.transparency.inclusion-proof.v1`,
   `chio.transparency.receipt-inclusion-proof.v1`, `chio.trust.key-state.v1`.
-  The BBS ruling adds `chio.sd.presentation.v1` (section 9.19).
+  Their replacement is the live id `chio.sd.presentation.v1`, signed under
+  Subject (section 9.19).
 - **Enterprise and regulatory export.** `chio.enterprise.approval-case.v1`,
   `chio.enterprise.control-evidence-map.v1`,
   `chio.enterprise.data-governance-report.v1`,

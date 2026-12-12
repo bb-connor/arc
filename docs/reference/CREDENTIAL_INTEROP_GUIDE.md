@@ -228,22 +228,15 @@ refused: `chio_sender_dpop_public_key` is refused as `invalid_request`.
 ## Cross-Issuer Portfolios
 
 Chio supports one bounded cross-issuer composition contract over the
-same passport truth:
-
-- `chio.cross-issuer-portfolio.v1` for a visible holder or operator portfolio
-- `chio.financial.cross-issuer-trust-pack.v1` for explicit local activation policy
-- `chio.cross-issuer-migration.v1` for explicit subject or issuer continuity
+same passport truth: `chio.cross-issuer-portfolio.v1`, a visible holder or
+operator portfolio.
 
 The important boundary is conservative:
 
 - a portfolio is an evidence container, not a synthetic new trust root
-- imported or migrated entries stay distinguishable from native local entries
+- imported entries stay distinguishable from native local entries
 - visibility does not imply admission
-- trust-pack evaluation remains per entry and may activate only a subset of the
-  visible portfolio
-- a subject mismatch fails closed unless one signed migration artifact links
-  that entry to the portfolio subject
-- duplicate or contradictory migration provenance fails closed
+- a subject mismatch fails closed
 
 Chio still does not claim automatic federation admission, ambient trust from
 public identity or wallet discovery visibility, or a synthetic cross-issuer

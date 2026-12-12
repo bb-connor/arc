@@ -2,7 +2,7 @@
 
 - Status: Living index (wave-3 reliability program)
 - Date: 2026-07-04
-- Scope: the 13 RFCs and 2 program plans in this directory
+- Scope: the 12 RFCs and 2 program plans in this directory
 
 This directory is the actionable output of the multi-wave infrastructure
 readiness review (2026-07-03). The review read Chio against the framing of the
@@ -27,7 +27,7 @@ lenses. Each RFC states which lenses it serves.
 
 - L1 Fail early, local, graceful. Overload and faults must surface as typed,
   fail-closed denials at the point of admission, not as process death,
-  unbounded queues, or hangs. (RFC-0001, RFC-0004, RFC-0010, RFC-0012)
+  unbounded queues, or hangs. (RFC-0001, RFC-0004, RFC-0010)
 - L2 Known blast radius. When a component dies mid-operation, the effect of
   the partial work must be bounded, receipted, and recoverable. (RFC-0002,
   RFC-0003, RFC-0007, RFC-0013)
@@ -61,7 +61,6 @@ invariants.
 | [RFC-0009](./RFC-0009-observability-alerting-wiring.md) | Observability and alerting wiring | F57, F58, F75, F77, F78, F79, F80, F81, F82, F83 | ADR-0009 | none | minor-gaps |
 | [RFC-0010](./RFC-0010-graceful-shutdown-server-hygiene.md) | Graceful shutdown, drain, and server hygiene | F11, F61, F63 (with RFC-0004) | none | RFC-0001 | minor-gaps |
 | [RFC-0011](./RFC-0011-control-plane-replication-soundness.md) | Control-plane replication soundness | F14, F15, F16, F20 | ADR-0006 | none | ready |
-| [RFC-0012](./RFC-0012-federation-transport-hardening.md) | Federation transport hardening | F33, F34, F35, F36, F37 | ADR-0014 | RFC-0001, RFC-0003 | ready |
 | [RFC-0013](./RFC-0013-money-path-durability.md) | Money-path durability (per-finding status in the RFC) | F68, F69, F70, F71, F72, F73, F74 | ADR-0006, ADR-0015 | RFC-0003 | ready |
 | [PLAN-load-chaos](./PLAN-load-soak-chaos-program.md) | Load, soak, and chaos program | F49, F50, F51, F53, F54, F55, F56 (F52 with PLAN-formal-methods) | none | RFC-0004, RFC-0006 | minor-gaps |
 | [PLAN-formal-methods](./PLAN-formal-methods-program.md) | Formal-methods program | F41, F42, F43, F44, F45, F46, F47, F48, F52 | none | RFC-0002, RFC-0003, RFC-0011 | ready |
@@ -98,7 +97,6 @@ RFC-0007  <- RFC-0006
 
 RFC-0008  <- RFC-0001, RFC-0002, RFC-0009
 RFC-0010  <- RFC-0001
-RFC-0012  <- RFC-0001, RFC-0003
 RFC-0013  <- RFC-0003
 
 PLAN-load-chaos      <- RFC-0004, RFC-0006
@@ -111,14 +109,12 @@ As a fan-out view of the keystones:
 RFC-0002 (unwind)
   +-- RFC-0001 (deadlines)
   |     +-- RFC-0010 (shutdown/drain)
-  |     +-- RFC-0012 (federation transport; also needs RFC-0003)
   |     +-- RFC-0008 (supervision; also needs RFC-0009)
   +-- PLAN-formal-methods (also needs RFC-0003, RFC-0011)
 
 RFC-0006 (storage hot path)
   +-- RFC-0003 (intent journal)
   |     +-- RFC-0013 (money path)
-  |     +-- RFC-0012 (federation transport; also needs RFC-0001)
   +-- RFC-0007 (retention)
   +-- PLAN-load-chaos (also needs RFC-0004)
 ```
@@ -182,7 +178,7 @@ reconciled at boot, no unbounded in-process collection remains on a governed
 path, a hung guard or tool server cannot pin the kernel, and a dead receipt
 writer denies at the door instead of accepting evidence-less side effects.
 
-### Phase 2: control plane, federation, money path, observability depth (est. 2-3 months, parallelizable)
+### Phase 2: control plane, money path, observability depth (est. 2-3 months, parallelizable)
 
 Closes the distributed-systems and payments findings and replaces testing
 theater with measured harnesses and model-checked protocols.
@@ -190,7 +186,6 @@ theater with measured harnesses and model-checked protocols.
 | Work item | Findings closed |
 | --- | --- |
 | RFC-0011 (control-plane replication soundness) | F14, F15, F16, F20 |
-| RFC-0012 (federation transport hardening) | F33, F34, F35, F36, F37 |
 | RFC-0013 (money-path durability) | F68, F69, F70, F71, F72, F73, F74 |
 | RFC-0009, remainder (SIEM delivery, OTEL retry, scrape routes, serve mode) | F58, F75, F78, F79, F80, F81, F82, F83 |
 | PLAN-load-chaos (measured load, soak, chaos harnesses) | F49, F50, F51, F53, F54, F55, F56 |
@@ -203,7 +198,7 @@ them as continuous programs rather than a trailing phase is recommended.
 
 ## 5. Coverage matrix
 
-76 finding ids are owned by this series. Every id has exactly one primary
+71 finding ids are owned by this series. Every id has exactly one primary
 owner; six are shared with a named supporting document. No finding in the
 required set is unowned.
 
@@ -237,11 +232,6 @@ required set is unowned.
 | F29 | RFC-0006 | |
 | F30 | RFC-0007 | |
 | F31 | RFC-0003 | |
-| F33 | RFC-0012 | |
-| F34 | RFC-0012 | |
-| F35 | RFC-0012 | |
-| F36 | RFC-0012 | |
-| F37 | RFC-0012 | |
 | F38 | RFC-0004 | |
 | F39 | RFC-0004 | |
 | F41 | PLAN-formal-methods | |
@@ -293,7 +283,7 @@ against RFC-0013 (not RFC-0003), per the split each pair of documents states.
 
 ## 6. How this series connects to existing documents
 
-- ADRs extended. The series extends eight accepted ADRs rather than replacing
+- ADRs extended. The series extends seven accepted ADRs rather than replacing
   them: [ADR-0003](../../adr/ADR-0003-nested-flow-model.md) (nested flow
   model), [ADR-0004](../../adr/ADR-0004-first-receipt-backend.md) (first
   receipt backend), [ADR-0006](../../adr/ADR-0006-monetary-budget-semantics.md)
@@ -301,9 +291,7 @@ against RFC-0013 (not RFC-0003), per the split each pair of documents states.
   [ADR-0008](../../adr/ADR-0008-checkpoint-trigger-strategy.md) (checkpoint
   trigger strategy), [ADR-0009](../../adr/ADR-0009-siem-isolation.md) (SIEM
   isolation), [ADR-0013](../../adr/ADR-0013-async-receipt-durability.md)
-  (async receipt durability),
-  [ADR-0014](../../adr/ADR-0014-iroh-federation-transport.md) (iroh federation
-  transport), and
+  (async receipt durability), and
   [ADR-0015](../../adr/ADR-0015-predeclared-escrow-circuit-breakers.md)
   (predeclared escrow circuit breakers). Where an RFC changes behavior an ADR
   documents (for example RFC-0006's flush semantics against ADR-0013), the
@@ -311,8 +299,8 @@ against RFC-0013 (not RFC-0003), per the split each pair of documents states.
 - Review artifact. Finding ids (F01-F84) refer to the wave-3 infrastructure
   readiness review of 2026-07-03. The review artifact itself is not in-tree;
   each RFC restates and re-verifies the evidence it uses, so the RFCs are
-  self-contained. Ids absent from the matrix above (F05, F17, F18, F32, F40,
-  F66, F67, F76) were resolved, reclassified, or descoped during review
+  self-contained. Ids absent from the matrix above (F05, F17, F18, F32, F33,
+  F34, F35, F36, F37, F40, F66, F67, F76) were resolved, reclassified, or descoped during review
   triage and are intentionally not owned by this series.
 - Acceptance tests. [PLAN-load-chaos](./PLAN-load-soak-chaos-program.md)
   provides the measured load, soak, and fault-injection harnesses that

@@ -172,15 +172,14 @@ milliseconds refuses startup:
 
 ### Supervised deployment and shutdown grace (systemd)
 
-Run trust-control, the remote MCP edge, and the pheromone relay under a
+Run trust-control and the remote MCP edge under a
 supervisor in production so a crash auto-restarts and a stop leaves a grace
 window for the graceful drain. The reference runtime package under
 `deploy/reference-runtime/` ships the trust-control and MCP edge units with
 their service accounts, directory declarations, credential layout and the
 key-log units of the keyring composition; its README is the install guide.
-The relay units ship under `docs/release/chio-pheromone-relay/systemd/`. The
-raw `chio ... serve` commands shown below are for local development and
-one-off runs.
+The raw `chio ... serve` commands shown below are for local development
+and one-off runs.
 
 Every reference unit is `Type=notify` and starts through
 `chio security supervise`, which delivers the bearer credentials from the

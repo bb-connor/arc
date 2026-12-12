@@ -31,9 +31,9 @@ The leaf encoder accepts exactly those two kinds and rejects every other kind
 fail-closed (`canonical_bytes_from_claim_log_row`,
 `crates/platform/chio-store-sqlite/src/receipt_store/support/checkpoint_projection.rs:654`).
 
-The signed-artifact registry (`spec/schemas/registry.json`, 339 artifact
-schemas) defines fifteen receipt-family schema names. Classifying their wire
-form before counting coverage produces this inventory:
+The signed-artifact registry (`spec/schemas/registry.json`) defines these
+receipt-family schema names. Classifying their wire form before counting
+coverage produces this inventory:
 
 | Registry schema | Form | Current checkpoint coverage |
 | --- | --- | --- |
@@ -43,14 +43,10 @@ form before counting coverage produces this inventory:
 | `chio.federation.receipt-lineage-bundle.v1` | derived aggregate over standalone statements | none |
 | `chio.governance-receipt.v1` | standalone signed receipt | none |
 | `chio.admission-receipt.v1` | embedded metadata in `chio.receipt.v1` | covered by its parent leaf |
-| `chio.policy.activation-receipt.v1` | standalone signed receipt | none |
-| `chio.runtime.terminal-receipt.v1` | standalone signed receipt | none |
 | `chio.swarm.join-receipt.v1` | standalone signed receipt | none |
 | `chio.swarm.route-plan-receipt.v1` | standalone signed receipt | none |
 | `chio.swarm.terminal-graph-receipt.v1` | standalone signed receipt | none |
-| `chio.web3-settlement-execution-receipt.v1` | standalone signed receipt | none |
 | `chio.risk.adjudication-jurisdiction-receipt.v1` | standalone signed receipt | none |
-| `chio.proof-room.receipt-evidence.v1` | derived receipt projection with its own signature | none |
 
 Child request receipts (`ChildRequestReceipt`,
 `crates/core/chio-core-types/src/receipt/lineage.rs`) are the second committed

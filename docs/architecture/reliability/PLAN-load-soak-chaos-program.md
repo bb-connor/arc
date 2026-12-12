@@ -464,7 +464,7 @@ Injection-to-finding-and-RFC map:
 | HungToolServer | tool stub sleeps past deadline | dispatch deadline fires; deny receipt; budget unwound | RFC-0001, RFC-0002 | `revocation-oracle-unavailable` |
 | BlockingGuard | guard stub blocks past timeout | guard timeout; fail-closed deny | RFC-0001 | `policy-reload-during-dispatch`, `sandbox-profile-drift` |
 | WedgedWriter | hold the single writer connection | `busy_timeout` -> typed `SQLITE_BUSY` deny; no silent success | RFC-0006, F53 | `clock-skew-expiry-bypass` |
-| RelayOutage | drop federation relay | federation fails closed; local ops continue; bounded retry | ADR-0014; RFC-0009 | `duplicate-nonce-race` |
+| RelayOutage | drop federation relay | federation fails closed; local ops continue; bounded retry | RFC-0009 | `duplicate-nonce-race` |
 
 Where a reliability scenario does not naturally produce a whitelisted case, the harness also
 runs the dedicated passport-case producer directly (for example stalling the revocation oracle
@@ -579,7 +579,7 @@ comes from `chio-loadgen`.
   (KillMinusNineMidAppend): kill the process between WAL write and commit, reopen, and assert
   Merkle continuity and a signed incident or verifier-failed totality. The full eight-scenario
   suite is the acceptance surface for RFC-0001, RFC-0002, RFC-0005, RFC-0006, RFC-0007,
-  RFC-0008, and ADR-0014.
+  and RFC-0008.
 - Perf regression. `bench-regression` compares store/guard/adapter benches against a rolling
   baseline; the named guard is the `criterion-compare.sh` step failing when
   `store_receipt_write_throughput` regresses more than 10% vs the 7-day baseline.

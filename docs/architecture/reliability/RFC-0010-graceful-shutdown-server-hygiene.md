@@ -8,7 +8,7 @@
 
 ## Summary
 
-Not one of the six `axum::serve` sites in the workspace installs a shutdown
+Not one of the five `axum::serve` sites in the workspace installs a shutdown
 handler, so SIGTERM (delivered on every routine deploy, scale event, and node
 rotation) triggers the Rust default action and terminates the process
 immediately. In-flight tool-call evaluations, proxy requests, and receipt writes
@@ -19,7 +19,7 @@ one shared crate (`chio-http-serve`) that provides a fail-closed shutdown signal
 sequence (stop accepting, wait for in-flight work up to a deadline, flush the
 receipt commit actor, exit), and a reusable server-hygiene layer stack (request
 timeout, global concurrency limit with load-shed, body-size limit, and an optional
-connection cap). All six serve sites are rewired to it. The trust-control server,
+connection cap). All five serve sites are rewired to it. The trust-control server,
 which today applies exactly one response-header layer, gains the full hygiene stack
 (F11). Shippable systemd units for trust-control and the MCP edge close the
 supervisor gap (F63) with `TimeoutStopSec` sized to the drain bound; the memory and
@@ -73,7 +73,7 @@ none of it.
 
 A workspace grep for `with_graceful_shutdown`, `tokio::signal`, `ctrl_c`, and
 `SIGTERM` over `crates/**/*.rs` returns zero hits outside vendored `node_modules`.
-There is no signal handling in any server binary. The six serve sites, each quoted
+There is no signal handling in any server binary. The five serve sites, each quoted
 from current code:
 
 1. **Trust-control** (`crates/platform/chio-control-plane/src/trust_control/service_runtime/init.rs:34`):
@@ -145,19 +145,7 @@ from current code:
    requests closes it; no post-drain flush is needed at this site. This is still
    the widest exposure because every proxied call crosses that window.
 
-4. **Pheromone relay** (`crates/trust/chio-pheromone-relay/src/service.rs:270`),
-   inside `pub async fn serve(self, listener: tokio::net::TcpListener) -> Result<(), PheromoneRelayError>`
-   (service.rs:256). This site already applies one hygiene layer, a body limit
-   (service.rs:268, `DefaultBodyLimit::max(max_body_bytes)`), but no timeout,
-   concurrency limit, or shutdown:
-
-   ```rust
-   axum::serve(listener, router)
-       .await
-       .map_err(|error| PheromoneRelayError::Http(error.to_string()))
-   ```
-
-5. **Proof-room server** (`crates/products/chio-proof-room/src/server.rs:60`), inside
+4. **Proof-room server** (`crates/products/chio-proof-room/src/server.rs:60`), inside
    `pub async fn serve_proof_room(config: ProofRoomServeConfig) -> Result<(), ProofRoomError>`
    (server.rs:48), reached from `proof-room/src/main.rs:14`:
 
@@ -167,7 +155,7 @@ from current code:
        .map_err(ProofRoomError::Serve)
    ```
 
-6. **Proof serve (CLI)** (`crates/products/chio-cli/src/cli/dispatch/proof/serve.rs:87`),
+5. **Proof serve (CLI)** (`crates/products/chio-cli/src/cli/dispatch/proof/serve.rs:87`),
    inside `serve_proof_bundle`. Note this site runs on a current-thread runtime built
    with `.enable_all()` (serve.rs:65-68), so the signal driver is available:
 
@@ -192,7 +180,7 @@ Supporting facts for the design:
   `Ok` is already in WAL; the actor queue holds only receipts belonging to
   still-in-flight requests, and the drain is the primary F61 fix. The post-drain
   flush is the verification backstop: it proves the queue is empty and surfaces
-  any pending writer error loudly. Second, in the six serve processes this store
+  any pending writer error loudly. Second, in the five serve processes this store
   is held by the MCP edge's per-session kernels
   (`session_core/factory.rs:88-95` builds each session kernel and
   `configure_receipt_store` at `chio-control-plane/src/lib.rs:388` installs
@@ -213,19 +201,16 @@ Supporting facts for the design:
   serve-site crate uses `tokio = { workspace = true }` (the `full` feature set, which
   includes `signal`) and `axum = "0.8"`. The building blocks exist; nothing new is
   vendored.
-- The only in-repo unit files are the two pheromone-relay units
-  (`docs/release/chio-pheromone-relay/systemd/chio-pheromone-relay.service`), which
-  carry `Restart=on-failure` and sandboxing but no `MemoryMax`, `OOMScoreAdjust`,
-  `LimitNOFILE`, or `TimeoutStopSec`. Trust-control and the MCP edge are started as
-  bare foreground processes in the runbook (`docs/release/OPERATIONS_RUNBOOK.md:107-121,133-148`).
+- The repository carries no systemd unit files for the serve sites. Trust-control
+  and the MCP edge are started as bare foreground processes in the runbook (`docs/release/OPERATIONS_RUNBOOK.md:107-121,133-148`).
 
 ## Design
 
 ### 1. New crate: `chio-http-serve`
 
 A single small leaf crate, `crates/protocol/chio-http-serve`, holds the shared
-helper so all six sites (which span the `platform`, `protocol`, `products`, and
-`trust` groups) can depend on it without a cycle. It depends only on `tokio`
+helper so all five sites (which span the `platform`, `protocol`, and `products`
+groups) can depend on it without a cycle. It depends only on `tokio`
 (`signal`, `rt`, `macros`, `sync`, `time`), `axum` (`0.8`), `tower` (`util`,
 `limit`, `load-shed`), `tower-http` (`0.6`, `timeout`, `limit`), `tracing`, and
 `thiserror`. Because it centralizes the tower features, the call sites do not add
@@ -606,8 +591,8 @@ proof-room is read-only static serving).
    error as a loud, non-zero exit. Meaningful only at the MCP edge, which flushes
    each live session kernel's store through the new
    `ChioKernel::flush_receipt_writes_with_timeout` passthrough by iterating the
-   session ledger; a no-op at api-protect and the relay (their local rusqlite
-   stores write synchronously inside handlers, so the drain in step 4 is the
+   session ledger; a no-op at api-protect (its local rusqlite
+   store writes synchronously inside handlers, so the drain in step 4 is the
    whole fix) and at the read-only proof servers.
 6. **Stop background loops.** Loops that hold a `subscribe()` receiver (session
    reaper at http_service.rs:203, cluster sync at init.rs:26, RFC-0001's checkpoint
@@ -663,35 +648,29 @@ passthrough on each session kernel, joining the per-session errors into one
 | Trust-control | `serve_async` (init.rs:34) | cluster sync (init.rs:26) | no-op (per-handler synchronous writes) |
 | MCP edge | `serve_http_async` (http_service.rs:249) | session reaper (http_service.rs:203) | per-session kernel store flush (new `ChioKernel` passthrough) |
 | API-protect | `run_with_observer` (state.rs:323) | none | no-op (synchronous local store; drain completes in-flight writes) |
-| Pheromone relay | `serve` (service.rs:270) | none | no-op (synchronous rusqlite relay store) |
 | Proof-room | `serve_proof_room` (server.rs:60) | none | no-op (read-only) |
 | Proof serve (CLI) | `serve_proof_bundle` (serve.rs:87) | none | no-op (read-only) |
 
 The trust-control router already funnels through `build_router`, so
 `apply_server_hygiene(build_router(state), &cfg)` in `serve_async` closes F11 in one
 edit. Its `ServeHygieneConfig` sets `max_body_bytes: Some(1 * 1024 * 1024)` (no
-route-local limit exists today) and `max_connections: Some(2048)`. The pheromone
-relay keeps its existing `DefaultBodyLimit` (leave `max_body_bytes: None`) and gains
-the timeout, concurrency, and shutdown layers.
+route-local limit exists today) and `max_connections: Some(2048)`.
 
 ### 8. Deployment units and OS guidance (F63)
 
 The drain work of F61 is only reachable if the supervisor allows a grace window, so
-this RFC ships two new reference units and hardens the existing relay unit for the
-drain, cross-referencing RFC-0004 for the memory and overcommit directives.
+this RFC ships two reference units sized for the drain, cross-referencing RFC-0004 for the memory and overcommit directives.
 
 - New `chio-trust-control.service` and `chio-mcp-edge.service` reference
   units (now maintained under `deploy/reference-runtime/systemd/`), each with:
   - `Type=simple`, dedicated `User`/`Group`, `StateDirectory`,
-    `ConfigurationDirectory`, and the same `NoNewPrivileges` / `ProtectSystem=strict`
-    sandboxing as the relay unit.
+    `ConfigurationDirectory`, and `NoNewPrivileges` / `ProtectSystem=strict`
+    sandboxing.
   - `Restart=on-failure`, `RestartSec=5s` (closes the "no auto-restart" half of F63).
   - `KillSignal=SIGTERM` (systemd's default, made explicit) so the drain path runs.
   - `TimeoutStopSec=35s`, chosen as `drain_timeout` (25s) plus flush and margin, so
     systemd's escalation to SIGKILL happens strictly after the bounded drain can
     finish, not during it. This is the unit-level counterpart of `drain_timeout`.
-- The relay unit gains `TimeoutStopSec=35s` and `KillSignal=SIGTERM` for the same
-  reason.
 - Memory and OOM directives (`MemoryMax`, `MemoryHigh`, `OOMScoreAdjust`,
   `LimitNOFILE`, `LimitAS`, and `vm.overcommit_memory`) are specified once in RFC-0004
   section 5 ("Per-process RSS ceiling wired to cgroup MemoryMax", RFC-0004:612-651)
@@ -708,16 +687,16 @@ drain, cross-referencing RFC-0004 for the memory and overcommit directives.
 
 ### Crates, LOC, and CI-tier placement
 
-One new crate; the rest are edits at the six serve sites plus doc and unit files. No
+One new crate; the rest are edits at the five serve sites plus doc and unit files. No
 source changes to signed payloads.
 
 | Area | Files | Rough LOC |
 | --- | --- | --- |
 | New `chio-http-serve` (signal, controller, hygiene, listener cap, drain) | `crates/protocol/chio-http-serve/src/lib.rs` + `Cargo.toml` | ~320 |
 | `ChioKernel::flush_receipt_writes_with_timeout` passthrough (public, delegates to `with_receipt_store`) | `chio-kernel/src/kernel/construction.rs` | ~15 |
-| Six serve-site rewires (MCP edge also gains the session-ledger flush hook) | init.rs, http_service.rs, state.rs, service.rs, server.rs, serve.rs | ~30 each, ~180 |
+| Five serve-site rewires (MCP edge also gains the session-ledger flush hook) | init.rs, http_service.rs, state.rs, server.rs, serve.rs | ~30 each, ~150 |
 | Trust-control hygiene config wiring | `service_runtime/init.rs`, `config_and_public.rs` | ~40 |
-| Systemd units + runbook | `deploy/reference-runtime/systemd/*.service`, relay unit, OPERATIONS_RUNBOOK.md | ~120 |
+| Systemd units + runbook | `deploy/reference-runtime/systemd/*.service`, OPERATIONS_RUNBOOK.md | ~120 |
 
 CI tiers: the crate's unit and property tests run on the PR gate; the loom test on
 the watch/drain ordering runs nightly; the SIGTERM soak and the drain-under-load
@@ -751,7 +730,7 @@ serve site.
   instead of resetting connections.
 - The request timeout (30s) is a deliberate, safe change: a request that already
   exceeds 30s today is a latent hang; under RFC-0001 budgets it would already have
-  been denied. Sites with legitimately long-lived streams (none of the six serve a
+  been denied. Sites with legitimately long-lived streams (none of the five serve a
   long-poll on the mediation path) would set `request_timeout: None`.
 - The connection cap and concurrency limit default to generous values (2048 / 1024)
   that no current single-tenant deployment approaches; they are backstops, not tuning
@@ -759,7 +738,7 @@ serve site.
 - Staged rollout: (1) land `chio-http-serve` with tests; (2) rewire the two
   highest-value receipt sites first (api-protect, MCP edge) so the F61 loss window
   closes where it is widest; (3) rewire trust-control, adding the F11 hygiene stack;
-  (4) rewire the two proof servers and the relay; (5) ship the systemd units and the
+  (4) rewire the two proof servers; (5) ship the systemd units and the
   runbook change (F63). Each step is independently shippable and reversible.
 - The `readiness` flip is wired as `None` until F59 lands, so no ordering dependency
   is created.
@@ -802,9 +781,9 @@ Soak and chaos (weekly, PLAN-load-chaos program):
 
 ## Acceptance criteria
 
-- Every one of the six `axum::serve` sites installs a shutdown handler and drains
+- Every one of the five `axum::serve` sites installs a shutdown handler and drains
   in-flight requests on SIGTERM within `drain_timeout`; a workspace grep for
-  `with_graceful_shutdown` returns six hits.
+  `with_graceful_shutdown` returns five hits.
 - Under rolling SIGTERM at steady load, no executed tool-call side effect is left
   without a persisted receipt (F61 closed): in-flight requests complete their
   synchronous or commit-acknowledged receipt writes during the drain, and the MCP
@@ -841,11 +820,10 @@ Soak and chaos (weekly, PLAN-load-chaos program):
   period >= `TimeoutStopSec`" contract explicit; a shorter grace is an operator
   misconfiguration, not a code defect.
 - **One shared crate vs per-site handlers.** A per-site inline handler was rejected: it
-  is exactly the copy-paste that produced six divergent serve sites and would drift
+  is exactly the copy-paste that produced five divergent serve sites and would drift
   again. Folding the helper into the existing `chio-tower` crate was rejected because
-  `chio-tower` carries the kernel-service stack that pheromone-relay and the proof
-  servers do not want to pull in, and because pheromone-relay already avoids a
-  transport dependency to dodge a cycle; a dedicated leaf crate has no such risk.
+  `chio-tower` carries the kernel-service stack that the proof servers do not want
+  to pull in; a dedicated leaf crate has no such risk.
 - **Latency and throughput.** The layer stack adds a timer registration and a semaphore
   acquire per request, both negligible; load-shed adds no steady-state cost below the
   limit. The drain path runs only at shutdown. Net effect on the hot path is

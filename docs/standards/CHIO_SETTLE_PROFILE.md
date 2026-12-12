@@ -40,9 +40,6 @@ runtime example at `docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json`.
 - tiered finality and dispute-window policy over chain confirmations, with
   explicit recovery actions for confirmation wait, dispute wait, reorg retry,
   refund, and manual review
-- projection of observed chain state back into
-  `chio.web3-settlement-execution-receipt.v1` without mutating prior signed Chio
-  truth
 - one persistent Ganache runtime-devnet harness that qualifies the full local
   EVM lane end to end
 - one generated end-to-end qualification bundle under

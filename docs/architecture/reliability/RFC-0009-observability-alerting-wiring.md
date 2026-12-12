@@ -220,22 +220,7 @@ labels.
 the endpoint test and the re-export. The api-protect router lists every route and
 has no metrics route (`crates/products/chio-api-protect/src/proxy/router.rs:3-65`:
 `/chio/evaluate`, `/chio/verify`, `/chio/health`, capability/receipt routes,
-`/{*path}` catch-all). The only production surface that mounts a metrics route is
-the pheromone relay, which is the model to generalize
-(`crates/trust/chio-pheromone-relay/src/service.rs`):
-
-```rust
-// service.rs serve():
-let router = Router::new()
-    // ...
-    .route(PHEROMONE_RELAY_OBSERVABILITY_PATH, get(handle_observability))
-    .route(PHEROMONE_RELAY_METRICS_PATH, get(handle_metrics))
-    // ...
-```
-
-and it composes process-global families through an optional hook
-(`service.rs:204-246`: `ExtraMetricsHook`, whose Prometheus output
-`handle_metrics` appends to the relay `/metrics` body). The deploy manifests
+`/{*path}` catch-all). No production surface mounts a metrics route. The deploy manifests
 (`deploy/cloud-run/service.yaml`, `deploy/ecs/task-definition.json`,
 `deploy/azure/container-app.bicep`) contain no scrape annotation or port.
 
@@ -373,8 +358,8 @@ gate in the test plan):
    the backstop on a healthy deployment.
 3. One producer per family, colocated with the truth. Each crate that owns a
    truth source owns the emission and a `render_*_prometheus()` function over its
-   process-global state, following `chio-http-core::render_http_core_metrics_prometheus`
-   and the pheromone relay's `ExtraMetricsHook`. Serving surfaces compose these;
+   process-global state, following `chio-http-core::render_http_core_metrics_prometheus`.
+   Serving surfaces compose these;
    they never fabricate values (the ADR-0009 isolation boundary is preserved,
    because the SIEM emission stays inside `chio-siem`, guard emission inside the
    guard backend, and so on).
@@ -529,7 +514,7 @@ Replace the placeholder renderer in
 
 ### D. Mount a scrape endpoint on every serving surface (F58)
 
-Generalize the pheromone-relay pattern. Add a shared composition helper in
+Add a shared composition helper in
 `chio-http-core` (or a thin `chio-serving-metrics` module) that concatenates the
 registered `render_*_prometheus()` bodies (the kernel's
 `render_guard_metrics_prometheus`, the edge's
@@ -881,8 +866,7 @@ Conformance gate (PR gate), extending
   a driven non-zero sample from a production emission path. This is the gate that
   would have caught F57/F77: a registered, alert-referenced family with no
   producer fails the build. The existing gate covers receipt_write,
-  guard_evaluations, decision latency, anchor, federation hop, pool, and iroh
-  transport; this adds the eight alert-pack families and the seven guard families.
+  guard_evaluations, decision latency, anchor, federation hop, and pool; this adds the eight alert-pack families and the seven guard families.
 - Scrape gate. Boot each production router (api-protect, trust-control,
   mcp-remote) and assert `GET /metrics` returns a body containing the families
   the rule pack consumes. Name: `production_routers_serve_rule_pack_families`.

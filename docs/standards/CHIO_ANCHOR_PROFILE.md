@@ -42,7 +42,7 @@ runtime example at `docs/standards/CHIO_ANCHOR_RUNTIME_REPORT_EXAMPLE.json`.
   verification over the built-in Memo program
 - one shared proof-bundle normalization lane spanning the primary EVM proof and
   optional Bitcoin or Solana secondary evidence: a bundle requires a
-  `chio.anchor-inclusion-proof.v1` primary proof carrying its on-chain anchor;
+  primary EVM inclusion proof carrying its on-chain anchor;
   Bitcoin linkage is validated against the declared super-root digest instead
   of metadata presence alone
 - canonical anchor-proof projection only from durable Chio evidence bundles

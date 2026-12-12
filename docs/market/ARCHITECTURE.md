@@ -124,7 +124,6 @@ Schema ids in the program (registration path in section 7):
 | `chio.finding.settlement-release.v1` | settlement-authority receipt binding delivery inclusion to one escrow release | conditional; ships only with cross-organization escrow |
 | `chio.finding.pool-allocation.v1` | authority-signed pool companion binding one exact unsigned pool digest, qualified-ledger domain and concrete store binding, purchaser, currency, amount, nonce, and validity window | implemented and registered |
 | `chio.finding.rederivation-quote.v1` | optional signed producer estimate for an exact context/recipe and currency | not shipped; future only if authenticated quotes ship |
-| `chio.marketplace.bid-request.v1` etc. | purchase handshake | reuse unchanged (`crates/economy/chio-open-market/src/bidding.rs:33-42`) |
 
 ### 4.1 `chio.finding.v1`
 
@@ -1067,23 +1066,6 @@ Finding-scoped profile would recreate a hash cycle and is invalid in v1.
    an existing destination do not consume another slot. A broader profile
    needs a globally committed replay-safe batched allocation and may not
    truncate victims.
-9. The seller may publish a fully admitted pheromone hint. Indicator JSON alone is
-   not a deposit: its subject/namespace, listing scope, signer/passport,
-   severity, confidence, decay, nonce, subject-class policy, and cost must
-   verify, and a buyer always re-resolves the current admission before buying.
-
-The hint convention fixes subject `finding_listing_hint`, namespace
-`dev.chio.cognition-market`, severity `medium`, confidence `0.75`, a 3,600
-second half-life, evaporation floor `0.01`, one configured treaty, and a
-non-empty nonce. Its strict indicator binds the Finding id, listing id,
-current signed listing-envelope digest, current admission-envelope digest,
-and `finding:<finding_id>` capability scope. Receiver policy requires the
-exact non-destructive `SubjectClassPolicy`, a signed passport/deposit, real
-scarcity and replay admission, and an observation-cost commitment in the
-protocol unit below the configured cap. A positive deposit remains a
-discovery hint: the buyer re-verifies the current namespace-owned listing,
-pricing signature, and full venue admission bundle, and the hint grants no
-purchase authority.
 
 ### F2. Discover and verify (buyer, pre-purchase, no payment yet)
 
@@ -1555,8 +1537,7 @@ Evidence and passport exchange ride the bilateral evidence-share surfaces
 operator-visibility caveat (threat model O1/T1) applies; TEE-tier kernels are
 only a mitigation under a separately qualified measured-runtime profile.
 Current TDX verification and the injected boot verifier port do not by
-themselves establish that profile. Transport-level federation remains bounded to what ships
-(ADR-0014 defers mesh transport to Year-2).
+themselves establish that profile.
 
 ## 6. Kernel enforcement points (delivery contract)
 
@@ -2043,10 +2024,7 @@ New surfaces (wedge scope, all following the same pattern):
   The key shape is reusable (`RevocationKey{ subject_id, epoch_nonce }`,
   `SubjectId(String)`, `chio-revocation-oracle/src/api.rs:28,70`), but the
   signed root and proof types are new and domain-separated as required by
-  4.4. HTTP is the pragmatic wedge transport; the federation gossip/iroh lanes
-  (`chio-federation/src/revocation_gossip.rs`,
-  `chio-federation-transport-iroh/src/lanes/revocation.rs`) are the
-  cross-org distribution path later.
+  4.4. HTTP is the wedge transport.
 - Challenge submission and signed outcome publication extend the existing
   open-market penalty surfaces (`OPEN_MARKET_*` routes). Enforcement maps to
   the already-shipped `FraudulentListing` abuse class through the exact

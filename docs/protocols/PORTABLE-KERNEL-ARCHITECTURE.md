@@ -398,14 +398,6 @@ pub fn verify_capability(
     trusted_issuers: &[PublicKey],
     clock: &dyn Clock,
 ) -> Result<VerifiedCapability, CapabilityError>;
-
-/// TODO(pq-code): removed at the cutover. `chio.portable-agent-passport.v1`
-/// has no role, and a verifier refuses it.
-pub fn verify_passport(
-    envelope_bytes: &[u8],
-    authority_keys: &[PublicKey],
-    clock: &dyn Clock,
-) -> Result<VerifiedPassport, VerifyError>;
 ```
 
 Each of these has floor/context variants (`evaluate_with_full_floor`,

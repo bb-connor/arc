@@ -4,7 +4,7 @@
 - Decision owner: trust and federation lane
 - Companion evaluation: [../research/radicle/EVALUATION.md](../research/radicle/EVALUATION.md)
 - Companion spec (deferred, build only if triggered): [../research/radicle/CARRIER-SPEC.md](../research/radicle/CARRIER-SPEC.md)
-- Related: ADR-0014 (iroh federation transport), ADR-0008 (checkpoint trigger strategy), `spec/PROTOCOL.md` section 6.5
+- Related: ADR-0008 (checkpoint trigger strategy), `spec/PROTOCOL.md` section 6.5
 - Supersedes: nothing
 
 > **Superseded in part by the chio-pq-1 cutover; see [spec/CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md).** The crypto floor is deleted. Radicle stays a carrier, never an authority, because its node keys are Ed25519: they are outside Chio's suite. ML-DSA-44 witness cosignatures are not accepted; Chio signatures are ML-DSA-87 only, and checkpoint heads are sealed with SLH-DSA-SHA2-256s.
@@ -79,7 +79,7 @@ normative and not subject to revision inside a carrier implementation:
 - **Withholding degrades to denial.** A stale head denies past the freshness
   window. Unavailability is never a silent accept.
 - **Sibling adapter, no surgery.** `chio-kernel` and `chio-federation` are not
-  modified, mirroring the seam ADR-0014 established for iroh.
+  modified.
 
 ## Rationale
 
@@ -133,13 +133,6 @@ deliberately does not.
 
 **Rejected alternatives.**
 
-- *Radicle as a replacement for the iroh federation transport.* Three of four
-  federation lanes do not fit: bilateral DSSE co-signing is an interactive
-  request/response handshake and Radicle has no RPC, revocation live-push needs
-  latency bounded by the freshness window, and pheromone batches are per-recipient
-  unicast while Radicle's replication unit is a whole repository. Only the
-  archival catch-up lane fits. Adopting it would also lose the accept-time
-  `EndpointHooks` admission gate and inherit a second issuer-signed directory.
 - *Radicle Collaborative Objects for the checkpoint chain.* A CRDT converges
   divergent writes; fork detection requires conflicts to survive. The
   experiment confirmed COBs surface conflicts automatically in merged state,

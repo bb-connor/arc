@@ -330,7 +330,7 @@ Each mode mirrors the in-production STS consensus contract.
 **Coverage:** signal ingest, detection, investigation, correlation,
 durable memory, status publication, decoy operation, listing browse.
 
-**Required artefacts:** signed pheromone deposits or signed listings only.
+**Required artefacts:** signed listings only.
 Receipts are emitted but no governance receipt is required.
 
 **Forbidden actions:** any action whose `destructive` flag is `true`;
@@ -400,21 +400,21 @@ of the three) a `consistency_anchor`.
 
 ### 4.1 `crdt-commutative`
 
-**Qualifying classes:** observations and deposits whose merge operation
-is commutative and absorbs divergence: pheromone deposits, IOC listings,
-status updates, advisory findings, public credential listings.
+**Qualifying classes:** observations and listings whose merge operation
+is commutative and absorbs divergence: IOC listings, status updates,
+advisory findings, public credential listings.
 
 **Signature shape:** bilateral tree under
 [../crates/trust/chio-federation/src/bilateral.rs](../crates/trust/chio-federation/src/bilateral.rs).
 No anchor field is required.
 
 **Divergent co-sign handling:** convergence is automatic on reconnect.
-A↔B and B↔C signing different deposits at overlapping windows is
-expected and well-defined: both deposits enter the substrate and decay
-or get evicted independently.
+A↔B and B↔C signing different listings at overlapping windows is
+expected and well-defined: both listings enter the receiver's state and
+expire or get evicted independently.
 
 **Residual:** none for the merge property itself; reputation weighting
-of conflicting deposits is the receiver's local concern.
+of conflicting listings is the receiver's local concern.
 
 ### 4.2 `totally-ordered`
 
@@ -523,16 +523,6 @@ Signature blocks are elided for brevity.
     "on_alias_conflict": "refuse"
   },
   "action_classes": [
-    {
-      "id": "whisker.pheromone_deposit",
-      "title": "Whisker pheromone deposit",
-      "mode": "observation",
-      "destructive": false,
-      "cross_org_visibility": "treaty_only",
-      "evidence_required": ["listing"],
-      "co_sign": "none",
-      "consistency_model": "crdt-commutative"
-    },
     {
       "id": "stalker.investigation_publish",
       "title": "Stalker investigation finding",
@@ -1196,7 +1186,7 @@ finding code extension.
 | `ladder.intersection_empty` | Section 6 reconciliation produced no class for the requested treaty scope. |
 | `ladder.amendment_downgrade_unsigned` | An amendment downgrades an action class without co-signature from every active peer (section 8). |
 | `ladder.amendment_stale` | An amendment references a `prior_manifest_sha256` that is no longer current at any active peer. |
-| `ladder.consistency_class_mismatch` | An action class is declared with a `consistency_model` incompatible with the substrate it targets (e.g. a pheromone-deposit class declared `totally-ordered` or `quorum-required`; per `spec/CHIO_PHEROMONE.md` introduction, pheromones are intrinsically `crdt-commutative`). |
+| `ladder.consistency_class_mismatch` | An action class is declared with a `consistency_model` incompatible with the substrate it targets (e.g. an IOC-listing class declared `totally-ordered` or `quorum-required`; section 4.1 defines IOC listings as `crdt-commutative`). |
 
 Implementations SHOULD surface these codes verbatim in the
 `GenericGovernanceFinding.code_extension` field so a third party can
@@ -1303,8 +1293,6 @@ verifiable.
 
 ## 9. Open Items
 
-- The `chio-pheromone` substrate spec is the sibling gating spec;
-  pheromone-deposit action classes pin to its wire format.
 - A `ladder.dispute_resolution` workflow that turns a section 7 finding
   into an actionable `GenericGovernanceCaseEvaluation` with named
   remediation steps.

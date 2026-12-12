@@ -190,7 +190,7 @@ Gate 0 exists so that parallel lanes do not collide. Everything a lane builds ag
 | **CT-SETTLE** | The settlement composition rule (#1174 decision 4, spec 9 rules M7a, M7b, M11a, R-9-05), implemented on #1160's paged startup sweep (D1, decided 2026-10-09). Details below the table. |
 | **CT-COOP** | The **partner card**: org DID, trust-control URL, authority key history, receipt-signer keys, status resolve URL. Issuer-signed passport lifecycle status. DPoP possession for federated grants at the door (D6, decided 2026-10-09). The evidence trust-anchor format. |
 | **CT-CTRL** | OpenAPI for trust-control and the `chio api protect` sidecar. Per-route principals in place of one shared service token. The KSPEC-08 stop routes. |
-| **CT-CROSS** | The cross-org transport for co-signing and bilateral delivery: HTTPS with mTLS or signed bodies by default; iroh as an optional lane with self-hosted relays (D4, decided 2026-10-09). |
+| **CT-CROSS** | The cross-org transport for co-signing and bilateral delivery: HTTPS with mTLS or signed bodies (D4, decided 2026-10-09). |
 | **CT-REL** | The release channel. Details below the table. |
 | **CT-WIRE** | The freeze list for the preview window: receipt, capability, passport, challenge, issuance, evidence and co-sign bytes (which co-sign bytes: D18); process ABI v4; `chio.work.v1`. The preview version number is D20. |
 
@@ -295,7 +295,7 @@ Each lane is a ladder of rungs. Each rung (and Lane REC as a whole) states one r
 | --- | --- | --- |
 | α | Execution evidence and checked output: the tool-outcome store and terminal-path hunks. The core conflicts with #1160 are spread across α, δ (funded work and payment) and ζ (security) by path, so α does not carry most of them. Drops #1173's own sweep edit in favour of #1160's classifier. | Right after Gate 0 |
 | β | WORK-D1 dynamic delegation, WORK-S1 swarm evolution, A2A v1 edge | Right after Gate 0 (1 conflict) |
-| γ | Federation, bilateral DSSE, iroh lanes, treaty runtime-core | After α and β; needed for the remote co-signer |
+| γ | Federation, bilateral DSSE, treaty runtime-core | After α and β; needed for the remote co-signer |
 | c | WORK specs and plans, including `docs/research/work-abstraction/`, with the corrections below | Before WORK-W1.0, which builds on these plans and writes its inventory into that directory |
 | d | Paper and research documents, plus research code | Separate docs PR |
 | δ | Unknown-payment release, capture waiver, journal overlay, funded work | After CT-SETTLE; off the success-test path |
@@ -679,7 +679,7 @@ None of these depended on #1160, which is now on main. Status is as of main `b6a
 | U6 | **Done.** [`backbay-labs/chio-bridge#3`](https://github.com/backbay-labs/chio-bridge/issues/3): `approval-decide` binds both approval IDs and the verified decision to the operator's request before retaining a response. A matching signed denial cannot activate a resumed action. [Implementation and regression tests](https://github.com/backbay-labs/chio-bridge/pull/4). REL-3 publication remains open. |
 | U7 | **Recruiting:** a named owner, trial terms and legal groundwork. |
 | U8 | **IETF -00:** decide whether to submit by the cutoff (section 10). If it is submitted, the draft states multi-hop issuance as same organization only: steps 6 and 7 of its Delegated Issuance section require the delegation policy signer to be both the imported share signer and a key the issuing authority trusts. The one-link limit in its Chain Binding section stays stated as a profile limit. |
-| U9 | **CT-CROSS:** decided on 2026-10-09 (D4). Draft the contract early, because the free iroh relays end (section 10). |
+| U9 | **CT-CROSS:** decided on 2026-10-09 (D4). Draft the contract early. |
 | U10 | **Notices done.** Deprecation notices are in `docs/install/README.md`, `CHANGELOG.md` and the `chio-sdk-python` README. The live website installer, the GitHub `v0.1.0` release and the npm, PyPI and crates.io packages are outside this repository and are replaced at G1 (REL-1). |
 
 ## 7. PR dispositions
@@ -735,7 +735,7 @@ None of these depended on #1160, which is now on main. Status is as of main `b6a
 | D1 | Settlement composition | Adopt #1174 decision 4 on #1160's sweep (CT-SETTLE). | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes CT-SETTLE; also gates the REC re-scope and the WORK slice δ. | Gate 0, REC, WORK slice δ |
 | D2 | Signer-rotation rule | Sign with the current key and bind the original identity, uniformly across finalization, release and waiver. Today #1160 quarantines, #1179 re-signs and #1173 refuses. | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes the CT-SETTLE rotation rule. Open sub-question, to be settled inside CT-SETTLE: whether a finalization under a rotated signer may deliver output, or only withhold it (#1179). | Gate 0, REC |
 | D3 | Schema allocation | Landing order under the ledger lock; symbolic names on branches. | **Decided 2026-10-09:** the owner accepted the recommendation. The ledger lock goes live as policy. | Gate 0 |
-| D4 | Cross-org transport | Default to HTTPS with mTLS or signed bodies, which fits outside teams' firewalls and operations. iroh stays an optional lane with self-hosted relays. | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes CT-CROSS. | Gate 0, COOP-3, WORK-W2.2 |
+| D4 | Cross-org transport | HTTPS with mTLS or signed bodies, which fits outside teams' firewalls and operations. | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes CT-CROSS. | Gate 0, COOP-3, WORK-W2.2 |
 | D5 | Unpaid work agreement | Add an unpaid `Agreement` variant to `chio.work.v1`. | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes the CT-WORK `Agreement` variant. | Gate 0 |
 | D6 | Holder possession | Require DPoP for federated grants at the door. | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes the CT-COOP DPoP profile; COOP-2 implements it. | Gate 0, COOP-2 |
 | D7 | Canonical repositories | `bb-connor/arc` is the development repo; `backbay-labs/chio` is the distribution mirror, synced on every tag. | **Decided 2026-10-09:** the owner accepted the recommendation. Freezes the CT-REL repos; the REL-1 mirror sync assumes it. | Gate 0, REL-1 |
@@ -824,7 +824,6 @@ These are fixed facts, not projections.
 | 2026-11-02 | IETF -00 submission cutoff |
 | 2026-11-09 | KubeCon North America co-located Agentics Day, Salt Lake City |
 | 2026-11-14 to 15 | IETF 127 hackathon, San Francisco |
-| 2026-12-31 | n0's free public iroh relays end (ADR-0014) |
 | 2027-03-14 to 18 | NVIDIA GTC 2027, San Jose |
 | 2027-03-15 to 18 | KubeCon Europe, Barcelona |
 | 2027-03-26 | Program review: the success test |

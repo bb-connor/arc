@@ -15,8 +15,6 @@ Chio now ships one CCIP message family with these properties:
 - the source and destination chains must be distinct and explicitly pinned
 - the router address, payload size ceiling, execution gas ceiling, and
   expected latency are configured per lane
-- the message payload is derived from one canonical
-  `chio.web3-settlement-execution-receipt.v1`
 - delivery is accepted only if the destination chain and payload hash match
   the prepared message exactly
 - duplicate delivery is suppressed fail closed

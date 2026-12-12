@@ -14,7 +14,7 @@ Related docs: [../GAP_ANALYSIS.md](../GAP_ANALYSIS.md) (G4, G5), `formal/MAPPING
 ## Motivation and evidence
 
 - The deferral is explicit and machine-adjacent. `formal/proof-manifest.toml` L177-198: `RevocationFreshness` (~L344 of the TLA file) constrains `rev_epoch[a][c] < clock` against a SINGLE shared clock variable; it "does NOT model multiple gossip peers, vector-clock-ordered delivery, or any other cross-peer ordering primitive". The manifest anchor `m04_p5_t5_assumptions_decision = "ASSUME-NETWORK-TRANSPORT-unchanged"` (L197) is the open item this plan closes.
-- The assumption just became load-bearing. The iroh federation transport crate (`chio-federation-transport-iroh`, transport-only seam, 4 lanes) landed as launch scope (PR #960), so revocation roots now actually cross a real network between kernels. An unbounded staleness window between a revoke at authority A and observation at authority B is now a production security property, not a modeling nicety.
+- The assumption is load-bearing. Revocation roots cross a real network between federated kernels. An unbounded staleness window between a revoke at authority A and observation at authority B is a production security property, not a modeling nicety.
 - The existing model cannot express the failure modes the assumption covers. Verified in `formal/tla/RevocationPropagation.tla` this session: `Propagate(m)` (L209-216) consumes each message exactly once from the unordered `pending` set, so duplication is unrepresentable; `WF_vars(PropagateAny)` (L283-286) forces eventual delivery, so loss is unrepresentable; `clock` is one shared integer (L136), so skew is unrepresentable; there are no partitions.
 - The local model's `RevocationEventuallySeen` property relies on model-only `WF_vars(PropagateAny)`. `formal/MAPPING.md` records that boundary and states that `ASSUME-NETWORK-TRANSPORT` remains audited without promising delivery. A distributed model must replace this model-only condition with a registered operational fairness assumption before narrowing the transport boundary.
 - The operational mitigation is real but informal. Signer pinning in `crates/trust/chio-federation/src/revocation_gossip.rs` is named by the manifest as the current mitigation; the model makes invalid-frame rejection explicit and states convergence only under registered weak fairness.
@@ -72,7 +72,7 @@ when its epoch does not exceed the genuine origin epoch.
 | --- | --- | --- |
 | oracle epoch tick -> `enqueue_signed_root` (L295) | `QueueRoot(o)` | per-peer coalescing: queued epochs below the current origin epoch are discarded; only the max survives |
 | `flush_batches_at` (L323) | `Send(o, b)` | moves the queued max epoch into `chan[o][b]` (increment) |
-| transport (iroh lanes) | `Duplicate(f)`, `Lose(f)`, delivery choice | bag increment; bag decrement; delivery picks any in-flight frame (reordering is inherent) |
+| transport | `Duplicate(f)`, `Lose(f)`, delivery choice | bag increment; bag decrement; delivery picks any in-flight frame (reordering is inherent) |
 | verify + `RevocationView::install_if_newer` (kernel-core) | `Deliver(o, a, e)` | `hwm[a][o]' = max(hwm, e)`; strictly-older frames leave the view unchanged |
 | `RevocationCatchupRequest::new` (L390) + `respond_to_catchup` (L503) + `validate_response` (L459) | `Catchup(a, o, o)` | direct-origin one-shot merge, enabled only when `(a,o)` is not in `part`; justified by the contiguous-suffix, signer-pinning, and never-fabricate contracts |
 | kernel evaluate against local view | `Evaluate(a, c)` | allow only when no revocation is locally observed and the installed root timestamp passes the production wall-clock freshness predicate |
@@ -189,7 +189,7 @@ decision.
   calibrated negative witnesses, and the production ITF projection all fail
   closed.
 - Model-code drift as `revocation_gossip.rs` evolves. Mitigate: MAPPING.md rows are enforced by `scripts/check-mapping.sh` name-grep; the Rust-to-action table names concrete functions so review of a gossip change has a checklist; [FV-A4](FV-A4-mirror-drift-hashes.md) abstraction anchors already force review when the registered gossip items change.
-- Narrowed assumption still too strong for reality (relay outages). The iroh transport runs with n0 relays and DNS-over-HTTPS disabled or self-hosted ([CHIO-PQ-1.md](../../../spec/CHIO-PQ-1.md) section 14), so relay availability is the operator's. Mitigate: the fairness assumption is written as eventually-heal with an operator-declared bound; the model's partition semantics make the degraded mode explicit instead of hidden.
+- Narrowed assumption still too strong for reality (network outages). Network availability between federated kernels is the operator's. Mitigate: the fairness assumption is written as eventually-heal with an operator-declared bound; the model's partition semantics make the degraded mode explicit instead of hidden.
 
 ## Resolved questions
 
@@ -197,7 +197,6 @@ decision.
   production contract has wall-clock units and no evaluation-rate limiter.
 - Catch-up uses a direct-origin one-shot max merge. Explicit request and
   contiguous-response validation remain visible in the production schedule.
-- Pheromone gossip is explicitly out of scope.
 - `RevocationPropagation.tla` remains as the minimal local-gate model.
 
 ## Decisions
@@ -256,7 +255,6 @@ decision.
   gate exercises one pinned origin against the shipped single-snapshot
   `RevocationView`; multi-origin view isolation is not claimed as production
   refinement evidence.
-- The revocation model does not cover pheromone gossip.
 - The small local `RevocationPropagation` model remains in place because it
   cheaply checks the local gate independently of distributed channel state.
 - `ASSUME-GOSSIP-FAIRNESS-PARTITION-BOUND` is registered alongside
