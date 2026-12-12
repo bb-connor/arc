@@ -35,6 +35,7 @@ COMPOSITION_CONTRACTS = {
     "crates/platform/chio-store-sqlite/src/receipt_store/writer_accounting.rs::receipt_commit_channel::native-adapter": "061851d6ae43bd83dde54741e42b54cd334bd87bfa5828bf1c46cfe07b0ea3b2",
     "crates/platform/chio-store-sqlite/src/revocation_store.rs::open::native-adapter": "31c9e18930dfbf95dc0b8665207b02d641b5f7dbffcc7517ceca7e98c13e9d3a",
     "crates/platform/chio-store-sqlite/src/revocation_store.rs::open_replication_source::native-adapter": "ccedd624267fea3e829ccdd86b946b7db1dfe6ac07227558117d5b66e62c81a4",
+    "crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs::unix_now::native-adapter": "91494c0c48923d66db48a9185157148092d438ca84dfdb7adb2ef9044c2bfd1d",
     "crates/platform/chio-store-sqlite/src/serving_owner/relocation.rs::export_for_relocation::native-adapter": "782cdb2b0c8189fe220256713a203a273bcaf735bb1a5cf7b64958d1119dd9e8",
     "crates/platform/chio-store-sqlite/src/serving_owner/relocation.rs::import_relocated::native-adapter": "f0f2c06c007834263426517aef7f35bb0116721a22cd1a1a2262b7749602f6af",
     "crates/platform/chio-store-sqlite/src/serving_owner/relocation.rs::import_relocated_checked::native-adapter": "40ed4ee61ff9b7829089e2ce264bd9910da76fd50ce0cba0f4c089f35efb7d11",

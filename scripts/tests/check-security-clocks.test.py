@@ -157,6 +157,29 @@ class ClockGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source-pinned owners"):
             gate.allowed_sites(root, baseline)
 
+    def test_sqlite_admission_clock_is_bound_to_the_original_fallible_read(self):
+        import json
+        from unittest.mock import patch
+
+        path = "crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs"
+        key = f"{path}::unix_now::native-adapter"
+        baseline = json.loads((root / "scripts/security-clock-inventory.json").read_text())
+        self.assertEqual(gate.allowed_sites(root, baseline)[key], 1)
+        source = (root / path).read_text()
+        self.assertEqual(gate.sites(path, source)[key], 1)
+        changed = source.replace("SystemClock.unix_millis()?.as_secs()", "0")
+        self.assertNotEqual(source, changed)
+        read_text = Path.read_text
+
+        def mutated_read(file, *args, **kwargs):
+            if file == root / path:
+                return changed
+            return read_text(file, *args, **kwargs)
+
+        with patch.object(Path, "read_text", mutated_read):
+            with self.assertRaisesRegex(ValueError, "native composition source changed"):
+                gate.allowed_sites(root, baseline)
+
     def test_native_effect_factory_is_a_bounded_reviewed_composition(self):
         import json
         import shutil
