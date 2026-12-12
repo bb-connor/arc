@@ -29,6 +29,12 @@ The first two use fresh requests against a consumed resource, isolating one reso
 ## 5. Cutover interaction
 `chio-store-sqlite` and `chio-kernel` are rewritten by w3a-0 and the store owner card. This card lands on main first. Those cards rebase onto it and keep the variant. No key or signature change is involved.
 
+### Lock rehearsal
+
+Use the full local chain `fb7b6377cb` → `2fcb23b288` → `7364db9dcc` → `3f4a524c12` when reconciling A8AJ. Each of the four nested locks gains the `chio-kernel` dependency on `chio-errors`. Verdict matrix and Proof Room also gain the local `chio-errors 0.1.0` package. Fuzz and CLI Docker already contained it. W4C reconstructed the original four package lists by reversing those changes alone.
+
+The A8AE-1 combination at tree `6bff09ab55` also adds `chio-api-protect` → `chio-kernel-core` in root and CLI Docker. Preserve both changes. W4C reproduced all six lock hashes from the lead's successful offline locked metadata rehearsal **with Smithy and Hickory patches applied**. That main rehearsal excludes W4i retirement. Keep Hickory out of the pruned cutover graph. Require fresh integrated lock checks and security digest review. The original worker run passed ten commands but failed the aggregate lock gate.
+
 ## 6. Acceptance
 - the four tests pass;
 - record exit codes for `bash scripts/check-chio-live-treaty-buyer-closure.sh --matrix-only` and `--runtime-only`, show the matching PS-TH-15 code and a nonzero executed test count, and distinguish any independent failing rows;

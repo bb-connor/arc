@@ -12,13 +12,17 @@ The only production mount of the iroh crate was the pheromone lane (`dispatch/ph
 - **Docs:** boundary register row 11 is deleted (MASTER-PLAN §7), and §1 and CHIO-PQ-1 §16 name two classical keys. Security-properties rows 24 to 26 close as "no iroh lane exists", pinned by the gate test.
 - **The PR body** lists every removed command, route, example and crate.
 - The cut is in OWNER-QUESTIONS item 19.
-- **QUIC after iroh (register row 18).** On main both reqwest versions in the lock (0.12.28 and 0.13.2) depend on `quinn`, which is reqwest's `http3` feature, enabled by some crate in the graph, likely through iroh-relay. After the deletion, the worker runs `cargo tree -i quinn`. If `quinn` is gone, the PR says so and register row 18 is struck. If it remains, the PR names the crate that enables `http3`, and the steward rules on that crate.
+- **QUIC after iroh (register row 18).** Both main and the pruned root lock retain `quinn 0.11.9` through `reqwest 0.12.28` and `0.13.2`. Neither lock edge proves active HTTP/3. Both cached reqwest manifests include weak optional Quinn feature references. Their HTTP/3 features also require `h3` and `h3-quinn`, absent from the pruned lock. Require the worker's inverse feature tree for the deployment targets and features. Record any active consumer for steward review before closing row 18.
 
 ### Integration evidence required
 
-At `cd7a9815a1`, parsing `Cargo.lock` and `deploy/docker/chio-workspace/Cargo.lock` finds 12 banned package names in each, including the retired transport. The proof-room workspace lock has zero. Require regeneration on the reconciled stack and run `cargo test --locked -p xtask --test no_iroh_package_in_the_lock` against all three. Coordinate W1x on shared paths.
+The parent `cd7a9815a1` still resolves 12 banned names in each of the root and CLI Docker locks. Local child `66d54d13a3` removes the same 127 packages and 744 resolved edges from both. No packages or edges were added and surviving checksums match. Proof Room remains unchanged. W4C found zero banned names in all three child locks. Require the integrated `cargo test --locked -p xtask --test no_iroh_package_in_the_lock` and verify both ban policies. The child has the four bans in `deny.toml` but lacks `ci-gates/pq-bans.toml`. Coordinate W1x on shared paths.
 
-That deletion commit lacks the B3 support file `tests/support/pending_body_freeze.rs` in chio-core-types. On integration remove the peer-auth id from both pending lists and the catalog in one change. Require the W7 SDK negative controls and complete registry parity. Never fabricate a peer-auth body to satisfy generation.
+The child drops only obsolete Vet exemptions for `num_threads 0.1.7` and `postcard-derive 0.2.2`. Lead recorded frozen Vet success. The saved advisory check still failed with 57 findings. All 23 Hickory findings dropped with Iroh, so keep the main-only Hickory update out of this graph. The removed Curve25519 release candidate shared an advisory with retained `curve25519-dalek 4.1.3`.
+
+**Integration hold.** The child has 119 duplicate names against 138 in `scripts/cargo-deny-duplicate-baseline.txt`. Nineteen names leave the duplicate set and four rows shrink (`base16ct`, `der`, `pkcs8`, `spki`). Review the final inventory with the lock owner. Preserve A8AJ and A8AE-1 edges, verify any retained Smithy updates separately and reconcile the security runner digest only on the integrated lock.
+
+The deletion parent lacks the B3 support file `tests/support/pending_body_freeze.rs` in chio-core-types. On integration remove the peer-auth id from both pending lists and the catalog in one change. Require the W7 SDK negative controls and complete registry parity. Never fabricate a peer-auth body to satisfy generation.
 
 ## Archived design, superseded in full
 
