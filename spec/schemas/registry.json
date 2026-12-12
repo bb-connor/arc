@@ -2571,6 +2571,7 @@
     },
     {
       "schema": "chio.channel.reservation.v1",
+      "kind": "unsigned-body",
       "artifactKind": "channel_reservation",
       "introducedBy": "micro-escrow-channels-v1",
       "schemaFile": "spec/schemas/chio-economy/channel-reservation.v1.json",
