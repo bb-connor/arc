@@ -301,6 +301,9 @@ pub mod loopback {
 /// Explicitly injected clocks for runtime fixtures.
 pub mod clock;
 
+/// Run test bodies on a thread with a large stack.
+pub mod stack;
+
 /// Raw-input decoders used only by tests stay under `test_support/`, which the
 /// trust-boundary census treats as test code.
 #[path = "test_support/duplicate_keys.rs"]

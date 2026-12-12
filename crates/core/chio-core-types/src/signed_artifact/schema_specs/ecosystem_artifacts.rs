@@ -780,5 +780,5 @@ const fn signing_wrapper(
     schema: &'static str,
     artifact_kind: &'static str,
 ) -> SignedArtifactSchemaSpec {
-    (schema, Some((artifact_kind, "signing-wrapper-v1")))
+    (schema, Some((artifact_kind, "signing-wrapper-v2")))
 }

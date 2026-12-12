@@ -1,6 +1,6 @@
 //! Domain-separated product evidence uses the common canonical authority frame.
 use super::authority::{invalid, signed_authority};
-use crate::{Keypair, PublicKey, Result, Signature, SigningBackend};
+use crate::{PublicKey, Result, Signature};
 use chio_security_types::recovery::{
     PolicyDeploymentChangeV1, RecoverySetupProbeV1, RecoverySetupReportV1,
 };

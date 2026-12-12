@@ -527,8 +527,8 @@ impl CapabilitySnapshot {
         let scope_matches =
             serde_json::to_value(&persisted_scope)? == serde_json::to_value(&token.scope)?;
         let fields_match = self.capability_id == token.id
-            && self.subject_key == token.subject.to_hex()
-            && self.issuer_key == token.issuer.to_hex()
+            && self.subject_key == token.subject.to_text()
+            && self.issuer_key == token.issuer.to_text()
             && self.issued_at == token.issued_at
             && self.expires_at == token.expires_at
             && scope_matches;
@@ -567,9 +567,9 @@ impl CapabilitySnapshot {
         if self.issued_at >= self.expires_at {
             return Err(self.conflict("has an empty or reversed validity window"));
         }
-        PublicKey::from_hex(&self.subject_key)
+        PublicKey::from_text(&self.subject_key)
             .map_err(|error| self.conflict(&format!("has an invalid subject key: {error}")))?;
-        PublicKey::from_hex(&self.issuer_key)
+        PublicKey::from_text(&self.issuer_key)
             .map_err(|error| self.conflict(&format!("has an invalid issuer key: {error}")))?;
         let _: ChioScope =
             UntrustedJsonText::from_wire(self.grants_json.as_bytes(), MAX_SNAPSHOT_SCOPE_BYTES)

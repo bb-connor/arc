@@ -472,11 +472,11 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ),
     (
         CHIO_SESSION_ANCHOR_SCHEMA,
-        Some(("session_anchor", "signing-wrapper-v1")),
+        Some(("session_anchor", "signing-wrapper-v2")),
     ),
     (
         CHIO_REQUEST_LINEAGE_RECORD_SCHEMA,
-        Some(("request_lineage_record", "signing-wrapper-v1")),
+        Some(("request_lineage_record", "signing-wrapper-v2")),
     ),
     (
         CHIO_TRANSACTION_PASSPORT_V1_SCHEMA,
@@ -568,19 +568,19 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ),
     (
         CHIO_COMMERCE_RESERVATION_RECEIPT_V1_SCHEMA,
-        Some(("commerce_reservation_receipt", "signing-wrapper-v1")),
+        Some(("commerce_reservation_receipt", "signing-wrapper-v2")),
     ),
     (
         CHIO_COMMERCE_ESCROW_ACCEPTANCE_V1_SCHEMA,
-        Some(("commerce_escrow_acceptance", "signing-wrapper-v1")),
+        Some(("commerce_escrow_acceptance", "signing-wrapper-v2")),
     ),
     (
         CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA,
-        Some(("cluster_budget_anchor", "signing-wrapper-v1")),
+        Some(("cluster_budget_anchor", "signing-wrapper-v2")),
     ),
     (
         CHIO_CLUSTER_PEER_REQUEST_V1_SCHEMA,
-        Some(("cluster_peer_request", "signing-wrapper-v1")),
+        Some(("cluster_peer_request", "signing-wrapper-v2")),
     ),
     (
         CHIO_COMMERCE_PROVIDER_DISCOVERY_SNAPSHOT_V1_SCHEMA,
@@ -875,23 +875,23 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ),
     (
         crate::capability::attenuation::CHIO_DELEGATION_LINK_SCHEMA,
-        Some(("delegation_link", "signing-wrapper-v1")),
+        Some(("delegation_link", "signing-wrapper-v2")),
     ),
     (
         crate::capability::governance::GOVERNED_UPSTREAM_CALL_CHAIN_PROOF_SCHEMA,
-        Some(("governed_upstream_call_chain_proof", "signing-wrapper-v1")),
+        Some(("governed_upstream_call_chain_proof", "signing-wrapper-v2")),
     ),
     (
         crate::capability::governance::CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
-        Some(("call_chain_continuation", "signing-wrapper-v1")),
+        Some(("call_chain_continuation", "signing-wrapper-v2")),
     ),
     (
         crate::capability::governance::GOVERNED_APPROVAL_TOKEN_SCHEMA,
-        Some(("governed_approval_token", "signing-wrapper-v1")),
+        Some(("governed_approval_token", "signing-wrapper-v2")),
     ),
     (
         crate::receipt::lineage::CHIO_CHILD_REQUEST_RECEIPT_SCHEMA,
-        Some(("child_request_receipt", "signing-wrapper-v1")),
+        Some(("child_request_receipt", "signing-wrapper-v2")),
     ),
     (
         crate::declassification::CHIO_DECLASSIFICATION_GRANT_SCHEMA,
@@ -915,15 +915,15 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ),
     (
         crate::message::CHIO_EXECUTION_NONCE_SCHEMA,
-        Some(("execution_nonce", "signing-wrapper-v1")),
+        Some(("execution_nonce", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_CONFINED_DISCLOSURE_SCHEMA,
-        Some(("recovery_confined_disclosure", "signing-wrapper-v1")),
+        Some(("recovery_confined_disclosure", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_CONFINED_ENDORSEMENT_SCHEMA,
-        Some(("recovery_confined_endorsement", "signing-wrapper-v1")),
+        Some(("recovery_confined_endorsement", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_EXPLANATION_REPORT_SCHEMA,
@@ -935,15 +935,15 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ),
     (
         crate::recovery::CHIO_RECOVERY_ARTIFACT_CERTIFICATE_SCHEMA,
-        Some(("recovery_artifact_certificate", "signing-wrapper-v1")),
+        Some(("recovery_artifact_certificate", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_ARTIFACT_ARCHIVE_MANIFEST_SCHEMA,
-        Some(("recovery_artifact_archive_manifest", "signing-wrapper-v1")),
+        Some(("recovery_artifact_archive_manifest", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_POLICY_DEPLOYMENT_CHANGE_SCHEMA,
-        Some(("recovery_policy_deployment_change", "signing-wrapper-v1")),
+        Some(("recovery_policy_deployment_change", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SETUP_PROBE_SCHEMA,
@@ -955,31 +955,31 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ),
     (
         crate::recovery::CHIO_RECOVERY_SEMANTIC_PACKAGE_SCHEMA,
-        Some(("recovery_semantic_package", "signing-wrapper-v1")),
+        Some(("recovery_semantic_package", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SEMANTIC_DEPLOYMENT_SCHEMA,
-        Some(("recovery_semantic_deployment", "signing-wrapper-v1")),
+        Some(("recovery_semantic_deployment", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SEMANTIC_AUDIENCE_SCHEMA,
-        Some(("recovery_semantic_audience", "signing-wrapper-v1")),
+        Some(("recovery_semantic_audience", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SCOPED_ENDORSEMENT_SCHEMA,
-        Some(("recovery_scoped_endorsement", "signing-wrapper-v1")),
+        Some(("recovery_scoped_endorsement", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SEMANTIC_ANNOTATION_SCHEMA,
-        Some(("recovery_semantic_annotation", "signing-wrapper-v1")),
+        Some(("recovery_semantic_annotation", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SEMANTIC_TRANSFORMATION_SCHEMA,
-        Some(("recovery_semantic_transformation", "signing-wrapper-v1")),
+        Some(("recovery_semantic_transformation", "signing-wrapper-v2")),
     ),
     (
         crate::recovery::CHIO_RECOVERY_SEMANTIC_PREREQUISITE_SCHEMA,
-        Some(("recovery_semantic_prerequisite", "signing-wrapper-v1")),
+        Some(("recovery_semantic_prerequisite", "signing-wrapper-v2")),
     ),
     (
         CHIO_DPOP_PROOF_SCHEMA,

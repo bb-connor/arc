@@ -409,8 +409,8 @@ pub(crate) fn canonical_public_key<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<PublicKey, D::Error> {
     let text = String::deserialize(deserializer)?;
-    let key = PublicKey::from_hex(&text).map_err(serde::de::Error::custom)?;
-    if key.to_hex() != text {
+    let key = PublicKey::from_text(&text).map_err(serde::de::Error::custom)?;
+    if key.to_text() != text {
         return Err(serde::de::Error::custom(
             RootAuthorityShapeError::NonCanonicalEncoding {
                 field: "public_key",
@@ -436,8 +436,8 @@ pub(crate) fn canonical_signature<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Signature, D::Error> {
     let text = String::deserialize(deserializer)?;
-    let signature = Signature::from_hex(&text).map_err(serde::de::Error::custom)?;
-    if signature.to_hex() != text {
+    let signature = Signature::from_text(&text).map_err(serde::de::Error::custom)?;
+    if signature.to_text() != text {
         return Err(serde::de::Error::custom(
             RootAuthorityShapeError::NonCanonicalEncoding { field: "signature" },
         ));

@@ -3,8 +3,8 @@ use alloc::string::ToString;
 use chio_security_types::DeclassificationGrantBody;
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{verify_wrapped, wrapped_verdict, Ed25519Backend, Keypair};
-use crate::{CanonicalBytes, Error, PublicKey, Result, Signature, SigningBackend};
+use crate::crypto::{sign_wrapped_bytes, verify_wrapped, wrapped_verdict};
+use crate::{CanonicalBytes, Error, PublicKey, Result, Signature, Signer};
 
 /// Signing-wrapper schema id of a signed declassification grant.
 pub const CHIO_DECLASSIFICATION_GRANT_SCHEMA: &str = "chio.declassification-grant.v1";
@@ -29,17 +29,11 @@ impl SignedDeclassificationGrant {
             signature,
         }
     }
-    pub fn sign(body: DeclassificationGrantBody, keypair: &Keypair) -> Result<Self> {
-        Self::sign_with_backend(body, &Ed25519Backend::new(keypair.clone()))
-    }
-
-    pub fn sign_with_backend(
-        body: DeclassificationGrantBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
+    pub fn sign(body: DeclassificationGrantBody, signer: &dyn Signer) -> Result<Self> {
         body.validate()
             .map_err(|error| Error::InvalidSignature(error.to_string()))?;
-        let outcome = backend.sign_wrapped(
+        let outcome = sign_wrapped_bytes(
+            signer,
             CHIO_DECLASSIFICATION_GRANT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?;
@@ -174,7 +168,7 @@ mod tests {
         for member in ["unknown", "algorithm"] {
             let mut value = serde_json::to_value(&first)
                 .unwrap_or_else(|error| panic!("serialize grant: {error}"));
-            value[member] = serde_json::json!("ed25519");
+            value[member] = serde_json::json!("ml-dsa-87");
             assert!(serde_json::from_value::<SignedDeclassificationGrant>(value).is_err());
         }
     }

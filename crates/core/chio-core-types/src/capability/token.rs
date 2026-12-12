@@ -6,21 +6,14 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::CanonicalBytes;
-use crate::crypto::{
-    verify_wrapped, wrapped_verdict, Keypair, PublicKey, Signature, SigningAlgorithm,
-    SigningBackend,
-};
+use crate::crypto::{verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
 use crate::error::{Error, Result};
 use crate::schema_binding::ensure_schema_matches;
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::aggregate_invocation::{
-    build_family_root_binding, build_family_root_binding_with_backend,
-    validate_aggregate_budget_shape, validate_direct_family_binding, AggregateInvocationBudget,
-    AggregateInvocationScope,
+    build_family_root_binding, validate_aggregate_budget_shape, validate_direct_family_binding,
+    AggregateInvocationBudget, AggregateInvocationScope,
 };
 use super::attenuation::{
     scope_hash, validate_attenuation_proof, verify_attenuation_witness, Attenuation,
@@ -28,8 +21,8 @@ use super::attenuation::{
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
 use super::cumulative_approval::{
-    bind_family_roots, bind_family_roots_with_backend, cumulative_approval_delegation_marker,
-    validate_cumulative_approval_body, validate_cumulative_approval_token,
+    bind_family_roots, cumulative_approval_delegation_marker, validate_cumulative_approval_body,
+    validate_cumulative_approval_token,
 };
 use super::features::{self, CapabilityNegotiation};
 use super::scope::ChioScope;
@@ -155,9 +148,7 @@ pub struct CapabilityToken {
 /// on its own: [`CapabilityTokenSigningBody`] wraps it with the schema and the
 /// attenuation members.
 ///
-/// The declared signing algorithm is not included: the `signature` is
-/// self-describing (Ed25519 / P-256 / P-384) via its encoding, and the
-/// `issuer` key encodes its own algorithm.
+/// No signing algorithm is included: Chio has one signature suite.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityTokenBody {
@@ -469,87 +460,6 @@ impl CapabilityToken {
         self.validate_chain_binding(trust_root_scope_hash)
     }
 
-    /// Sign a capability token body with the given Ed25519 keypair.
-    ///
-    pub fn sign(body: CapabilityTokenBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
-        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_body(&body)?;
-        let signing_body = CapabilityTokenSigningBody {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.clone(),
-            caveats: Vec::new(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-        };
-        let signature = keypair.sign_wrapped(
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.id,
-            issuer: body.issuer,
-            subject: body.subject,
-            scope: body.scope,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            delegation_chain: body.delegation_chain,
-            aggregate_invocation_budget: body.aggregate_invocation_budget,
-            caveats: Vec::new(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-            signature,
-        };
-        token.validate_schema()?;
-        Ok(token)
-    }
-
-    /// Sign a directly issued capability with one enforced workload/session
-    /// security binding.
-    pub fn sign_with_security_binding(
-        body: CapabilityTokenBody,
-        binding: CapabilitySecurityBinding,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
-        validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
-        validate_cumulative_approval_body(&body)?;
-        let caveats = vec![Caveat::bind_security_context(&binding)?];
-        let signing_body = CapabilityTokenSigningBody {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            body: body.clone(),
-            caveats: caveats.clone(),
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-        };
-        let signature = keypair.sign_wrapped(
-            CHIO_CAPABILITY_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
-        let token = Self {
-            schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-            id: body.id,
-            issuer: body.issuer,
-            subject: body.subject,
-            scope: body.scope,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            delegation_chain: body.delegation_chain,
-            aggregate_invocation_budget: body.aggregate_invocation_budget,
-            caveats,
-            scope_attenuations: None,
-            attenuation_proof: None,
-            budget_share_bps: None,
-            signature,
-        };
-        token.validate_schema()?;
-        Ok(token)
-    }
-
     /// Return the single validated security binding carried by this token.
     pub fn security_binding(&self) -> Result<Option<CapabilitySecurityBinding>> {
         let mut binding = None;
@@ -565,54 +475,14 @@ impl CapabilityToken {
         Ok(binding)
     }
 
-    /// Issue a direct delegation-family aggregate root with a CA-authenticated binding.
-    pub fn sign_aggregate_family_root(
-        mut body: CapabilityTokenBody,
-        max_invocations: u32,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        if !body.delegation_chain.is_empty() || body.aggregate_invocation_budget.is_some() {
-            return Err(Error::AttenuationViolation {
-                reason: "aggregate family-root issuance requires an unbound direct token body"
-                    .to_string(),
-            });
-        }
-        ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
-        let root_binding = build_family_root_binding(&body, max_invocations, keypair)?;
-        body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
-            scope: AggregateInvocationScope::DelegationFamily,
-            max_invocations,
-            root_binding: Some(root_binding),
-        });
-        Self::sign(body, keypair)
-    }
-
-    /// Issue a direct cumulative-approval family root with CA-authenticated bindings.
-    pub fn sign_cumulative_approval_family_root(
-        body: CapabilityTokenBody,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        Self::sign_cumulative_approval_family_root_at_epoch(body, 0, keypair)
-    }
-
-    /// Issue a direct cumulative-approval family root at a named signer key epoch.
-    pub fn sign_cumulative_approval_family_root_at_epoch(
-        mut body: CapabilityTokenBody,
-        signer_key_epoch: u64,
-        keypair: &Keypair,
-    ) -> Result<Self> {
-        bind_family_roots(&mut body, signer_key_epoch, keypair)?;
-        Self::sign(body, keypair)
-    }
-
     /// Sign an attenuated capability token with caveats and an attenuation proof.
     pub fn sign_attenuated(
         mut body: CapabilityTokenAttenuationBody,
-        keypair: &Keypair,
+        signer: &dyn Signer,
     ) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.body.issuer,
-            keypair,
             "capability token",
             "issuer",
         )?;
@@ -693,10 +563,13 @@ impl CapabilityToken {
             attenuation_proof: Some(body.attenuation_proof.clone()),
             budget_share_bps: body.budget_share_bps,
         };
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.body.issuer,
+            signer,
             CHIO_CAPABILITY_SCHEMA,
             &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
+        )?
+        .signature;
         let token = Self {
             schema: CHIO_CAPABILITY_SCHEMA.to_string(),
             id: body.body.id,
@@ -717,17 +590,13 @@ impl CapabilityToken {
         Ok(token)
     }
 
-    /// Sign a capability token body with an arbitrary [`SigningBackend`].
+    /// Sign a capability token body.
     ///
-    /// Use this entry point to produce FIPS-algorithm (P-256 / P-384) tokens
-    /// when operating under the `fips` feature. The `body.issuer` field must
-    /// equal the backend's atomic signing identity. Rotation away from that
-    /// identity refuses issuance before a token can be returned.
-    pub fn sign_with_backend(
-        body: CapabilityTokenBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(&body.issuer, backend, "capability token", "issuer")?;
+    /// The `body.issuer` field must equal the signer's atomic signing
+    /// identity. Rotation away from that identity refuses issuance before a
+    /// token can be returned.
+    pub fn sign(body: CapabilityTokenBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(signer, &body.issuer, "capability token", "issuer")?;
         validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
         validate_cumulative_approval_body(&body)?;
         let signing_body = CapabilityTokenSigningBody {
@@ -740,7 +609,7 @@ impl CapabilityToken {
         };
         let signature = sign_wrapped_for_embedded_key(
             &body.issuer,
-            backend,
+            signer,
             CHIO_CAPABILITY_SCHEMA,
             &CanonicalBytes::from_serializable(&signing_body)?,
         )?
@@ -765,20 +634,15 @@ impl CapabilityToken {
         Ok(token)
     }
 
-    /// Sign a directly issued security-bound capability with a governed
-    /// signing backend and atomically validate its signing identity.
-    pub fn sign_with_security_binding_backend(
+    /// Sign a directly issued capability with one enforced workload/session
+    /// security binding, and atomically validate its signing identity.
+    pub fn sign_with_security_binding(
         body: CapabilityTokenBody,
         binding: CapabilitySecurityBinding,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self> {
         let expected_issuer = body.issuer.clone();
-        ensure_backend_matches_embedded_key(
-            &expected_issuer,
-            backend,
-            "capability token",
-            "issuer",
-        )?;
+        ensure_signer_matches_embedded_key(signer, &expected_issuer, "capability token", "issuer")?;
         validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
         validate_cumulative_approval_body(&body)?;
         let caveats = vec![Caveat::bind_security_context(&binding)?];
@@ -792,7 +656,7 @@ impl CapabilityToken {
         };
         let signature = sign_wrapped_for_embedded_key(
             &expected_issuer,
-            backend,
+            signer,
             CHIO_CAPABILITY_SCHEMA,
             &CanonicalBytes::from_serializable(&signing_body)?,
         )?
@@ -817,11 +681,11 @@ impl CapabilityToken {
         Ok(token)
     }
 
-    /// Backend-agnostic direct delegation-family aggregate-root issuance.
-    pub fn sign_aggregate_family_root_with_backend(
+    /// Issue a direct delegation-family aggregate root with a CA-authenticated binding.
+    pub fn sign_aggregate_family_root(
         mut body: CapabilityTokenBody,
         max_invocations: u32,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self> {
         if !body.delegation_chain.is_empty() || body.aggregate_invocation_budget.is_some() {
             return Err(Error::AttenuationViolation {
@@ -829,39 +693,35 @@ impl CapabilityToken {
                     .to_string(),
             });
         }
-        ensure_backend_matches_embedded_key(&body.issuer, backend, "capability token", "issuer")?;
-        let root_binding = build_family_root_binding_with_backend(&body, max_invocations, backend)?;
+        ensure_signer_matches_embedded_key(signer, &body.issuer, "capability token", "issuer")?;
+        let root_binding = build_family_root_binding(&body, max_invocations, signer)?;
         body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
             scope: AggregateInvocationScope::DelegationFamily,
             max_invocations,
             root_binding: Some(root_binding),
         });
-        Self::sign_with_backend(body, backend)
+        Self::sign(body, signer)
     }
 
-    /// Backend-agnostic cumulative-approval family-root issuance.
-    pub fn sign_cumulative_approval_family_root_with_backend(
+    /// Issue a direct cumulative-approval family root with CA-authenticated bindings.
+    pub fn sign_cumulative_approval_family_root(
         body: CapabilityTokenBody,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self> {
-        Self::sign_cumulative_approval_family_root_with_backend_at_epoch(body, 0, backend)
+        Self::sign_cumulative_approval_family_root_at_epoch(body, 0, signer)
     }
 
-    /// Backend-agnostic cumulative-approval family-root issuance at a key epoch.
-    pub fn sign_cumulative_approval_family_root_with_backend_at_epoch(
+    /// Issue a direct cumulative-approval family root at a named signer key epoch.
+    pub fn sign_cumulative_approval_family_root_at_epoch(
         mut body: CapabilityTokenBody,
         signer_key_epoch: u64,
-        backend: &dyn SigningBackend,
+        signer: &dyn Signer,
     ) -> Result<Self> {
-        bind_family_roots_with_backend(&mut body, signer_key_epoch, backend)?;
-        Self::sign_with_backend(body, backend)
+        bind_family_roots(&mut body, signer_key_epoch, signer)?;
+        Self::sign(body, signer)
     }
 
     /// Verify the token's signature against its issuer key.
-    ///
-    /// The issuer key alone selects the algorithm. For FIPS algorithms, the
-    /// `fips` feature must be enabled at the crate level or verification
-    /// returns `Ok(false)`.
     ///
     /// Verifies integrity under the embedded key; the caller must bind that key
     /// to a trusted source before acting on the result.

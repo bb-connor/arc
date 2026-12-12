@@ -246,12 +246,12 @@ struct EconomicViewReplayRootEntry<'a> {
 }
 
 impl EconomicStateAnchorViewV1 {
-    pub fn seal(&mut self, keypair: &Keypair) -> Result<(), EconomicStateAnchorError> {
+    pub fn seal(&mut self, signer: &dyn Signer) -> Result<(), EconomicStateAnchorError> {
         self.validate_body(false)?;
         self.heads_root = view_heads_root(&self.heads)?;
         self.request_replays_root = view_replays_root(&self.request_replays)?;
-        self.anchor_signature = sign_wrapped_hex(
-            keypair,
+        self.anchor_signature = sign_wrapped_text(
+            signer,
             CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
             &self.signing_preimage(),
         )?;
@@ -260,7 +260,7 @@ impl EconomicStateAnchorViewV1 {
 
     pub fn validate(&self) -> Result<(), EconomicStateAnchorError> {
         self.validate_body(true)?;
-        validate_fixed_hex("anchor_signature", &self.anchor_signature, 128)?;
+        validate_signature_text("anchor_signature", &self.anchor_signature)?;
         if view_heads_root(&self.heads)? != self.heads_root {
             return Err(EconomicStateAnchorError::InvalidView("heads root mismatch"));
         }
@@ -287,7 +287,7 @@ impl EconomicStateAnchorViewV1 {
         if self.signer_key_epoch != pins.signer_key_epoch {
             return Err(EconomicStateAnchorError::PinMismatch("signer_key_epoch"));
         }
-        if verify_wrapped_hex(
+        if verify_wrapped_text(
             &pins.signer_public_key,
             CHIO_ECONOMIC_STATE_ANCHOR_VIEW_SCHEMA,
             &self.signing_preimage(),
@@ -1024,7 +1024,7 @@ impl EconomicEffectDispatchCommitV1 {
         committed_at: u64,
         signer_key_id: impl Into<String>,
         signer_key_epoch: u64,
-        keypair: &Keypair,
+        signer: &dyn Signer,
     ) -> Result<Self, EconomicStateAnchorError> {
         let transition = advance.batch().transitions.first().ok_or(
             EconomicStateAnchorError::EffectDispatchRejected("missing retained effect transition"),
@@ -1049,8 +1049,8 @@ impl EconomicEffectDispatchCommitV1 {
             anchor_signature: String::new(),
         };
         commit.commit_id = commit.recompute_commit_id()?;
-        commit.anchor_signature = sign_wrapped_hex(
-            keypair,
+        commit.anchor_signature = sign_wrapped_text(
+            signer,
             CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA,
             &commit.signing_preimage(),
         )?;
@@ -1082,7 +1082,7 @@ impl EconomicEffectDispatchCommitV1 {
         validate_positive("committed_at", self.committed_at)?;
         validate_identifier("signer_key_id", &self.signer_key_id)?;
         validate_positive("signer_key_epoch", self.signer_key_epoch)?;
-        validate_fixed_hex("anchor_signature", &self.anchor_signature, 128)?;
+        validate_signature_text("anchor_signature", &self.anchor_signature)?;
         if self.recompute_commit_id()? != self.commit_id {
             return Err(EconomicStateAnchorError::EffectDispatchRejected(
                 "dispatch commit id mismatch",
@@ -1100,7 +1100,7 @@ impl EconomicEffectDispatchCommitV1 {
         {
             return Err(EconomicStateAnchorError::PinMismatch("dispatch_commit"));
         }
-        if verify_wrapped_hex(
+        if verify_wrapped_text(
             &pins.signer_public_key,
             CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA,
             &self.signing_preimage(),

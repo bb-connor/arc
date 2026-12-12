@@ -285,8 +285,8 @@ mod tests {
         assert_eq!(decoded.signed_at, receipt.signed_at);
         assert_eq!(decoded.nonce, receipt.nonce);
         assert_eq!(
-            decoded.link.signature.to_hex(),
-            receipt.link.signature.to_hex()
+            decoded.link.signature.to_text(),
+            receipt.link.signature.to_text()
         );
     }
 
@@ -367,8 +367,8 @@ mod tests {
         let chain = receipt.complete_chain();
         assert_eq!(chain.len(), receipt.parent_chain.len() + 1);
         assert_eq!(
-            chain.last().unwrap().signature.to_hex(),
-            receipt.link.signature.to_hex()
+            chain.last().unwrap().signature.to_text(),
+            receipt.link.signature.to_text()
         );
         assert_eq!(receipt.child_depth(), 1);
     }
