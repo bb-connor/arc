@@ -1,7 +1,9 @@
 use alloc::string::ToString;
 use alloc::vec;
 
-use super::aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope};
+use super::aggregate_invocation::{
+    verify_aggregate_invocation_budget, AggregateInvocationBudget, AggregateInvocationScope,
+};
 use super::attenuation::{
     compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
     DelegationLinkBody, DelegationParent,
@@ -170,17 +172,26 @@ fn child_token(
     {
         constraint.set_cumulative_approval_root_binding(Some(binding(root)?.clone()))?;
     }
-    child_with_scope(root, root_subject, delegatee, child_scope, issuer)
+    let body = delegated_body(root, root_subject, delegatee, child_scope, issuer)?;
+    let child = CapabilityToken::sign_attenuated_with_keys(
+        narrowed_body(root, body)?,
+        delegator_keys(&[root_subject.public_key()]),
+        &capability_signer(issuer),
+    )?;
+    assert!(child.requires_chain_binding());
+    child.validate_chain_binding(&scope_hash(&root.scope)?)?;
+    assert!(child.verify_signature(&issuer.public_key())?);
+    Ok(child)
 }
 
 // Callers supply the locally minted fixture root as authority, never a child or its links.
-fn child_with_scope(
+fn delegated_body(
     root: &CapabilityToken,
     root_subject: &Arc<Keypair>,
     delegatee: &Arc<Keypair>,
     child_scope: ChioScope,
     issuer: &Arc<Keypair>,
-) -> TestResultValue<CapabilityToken> {
+) -> TestResultValue<CapabilityTokenBody> {
     let receipt = delegate(
         DelegationParent {
             token: root,
@@ -202,11 +213,77 @@ fn child_with_scope(
     );
     body.issued_at = receipt.link.timestamp;
     body.delegation_chain = receipt.complete_chain();
-    Ok(CapabilityToken::sign_with_keys(
+    Ok(body)
+}
+
+fn narrowed_body(
+    root: &CapabilityToken,
+    body: CapabilityTokenBody,
+) -> crate::error::Result<CapabilityTokenAttenuationBody> {
+    let proof = AttenuationProof {
+        parent_scope_hash: scope_hash(&root.scope)?,
+        child_scope_hash: scope_hash(&body.scope)?,
+        normalized_subset_proof: compute_attenuation_witness(&root.scope, &body.scope)?,
+    };
+    Ok(CapabilityTokenAttenuationBody {
         body,
-        delegator_keys(&[root_subject.public_key()]),
+        caveats: vec![],
+        scope_attenuations: vec![],
+        attenuation_proof: proof,
+        budget_share_bps: None,
+    })
+}
+
+// Deliberately invalid lineage must still reach the verifier without local issuance.
+fn sign_verifier_fixture(
+    body: CapabilityTokenBody,
+    keys: crate::crypto::KeySet,
+    issuer: &Arc<Keypair>,
+) -> crate::error::Result<CapabilityToken> {
+    use super::token::{CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA};
+    use crate::crypto::{sign_wrapped_for_identity, verify_wrapped};
+    let pin = issuer.public_key();
+    let input = CapabilityTokenSigningBody {
+        schema: CHIO_CAPABILITY_SCHEMA.to_string(),
+        body,
+        caveats: vec![],
+        scope_attenuations: None,
+        attenuation_proof: None,
+        budget_share_bps: None,
+    };
+    let signature = sign_wrapped_for_identity(
         &capability_signer(issuer),
-    )?)
+        &pin,
+        CHIO_CAPABILITY_SCHEMA,
+        &input,
+    )?
+    .0
+    .signature;
+    let body = input.body;
+    let token = CapabilityToken {
+        schema: input.schema,
+        id: body.id,
+        issuer: body.issuer,
+        subject: body.subject,
+        scope: body.scope,
+        issued_at: body.issued_at,
+        expires_at: body.expires_at,
+        delegation_chain: body.delegation_chain,
+        aggregate_invocation_budget: body.aggregate_invocation_budget,
+        caveats: input.caveats,
+        scope_attenuations: input.scope_attenuations,
+        attenuation_proof: input.attenuation_proof,
+        budget_share_bps: input.budget_share_bps,
+        signature,
+        keys: Some(keys),
+    };
+    verify_wrapped(
+        &pin,
+        CHIO_CAPABILITY_SCHEMA,
+        &token.signing_body(),
+        &token.signature,
+    )?;
+    Ok(token)
 }
 
 fn two_grant_scope() -> ChioScope {
@@ -815,10 +892,10 @@ fn cumulative_approval_rejects_multi_hop_scope_pivot_and_intermediate_predating(
     );
     intermediate_body.issued_at = 250;
     intermediate_body.delegation_chain = first.complete_chain();
-    let intermediate_token = CapabilityToken::sign_with_keys(
+    let intermediate_token = sign_verifier_fixture(
         intermediate_body,
         delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        &issuer,
     )?;
     let mut chronology_scope = bound_tool_scope(&root, false, 80)?;
     chronology_scope.grants[0].server_id = "server-a".to_string();
@@ -914,10 +991,10 @@ fn cumulative_approval_rejects_multi_hop_scope_pivot_and_intermediate_predating(
                 .cloned()
                 .chain(core::iter::once(second))
                 .collect();
-            CapabilityToken::sign_with_keys(
+            sign_verifier_fixture(
                 body,
                 delegator_keys(&[root_subject.public_key(), intermediate.public_key()]),
-                &capability_signer(&issuer),
+                &issuer,
             )
         };
 
@@ -1083,8 +1160,8 @@ fn cumulative_approval_rejects_link_witness_and_receipt_projection_changes() -> 
     omitted_token_body.issued_at = receipt.link.timestamp;
     omitted_token_body.delegation_chain = vec![omitted_link];
     refused_with(
-        CapabilityToken::sign_with_keys(
-            omitted_token_body,
+        CapabilityToken::sign_attenuated_with_keys(
+            narrowed_body(&root, omitted_token_body)?,
             delegator_keys(&[root_subject.public_key()]),
             &capability_signer(&issuer),
         ),
@@ -1103,31 +1180,23 @@ fn cumulative_approval_rejects_link_witness_and_receipt_projection_changes() -> 
     changed_token_body.issued_at = receipt.link.timestamp;
     changed_token_body.delegation_chain = vec![changed_link];
     refused_with(
-        CapabilityToken::sign_with_keys(
-            changed_token_body,
+        CapabilityToken::sign_attenuated_with_keys(
+            narrowed_body(&root, changed_token_body)?,
             delegator_keys(&[root_subject.public_key()]),
             &capability_signer(&issuer),
         ),
         "final delegation link changed or omitted cumulative approval markers",
     )?;
 
-    let proof = AttenuationProof {
-        parent_scope_hash: scope_hash(&root.scope)?,
-        child_scope_hash: scope_hash(&child_scope)?,
-        normalized_subset_proof: compute_attenuation_witness(&root.scope, &child_scope)?,
-    };
-    let mut attenuated_body = CapabilityTokenAttenuationBody {
-        body: token_body(
+    let mut attenuated_body = narrowed_body(
+        &root,
+        token_body(
             "cap-witness",
             &issuer.public_key(),
             &delegatee.public_key(),
             child_scope,
         ),
-        caveats: vec![],
-        scope_attenuations: vec![],
-        attenuation_proof: proof,
-        budget_share_bps: None,
-    };
+    )?;
     attenuated_body.body.issued_at = receipt.link.timestamp;
     attenuated_body.body.delegation_chain = receipt.complete_chain();
     CapabilityToken::sign_attenuated_with_keys(
@@ -1278,10 +1347,10 @@ fn cumulative_approval_rejects_root_binding_and_first_marker_grafts() -> TestRes
     );
     leaf_body.delegation_chain = vec![grafted_first, second];
     leaf_body.issued_at = 300;
-    let leaf = CapabilityToken::sign_with_keys(
+    let leaf = sign_verifier_fixture(
         leaf_body,
         delegator_keys(&[root_subject.public_key(), intermediate.public_key()]),
-        &capability_signer(&issuer),
+        &issuer,
     )?;
     refused_with(verify_cumulative_approval_constraints(&leaf, &[issuer.public_key()], Some(&root)), "multi-hop cumulative approval family delegation requires per-hop signed child-scope witnesses")?;
 
@@ -1306,10 +1375,10 @@ fn cumulative_approval_rejects_root_binding_and_first_marker_grafts() -> TestRes
     );
     grafted_binding_body.delegation_chain = vec![grafted_binding_link];
     grafted_binding_body.issued_at = 200;
-    let grafted_binding = CapabilityToken::sign_with_keys(
+    let grafted_binding = sign_verifier_fixture(
         grafted_binding_body,
         delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        &issuer,
     )?;
     refused_with(
         verify_cumulative_approval_constraints(
@@ -1508,8 +1577,23 @@ fn cumulative_approval_verifies_resigned_descendant_and_rejects_invalid_inner() 
     let mut scope = bound_tool_scope(&root, false, 80)?;
     scope.grants[0].constraints[0].set_cumulative_approval_root_binding(Some(fresh.clone()))?;
     assert!(!scope.is_subset_of(&root.scope));
-    let child = child_with_scope(&root, &subject, &delegatee, scope, &issuer)?;
+    refused_with(
+        compute_attenuation_witness(&root.scope, &scope),
+        "child scope is not a subset of parent scope",
+    )?;
+    assert!(root.verify_signature(&pin)?);
+    let trusted_scope_hash = scope_hash(&root.scope)?;
+    let parent = DelegationParent {
+        token: &root,
+        issuer_key: &pin,
+        trusted_scope_hash: &trusted_scope_hash,
+    };
+    let body = delegated_body(&root, &subject, &delegatee, scope, &issuer)?;
+    let keys = delegator_keys(&[subject.public_key()]);
+    let child = CapabilityToken::sign_cumulative_descendant(body, keys.clone(), parent, &signer)?;
+    assert!(child.verify_signature(&pin)?);
     assert_eq!(binding(&child)?, &fresh);
+    assert!(verify_aggregate_invocation_budget(&child, pins, Some(&root))?.is_none());
     let owners = verify_cumulative_approval_constraints(&root, pins, None)?;
     let verified = verify_cumulative_approval_constraints(&child, pins, Some(&root))?;
     assert_eq!(verified[0].owner_id, owners[0].owner_id);
@@ -1540,12 +1624,41 @@ fn cumulative_approval_verifies_resigned_descendant_and_rejects_invalid_inner() 
     };
     let bad_child = corrupt(child.clone())?;
     assert!(matches!(
+        CapabilityToken::sign_cumulative_descendant(
+            bad_child.body(),
+            keys.clone(),
+            parent,
+            &signer
+        ),
+        Err(Error::SignatureVerificationFailed)
+    ));
+    assert!(matches!(
         verify_cumulative_approval_constraints(&bad_child, pins, Some(&root)),
         Err(Error::SignatureVerificationFailed)
     ));
-    let bad_root = corrupt(root)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&bad_child, pins, Some(&root)),
+        Err(Error::SignatureVerificationFailed)
+    ));
+    let bad_root = corrupt(root.clone())?;
+    assert!(matches!(
+        CapabilityToken::sign_cumulative_descendant(
+            child.body(),
+            keys,
+            DelegationParent {
+                token: &bad_root,
+                ..parent
+            },
+            &signer
+        ),
+        Err(Error::SignatureVerificationFailed)
+    ));
     assert!(matches!(
         verify_cumulative_approval_constraints(&child, pins, Some(&bad_root)),
+        Err(Error::SignatureVerificationFailed)
+    ));
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, pins, Some(&bad_root)),
         Err(Error::SignatureVerificationFailed)
     ));
     Ok(())
@@ -1665,5 +1778,144 @@ fn cumulative_approval_invalid_second_grant_never_reaches_signer() -> TestResult
     let root = CapabilityToken::sign_cumulative_approval_family_root(body, &signer)?;
     assert!(root.verify_signature(&pin)?);
     assert_eq!(issuer.1.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
+#[test]
+fn cumulative_descendant_requires_independent_parent_and_signed_origin() -> TestResult {
+    let issuer = Arc::new(Keypair::generate());
+    let subject = Arc::new(Keypair::generate());
+    let delegatee = Arc::new(Keypair::generate());
+    let foreign = Arc::new(Keypair::generate());
+    let pin = issuer.public_key();
+    let signer = capability_signer(&issuer);
+    let root = family_root(&issuer, &subject)?;
+    let anchor = scope_hash(&root.scope)?;
+    let parent = DelegationParent {
+        token: &root,
+        issuer_key: &pin,
+        trusted_scope_hash: &anchor,
+    };
+    let body = delegated_body(
+        &root,
+        &subject,
+        &delegatee,
+        bound_tool_scope(&root, false, 80)?,
+        &issuer,
+    )?;
+    let keys = delegator_keys(&[subject.public_key()]);
+    let issue = |candidate, evidence: DelegationParent<'_>| {
+        CapabilityToken::sign_cumulative_descendant(candidate, keys.clone(), evidence, &signer)
+    };
+    let child = issue(body.clone(), parent)?;
+    assert!(child.verify_signature(&pin)?);
+
+    let wrong_anchor = scope_hash(&body.scope)?;
+    assert_ne!(wrong_anchor, anchor);
+    refused_with(
+        issue(
+            body.clone(),
+            DelegationParent {
+                trusted_scope_hash: &wrong_anchor,
+                ..parent
+            },
+        ),
+        "plain parent scope does not match trusted scope hash",
+    )?;
+    assert!(matches!(
+        issue(
+            body.clone(),
+            DelegationParent {
+                issuer_key: &foreign.public_key(),
+                ..parent
+            }
+        ),
+        Err(Error::SignerKeyMismatch)
+    ));
+    assert!(matches!(
+        CapabilityToken::sign_cumulative_descendant(
+            body.clone(),
+            keys.clone(),
+            parent,
+            &capability_signer(&foreign)
+        ),
+        Err(Error::SignerKeyMismatch)
+    ));
+
+    // Re-sign each changed link and supply exactly its delegator key, so
+    // neither signature failure nor missing keys can explain the refusal.
+    let wrong_origin = "delegation chain does not originate from the authenticated root token";
+    let mut wrong_id = body.clone();
+    let mut link = wrong_id.delegation_chain[0].body();
+    link.capability_id.push_str("-other");
+    wrong_id.delegation_chain[0] = DelegationLink::sign(link, &subject_signer(&subject))?;
+    refused_with(issue(wrong_id, parent), wrong_origin)?;
+
+    let mut wrong_subject = body.clone();
+    let mut link = wrong_subject.delegation_chain[0].body();
+    link.delegator = foreign.public_key().id();
+    wrong_subject.delegation_chain[0] = DelegationLink::sign(link, &subject_signer(&foreign))?;
+    refused_with(
+        CapabilityToken::sign_cumulative_descendant(
+            wrong_subject,
+            delegator_keys(&[foreign.public_key()]),
+            parent,
+            &signer,
+        ),
+        wrong_origin,
+    )?;
+
+    let mut unbound = body.clone();
+    unbound.scope.grants[0].constraints[0].set_cumulative_approval_root_binding(None)?;
+    refused_with(
+        issue(unbound, parent),
+        "delegable or delegated cumulative approval constraint requires a root binding",
+    )?;
+
+    // Remove only the parent's binding. Keep its outer issuer signature
+    // valid and the original policy anchor independent of the mutation.
+    let mut unbound_root = root.clone();
+    unbound_root.scope.grants[0].constraints[0].set_cumulative_approval_root_binding(None)?;
+    unbound_root.signature = crate::crypto::sign_wrapped_for_identity(
+        &signer,
+        &pin,
+        super::token::CHIO_CAPABILITY_SCHEMA,
+        &unbound_root.signing_body(),
+    )?
+    .0
+    .signature;
+    crate::crypto::verify_wrapped(
+        &pin,
+        super::token::CHIO_CAPABILITY_SCHEMA,
+        &unbound_root.signing_body(),
+        &unbound_root.signature,
+    )?;
+    refused_with(
+        issue(
+            body.clone(),
+            DelegationParent {
+                token: &unbound_root,
+                ..parent
+            },
+        ),
+        "delegable or delegated cumulative approval constraint requires a root binding",
+    )?;
+
+    let mut no_family = body.clone();
+    no_family.scope.grants[0].constraints.clear();
+    let mut link = no_family.delegation_chain[0].body();
+    link.cumulative_approval = None;
+    no_family.delegation_chain[0] = DelegationLink::sign(link, &subject_signer(&subject))?;
+    refused_with(
+        issue(no_family, parent),
+        "cumulative descendant issuance requires bound root and child constraints",
+    )?;
+
+    let mut empty = body;
+    empty.delegation_chain.clear();
+    assert!(matches!(
+        issue(empty, parent),
+        Err(Error::InvalidKeyId(reason)) if reason == "empty delegation chain forbids keys"
+    ));
     Ok(())
 }

@@ -746,6 +746,19 @@ fn validate_attenuation_steps(
     Ok(())
 }
 
+/// Check the signed first-hop declarations against both ends of the hop.
+/// The caller separately authenticates the parent and link and checks the
+/// child's scope, validity window and budget share against that parent.
+pub(super) fn validate_first_hop_declarations(
+    parent: &CapabilityToken,
+    child_scope: &ChioScope,
+    child_expires_at: u64,
+    steps: &[Attenuation],
+) -> Result<()> {
+    validate_attenuation_steps(&parent.scope, parent.expires_at, steps)?;
+    validate_steps_reflected_in_child(child_scope, child_expires_at, steps)
+}
+
 /// Validate that every declared attenuation step is actually reflected in the
 /// resulting child scope and expiry, fail-closed.
 ///
@@ -767,7 +780,10 @@ fn validate_attenuation_steps(
 /// * `ReduceCostPerInvocation` / `ReduceTotalCost`: every covering child grant
 ///   must be capped, same-currency, and at or below the declared ceiling.
 /// * `ShortenExpiry`: the child expiry must be at or before the declared bound.
-fn validate_steps_reflected_in_child(
+///
+/// Check each declaration source independently against the same child.
+/// An empty slice imposes no conditions and cannot override another source.
+pub(super) fn validate_steps_reflected_in_child(
     child_scope: &ChioScope,
     child_expires_at: u64,
     steps: &[Attenuation],
@@ -1161,7 +1177,7 @@ pub struct DelegationParent<'a> {
 
 impl DelegationParent<'_> {
     /// Authenticate the parent and return the scope commitment to put on the new hop.
-    fn validated_scope_hash(self, signed_at: u64) -> Result<ScopeHash> {
+    pub(super) fn validated_scope_hash(self, signed_at: u64) -> Result<ScopeHash> {
         let DelegationParent {
             token: parent,
             issuer_key,

@@ -2,13 +2,15 @@
 //! sign, so a padded token cannot decode and still verify.
 
 use chio_core_types::capability::attenuation::{
-    scope_hash, validate_delegation_chain_with_trust_root, Attenuation, DelegationLink,
-    DelegationLinkBody,
+    compute_attenuation_witness, scope_hash, validate_delegation_chain_with_trust_root,
+    Attenuation, AttenuationProof, DelegationLink, DelegationLinkBody,
 };
 use chio_core_types::capability::scope::{
     ChioScope, Constraint, ModelSafetyTier, Operation, PromptGrant, ResourceGrant, ToolGrant,
 };
-use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core_types::capability::token::{
+    CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
+};
 use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner};
 use chio_security_types::strict_serde::DUPLICATE_KEY;
 use serde::Deserialize;
@@ -18,6 +20,20 @@ use std::sync::Arc;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const DELEGATOR_SEED: [u8; 32] = [7; 32];
+
+fn delegable_parent(scope: &ChioScope) -> ChioScope {
+    let mut parent = scope.clone();
+    for grant in &mut parent.grants {
+        grant.operations.push(Operation::Delegate);
+    }
+    for grant in &mut parent.resource_grants {
+        grant.operations.push(Operation::Delegate);
+    }
+    for grant in &mut parent.prompt_grants {
+        grant.operations.push(Operation::Delegate);
+    }
+    parent
+}
 
 fn delegated_token(
     id: &str,
@@ -32,12 +48,18 @@ fn delegated_token(
     let delegatee = Keypair::from_seed(&[delegatee_seed; 32]).public_key().id();
     let subject_key = delegator.public_key();
     let parent_hash = scope_hash(parent)?;
+    let proof = AttenuationProof {
+        parent_scope_hash: parent_hash.clone(),
+        child_scope_hash: scope_hash(&scope)?,
+        normalized_subset_proof: compute_attenuation_witness(parent, &scope)?,
+    };
+    assert_ne!(proof.parent_scope_hash, proof.child_scope_hash);
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: "cap-parent".to_string(),
             delegator: subject_key.id(),
             delegatee,
-            attenuations: vec![attenuation],
+            attenuations: vec![attenuation.clone()],
             timestamp: 1_710_000_000,
             scope_hash: parent_hash.clone(),
             aggregate_budget: None,
@@ -56,8 +78,14 @@ fn delegated_token(
         aggregate_invocation_budget: None,
     };
     let pinned = issuer.public_key();
-    let token = CapabilityToken::sign_with_keys(
-        body,
+    let token = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body,
+            caveats: vec![],
+            scope_attenuations: vec![attenuation],
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        },
         KeySet::from_untrusted_keys([subject_key])?,
         &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )?;
@@ -69,6 +97,13 @@ fn delegated_token(
         &pinned.id(),
         token.keys.as_ref(),
     )?;
+    assert!(token.requires_chain_binding());
+    token.validate_chain_binding(&parent_hash)?;
+    let link = token.delegation_chain.first().ok_or("signed link")?;
+    assert_eq!(
+        token.scope_attenuations.as_deref(),
+        Some(link.attenuations.as_slice())
+    );
     Ok(token)
 }
 
@@ -100,8 +135,8 @@ fn signed_token() -> TestResult<Value> {
             operations: vec![Operation::Get],
         }],
     };
-    let mut parent = scope.clone();
-    let mut other = scope.grants.first().ok_or("read grant")?.clone();
+    let mut parent = delegable_parent(&scope);
+    let mut other = parent.grants.first().ok_or("read grant")?.clone();
     other.tool_name = "other".to_string();
     parent.grants.push(other);
     let step = Attenuation::RemoveTool {
@@ -157,6 +192,40 @@ fn the_signed_token_decodes_and_verifies() -> TestResult {
 }
 
 #[test]
+fn explicit_empty_steps_preserve_omission_but_cannot_erase_a_signed_step() -> TestResult {
+    let issuer = Keypair::from_seed(&[3; 32]);
+    let pin = issuer.public_key();
+    let plain = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "cap-plain".into(),
+            issuer: pin.id(),
+            subject: Keypair::from_seed(&[4; 32]).public_key().id(),
+            scope: ChioScope::default(),
+            issued_at: 1_710_000_000,
+            expires_at: 1_710_003_600,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        },
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+    )?;
+    let omitted = serde_json::to_value(plain)?;
+    assert!(omitted.get("scope_attenuations").is_none());
+    let mut explicit = omitted.clone();
+    explicit["scope_attenuations"] = json!([]);
+    let decoded: CapabilityToken = serde_json::from_value(explicit)?;
+    assert!(!decoded.requires_chain_binding());
+    assert!(decoded.verify_signature(&pin)?);
+    assert_eq!(serde_json::to_value(decoded)?, omitted);
+
+    let mut narrowed = signed_token()?;
+    narrowed["scope_attenuations"] = json!([]);
+    let changed: CapabilityToken = serde_json::from_value(narrowed)?;
+    assert!(changed.requires_chain_binding());
+    assert!(!changed.verify_signature(&pin)?);
+    Ok(())
+}
+
+#[test]
 fn every_capability_record_refuses_an_unknown_member() -> TestResult {
     let token = signed_token()?;
     for (record, path) in [
@@ -167,6 +236,16 @@ fn every_capability_record_refuses_an_unknown_member() -> TestResult {
         ("PromptGrant", "/scope/prompt_grants/0"),
         ("DelegationLink", "/delegation_chain/0"),
         ("Attenuation", "/delegation_chain/0/attenuations/0"),
+        ("Token attenuation", "/scope_attenuations/0"),
+        ("AttenuationProof", "/attenuation_proof"),
+        (
+            "AttenuationWitness",
+            "/attenuation_proof/normalizedSubsetProof",
+        ),
+        (
+            "GrantSubsetRelation",
+            "/attenuation_proof/normalizedSubsetProof/subsetRelations/0",
+        ),
     ] {
         let mut padded = token.clone();
         padded
@@ -198,7 +277,13 @@ fn a_unit_constraint_refuses_a_value_member() -> TestResult {
 fn a_token_body_refuses_an_unknown_member() -> TestResult {
     let mut body = signed_token()?;
     let members = body.as_object_mut().ok_or("token object")?;
-    for envelope_field in ["schema", "signature", "keys"] {
+    for envelope_field in [
+        "schema",
+        "signature",
+        "keys",
+        "attenuation_proof",
+        "scope_attenuations",
+    ] {
         members.remove(envelope_field).ok_or(envelope_field)?;
     }
     serde_json::from_value::<CapabilityTokenBody>(Value::Object(members.clone()))?;
@@ -233,7 +318,7 @@ fn a_delegation_link_body_refuses_an_unknown_member() -> TestResult {
 }
 
 fn token_with_add_constraint() -> TestResult<String> {
-    let parent = ChioScope {
+    let mut scope = ChioScope {
         grants: vec![ToolGrant {
             server_id: "srv".to_string(),
             tool_name: "read".to_string(),
@@ -248,7 +333,7 @@ fn token_with_add_constraint() -> TestResult<String> {
         prompt_grants: vec![],
     };
     let constraint = Constraint::DomainExact("a.example".to_string());
-    let mut scope = parent.clone();
+    let parent = delegable_parent(&scope);
     scope
         .grants
         .first_mut()
@@ -283,8 +368,22 @@ fn a_raw_token_refuses_a_repeated_constraint_key_in_a_grant_or_an_attenuation() 
     let decoded: CapabilityToken = serde_json::from_str(&token)?;
     assert!(decoded.verify_signature(&Keypair::from_seed(&[5; 32]).public_key())?);
     let grant = r#"{"type":"path_prefix","value":"/workspace"}"#;
-    // The child grant also carries the added constraint. Target only the signed link.
+    // Each signed declaration carries the same constraint. Replace one field at
+    // a time in the raw wire so both decoders see the duplicate member.
+    let steps = decoded.scope_attenuations.as_deref().ok_or("token steps")?;
+    let link = decoded.delegation_chain.first().ok_or("signed link")?;
+    assert_eq!(steps, link.attenuations.as_slice());
+    assert!(link.verify_signature(&Keypair::from_seed(&DELEGATOR_SEED).public_key())?);
     let attenuation = r#""constraint":{"type":"domain_exact","value":"a.example"}"#;
+    let duplicate_step = |field: &str, replacement: &str| -> TestResult<String> {
+        let original = format!(r#""{field}":{}"#, serde_json::to_string(steps)?);
+        let padded = replace_once(&original, attenuation, replacement)?;
+        replace_once(&token, &original, &padded)
+    };
+    let repeated_type =
+        r#""constraint":{"type":"path_prefix","type":"domain_exact","value":"a.example"}"#;
+    let repeated_value =
+        r#""constraint":{"type":"domain_exact","value":"b.example","value":"a.example"}"#;
     for (padded, key) in [
         (
             replace_once(
@@ -302,20 +401,11 @@ fn a_raw_token_refuses_a_repeated_constraint_key_in_a_grant_or_an_attenuation() 
             )?,
             "value",
         ),
+        (duplicate_step("attenuations", repeated_type)?, "type"),
+        (duplicate_step("attenuations", repeated_value)?, "value"),
+        (duplicate_step("scope_attenuations", repeated_type)?, "type"),
         (
-            replace_once(
-                &token,
-                attenuation,
-                r#""constraint":{"type":"path_prefix","type":"domain_exact","value":"a.example"}"#,
-            )?,
-            "type",
-        ),
-        (
-            replace_once(
-                &token,
-                attenuation,
-                r#""constraint":{"type":"domain_exact","value":"b.example","value":"a.example"}"#,
-            )?,
+            duplicate_step("scope_attenuations", repeated_value)?,
             "value",
         ),
     ] {

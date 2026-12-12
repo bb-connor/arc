@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use super::attenuation::{
     scope_hash, validate_delegable_attenuation, validate_delegation_chain, ScopeHash,
 };
+use super::cumulative_approval::validate_delegable_scope;
 use super::scope::ChioScope;
 use super::token::{CapabilityToken, CapabilityTokenBody};
 
@@ -514,7 +515,9 @@ fn verify_descendant(
                     "delegated capability expires after its authenticated root",
                 ));
             }
-            validate_delegable_attenuation(&root.scope, &token.scope)?;
+            // Without an aggregate budget, either scope may carry cumulative
+            // bindings. Authenticate both copies before comparing their bodies.
+            validate_delegable_scope(&root.scope, &token.scope, issuer)?;
             Ok(None)
         }
         Some(root_budget) if root_budget.scope == AggregateInvocationScope::Capability => Err(

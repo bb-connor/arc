@@ -12,10 +12,12 @@ use crate::crypto::{
 use crate::error::{Error, Result};
 
 use super::attenuation::{
-    scope_hash, validate_delegable_attenuation_with, validate_delegation_chain, ScopeHash,
+    scope_hash, validate_delegable_attenuation_with, validate_delegation_chain,
+    validate_first_hop_declarations, Attenuation, DelegationParent, ScopeHash,
 };
 use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
 use super::token::{CapabilityToken, CapabilityTokenBody};
+use super::validation::{validate_parent_relative_budget_share_bps, MAX_BUDGET_SHARE_BPS};
 
 pub const CUMULATIVE_APPROVAL_ROOT_SCHEMA: &str = "chio.cumulative-approval-root.v1";
 pub const MAX_CUMULATIVE_APPROVAL_BINDINGS_PER_MARKER: usize = 64;
@@ -612,6 +614,38 @@ fn verified_direct(
     project_verified(token)
 }
 
+/// Called only after the issuer has checked the child schema, delegator
+/// table and signed link. No generic attenuation witness is inferred here.
+pub(super) fn validate_first_hop_issuance(
+    body: &CapabilityTokenBody,
+    parent: DelegationParent<'_>,
+) -> Result<()> {
+    let [link] = body.delegation_chain.as_slice() else {
+        return Err(Error::DelegationChainBroken {
+            reason: "cumulative descendant issuance requires exactly one delegation link".into(),
+        });
+    };
+    let root = parent.token;
+    if !root.delegation_chain.is_empty() {
+        return Err(violation(
+            "cumulative approval root evidence is not a direct token",
+        ));
+    }
+    if body.issuer != parent.issuer_key.id() || root.issuer != body.issuer {
+        return Err(Error::SignerKeyMismatch);
+    }
+    let authorized = parent.validated_scope_hash(link.timestamp)?;
+    verify_cumulative_approval_bindings(&body.scope, parent.issuer_key)?;
+    if cumulative_approval_delegation_marker(&root.scope)?.is_none()
+        || cumulative_approval_delegation_marker(&body.scope)?.is_none()
+    {
+        return Err(violation(
+            "cumulative descendant issuance requires bound root and child constraints",
+        ));
+    }
+    validate_authenticated_transition(body, root, parent.issuer_key, &authorized, None, &[])
+}
+
 fn verified_descendant(
     token: &CapabilityToken,
     root: &CapabilityToken,
@@ -628,6 +662,31 @@ fn verified_descendant(
     if !root.verify_signature(issuer)? {
         return Err(Error::SignatureVerificationFailed);
     }
+    let authorized = scope_hash(&root.scope)?;
+    if token.attenuation_proof.is_some() {
+        token.validate_chain_binding(&authorized)?;
+    }
+    validate_authenticated_transition(
+        &token.body(),
+        root,
+        issuer,
+        &authorized,
+        token.budget_share_bps,
+        token.scope_attenuations.as_deref().unwrap_or_default(),
+    )?;
+    project_verified(token)
+}
+
+// Both callers checked the issuer pin, the link signatures, and each inner
+// signature independently. Only now may re-signed copies compare by body.
+fn validate_authenticated_transition(
+    token: &CapabilityTokenBody,
+    root: &CapabilityToken,
+    issuer: &PublicKey,
+    authorized: &ScopeHash,
+    child_share: Option<u16>,
+    token_steps: &[Attenuation],
+) -> Result<()> {
     let first = token
         .delegation_chain
         .first()
@@ -646,7 +705,7 @@ fn verified_descendant(
             "delegation chain does not originate from the authenticated root token",
         ));
     }
-    if first.scope_hash != scope_hash(&root.scope)? {
+    if &first.scope_hash != authorized {
         return Err(violation(
             "first delegation link scope hash does not match the authenticated root token",
         ));
@@ -680,22 +739,53 @@ fn verified_descendant(
             "first delegation link carries cumulative approval bindings outside the authenticated root",
         ));
     }
-    validate_cumulative_approval_token(&token.body())?;
+    validate_cumulative_approval_token(token)?;
     let descendant_marker = cumulative_approval_delegation_marker(&token.scope)?;
     if !delegation_marker_is_subset(descendant_marker.as_ref(), root_marker.as_ref()) {
         return Err(violation(
             "descendant cumulative approval bindings do not originate from the authenticated root",
         ));
     }
-    // Both token.verify_signature and root.verify_signature above also
-    // independently verified the inner signatures under issuer.
+    if root_marker.is_some() || descendant_marker.is_some() {
+        if first.cumulative_approval != descendant_marker {
+            return Err(violation(
+                "final delegation link changed or omitted cumulative approval markers",
+            ));
+        }
+        if root.aggregate_invocation_budget.is_some()
+            || token.aggregate_invocation_budget.is_some()
+            || first.aggregate_budget.is_some()
+        {
+            return Err(violation(
+                "cumulative approval family cannot carry aggregate invocation evidence",
+            ));
+        }
+        if root.security_binding()?.is_some() {
+            return Err(violation(
+                "delegation cannot preserve the parent security binding",
+            ));
+        }
+        validate_parent_relative_budget_share_bps(
+            root.budget_share_bps,
+            child_share.unwrap_or(MAX_BUDGET_SHARE_BPS),
+        )?;
+        if token.expires_at <= token.issued_at {
+            return Err(violation(
+                "cumulative approval child must expire after issuance",
+            ));
+        }
+        validate_first_hop_declarations(root, &token.scope, token.expires_at, &first.attenuations)?;
+        if !token_steps.is_empty() {
+            validate_first_hop_declarations(root, &token.scope, token.expires_at, token_steps)?;
+        }
+    }
     validate_authenticated_attenuation(&root.scope, &token.scope)?;
     if token.expires_at > root.expires_at {
         return Err(violation(
             "delegated capability expires after its cumulative approval root",
         ));
     }
-    project_verified(token)
+    Ok(())
 }
 
 fn delegation_marker_is_subset(

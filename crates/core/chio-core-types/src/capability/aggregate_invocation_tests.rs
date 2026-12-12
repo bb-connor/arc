@@ -9,12 +9,14 @@ use super::aggregate_invocation::{
     AggregateInvocationScope,
 };
 use super::attenuation::{
-    delegate, scope_hash, DelegationLink, DelegationLinkBody, DelegationParent,
+    compute_attenuation_witness, delegate, scope_hash, validate_delegation_chain_with_trust_root,
+    AttenuationProof, DelegationLink, DelegationLinkBody, DelegationParent,
 };
 use super::scope::{ChioScope, Operation, PromptGrant, ResourceGrant, ToolGrant};
 use super::tests::{capability_signer, delegator_keys, subject_signer};
 use super::token::{
-    CapabilityToken, CapabilityTokenBody, CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA,
+    CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
+    CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA,
 };
 use crate::canonical::canonical_json_bytes;
 use crate::crypto::KeyId;
@@ -117,8 +119,44 @@ fn delegation_marker_rejects_noncanonical_root_digest() -> TestResult {
     Ok(())
 }
 
+fn sign_narrowed(
+    body: CapabilityTokenBody,
+    parent: &ChioScope,
+    delegator: &PublicKey,
+    issuer: &Arc<Keypair>,
+) -> crate::error::Result<CapabilityToken> {
+    let anchor = scope_hash(parent)?;
+    let proof = AttenuationProof {
+        parent_scope_hash: anchor.clone(),
+        child_scope_hash: scope_hash(&body.scope)?,
+        normalized_subset_proof: compute_attenuation_witness(parent, &body.scope)?,
+    };
+    let token = CapabilityToken::sign_attenuated_with_keys(
+        CapabilityTokenAttenuationBody {
+            body,
+            caveats: vec![],
+            scope_attenuations: vec![],
+            attenuation_proof: proof,
+            budget_share_bps: None,
+        },
+        delegator_keys(core::slice::from_ref(delegator)),
+        &capability_signer(issuer),
+    )?;
+    assert!(token.attenuation_proof.is_some());
+    validate_delegation_chain_with_trust_root(
+        &token.delegation_chain,
+        Some(1),
+        &anchor,
+        &token.issuer,
+        token.keys.as_ref(),
+    )?;
+    token.validate_chain_binding(&anchor)?;
+    Ok(token)
+}
+
 fn descendant(
     id: &str,
+    parent: &ChioScope,
     issuer: &Arc<Keypair>,
     delegator: &PublicKey,
     delegatee: &PublicKey,
@@ -129,16 +167,52 @@ fn descendant(
     body.issued_at = link.timestamp;
     body.delegation_chain = vec![link];
     body.aggregate_invocation_budget = aggregate_invocation_budget;
-    CapabilityToken::sign_with_keys(
-        body,
-        delegator_keys(core::slice::from_ref(delegator)),
-        &capability_signer(issuer),
-    )
+    if scope_hash(&body.scope)? == scope_hash(parent)? {
+        // The nondelegable-root negative is a genuine unchanged-scope token.
+        return CapabilityToken::sign_with_keys(
+            body,
+            delegator_keys(core::slice::from_ref(delegator)),
+            &capability_signer(issuer),
+        );
+    }
+    sign_narrowed(body, parent, delegator, issuer)
+}
+
+// Preserve verifier coverage for proofless scope changes refused at issuance.
+// Start with the direct root, retain its family budget and replace the leaf fields.
+fn rejected_plain_leaf(
+    root: &CapabilityToken,
+    issuer: &Arc<Keypair>,
+    delegators: &[PublicKey],
+    id: &str,
+    scope: ChioScope,
+    chain: Vec<DelegationLink>,
+    issued_at: u64,
+) -> crate::error::Result<CapabilityToken> {
+    let mut leaf = root.clone();
+    leaf.id = id.to_string();
+    leaf.subject = chain
+        .last()
+        .ok_or_else(|| Error::DelegationChainBroken {
+            reason: "missing test link".into(),
+        })?
+        .delegatee;
+    leaf.scope = scope;
+    leaf.issued_at = issued_at;
+    leaf.delegation_chain = chain;
+    leaf.keys = Some(delegator_keys(delegators));
+    assert!(matches!(
+        CapabilityToken::sign_with_keys(leaf.body(), delegator_keys(delegators), &capability_signer(issuer)),
+        Err(Error::DelegationChainBroken { reason }) if reason == "plain delegation link 0 does not match token scope hash"
+    ));
+    resign_outer(&mut leaf, issuer)?;
+    assert!(leaf.verify_signature(&issuer.public_key())?);
+    Ok(leaf)
 }
 
 // Exercise the verifier independently of issuance preflight. This deliberately
 // signs only the outer wrapper of a modified, otherwise genuine token.
-fn resign_outer(token: &mut CapabilityToken, issuer: &Arc<Keypair>) -> TestResult {
+fn resign_outer(token: &mut CapabilityToken, issuer: &Arc<Keypair>) -> crate::error::Result<()> {
     let body = token.signing_body();
     token.signature =
         crate::crypto::sign_wrapped(&capability_signer(issuer), CHIO_CAPABILITY_SCHEMA, &body)?
@@ -308,6 +382,7 @@ fn aggregate_invocation_family_root_and_descendant_share_owner() -> TestResult {
     )?;
     let child = descendant(
         "cap-family-child",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -350,28 +425,26 @@ fn aggregate_invocation_rejects_widened_or_predated_descendant() -> TestResult {
         &delegatee.public_key(),
         Some(marker.clone()),
     )?;
-    let mut widened_body = token_body(
+    let mut widened_scope = tool_scope(false);
+    widened_scope.grants[0].server_id = "*".to_string();
+    let widened = rejected_plain_leaf(
+        &root,
+        &issuer,
+        &[root_subject.public_key()],
         "cap-widened-descendant",
-        &issuer.public_key(),
-        &delegatee.public_key(),
-        tool_scope(false),
-    );
-    widened_body.scope.grants[0].server_id = "*".to_string();
-    widened_body.issued_at = widened_link.timestamp;
-    widened_body.delegation_chain = vec![widened_link];
-    widened_body.aggregate_invocation_budget = Some(budget.clone());
-    let widened = CapabilityToken::sign_with_keys(
-        widened_body,
-        delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        widened_scope,
+        vec![widened_link],
+        200,
     )?;
-    assert!(
-        verify_aggregate_invocation_budget(&widened, &[issuer.public_key()], Some(&root),).is_err()
-    );
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&widened, &[issuer.public_key()], Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "child scope is not a subset of parent scope"
+    ));
 
     let predating_link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
     let mut predating = descendant(
         "cap-predating-descendant",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -408,22 +481,19 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
     let widened_link = signed_link(&root, &root_subject, &delegatee.public_key(), None)?;
     let mut widened_scope = tool_scope(false);
     widened_scope.grants[0].server_id = "*".to_string();
-    let mut widened_body = token_body(
+    let widened = rejected_plain_leaf(
+        &root,
+        &issuer,
+        &[root_subject.public_key()],
         "cap-ordinary-widened",
-        &issuer.public_key(),
-        &delegatee.public_key(),
         widened_scope,
-    );
-    widened_body.issued_at = widened_link.timestamp;
-    widened_body.delegation_chain = vec![widened_link];
-    let widened = CapabilityToken::sign_with_keys(
-        widened_body,
-        delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        vec![widened_link],
+        200,
     )?;
-    assert!(
-        verify_aggregate_invocation_budget(&widened, &[issuer.public_key()], Some(&root),).is_err()
-    );
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&widened, &[issuer.public_key()], Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "child scope is not a subset of parent scope"
+    ));
 
     let nondelegable_root = CapabilityToken::sign(
         token_body(
@@ -442,38 +512,38 @@ fn aggregate_invocation_authenticates_ordinary_root_delegation_bounds() -> TestR
     )?;
     let unauthorized = descendant(
         "cap-ordinary-unauthorized",
+        &nondelegable_root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
         unauthorized_link,
         None,
     )?;
-    assert!(verify_aggregate_invocation_budget(
-        &unauthorized,
-        &[issuer.public_key()],
-        Some(&nondelegable_root),
-    )
-    .is_err());
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&unauthorized, &[issuer.public_key()], Some(&nondelegable_root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "parent capability scope does not authorize delegation"
+    ));
 
     let overlong_link = signed_link(&root, &root_subject, &delegatee.public_key(), None)?;
-    let mut overlong_body = token_body(
+    let mut overlong = descendant(
         "cap-ordinary-overlong",
-        &issuer.public_key(),
+        &root.scope,
+        &issuer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
-        tool_scope(false),
-    );
-    overlong_body.issued_at = overlong_link.timestamp;
-    overlong_body.expires_at = root.expires_at.saturating_add(1);
-    overlong_body.delegation_chain = vec![overlong_link];
-    let overlong = CapabilityToken::sign_with_keys(
-        overlong_body,
-        delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        overlong_link,
+        None,
     )?;
     assert!(
-        verify_aggregate_invocation_budget(&overlong, &[issuer.public_key()], Some(&root),)
-            .is_err()
+        verify_aggregate_invocation_budget(&overlong, &[issuer.public_key()], Some(&root))?
+            .is_none()
     );
+    overlong.expires_at = root.expires_at.saturating_add(1);
+    resign_outer(&mut overlong, &issuer)?;
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&overlong, &[issuer.public_key()], Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegated capability expires after its authenticated root"
+    ));
     Ok(())
 }
 
@@ -486,6 +556,7 @@ fn aggregate_invocation_root_evidence_detects_first_hop_omission() -> TestResult
     let link = signed_link(&root, &root_subject, &delegatee.public_key(), None)?;
     let child = descendant(
         "cap-omission-child",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -493,9 +564,10 @@ fn aggregate_invocation_root_evidence_detects_first_hop_omission() -> TestResult
         None,
     )?;
 
-    assert!(
-        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&root),).is_err()
-    );
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegated capability omitted its family aggregate budget"
+    ));
     Ok(())
 }
 
@@ -526,18 +598,22 @@ fn aggregate_invocation_rejects_descendant_maximum_changes_and_scope_conversion(
         )?;
         let child = descendant(
             &format!("cap-max-{changed_max}"),
+            &root.scope,
             &issuer,
             &root_subject.public_key(),
             &delegatee.public_key(),
             link,
             Some(changed),
         );
-        assert!(child.is_err());
+        assert!(
+            matches!(child, Err(Error::AttenuationViolation { reason }) if reason == "aggregate budget maximum does not match its root binding")
+        );
     }
 
     let link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
     let converted = descendant(
         "cap-converted",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -548,7 +624,9 @@ fn aggregate_invocation_rejects_descendant_maximum_changes_and_scope_conversion(
             root_binding: None,
         }),
     );
-    assert!(converted.is_err());
+    assert!(
+        matches!(converted, Err(Error::AttenuationViolation { reason }) if reason == "capability without a family budget carries aggregate delegation evidence")
+    );
     Ok(())
 }
 
@@ -579,6 +657,7 @@ fn aggregate_invocation_rejects_family_creation_below_unbound_root() -> TestResu
     )?;
     let child = descendant(
         "cap-created-family",
+        &unbound_root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -586,12 +665,10 @@ fn aggregate_invocation_rejects_family_creation_below_unbound_root() -> TestResu
         budget,
     )?;
 
-    assert!(verify_aggregate_invocation_budget(
-        &child,
-        &[issuer.public_key()],
-        Some(&unbound_root),
-    )
-    .is_err());
+    assert!(matches!(
+        verify_aggregate_invocation_budget(&child, &[issuer.public_key()], Some(&unbound_root)),
+        Err(Error::AttenuationViolation { reason }) if reason == "delegated capability created an aggregate family below an unbound root"
+    ));
     Ok(())
 }
 
@@ -619,17 +696,18 @@ fn aggregate_invocation_rejects_changed_maximum_and_binding_graft() -> TestResul
         Some(marker),
     )?;
     changed.max_invocations = 2;
-    assert!(descendant(
+    assert!(matches!(descendant(
         "cap-changed-maximum",
+        &second.scope,
         &issuer,
         &second_subject.public_key(),
         &delegatee.public_key(),
         link.clone(),
         Some(changed),
-    )
-    .is_err());
+    ), Err(Error::AttenuationViolation { reason }) if reason == "aggregate budget maximum does not match its root binding"));
     let child = descendant(
         "cap-grafted",
+        &second.scope,
         &issuer,
         &second_subject.public_key(),
         &delegatee.public_key(),
@@ -759,6 +837,7 @@ fn aggregate_invocation_rejects_untrusted_root_and_tampered_chain() -> TestResul
     let link = signed_link(&root, &root_subject, &delegatee.public_key(), Some(marker))?;
     let mut child = descendant(
         "cap-chain-child",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -802,6 +881,7 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
     )?;
     let mut mismatched = descendant(
         "cap-subject-mismatch",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -823,6 +903,7 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
     assert!(matches!(
         descendant(
             "cap-untrusted-leaf",
+            &root.scope,
             &rogue_issuer,
             &root_subject.public_key(),
             &delegatee.public_key(),
@@ -834,6 +915,7 @@ fn aggregate_invocation_rejects_untrusted_leaf_and_final_subject_mismatch() -> T
     // Also exercise verifier rejection with a real signature from that issuer.
     let mut untrusted = descendant(
         "cap-untrusted-leaf",
+        &root.scope,
         &issuer,
         &root_subject.public_key(),
         &delegatee.public_key(),
@@ -940,19 +1022,14 @@ fn aggregate_invocation_signer_binding_survives_root_round_trip() -> TestResult 
         &delegatee.public_key(),
         Some(marker),
     )?;
-    let mut child_body = token_body(
+    let child = descendant(
         "cap-signer-child",
-        &signer.public_key(),
+        &round_trip_root.scope,
+        &signer,
+        &root_subject.public_key(),
         &delegatee.public_key(),
-        tool_scope(false),
-    );
-    child_body.issued_at = link.timestamp;
-    child_body.delegation_chain = vec![link];
-    child_body.aggregate_invocation_budget = Some(budget);
-    let child = CapabilityToken::sign_with_keys(
-        child_body,
-        delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&signer),
+        link,
+        Some(budget),
     )?;
 
     assert!(verify_aggregate_invocation_budget(
@@ -1041,12 +1118,19 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
     );
     intermediate_body.issued_at = 250;
     intermediate_body.delegation_chain = first_receipt.complete_chain();
-    intermediate_body.aggregate_invocation_budget = Some(budget.clone());
-    let intermediate_token = CapabilityToken::sign_with_keys(
+    intermediate_body.aggregate_invocation_budget = Some(budget);
+    let intermediate_token = sign_narrowed(
         intermediate_body,
-        delegator_keys(&[root_subject.public_key()]),
-        &capability_signer(&issuer),
+        &root.scope,
+        &root_subject.public_key(),
+        &issuer,
     )?;
+    assert!(verify_aggregate_invocation_budget(
+        &intermediate_token,
+        &[issuer.public_key()],
+        Some(&root)
+    )?
+    .is_some());
 
     let make_leaf =
         |id: &str, mut scope: ChioScope, timestamp: u64| -> crate::error::Result<CapabilityToken> {
@@ -1066,19 +1150,20 @@ fn aggregate_invocation_rejects_multi_hop_scope_pivot_and_intermediate_predating
             scope.grants[0]
                 .operations
                 .retain(|op| op != &Operation::Delegate);
-            let mut body = token_body(id, &issuer.public_key(), &delegatee.public_key(), scope);
-            body.issued_at = 300;
-            body.delegation_chain = intermediate_token
+            let chain = intermediate_token
                 .delegation_chain
                 .iter()
                 .cloned()
                 .chain(core::iter::once(second))
                 .collect();
-            body.aggregate_invocation_budget = Some(budget.clone());
-            CapabilityToken::sign_with_keys(
-                body,
-                delegator_keys(&[root_subject.public_key(), intermediate.public_key()]),
-                &capability_signer(&issuer),
+            rejected_plain_leaf(
+                &root,
+                &issuer,
+                &[root_subject.public_key(), intermediate.public_key()],
+                id,
+                scope,
+                chain,
+                300,
             )
         };
 
@@ -1259,6 +1344,7 @@ fn identical_aggregate_root_bindings_signed_twice_share_one_marker() -> TestResu
     child_budget.root_binding = Some(second);
     let mut child = descendant(
         "cap-resigned-child",
+        &root.scope,
         &issuer,
         &subject.public_key(),
         &delegatee,
@@ -1437,6 +1523,7 @@ fn aggregate_invocation_scope_requires_a_string() -> TestResult {
             scope
         );
         for malformed in [
+            json!("unknown"),
             json!({(name): null}),
             json!([name]),
             json!(null),

@@ -358,8 +358,10 @@ fn attenuated_issuance_checks_exact_delegator_keys_before_signing() -> Result<()
 
 mod issuance_preflight {
     use super::super::attenuation::{
-        compute_attenuation_witness, AttenuationProof, DelegationLink, DelegationLinkBody,
+        compute_attenuation_witness, Attenuation, AttenuationProof, DelegationLink,
+        DelegationLinkBody,
     };
+    use super::super::scope::{Operation, ToolGrant};
     use super::super::tests::{capability_signer, delegator_keys, subject_signer};
     use super::super::token::CapabilityTokenAttenuationBody;
     use super::*;
@@ -371,14 +373,25 @@ mod issuance_preflight {
         id: &str,
         timestamp: u64,
     ) -> Result<DelegationLink> {
+        scoped_hop(from, to, id, timestamp, &ChioScope::default(), Vec::new())
+    }
+
+    fn scoped_hop(
+        from: &Arc<Keypair>,
+        to: &PublicKey,
+        id: &str,
+        timestamp: u64,
+        parent_scope: &ChioScope,
+        attenuations: Vec<Attenuation>,
+    ) -> Result<DelegationLink> {
         let link = DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: id.into(),
                 delegator: from.public_key().id(),
                 delegatee: to.id(),
-                attenuations: Vec::new(),
+                attenuations,
                 timestamp,
-                scope_hash: scope_hash(&ChioScope::default())?,
+                scope_hash: scope_hash(parent_scope)?,
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
@@ -415,57 +428,69 @@ mod issuance_preflight {
         keys: Option<&KeySet>,
         expected: [Expected; 2],
     ) -> Result<()> {
-        let hash = scope_hash(&body.scope)?;
-        let attenuated = CapabilityTokenAttenuationBody {
-            body: body.clone(),
-            caveats: Vec::new(),
-            scope_attenuations: Vec::new(),
-            attenuation_proof: AttenuationProof {
-                parent_scope_hash: hash.clone(),
-                child_scope_hash: hash,
-                normalized_subset_proof: compute_attenuation_witness(&body.scope, &body.scope)?,
-            },
-            budget_share_bps: None,
-        };
-        for (is_attenuated, outcome) in [false, true].into_iter().zip(expected) {
-            let backend = Arc::new(IdentitySigner::new(0));
-            let pin = backend.original.public_key();
-            assert_eq!(body.issuer, pin.id());
-            let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
-            let result = match (is_attenuated, keys) {
-                (false, None) => CapabilityToken::sign(body.clone(), &issuer),
-                (true, None) => CapabilityToken::sign_attenuated(attenuated.clone(), &issuer),
-                (false, Some(table)) => {
+        let [plain, attenuated] = expected;
+        check_one(body, keys, None, plain)?;
+        check_one(body, keys, Some((&body.scope, Vec::new())), attenuated)
+    }
+
+    fn check_one(
+        body: &CapabilityTokenBody,
+        keys: Option<&KeySet>,
+        proof: Option<(&ChioScope, Vec<Attenuation>)>,
+        outcome: Expected,
+    ) -> Result<()> {
+        let is_attenuated = proof.is_some();
+        let backend = Arc::new(IdentitySigner::new(0));
+        let pin = backend.original.public_key();
+        assert_eq!(body.issuer, pin.id());
+        let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
+        let result = if let Some((parent, scope_attenuations)) = proof {
+            let attenuated = CapabilityTokenAttenuationBody {
+                body: body.clone(),
+                caveats: Vec::new(),
+                scope_attenuations,
+                attenuation_proof: AttenuationProof {
+                    parent_scope_hash: scope_hash(parent)?,
+                    child_scope_hash: scope_hash(&body.scope)?,
+                    normalized_subset_proof: compute_attenuation_witness(parent, &body.scope)?,
+                },
+                budget_share_bps: None,
+            };
+            match keys {
+                None => CapabilityToken::sign_attenuated(attenuated, &issuer),
+                Some(table) => {
+                    CapabilityToken::sign_attenuated_with_keys(attenuated, table.clone(), &issuer)
+                }
+            }
+        } else {
+            match keys {
+                None => CapabilityToken::sign(body.clone(), &issuer),
+                Some(table) => {
                     CapabilityToken::sign_with_keys(body.clone(), table.clone(), &issuer)
                 }
-                (true, Some(table)) => CapabilityToken::sign_attenuated_with_keys(
-                    attenuated.clone(),
-                    table.clone(),
-                    &issuer,
-                ),
-            };
-            assert_eq!(
-                backend.sign_calls.load(Ordering::SeqCst),
-                usize::from(matches!(outcome, Expected::Signed)),
-                "attenuated={is_attenuated}"
-            );
-            match outcome {
-                Expected::Signed => {
-                    let token = result?;
-                    assert_eq!(token.keys.as_ref(), keys);
-                    assert!(token.verify_signature(&pin)?);
-                }
-                Expected::Chain(want) => assert!(
-                    matches!(&result, Err(Error::DelegationChainBroken { reason }) if reason == want),
-                    "attenuated={is_attenuated}, expected {want}, got {:?}",
-                    result.err()
-                ),
-                Expected::Violation(want) => assert!(
-                    matches!(&result, Err(Error::AttenuationViolation { reason }) if reason == want),
-                    "attenuated={is_attenuated}, expected {want}, got {:?}",
-                    result.err()
-                ),
             }
+        };
+        assert_eq!(
+            backend.sign_calls.load(Ordering::SeqCst),
+            usize::from(matches!(outcome, Expected::Signed)),
+            "attenuated={is_attenuated}"
+        );
+        match outcome {
+            Expected::Signed => {
+                let token = result?;
+                assert_eq!(token.keys.as_ref(), keys);
+                assert!(token.verify_signature(&pin)?);
+            }
+            Expected::Chain(want) => assert!(
+                matches!(&result, Err(Error::DelegationChainBroken { reason }) if reason == want),
+                "attenuated={is_attenuated}, expected {want}, got {:?}",
+                result.err()
+            ),
+            Expected::Violation(want) => assert!(
+                matches!(&result, Err(Error::AttenuationViolation { reason }) if reason == want),
+                "attenuated={is_attenuated}, expected {want}, got {:?}",
+                result.err()
+            ),
         }
         Ok(())
     }
@@ -605,5 +630,192 @@ mod issuance_preflight {
             None,
             [Violation("aggregate budget root binding does not match the direct root token"); 2],
         )
+    }
+
+    fn capped_scope(max_invocations: u32) -> ChioScope {
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "docs".into(),
+                tool_name: "read".into(),
+                operations: vec![Operation::Invoke, Operation::Delegate],
+                constraints: Vec::new(),
+                max_invocations: Some(max_invocations),
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            ..ChioScope::default()
+        }
+    }
+
+    fn cap_step(max_invocations: u32) -> Attenuation {
+        Attenuation::ReduceBudget {
+            server_id: "docs".into(),
+            tool_name: "read".into(),
+            max_invocations,
+        }
+    }
+
+    #[test]
+    fn plain_single_hop_refuses_changed_leaf_and_even_redundant_signed_steps() -> Result<()> {
+        use Expected::{Chain, Signed};
+        let a = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[a.public_key()]);
+        let parent = capped_scope(8);
+        let mut body = direct(&leaf);
+        body.scope = parent.clone();
+        body.delegation_chain = vec![scoped_hop(&a, &leaf, "parent", 10, &parent, vec![])?];
+        check_one(&body, Some(&keys), None, Signed)?;
+        for limit in [4, 16] {
+            let mut changed = body.clone();
+            changed.scope = capped_scope(limit);
+            check_one(
+                &changed,
+                Some(&keys),
+                None,
+                Chain("plain delegation link 0 does not match token scope hash"),
+            )?;
+        }
+
+        // The grant already caps invocations at eight. Even a reflected, no-op
+        // declaration must not take the plain pass-through path.
+        for step in [
+            cap_step(8),
+            Attenuation::ShortenExpiry {
+                new_expires_at: 100,
+            },
+        ] {
+            body.delegation_chain = vec![scoped_hop(&a, &leaf, "parent", 10, &parent, vec![step])?];
+            check_one(
+                &body,
+                Some(&keys),
+                None,
+                Chain("plain delegation link 0 declares attenuation steps"),
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plain_repeated_delegator_checks_the_signed_middle_scope() -> Result<()> {
+        use Expected::{Chain, Signed};
+        let a = Arc::new(Keypair::from_seed(&[74; 32]));
+        let b = Arc::new(Keypair::from_seed(&[75; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[a.public_key(), b.public_key()]);
+        let scope = capped_scope(8);
+        let mut body = direct(&leaf);
+        body.scope = scope.clone();
+        let first = scoped_hop(&a, &b.public_key(), "first", 10, &scope, vec![])?;
+        let last = scoped_hop(&a, &leaf, "third", 14, &scope, vec![])?;
+        for (middle, expected) in [
+            (&scope, Signed),
+            (
+                &capped_scope(4),
+                Chain("plain delegation link 1 does not match token scope hash"),
+            ),
+        ] {
+            body.delegation_chain = vec![
+                first.clone(),
+                scoped_hop(&b, &a.public_key(), "second", 12, middle, vec![])?,
+                last.clone(),
+            ];
+            check_one(&body, Some(&keys), None, expected)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn narrowing_proof_checks_signed_hop_and_token_expiry_steps_independently() -> Result<()> {
+        use Expected::{Signed, Violation};
+        let a = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[a.public_key()]);
+        let parent = capped_scope(8);
+        let mut body = direct(&leaf);
+        body.scope = capped_scope(4);
+        assert_ne!(scope_hash(&parent)?, scope_hash(&body.scope)?);
+        let steps =
+            |new_expires_at| vec![cap_step(4), Attenuation::ShortenExpiry { new_expires_at }];
+        let link = |expiry| scoped_hop(&a, &leaf, "parent", 10, &parent, steps(expiry));
+        let refused = Violation("declared ShortenExpiry step (99) is not reflected in the child; child expires_at 100 is later than the declared bound");
+        body.delegation_chain = vec![link(100)?];
+        check_one(&body, Some(&keys), Some((&parent, steps(100))), Signed)?;
+        check_one(&body, Some(&keys), Some((&parent, steps(99))), refused)?;
+        body.delegation_chain = vec![link(99)?];
+        check_one(&body, Some(&keys), Some((&parent, steps(100))), refused)?;
+
+        // An empty chain must not skip the token's declarations.
+        body.delegation_chain.clear();
+        check_one(&body, None, Some((&parent, steps(100))), Signed)?;
+        check_one(&body, None, Some((&parent, steps(99))), refused)
+    }
+
+    #[test]
+    fn cumulative_constructor_refuses_plain_family_and_invalid_parent_before_signing() -> Result<()>
+    {
+        use super::super::attenuation::DelegationParent;
+
+        let backend = Arc::new(IdentitySigner::new(0));
+        let issuer = RoleSigner::new(AuthorityRole::Capability, backend.clone());
+        let pin = backend.original.public_key();
+        let subject = Arc::new(Keypair::from_seed(&[74; 32]));
+        let leaf = Keypair::from_seed(&[76; 32]).public_key();
+        let keys = delegator_keys(&[subject.public_key()]);
+        let policy = capped_scope(8);
+        let anchor = scope_hash(&policy)?;
+        let mut root = direct(&subject.public_key());
+        root.id = "plain-root".into();
+        root.scope = policy.clone();
+        root.issued_at = 5;
+        let root = CapabilityToken::sign(root, &capability_signer(&backend.original))?;
+        assert!(root.verify_signature(&pin)?);
+        let parent = DelegationParent {
+            token: &root,
+            issuer_key: &pin,
+            trusted_scope_hash: &anchor,
+        };
+        let mut child = direct(&leaf);
+        child.scope = policy.clone();
+        child.expires_at = 90;
+        let signed_link =
+            |timestamp| scoped_hop(&subject, &leaf, "plain-root", timestamp, &policy, vec![]);
+        child.delegation_chain = vec![signed_link(10)?];
+        // An authentic pass-through is valid for the ordinary constructor.
+        check_one(&child, Some(&keys), None, Expected::Signed)?;
+
+        let attempt = |body, authority| {
+            let result =
+                CapabilityToken::sign_cumulative_descendant(body, keys.clone(), authority, &issuer);
+            assert_eq!(backend.sign_calls.load(Ordering::SeqCst), 0);
+            result
+        };
+        assert!(matches!(
+            attempt(child.clone(), parent),
+            Err(Error::AttenuationViolation { reason }) if reason == "cumulative descendant issuance requires bound root and child constraints"
+        ));
+        let other_pin = backend.replacement.public_key();
+        assert!(matches!(
+            attempt(
+                child.clone(),
+                DelegationParent {
+                    issuer_key: &other_pin,
+                    ..parent
+                }
+            ),
+            Err(Error::SignerKeyMismatch)
+        ));
+        let other_anchor = scope_hash(&capped_scope(4))?;
+        assert!(matches!(
+            attempt(child.clone(), DelegationParent { trusted_scope_hash: &other_anchor, ..parent }),
+            Err(Error::AttenuationViolation { reason }) if reason == "plain parent scope does not match trusted scope hash"
+        ));
+        child.delegation_chain = vec![signed_link(4)?];
+        assert!(matches!(
+            attempt(child, parent),
+            Err(Error::CapabilityNotYetValid { not_before: 5 })
+        ));
+        Ok(())
     }
 }

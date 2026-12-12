@@ -871,6 +871,7 @@ pub struct EvidenceImportPackage {
 mod snapshot_tests {
     use super::*;
     use crate::capability::attenuation::{scope_hash, DelegationLink, DelegationLinkBody};
+    use crate::capability::scope::{Operation, ResourceGrant};
     use crate::capability::token::CapabilityTokenBody;
     use crate::crypto::{DisjointRoleKeys, KeyId, KeySet, Keypair, RoleSigner};
     use alloc::sync::Arc;
@@ -925,6 +926,92 @@ mod snapshot_tests {
             signed_capability: Some(token),
         };
         Ok((snapshot, pin, parent))
+    }
+
+    fn direct_scope(operations: Vec<Operation>) -> ChioScope {
+        ChioScope {
+            resource_grants: vec![ResourceGrant {
+                uri_pattern: "reports://quarterly".into(),
+                operations,
+            }],
+            ..ChioScope::default()
+        }
+    }
+
+    fn direct_signed_snapshot() -> TestResult<(CapabilitySnapshot, DisjointRoleKeys)> {
+        let issuer = Arc::new(Keypair::from_seed(&[44; 32]));
+        let pin = issuer.public_key();
+        let subject = Keypair::from_seed(&[45; 32]).public_key();
+        let token = CapabilityToken::sign(
+            CapabilityTokenBody {
+                id: "direct".into(),
+                issuer: pin.id(),
+                subject: subject.id(),
+                scope: direct_scope(vec![Operation::Read]),
+                issued_at: 10,
+                expires_at: 20,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
+            },
+            &RoleSigner::new(AuthorityRole::Capability, issuer),
+        )?;
+        assert!(token.delegation_chain.is_empty());
+        assert!(token.keys.is_none());
+        let snapshot = CapabilitySnapshot {
+            capability_id: token.id.clone(),
+            subject_key: subject.id().to_hex(),
+            issuer_key: pin.id().to_hex(),
+            issued_at: token.issued_at,
+            expires_at: token.expires_at,
+            grants_json: serde_json::to_string(&token.scope)?,
+            delegation_depth: 0,
+            parent_capability_id: None,
+            federated_parent_capability_id: None,
+            provenance: CapabilitySnapshotProvenance::SignedToken,
+            signed_capability: Some(token),
+        };
+        let trusted = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin)])?;
+        Ok((snapshot, trusted))
+    }
+
+    #[test]
+    fn direct_signed_snapshot_validates_with_an_independent_capability_pin() -> TestResult {
+        let (snapshot, trusted) = direct_signed_snapshot()?;
+        snapshot.validate(&trusted)?;
+        let empty = DisjointRoleKeys::from_pins([])?;
+        assert!(matches!(
+            snapshot.validate(&empty),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.ends_with("has an unresolved capability issuer")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn direct_signed_snapshot_refuses_a_substituted_scope() -> TestResult {
+        let (mut snapshot, trusted) = direct_signed_snapshot()?;
+        snapshot.validate(&trusted)?;
+        let expanded = direct_scope(vec![Operation::Read, Operation::Subscribe]);
+        snapshot.grants_json = serde_json::to_string(&expanded)?;
+        assert!(matches!(
+            snapshot.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.ends_with("does not match its signed token projection")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn direct_signed_snapshot_refuses_a_substituted_capability_id() -> TestResult {
+        let (mut snapshot, trusted) = direct_signed_snapshot()?;
+        snapshot.validate(&trusted)?;
+        snapshot.capability_id = "another-direct".into();
+        assert!(matches!(
+            snapshot.validate(&trusted),
+            Err(CapabilitySnapshotError::Conflict(reason))
+                if reason.ends_with("does not match its signed token projection")
+        ));
+        Ok(())
     }
 
     #[test]

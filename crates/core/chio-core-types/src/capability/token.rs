@@ -19,13 +19,14 @@ use super::aggregate_invocation::{
 };
 use super::attenuation::{
     scope_hash, validate_attenuation_proof, validate_delegation_chain, validate_delegation_keys,
-    verify_attenuation_witness, Attenuation, AttenuationProof, AttenuationWitness, DelegationLink,
-    ScopeHash,
+    validate_steps_reflected_in_child, verify_attenuation_witness, Attenuation, AttenuationProof,
+    AttenuationWitness, DelegationLink, DelegationParent, ScopeHash,
 };
 use super::caveat::{CapabilitySecurityBinding, Caveat, CaveatKind};
 use super::cumulative_approval::{
     bind_family_roots, cumulative_approval_delegation_marker, validate_cumulative_approval_body,
-    validate_cumulative_approval_token, verify_cumulative_approval_bindings,
+    validate_cumulative_approval_token, validate_first_hop_issuance,
+    verify_cumulative_approval_bindings,
 };
 use super::features::{self, CapabilityNegotiation};
 use super::scope::ChioScope;
@@ -298,6 +299,14 @@ pub struct CapabilityTokenAttenuationBody {
     pub budget_share_bps: Option<u16>,
 }
 
+// Only the cumulative first-hop constructor supplies a parent. Ordinary
+// issuance cannot opt out of its proof or pass-through checks.
+#[derive(Clone, Copy)]
+enum Issuance<'a> {
+    Ordinary,
+    CumulativeDescendant(DelegationParent<'a>),
+}
+
 impl CapabilityTokenSigningBody {
     // Use the same structural checks before signing and after decoding.
     fn validate_schema(&self, keys: Option<&KeySet>) -> Result<()> {
@@ -424,9 +433,19 @@ impl CapabilityTokenSigningBody {
 
     // These are local issuance checks. A signed hop does not establish the
     // authority of the upstream root or replace independent admission.
-    fn validate_issuance(&self, keys: Option<&KeySet>) -> Result<()> {
+    fn validate_issuance(&self, keys: Option<&KeySet>, issuance: Issuance<'_>) -> Result<()> {
         self.validate_schema(keys)?;
+        // Token declarations also apply to direct attenuated issuance.
+        if let Some(steps) = &self.scope_attenuations {
+            validate_steps_reflected_in_child(&self.body.scope, self.body.expires_at, steps)?;
+        }
         let chain = &self.body.delegation_chain;
+        if matches!(issuance, Issuance::CumulativeDescendant(_)) && chain.len() != 1 {
+            return Err(Error::DelegationChainBroken {
+                reason: "cumulative descendant issuance requires exactly one delegation link"
+                    .into(),
+            });
+        }
         let Some(last) = chain.last() else {
             return Ok(());
         };
@@ -451,8 +470,36 @@ impl CapabilityTokenSigningBody {
                         .into(),
             });
         }
+        if let Issuance::CumulativeDescendant(parent) = issuance {
+            validate_first_hop_issuance(&self.body, parent)?;
+        }
         if let Some(proof) = &self.attenuation_proof {
             validate_predecessor(proof, last)?;
+            // The delegator and issuer can declare different reductions.
+            // The child must honor both sets, including expiry bounds.
+            validate_steps_reflected_in_child(
+                &self.body.scope,
+                self.body.expires_at,
+                &last.attenuations,
+            )?;
+        } else if matches!(issuance, Issuance::Ordinary) {
+            // Without a witness or authenticated parent, every hop must be a plain pass-through. This
+            // establishes local consistency only, never a trusted root.
+            let leaf_hash = scope_hash(&self.body.scope)?;
+            for (index, link) in chain.iter().enumerate() {
+                if link.scope_hash != leaf_hash {
+                    return Err(Error::DelegationChainBroken {
+                        reason: format!(
+                            "plain delegation link {index} does not match token scope hash"
+                        ),
+                    });
+                }
+                if !link.attenuations.is_empty() {
+                    return Err(Error::DelegationChainBroken {
+                        reason: format!("plain delegation link {index} declares attenuation steps"),
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -656,13 +703,17 @@ impl CapabilityToken {
         keys: Option<KeySet>,
         signer: &RoleSigner,
         expected: &PublicKey,
+        issuance: Issuance<'_>,
     ) -> Result<Self> {
+        if let Issuance::CumulativeDescendant(parent) = issuance {
+            crate::crypto::ensure_pinned_signer(expected, parent.issuer_key)?;
+        }
         verify_aggregate_binding(
             signing_body.body.aggregate_invocation_budget.as_ref(),
             expected,
         )?;
         verify_cumulative_approval_bindings(&signing_body.body.scope, expected)?;
-        signing_body.validate_issuance(keys.as_ref())?;
+        signing_body.validate_issuance(keys.as_ref(), issuance)?;
         let (outcome, _) =
             sign_wrapped_for_identity(signer, expected, CHIO_CAPABILITY_SCHEMA, &signing_body)?;
         let body = signing_body.body;
@@ -785,12 +836,12 @@ impl CapabilityToken {
             attenuation_proof: Some(body.attenuation_proof),
             budget_share_bps: body.budget_share_bps,
         };
-        Self::issue(signing_body, keys, signer, &expected)
+        Self::issue(signing_body, keys, signer, &expected, Issuance::Ordinary)
     }
 
-    /// Sign a directly issued capability. Delegated tokens require [Self::sign_with_keys].
+    /// Sign a directly issued capability.
     pub fn sign(body: CapabilityTokenBody, signer: &RoleSigner) -> Result<Self> {
-        Self::issue_plain(body, None, None, signer)
+        Self::issue_plain(body, None, None, signer, Issuance::Ordinary)
     }
 
     /// Sign a delegated token with the exact unsigned key set of its delegators.
@@ -799,7 +850,26 @@ impl CapabilityToken {
         keys: KeySet,
         signer: &RoleSigner,
     ) -> Result<Self> {
-        Self::issue_plain(body, Some(keys), None, signer)
+        Self::issue_plain(body, Some(keys), None, signer, Issuance::Ordinary)
+    }
+
+    /// Sign a first-hop cumulative approval descendant after authenticating
+    /// its direct parent. The parent issuer key and authorized scope hash
+    /// must come from independent Capability policy. The parent evidence is
+    /// used only at issuance and must be checked separately at admission.
+    pub fn sign_cumulative_descendant(
+        body: CapabilityTokenBody,
+        keys: KeySet,
+        parent: DelegationParent<'_>,
+        signer: &RoleSigner,
+    ) -> Result<Self> {
+        Self::issue_plain(
+            body,
+            Some(keys),
+            None,
+            signer,
+            Issuance::CumulativeDescendant(parent),
+        )
     }
 
     /// Sign a directly issued capability with one enforced workload/session
@@ -809,7 +879,7 @@ impl CapabilityToken {
         binding: CapabilitySecurityBinding,
         signer: &RoleSigner,
     ) -> Result<Self> {
-        Self::issue_plain(body, None, Some(binding), signer)
+        Self::issue_plain(body, None, Some(binding), signer, Issuance::Ordinary)
     }
 
     fn issue_plain(
@@ -817,6 +887,7 @@ impl CapabilityToken {
         keys: Option<KeySet>,
         binding: Option<CapabilitySecurityBinding>,
         signer: &RoleSigner,
+        issuance: Issuance<'_>,
     ) -> Result<Self> {
         let expected = Self::issuance_key(&body, keys.as_ref(), signer)?;
         validate_aggregate_budget_shape(&body.scope, body.aggregate_invocation_budget.as_ref())?;
@@ -833,7 +904,7 @@ impl CapabilityToken {
             attenuation_proof: None,
             budget_share_bps: None,
         };
-        Self::issue(signing_body, keys, signer, &expected)
+        Self::issue(signing_body, keys, signer, &expected, issuance)
     }
 
     /// Issue a direct delegation-family aggregate root with a CA-authenticated binding.
