@@ -71,8 +71,8 @@ name = "runtime-policy"
 kind = "policy"
 fixture_dir = "examples/chio-3vendor/fixtures/runtime-spine"
 cargo_tests = [
-  ["-p", "chio-runtime-core", "chio_native_runtime_policy_material_emits_chio_decision", "--test", "runtime_pheromone_policy"],
-  ["-p", "chio-runtime-core", "runtime_trust_floor", "--test", "runtime_trust"],
+  ["-p", "chio-runtime-core", "chio_native_runtime_policy_material_emits_chio_decision", "--lib"],
+  ["-p", "chio-runtime-core", "runtime_trust_floor", "--lib"],
   ["-p", "chio-cli", "chio_runtime", "--bin", "chio"],
 ]
 
