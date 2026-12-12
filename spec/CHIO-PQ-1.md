@@ -1505,7 +1505,7 @@ corrected.
 | 20 | `aws-sdk-link` | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
 | 21 | `TODO(pq-code)`: tag from card a8v (specified, not built) | Kubernetes admission webhook: the API server connects with TLS 1.3 to a certificate the operator supplies; the webhook refuses to start without one | Kubernetes |
 | 22 | `webpki-public` | Trust service web listener (`chio trust serve --web-listen`): TLS 1.3 with a hybrid ML-KEM key exchange and a classical WebPKI certificate, because browsers, wallets and third-party clients cannot speak the Chio profile. It serves only the routes card a7i lists. No operator write, admin, kernel-host, peer or metrics route is served there. Off unless `--web-listen` is given | WebPKI; closes when browsers accept ML-DSA certificates |
-| 23 | `TODO(pq-code)`: tag pending (proposed `did-resolver-external`) | External DID resolvers reading `did:chio` documents: the verification method is a `JsonWebKey` with the JOSE `AKP` key type and `alg` `ML-DSA-87`. A resolver that does not know `AKP` fails closed and gets no key | Third-party DID resolvers; closes for each resolver when it supports `AKP` |
+| 23 | `did-resolver-external` | External DID resolvers reading `did:chio` documents: the verification method is a `JsonWebKey` with the JOSE `AKP` key type and `alg` `ML-DSA-87`. A resolver that does not know `AKP` fails closed and gets no key | Third-party DID resolvers; closes for each resolver when it supports `AKP` |
 
 Recorded residual, not a classical dependency: 256-bit hashes bind at 128-bit
 collision strength (section 1.1).
