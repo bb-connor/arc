@@ -5,11 +5,7 @@ use super::*;
 pub struct ChioRuntimeAdmissionHook<S> {
     profile: RuntimeAdmissionProfile,
     store: S,
-    runtime_trust_input: Option<SignedRuntimeVerifierTrustBundle>,
-    trusted_verifier_keys: Vec<RuntimeTrustedVerifierKey>,
-    pheromone_query_report: Option<SignedRuntimePheromoneQueryReport>,
-    runtime_pheromone_policy: Option<SignedRuntimePheromonePolicy>,
-    runtime_peer_weights: Option<SignedRuntimePeerWeights>,
+    runtime_configuration: Option<RuntimeVerifierConfiguration>,
     swarm_witness_keys: Vec<chio_core_types::PublicKey>,
     swarm_graphs: Option<std::sync::Arc<IssuedSwarmGraphs>>,
     operation_owned_binding:
@@ -26,45 +22,21 @@ impl<S> ChioRuntimeAdmissionHook<S> {
         Self {
             profile,
             store,
-            runtime_trust_input: None,
-            trusted_verifier_keys: Vec::new(),
-            pheromone_query_report: None,
-            runtime_pheromone_policy: None,
-            runtime_peer_weights: None,
+            runtime_configuration: None,
             swarm_witness_keys: Vec::new(),
             swarm_graphs: None,
             operation_owned_binding: binding,
         }
     }
 
+    /// Installs the trusted verifier keys and the runtime configuration
+    /// artifacts. The configuration already refused an empty key list.
     #[must_use]
-    pub fn with_runtime_trust_input(
+    pub fn with_runtime_configuration(
         mut self,
-        runtime_trust_input: SignedRuntimeVerifierTrustBundle,
-        trusted_verifier_keys: Vec<RuntimeTrustedVerifierKey>,
+        configuration: RuntimeVerifierConfiguration,
     ) -> Self {
-        self.runtime_trust_input = Some(runtime_trust_input);
-        self.trusted_verifier_keys = trusted_verifier_keys;
-        self
-    }
-
-    #[must_use]
-    pub fn with_pheromone_query_report(
-        mut self,
-        report: SignedRuntimePheromoneQueryReport,
-    ) -> Self {
-        self.pheromone_query_report = Some(report);
-        self
-    }
-
-    #[must_use]
-    pub fn with_runtime_pheromone_policy(
-        mut self,
-        policy: SignedRuntimePheromonePolicy,
-        peer_weights: SignedRuntimePeerWeights,
-    ) -> Self {
-        self.runtime_pheromone_policy = Some(policy);
-        self.runtime_peer_weights = Some(peer_weights);
+        self.runtime_configuration = Some(configuration);
         self
     }
 
@@ -94,19 +66,8 @@ impl<S> ChioRuntimeAdmissionHook<S> {
             RuntimeCoreAdmissionStoreAdapter { inner: &self.store },
             self.operation_owned_binding.clone(),
         );
-        if let Some(runtime_trust_input) = &self.runtime_trust_input {
-            hook = hook.with_runtime_trust_input(
-                runtime_trust_input.clone(),
-                self.trusted_verifier_keys.clone(),
-            );
-        }
-        if let Some(pheromone_query_report) = &self.pheromone_query_report {
-            hook = hook.with_pheromone_query_report(pheromone_query_report.clone());
-        }
-        if let (Some(policy), Some(peer_weights)) =
-            (&self.runtime_pheromone_policy, &self.runtime_peer_weights)
-        {
-            hook = hook.with_runtime_pheromone_policy(policy.clone(), peer_weights.clone());
+        if let Some(configuration) = &self.runtime_configuration {
+            hook = hook.with_runtime_configuration(configuration.clone());
         }
         hook = hook.with_swarm_witness_keys(self.swarm_witness_keys.clone());
         if let Some(graphs) = &self.swarm_graphs {

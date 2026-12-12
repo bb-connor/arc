@@ -1290,9 +1290,12 @@ fn prepared_hook_uses_configured_runtime_policy_to_deny() -> Result<(), Box<dyn 
     let signed_weights = SignedExportEnvelope::sign(weights, &verifier)?;
     let high_risk_query_report = signed_query_report(advisory(0.91), &verifier)?;
     let hook = ChioRuntimeAdmissionHook::new(profile(), store, uninstalled_binding()?)
-        .with_runtime_trust_input(signed_trust, trusted_keys(&verifier))
-        .with_pheromone_query_report(high_risk_query_report)
-        .with_runtime_pheromone_policy(signed_policy, signed_weights);
+        .with_runtime_configuration(
+            RuntimeVerifierConfiguration::new(trusted_keys(&verifier))?
+                .with_runtime_trust_input(signed_trust)
+                .with_pheromone_query_report(high_risk_query_report)
+                .with_runtime_pheromone_policy(signed_policy, signed_weights),
+        );
     let decision = prepare_denial(
         &hook,
         &RuntimeAdmissionContext {
@@ -1316,6 +1319,107 @@ fn prepared_hook_uses_configured_runtime_policy_to_deny() -> Result<(), Box<dyn 
     Ok(())
 }
 
+fn assert_keys_unconfigured(result: Result<RuntimeVerifierConfiguration, ChioRuntimeError>) {
+    assert!(
+        matches!(
+            result,
+            Err(ChioRuntimeError::Rejected {
+                code: "runtime_trusted_verifier_keys_unconfigured",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+fn configured_hook(
+    configuration: RuntimeVerifierConfiguration,
+) -> Result<ChioRuntimeAdmissionHook<InMemoryRuntimeAdmissionStore>, Box<dyn std::error::Error>> {
+    Ok(ChioRuntimeAdmissionHook::new(
+        profile(),
+        InMemoryRuntimeAdmissionStore::new(),
+        uninstalled_binding()?,
+    )
+    .with_runtime_configuration(configuration))
+}
+
+#[test]
+fn configuration_with_no_keys_is_refused() {
+    assert_keys_unconfigured(RuntimeVerifierConfiguration::new(Vec::new()));
+}
+
+#[test]
+fn trust_bundle_cannot_be_set_without_keys() -> Result<(), Box<dyn std::error::Error>> {
+    let (signed_trust, trusted, _, _, _) = signed_policy_inputs(0.10)?;
+    assert_keys_unconfigured(
+        RuntimeVerifierConfiguration::new(Vec::new())
+            .map(|configuration| configuration.with_runtime_trust_input(signed_trust.clone())),
+    );
+    let hook = configured_hook(
+        RuntimeVerifierConfiguration::new(trusted)?.with_runtime_trust_input(signed_trust),
+    )?;
+    assert_eq!(hook.trusted_verifier_keys.len(), 1);
+    assert!(hook.runtime_trust_input.is_some());
+    assert!(hook.pheromone_query_report.is_none());
+    assert!(hook.runtime_pheromone_policy.is_none());
+    assert!(hook.runtime_peer_weights.is_none());
+    Ok(())
+}
+
+#[test]
+fn pheromone_policy_cannot_be_set_without_keys() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, trusted, _, signed_policy, signed_weights) = signed_policy_inputs(0.10)?;
+    assert_keys_unconfigured(
+        RuntimeVerifierConfiguration::new(Vec::new()).map(|configuration| {
+            configuration
+                .with_runtime_pheromone_policy(signed_policy.clone(), signed_weights.clone())
+        }),
+    );
+    let hook = configured_hook(
+        RuntimeVerifierConfiguration::new(trusted)?
+            .with_runtime_pheromone_policy(signed_policy, signed_weights),
+    )?;
+    assert_eq!(hook.trusted_verifier_keys.len(), 1);
+    assert!(hook.runtime_pheromone_policy.is_some());
+    assert!(hook.runtime_trust_input.is_none());
+    Ok(())
+}
+
+#[test]
+fn peer_weights_cannot_be_set_without_keys() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, trusted, _, signed_policy, signed_weights) = signed_policy_inputs(0.10)?;
+    assert_keys_unconfigured(
+        RuntimeVerifierConfiguration::new(Vec::new()).map(|configuration| {
+            configuration
+                .with_runtime_pheromone_policy(signed_policy.clone(), signed_weights.clone())
+        }),
+    );
+    let hook = configured_hook(
+        RuntimeVerifierConfiguration::new(trusted)?
+            .with_runtime_pheromone_policy(signed_policy, signed_weights),
+    )?;
+    assert_eq!(hook.trusted_verifier_keys.len(), 1);
+    assert!(hook.runtime_peer_weights.is_some());
+    assert!(hook.runtime_trust_input.is_none());
+    Ok(())
+}
+
+#[test]
+fn query_report_cannot_be_set_without_keys() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, trusted, report, _, _) = signed_policy_inputs(0.10)?;
+    assert_keys_unconfigured(
+        RuntimeVerifierConfiguration::new(Vec::new())
+            .map(|configuration| configuration.with_pheromone_query_report(report.clone())),
+    );
+    let hook = configured_hook(
+        RuntimeVerifierConfiguration::new(trusted)?.with_pheromone_query_report(report),
+    )?;
+    assert_eq!(hook.trusted_verifier_keys.len(), 1);
+    assert!(hook.pheromone_query_report.is_some());
+    assert!(hook.runtime_trust_input.is_none());
+    Ok(())
+}
+
 #[path = "swarm_evolution.rs"]
 mod swarm_evolution;
 #[path = "swarm_preparation.rs"]
@@ -1331,9 +1435,12 @@ fn allowing_policy_hook<S>(
         signed_policy_inputs(0.10)?;
     Ok(
         ChioRuntimeAdmissionHook::new(profile(), store, uninstalled_binding()?)
-            .with_runtime_trust_input(signed_trust, trusted)
-            .with_pheromone_query_report(advisory)
-            .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            .with_runtime_configuration(
+                RuntimeVerifierConfiguration::new(trusted)?
+                    .with_runtime_trust_input(signed_trust)
+                    .with_pheromone_query_report(advisory)
+                    .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            ),
     )
 }
 
@@ -1346,9 +1453,12 @@ fn allowing_chio_policy_hook<S>(
         signed_policy_inputs(0.10)?;
     Ok(
         ChioRuntimeAdmissionHook::new(profile, store, uninstalled_binding()?)
-            .with_runtime_trust_input(signed_trust, trusted)
-            .with_pheromone_query_report(advisory)
-            .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            .with_runtime_configuration(
+                RuntimeVerifierConfiguration::new(trusted)?
+                    .with_runtime_trust_input(signed_trust)
+                    .with_pheromone_query_report(advisory)
+                    .with_runtime_pheromone_policy(signed_policy, signed_weights),
+            ),
     )
 }
 

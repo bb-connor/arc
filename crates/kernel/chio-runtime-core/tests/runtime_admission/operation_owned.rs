@@ -214,9 +214,12 @@ impl Fixture {
             )?,
             self.binding.clone(),
         )
-        .with_runtime_trust_input(trust, keys)
-        .with_pheromone_query_report(report)
-        .with_runtime_pheromone_policy(policy, weights)
+        .with_runtime_configuration(
+            RuntimeVerifierConfiguration::new(keys)?
+                .with_runtime_trust_input(trust)
+                .with_pheromone_query_report(report)
+                .with_runtime_pheromone_policy(policy, weights),
+        )
         .with_swarm_graph_source(Arc::new(IssuedGraphs(self.authority.work_graph_store()))))
     }
 

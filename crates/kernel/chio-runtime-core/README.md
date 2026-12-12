@@ -6,6 +6,8 @@ Chio runtime admission, verifier trust floors, orchestration state, and local op
 
 Provision a destination `SqliteAuthorityStore` and open a fresh `SqliteRuntimeOrchestrationStore`. The destination's admission store installs the configured backend with `install_runtime_source`. Retain its qualification ID in `RuntimeParticipantAuthorityBindingV1`, then pass that binding to `ChioRuntimeAdmissionHook::new` with the profile and backend.
 
+The signed runtime configuration artifacts (the verifier trust bundle, the pheromone policy with its peer weights, and the pheromone query report) reach the hook only through `RuntimeVerifierConfiguration`, installed with `with_runtime_configuration`. `RuntimeVerifierConfiguration::new` takes the trusted verifier keys and refuses an empty list with `runtime_trusted_verifier_keys_unconfigured`, so a hook cannot hold an artifact without the keys that verify its signer. A hook with no configuration holds no artifact and no key. Keys configured without a trust bundle are refused per request with `missing_runtime_trust_input`.
+
 The kernel supplies operation-owned claim authority. A source descriptor, historical report, or direct call to the hook's generic evaluation method cannot substitute for that authority. Admission checks profile freshness, exact stored request binding, verifier trust, and selected policies. Treaty and swarm references require their configured verifiers and issuers.
 
 Destructive leases and single-use continuations belong to the destination's operation-owned resource claims. Artifact and trust-floor backends expose no independent consume or release API. Trust-floor updates require atomic validation and recording.

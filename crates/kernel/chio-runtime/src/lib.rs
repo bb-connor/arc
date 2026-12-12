@@ -116,6 +116,7 @@ pub type RuntimeTrustFloorEntry = chio_runtime_core::RuntimeTrustFloorEntry;
 pub type RuntimeTrustFloorState = chio_runtime_core::RuntimeTrustFloorState;
 pub type RuntimeTrustedVerifierKey = chio_runtime_core::RuntimeTrustedVerifierKey;
 pub type RuntimeTrustedVerifierKeysDocument = chio_runtime_core::RuntimeTrustedVerifierKeysDocument;
+pub type RuntimeVerifierConfiguration = chio_runtime_core::RuntimeVerifierConfiguration;
 pub type RuntimeVerifierTrustBundle = chio_runtime_core::RuntimeVerifierTrustBundle;
 pub type RuntimeWorkflowRunReport = chio_runtime_core::RuntimeWorkflowRunReport;
 pub type SignedRuntimeAdmissionReport = chio_runtime_core::SignedRuntimeAdmissionReport;

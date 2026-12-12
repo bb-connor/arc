@@ -16,7 +16,8 @@ use chio_kernel::{
 };
 use chio_runtime::{
     ChioRuntimeAdmissionHook, RuntimeAdmissionBundle, RuntimeAdmissionProfile,
-    RuntimeRequestBinding, SqliteRuntimeOrchestrationStore, CHIO_RUNTIME_ADMISSION_BUNDLE_SCHEMA,
+    RuntimeRequestBinding, RuntimeTrustedVerifierKey, RuntimeVerifierConfiguration,
+    SqliteRuntimeOrchestrationStore, CHIO_RUNTIME_ADMISSION_BUNDLE_SCHEMA,
     CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA,
 };
 use chio_runtime_core::runtime_admission_bundle_sha256;
@@ -191,6 +192,13 @@ impl Fixture {
     }
 
     fn kernel(&self) -> TestResult<ChioKernel> {
+        self.kernel_with_hook(self.hook(self.binding.clone())?)
+    }
+
+    fn kernel_with_hook(
+        &self,
+        hook: ChioRuntimeAdmissionHook<SqliteRuntimeOrchestrationStore>,
+    ) -> TestResult<ChioKernel> {
         let mut kernel = ChioKernel::new_with_clock(
             KernelConfig {
                 keypair: Keypair::generate(),
@@ -219,7 +227,7 @@ impl Fixture {
         )?;
         kernel.set_budget_store_handle(Arc::new(self.authority.budget_store()));
         kernel.set_federation_local_kernel_id("kernel.vendor-b");
-        kernel.set_runtime_admission_hook(Arc::new(self.hook(self.binding.clone())?));
+        kernel.set_runtime_admission_hook(Arc::new(hook));
         kernel.register_tool_server(Box::new(BlockingToolServerAdapter::new(Arc::new(Tool(
             Arc::clone(&self.calls),
         )))?));
@@ -428,6 +436,48 @@ fn public_facade_reserved_revalidation_rejects_changed_prepared_plan() -> TestRe
         "{error:?}"
     );
     assert_eq!(fixture.history()?, before);
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn wrapper_hook_passes_its_configuration_to_the_core_hook() -> TestResult {
+    let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
+    let fixture = Fixture::new()?;
+    // The fixture request is admitted by a hook with no runtime configuration.
+    let admitted = fixture
+        .kernel()?
+        .reserve_caller_execution_blocking(&fixture.request)?;
+    assert_eq!(
+        admitted.verdict,
+        Verdict::Allow,
+        "{:?} {:?}",
+        admitted.reason,
+        admitted.receipt.metadata
+    );
+
+    let fixture = Fixture::new()?;
+    let configuration = RuntimeVerifierConfiguration::new(vec![RuntimeTrustedVerifierKey {
+        verifier_id: profile().verifier_id,
+        key_id: "verifier-key-1".into(),
+        public_key: Keypair::generate().public_key(),
+        valid_from_unix_ms: NOW - 1000,
+        valid_until_unix_ms: NOW + 3_600_000,
+        status: "active".into(),
+    }])?;
+    let hook = fixture
+        .hook(fixture.binding.clone())?
+        .with_runtime_configuration(configuration);
+    // The core hook now holds the configured keys and no trust bundle, so the
+    // same request is refused per request.
+    let refused = fixture
+        .kernel_with_hook(hook)?
+        .reserve_caller_execution_blocking(&fixture.request)?;
+    assert_eq!(refused.verdict, Verdict::Deny, "{:?}", refused.reason);
+    assert_eq!(
+        refused.receipt.metadata.as_ref().ok_or("denial metadata")?["chio_runtime"]["failure_code"],
+        "missing_runtime_trust_input"
+    );
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }

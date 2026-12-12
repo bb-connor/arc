@@ -97,22 +97,23 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
         local_kernel_id: local_kernel.into(), verifier_id: verifier_id.into(),
         issued_at_unix_ms: now, expires_at_unix_ms: expires,
     }, source, binding)
+        .with_runtime_configuration(RuntimeVerifierConfiguration::new(vec![RuntimeTrustedVerifierKey {
+            verifier_id: verifier_id.into(), key_id: key_id.into(), public_key: verifier.public_key(),
+            valid_from_unix_ms: now, valid_until_unix_ms: expires, status: "active".into(),
+        }])?
         .with_runtime_trust_input(SignedExportEnvelope::sign(RuntimeVerifierTrustBundle {
             schema: CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA.into(), verifier_id: verifier_id.into(),
             key_id: key_id.into(), version: 1, previous_hash_sha256: None,
             trust_bundle_sha256: "b".repeat(64), verification_context_sha256: "c".repeat(64),
             revocation_checkpoint_sha256: "d".repeat(64), revocation_authority_roots: vec!["native-revocation-root".into()],
             issued_at_unix_ms: now, expires_at_unix_ms: expires,
-        }, &verifier)?, vec![RuntimeTrustedVerifierKey {
-            verifier_id: verifier_id.into(), key_id: key_id.into(), public_key: verifier.public_key(),
-            valid_from_unix_ms: now, valid_until_unix_ms: expires, status: "active".into(),
-        }])
+        }, &verifier)?)
         .with_pheromone_query_report(SignedExportEnvelope::sign(RuntimePheromoneQueryReport(serde_json::json!({
             "schema": "chio.pheromone.query-report.v1", "accepted": true,
             "concentration": { "subjectClass": "native-execution", "subjectClassNamespace": "chio.runtime",
                 "totalStrength": 0.1, "distinctOriginPairs": 1, "reputationEpoch": 1, "evaluatedAtUnixMs": now },
         })), &verifier)?)
-        .with_runtime_pheromone_policy(SignedExportEnvelope::sign(policy, &verifier)?, SignedExportEnvelope::sign(weights, &verifier)?)
+        .with_runtime_pheromone_policy(SignedExportEnvelope::sign(policy, &verifier)?, SignedExportEnvelope::sign(weights, &verifier)?))
         ;
     fixture.kernel.set_runtime_admission_hook(Arc::new(hook));
     Ok(())

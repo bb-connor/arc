@@ -119,9 +119,12 @@ fn prepared_treaty_admission_observes_epoch_commit_order_and_preserves_custody()
         };
         let (trust, keys, report, policy, weights) = signed_policy_inputs(0.1)?;
         let hook = ChioRuntimeAdmissionHook::new(profile(), store, fixture.inner.binding.clone())
-            .with_runtime_trust_input(trust, keys)
-            .with_pheromone_query_report(report)
-            .with_runtime_pheromone_policy(policy, weights)
+            .with_runtime_configuration(
+                RuntimeVerifierConfiguration::new(keys)?
+                    .with_runtime_trust_input(trust)
+                    .with_pheromone_query_report(report)
+                    .with_runtime_pheromone_policy(policy, weights),
+            )
             .with_swarm_graph_source(Arc::new(IssuedGraphs(
                 fixture.inner.authority.work_graph_store(),
             )))

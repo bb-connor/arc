@@ -57,7 +57,7 @@ pub(crate) use admission::{
     prepare_runtime_admission_from_bundle, trust_floor_identity,
     validate_runtime_trust_floor_transition, PreparedRuntimeAdmission, RuntimeAdmissionPreparation,
 };
-pub use admission_hook::ChioRuntimeAdmissionHook;
+pub use admission_hook::{ChioRuntimeAdmissionHook, RuntimeVerifierConfiguration};
 pub use authority_commit::{
     RuntimeAdmissionAuthorityCommit, RuntimeTreatyAuthorizationBinding,
     RuntimeTreatyAuthorizationRequest, RuntimeTrustFloorUpdate,
