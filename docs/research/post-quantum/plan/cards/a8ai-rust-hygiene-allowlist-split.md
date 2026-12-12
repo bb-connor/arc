@@ -125,6 +125,14 @@ All 37 reviewed hygiene heads match their remote PR refs. Together they remove 4
 
 The saved keyring and reputation trust checks each passed with 535 constructors, 88 tenant tables and 174 SQL principal contracts. The alternate trees establish source preservation. Runtime results on the draft alone cannot validate those trees.
 
+### Review through #2146, 06:39 ET
+
+**Combined hygiene rehearsal passed.** W4C matched 41 removal rows to 38 live PR heads. The combined check exited 0 with all 47 surviving exceptions unchanged and none expired. The 23 December 31 entries remain due. Recheck the integrated tree before landing.
+
+At `465bcbdd45`, Creusot loads the production `formal_aeneas.rs` directly. Reversing the conditional import relocation reproduced the original production source byte for byte. All nine wrapper mappings and argument orders matched on the draft and four overlap trees. The 12 saved contract checks passed. Preserve the production path, conditional imports and wrapper delegation on integration.
+
+W4D's Linux retry at the exact draft passed after solver repair. Both solver hashes matched and Creusot reported 32 files proved, exit 0. Output SHA-256 `f7af34ecc5b6a8cf1dbeec898138a16aee5e1447f0ab76a24172b99ca8b8ab03`. The earlier Mac launch and Linux calibration failures remain recorded. Kani, hosted checks and proof on the integrated tree remain open.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -209,7 +217,7 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/protocol/chio-mcp-edge/src/runtime/runtime_tests/authorization.rs` | base / 1 | chio-mcp-edge | 2026-10-31 | no | [Draft #2110](https://github.com/bb-connor/arc/pull/2110), removal verified at `6d5d139707` |
 | `crates/security/chio-quarantine/tests/state_machine.rs` | base / 1 | chio-quarantine | 2026-10-31 | no | [Draft #2117](https://github.com/bb-connor/arc/pull/2117), removal verified at `2ab749b04f` |
 | `crates/tooling/chio-conformance/tests/active_defense.rs` | base / 1 | chio-conformance | 2026-10-31 | no | [Draft #2140](https://github.com/bb-connor/arc/pull/2140), removal verified at `fc0cd36dc4` |
-| `formal/rust-verification/creusot-core/src/lib.rs` | base / 1 | chio-creusot-core-contracts | 2026-10-31 | yes | pending |
+| `formal/rust-verification/creusot-core/src/lib.rs` | base / 1 | chio-creusot-core-contracts | 2026-10-31 | yes | [Draft #2146](https://github.com/bb-connor/arc/pull/2146), removal verified at `465bcbdd45` |
 
 ## 5. Acceptance (per PR)
 
