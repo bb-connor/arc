@@ -165,6 +165,9 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
         "chio.channel.release-authorization.v1",
         ChannelReleasePublisher,
     ),
+    ("chio.economy.anchor-view.v1", EconomicAnchor),
+    ("chio.economy.state-batch.v1", EconomicAnchor),
+    ("chio.economy.effect-dispatch-commit.v1", EconomicAnchor),
     // Subject: Artifacts a party signs with its own identity key. The economy rows
     // (from `chio.clearing.*` on) are assumed, not read from their signers; the
     // body freeze re-derives them.

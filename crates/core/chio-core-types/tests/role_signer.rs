@@ -826,6 +826,66 @@ fn duplicate_role_keys_refuse_construction_and_reload() {
     }
 }
 
+#[test]
+fn economic_anchor_requires_its_own_role_key_and_exact_domain() {
+    use AuthorityRole::EconomicAnchor;
+    let schemas = [
+        "chio.economy.anchor-view.v1",
+        "chio.economy.state-batch.v1",
+        "chio.economy.effect-dispatch-commit.v1",
+    ];
+    assert_eq!(rows_of(EconomicAnchor), BTreeSet::from(schemas));
+    assert_role_is_isolated(EconomicAnchor);
+
+    let (signer, inner) = role_signer(EconomicAnchor);
+    let anchor = inner.key.public_key();
+    let foreign = Counting::new(0x43);
+    let other = foreign.key.public_key();
+    let pins = DisjointRoleKeys::from_pins([
+        (EconomicAnchor, anchor.clone()),
+        (EconomicAnchor, other.clone()),
+    ])
+    .test_unwrap();
+    let body = serde_json::json!({"k": 1});
+    for schema in schemas {
+        let (signed, _) = sign_wrapped(&signer, schema, &body).test_unwrap();
+        let (alternate, _) = sign_wrapped(foreign.as_ref(), schema, &body).test_unwrap();
+        pins.verify_single_role(EconomicAnchor, &other, schema, &body, &alternate.signature)
+            .test_unwrap();
+        assert!(pins
+            .verify_single_role(EconomicAnchor, &anchor, schema, &body, &alternate.signature)
+            .is_err());
+        for domain in schemas {
+            assert_eq!(
+                pins.verify_single_role(EconomicAnchor, &anchor, domain, &body, &signed.signature)
+                    .is_ok(),
+                domain == schema
+            );
+        }
+        for role in AuthorityRole::ALL {
+            if role == EconomicAnchor {
+                continue;
+            }
+            assert!(pins.resolve(role, &anchor.id()).is_none());
+            assert!(matches!(
+                pins.verify_single_role(role, &anchor, schema, &body, &signed.signature),
+                Err(Error::RoleRefusedSchema { .. })
+            ));
+            let reassigned = DisjointRoleKeys::from_pins([(role, anchor.clone())]).test_unwrap();
+            assert!(matches!(
+                reassigned.verify_single_role(
+                    EconomicAnchor,
+                    &anchor,
+                    schema,
+                    &body,
+                    &signed.signature
+                ),
+                Err(Error::SignerKeyMismatch)
+            ));
+        }
+    }
+}
+
 const PAYER: &str = "chio.channel.reservation-payer.v1";
 const APPROVAL: &str = "chio.channel.reservation-authority.v1";
 
@@ -1323,6 +1383,7 @@ fn role_table_matches_the_card() {
         (TrustServiceAttestation, 25),
         (ExemptJws, 0),
         (ExemptDsse, 0),
+        (EconomicAnchor, 3),
     ]
     .into_iter()
     .collect();
@@ -1335,7 +1396,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 288);
+    assert_eq!(schema_role_rows().len(), 291);
 }
 
 #[test]
@@ -1598,7 +1659,7 @@ fn role_rows_and_lists_partition_the_registry() {
             deleted.len(),
             unsigned.len()
         ),
-        (288, 2, 0, 121, 40)
+        (291, 2, 0, 118, 40)
     );
     assert_eq!(registry.len(), 451);
 }
@@ -1965,11 +2026,12 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         "trust_service_attestation",
         "exempt_jws",
         "exempt_dsse",
+        "economic_anchor",
     ];
-    assert_eq!(names.len(), 39);
+    assert_eq!(names.len(), 40);
     assert_eq!(AuthorityRole::ALL.len(), names.len());
     let distinct: BTreeSet<AuthorityRole> = AuthorityRole::ALL.into_iter().collect();
-    assert_eq!(distinct.len(), 39);
+    assert_eq!(distinct.len(), 40);
     for (role, name) in AuthorityRole::ALL.into_iter().zip(names) {
         let json = format!("\"{name}\"");
         assert_eq!(serde_json::to_string(&role).test_unwrap(), json);
@@ -1980,7 +2042,7 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         assert_eq!(role.as_str(), name);
         assert_eq!(role.to_string(), name);
     }
-    assert_eq!(names.into_iter().collect::<BTreeSet<_>>().len(), 39);
+    assert_eq!(names.into_iter().collect::<BTreeSet<_>>().len(), 40);
     for unknown in [
         "\"recovery\"",
         "\"Receipt\"",

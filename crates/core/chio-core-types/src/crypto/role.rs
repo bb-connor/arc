@@ -112,11 +112,13 @@ pub enum AuthorityRole {
     ExemptJws,
     /// DSSE pre-authentication encoding only, never a wrapper.
     ExemptDsse,
+    /// Economic state views, proposed batches and effect dispatch commits.
+    EconomicAnchor,
 }
 
 impl AuthorityRole {
     /// Every role, in declaration order.
-    pub const ALL: [AuthorityRole; 39] = [
+    pub const ALL: [AuthorityRole; 40] = [
         Self::Receipt,
         Self::Dispatch,
         Self::Capability,
@@ -156,6 +158,7 @@ impl AuthorityRole {
         Self::TrustServiceAttestation,
         Self::ExemptJws,
         Self::ExemptDsse,
+        Self::EconomicAnchor,
     ];
 
     /// The role's wire name, as serde writes it.
@@ -201,6 +204,7 @@ impl AuthorityRole {
             Self::TrustServiceAttestation => "trust_service_attestation",
             Self::ExemptJws => "exempt_jws",
             Self::ExemptDsse => "exempt_dsse",
+            Self::EconomicAnchor => "economic_anchor",
         }
     }
 
