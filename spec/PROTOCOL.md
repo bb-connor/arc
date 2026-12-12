@@ -296,15 +296,15 @@ whose id is foreign to the DID, repeated, or whose endpoint is not `https`.
 Chio never takes a key from a DID document: keys come only through the key
 resolver. External DID resolvers are boundary register row 23
 (`did-resolver-external`, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 16).
-`TODO(pq-code)`: the `@context` value
+The document's `@context` is exactly
+`["https://www.w3.org/ns/did/v1", "https://www.w3.org/ns/cid/v1"]`
 ([DID_CHIO_METHOD.md](../docs/reference/DID_CHIO_METHOD.md)).
 
 ### 4.5 Signing Wrapper
 
 Every Chio signature over bytes Chio defines signs a 152-byte signing wrapper
 instead of the body. This covers capabilities, delegation links, Chio DPoP
-proofs, receipts, root policies, identity-provider key snapshots,
-checkpoints, export commitments, readiness probes, challenges and every other
+proofs, receipts, root policies, checkpoints, export commitments, readiness probes, challenges and every other
 artifact in the Signed-Artifact Registry (section 5).
 
 ```text
@@ -434,11 +434,8 @@ Wrapper schema ids, one per signed artifact type:
 |---|---|
 | `CapabilityToken` | `chio.capability.v1` |
 | `DelegationLink` | `chio.delegation-link.v1` |
-| `GovernedUpstreamCallChainProof` | `chio.governed-upstream-call-chain-proof.v1` |
-| `CallChainContinuationToken` | `chio.call_chain_continuation.v1` |
 | `GovernedApprovalToken` | `chio.governed-approval-token.v1` |
 | `ThresholdApprovalProposal` | `chio.threshold-approval-proposal.v1` |
-| `SignedDeclassificationGrant` | `chio.declassification-grant.v1` |
 | `ChioReceipt` | `chio.receipt.v1` |
 | `ChildRequestReceipt` | `chio.child-request-receipt.v1` |
 | `ReceiptLineageStatement` | `chio.receipt_lineage_statement.v1` |
@@ -450,9 +447,7 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedArtifactCertificateV1`, `SignedArtifactArchiveManifestV1` | `chio.recovery.signed-artifact-certificate.v1`, `chio.recovery.signed-archive-manifest.v1` |
 | `SignedPolicyDeploymentChangeV1` | `chio.recovery.signed-policy-deployment-change.v1` |
 | Semantic package, deployment, audience, scoped endorsement, annotation, transformation and prerequisite | `chio.recovery.signed-semantic-package.v1`, `chio.recovery.signed-semantic-deployment.v1`, `chio.recovery.signed-semantic-audience.v1`, `chio.recovery.signed-scoped-endorsement.v1`, `chio.recovery.signed-semantic-annotation.v1`, `chio.recovery.signed-semantic-transformation.v1`, `chio.recovery.signed-semantic-prerequisite.v1` |
-| `SignedSecurityEvent` | `chio.signed-security-event.v1` |
 | `SessionAnchor` | `chio.session_anchor.v1` |
-| `AnchorBatch` | `chio.anchor_batch.v1` |
 | `SignedClearingEnvelopeV1<T>` | the clearing schema id of the payload type `T` |
 | `SignedAssignmentAgreementV1` | `chio.factor.assignment-agreement.v1` |
 | `IouEnvelope` | `chio.credit.iou-envelope.v1` |
@@ -460,7 +455,6 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedReceivableIou` | `chio.credit.receivable-iou-envelope.v1` |
 | `Finding` | `chio.finding.v1` |
 | Channel signatures, one id per body kind | `chio.channel.open-intent.v1`, `chio.channel.funding-acknowledgement.v1`, `chio.channel.open.v1`, `chio.channel.funding-evidence.v1`, `chio.channel.reservation.v1`, `chio.channel.state.v1`, `chio.channel.close.v1`, `chio.channel.dispute.v1`, `chio.channel.release-authorization.v1` |
-| `OracleConversionEvidence` | `chio.oracle-conversion-evidence.v1` |
 | `SignedAdmissionTerminalProjectionV1` | `chio.signed-admission-terminal-projection.v1` |
 | `SignedAuthorityTransition` | `chio.authority-lifecycle.v1` |
 | `SignedAuthoritySnapshot` | `chio.authority-snapshot.v1` |
@@ -468,7 +462,6 @@ Wrapper schema ids, one per signed artifact type:
 | `DpopProof` | `chio.dpop_proof.v1` |
 | `SignedExecutionNonce` | `chio.execution_nonce.v1` |
 | `ActiveResponseSubmissionProof` | `chio.active-response-submission.v1` |
-| `ActiveResponseArtifactAuthorityAttestation` | `chio.active-response-artifact-authority-attestation.v1` |
 | `SignedContainerLaunchRecord` | `chio.process.container-launch.v1` |
 | Swarm delegation-witness hop signature | `chio.swarm.delegation-witness-hop-signature.v1` |
 | `SwarmTaskGraph` | `chio.swarm.task-graph.v1` |
@@ -479,25 +472,19 @@ Wrapper schema ids, one per signed artifact type:
 | `SwarmTerminalGraphReceipt` | `chio.swarm.terminal-graph-receipt.v1` |
 | `SignedCertificationCheck` | `chio.certify.check.v1` |
 | `FederationPolicyDocument` | `chio.federation-policy.v1` |
-| `SignedActiveResponseAuthorityRequest` | `chio.active-response-policy-authority-request.v1` |
-| `SignedActiveResponseAuthorityResponse` | `chio.active-response-policy-authority-response.v1` |
 | `SignedManifest` | `chio.manifest.v1` |
 | `HttpReceipt` | `chio.http-receipt.v1` |
 | `SignedBudgetSnapshotAnchorCommitment` | `chio.budget-snapshot-anchor-commitment.v1` |
 | `EnterpriseMigrationTransition` | `chio.enterprise-migration-transition.v1` |
 | `TransactionPassport` | `chio.transaction-passport.v1` |
-| `Signed<Subdivision>`, `Signed<WorkOffer>`, `Signed<Selection>`, `Signed<DispatchPermit>` | `chio.work-subdivision.v1`, `chio.work-offer.v1`, `chio.work-selection.v1`, `chio.work-dispatch-permit.v1` |
 | `WorkflowReceipt` and its vendor co-signature | `chio.workflow-receipt.v1` |
 | `FederatedDelegationPolicyDocument` | `chio.federated-delegation-policy.v1` |
-| Proof-room trust roots and guard report | `chio.proof.first-run.trust-roots.v1`, `chio.proof.first-run.guard-report.v1` |
+| Proof trust roots | `chio.proof.first-run.trust-roots.v1` |
 | `SignedMcpCageLaunchPolicy` | `chio.mcp.cage-launch-policy.v1` |
 | `SignedProfile` (swarm profile) | `chio.process.swarm-profile.v1` |
-| `AgUiReceipt` | `chio.ag-ui-receipt.v1` |
 | Operator approval `SignedRecord` | `chio.mcp.operator-approval.v1` |
 | Session credential row | `chio.mcp.session-credential.v1` |
 | Session credential call row | `chio.mcp.session-credential-call.v1` |
-| `SignedProvenance` | `chio.provenance-stamp.v1` |
-| `SignedWatermarkEnvelope` | `chio.signed-watermark-envelope.v1` |
 | `SignedKeyLogCheckpoint` | `chio.key-log.checkpoint.v1` |
 | `SignedKeyActivationCommit` | `chio.key-log.activation-commit.v1` |
 | Key-log witness signature | `chio.key-log.witness-statement.v1` |
@@ -519,43 +506,24 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedBrokerReceipt` | `chio.broker-execution-receipt.v1` |
 | `SignedBrokerFailureReceipt` | `chio.broker-execution-failure-receipt.v1` |
 | `SignedRegisterAttemptAuthorization` | `chio.broker-register-attempt-authorization.v1` |
-| `SignedObservation` | `chio.trace-observation.v1` |
 | `ReputationCredential` | `chio.reputation-credential.v1` |
-| `SignedCrossIssuerMigration` | `chio.cross-issuer-migration.v1` |
 | `SignedPublicIssuerDiscovery` | `chio.public-issuer-discovery.v1` |
 | `SignedPublicVerifierDiscovery` | `chio.public-verifier-discovery.v1` |
 | `SignedPublicDiscoveryTransparency` | `chio.public-discovery-transparency.v1` |
 | `FinancialCredentialEnvelope` | the `chio.fincred.*.v1` id of the credential family |
-| `FinancialPassportPresentationResponse` | `chio.financial-agent-passport-presentation-response.v1` |
 | `PassportPresentationResponse` | `chio.agent-passport-presentation-response.v1` |
 | `SignedPassportVerifierPolicy` | `chio.passport-verifier-policy.v1` |
-| `PasskeyCapability` | `chio.passkey-capability.v1` |
-| `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` (`TODO(pq-code)`, wave 6: becomes a holder-signed statement over the capsule) |
 | `RelayAlertAssuranceArchivePackageManifest` | `chio.pheromone.relay-alert-assurance-archive-package-manifest.v1` |
 | `RelayAlertAssuranceExportManifest` | `chio.pheromone.relay-alert-assurance-export-manifest.v1` |
-| `PeerDirectoryBundleDocument` | `chio.pheromone.peer-directory-bundle.v1` |
 | `PheromoneRelayHttpRequest` | `chio.pheromone.relay-http-request.v1` |
-| `PheromoneDeposit` | `chio.pheromone-deposit.v1` |
-| `TeeBlessAuditEntry` | `chio.tee-bless-audit.v1` |
-| tool-server ack | `chio.runtime.tool-server-ack-signature.v1` |
-| public settlement proof bundle | `chio.web3-settlement-proof-bundle.v1` |
 | checkpoint statement | `chio.checkpoint_statement.v1` |
 | payment lifecycle | `chio.commerce.payment-lifecycle.v1` |
 | provider-trust artifacts | `chio.commerce.provider-passport.v1`, `chio.commerce.reputation-snapshot.v1`, `chio.commerce.federation-trust-bundle.v1` |
-| enterprise approval case | `chio.enterprise.approval-case.v1` |
 | risk comptroller report | `chio.risk.comptroller-report.v1` |
-| trust-market artifacts | the registered schema id of each trust-market artifact |
-| agent-web envelope | `chio.agent-web-proof-envelope.v1` |
 | Root policy | `chio.root-policy.v1` |
-| Identity-provider key snapshot | `chio.idp-key-snapshot.v1` |
-| Settlement closure | `chio.settlement-closure.v1` |
-| Caller revocation request | `chio.revocation-request.v1` |
 | Evidence export commitment (`SignedExportEnvelope` payload) | `chio.evidence_export_commitment.v1` |
 | Aggregate budget root binding | `chio.aggregate-budget-root.v1` |
 | Cumulative approval root binding | `chio.cumulative-approval-root.v1` |
-| Economic state batch | `chio.economy.state-batch.v1` |
-| Economic state anchor view | `chio.economy.anchor-view.v1` |
-| Effect dispatch commit | `chio.economy.effect-dispatch-commit.v1` |
 | Operation execution nonce | `chio.operation_execution_nonce.v1` |
 | Caller dispatch authorization | `chio.caller-dispatch-authorization.v1` |
 | Caller delivery report | `chio.caller-delivery-report.v1` |
@@ -563,7 +531,6 @@ Wrapper schema ids, one per signed artifact type:
 | Stop operator configuration approval | `chio.stop-operator-config-approval.v1` |
 | Channel terminal outcome commitment | `chio.channel.terminal-outcome-commitment.v1` |
 | Signer readiness probe | `chio.signer-readiness-probe.v1` |
-| Finding-pool store identity proof | `chio.finding-pool.store-identity-proof.v1` |
 | ACP-Client compliance certificate | `chio.compliance.certificate.v1` |
 | Federation kernel handshake | `chio.federation-kernel-handshake.v1` |
 | Operator purchase job (buyer ask signature) | `chio.finding.operator-purchase-job.v1` |
@@ -576,16 +543,21 @@ Wrapper schema ids, one per signed artifact type:
 | Quorum epoch checkpoint | `chio.quorum.epoch-checkpoint.v1` |
 | Quorum authorization-slot checkpoint | `chio.quorum.authorization-slot-checkpoint.v1` |
 | Federation transport peer authentication (`PeerAuthV1`) | `chio.federation.transport.peer-auth.v1` |
+| Receipt presentation | `chio.sd.presentation.v1` |
+| Seal-key delegation (B1, seal schema, no role) | `chio.seal.key-delegation.v1` |
+| Operator-key enrolment (B2, seal schema, no role) | `chio.seal.operator-enrolment.v1` |
 
 A signed artifact type with no registered schema id cannot be signed or
 verified. Every id in this table is listed in `spec/schemas/registry.json` and
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS` before an implementation emits it, and the
-verification helper refuses any id outside that list.
+verification helper refuses any id outside that list. The role of each id
+is in [CHIO-PQ-1.md](CHIO-PQ-1.md) section 9. Ids that the role table
+deletes are listed in [CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.36, and every
+signer and verifier refuses them.
 
-The names `chio.seal-key-delegation.v1` (seal-key delegation) and
-`chio.key-enrolment.v1` (operator-key enrolment) are proposed, pending role
-assignment (B1 and B2). They are non-normative and not registered, and every
-verifier refuses them ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1).
+`chio.seal.key-delegation.v1` and `chio.seal.operator-enrolment.v1` are seal
+schemas made by the cold root. They have no role. They are registered at the
+body freeze ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1).
 
 ### 4.6 Key Log And Revocation
 
@@ -778,11 +750,12 @@ Verifier builds also expose the same IDs through
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS`. Unknown signed-artifact schemas are rejected at
 load time and again at signature verification time.
 
-The suite `chio-pq-1` registers the cold-root schema
-`chio.suite-succession.v1` ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1). The
-names `chio.seal-key-delegation.v1` and `chio.key-enrolment.v1` are proposed,
-pending role assignment (B1 and B2), and non-normative. They are not
-registered. The
+The suite `chio-pq-1` registers three cold-root schemas
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1): `chio.suite-succession.v1`, and
+the seal schemas `chio.seal.key-delegation.v1` (B1) and
+`chio.seal.operator-enrolment.v1` (B2), registered at the body freeze with
+no role. Ids that the role table deletes are refused
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 9.36). The
 recovery-quorum signatures on key-log events, `Suspend` included, sign
 `chio.key-log.event.v1` (sections 4.5 and 4.6). A seal has no schema id of its own: it signs the wrapper of the
 subject it seals. A release manifest carries the builder's ML-DSA-87 signature
@@ -843,16 +816,6 @@ authorization of each action rests on the quorum. Single-key anchors are
 accepted on that basis. `TODO(pq-code)`: confirm the roster, roster-link and
 checkpoint member names and the maximum roster lifetime.
 
-The parametric-insurance contract registers one signed artifact schema:
-
-- `chio.parametric.policy.v1`
-
-Its registry kind is `parametric_policy`, introduced by
-`parametric-insurance-v1`, with the envelope schema at
-`spec/schemas/chio-parametric/v1/policy.schema.json`. Trigger-instance keys and
-evidence-corpus manifests are canonical policy inputs, not signed-artifact
-schemas.
-
 The credit-admission contract registers one signed artifact schema:
 
 - `chio.credit.facility-bind.v1`
@@ -868,16 +831,15 @@ An admission verifier MUST reject every unknown facility-bind version before
 signature verification and MUST NOT mint credit without the matching online
 authoritative exposure reservation.
 
-The receivables-factoring contract registers six signed artifact schemas:
+The receivables-factoring contract registers five signed artifact schemas:
 
-- `chio.obligation.status-proof.v1`
 - `chio.credit.receivable-iou-envelope.v1`
 - `chio.factor.assignment-bind-authorization.v1`
 - `chio.factor.assignment-agreement.v1`
 - `chio.factor.assignment-acknowledgement.v1`
 - `chio.factor.assignment-not-applied.v1`
 
-Their registry kinds are `obligation_status_proof`, `credit_iou_envelope`,
+Their registry kinds are `credit_iou_envelope`,
 `factor_assignment_bind_authorization`, `factor_assignment_agreement`,
 `factor_assignment_acknowledgement`, and `factor_assignment_not_applied`, all
 introduced by `receivables-factoring-v1`. Their envelope schemas are published
@@ -898,10 +860,10 @@ The following factoring schemas are unsigned canonical projections:
 
 They become evidence only through an exact digest bound by the signed artifacts
 above. They are not independently authenticated and MUST NOT be accepted as a
-substitute for the status proof, IOU envelope, bilateral agreement, bind
-authorization, or terminal result.
+substitute for the IOU envelope, bilateral agreement, bind authorization, or
+terminal result.
 
-The six signed schema IDs above are exhaustive for this contract version. A
+The five signed schema IDs above are exhaustive for this contract version. A
 receivables verifier MUST reject every unknown schema version before signature
 verification, including an older IOU envelope or a future factoring version,
 and MUST NOT downgrade, reinterpret, or fall back to a known version.

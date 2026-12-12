@@ -794,15 +794,17 @@ Mode B, pinned cold root:
 | Leaf keys | ML-DSA-87 | Receipts, capability tokens, checkpoints, TLS certificates, transport authentication, and every other role |
 {: #tab-key-structure title="Keys of a Deployment"}
 
-The cold root delegates each seal key with exactly one scope, a schema
-id. The cold root enrolls each operator key. An operator key enrolls
-and rotates leaf keys on its own signature; a leaf enrolment carries no
-seal. A seal on a leaf enrolment would add nothing, because an attacker
+The cold root delegates each seal key with a closed, exact set of
+scopes (schema ids). The cold root enrolls each operator key. An
+operator key enrolls leaf keys; a leaf enrolment carries no seal. A
+leaf key rotates with key authorizations from the old key and the new
+key, with no seal and no operator co-signature; a lost leaf key is
+replaced by recovery under the recovery quorum. A seal on a leaf enrolment would add nothing, because an attacker
 who can forge ML-DSA-87 signatures can already forge them under
 enrolled keys. Each enrolment names exactly one role and, for an
 exempt-format key, exactly one exempt format. The cold-root statements
-sign under `chio.key-enrolment.v1`, `chio.seal-key-delegation.v1`, and
-`chio.suite-succession.v1`.
+sign under `chio.seal.operator-enrolment.v1`,
+`chio.seal.key-delegation.v1`, and `chio.suite-succession.v1`.
 
 The key directory is an append-only key log: a sequence of signed
 events (`Genesis`, `Enrol`, `Rotate`, `AbortRotation`, `Retire`,
@@ -5064,9 +5066,10 @@ Initial values in the scope of this document are:
   ({{threshold-approval}}).
 * `chio.checkpoint_statement.v1`: signed receipt checkpoint
   ({{checkpoint-statement}}).
-* `chio.key-enrolment.v1`: enrolment of a key into a role
-  ({{trust-modes}}).
-* `chio.seal-key-delegation.v1`: cold-root delegation of a seal key
+* `chio.seal.operator-enrolment.v1`: cold-root enrolment of an operator
+  key, a seal schema with no role ({{trust-modes}}).
+* `chio.seal.key-delegation.v1`: cold-root delegation of a seal key, a
+  seal schema with no role
   ({{trust-modes}}, {{seals}}).
 * `chio.suite-succession.v1`: cold-root enrolment of a replacement
   suite ({{signature-suites}}).

@@ -98,14 +98,14 @@ freeze supplies a schema id. It does not run until then.
 | Every registered schema id has a role. | `w1b-keyset-roles-seal.md`: `every_registered_schema_has_a_role`, held until the body freeze. | specified in card w1b |
 | The role set is closed, and an unknown role name fails to parse. | `w1b-keyset-roles-seal.md`: `authority_role_serde_names_are_snake_case_and_unknown_names_fail`. | specified in card w1b |
 | A Receipt key cannot sign an execution nonce or a caller dispatch authorization, and a Dispatch key can. | `w1b-keyset-roles-seal.md`: `receipt_role_refuses_execution_nonce_schemas`, `dispatch_role_signs_them`. | specified in card w1b |
-| A Capability key cannot sign a governance receipt, and a GovernanceAuthority key cannot sign a capability schema. | `w1b-keyset-roles-seal.md`: `capability_refuses_the_governance_receipt_and_governance_authority_refuses_capability_schemas`. | specified in card w1b |
+| A Capability key cannot sign a GovernanceAuthority schema (the governance receipt, the deployment promotion approval, the registry governance charter and case, and the market penalty), and a GovernanceAuthority key cannot sign a capability schema. | `w1b-keyset-roles-seal.md`: `capability_refuses_the_governance_receipt_and_governance_authority_refuses_capability_schemas`, `governance_authority_signs_exactly_its_schemas`. | specified in card w1b |
 | Receipt and Capability keys cannot sign operator configuration. | `w1b-keyset-roles-seal.md`: `capability_and_receipt_roles_refuse_each_operator_config_schema`, `operator_config_signs_exactly_its_schemas`. | specified in card w1b |
 | A runtime configuration hook with no trusted signer keys refuses an artifact. | `a8r-runtime-config-requires-verifier-keys.md`: `configuration_with_no_keys_is_refused`, `trust_bundle_cannot_be_set_without_keys`. | specified in card a8r |
 | Only the Recovery role signs key-log events. | `w1b-keyset-roles-seal.md`: `recovery_signs_the_key_log_event_and_operator_does_not`. | specified in card w1b |
 | Neither a KeyLogOperator key nor the routed signing key can sign a key-log time anchor. | `crates/security/chio-keyring/tests/time.rs`: `artifact_time_root_cannot_overlap_any_independent_role` (today's form). `w2a-keyring-revocation-suspend-delegation.md`: `key_log_operator_key_and_routed_key_cannot_sign_a_time_anchor`. | test exists on main |
 | The two schema ids every role may sign only describe the signing key's own custody. | `w1b-keyset-roles-seal.md`: `own_custody_key_authorization_refuses_another_keys_id`, `own_custody_artifact_signature_refuses_another_keys_id`, `any_role_set_has_exactly_two_schemas_and_no_table_row`. | specified in card w1b |
 | TransportAuth and ClusterPeer keys cannot sign each other's schemas. | `w1b-keyset-roles-seal.md`: `transport_auth_and_cluster_peer_refuse_each_others_schema`. | specified in card w1b |
-| `chio.portable-agent-passport.v1` has no role and cannot be signed. | `w1b-keyset-roles-seal.md`: `portable_agent_passport_and_evidence_export_bundle_have_no_role`. | specified in card w1b |
+| An id that the role table deletes has no role, and every role signer refuses it until its code is removed. The cutover does not merge while any such id is registered. | `role-table-ruled.md` ("How the table is applied"): `every_registered_signed_id_has_exactly_one_home` counts `IDS_DELETED_PENDING_REMOVAL` as a home with no signer. `w9-cutover-teardown.md`: hard gate "Pending removals". | specified in card role-table-ruled |
 | A key-log verifier refuses an artifact whose schema is outside the role it expects. | `w2a-keyring-revocation-suspend-delegation.md`: `verifier_refuses_an_artifact_schema_outside_the_logs_role`, `log_provisioned_for_one_role_is_refused_by_a_verifier_for_another`. No card names a test for verifiers outside `chio-keyring`. | specified in card w2a |
 | An SDK verifier requires the trusted issuers for each role and has no default trust set. | New card N5 (commissioned): `sdk_verifier_without_trusted_issuers_for_a_role_refuses` (proposed). | card commissioned (N5) |
 | A remote signer refuses a wrapper whose schema digest is outside its role. | New card N1 (commissioned): `remote_signer_refuses_a_wrapper_whose_schema_digest_is_outside_its_role` (proposed). | card commissioned (N1) |
@@ -240,6 +240,7 @@ freeze supplies a schema id. It does not run until then.
 | Property | Enforced by | Status |
 |---|---|---|
 | The Receipt role signs evidence export commitments and compliance certificates, and refuses the workflow receipt. | `w1b-keyset-roles-seal.md`: `receipt_role_signs_export_commitment_and_compliance_certificate`, `subject_signs_certify_check_and_workflow_receipt_and_receipt_role_refuses_the_workflow_receipt`. | specified in card w1b |
+| `chio.receipt.v1` is Receipt only: a Capability key cannot sign it. | `role-table-ruled.md` (lead ruling Q-C): `capability_key_is_refused_for_chio_receipt_v1`. | specified in card role-table-ruled |
 | A workflow receipt package with no required vendor co-signer is refused. | `a8p-1-refuse-zero-vendor-signers.md`: `package_with_no_required_vendor_signer_is_refused`, `refused_zero_signer_package_reports_no_passed_cosignature_check`. | specified in card a8p-1 |
 | A receipt presentation is signed by the key the receipt names as subject. | New card N6 (commissioned): `presentation_signed_by_a_key_other_than_the_receipt_subject_is_refused` (proposed). | card commissioned (N6) |
 | The finding-pool mutation receipt has its own schema id under the FindingPool role. | `cutover-wave-items.md` (CR-6): `finding_pool_role_signs_the_mutation_receipt_and_receipt_role_refuses_it`; `finding_pool_mutation_receipt_signed_as_chio_receipt_v1_is_refused`. | specified in card cutover-wave-items |
@@ -346,7 +347,7 @@ card that is not written yet:
   two results.
 - N5, SDK verification (wave 7): trusted issuers per role with no default;
   an SDK without SLH-DSA never reports `archive-verified`.
-- N6, receipt presentation: `chio.sd.presentation.v1` gets a role row and is
+- N6, receipt presentation: `chio.sd.presentation.v1` is a Subject id
   signed by the receipt's subject key; a presentation carries each receipt
   whole.
 - Phase C release cards: the manifest needs the builder signature and a
