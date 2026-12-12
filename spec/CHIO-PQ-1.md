@@ -2041,6 +2041,13 @@ The draft uses the following body definitions pending freeze review:
   `SHA-256(0x01 || left || right)`. A leaf carries no `log_id` of its own; the
   checkpoint that commits it carries the log's `log_id`.
 
+**Checking inclusion.** Select the leaf kind required by the operation.
+Recompute the leaf from that kind and the canonical unsigned body before
+checking the path. A caller-supplied digest can represent an interior
+node. Matching a root with that digest alone cannot prove membership
+as a particular leaf kind. Verify the body schema and authenticate the
+checkpoint, log identity and tree size separately.
+
 **Key-log digests.** Every identity and chain link in the key log is over a
 body, never over signature bytes. Each is SHA-256 of the domain, `0x00` and
 the canonical body, written as `0x` followed by 64 lowercase hexadecimal
@@ -2630,6 +2637,16 @@ refuse:
     receipt count used as a key-log position, a grant after the artifact
     anchor or a seal exactly at revocation. Include a positive control at
     the grant and immediately before revocation.
+
+**Synthetic key-log example.** Use the seven ASCII bytes `{"n":1}`
+without a newline for each of four leaves. In order, use the key event,
+roster link, epoch checkpoint and completed slot domains above. Hash
+each adjacent pair, then hash the two resulting nodes from left to right.
+The expected root is
+`0x435bfd4e3ac1d4e0cfb1063e296773b3aa97b31f507b2e549b016374e2096660`.
+Run [the Python 3 leaf checks](vectors/pq/check_leaf_domains.py) to
+replay the four matches and twelve substitutions. The shared input
+isolates the kind prefix. It is synthetic and carries no record authority.
 
 Run [the draft digest controls](vectors/pq/check_seal_binding.py) with
 Python 3. They hash synthetic grant bodies and model the rejection rules.

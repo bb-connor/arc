@@ -170,6 +170,22 @@ deployment starts clean:
   for that id under the independently pinned offline cold root. Check the
   bootstrap signature and accept Genesis at tree size one. Keep a separate
   checkpoint operator key.
+- **Key-log inclusion.** At `1bad984995`, check the following cases in
+  `crates/security/chio-keyring/tests/` on the reviewed build. Keep the
+  [synthetic hash checks](../../spec/vectors/pq/check_leaf_domains.py)
+  separate from runtime evidence.
+  - In `leaf.rs`, `key_event_leaf_presented_as_a_federation_leaf_fails_inclusion`
+    uses a rotation after Genesis. Require acceptance as a key event and
+    refusal under each quorum kind or without a domain.
+  - In `leaf_domain_matrix.rs`, `same_body_proves_only_its_committed_kind_at_each_index`
+    fixes the path at each of four positions. Require all four matches
+    and refusal of all twelve ordered substitutions.
+  - `interior_node_with_a_valid_sibling_is_never_a_typed_leaf` checks
+    that a valid path for a subtree digest cannot turn that digest into
+    a leaf body. `changing_body_path_root_or_index_invalidates_membership`
+    covers a changed body, sibling or root and an index equal to tree size.
+  - Authenticate the checkpoint and verify the required seal separately.
+    These tests supply their own roots.
 - **Checkpoint sealer.** Run the sealer separately. At sealing, check the
   latest trusted local Receipt log head against the witnessed history.
   Both signatures must cover the same log id, checkpoint hash and positive
