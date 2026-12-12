@@ -1,51 +1,139 @@
 # chio-signing-remote
 
-Remote Ed25519 `SigningBackend` implementations for Chio: a generic HTTP
-signing contract and HashiCorp Vault Transit. Both bind an explicit key handle,
-version, and public key, then locally verify returned signatures over the
-exact message bytes.
+A remote ML-DSA-87 signing key for Chio, reached over HTTP and bound to one
+`AuthorityRole`. The only constructor, `HttpRemoteSigner::connect`, checks the
+configuration, runs the key preflight and returns a `RoleSigner`. The private
+key stays in the operator's signing service; this crate holds only the pinned
+public key and a bearer credential.
 
 ## Usage
 
-Construct pinned client configuration offline. Construction sends no request;
-`verify_key` and `sign_bytes` contact the configured service.
+```rust,no_run
+use std::time::Duration;
 
-```rust
-use chio_core::Keypair;
-use chio_signing_remote::{HttpSigningBackend, RemoteSigningKey};
-let fixture_key = Keypair::from_seed(&[7; 32]);
-let pin = RemoteSigningKey::new("receipt-key", 1, fixture_key.public_key())?;
-assert_eq!(pin.key_version(), 1);
-let backend = HttpSigningBackend::new(
-    "https://signer.example.com", pin, "example-credential"
+use chio_core_types::crypto::{sign_wrapped_bytes, AuthorityRole, Keypair};
+use chio_core_types::CanonicalBytes;
+use chio_signing_remote::{HttpRemoteSigner, RemoteSigningKey};
+use zeroize::Zeroizing;
+
+// The operator pins the service's public key; a fixture key stands in here.
+let pinned = Keypair::from_seed(&[7; 32]).public_key();
+let key = RemoteSigningKey::new("receipt-key", 1, pinned, AuthorityRole::Receipt)?;
+let signer = HttpRemoteSigner::connect(
+    "https://signer.example.com",
+    key,
+    Zeroizing::new(String::from("operator-credential")),
+    Duration::from_secs(5),
 )?;
-let _backend = backend.with_timeout(std::time::Duration::from_secs(3));
-# Ok::<(), Box<dyn std::error::Error>>(())
+let body = CanonicalBytes::from_serializable(&serde_json::json!({ "example": true }))?;
+let outcome = sign_wrapped_bytes(&signer, "chio.receipt.v1", &body)?;
+# let _ = outcome;
+# Ok::<(), chio_core_types::Error>(())
 ```
-
-Replace the fixture public key and credential with operator-owned pins and
-authentication. Vault callers use `VaultTransitSigningBackend::new` with a
-Transit mount and may add a namespace using `with_namespace`.
 
 ## Guarantees
 
-- `RemoteSigningKey::new` rejects zero versions, invalid handles, unsupported
-  algorithms, and weak Ed25519 keys.
-- HTTP signing checks schema, request digest, handle/version/algorithm, and
-  message digest before strict local signature verification.
-- Vault signing requires the configured `vault:v<version>:` prefix, decodes a
-  64-byte signature, and applies strict verification with the pinned key.
-- Messages must be nonempty and at most 1 MiB. Response reads stop after
-  64 KiB plus one byte; oversized and ambiguous JSON responses are rejected.
-- URLs require HTTPS except loopback HTTP. Redirects are disabled;
-  configured tokens render as redacted values in client debug output.
+- `RemoteSigningKey::new` refuses version 0 and a handle that is empty,
+  longer than 256 bytes, `.` or `..`, or has a byte outside ASCII letters,
+  digits, `-`, `_`, `.` and `:`.
+- `connect` refuses a URL that is not HTTPS (HTTP is allowed to loopback only)
+  or that carries credentials, a query or a fragment; an empty credential,
+  one over 16 KiB or one with a control character; and a timeout of zero or
+  over 60 seconds. It then runs the key preflight. Any refusal returns no
+  signer.
+- The returned `RoleSigner` refuses, in this process and before any request,
+  a wrapper whose schema id is outside the key's role and an exempt format
+  the role does not sign. The backend beneath it checks again: a wrapper role
+  sends only a 152-byte signing wrapper v2, and the roles `exempt_jws` and
+  `exempt_dsse` send only their one format, at most 64 KiB.
+- Every request carries 32 fresh random bytes as its nonce. The reply must
+  echo the request id, the nonce, the key handle, version and id, and the
+  message digest. The signature must be `sig1.` text of an ML-DSA-87
+  signature and must verify under the pinned key over the exact bytes sent.
+  The outcome names the pinned key.
+- A network fault is `Error::Transport`, an HTTP error status is
+  `Error::ServiceRefused`, a reply that is not the expected JSON is
+  `Error::UntrustedInput`, and every other refusal is `Error::SigningFailed`.
+  No error text carries response bytes or the credential.
+- There is no retry, no second backend and no local fallback key. Redirects
+  are off. Reads stop at 64 KiB plus one byte; duplicate members, lossy
+  numbers and unknown members are refused.
+- The credential is held in a zeroizing buffer, the `Authorization` header
+  value is built in one and dropped after the call, and `Debug` prints
+  `[REDACTED]`.
 
-## Status
+## Wire contract
 
-Implemented clients with local HTTP server tests. Each `verify_key` method
-provides an explicit remote preflight; construction does not run it.
-Service availability, remote authorization, key custody, and deployment
-acceptance depend on the operator's signer and transport configuration.
+All three bodies are JSON. Unknown members are refused.
+
+Key preflight, `GET {base}/v1/signing-keys/{handle}`:
+
+```json
+{
+  "schema": "chio.signing.http-key.v1",
+  "keyHandle": "receipt-key",
+  "keyVersion": 1,
+  "keyId": "<64 lowercase hex>",
+  "role": "receipt",
+  "publicKey": "pk1.<base64url>"
+}
+```
+
+Sign request, `POST {base}/v1/signing-keys/{handle}/sign`:
+
+```json
+{
+  "schema": "chio.signing.http-request.v1",
+  "requestId": "<64 lowercase hex>",
+  "binding": {
+    "keyHandle": "receipt-key",
+    "keyVersion": 1,
+    "keyId": "<64 lowercase hex>",
+    "role": "receipt",
+    "kind": "wrapper",
+    "message": "<base64url, no padding>",
+    "messageSha256": "<64 lowercase hex>",
+    "nonce": "<64 lowercase hex>"
+  }
+}
+```
+
+`kind` is `wrapper`, `jws_signing_input` or `dsse_pae`. `requestId` is
+SHA-256 over the RFC 8785 canonical JSON of `{ "schema", "binding" }`. It is
+a correlation value only.
+
+Sign reply:
+
+```json
+{
+  "schema": "chio.signing.http-response.v1",
+  "requestId": "<as sent>",
+  "nonce": "<as sent>",
+  "keyHandle": "receipt-key",
+  "keyVersion": 1,
+  "keyId": "<as sent>",
+  "messageSha256": "<as sent>",
+  "signature": "sig1.<base64url>"
+}
+```
+
+Both requests carry `Authorization: Bearer <credential>`.
+
+## Service obligations
+
+Chio ships no signing service. A conforming service:
+
+- authenticates the caller's credential and authorizes it for the handle;
+- signs only with the key named by the handle, version and key id, and
+  refuses a request whose `role` or `keyId` is not that key's;
+- refuses a `wrapper` message whose schema digest (bytes 24 to 88) is
+  outside the key's role, and refuses every kind but the one exempt format
+  of an `exempt_jws` or `exempt_dsse` key;
+- checks that `messageSha256` is the SHA-256 of the decoded message;
+- signs with pure ML-DSA-87 (FIPS 204), an empty context string and the
+  hedged variant, and treats a failed entropy draw as an error;
+- signs each request id at most once, and does not sign a request whose
+  nonce it has already seen for that key.
 
 ## Related
 

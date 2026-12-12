@@ -2,81 +2,95 @@
 
 ## Responsibility and boundary
 
-The crate implements synchronous remote Ed25519 signing behind Chio's
-`SigningBackend` trait. It owns client configuration, request/response
-binding, bounded response decoding, and local signature verification.
-The service owns private signing material and authentication policy.
+The crate is the client side of a remote ML-DSA-87 signing key. It owns the
+pinned key configuration, the key preflight, the request and reply binding,
+bounded reply decoding and local signature verification. The operator's
+signing service owns the private key, credential checks and its own role
+check. Chio ships no such service.
 
-`RemoteSigningKey` carries a handle, nonzero version, and nonweak Ed25519
-public key. Client `public_key()` always returns this configured pin.
-The client never replaces it from a remote response.
+A remote key is reachable only as a `RoleSigner`. `RemoteSigningKey` pins a
+handle, a nonzero version, an ML-DSA-87 public key and one `AuthorityRole`.
+`public_key()` and every `SigningOutcome` name that pin, never a key read
+from the network.
 
 ## Structure
 
-All implementation and unit tests live in `src/lib.rs`.
+The implementation is in `src/lib.rs` and the unit tests in `src/tests.rs`.
 
-| Type or helper | Responsibility |
+| Item | Responsibility |
 | --- | --- |
-| `RemoteSigningKey` | Validated handle/version/public-key configuration |
-| `RemoteSecret` | Shared credential and redacted debug formatting |
-| `HttpSigningBackend` | Chio HTTP key preflight and signing contract |
-| `VaultTransitSigningBackend` | Transit key version, namespace, signing |
-| `read_json` | Bounded read and duplicate-aware external JSON decoding |
-| `verified_signature`, `binding_digest` | Strict verification and canonical hash |
-| `validate_base_url`, `build_agent` | URL constraints, timeout, redirect policy |
+| `RemoteSigningKey` (public) | Validated handle, version, public key and role |
+| `HttpRemoteSigner::connect` (public) | The only constructor; returns `RoleSigner` |
+| `HttpBackend` (private) | Key preflight and the sign exchange; implements `Signer` |
+| `RemotePayload` (private) | The message-kind check; the value sent and verified |
+| `RemoteSecret` (private) | Zeroizing bearer credential, redacted `Debug` |
+| `read_json` | Bounded read, error mapping, duplicate-aware JSON decoding |
+| `validate_base_url`, `build_agent` | URL rules, timeouts, redirects off |
 
 ## Data and control flow
 
-HTTP `sign_bytes` rejects empty or oversized messages, builds a binding
-containing handle, version, Ed25519 algorithm, SHA-256, and base64 message,
-then derives the request id from canonical binding bytes.
-The POST response must echo the request id and all required binding fields.
-Only a signature verified against the exact input and pinned key is returned.
+`connect` validates the URL, the credential and the timeout, builds the
+backend, fetches the key document and compares the schema tag, handle,
+version, role, key id and public key with the pin. The key id must also be
+the id computed from the returned public key. Only then is the backend
+wrapped in `RoleSigner::new(role, backend)`.
 
-`HttpSigningBackend::verify_key` fetches the key endpoint and checks schema,
-handle, version, algorithm, and encoded public key. This is an explicit
-preflight call. Signing independently checks its response and signature.
+A sign call passes `RoleSigner` first, which refuses a wrapper whose schema
+digest is outside the role and an exempt format the role does not sign. The
+backend then builds a `RemotePayload`: a wrapper role accepts a message that
+`SigningWrapper::from_bytes` accepts (152 bytes, v2 prefix); `exempt_jws`
+accepts a JWS signing input and `exempt_dsse` a DSSE PAE, each at most
+64 KiB. Anything else is refused before a request is built.
 
-Vault signing sends base64 input, configured `key_version`, and
-`prehashed: false`. The response prefix must name that version. Decoded
-signature bytes must have Ed25519 length and verify locally.
-Vault preflight selects the configured entry from the returned key map,
-decodes its 32-byte public key, and compares it with the local pin.
+The backend draws a 32-byte nonce from the operating system, builds the
+binding (handle, version, key id, role, kind, base64url message, SHA-256 of
+the message, nonce) and sets `requestId` to SHA-256 over the canonical JSON
+of `{ schema, binding }`. The reply must echo the request id, the nonce, the
+handle, version and key id, and the message digest. Its signature must parse
+as `sig1.` text and verify under the pinned key over the payload that was
+sent; nothing in the reply is read back as the message.
 
 ## Trust and invariants
 
-Canonicalization applies to HTTP binding metadata. The signing backend signs
-the caller's exact bytes; artifact canonicalization and receipt content-hash
-validation belong to the calling Chio signing path. The protocol's WYSIWYS
-receipt requirement must be enforced before requesting remote signing.
-
-Base URLs reject credentials, query strings, fragments, absent hosts, and
-non-HTTPS transport except recognized loopback HTTP. Agent redirects are
-zero, and connect/read/write timeouts default to five seconds. Optional
-Vault namespaces must be nonempty, bounded, and free of control characters.
-
-Response reading is bounded during I/O to 64 KiB plus a sentinel byte.
-The external JSON reader rejects duplicate and lossy original fields.
-HTTP response shapes deny unknown fields; Vault projections accept extra
-service metadata while the original-input checks still cover the whole JSON.
-Remote secrets are shared in memory and hidden by `Debug`; they are not
-represented as zeroizing secret buffers.
+- Role enforcement happens in the process that holds the credential,
+  before any request, by construction: the backend has no public type.
+- A reply is bound to one request by the client nonce. A replayed reply,
+  even one with a valid signature over the same bytes, carries another
+  nonce and request id and is refused.
+- A transport fault is `Error::Transport`; an HTTP error status is
+  `Error::ServiceRefused`. Neither is a signature verdict. A failed local
+  verification is `Error::SigningFailed`.
+- No request is retried, and there is no fallback backend or local key.
+- Reads are bounded to 64 KiB plus a sentinel byte; duplicate members and
+  lossy numbers are refused by the untrusted JSON decoder; every body denies
+  unknown members.
+- Base URLs must be HTTPS, or HTTP to a loopback host, without credentials,
+  query or fragment. Redirects are off; connect, read and write timeouts are
+  the configured value, nonzero and at most 60 s.
+- The credential is a `Zeroizing<String>` behind an `Arc`, zeroized when the
+  last clone drops. The header value is a `Zeroizing<String>` dropped after
+  each call. `Debug` of the key, the signer and the secret never prints it.
+- The client cannot observe the service's randomness. The README's service
+  obligations require pure, hedged ML-DSA-87 with an empty context. No test
+  compares two signatures.
 
 ## Dependencies
 
-`chio-core` supplies signing traits, canonical metadata, hashes, and strict
-Ed25519 verification. `ureq` supplies HTTP/TLS transport; `url` validates
-transport addresses. Base64 and Serde encode the protocol shapes.
-`chio-test-support` supports local endpoint tests.
+`chio-core-types` supplies `Signer`, `RoleSigner`, `AuthorityRole`, the
+wrapper, verification and canonical JSON. `ureq` is the HTTP transport and
+`url` checks addresses. `rand_core` draws the nonce, `zeroize` holds the
+credential, and `base64`, `hex` and Serde encode the wire bodies.
+`chio-test-support` supplies test helpers.
 
 ## Verification
 
 Run `cargo test -p chio-signing-remote` and
-`cargo test -p chio-signing-remote --doc`.
-Unit tests use loopback HTTP fixtures for exact-message signing, key preflight,
-response substitution, Vault version pinning, and mismatched public keys.
-Additional cases cover HTTPS policy and duplicate/lossy response rejection.
-They exercise client behavior against local fixtures; a deployed signer needs
-its own credential, key lifecycle, transport, and availability acceptance.
+`cargo test -p chio-signing-remote --doc`. The unit tests run a loopback
+mock service that counts every request and signs with a hedged `Keypair`.
+They cover the message-kind and role refusals (with zero requests sent), the
+preflight pins, reply binding and replay, the old reply shape, signatures by
+another key or over another wrapper, transport faults and timeouts without
+retry, and credential redaction. The doc tests check that the backend type
+cannot be named and that nothing but a `RoleSigner` can be asked to sign.
 
 [README](README.md) | [Receipt contract](../../../spec/PROTOCOL.md#wysiwys-signing-invariant)

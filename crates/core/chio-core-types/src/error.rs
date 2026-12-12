@@ -122,6 +122,19 @@ pub enum Error {
         error("no key is enrolled for role {role} under the signer's key id")
     )]
     UnresolvedSigner { role: crate::crypto::AuthorityRole },
+
+    /// A remote signing service could not be reached, or the exchange broke
+    /// off. Never a verdict on a signature.
+    #[cfg_attr(feature = "std", error("signing service transport failed: {0}"))]
+    Transport(&'static str),
+
+    /// A remote signing service answered with an HTTP error status. Never a
+    /// verdict on a signature.
+    #[cfg_attr(
+        feature = "std",
+        error("signing service refused the request with HTTP status {status}")
+    )]
+    ServiceRefused { status: u16 },
 }
 
 // `From<serde_json::Error>` is emitted by `#[from]` under the `std` feature.
@@ -193,6 +206,11 @@ impl core::fmt::Display for Error {
             Error::UnresolvedSigner { role } => write!(
                 f,
                 "no key is enrolled for role {role} under the signer's key id"
+            ),
+            Error::Transport(m) => write!(f, "signing service transport failed: {m}"),
+            Error::ServiceRefused { status } => write!(
+                f,
+                "signing service refused the request with HTTP status {status}"
             ),
         }
     }
