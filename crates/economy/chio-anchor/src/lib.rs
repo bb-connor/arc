@@ -130,6 +130,16 @@ pub enum AnchorError {
     #[error("verification error: {0}")]
     Verification(String),
 
+    /// The caller passed an empty trusted kernel key set to
+    /// [`crate::verify_proof_bundle`]; every bundle is refused.
+    #[error("anchor_kernel_trusted_signers_unconfigured: no trusted anchor kernel key is configured; every anchor proof bundle is refused")]
+    TrustedSignersUnconfigured,
+
+    /// The bundle's receipt, checkpoint statement or binding certificate
+    /// names a kernel key outside the caller's trusted set.
+    #[error("anchor_kernel_signer_untrusted: anchor proof bundle signer {0} is not a trusted kernel key")]
+    SignerUntrusted(String),
+
     /// when the caller passes a [`crate::WitnessPolicy`] with
     /// `require_public_witness=true`. Per PROTOCOL.md section
     /// [`crate::verify_anchor_batch_with_witness_policy_async`]. The sync
@@ -365,6 +375,16 @@ mod tests {
         .test_unwrap()
     }
 
+    /// The trusted set `[K]`: the sample proof's own kernel key.
+    fn sample_trusted_kernel_keys() -> Vec<chio_core::PublicKey> {
+        vec![sample_primary_proof().receipt.kernel_key]
+    }
+
+    /// A key outside every sample's trusted set (`K2`).
+    fn untrusted_kernel_keys() -> Vec<chio_core::PublicKey> {
+        vec![Keypair::generate().public_key()]
+    }
+
     fn synthetic_ots_proof(start_digest: &[u8; 32], bitcoin_height: u64) -> String {
         let ots = DetachedTimestampFile {
             digest_type: DigestType::Sha256,
@@ -415,7 +435,10 @@ mod tests {
     }
 
     fn sample_bitcoin_bundle() -> AnchorProofBundle {
-        let proof = sample_primary_proof();
+        bitcoin_bundle_for(sample_primary_proof())
+    }
+
+    fn bitcoin_bundle_for(proof: AnchorInclusionProof) -> AnchorProofBundle {
         let checkpoint = kernel_checkpoint_from_statement(&proof.checkpoint_statement);
         let submission = prepare_ots_submission(
             std::slice::from_ref(&checkpoint),
@@ -612,7 +635,7 @@ mod tests {
             note: None,
         };
 
-        let report = verify_proof_bundle(&bundle).test_unwrap();
+        let report = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap();
         assert!(report.verified);
         assert!(report
             .lanes
@@ -676,7 +699,7 @@ mod tests {
             note: None,
         };
 
-        let report = verify_proof_bundle(&bundle).test_unwrap();
+        let report = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap();
         assert!(report.verified);
         assert!(report
             .lanes
@@ -710,7 +733,7 @@ mod tests {
             note: None,
         };
 
-        let error = verify_proof_bundle(&bundle).test_unwrap_err();
+        let error = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap_err();
         assert!(error.to_string().contains("Solana anchor"));
     }
 
@@ -760,7 +783,9 @@ mod tests {
         )
         .test_unwrap();
 
-        let error = verify_proof_bundle_with_discovery(&bundle, &discovery).test_unwrap_err();
+        let error =
+            verify_proof_bundle_with_discovery(&bundle, &discovery, &sample_trusted_kernel_keys())
+                .test_unwrap_err();
 
         assert!(error.to_string().contains("freshness state paused"));
     }
@@ -789,7 +814,9 @@ mod tests {
         )
         .test_unwrap();
 
-        let error = verify_proof_bundle_with_discovery(&bundle, &discovery).test_unwrap_err();
+        let error =
+            verify_proof_bundle_with_discovery(&bundle, &discovery, &sample_trusted_kernel_keys())
+                .test_unwrap_err();
 
         assert!(error.to_string().contains("secondary lanes"));
         assert!(error.to_string().contains("solana_memo"));
@@ -976,5 +1003,178 @@ mod tests {
         assert!(error
             .to_string()
             .contains("conflicting checkpoints at cumulative tree size"));
+    }
+
+    fn paused_discovery_for(bundle: &AnchorProofBundle) -> super::AnchorDiscoveryArtifact {
+        build_anchor_discovery_artifact_with_runtime(
+            &sample_discovery_config(
+                bundle
+                    .primary_proof
+                    .key_binding_certificate
+                    .certificate
+                    .settlement_address
+                    .clone(),
+                false,
+            ),
+            &bundle.primary_proof.key_binding_certificate,
+            &sample_runtime_report(
+                AnchorEmergencyMode::PublishPaused,
+                AnchorLaneHealthStatus::Healthy,
+                42,
+                Some(1_775_137_760),
+            ),
+            120,
+        )
+        .test_unwrap()
+    }
+
+    fn assert_signer_untrusted(error: &super::AnchorError) {
+        assert!(
+            error
+                .to_string()
+                .starts_with("anchor_kernel_signer_untrusted"),
+            "{error}"
+        );
+    }
+
+    fn assert_signers_unconfigured(error: &super::AnchorError) {
+        assert!(
+            error
+                .to_string()
+                .starts_with("anchor_kernel_trusted_signers_unconfigured"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn bundle_signed_by_a_trusted_kernel_key_verifies() {
+        let bundle = sample_bitcoin_bundle();
+
+        let report = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap();
+
+        assert!(report.verified);
+        assert!(!report.lanes.is_empty());
+        assert!(report.lanes.iter().all(|lane| !lane.chain_state_checked));
+    }
+
+    #[test]
+    fn empty_trusted_set_refuses_every_bundle() {
+        let mut bundle = sample_bitcoin_bundle();
+        let error = verify_proof_bundle(&bundle, &[]).test_unwrap_err();
+        assert_signers_unconfigured(&error);
+
+        // A bundle the schema check would refuse still gets the unconfigured
+        // error, so the empty-set check runs before the bundle is read.
+        bundle.schema = "chio.anchor-proof-bundle.bogus".to_string();
+        let error = verify_proof_bundle(&bundle, &[]).test_unwrap_err();
+        assert_signers_unconfigured(&error);
+    }
+
+    #[test]
+    fn bundle_signed_by_an_untrusted_key_is_refused() {
+        let bundle = sample_bitcoin_bundle();
+
+        let error = verify_proof_bundle(&bundle, &untrusted_kernel_keys()).test_unwrap_err();
+
+        assert_signer_untrusted(&error);
+        assert!(error
+            .to_string()
+            .contains(&bundle.primary_proof.receipt.kernel_key.to_hex()));
+    }
+
+    /// The attack: any key pair can build a receipt, checkpoint statement,
+    /// binding certificate and chain anchor record that agree with each other.
+    #[test]
+    fn self_consistent_bundle_from_an_attacker_key_is_refused() {
+        let attacker_proof = versioning::sample_primary_proof_with_chain_anchor();
+        let attacker_key = attacker_proof.receipt.kernel_key.clone();
+        assert!(!sample_trusted_kernel_keys().contains(&attacker_key));
+        chio_core::web3::anchors::verify_anchor_inclusion_proof(&attacker_proof)
+            .test_expect("the self-consistent proof passes the unpinned check");
+
+        let bundle = bitcoin_bundle_for(attacker_proof);
+        verify_proof_bundle(&bundle, std::slice::from_ref(&attacker_key))
+            .test_expect("the bundle is complete under its own key");
+
+        let error = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap_err();
+        assert_signer_untrusted(&error);
+    }
+
+    #[test]
+    fn untrusted_key_is_refused_before_any_signature_check() {
+        let mut bundle = sample_bitcoin_bundle();
+        bundle.primary_proof.receipt.signature =
+            chio_core::crypto::Signature::from_bytes(&[0u8; 64]);
+
+        let error = verify_proof_bundle(&bundle, &untrusted_kernel_keys()).test_unwrap_err();
+        assert_signer_untrusted(&error);
+
+        // Under the trusted key the same bundle reaches the signature check
+        // and fails there, so the corruption is real.
+        let error = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap_err();
+        assert!(!error.to_string().starts_with("anchor_kernel_"), "{error}");
+    }
+
+    #[test]
+    fn checkpoint_or_binding_key_that_differs_from_the_pinned_key_is_refused() {
+        let other_key = Keypair::generate().public_key();
+
+        let mut checkpoint_swapped = sample_bitcoin_bundle();
+        checkpoint_swapped
+            .primary_proof
+            .checkpoint_statement
+            .kernel_key = other_key.clone();
+        let error = verify_proof_bundle(&checkpoint_swapped, &sample_trusted_kernel_keys())
+            .test_unwrap_err();
+        assert_signer_untrusted(&error);
+        assert!(error.to_string().contains(&other_key.to_hex()), "{error}");
+
+        let mut binding_swapped = sample_bitcoin_bundle();
+        binding_swapped
+            .primary_proof
+            .key_binding_certificate
+            .certificate
+            .chio_public_key = other_key.clone();
+        let error =
+            verify_proof_bundle(&binding_swapped, &sample_trusted_kernel_keys()).test_unwrap_err();
+        assert_signer_untrusted(&error);
+        assert!(error.to_string().contains(&other_key.to_hex()), "{error}");
+    }
+
+    #[test]
+    fn discovery_aware_verification_takes_the_same_pin() {
+        let bundle = sample_bitcoin_bundle();
+        let discovery = paused_discovery_for(&bundle);
+
+        let error = verify_proof_bundle_with_discovery(&bundle, &discovery, &[]).test_unwrap_err();
+        assert_signers_unconfigured(&error);
+
+        let error =
+            verify_proof_bundle_with_discovery(&bundle, &discovery, &untrusted_kernel_keys())
+                .test_unwrap_err();
+        assert_signer_untrusted(&error);
+
+        let error =
+            verify_proof_bundle_with_discovery(&bundle, &discovery, &sample_trusted_kernel_keys())
+                .test_unwrap_err();
+        assert!(
+            error.to_string().contains("freshness state paused"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn evm_primary_note_does_not_claim_a_chain_read() {
+        let bundle = sample_bitcoin_bundle();
+
+        let report = verify_proof_bundle(&bundle, &sample_trusted_kernel_keys()).test_unwrap();
+        let evm = report
+            .lanes
+            .iter()
+            .find(|lane| lane.lane == AnchorLaneKind::EvmPrimary)
+            .test_expect("EVM primary lane");
+
+        assert!(evm.note.contains("the chain was not read"), "{}", evm.note);
+        assert!(!evm.chain_state_checked);
     }
 }

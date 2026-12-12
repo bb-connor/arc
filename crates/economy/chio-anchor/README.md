@@ -60,7 +60,10 @@ Its stale fallback uses verifier-owned cache times keyed by `batch_body_hash`.
 `confirm_root_publication` checks the transaction receipt, matching
 `RootPublished` event, and registry state at the publication block.
 `verify_proof_bundle` checks carried proof material locally; external chain
-observations and finality remain separate inputs.
+observations and finality remain separate inputs. It verifies a bundle only
+when the receipt, checkpoint statement and binding certificate are signed by
+one of the caller's trusted kernel keys, and an empty trusted set refuses
+every bundle. Every report lane sets `chain_state_checked` to false.
 
 ## Status
 

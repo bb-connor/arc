@@ -157,20 +157,32 @@ through `ops::ensure_anchor_operation_allowed`.
 
 ### 4.3 Verification
 
-Given a receipt, a checkpoint, and an `AnchorProofBundle`:
+Given an `AnchorProofBundle` and the kernel keys you trust:
 
 ```rust
 use chio_anchor::{verify_proof_bundle, AnchorProofBundle};
+use chio_core::PublicKey;
 
-let report = verify_proof_bundle(&bundle, &checkpoint)?;
-// report.lane_outcomes: one entry per lane (EVM / Bitcoin / Solana)
-// report.overall: fail-closed aggregate
+// From your operator configuration, never from the bundle.
+let trusted_kernel_keys: Vec<PublicKey> = load_trusted_kernel_keys()?;
+let report = verify_proof_bundle(&bundle, &trusted_kernel_keys)?;
+// report.verified: signed by a trusted kernel key and internally consistent
+// report.lanes: one entry per lane (EVM primary, then Bitcoin / Solana)
+// lane.chain_state_checked: false; this call reads no chain
 ```
 
 `verify_proof_bundle` is fail-closed: a single invalid lane rejects the
-bundle. Use `verify_proof_bundle_with_discovery` when you want to evaluate
-freshness against a published discovery artifact
-(`crates/economy/chio-anchor/src/discovery.rs`).
+bundle. The receipt, checkpoint statement and binding certificate must be
+signed by one of `trusted_kernel_keys`, and that pin is checked before any
+signature. An empty set refuses every bundle
+(`anchor_kernel_trusted_signers_unconfigured`); a key outside the set gives
+`anchor_kernel_signer_untrusted`. A verified report says nothing about chain
+state or finality: confirm the chain record with `confirm_root_publication`
+or your own chain reads. Use
+`verify_proof_bundle_with_discovery(&bundle, &discovery, &trusted_kernel_keys)`
+when you want to evaluate freshness and lane policy against a discovery
+artifact (`crates/economy/chio-anchor/src/discovery.rs`). That function does
+not authenticate the artifact, so obtain it from a source you trust.
 
 ### 4.4 Recipe: anchor a batch
 
