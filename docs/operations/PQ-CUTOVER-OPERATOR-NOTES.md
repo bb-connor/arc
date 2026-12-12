@@ -288,6 +288,37 @@ separation only.
   parent, cycle or scope expansion. The TLS tests in section 2 do not
   establish these checks.
 
+### 4.4 Native process outcome evidence
+
+Qualify the budget and clean-exit fixtures on native Linux x86_64 with
+Docker, a working native cage and empty tmpfs rollback-anchor directories.
+An architecture refusal, a skipped test or a zero-test run leaves the
+evidence unqualified. Review the exact source and image pins before
+dispatch. Keep private keys, secrets and raw campaign state out of
+published artifacts. Never run untrusted inputs in this workflow.
+
+Use the digest-pinned `worker_base` from
+`crates/products/chio-cli/tests/fixtures/process-worker-outcomes/provenance.json`
+with `examples/reference-swarm/QualificationWorker.Dockerfile`.
+Both campaigns invoke `/opt/chio/process-observe-worker.py`. At
+`2949907fc5` the ordinary process worker image omits that file.
+Record the actual source, binary digests and built image identity with
+the new evidence. Verify each outcome against independent kernel and
+launch-policy pins before accepting either fixture.
+
+After recapture, require both retained-fixture tests to run and pass.
+
+```sh
+cargo test --locked -p chio-cli --lib process_host::call_evidence::outcomes::native::tests::
+```
+
+- `retained_crash_outcomes_bind_actual_launches_without_inventing_exits`
+- `clean_exit_outcome_verifies_its_actual_launch_exit`
+
+The filename `outcomes_native.rs` maps to the Rust module
+`outcomes::native`. Check both names in the test output. The fixture tests
+alone cannot demonstrate that a new native campaign ran.
+
 ## 5. Contracts
 
 This section covers the escrow, bond vault and anchor contracts. The
