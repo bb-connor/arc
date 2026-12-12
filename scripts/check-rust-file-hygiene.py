@@ -296,11 +296,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "authoritative credit admission surface; capped to current size until split",
         max_lines=2_042,
     ),
-    "crates/economy/chio-market/src/tests.rs": allow(
-        "2026-11-30",
-        "market admission and quote test suite; capped to current size until split",
-        max_lines=2_387,
-    ),
     "crates/economy/chio-open-market/tests/finding_admission.rs": allow(
         "2026-12-31",
         "cognition-market admission regression suite; capped to current size until split",
