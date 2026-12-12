@@ -186,6 +186,7 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 
 ## 9. Unverified
 
+- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[U]** reqwest 0.13.2 (the locked version [V]) has `tls_backend_preconfigured` on both builders. A0 ran 0.13.5 and states the API is the same. If 0.13.2 lacks the name, the build lane raises the workspace line `reqwest = { version = "0.13.2", .. }` (`Cargo.toml:441` [V]) to `0.13.5` in this branch.
 - **[U]** Assumption 8 in `ASSUMPTIONS.md` was shown for the `Chio` provider in a scratch crate; the `External` config through the same hook was not run.
 - **[U]** A value of a type other than `rustls::ClientConfig` makes `.build()` fail with a builder error. A0 observed this at 0.13.5 with `rustls-no-provider`; with the `rustls` feature the code path was read, not run. If it does not fail, change `ContractClientBuilder::build` to return a new error enum and update the callers; that is a larger card and needs a ruling.

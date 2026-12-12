@@ -348,6 +348,7 @@ Run from the arc repo root on the build host, on `pq/a7b`.
 
 ## 9. Unverified
 
+- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[D]** Every rcgen signature here was read on docs.rs for 0.14.12, not compiled. Assumption 6 in `ASSUMPTIONS.md` (rcgen 0.14.12 issues ML-DSA-87 certificates; rustls loads the seed-only key) was shown by A0 in a scratch crate with features `aws_lc_rs` and `aws_lc_rs_unstable`.
 - **[U]** `KeyPair::is_compatible(&PKCS_ML_DSA_87)` is the way to test a loaded key's algorithm. If it is not available, compare `key.algorithm()` with `&PKCS_ML_DSA_87`.
 - **[U]** `CertificateParams::serialize_request(&key)` and `CertificateSigningRequest::pem()` are the request API in 0.14.12.

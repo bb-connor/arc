@@ -162,7 +162,7 @@ Delete `sign_jwt` (lines 17 to 38 [V]) and `jwk_key_id` (lines 40 to 43 [V]); bo
 
 ### `session_resume.rs`
 
-Lines 354 to 374 [V]: the seed-file branch of the auth contract fingerprint sets `mode: "local_handle"`. Leave `verification_key_identity` as it is (the seed still identifies the edge authority that derives federated agent keys, `session_identity.rs:680-696` [V]).
+Lines 354 to 374 [V]: the seed-file branch of the auth contract fingerprint sets `mode: "local_handle"`. Set `verification_key_identity: None` and delete the `authority_public_key_from_seed_file` call in this branch: no key verifies local tokens any more.
 
 ### `root_exchange/kinds/local_as.rs`
 
@@ -220,7 +220,7 @@ No production code calls `verify_issue` or `verify_reexchange` today [V, search 
 | `session_core.rs`, `http_service.rs`, `http_service_auth.rs` | a7c touches listener construction in `chio-control-plane::server_transport`, not these files | No overlap expected [U]. |
 | `root_exchange/kinds/local_as.rs` | A2 (route signers) lists root-exchange signing sites [U] | a8b removes a verification, adds no signer. If A2 touches this file, A2 merges first. |
 | `crates/products/chio-cli/tests/mcp_auth_server.rs` | a7c (if it changes how the test server is spawned with TLS) | a7c owns transport arguments; a8b owns token assertions. |
-| `session_identity.rs` | none | Not touched. A8c reported that line 688 hashes the authority seed to derive agent keys; that is a cutover question (section 9). |
+| `session_identity.rs` | `a8f-federation-derivation-secret.md` | Not touched here. a8f fixes the derivation at line 688; it reads the `--identity-federation-seed-file` file, not the auth server seed. |
 
 ## 6. Must not change
 
@@ -228,7 +228,7 @@ No production code calls `verify_issue` or `verify_reexchange` today [V, search 
 - `sender_constraint.rs`. The DPoP refusal stays: a `chio_sender_key` constraint or a presented DPoP header is refused.
 - `JwtBearerVerifier` and `IntrospectionBearerVerifier` for third-party identity providers (`--auth-jwt-*`, `--auth-introspection-url`). "No introspection" means the local server offers none; the client for an external provider's introspection endpoint is a boundary and stays.
 - Error bodies and status codes of the bearer path for third-party JWTs (lines 429 to 596 move without edits).
-- The `--auth-server-seed-file` flag. It still turns the local server on and still seeds federated agent key derivation.
+- The `--auth-server-seed-file` flag name. It still turns the local server on. After this card nothing reads the file's contents (section 9 asks whether to replace the flag).
 - No persistence of tokens, no refresh tokens (`offline_access` stays refused, `http_service_auth.rs:494-502` [V]).
 
 ## 7. Tests
@@ -297,5 +297,5 @@ Run from the arc repo root on the build host.
 - **[U]** `SenderRequest<'_>` is `Copy` (inferred from `PresentedSender` deriving `Copy` around it, `local_as.rs:62-63` [V]).
 - **Question for the plan steward (multi-replica edges).** With signed tokens, two edge processes sharing a seed file accepted each other's tokens. With an in-memory store they do not, and a restart invalidates every token (lifetime is `auth_access_token_ttl_secs`). This card accepts that, matching how authorization codes are already held (`codes`, in memory [V]). If replicated edges behind one issuer must work, the store needs a shared backend, which is a separate card.
 - **Question (unbound tokens).** A grant with no `cnf` yields a handle that is a plain bearer secret, as today. Section 5.2 says handles are "bound to the grant's `cnf`"; this card enforces the binding whenever the grant has one and does not make a binding mandatory, because the only bindings the edge can verify are mTLS and attestation and most MCP clients have neither. Rule whether unbound local tokens stay allowed.
-- **Question (seed derivation).** `session_identity.rs:680-696` [V] derives per-principal agent keys by hashing the authority seed (reported by A8c). After this card that derivation is the only remaining use of the seed file by the edge's auth path. It is an Ed25519 key derivation, so it belongs to the cutover wave; this card does not touch it.
+- **Question (the flag).** After this card `--auth-server-seed-file` names a file that nothing reads: the local server needs no key. The card keeps the flag as the switch that turns the local server on, to keep the change in one crate. The clean form is a boolean `--auth-local-server` and deleting the path from `RemoteServeHttpConfig`, the CLI arguments and the tests that pass it; rule whether to do that here or in a follow-up card.
 - **[U]** Persisted session records carry the auth contract fingerprint; changing its `mode` string from `"jwt_bearer"` to `"local_handle"` makes sessions persisted before this change fail to resume. No compatibility path is added (house rule).

@@ -136,6 +136,7 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 
 ## 9. Unverified
 
+- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[U]** The serving loop of `HostHttpsServer` (below line 125) was not read. The card names the place by what it does. Likewise the body of `process_boundary_tests/mod.rs` beyond its imports.
 - **[U]** The broker's MCP binary is built for musl [V, `scripts/check-dependency-budget.py:78`]. The broker used rustls's `ring` provider; whether that was to avoid building `aws-lc-sys` on musl was not established. `aws-lc-rs` is already in the broker's wider graph through other crates (the budget script lists it as denied only for the confinement helper [V]), but step 9 is the real check.
 - **[U]** rustls accepts a self-signed ML-DSA-87 end-entity certificate as its own trust anchor. The same shape works today with classical certificates in this crate [V].

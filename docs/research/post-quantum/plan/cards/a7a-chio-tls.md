@@ -410,6 +410,7 @@ Run from the arc repo root on the build host, on `pq/a7a`.
 
 ## 9. Unverified
 
+- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[U]** `ClientConfig::crypto_provider()` and `ServerConfig::crypto_provider()` return `&Arc<CryptoProvider>` in rustls 0.23.49. If they do not exist, `ensure_*_profile` cannot read the provider back; in that case each constructor checks the provider it is about to use, and the two public `ensure_*_profile` functions are dropped, with their two tests.
 - **[U]** `webpki_root_certs::TLS_SERVER_ROOT_CERTS` is the constant's name in `webpki-root-certs` 1.0.6 (the version in the lock [V]).
 - **[U]** `rustls::server::VerifierBuilderError` is the public path of the verifier builder's error type.

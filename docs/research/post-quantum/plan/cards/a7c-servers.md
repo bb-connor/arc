@@ -207,6 +207,7 @@ Run from the arc repo root on the build host, on `pq/a7-joint` (this card with a
 
 ## 9. Unverified
 
+- **Provisional.** Master plan section 2a rules that A0 experiments 6, 7 and 8 (ML-DSA-87 certificate issue and load, the `MLKEM1024` handshake, the reqwest and ureq 3 hooks) are provisional until the build lane runs them, although `a0-results.md` records a spike for each. Every step in this card tagged [A0] for those rows is provisional in the same sense: if the build lane's run differs, stop and report to the plan steward before changing the design.
 - **[U]** `tokio_rustls::server::TlsStream::get_ref()` returns `(&IO, &ServerConnection)` and `&ServerConnection` coerces to `&rustls::CommonState` for `ensure_negotiated`. If the coercion needs help, write `&**connection` or take the group from the connection directly.
 - **[U]** reqwest 0.13.2 has `ClientBuilder::tls_backend_preconfigured`; A0 states the API is the same as 0.13.5, where it was run. If the name is missing in 0.13.2, the build lane raises the workspace `reqwest` line to 0.13.5 (a7e owns that line).
 - **[U]** reqwest sets no ALPN on a preconfigured config [A0]; the tests pass `http/1.1` explicitly.

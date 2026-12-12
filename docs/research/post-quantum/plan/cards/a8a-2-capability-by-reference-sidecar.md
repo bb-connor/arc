@@ -8,7 +8,7 @@ Card 2 of 4 for master plan item A8 "capability-by-reference transport". Order: 
 
 ## 2. Branch
 
-`pq/a8a-2`, from `main` after `pq/a8a` has merged.
+`pq/a8a-2`, the first branch stacked on `pq/a8a-joint` (see section 5). It does not merge to `main` on its own.
 
 ## 3. Files and crates
 
@@ -59,9 +59,8 @@ All paths checked on arc `origin/main` at `2949907fc5`. Line numbers are from th
   .route("/chio/capabilities/present", post(sidecar_capability_present_handler))
   ```
 
-  `/chio/capabilities/present` is reachable only with the sidecar control credential. Its handler calls `require_sidecar_control_request(&request, state.sidecar_control_token.as_deref())` (`src/proxy/control.rs:118-140`) as its first statement and returns that function's response on failure, exactly as `sidecar_mint_handler` does at `src/proxy/sidecar.rs:210`. With no token configured the function refuses every caller, so the endpoint fails closed. `/v1/capabilities/present` is a caller-facing route and gets no control credential; it binds to the caller's own verified identity instead.
+  `/chio/capabilities/present` is an evaluate-class route (`a8h-sidecar-evaluate-auth.md`). The party that calls it in every deployment shape found is the SDK middleware inside the protected application, relaying a token an agent posted to it; that middleware holds the evaluate credential and never the control token. Register the route inside the `evaluate_routes` group that a8h adds to `src/proxy/router.rs`, so `require_sidecar_evaluate_middleware` runs before the handler. The handler makes no credential check of its own. The credential alone does not let a caller mint a handle: the caller's verified source (card 1) is also required.
 
-  **Do not copy `/chio/evaluate`.** On `origin/main` `/chio/evaluate` is registered on the outer router at line 61, outside all three `require_sidecar_control_middleware` layers, and `sidecar_evaluate_handler` (`src/proxy/sidecar.rs:3-71`) makes no control check. Any local process can call it. That is reported to the plan steward as a finding and is not changed by this card.
 
 - `find_revoked_capability_id`, `revoked_proxy_response` (line 382) and `revoked_sidecar_evaluate_response` (line 484) run on the resolved token. Each call site resolves the handle first with `state.evaluator.resolve_presented_handle`; a handle that does not resolve skips the revocation pre-check and falls through to the evaluator, which denies with a signed receipt.
 - Suggestion text at line 258 becomes `"present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"`.
@@ -91,7 +90,7 @@ pub(crate) struct SidecarCapabilityPresentRequest {
 }
 ```
 
-Identity rule, both handlers: a handle is bound only to a verified source of the caller (card 1: the mTLS peer certificate, or a proof of possession under `capability.subject`, both supplied by `a8i-verified-caller-identity`). Proxy mode builds the caller from the connection and the request; with no verified source the answer is `401`. Sidecar mode accepts the envelope `caller` only because the request carries the control credential (`a8h-sidecar-evaluate-auth.md`): the SDK middleware states which source it verified. An envelope caller with no verified source is `401`. How a proof of possession that the middleware received is passed to the sidecar for verification is defined by a8i; this card passes the caller through and verifies nothing itself.
+Identity rule, both handlers: a handle is bound only to a verified source of the caller (card 1: the mTLS peer certificate, or a proof of possession under `capability.subject`, both supplied by `a8i-verified-caller-identity`). Proxy mode builds the caller from the connection and the request; with no verified source the answer is `401`. Sidecar mode accepts the envelope `caller` only on a request that carries the evaluate credential (`a8h-sidecar-evaluate-auth.md`): the SDK middleware states which source it verified. An envelope caller with no verified source is `401`. How a proof of possession that the middleware received is passed to the sidecar for verification is defined by a8i; this card passes the caller through and verifies nothing itself.
 
 Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode: plus 4,096 bytes for the envelope) with `axum::body::to_bytes`, decode with `input::decode_arguments`, and answer with the status table of card 1 section 3 (`405` is produced by axum's method routing). Response headers: `content-type: application/json`, `cache-control: no-store`. The handle and the token are never logged.
 
@@ -104,7 +103,7 @@ Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode
 ### Spec and docs
 
 - `spec/OPENAPI-INTEGRATION.md` lines 298-299 and 373: replace "via the `X-Chio-Capability` HTTP header or the `chio_capability` query parameter" and the suggestion string with the presentation flow.
-- `spec/HTTP-SUBSTRATE.md`: add to subsection 6.1 (created by card 1) the sidecar endpoint `POST /chio/capabilities/present`, its request body and the rule that it sits behind the sidecar control credential.
+- `spec/HTTP-SUBSTRATE.md`: add to subsection 6.1 (created by card 1) the sidecar endpoint `POST /chio/capabilities/present`, its request body and the rule that it is an evaluate-class route and needs the caller's verified source as well.
 - `docs/sdk/PLATFORM.md` lines 66, 410 and 460: same replacement.
 
 ## 4. Plan corrections that apply
@@ -115,6 +114,7 @@ Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode
 
 ## 5. Dependencies and overlaps
 
+- **Joint merge (ruled 2026-12-11).** `a8a-2` and the four `a8a-3` cards land in one merge. Each is written and reviewed on its own branch (`pq/a8a-2`, `pq/a8a-3a` to `pq/a8a-3d`), stacked on the joint branch `pq/a8a-joint`, which branches from `main` after `pq/a8h`, the a8i branch and `pq/a8a` have merged. Only the joint branch merges to `main`, and only when every language suite named in the five cards is green on it. The reason: once `a8a-2` lands the sidecar and the direct proxy accept only handles, so every SDK, driver and example that still sends a token fails until its `a8a-3` card lands.
 - `a8h-sidecar-evaluate-auth.md` and `a8i-verified-caller-identity` (WS4) must merge first.
 - `a8a-capability-by-reference.md` must merge first (it adds `CapabilityHandleRegistry`, `CAPABILITY_PRESENT_PATH`, `HttpAuthority::present_capability`).
 - `a8a-3-capability-by-reference-sdks.md` must merge after this card; the SDK middleware call `/chio/capabilities/present`.
@@ -142,9 +142,11 @@ Add in `crates/products/chio-api-protect/src/proxy/tests.rs` (or a new `src/prox
 - `proxy_present_rejects_untrusted_issuer`
 - `proxy_forwards_chio_capability_query_parameter_untouched`
 - `proxy_never_forwards_capability_handle_upstream`
-- `sidecar_present_refuses_request_without_control_credential`
-- `sidecar_present_refuses_wrong_control_credential`
-- `sidecar_present_refuses_every_caller_when_no_control_token_is_configured`
+- `sidecar_present_refuses_request_without_evaluate_credential`
+- `sidecar_present_refuses_control_token`
+- `sidecar_present_refuses_every_caller_when_no_evaluate_token_is_configured`
+- `sidecar_present_accepts_evaluate_credential_with_verified_source`
+- `sidecar_present_with_both_sources_binds_both`
 - `sidecar_present_refuses_envelope_caller_with_no_verified_source`
 - `proxy_present_refuses_caller_with_no_verified_source`
 - `proxy_present_succeeds_with_mtls_source`
