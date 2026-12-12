@@ -55,7 +55,7 @@ dependency.
 - `KeySet` indexes keys by the `KeyId` this crate recomputes from each key's
   bytes and refuses the whole set on a claimed id that does not match, two
   keys under one id, or a repeated entry.
-- `RoleSigner` binds a signer to one of 30 `AuthorityRole`s and refuses,
+- `RoleSigner` binds a signer to one of 34 `AuthorityRole`s and refuses,
   before the inner signer runs, any wrapper schema id whose row in the
   schema-to-role table names another role or that has no row. Only the two
   exempt roles sign JWS or DSSE input.

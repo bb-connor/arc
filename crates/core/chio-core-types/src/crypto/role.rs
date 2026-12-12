@@ -30,7 +30,7 @@ pub enum AuthorityRole {
     Capability,
     /// Receipt-log checkpoints.
     Checkpoint,
-    /// Active-response admission and artifact attestation.
+    /// Active-response admission.
     ActiveResponse,
     /// Finding-pool allocation.
     FindingPool,
@@ -75,10 +75,23 @@ pub enum AuthorityRole {
     DirectoryIssuer,
     /// Release manifests.
     ReleaseBuilder,
-    /// Governance receipts.
+    /// Governance receipts, governance charters and cases, and market
+    /// penalties.
     GovernanceAuthority,
     /// Operator configuration that checks other roles' keys.
     OperatorConfig,
+    /// The `chio-secret-brokerd` sealed identity key, which must equal the
+    /// pinned `broker_identity`.
+    SecretBroker,
+    /// An outside runtime-attestation verifier service, pinned; never the
+    /// appraisal key.
+    AttestationAuthority,
+    /// The operator's proof-bundle seed, pinned by verifiers as
+    /// `trusted_root_signer_keys`.
+    ProofBundleIssuer,
+    /// The external audit runner, pinned as `trusted_audit_runner`; never a
+    /// broker, operator or approver key.
+    AuditRunner,
     /// JWS signing input only (RFC 7515), never a wrapper.
     ExemptJws,
     /// DSSE pre-authentication encoding only, never a wrapper.
@@ -87,7 +100,7 @@ pub enum AuthorityRole {
 
 impl AuthorityRole {
     /// Every role, in declaration order.
-    pub const ALL: [AuthorityRole; 30] = [
+    pub const ALL: [AuthorityRole; 34] = [
         Self::Receipt,
         Self::Dispatch,
         Self::Capability,
@@ -116,6 +129,10 @@ impl AuthorityRole {
         Self::ReleaseBuilder,
         Self::GovernanceAuthority,
         Self::OperatorConfig,
+        Self::SecretBroker,
+        Self::AttestationAuthority,
+        Self::ProofBundleIssuer,
+        Self::AuditRunner,
         Self::ExemptJws,
         Self::ExemptDsse,
     ];
@@ -152,6 +169,10 @@ impl AuthorityRole {
             Self::ReleaseBuilder => "release_builder",
             Self::GovernanceAuthority => "governance_authority",
             Self::OperatorConfig => "operator_config",
+            Self::SecretBroker => "secret_broker",
+            Self::AttestationAuthority => "attestation_authority",
+            Self::ProofBundleIssuer => "proof_bundle_issuer",
+            Self::AuditRunner => "audit_runner",
             Self::ExemptJws => "exempt_jws",
             Self::ExemptDsse => "exempt_dsse",
         }

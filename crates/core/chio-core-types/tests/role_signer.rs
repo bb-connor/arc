@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use chio_core_types::crypto::{
     ensure_own_custody_statement, ensure_schema_role, registered_wrapper_schema_role, sign_wrapped,
@@ -16,6 +16,10 @@ use chio_test_support::prelude::*;
 #[path = "support/ids_without_role.rs"]
 mod ids_without_role;
 
+#[path = "support/ids_deleted_pending_removal.rs"]
+mod ids_deleted_pending_removal;
+
+use ids_deleted_pending_removal::IDS_DELETED_PENDING_REMOVAL;
 use ids_without_role::IDS_WITHOUT_ROLE;
 
 const KEY_AUTHORIZATION: &str = "chio.key-log.key-authorization.v1";
@@ -27,7 +31,7 @@ const TREATY_EPOCH: &str = "chio.treaty-epoch.v1";
 
 /// `chio.bedrock.iam-principals.v1` joins this list in the change after
 /// main registers it, and `chio.weights.model-card.v1` at the body freeze.
-const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
+const OPERATOR_CONFIG_SCHEMAS: [&str; 9] = [
     "chio.runtime.verifier-trust-bundle.v1",
     "chio.runtime.pheromone-policy.v1",
     "chio.runtime.peer-weights.v1",
@@ -35,6 +39,15 @@ const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
     "chio.mcp.cage-launch-policy.v1",
     "chio.root-policy.v1",
     TREATY_EPOCH,
+    "chio.process.swarm-profile.v1",
+    "chio.registry.market-fee-schedule.v1",
+];
+
+const GOVERNANCE_AUTHORITY_SCHEMAS: [&str; 4] = [
+    "chio.governance-receipt.v1",
+    "chio.registry.governance-charter.v1",
+    "chio.registry.governance-case.v1",
+    "chio.registry.market-penalty.v1",
 ];
 
 /// A signer that counts how often it is asked to sign.
@@ -134,6 +147,64 @@ fn rows_of(role: AuthorityRole) -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// One signer per role, shared by refusal checks only. A refused message
+/// never reaches the inner signer, so every inner call count stays zero; a
+/// check that expects a signature uses [`signs`] instead.
+fn refusal_signers() -> &'static [(RoleSigner, Arc<Counting>)] {
+    static SIGNERS: OnceLock<Vec<(RoleSigner, Arc<Counting>)>> = OnceLock::new();
+    SIGNERS.get_or_init(|| AuthorityRole::ALL.into_iter().map(role_signer).collect())
+}
+
+/// Whether `role` refuses a wrapper under `schema_id` without calling its
+/// inner signer. A signature or any other error fails the test.
+fn refuses(role: AuthorityRole, schema_id: &str) -> bool {
+    let (signer, inner) = refusal_signers()
+        .iter()
+        .find(|(signer, _)| signer.role() == role)
+        .test_expect("a signer for every role");
+    let refused = match sign_wrapped(signer, schema_id, &serde_json::json!({"k": 1})) {
+        Err(Error::RoleRefusedSchema { role: refused }) => {
+            assert_eq!(refused, role);
+            true
+        }
+        Ok(_) => false,
+        Err(error) => panic!("{role} under {schema_id}: unexpected error {error}"),
+    };
+    assert_eq!(
+        inner.calls(),
+        0,
+        "a shared refusal signer was asked to sign"
+    );
+    refused && ensure_schema_role(schema_id, role).is_err()
+}
+
+/// Assert that `role` signs exactly its own rows: it signs each of them,
+/// every other role refuses each of them, and it refuses every other row.
+fn assert_role_is_isolated(role: AuthorityRole) {
+    let own = rows_of(role);
+    assert!(!own.is_empty(), "{role} has no rows");
+    for schema_id in &own {
+        assert!(signs(role, schema_id), "{role} refuses its own {schema_id}");
+        for other in AuthorityRole::ALL
+            .into_iter()
+            .filter(|other| *other != role)
+        {
+            assert!(
+                refuses(other, schema_id),
+                "{other} signs {role}'s {schema_id}"
+            );
+        }
+    }
+    for (schema_id, other) in schema_role_rows() {
+        if *other != role {
+            assert!(
+                refuses(role, schema_id),
+                "{role} signs {other}'s {schema_id}"
+            );
+        }
+    }
+}
+
 /// Assert `schema_id` has no row: no role signs it and no role is trusted
 /// for it.
 fn assert_no_role(schema_id: &str) {
@@ -153,7 +224,7 @@ fn assert_no_role(schema_id: &str) {
     }
     if KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema_id) {
         for role in AuthorityRole::ALL {
-            assert!(!signs(role, schema_id), "{role} signs {schema_id}");
+            assert!(refuses(role, schema_id), "{role} signs {schema_id}");
         }
     }
 }
@@ -382,16 +453,13 @@ fn recovery_signs_the_key_log_event_and_operator_does_not() {
 }
 
 #[test]
-fn federation_identity_signs_handshake_and_transport_endorsement() {
-    for schema_id in [
-        "chio.federation-kernel-handshake.v1",
-        "chio.iroh.transport-endorsement.v1",
-    ] {
-        assert!(
-            signs(AuthorityRole::FederationIdentity, schema_id),
-            "{schema_id}"
-        );
-    }
+fn federation_identity_signs_the_handshake_and_not_the_deleted_transport_endorsement() {
+    assert!(signs(
+        AuthorityRole::FederationIdentity,
+        "chio.federation-kernel-handshake.v1"
+    ));
+    // Lead ruling Q-D: PeerAuthV1 replaces the transport endorsement.
+    assert_no_role("chio.iroh.transport-endorsement.v1");
 }
 
 #[test]
@@ -400,12 +468,9 @@ fn federation_identity_and_transport_auth_refuse_each_others_schema() {
         AuthorityRole::FederationIdentity,
         "chio.federation.transport.peer-auth.v1"
     ));
-    for schema_id in [
-        "chio.federation-kernel-handshake.v1",
-        "chio.iroh.transport-endorsement.v1",
-    ] {
+    for schema_id in rows_of(AuthorityRole::FederationIdentity) {
         assert!(
-            !signs(AuthorityRole::TransportAuth, schema_id),
+            refuses(AuthorityRole::TransportAuth, schema_id),
             "{schema_id}"
         );
     }
@@ -551,9 +616,12 @@ fn capability_refuses_the_governance_receipt_and_governance_authority_refuses_ca
     ));
     for schema_id in rows_of(AuthorityRole::Capability) {
         assert!(
-            !signs(AuthorityRole::GovernanceAuthority, schema_id),
+            refuses(AuthorityRole::GovernanceAuthority, schema_id),
             "{schema_id}"
         );
+    }
+    for schema_id in GOVERNANCE_AUTHORITY_SCHEMAS {
+        assert!(refuses(AuthorityRole::Capability, schema_id), "{schema_id}");
     }
     assert!(rows_of(AuthorityRole::Capability).contains("chio.capability-lease.v1"));
     assert!(!signs(
@@ -563,13 +631,15 @@ fn capability_refuses_the_governance_receipt_and_governance_authority_refuses_ca
 }
 
 #[test]
-fn governance_authority_signs_only_the_governance_receipt() {
-    let expected: BTreeSet<&str> = ["chio.governance-receipt.v1"].into_iter().collect();
+fn governance_authority_signs_exactly_its_schemas() {
+    let expected: BTreeSet<&str> = GOVERNANCE_AUTHORITY_SCHEMAS.into_iter().collect();
     assert_eq!(rows_of(AuthorityRole::GovernanceAuthority), expected);
-    assert!(signs(
-        AuthorityRole::GovernanceAuthority,
-        "chio.governance-receipt.v1"
-    ));
+    for schema_id in GOVERNANCE_AUTHORITY_SCHEMAS {
+        assert!(
+            signs(AuthorityRole::GovernanceAuthority, schema_id),
+            "{schema_id}"
+        );
+    }
 }
 
 #[test]
@@ -634,11 +704,13 @@ fn federation_identity_signs_the_two_federation_policy_schemas() {
 fn subject_signs_passport_presentation_responses_and_verifier_policy() {
     for schema_id in [
         "chio.agent-passport-presentation-response.v1",
-        "chio.financial-agent-passport-presentation-response.v1",
         "chio.passport-verifier-policy.v1",
     ] {
         assert!(signs(AuthorityRole::Subject, schema_id), "{schema_id}");
     }
+    // Ruled role table, D1 flow whole: the financial response goes with its
+    // challenge.
+    assert_no_role("chio.financial-agent-passport-presentation-response.v1");
 }
 
 #[test]
@@ -763,11 +835,11 @@ fn unsigned_envelope_tags_have_no_role() {
 fn role_table_matches_the_card() {
     use AuthorityRole::*;
     let expected: BTreeMap<AuthorityRole, usize> = [
-        (Receipt, 11),
-        (Dispatch, 3),
-        (Capability, 9),
+        (Receipt, 16),
+        (Dispatch, 5),
+        (Capability, 47),
         (Checkpoint, 1),
-        (ActiveResponse, 2),
+        (ActiveResponse, 1),
         (FindingPool, 1),
         (Revocation, 3),
         (KeyLogOperator, 3),
@@ -778,19 +850,23 @@ fn role_table_matches_the_card() {
         (Manifest, 1),
         (GuardModule, 1),
         (CaptureFrame, 1),
-        (Swarm, 9),
+        (Swarm, 10),
         (StopRoot, 1),
         (ClusterPeer, 2),
-        (Subject, 149),
+        (Subject, 142),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
-        (TransportAuth, 1),
+        (TransportAuth, 4),
         (FederationIdentity, 4),
         (DirectoryIssuer, 1),
         (ReleaseBuilder, 1),
-        (GovernanceAuthority, 1),
-        (OperatorConfig, 7),
+        (GovernanceAuthority, 4),
+        (OperatorConfig, 9),
+        (SecretBroker, 7),
+        (AttestationAuthority, 1),
+        (ProofBundleIssuer, 2),
+        (AuditRunner, 1),
         (ExemptJws, 0),
         (ExemptDsse, 0),
     ]
@@ -805,7 +881,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 241);
+    assert_eq!(schema_role_rows().len(), 298);
 }
 
 #[test]
@@ -881,8 +957,9 @@ fn every_registered_schema_has_a_role() {
 const W1B_NO_ROLE_REASON: &str = "no role assigned at w1b; see role-table-rediff";
 
 /// Each id in the compiled registry is in exactly one of: one role row, the
-/// any-role set, or `IDS_WITHOUT_ROLE`. The list itself names registered
-/// ids only, each once, each with a reason.
+/// any-role set, `IDS_WITHOUT_ROLE`, or `IDS_DELETED_PENDING_REMOVAL` (a home
+/// with no signer). Each list names registered ids only, each once, each
+/// with a reason, and each pending removal with a wave card.
 #[test]
 fn every_registered_signed_id_has_exactly_one_home() {
     let mut failures: Vec<String> = Vec::new();
@@ -908,6 +985,28 @@ fn every_registered_signed_id_has_exactly_one_home() {
         }
     }
 
+    let mut deleted: BTreeMap<&str, usize> = BTreeMap::new();
+    for (schema_id, rule, card) in IDS_DELETED_PENDING_REMOVAL {
+        *deleted.entry(*schema_id).or_default() += 1;
+        if rule.trim().is_empty() || card.trim().is_empty() {
+            failures.push(format!(
+                "{schema_id}: IDS_DELETED_PENDING_REMOVAL entry lacks a rule or a card"
+            ));
+        }
+        if !KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(schema_id) {
+            failures.push(format!(
+                "{schema_id}: IDS_DELETED_PENDING_REMOVAL names an unregistered id"
+            ));
+        }
+    }
+    for (schema_id, count) in &deleted {
+        if *count > 1 {
+            failures.push(format!(
+                "{schema_id}: IDS_DELETED_PENDING_REMOVAL names it {count} times"
+            ));
+        }
+    }
+
     for schema_id in KNOWN_SIGNED_ARTIFACT_SCHEMAS {
         let rows = schema_role_rows()
             .iter()
@@ -915,12 +1014,13 @@ fn every_registered_signed_id_has_exactly_one_home() {
             .count();
         let any_role = usize::from(any_role_schemas().contains(schema_id));
         let unassigned = usize::from(listed.contains_key(schema_id));
-        match rows + any_role + unassigned {
+        let pending = usize::from(deleted.contains_key(schema_id));
+        match rows + any_role + unassigned + pending {
             1 => {}
             0 => homeless.push(*schema_id),
             homes => failures.push(format!(
                 "{schema_id}: {homes} homes ({rows} role rows, any-role {any_role}, \
-                 IDS_WITHOUT_ROLE {unassigned})"
+                 IDS_WITHOUT_ROLE {unassigned}, IDS_DELETED_PENDING_REMOVAL {pending})"
             )),
         }
     }
@@ -943,8 +1043,79 @@ fn ids_without_role_are_refused_by_every_role() {
     }
 }
 
+#[test]
+fn ids_deleted_pending_removal_are_refused_by_every_role() {
+    for (schema_id, _, _) in IDS_DELETED_PENDING_REMOVAL {
+        assert_no_role(schema_id);
+    }
+}
+
+/// The role rows, the any-role set and the two lists partition the
+/// compiled registry exactly: disjoint, and together every registered id.
+#[test]
+fn role_rows_and_lists_partition_the_registry() {
+    let rows: BTreeSet<&str> = schema_role_rows().iter().map(|(id, _)| *id).collect();
+    let any_role: BTreeSet<&str> = any_role_schemas().iter().copied().collect();
+    let without: BTreeSet<&str> = IDS_WITHOUT_ROLE.iter().map(|(id, _)| *id).collect();
+    let deleted: BTreeSet<&str> = IDS_DELETED_PENDING_REMOVAL
+        .iter()
+        .map(|(id, _, _)| *id)
+        .collect();
+    assert_eq!(rows.len(), schema_role_rows().len(), "a row is repeated");
+    assert_eq!(without.len(), IDS_WITHOUT_ROLE.len());
+    assert_eq!(deleted.len(), IDS_DELETED_PENDING_REMOVAL.len());
+    let parts = [&rows, &any_role, &without, &deleted];
+    for (index, part) in parts.iter().enumerate() {
+        for other in &parts[index + 1..] {
+            let shared: Vec<&&str> = part.intersection(other).collect();
+            assert!(shared.is_empty(), "ids in two homes: {shared:?}");
+        }
+    }
+    let union: BTreeSet<&str> = parts.iter().flat_map(|part| part.iter().copied()).collect();
+    let registry: BTreeSet<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS.iter().copied().collect();
+    assert_eq!(union, registry);
+    assert_eq!(
+        (rows.len(), any_role.len(), without.len(), deleted.len()),
+        (298, 2, 0, 149)
+    );
+    assert_eq!(registry.len(), 449);
+}
+
+/// Lead ruling Q-C: `chio.receipt.v1` stays Receipt-only. The trust
+/// service's capability key may not sign it.
+#[test]
+fn capability_key_is_refused_for_chio_receipt_v1() {
+    assert_eq!(
+        registered_wrapper_schema_role("chio.receipt.v1"),
+        Some(AuthorityRole::Receipt)
+    );
+    assert!(refuses(AuthorityRole::Capability, "chio.receipt.v1"));
+    assert!(signs(AuthorityRole::Receipt, "chio.receipt.v1"));
+}
+
+#[test]
+fn secret_broker_key_is_refused_for_every_other_role() {
+    assert_role_is_isolated(AuthorityRole::SecretBroker);
+}
+
+#[test]
+fn attestation_authority_key_is_refused_for_every_other_role() {
+    assert_role_is_isolated(AuthorityRole::AttestationAuthority);
+}
+
+#[test]
+fn proof_bundle_issuer_key_is_refused_for_every_other_role() {
+    assert_role_is_isolated(AuthorityRole::ProofBundleIssuer);
+}
+
+#[test]
+fn audit_runner_key_is_refused_for_every_other_role() {
+    assert_role_is_isolated(AuthorityRole::AuditRunner);
+}
+
 /// Writes every id in the compiled registry, one per line, as
-/// `<id>\t<role, any-role or none>` to the path in `CHIO_ROLE_DUMP`, and
+/// `<id>\t<role, any-role, pending-removal or none>` to the path in
+/// `CHIO_ROLE_DUMP`, and
 /// prints the totals.
 #[test]
 #[ignore = "research dump: run with --ignored and CHIO_ROLE_DUMP set"]
@@ -954,6 +1125,7 @@ fn dump_registered_ids_by_role() {
     ids.sort_unstable();
     let mut out = String::new();
     let mut with_role = 0usize;
+    let mut pending_removal = 0usize;
     for schema_id in &ids {
         let home = if any_role_schemas().contains(schema_id) {
             with_role += 1;
@@ -961,6 +1133,12 @@ fn dump_registered_ids_by_role() {
         } else if let Some(role) = registered_wrapper_schema_role(schema_id) {
             with_role += 1;
             role.as_str().to_string()
+        } else if IDS_DELETED_PENDING_REMOVAL
+            .iter()
+            .any(|(id, _, _)| id == schema_id)
+        {
+            pending_removal += 1;
+            "pending-removal".to_string()
         } else {
             "none".to_string()
         };
@@ -969,7 +1147,11 @@ fn dump_registered_ids_by_role() {
     std::fs::write(&path, out).test_expect("CHIO_ROLE_DUMP is writable");
     println!("registered: {}", ids.len());
     println!("with a role: {with_role}");
-    println!("without a role: {}", ids.len() - with_role);
+    println!("pending removal: {pending_removal}");
+    println!(
+        "without a role: {}",
+        ids.len() - with_role - pending_removal
+    );
 }
 
 #[test]
@@ -1003,13 +1185,17 @@ fn authority_role_serde_names_are_snake_case_and_unknown_names_fail() {
         "release_builder",
         "governance_authority",
         "operator_config",
+        "secret_broker",
+        "attestation_authority",
+        "proof_bundle_issuer",
+        "audit_runner",
         "exempt_jws",
         "exempt_dsse",
     ];
-    assert_eq!(names.len(), 30);
+    assert_eq!(names.len(), 34);
     assert_eq!(AuthorityRole::ALL.len(), names.len());
     let distinct: BTreeSet<AuthorityRole> = AuthorityRole::ALL.into_iter().collect();
-    assert_eq!(distinct.len(), 30);
+    assert_eq!(distinct.len(), 34);
     for (role, name) in AuthorityRole::ALL.into_iter().zip(names) {
         let json = format!("\"{name}\"");
         assert_eq!(serde_json::to_string(&role).test_unwrap(), json);
