@@ -440,6 +440,12 @@ pub(crate) fn run() {
     if let Err(e) = result {
         let mut stderr = std::io::stderr();
         let _ = write_cli_error(&mut stderr, &e, json_output);
+        if !json_output {
+            if let Some(hint) = chio_tls::unknown_root_hint(&e) {
+                use std::io::Write as _;
+                let _ = writeln!(stderr, "hint: {hint}");
+            }
+        }
         std::process::exit(e.exit_code());
     }
 }

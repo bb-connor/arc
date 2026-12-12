@@ -24,6 +24,7 @@ pub(super) struct TestCa {
     params: CertificateParams,
     key: KeyPair,
     pub(super) root: CertificateDer<'static>,
+    pub(super) root_pem: String,
 }
 
 impl TestCa {
@@ -39,8 +40,15 @@ impl TestCa {
             KeyUsagePurpose::CrlSign,
             KeyUsagePurpose::DigitalSignature,
         ];
-        let root = params.self_signed(&key)?.der().clone();
-        Ok(Self { params, key, root })
+        let certificate = params.self_signed(&key)?;
+        let root = certificate.der().clone();
+        let root_pem = certificate.pem();
+        Ok(Self {
+            params,
+            key,
+            root,
+            root_pem,
+        })
     }
 
     /// A leaf for `names`, with a fresh key of `algorithm`, usable for server

@@ -70,7 +70,7 @@ pub struct PreparedHttpEgressContract {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HttpEgressError {
     #[cfg(any(feature = "reqwest-egress", feature = "ureq-egress"))]
-    #[error("urn:chio:error:transport:http-failed")]
+    #[error("{0}")]
     Transport(#[from] RequestFailure),
     #[error("outbound HTTP egress requires a declared HttpEgressContract")]
     MissingContract,

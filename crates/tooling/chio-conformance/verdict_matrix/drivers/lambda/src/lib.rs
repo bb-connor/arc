@@ -255,11 +255,15 @@ pub fn run_driver(scenario_root: &Path, sidecar_url: Option<&str>) -> Result<Dri
 }
 
 fn build_client() -> Result<reqwest::blocking::Client, String> {
+    let tls = chio_tls::ExternalTrust::from_environment()
+        .and_then(|trust| chio_tls::external_client(&trust, None, &[b"http/1.1"]))
+        .map_err(|err| format!("failed to build HTTP client: {err}"))?;
     // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: verdict-matrix conformance
     // driver targets an operator-supplied sidecar URL via env var, outside
     // production substrate egress policy.
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .tls_backend_preconfigured(tls)
         .build()
         .map_err(|err| format!("failed to build HTTP client: {err}"))
 }

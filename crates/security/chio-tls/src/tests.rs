@@ -10,7 +10,13 @@ use rustls::{
     ServerConfig, SignatureScheme, SupportedCipherSuite,
 };
 
+use std::io::Write;
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
+
 use super::*;
+use crate::trust::{extra_roots_from_path, extra_roots_from_setting};
 use support::{
     handshake, ml_dsa_65_root_and_leaf, ml_dsa_root_and_leaf, p384_root_and_leaf, TestCa,
     TestResult,
@@ -800,5 +806,242 @@ fn identity_debug_does_not_print_key_bytes() -> TestResult<()> {
     let printed = format!("{identity:?}");
     assert!(!printed.contains(&prefix), "debug output: {printed}");
     assert!(printed.contains("chain_len: 1"), "debug output: {printed}");
+    Ok(())
+}
+
+// Operator extra roots (`CHIO_TLS_EXTRA_ROOTS`) and the unknown-root hint.
+// Every test reads a file through `extra_roots_from_path` or a value through
+// `extra_roots_from_setting`; none touches the process environment.
+
+fn bundle_file(contents: &[u8]) -> TestResult<tempfile::NamedTempFile> {
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(contents)?;
+    file.flush()?;
+    Ok(file)
+}
+
+fn extra_roots_refusal(path: &Path) -> TestResult<&'static str> {
+    match extra_roots_from_path(path) {
+        Ok(roots) => Err(format!("{} extra roots were accepted", roots.len()).into()),
+        Err(reason) => Ok(reason),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn unknown_root_hint_names_the_variable_for_an_unknown_issuer() -> TestResult<()> {
+    let chain = p384_root_and_leaf(&[NAME])?;
+    let server = public_server(
+        Identity::new(vec![chain.leaf], chain.key)?,
+        ClientAuth::None,
+        &[],
+    )?;
+    let client = external_client(&ExternalTrust::web_pki(), None, &[])?;
+    let error = match handshake(client, server, NAME) {
+        Ok(_) => return Err("a server under an untrusted root was accepted".into()),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error,
+            rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)
+        ),
+        "unexpected error: {error:?}"
+    );
+    let hint = unknown_root_hint(&error).ok_or("no hint for the rustls error")?;
+    assert!(hint.contains("CHIO_TLS_EXTRA_ROOTS"), "{hint}");
+    assert!(hint.contains("Mozilla root set"), "{hint}");
+    let wrapped = std::io::Error::new(std::io::ErrorKind::InvalidData, error);
+    assert_eq!(unknown_root_hint(&wrapped), Some(hint));
+    Ok(())
+}
+
+#[test]
+fn unknown_root_hint_is_none_for_other_failures() -> TestResult<()> {
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    assert_eq!(unknown_root_hint(&refused), None);
+
+    let chain = p384_root_and_leaf(&["other.test"])?;
+    let server = public_server(
+        Identity::new(vec![chain.leaf], chain.key)?,
+        ClientAuth::None,
+        &[],
+    )?;
+    let client = external_client(&ExternalTrust::web_pki_with(vec![chain.root])?, None, &[])?;
+    let error = match handshake(client, server, NAME) {
+        Ok(_) => return Err("a certificate for another name was accepted".into()),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error,
+            rustls::Error::InvalidCertificate(
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }
+            )
+        ),
+        "unexpected error: {error:?}"
+    );
+    assert_eq!(unknown_root_hint(&error), None);
+    let wrapped = std::io::Error::new(std::io::ErrorKind::InvalidData, error);
+    assert_eq!(unknown_root_hint(&wrapped), None);
+    Ok(())
+}
+
+#[test]
+fn extra_roots_file_makes_the_server_trusted() -> TestResult<()> {
+    let ca = TestCa::new(&rcgen::PKCS_ECDSA_P384_SHA384)?;
+    let chain = ca.chain(&rcgen::PKCS_ECDSA_P384_SHA384, &[NAME])?;
+    let server = || {
+        public_server(
+            Identity::new(vec![chain.leaf.clone()], chain.key.clone_key())?,
+            ClientAuth::None,
+            &[],
+        )
+    };
+
+    // Without the file the Mozilla roots alone refuse the server.
+    let refused = handshake(
+        external_client(&ExternalTrust::web_pki(), None, &[])?,
+        server()?,
+        NAME,
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(rustls::Error::InvalidCertificate(
+                CertificateError::UnknownIssuer
+            ))
+        ),
+        "unexpected result: {:?}",
+        refused.map(|_| ())
+    );
+
+    let file = bundle_file(ca.root_pem.as_bytes())?;
+    let roots = extra_roots_from_path(file.path())?;
+    assert_eq!(roots, vec![chain.root.clone()]);
+    let trust = ExternalTrust::web_pki_with(roots)?;
+    let (client, server) = handshake(external_client(&trust, None, &[])?, server()?, NAME)?;
+    ensure_negotiated(&client, Profile::External)?;
+    ensure_negotiated(&server, Profile::External)?;
+    Ok(())
+}
+
+#[test]
+fn extra_roots_notice_names_count_and_fingerprints() -> TestResult<()> {
+    let first = TestCa::new(&rcgen::PKCS_ECDSA_P384_SHA384)?;
+    let second = TestCa::new(&rcgen::PKCS_ECDSA_P384_SHA384)?;
+    let file = bundle_file(format!("{}{}", first.root_pem, second.root_pem).as_bytes())?;
+    let roots = extra_roots_from_path(file.path())?;
+    assert_eq!(roots, vec![first.root.clone(), second.root.clone()]);
+
+    let fingerprints: Vec<[u8; 32]> = roots.iter().map(leaf_sha256).collect();
+    let notice = extra_roots_notice(&fingerprints).ok_or("no notice for two roots")?;
+    assert!(notice.starts_with("CHIO_TLS_EXTRA_ROOTS: "), "{notice}");
+    assert!(notice.contains("2 extra trust anchors"), "{notice}");
+    let first_hex = hex(&Sha256::digest(first.root.as_ref()));
+    let second_hex = hex(&Sha256::digest(second.root.as_ref()));
+    assert!(notice.contains(&first_hex), "{notice}");
+    assert!(notice.contains(&second_hex), "{notice}");
+    let first_at = notice.find(&first_hex).ok_or("first fingerprint missing")?;
+    let second_at = notice
+        .find(&second_hex)
+        .ok_or("second fingerprint missing")?;
+    assert!(first_at < second_at, "fingerprints are not in file order");
+
+    assert_eq!(extra_roots_notice(&[]), None);
+    Ok(())
+}
+
+#[test]
+fn malformed_extra_roots_are_an_error() -> TestResult<()> {
+    let ca = TestCa::new(&rcgen::PKCS_ECDSA_P384_SHA384)?;
+    let dir = tempfile::tempdir()?;
+
+    let missing = dir.path().join("absent.pem");
+    assert_eq!(extra_roots_refusal(&missing)?, "the file cannot be opened");
+
+    let empty = bundle_file(b"")?;
+    assert_eq!(extra_roots_refusal(empty.path())?, "the file is empty");
+
+    let no_certificate = bundle_file(b"this is not a PEM bundle\n")?;
+    assert_eq!(
+        extra_roots_refusal(no_certificate.path())?,
+        "the file holds no PEM certificate"
+    );
+
+    let too_many = bundle_file(ca.root_pem.repeat(65).as_bytes())?;
+    assert_eq!(
+        extra_roots_refusal(too_many.path())?,
+        "the file holds more than 64 certificates"
+    );
+    let at_the_limit = bundle_file(ca.root_pem.repeat(64).as_bytes())?;
+    assert_eq!(extra_roots_from_path(at_the_limit.path())?.len(), 64);
+
+    let key_pem = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384)?.serialize_pem();
+    let with_key = bundle_file(format!("{}{key_pem}", ca.root_pem).as_bytes())?;
+    assert_eq!(
+        extra_roots_refusal(with_key.path())?,
+        "the file holds a PEM section that is not a certificate"
+    );
+
+    let junk_certificate =
+        bundle_file(b"-----BEGIN CERTIFICATE-----\nAQIDBA==\n-----END CERTIFICATE-----\n")?;
+    assert_eq!(
+        extra_roots_refusal(junk_certificate.path())?,
+        "a certificate in the file is not a usable trust anchor"
+    );
+
+    let unterminated = bundle_file(b"-----BEGIN CERTIFICATE-----\nAQIDBA==\n")?;
+    assert_eq!(
+        extra_roots_refusal(unterminated.path())?,
+        "the file is not a well-formed PEM bundle"
+    );
+
+    let oversized = bundle_file(&vec![b'\n'; 2 * 1024 * 1024 + 1])?;
+    assert_eq!(
+        extra_roots_refusal(oversized.path())?,
+        "the file is larger than 2 MiB"
+    );
+    Ok(())
+}
+
+#[test]
+fn unreadable_extra_roots_file_is_an_error() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("absent.pem");
+    assert_eq!(
+        extra_roots_from_setting(Some(missing.as_os_str())),
+        Err("the file cannot be opened")
+    );
+    // A directory opens on some platforms but never reads as a bundle.
+    let reason = extra_roots_refusal(dir.path())?;
+    assert!(
+        reason == "the file cannot be opened" || reason == "the file cannot be read",
+        "{reason}"
+    );
+    // The public error names the variable and the reason, never the path.
+    let error = TlsError::ExtraRoots { reason };
+    let message = error.to_string();
+    assert!(
+        message.starts_with("CHIO_TLS_EXTRA_ROOTS could not be loaded: "),
+        "{message}"
+    );
+    assert!(
+        !message.contains(&*dir.path().to_string_lossy()),
+        "{message}"
+    );
+    Ok(())
+}
+
+#[test]
+fn extra_roots_setting_unset_is_empty_and_set_but_empty_is_an_error() -> TestResult<()> {
+    assert_eq!(extra_roots_from_setting(None), Ok(Vec::new()));
+    assert_eq!(
+        extra_roots_from_setting(Some(std::ffi::OsStr::new(""))),
+        Err("the variable is set but empty")
+    );
     Ok(())
 }

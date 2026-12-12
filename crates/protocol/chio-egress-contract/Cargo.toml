@@ -13,6 +13,7 @@ name = "chio_egress_contract"
 
 [dependencies]
 chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
+chio-tls = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
@@ -28,7 +29,7 @@ default = []
 # Opt-in helper that wraps a `reqwest` dispatch with `HttpEgressContract`
 # enforcement on the initial URL, on every redirect, and on observed response
 # size. Callers that depend on this feature get `send_with_contract`.
-reqwest-egress = ["dep:http", "dep:reqwest", "dep:serde_json", "dep:tokio"]
+reqwest-egress = ["dep:chio-tls", "dep:http", "dep:reqwest", "dep:serde_json", "dep:tokio"]
 # Blocking ureq helper: `BlockingContractAgent` enforces the contract on the
 # request URL, on every resolved address, and on the response size, and never
 # follows redirects.
@@ -38,11 +39,17 @@ ureq-egress = ["dep:ureq", "dep:webpki-roots"]
 name = "ureq_proxy_env"
 required-features = ["ureq-egress"]
 
+[[test]]
+name = "external_profile_reqwest"
+required-features = ["reqwest-egress"]
+
 [dev-dependencies]
+chio-pki = { workspace = true, features = ["fixtures"] }
 rcgen = "0.13"
 serde_json = { workspace = true }
-reqwest = { workspace = true, default-features = false, features = ["rustls", "http2"] }
+reqwest = { workspace = true, default-features = false, features = ["blocking", "rustls", "http2"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-rustls = { workspace = true }
 
 [lints]
 workspace = true

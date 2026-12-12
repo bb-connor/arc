@@ -33,6 +33,15 @@ private key to its leaf certificate, and `src/check.rs` the profile checks.
   fails the handshake.
 - No function takes a flag, an environment variable or a list that widens a
   profile. There is no exception list.
+- `External` trust is the Mozilla root set plus the operator roots named by
+  `CHIO_TLS_EXTRA_ROOTS`. That variable is the only environment input the
+  crate reads. It adds trust anchors for `External` links and changes nothing
+  else: not a group, a suite, a protocol version, or `Chio` trust. A set
+  variable whose file cannot be loaded is an error, never a silent fallback to
+  the Mozilla roots alone. The file is read once per process, and each binary
+  prints the count and SHA-256 of every loaded root at start, so the roots
+  announced are the roots in use. The operating system trust store is never
+  read.
 - Certificate verification cannot be turned off. No function accepts a
   verifier from the caller. The only custom verifier is the internal leaf pin,
   which runs full WebPKI verification first and then compares the SHA-256 of
@@ -69,6 +78,12 @@ inputs; a leaf paired with another key of the right type (refused for both
 profiles, as server and client identity, with a matching-pair control); a
 Chio leaf whose key AlgorithmIdentifier carries parameters, which RFC 9881
 requires absent; a malformed leaf; the provider parts; and that `Identity` does not print key bytes.
+
+Further unit tests load operator roots from files (one root, two roots,
+and refusals of a missing, empty, oversized, key-bearing, malformed or
+65-certificate file), check the start-up notice text and fingerprints, and
+check that `unknown_root_hint` fires for an unknown issuer, also inside an
+`io::Error`, and not for a refused connection or a name mismatch.
 
 Two integration test binaries, `tests/process_default.rs` and
 `tests/foreign_default.rs`, each own a process, because the default provider

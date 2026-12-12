@@ -25,6 +25,12 @@
 //! No function widens a profile and no function accepts a certificate
 //! verifier from the caller. The `ensure_*` functions check that a config,
 //! the process default provider, and a finished handshake match a profile.
+//!
+//! `External` trust is the Mozilla root set plus the operator's extra roots,
+//! read from the PEM bundle named by `CHIO_TLS_EXTRA_ROOTS`
+//! ([`ExternalTrust::from_environment`]). The operating system trust store is
+//! never read. [`unknown_root_hint`] turns an unknown-issuer failure into an
+//! operator hint that names the variable.
 
 mod check;
 mod client;
@@ -43,10 +49,13 @@ pub use check::{
 pub use client::{
     chio_client, chio_provider_parts, external_client, external_provider_parts, ProviderParts,
 };
-pub use error::TlsError;
+pub use error::{unknown_root_hint, TlsError};
 pub use profile::Profile;
 pub use server::{chio_server, public_server};
-pub use trust::{leaf_sha256, ChioTrust, ClientAuth, ExternalTrust, Identity};
+pub use trust::{
+    extra_roots_notice, leaf_sha256, operator_extra_root_fingerprints, operator_extra_roots,
+    ChioTrust, ClientAuth, ExternalTrust, Identity, EXTRA_ROOTS_ENV,
+};
 
 /// The rustls crate this crate was built with. Dependents name rustls types
 /// through this path so that a config built here is the same type they use.
