@@ -696,3 +696,115 @@ fn assert_input_field(error: &ChioPackageError, field: &str) {
     assert!(cause.to_string().contains(field));
     assert!(!format!("{error} {error:?}").contains(field));
 }
+
+const ZERO_VENDOR_SIGNER_ERROR: &str =
+    "workflow receipt has no required vendor co-signature and is unauthenticated";
+
+fn fixture_package() -> ChioProofPackage {
+    proof_package_from_json(include_str!(
+        "../../../../examples/chio-3vendor/fixtures/buyer-auditor-proof-package.json"
+    ))
+    .expect("package fixture parses")
+}
+
+/// Trust bundle that pins the package's current workflow intersection, so a
+/// package whose intersection was edited still passes the intersection check
+/// and reaches the vendor co-signature check.
+fn trust_bundle_pinning_intersection(package: &ChioProofPackage) -> ChioVerifierTrustBundle {
+    let intersection = &package.workflow_intersection;
+    let intersection_sha256 =
+        canonical_sha256(intersection).expect("workflow intersection hash computes");
+    let mut document = trust_bundle_document_from_fixture();
+    let pinned = document
+        .workflow_intersections
+        .iter_mut()
+        .find(|pinned| pinned.intersection_id == intersection.intersection_id)
+        .expect("fixture trust bundle pins the package workflow intersection");
+    pinned.sha256 = intersection_sha256;
+    ChioVerifierTrustBundle::from_document(document).expect("trust bundle parses")
+}
+
+fn package_with_no_required_vendor_signer() -> (ChioProofPackage, ChioVerifierTrustBundle) {
+    let mut package = fixture_package();
+    assert!(!package
+        .workflow_intersection
+        .required_vendor_signers
+        .is_empty());
+    package.workflow_intersection.required_vendor_signers = Vec::new();
+    let trust_bundle = trust_bundle_pinning_intersection(&package);
+    (package, trust_bundle)
+}
+
+#[test]
+fn package_with_no_required_vendor_signer_is_refused() {
+    let (package, trust_bundle) = package_with_no_required_vendor_signer();
+    let context = verification_context_from_fixture();
+
+    let error = verify_package(&package, &trust_bundle, &context)
+        .expect_err("zero-signer package must be refused");
+    match error {
+        ChioPackageError::Workflow(message) => assert_eq!(message, ZERO_VENDOR_SIGNER_ERROR),
+        other => panic!("expected Workflow error, got: {other:?}"),
+    }
+}
+
+#[test]
+fn refused_zero_signer_package_reports_no_passed_cosignature_check() {
+    let (package, trust_bundle) = package_with_no_required_vendor_signer();
+    let context = verification_context_from_fixture();
+
+    // verify_package returns the error before any report exists.
+    assert!(matches!(
+        verify_package(&package, &trust_bundle, &context),
+        Err(ChioPackageError::Workflow(ref message)) if message == ZERO_VENDOR_SIGNER_ERROR
+    ));
+
+    // The report-producing entry point rejects and records no passed
+    // vendor co-signature check.
+    let report = verify_package_report(&package, &trust_bundle, &context);
+    assert!(!report.accepted);
+    assert!(report.failure.is_some());
+    assert!(!report
+        .checks
+        .iter()
+        .any(|check| check.code == "workflow.vendor_cosignatures" && check.passed));
+    assert!(report
+        .checks
+        .iter()
+        .any(|check| check.code == "workflow.intersection" && check.passed));
+}
+
+#[test]
+fn package_with_one_required_vendor_signer_still_verifies() {
+    let context = verification_context_from_fixture();
+
+    // The unchanged fixture package still verifies to the committed report.
+    let package = fixture_package();
+    let trust_bundle = trust_bundle_from_fixture().expect("trust bundle parses");
+    let report =
+        verify_package(&package, &trust_bundle, &context).expect("package fixture verifies");
+    let committed_report = verifier_report_from_json(include_str!(
+        "../../../../examples/chio-3vendor/fixtures/verifier-report.json"
+    ))
+    .expect("report fixture parses");
+    assert_eq!(report, committed_report);
+
+    // A package that requires exactly one vendor co-signature still verifies.
+    let mut package = fixture_package();
+    package
+        .workflow_intersection
+        .required_vendor_signers
+        .truncate(1);
+    assert_eq!(
+        package.workflow_intersection.required_vendor_signers.len(),
+        1
+    );
+    let trust_bundle = trust_bundle_pinning_intersection(&package);
+    let report =
+        verify_package(&package, &trust_bundle, &context).expect("single-signer package verifies");
+    assert!(report.accepted);
+    assert!(report
+        .checks
+        .iter()
+        .any(|check| check.code == "workflow.vendor_cosignatures" && check.passed));
+}
