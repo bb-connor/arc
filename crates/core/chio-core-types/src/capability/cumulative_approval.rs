@@ -19,7 +19,9 @@ pub const CUMULATIVE_APPROVAL_ROOT_SCHEMA: &str = "chio.cumulative-approval-root
 pub const MAX_CUMULATIVE_APPROVAL_BINDINGS_PER_MARKER: usize = 64;
 
 const ROOT_COMMITMENT_DOMAIN: &[u8] = b"chio.cumulative-approval-root-commitment.v1\0";
-const ROOT_BINDING_DIGEST_DOMAIN: &[u8] = b"chio.cumulative-approval-root-binding-digest.v1\0";
+/// The digest names a root binding by its signed content, never by its
+/// signature bytes: signing is hedged, so two signatures over one body differ.
+const ROOT_BINDING_DIGEST_DOMAIN: &[u8] = b"chio.cumulative-approval-root-binding-digest.v2\0";
 const ROOT_GRANT_HASH_DOMAIN: &[u8] = b"chio.cumulative-approval-root-grant.v1\0";
 const FAMILY_KEY_DOMAIN: &[u8] = b"chio.cumulative-approval-family-key.v1\0";
 const DIRECT_KEY_DOMAIN: &[u8] = b"chio.cumulative-approval-direct-key.v1\0";
@@ -146,8 +148,10 @@ impl CumulativeApprovalRootBinding {
         self.verify_signature(&self.body.root_issuer)
     }
 
+    /// Digest of the signed body only. Callers must verify the signature
+    /// before they trust a binding this digest names.
     pub fn digest(&self) -> Result<String> {
-        domain_hash(ROOT_BINDING_DIGEST_DOMAIN, self)
+        domain_hash(ROOT_BINDING_DIGEST_DOMAIN, &self.body)
     }
 
     pub(crate) fn family_owner_id(&self) -> Result<String> {

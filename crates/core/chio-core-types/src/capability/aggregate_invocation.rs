@@ -18,7 +18,9 @@ use super::token::{CapabilityToken, CapabilityTokenBody};
 pub const AGGREGATE_BUDGET_ROOT_SCHEMA: &str = "chio.aggregate-budget-root.v1";
 
 const ROOT_COMMITMENT_DOMAIN: &[u8] = b"chio.aggregate-budget-root-commitment.v1\0";
-const ROOT_BINDING_DIGEST_DOMAIN: &[u8] = b"chio.aggregate-budget-root-binding-digest.v1\0";
+/// The digest names a root binding by its signed content, never by its
+/// signature bytes: signing is hedged, so two signatures over one body differ.
+const ROOT_BINDING_DIGEST_DOMAIN: &[u8] = b"chio.aggregate-budget-root-binding-digest.v2\0";
 const FAMILY_KEY_DOMAIN: &[u8] = b"chio.aggregate-budget-family-key.v1\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,8 +145,10 @@ impl AggregateBudgetRootBinding {
         self.verify_signature(&self.body.root_issuer)
     }
 
+    /// Digest of the signed body only. Callers must verify the signature
+    /// before they trust a binding this digest names.
     pub fn digest(&self) -> Result<String> {
-        domain_hash(ROOT_BINDING_DIGEST_DOMAIN, self)
+        domain_hash(ROOT_BINDING_DIGEST_DOMAIN, &self.body)
     }
 
     pub(crate) fn family_owner_id(&self) -> Result<String> {

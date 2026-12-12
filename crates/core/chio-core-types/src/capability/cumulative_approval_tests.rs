@@ -7,9 +7,9 @@ use super::attenuation::{
     DelegationLinkBody,
 };
 use super::cumulative_approval::{
-    verify_cumulative_approval_constraints, CumulativeApprovalDelegationMarker,
-    CumulativeApprovalRootBinding, CumulativeApprovalRootBindingBody,
-    MAX_CUMULATIVE_APPROVAL_BINDINGS_PER_MARKER,
+    cumulative_approval_delegation_marker, verify_cumulative_approval_constraints,
+    CumulativeApprovalDelegationMarker, CumulativeApprovalRootBinding,
+    CumulativeApprovalRootBindingBody, MAX_CUMULATIVE_APPROVAL_BINDINGS_PER_MARKER,
 };
 use super::scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant};
 use super::token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody};
@@ -1160,5 +1160,44 @@ fn cumulative_approval_rejects_root_binding_and_first_marker_grafts() -> TestRes
         ),
         "first delegation link carries cumulative approval bindings outside the authenticated root",
     )?;
+    Ok(())
+}
+
+#[test]
+fn identical_root_bindings_signed_twice_share_one_marker_digest() -> TestResult {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let root = family_root(&issuer, &subject)?;
+    let body = binding(&root)?.body.clone();
+    let first = CumulativeApprovalRootBinding::sign(body.clone(), &issuer)?;
+    let second = CumulativeApprovalRootBinding::sign(body, &issuer)?;
+    assert_ne!(first.signature, second.signature);
+    assert!(first.verify_integrity_embedded_key()?);
+    assert!(second.verify_integrity_embedded_key()?);
+    assert_eq!(first.digest()?, second.digest()?);
+
+    // Two constraints carrying the two signings give one marker binding.
+    let mut scope = root.scope.clone();
+    let grant = scope
+        .grants
+        .first_mut()
+        .ok_or_else(|| std::io::Error::other("root grant missing"))?;
+    let mut constraint = grant
+        .constraints
+        .first()
+        .cloned()
+        .ok_or_else(|| std::io::Error::other("root constraint missing"))?;
+    constraint.set_cumulative_approval_root_binding(Some(first.clone()))?;
+    let mut twin = constraint.clone();
+    twin.set_cumulative_approval_root_binding(Some(second))?;
+    grant.constraints = vec![constraint, twin];
+    let marker = cumulative_approval_delegation_marker(&scope)?
+        .ok_or_else(|| std::io::Error::other("cumulative marker missing"))?;
+    assert_eq!(marker.bindings().len(), 1);
+    let value = serde_json::to_value(&marker)?;
+    assert_eq!(
+        value["bindings"][0]["root_binding_digest"],
+        serde_json::json!(first.digest()?)
+    );
     Ok(())
 }

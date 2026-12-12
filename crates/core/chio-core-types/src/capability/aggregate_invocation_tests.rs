@@ -1068,3 +1068,25 @@ fn aggregate_invocation_all_nested_shapes_reject_unknown_fields() -> TestResult 
     );
     Ok(())
 }
+
+#[test]
+fn identical_aggregate_root_bindings_signed_twice_share_one_marker() -> TestResult {
+    let issuer = Keypair::generate();
+    let subject = Keypair::generate();
+    let root = signed_family_root("cap-resigned-root", &issuer, &subject, 4)?;
+    let body = root
+        .aggregate_invocation_budget
+        .as_ref()
+        .and_then(|budget| budget.root_binding.as_ref())
+        .ok_or_else(|| std::io::Error::other("root binding missing"))?
+        .body
+        .clone();
+    let first = AggregateBudgetRootBinding::sign(body.clone(), &issuer)?;
+    let second = AggregateBudgetRootBinding::sign(body, &issuer)?;
+    assert_ne!(first.signature, second.signature);
+    assert!(first.verify_integrity_embedded_key()?);
+    assert!(second.verify_integrity_embedded_key()?);
+    assert_eq!(first.digest()?, second.digest()?);
+    assert_eq!(first.delegation_marker()?, second.delegation_marker()?);
+    Ok(())
+}
