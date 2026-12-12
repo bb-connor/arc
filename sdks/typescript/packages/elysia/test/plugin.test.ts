@@ -4,6 +4,8 @@ import http from "node:http";
 import { chio } from "../src/index.js";
 import type { EvaluateResponse } from "@chio-protocol/node-http";
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
 function allowResponse(receiptId = "rcpt-1"): EvaluateResponse {
   return {
     verdict: { verdict: "allow" },
@@ -99,6 +101,7 @@ describe("chio elysia plugin", () => {
     const app = new Elysia()
       .use(
         chio({
+          sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
           sidecarUrl: "http://127.0.0.1:1", // Unreachable
           skip: ["/health"],
         }),
@@ -118,6 +121,7 @@ describe("chio elysia plugin", () => {
     const app = new Elysia()
       .use(
         chio({
+          sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
           sidecarUrl: "http://127.0.0.1:1", // Unreachable
           timeoutMs: 500,
         }),
@@ -137,6 +141,7 @@ describe("chio elysia plugin", () => {
     const app = new Elysia()
       .use(
         chio({
+          sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
           sidecarUrl: "http://127.0.0.1:1", // Unreachable
           skip: [/^\/internal\//],
         }),
@@ -160,6 +165,7 @@ describe("chio elysia plugin", () => {
     const app = new Elysia()
       .use(
         chio({
+          sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
           sidecarUrl: sidecar.url,
           forwardHeaders: ["content-type", "x-tenant-id"],
         }),
@@ -190,7 +196,7 @@ describe("chio elysia plugin", () => {
   it("stores verified evaluation result on downstream context", async () => {
     const sidecar = await startMockSidecar(undefined, "rcpt-elysia");
     const app = new Elysia()
-      .use(chio({ sidecarUrl: sidecar.url }))
+      .use(chio({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url }))
       .post("/test", ({ chioResult }) => ({
         receiptId: chioResult?.receipt.id,
       }));
@@ -219,7 +225,7 @@ describe("chio elysia plugin", () => {
     await request.text();
 
     const app = new Elysia()
-      .use(chio({ sidecarUrl: "http://127.0.0.1:1" }))
+      .use(chio({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: "http://127.0.0.1:1" }))
       .post("/test", () => ({ reached: true }));
 
     const response = await app.handle(request);

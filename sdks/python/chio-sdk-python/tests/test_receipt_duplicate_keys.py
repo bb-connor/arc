@@ -135,7 +135,7 @@ async def test_advisory_evaluation_rejects_duplicate_keys_before_verification() 
             200, content=_wrapper_template().replace("{}", compact).encode()
         )
     )
-    async with ChioClient(BASE) as client:
+    async with ChioClient(BASE, evaluate_token="test-evaluate-credential") as client:
         accepted = await client.evaluate_tool_call_advisory(**arguments)
     assert isinstance(accepted, ChioReceipt)
     assert verify_route.call_count == 1
@@ -144,7 +144,7 @@ async def test_advisory_evaluation_rejects_duplicate_keys_before_verification() 
         assert json.loads(forged)["receipt"] == receipt, label
         verified_before = verify_route.call_count
         evaluate_route.mock(return_value=httpx.Response(200, content=forged.encode()))
-        async with ChioClient(BASE) as client:
+        async with ChioClient(BASE, evaluate_token="test-evaluate-credential") as client:
             with pytest.raises(ChioError) as error:
                 forged_receipt = await client.evaluate_tool_call_advisory(**arguments)
                 pytest.fail(

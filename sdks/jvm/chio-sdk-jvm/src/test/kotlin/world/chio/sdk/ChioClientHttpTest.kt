@@ -15,12 +15,17 @@ import world.chio.sdk.errors.ChioError
 import world.chio.sdk.errors.ChioTimeoutError
 import java.net.InetSocketAddress
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ChioClientHttpTest {
+    private companion object {
+        const val EVALUATE_TOKEN = "test-evaluate-token"
+    }
+
     private lateinit var server: HttpServer
     private lateinit var baseUrl: String
     private var serverStarted: Boolean = false
@@ -135,7 +140,7 @@ class ChioClientHttpTest {
             )
         }
 
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val err =
                 assertThrows<ChioDeniedError> {
                     c.evaluateToolCall("cap", "s", "t", mapOf("a" to 1))
@@ -179,7 +184,7 @@ class ChioClientHttpTest {
             respond(exchange, 200, structuredVerifyResponse(false))
         }
 
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val err =
                 assertThrows<ChioError> {
                     c.evaluateToolCall("cap", "s", "t", mapOf("a" to 1))
@@ -218,7 +223,7 @@ class ChioClientHttpTest {
             respond(exchange, 200, resp)
         }
 
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val err =
                 assertThrows<ChioError> {
                     c.evaluateToolCallAdvisory("cap", "s", "t", mapOf("a" to 1))
@@ -235,7 +240,7 @@ class ChioClientHttpTest {
             respond(exchange, 200, structuredVerifyResponse(true))
         }
         val receipt = buildDummyReceipt()
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             assertTrue(c.verifyReceipt(receipt))
         }
         assertEquals("/v1/receipts/verify", calls.get())
@@ -268,7 +273,7 @@ class ChioClientHttpTest {
                 kernelKey = "k",
                 signature = "s",
             )
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             assertFalse(c.verifyHttpReceipt(http).ok)
         }
         assertEquals("/chio/verify", calls.get())
@@ -279,7 +284,7 @@ class ChioClientHttpTest {
         register("/chio/health") { exchange ->
             respond(exchange, 200, """{"status": "ok", "version": "0.1"}""")
         }
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val m = c.health()
             assertEquals("ok", m["status"])
             assertEquals("0.1", m["version"])
@@ -306,7 +311,7 @@ class ChioClientHttpTest {
                 """.trimIndent()
             respond(exchange, 403, body)
         }
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val err =
                 assertThrows<ChioDeniedError> {
                     c.evaluateToolCall("cap", "s", "t", mapOf("a" to 1))
@@ -326,7 +331,7 @@ class ChioClientHttpTest {
     @Test
     fun connectionFailureMapsToConnectionError() {
         // Use a port we never open.
-        val offline = ChioClient("http://127.0.0.1:1", Duration.ofSeconds(1))
+        val offline = ChioClient("http://127.0.0.1:1", Duration.ofSeconds(1), EVALUATE_TOKEN)
         assertThrows<ChioConnectionError> {
             offline.evaluateToolCall("c", "s", "t", emptyMap())
         }
@@ -340,7 +345,7 @@ class ChioClientHttpTest {
             Thread.sleep(2000)
             respond(exchange, 200, "{}")
         }
-        ChioClient(baseUrl, Duration.ofMillis(250)).use { c ->
+        ChioClient(baseUrl, Duration.ofMillis(250), EVALUATE_TOKEN).use { c ->
             assertThrows<ChioTimeoutError> {
                 c.evaluateToolCall("c", "s", "t", emptyMap())
             }
@@ -349,7 +354,7 @@ class ChioClientHttpTest {
 
     @Test
     fun verifyReceiptChainReturnsTrueForEmptyOrSingle() {
-        ChioClient(baseUrl, Duration.ofSeconds(1)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(1), EVALUATE_TOKEN).use { c ->
             assertTrue(c.verifyReceiptChain(emptyList()))
             assertTrue(c.verifyReceiptChain(listOf(buildDummyReceipt())))
         }
@@ -365,7 +370,7 @@ class ChioClientHttpTest {
         val expected = Hashing.sha256Hex(r1Canonical)
         val r2Good = buildDummyReceipt(id = "r-2", content = expected)
         val r2Bad = buildDummyReceipt(id = "r-2", content = "wrong")
-        ChioClient(baseUrl, Duration.ofSeconds(1)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(1), EVALUATE_TOKEN).use { c ->
             assertTrue(c.verifyReceiptChain(listOf(r1, r2Good)))
             assertFalse(c.verifyReceiptChain(listOf(r1, r2Bad)))
         }
@@ -409,7 +414,7 @@ class ChioClientHttpTest {
                 caller = CallerIdentity.anonymous(),
                 timestamp = 1L,
             )
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val resp = c.evaluateHttpRequest(request, "tok-1")
             assertTrue(resp.verdict.isAllowed())
         }
@@ -452,13 +457,173 @@ class ChioClientHttpTest {
                 caller = CallerIdentity.anonymous(),
                 timestamp = 1L,
             )
-        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
             val err =
                 assertThrows<ChioError> {
                     c.evaluateHttpRequest(request, "tok-1")
                 }
             assertEquals(ChioErrorCodes.INVALID_RECEIPT, err.code)
         }
+    }
+
+    // --------------------------------------------------------------
+    // Sidecar evaluate credential
+    // --------------------------------------------------------------
+
+    private val mediatedEvaluateResponse: String =
+        """
+        {
+          "verdict": {"verdict":"allow"},
+          "receipt": {
+            "id":"r","request_id":"req","route_pattern":"/","method":"GET",
+            "caller_identity_hash":"h","verdict":{"verdict":"allow"},
+            "receipt_kind":"mediated_decision",
+            "boundary_class":"prevent",
+            "tool_origin":"caller_executed",
+            "redaction_mode":"none",
+            "trust_level":"mediated",
+            "evidence":[],"response_status":200,"timestamp":1,
+            "content_hash":"c","policy_hash":"p",
+            "kernel_key":"k","signature":"s"
+          },
+          "evidence":[]
+        }
+        """.trimIndent()
+
+    private fun anonymousRequest(): ChioHttpRequest =
+        ChioHttpRequest(
+            requestId = "req",
+            method = "GET",
+            routePattern = "/",
+            path = "/",
+            caller = CallerIdentity.anonymous(),
+            timestamp = 1L,
+        )
+
+    private fun dummyHttpReceipt(): HttpReceipt =
+        HttpReceipt(
+            id = "r",
+            requestId = "req",
+            routePattern = "/x",
+            method = "GET",
+            callerIdentityHash = "h",
+            verdict = Verdict.allow(),
+            receiptKind = "mediated_decision",
+            boundaryClass = "prevent",
+            toolOrigin = "caller_executed",
+            redactionMode = "none",
+            responseStatus = 200,
+            timestamp = 1L,
+            contentHash = "c",
+            policyHash = "p",
+            trustLevel = "mediated",
+            kernelKey = "k",
+            signature = "s",
+        )
+
+    /** Registers a catch-all handler that records whether any request arrived. */
+    private fun registerRequestRecorder(): AtomicBoolean {
+        val called = AtomicBoolean(false)
+        register("/") { exchange ->
+            called.set(true)
+            respond(exchange, 500, "{}")
+        }
+        return called
+    }
+
+    @Test
+    fun `evaluate sends evaluate credential`() {
+        val evaluateAuth = AtomicReference<String?>()
+        val verifyAuth = AtomicReference<String?>()
+        register("/chio/evaluate") { exchange ->
+            evaluateAuth.set(exchange.requestHeaders.getFirst("Authorization"))
+            respond(exchange, 200, mediatedEvaluateResponse)
+        }
+        register("/chio/verify") { exchange ->
+            verifyAuth.set(exchange.requestHeaders.getFirst("Authorization"))
+            respond(exchange, 200, structuredVerifyResponse(true))
+        }
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
+            assertTrue(c.evaluateHttpRequest(anonymousRequest()).verdict.isAllowed())
+        }
+        assertEquals("Bearer $EVALUATE_TOKEN", evaluateAuth.get())
+        assertEquals("Bearer $EVALUATE_TOKEN", verifyAuth.get())
+    }
+
+    @Test
+    fun `verify sends evaluate credential`() {
+        val httpVerifyAuth = AtomicReference<String?>()
+        val receiptVerifyAuth = AtomicReference<String?>()
+        register("/chio/verify") { exchange ->
+            httpVerifyAuth.set(exchange.requestHeaders.getFirst("Authorization"))
+            respond(exchange, 200, structuredVerifyResponse(true))
+        }
+        register("/v1/receipts/verify") { exchange ->
+            receiptVerifyAuth.set(exchange.requestHeaders.getFirst("Authorization"))
+            respond(exchange, 200, structuredVerifyResponse(true))
+        }
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
+            assertTrue(c.verifyHttpReceipt(dummyHttpReceipt()).ok)
+            assertTrue(c.verifyReceipt(buildDummyReceipt()))
+        }
+        assertEquals("Bearer $EVALUATE_TOKEN", httpVerifyAuth.get())
+        assertEquals("Bearer $EVALUATE_TOKEN", receiptVerifyAuth.get())
+    }
+
+    @Test
+    fun `evaluate fails without evaluate token before any request`() {
+        val called = registerRequestRecorder()
+        for (token in listOf(null, "", "   ")) {
+            ChioClient(baseUrl, Duration.ofSeconds(2), token).use { c ->
+                val httpErr =
+                    assertThrows<ChioError> { c.evaluateHttpRequest(anonymousRequest()) }
+                assertEquals(ChioErrorCodes.SIDECAR_EVALUATE_TOKEN_MISSING, httpErr.code)
+                assertTrue(httpErr.message!!.contains("sidecarEvaluateToken"))
+                val toolErr =
+                    assertThrows<ChioError> {
+                        c.evaluateToolCallAdvisory("cap", "s", "t", mapOf("a" to 1))
+                    }
+                assertEquals(ChioErrorCodes.SIDECAR_EVALUATE_TOKEN_MISSING, toolErr.code)
+                assertTrue(toolErr.message!!.contains("sidecarEvaluateToken"))
+            }
+        }
+        assertFalse(called.get())
+    }
+
+    @Test
+    fun `verify fails without evaluate token before any request`() {
+        val called = registerRequestRecorder()
+        for (token in listOf(null, "", "   ")) {
+            ChioClient(baseUrl, Duration.ofSeconds(2), token).use { c ->
+                val httpErr = assertThrows<ChioError> { c.verifyHttpReceipt(dummyHttpReceipt()) }
+                assertEquals(ChioErrorCodes.SIDECAR_EVALUATE_TOKEN_MISSING, httpErr.code)
+                assertTrue(httpErr.message!!.contains("sidecarEvaluateToken"))
+                val receiptErr = assertThrows<ChioError> { c.verifyReceipt(buildDummyReceipt()) }
+                assertEquals(ChioErrorCodes.SIDECAR_EVALUATE_TOKEN_MISSING, receiptErr.code)
+                assertTrue(receiptErr.message!!.contains("sidecarEvaluateToken"))
+            }
+        }
+        assertFalse(called.get())
+    }
+
+    @Test
+    fun `health sends no credential`() {
+        val sawAuthorization = AtomicBoolean(false)
+        val healthCalled = AtomicBoolean(false)
+        register("/chio/health") { exchange ->
+            healthCalled.set(true)
+            if (exchange.requestHeaders.containsKey("Authorization")) sawAuthorization.set(true)
+            respond(exchange, 200, """{"status": "ok"}""")
+        }
+        ChioClient(baseUrl, Duration.ofSeconds(2), EVALUATE_TOKEN).use { c ->
+            assertEquals("ok", c.health()["status"])
+            assertTrue(c.isHealthy())
+        }
+        ChioClient(baseUrl, Duration.ofSeconds(2)).use { c ->
+            assertEquals("ok", c.health()["status"])
+        }
+        assertTrue(healthCalled.get())
+        assertFalse(sawAuthorization.get())
     }
 
     private fun buildDummyReceipt(

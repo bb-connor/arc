@@ -70,17 +70,31 @@ class FastAPIAppTests(unittest.IsolatedAsyncioTestCase):
 
 class ChioConfigTests(unittest.TestCase):
     def test_explicit_sidecar_config_is_fail_closed(self) -> None:
-        config = build_chio_config("http://127.0.0.1:9555")
+        config = build_chio_config("http://127.0.0.1:9555", "explicit-evaluate")
 
         self.assertEqual(config.sidecar_url, "http://127.0.0.1:9555")
+        self.assertEqual(config.sidecar_evaluate_token, "explicit-evaluate")
         self.assertEqual(config.exclude_paths, frozenset({"/healthz"}))
         self.assertEqual(config.receipt_header, "X-Chio-Receipt")
 
     def test_sidecar_config_reads_environment(self) -> None:
-        with patch.dict(os.environ, {"CHIO_SIDECAR_URL": "http://127.0.0.1:9444"}):
+        with patch.dict(
+            os.environ,
+            {
+                "CHIO_SIDECAR_URL": "http://127.0.0.1:9444",
+                "CHIO_SIDECAR_EVALUATE_TOKEN": "env-evaluate",
+            },
+        ):
             config = build_chio_config()
 
         self.assertEqual(config.sidecar_url, "http://127.0.0.1:9444")
+        self.assertEqual(config.sidecar_evaluate_token, "env-evaluate")
+
+    def test_missing_evaluate_token_leaves_middleware_fail_closed(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            config = build_chio_config()
+
+        self.assertIsNone(config.sidecar_evaluate_token)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,14 @@ import { canonicalJsonString } from "../../src/canonical.js";
 
 // -- Mock sidecar server --
 
+// The mock sidecar enforces the evaluate credential on /chio/evaluate and
+// /chio/verify the way chio-api-protect does; /chio/health takes none.
+const TEST_EVALUATE_TOKEN = "e2e-evaluate-credential";
+
+function hasEvaluateCredential(req: http.IncomingMessage): boolean {
+  return req.headers["authorization"] === `Bearer ${TEST_EVALUATE_TOKEN}`;
+}
+
 function createMockSidecar(): {
   server: http.Server;
   port: () => number;
@@ -43,7 +51,18 @@ function createMockSidecar(): {
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf-8");
-      const parsed = JSON.parse(body);
+      if (
+        (req.url === "/chio/evaluate" || req.url === "/chio/verify")
+        && !hasEvaluateCredential(req)
+      ) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          error: "chio_sidecar_evaluate_forbidden",
+          message: "evaluate credential required",
+        }));
+        return;
+      }
+      const parsed = body.length > 0 ? JSON.parse(body) : null;
 
       if (req.url === "/chio/evaluate") {
         lastReq = parsed;
@@ -153,6 +172,7 @@ describe("Express E2E conformance", () => {
     app.use(
       chio({
         sidecarUrl: `http://127.0.0.1:${mock.port()}`,
+        sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
         skip: ["/health"],
       }),
     );

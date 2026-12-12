@@ -58,6 +58,11 @@ CONTROL_URL="http://127.0.0.1:${TRUST_PORT}"
 APP_URL="http://127.0.0.1:${APP_PORT}"
 SIDECAR_URL="http://127.0.0.1:${SIDECAR_PORT}"
 RECEIPT_STORE="${STATE_DIR}/sidecar-receipts.sqlite3"
+# Two distinct sidecar credentials. The app gets the evaluate credential only;
+# the control token stays with the sidecar.
+SIDECAR_CONTROL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+SIDECAR_EVALUATE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+[[ "${SIDECAR_CONTROL_TOKEN}" != "${SIDECAR_EVALUATE_TOKEN}" ]]
 SIGNER_SEED="${STATE_DIR}/sidecar-signer.seed"
 create_demo_signing_custody "${SIGNER_SEED}"
 
@@ -89,6 +94,7 @@ TRUSTED_ISSUER_KEY="$(trust_authority_public_key "${CONTROL_URL}" "${SERVICE_TOK
 
 (
   export CHIO_SIDECAR_URL="${SIDECAR_URL}"
+  export CHIO_SIDECAR_EVALUATE_TOKEN="${SIDECAR_EVALUATE_TOKEN}"
   export HELLO_DROGON_PORT="${APP_PORT}"
   exec "${BUILD_DIR}/hello_drogon"
 ) >"${LOG_DIR}/app.log" 2>&1 &
@@ -98,6 +104,8 @@ wait_for_http "${APP_URL}/healthz"
 
 (
   export CHIO_TRUSTED_ISSUER_KEY="${TRUSTED_ISSUER_KEY}"
+  export CHIO_SIDECAR_CONTROL_TOKEN="${SIDECAR_CONTROL_TOKEN}"
+  export CHIO_SIDECAR_EVALUATE_TOKEN="${SIDECAR_EVALUATE_TOKEN}"
   exec "${CHIO_BIN}" \
     --authority-seed-file "${SIGNER_SEED}" \
     api protect \

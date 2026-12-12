@@ -15,6 +15,7 @@ const MATRIX_SERVER_ID = "verdict-matrix";
 const REASON_NONE = "urn:chio:error:none";
 const REASON_KERNEL_INTERNAL = "urn:chio:error:kernel:internal-error";
 const SIDECAR_ENV = "CHIO_VERDICT_MATRIX_SIDECAR_URL";
+const EVALUATE_TOKEN_ENV = "CHIO_SIDECAR_EVALUATE_TOKEN";
 
 type MatrixVerdict = "allow" | "deny" | "error";
 
@@ -62,6 +63,12 @@ interface MatrixMetadata {
 
 export interface RunOptions {
   sidecarUrl?: string;
+  /**
+   * Evaluate credential the live sidecar was started with. Defaults to the
+   * driver's CHIO_SIDECAR_EVALUATE_TOKEN environment variable (the variable
+   * the sidecar reads); the SDK client itself has no environment fallback.
+   */
+  sidecarEvaluateToken?: string;
   timeoutMs?: number;
 }
 
@@ -157,6 +164,7 @@ export async function evaluateScenario(
   const request = scenarioToHttpRequest(scenario);
   const client = new ChioSidecarClient({
     sidecarUrl,
+    sidecarEvaluateToken: options.sidecarEvaluateToken ?? process.env[EVALUATE_TOKEN_ENV],
     timeoutMs: options.timeoutMs ?? scenarioTimeout(scenario),
   });
   const response = await client.evaluate(request, capabilityTokenForScenario(scenario));

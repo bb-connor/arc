@@ -19,6 +19,11 @@ def set_chio_client(client: ChioClient | None) -> None:
 
     Pass None to clear the singleton (the next ``get_chio_client`` call will
     create a default client).
+
+    Configure the client with the sidecar's evaluate credential, for example
+    ``set_chio_client(ChioClient(url, evaluate_token=token))``. The default
+    client has none, so every evaluated request fails closed before the
+    sidecar is called.
     """
     global _chio_client
     _chio_client = client

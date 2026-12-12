@@ -15,6 +15,9 @@ class HelloSpringBootApplication {
         val filter = ChioFilter(
             ChioFilterConfig(
                 sidecarUrl = System.getenv("CHIO_SIDECAR_URL") ?: "http://127.0.0.1:9090",
+                // The sidecar evaluate credential. The app never holds the
+                // sidecar control token.
+                sidecarEvaluateToken = System.getenv("CHIO_SIDECAR_EVALUATE_TOKEN"),
             ),
         )
 

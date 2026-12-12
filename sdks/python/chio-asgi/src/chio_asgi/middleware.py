@@ -38,15 +38,24 @@ class ChioASGIMiddleware:
 
         app.add_middleware(
             ChioASGIMiddleware,
-            config=ChioASGIConfig(sidecar_url="http://127.0.0.1:9090"),
+            config=ChioASGIConfig(
+                sidecar_url="http://127.0.0.1:9090",
+                sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+            ),
         )
 
     Usage with Litestar::
 
-        from litestar import Litestar
-        from chio_asgi import ChioASGIMiddleware
+        import os
 
-        app = Litestar(middleware=[ChioASGIMiddleware])
+        from litestar import Litestar
+        from litestar.middleware import DefineMiddleware
+        from chio_asgi import ChioASGIMiddleware, ChioASGIConfig
+
+        config = ChioASGIConfig(
+            sidecar_evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+        )
+        app = Litestar(middleware=[DefineMiddleware(ChioASGIMiddleware, config=config)])
 
     Parameters
     ----------
@@ -80,6 +89,7 @@ class ChioASGIMiddleware:
             self._client = ChioClient(
                 self._config.sidecar_url,
                 timeout=self._config.timeout,
+                evaluate_token=self._config.sidecar_evaluate_token,
             )
         return self._client
 

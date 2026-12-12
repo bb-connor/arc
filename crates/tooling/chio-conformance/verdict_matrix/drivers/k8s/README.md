@@ -32,6 +32,13 @@ never a silent skip. When no sidecar URL is set, every scenario is reported as
 controller has no in-process kernel and therefore no verdict it can honestly
 emit on its own.
 
+`POST /chio/evaluate` requires the sidecar evaluate credential. Set
+`CHIO_SIDECAR_EVALUATE_TOKEN` to the value the sidecar was started with; the
+driver sends it as `Authorization: Bearer <token>`. When a sidecar URL is set
+but the credential is empty, every evaluated scenario fails before any request
+with a diagnostic that names the variable. The driver never needs the sidecar
+control token.
+
 ## Run
 
 ```bash

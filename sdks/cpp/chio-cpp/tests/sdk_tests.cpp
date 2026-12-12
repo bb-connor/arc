@@ -26,6 +26,8 @@ static_assert(!std::is_invocable_v<decltype(&chio::sign_dpop_proof),
 static_assert(!std::is_default_constructible_v<chio::DpopProofBuilder>,
               "DPoP builders require an independently supplied replay authority");
 
+const std::string kTestEvaluateToken = "test-sidecar-evaluate-token";
+
 class FakeTransport final : public chio::HttpTransport {
  public:
   explicit FakeTransport(std::vector<chio::HttpResponse> responses)
@@ -1249,7 +1251,7 @@ void test_feature_helpers_and_middleware() {
   auto transport = std::make_shared<FakeTransport>(std::vector<chio::HttpResponse>{
       {503, {}, "{\"status\":\"down\"}"},
   });
-  chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport);
+  chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 5000, kTestEvaluateToken);
   chio::http::Middleware middleware(evaluator);
   chio::http::ChioHttpRequest request;
   request.request_id = "req-closed";
@@ -1435,7 +1437,7 @@ void test_http_substrate_evaluator() {
   request.body_length = 5;
   request.timestamp = 1700000000;
 
-  chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 1234);
+  chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 1234, kTestEvaluateToken);
   const auto verdict = evaluator.evaluate(request, "cap-token-1");
   require(verdict.ok(), verdict.error().message);
   require_contains(verdict.value(), "\"verdict\":\"allow\"", "evaluate body");
@@ -1446,7 +1448,11 @@ void test_http_substrate_evaluator() {
              "evaluate capability header");
   require(transport->requests[0].timeout == std::chrono::milliseconds(1234),
           "evaluate request should propagate configured timeout");
-  require_no_header(transport->requests[0].headers, "Authorization", "evaluate headers");
+  // The only Authorization header is the sidecar evaluate credential; the
+  // inbound request's authorization value is never forwarded as a header.
+  require_eq(transport->requests[0].headers["Authorization"],
+             "Bearer " + kTestEvaluateToken,
+             "evaluate authorization header");
   require_no_header(transport->requests[0].headers, "authorization", "evaluate headers");
   require_no_header(transport->requests[0].headers, "Cookie", "evaluate headers");
   require_no_header(transport->requests[0].headers, "cookie", "evaluate headers");
@@ -1505,7 +1511,7 @@ void test_http_substrate_middleware_verdict_parsing() {
   request.path = "/guarded";
 
   chio::http::Middleware middleware(
-      chio::http::Evaluator("http://127.0.0.1:9090/", transport));
+      chio::http::Evaluator("http://127.0.0.1:9090/", transport, 5000, kTestEvaluateToken));
 
   const auto raw_allow = middleware.evaluate_fail_closed(request);
   require_eq(raw_allow.verdict, "deny", "raw allow without receipt fails closed");
@@ -1551,6 +1557,95 @@ void test_http_substrate_middleware_verdict_parsing() {
              "malformed receipt id extraction");
 }
 
+chio::http::ChioHttpRequest credential_test_request() {
+  chio::http::ChioHttpRequest request;
+  request.request_id = "req-credential";
+  request.method = "GET";
+  request.route_pattern = "/guarded";
+  request.path = "/guarded";
+  request.timestamp = 1700000000;
+  return request;
+}
+
+void test_evaluate_sends_evaluate_credential() {
+  auto transport = std::make_shared<FakeTransport>(std::vector<chio::HttpResponse>{
+      {200, {}, "{\"verdict\":\"allow\",\"receipt\":{\"id\":\"r1\"}}"},
+  });
+  chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 5000, kTestEvaluateToken);
+  const auto result = evaluator.evaluate(credential_test_request());
+  require(result.ok(), result.error().message);
+  require(transport->requests.size() == 1, "evaluate should send one request");
+  require_contains(transport->requests[0].url, "/chio/evaluate", "evaluate url");
+  require_eq(transport->requests[0].headers["Authorization"],
+             "Bearer " + kTestEvaluateToken,
+             "evaluate credential header");
+}
+
+void test_verify_sends_evaluate_credential() {
+  auto transport = std::make_shared<FakeTransport>(std::vector<chio::HttpResponse>{
+      {200, {}, "{\"ok\":false,\"authorized\":false}"},
+  });
+  chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 5000, kTestEvaluateToken);
+  const auto result = evaluator.verify_receipt("{\"id\":\"r1\"}");
+  require(result.ok(), result.error().message);
+  require(transport->requests.size() == 1, "verify should send one request");
+  require_contains(transport->requests[0].url, "/chio/verify", "verify url");
+  require_eq(transport->requests[0].headers["Authorization"],
+             "Bearer " + kTestEvaluateToken,
+             "verify credential header");
+}
+
+void test_evaluate_fails_without_evaluate_token_before_any_request() {
+  for (const std::string& token : {std::string{}, std::string{"   "}}) {
+    auto transport = std::make_shared<FakeTransport>(std::vector<chio::HttpResponse>{
+        {200, {}, "{\"verdict\":\"allow\",\"receipt\":{\"id\":\"r1\"}}"},
+    });
+    chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 5000, token);
+    const auto result = evaluator.evaluate(credential_test_request());
+    require(!result.ok(), "evaluate without evaluate token should fail");
+    require_contains(result.error().message,
+                     "sidecar_evaluate_token",
+                     "missing evaluate token error");
+    require(transport->requests.empty(), "evaluate without token must not send a request");
+
+    chio::http::Middleware middleware(
+        chio::http::Evaluator("http://127.0.0.1:9090/", transport, 5000, token));
+    const auto verdict = middleware.evaluate_fail_closed(credential_test_request());
+    require_eq(verdict.verdict, "deny", "middleware without token fails closed");
+    require(transport->requests.empty(), "middleware without token must not send a request");
+  }
+}
+
+void test_verify_fails_without_evaluate_token_before_any_request() {
+  for (const std::string& token : {std::string{}, std::string{"\t \n"}}) {
+    auto transport = std::make_shared<FakeTransport>(std::vector<chio::HttpResponse>{
+        {200, {}, "{\"ok\":true,\"authorized\":true}"},
+    });
+    chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 5000, token);
+    const auto result = evaluator.verify_receipt("{\"id\":\"r1\"}");
+    require(!result.ok(), "verify without evaluate token should fail");
+    require_contains(result.error().message,
+                     "sidecar_evaluate_token",
+                     "missing evaluate token error");
+    require(transport->requests.empty(), "verify without token must not send a request");
+  }
+}
+
+void test_health_sends_no_credential() {
+  for (const std::string& token : {kTestEvaluateToken, std::string{}}) {
+    auto transport = std::make_shared<FakeTransport>(std::vector<chio::HttpResponse>{
+        {200, {}, "{\"status\":\"ok\"}"},
+    });
+    chio::http::Evaluator evaluator("http://127.0.0.1:9090/", transport, 5000, token);
+    const auto result = evaluator.health();
+    require(result.ok(), result.error().message);
+    require(transport->requests.size() == 1, "health should send one request");
+    require_contains(transport->requests[0].url, "/chio/health", "health url");
+    require_no_header(transport->requests[0].headers, "Authorization", "health headers");
+    require_no_header(transport->requests[0].headers, "authorization", "health headers");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1576,6 +1671,11 @@ int main() {
     test_feature_helpers_and_middleware();
     test_http_substrate_evaluator();
     test_http_substrate_middleware_verdict_parsing();
+    test_evaluate_sends_evaluate_credential();
+    test_verify_sends_evaluate_credential();
+    test_evaluate_fails_without_evaluate_token_before_any_request();
+    test_verify_fails_without_evaluate_token_before_any_request();
+    test_health_sends_no_credential();
   } catch (const std::exception& error) {
     std::cerr << "chio_cpp_tests failed: " << error.what() << "\n";
     return 1;

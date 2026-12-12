@@ -47,7 +47,13 @@ struct ChioHttpRequest {
 
 class Evaluator {
  public:
-  Evaluator(std::string sidecar_url, HttpTransportPtr transport, std::uint32_t timeout_ms = 5000);
+  // sidecar_evaluate_token is the sidecar evaluate credential. evaluate() and
+  // verify_receipt() send it as `Authorization: Bearer <token>` and fail before
+  // any transport call when it is empty or blank. health() sends no credential.
+  Evaluator(std::string sidecar_url,
+            HttpTransportPtr transport,
+            std::uint32_t timeout_ms = 5000,
+            std::string sidecar_evaluate_token = "");
 
   Result<std::string> evaluate(const ChioHttpRequest& request,
                                const std::string& capability_token = "") const;
@@ -58,6 +64,7 @@ class Evaluator {
   std::string sidecar_url_;
   HttpTransportPtr transport_;
   std::uint32_t timeout_ms_;
+  std::string sidecar_evaluate_token_;
 };
 
 class Middleware {

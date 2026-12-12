@@ -108,6 +108,13 @@ export interface ChioClientOptions {
    * Defaults to `CHIO_SIDECAR_URL` env var or `"http://127.0.0.1:9090"`.
    */
   sidecarUrl?: string | undefined;
+  /**
+   * Evaluate credential for the sidecar. Sent as `Authorization: Bearer <token>`
+   * on `POST /chio/evaluate` and `POST /chio/verify`. Required: there is no
+   * default and no environment-variable fallback. When unset or blank, those
+   * calls fail before any request with `sidecar_evaluate_token_missing`.
+   */
+  sidecarEvaluateToken?: string | undefined;
   /** Per-request timeout in milliseconds. Default `5000`. */
   timeoutMs?: number | undefined;
   /**
@@ -164,12 +171,14 @@ export class ChioClientError extends Error {
 export class ChioClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly evaluateToken: string | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly debug: ((message: string, data?: unknown) => void) | undefined;
 
   constructor(options: ChioClientOptions = {}) {
     this.baseUrl = resolveSidecarUrl(options.sidecarUrl);
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.evaluateToken = options.sidecarEvaluateToken;
     const fetchImpl = options.fetch ?? globalThis.fetch;
     if (fetchImpl == null) {
       throw new ChioClientError(
@@ -179,6 +188,21 @@ export class ChioClient {
     }
     this.fetchImpl = fetchImpl;
     this.debug = options.debug;
+  }
+
+  /**
+   * Authorization header for evaluate-class routes. Throws before any
+   * request when `sidecarEvaluateToken` is unset or blank.
+   */
+  private evaluateAuthorization(): string {
+    const token = this.evaluateToken;
+    if (token == null || token.trim().length === 0) {
+      throw new ChioClientError(
+        "sidecar_evaluate_token_missing",
+        "sidecarEvaluateToken is required for sidecar evaluate and verify calls",
+      );
+    }
+    return `Bearer ${token}`;
   }
 
   /** Resolved base URL (useful for diagnostics). */
@@ -195,12 +219,14 @@ export class ChioClient {
     body: ChioEvaluateToolCallRequest,
     options: { capabilityToken?: string | undefined } = {},
   ): Promise<ChioReceipt> {
+    const authorization = this.evaluateAuthorization();
     const url = `${this.baseUrl}/chio/evaluate`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const headers: Record<string, string> = {
       "content-type": "application/json",
       accept: "application/json",
+      authorization,
     };
     const normalizedBody: ChioEvaluateToolCallRequest = {
       ...body,
@@ -299,6 +325,7 @@ export class ChioClient {
    * and timeout budget used for evaluation.
    */
   async verifyReceipt(receipt: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const authorization = this.evaluateAuthorization();
     const url = `${this.baseUrl}/chio/verify`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -312,6 +339,7 @@ export class ChioClient {
         headers: {
           "content-type": "application/json",
           accept: "application/json",
+          authorization,
         },
         body: JSON.stringify(receipt),
         signal: controller.signal,

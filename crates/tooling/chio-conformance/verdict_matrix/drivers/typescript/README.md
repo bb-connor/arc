@@ -15,6 +15,12 @@ or `CHIO_SIDECAR_URL` points at a live Chio sidecar that emits verdict matrix
 receipt metadata. It does not stub `fetch` or synthesize verdicts from scenario
 fields.
 
+The sidecar requires its evaluate credential on `/chio/evaluate`. Set
+`CHIO_SIDECAR_EVALUATE_TOKEN` to the value the sidecar was started with; the
+driver passes it to the SDK client as `sidecarEvaluateToken`. Without it every
+evaluated scenario fails with `sidecar_evaluate_token_missing` before any
+request is sent.
+
 The conformance package runs the driver with:
 
 ```bash

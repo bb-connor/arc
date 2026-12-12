@@ -1,20 +1,99 @@
 // JVM SDK verdict-matrix driver smoke test.
 //
 // Exercises the scenario-corpus loader, the verdict-tuple parser, the
-// `/chio/evaluate` response decoder, and the unsupported-without-sidecar gate.
+// `/chio/evaluate` response decoder, the unsupported-without-sidecar gate, and
+// the sidecar evaluate credential.
 // Live execution against a running Chio sidecar is covered by the
 // operator-supplied CHIO_VERDICT_MATRIX_SIDECAR_URL integration path.
 
 package world.chio.verdictmatrix.jvm
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.net.http.HttpClient
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+private const val TEST_EVALUATE_TOKEN: String = "test-sidecar-evaluate-token"
+
 class DriverTest {
     private val mapper = ObjectMapper()
+
+    private val readScript: Map<String, Any?> =
+        mapOf(
+            "operation" to "tool.call",
+            "tool" to "files.read",
+            "input_json" to "{}",
+            "capability_scopes" to listOf("tool:read"),
+        )
+
+    @Test
+    fun evaluateScenarioSendsEvaluateCredential() {
+        val observed = AtomicReference<String?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/chio/evaluate") { exchange ->
+            observed.set(exchange.requestHeaders.getFirst("Authorization"))
+            val body =
+                """{"verdict":{"verdict":"allow"},"receipt":{"metadata":{"verdict_matrix":""" +
+                    """{"reason_code":"urn:chio:error:none","scope_set":["tool:read"]}}}}"""
+            val bytes = body.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val outcome =
+                evaluateScenario(
+                    HttpClient.newHttpClient(),
+                    "http://127.0.0.1:${server.address.port}",
+                    TEST_EVALUATE_TOKEN,
+                    "credential-001",
+                    VerdictTuple("allow", "urn:chio:error:none", listOf("tool:read")),
+                    readScript,
+                )
+            assertEquals("pass", outcome.status, outcome.diagnostic)
+            assertEquals("Bearer $TEST_EVALUATE_TOKEN", observed.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun evaluateScenarioFailsWithoutEvaluateTokenBeforeAnyRequest() {
+        val called = AtomicBoolean(false)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            called.set(true)
+            exchange.sendResponseHeaders(500, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            for (token in listOf(null, "", "   ")) {
+                val outcome =
+                    evaluateScenario(
+                        HttpClient.newHttpClient(),
+                        "http://127.0.0.1:${server.address.port}",
+                        token,
+                        "credential-002",
+                        VerdictTuple("allow", "urn:chio:error:none", listOf("tool:read")),
+                        readScript,
+                    )
+                assertEquals("fail", outcome.status)
+                assertTrue(outcome.diagnostic?.contains(EVALUATE_TOKEN_ENV) == true)
+            }
+            assertFalse(called.get())
+        } finally {
+            server.stop(0)
+        }
+    }
 
     @Test
     fun driverNameIsStable() {
@@ -40,7 +119,7 @@ class DriverTest {
     @Test
     fun runDriverReportsUnsupportedWithoutSidecar() {
         val scenarioRoot = resolveScenarioRoot(emptyArray())
-        val report = runDriver(scenarioRoot, sidecarUrl = null)
+        val report = runDriver(scenarioRoot, sidecarUrl = null, evaluateToken = null)
         assertEquals("jvm-sdk", report.driver)
         assertTrue(report.total > 0, "expected scenarios to load from corpus")
         assertEquals(report.total, report.unsupported)
@@ -60,7 +139,7 @@ class DriverTest {
         // A sidecar URL pointing at a closed port must surface as `fail`,
         // never a silent skip: a set-but-broken sidecar cannot pass.
         val scenarioRoot = resolveScenarioRoot(emptyArray())
-        val report = runDriver(scenarioRoot, sidecarUrl = "http://127.0.0.1:1")
+        val report = runDriver(scenarioRoot, sidecarUrl = "http://127.0.0.1:1", evaluateToken = TEST_EVALUATE_TOKEN)
         assertTrue(report.total > 0, "expected scenarios to load from corpus")
         assertEquals(0, report.unsupported)
         assertEquals(0, report.passed)

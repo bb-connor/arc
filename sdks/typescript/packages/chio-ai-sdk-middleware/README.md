@@ -69,6 +69,12 @@ that cannot reach a sidecar (Vercel Edge, Workers) must point `sidecarUrl` at
 a reachable one or supply `evaluate`. A custom `evaluate` callback replaces the
 sidecar call and is the recommended seam for unit tests.
 
+The sidecar requires its evaluate credential on `/chio/evaluate` and
+`/chio/verify`. Pass it as `sidecarEvaluateToken`; the middleware sends it as
+`Authorization: Bearer <token>`. It has no default and is not read from the
+environment. When it is unset or blank, the sidecar evaluate call throws before
+any request is made, and the `/chio/verify` fallback denies.
+
 ## Receipt verification
 
 An allow verdict authorizes the call only after the receipt passes

@@ -11,6 +11,11 @@ type Config struct {
 	// Defaults to CHIO_SIDECAR_URL env var or "http://127.0.0.1:9090".
 	SidecarURL string
 
+	// SidecarEvaluateToken is the sidecar evaluate credential, sent as
+	// "Authorization: Bearer <token>" on /chio/evaluate and /chio/verify.
+	// It has no default. When it is empty, every request fails closed.
+	SidecarEvaluateToken string
+
 	// ConfigFile is the path to the chio.yaml configuration file.
 	// The sidecar reads route patterns and policies from this file.
 	ConfigFile string
@@ -67,6 +72,13 @@ func ConfigFile(path string) Option {
 func WithSidecarURL(url string) Option {
 	return func(c *Config) {
 		c.SidecarURL = url
+	}
+}
+
+// WithSidecarEvaluateToken sets the sidecar evaluate credential.
+func WithSidecarEvaluateToken(token string) Option {
+	return func(c *Config) {
+		c.SidecarEvaluateToken = token
 	}
 }
 

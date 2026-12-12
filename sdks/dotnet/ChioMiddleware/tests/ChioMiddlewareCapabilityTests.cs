@@ -10,6 +10,7 @@ namespace Backbay.Chio.Tests;
 
 public class ChioMiddlewareCapabilityTests
 {
+    private const string EvaluateToken = "test-evaluate-token";
     private static readonly string ReceiptId = new('a', 64);
     private static readonly string ContentHash = new('b', 64);
 
@@ -43,10 +44,12 @@ public class ChioMiddlewareCapabilityTests
         listener.Start();
 
         var observedCapability = "";
+        var observedAuthorization = "";
         var sidecarTask = Task.Run(async () =>
         {
             var requestContext = await listener.GetContextAsync();
             observedCapability = requestContext.Request.Headers["X-Chio-Capability"] ?? "";
+            observedAuthorization = requestContext.Request.Headers["Authorization"] ?? "";
 
             var responseJson = $$"""
             {
@@ -98,6 +101,7 @@ public class ChioMiddlewareCapabilityTests
             options: Options.Create(new ChioMiddlewareOptions
             {
                 SidecarUrl = $"http://127.0.0.1:{port}",
+                SidecarEvaluateToken = EvaluateToken,
             }),
             logger: NullLogger<ChioProtectMiddleware>.Instance
         );
@@ -111,6 +115,7 @@ public class ChioMiddlewareCapabilityTests
         await sidecarTask;
 
         Assert.Equal("query-token", observedCapability);
+        Assert.Equal($"Bearer {EvaluateToken}", observedAuthorization);
         Assert.Equal(ReceiptId, context.Response.Headers["X-Chio-Receipt-Id"]);
         Assert.Equal(StatusCodes.Status204NoContent, context.Response.StatusCode);
     }
@@ -130,6 +135,7 @@ public class ChioMiddlewareCapabilityTests
             {
                 SidecarUrl = "http://127.0.0.1:1",
                 TimeoutSeconds = 1,
+                SidecarEvaluateToken = EvaluateToken,
             }),
             logger: NullLogger<ChioProtectMiddleware>.Instance
         );
@@ -196,7 +202,7 @@ public class ChioMiddlewareCapabilityTests
             verifyContext.Response.Close();
         });
 
-        using var client = new ChioSidecarClient($"http://127.0.0.1:{port}");
+        using var client = new ChioSidecarClient($"http://127.0.0.1:{port}", evaluateToken: EvaluateToken);
         var request = new ChioHttpRequest
         {
             RequestId = "req-1",
@@ -280,7 +286,7 @@ public class ChioMiddlewareCapabilityTests
             verifyContext.Response.Close();
         });
 
-        using var client = new ChioSidecarClient($"http://127.0.0.1:{port}");
+        using var client = new ChioSidecarClient($"http://127.0.0.1:{port}", evaluateToken: EvaluateToken);
         var request = new ChioHttpRequest
         {
             RequestId = "req-1",

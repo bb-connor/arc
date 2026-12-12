@@ -29,6 +29,7 @@ Use `-DCHIO_DROGON_REQUIRE_DEPS=ON` when missing dependencies should fail config
 int main() {
   chio::drogon::Options options;
   options.sidecar_url = "http://127.0.0.1:9090";
+  options.sidecar_evaluate_token = load_sidecar_evaluate_token();
   chio::drogon::configure(options);
 
   drogon::app().registerMiddleware(
@@ -43,6 +44,7 @@ int main() {
 
 - Behavior is always fail-closed: any sidecar evaluation failure denies the request.
 - The sidecar URL is resolved from `Options::sidecar_url`, then `CHIO_SIDECAR_URL`, then `http://127.0.0.1:9090`.
+- `Options::sidecar_evaluate_token` is the sidecar evaluate credential. It is required and has no default and no environment-variable fallback. The middleware sends it as `Authorization: Bearer <token>` on `/chio/evaluate` and `/chio/verify`. When it is empty, every protected request is denied without a call to the sidecar.
 - The body hash is computed over Drogon's raw request body bytes.
 - Only `Options::selected_headers` are copied into `ChioHttpRequest.headers`.
 - `Authorization`, `Cookie`, `X-Api-Key`, and `X-Chio-Capability` are never copied into `ChioHttpRequest.headers`, even if selected.

@@ -235,6 +235,62 @@ function trustedReceiptVerifier() {
   };
 }
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
+// -- ChioClient: sidecar evaluate credential --------------------------------
+
+describe("ChioClient: sidecar evaluate credential", () => {
+  it("evaluate_sends_evaluate_credential", async () => {
+    const { fetch, calls } = fakeFetch([sidecarAllowEvaluateResponse()]);
+    const client = new ChioClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch });
+
+    await client.evaluateToolCall({ tool_server: "math", tool_name: "double", arguments: { n: 1 } });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain("/chio/evaluate");
+    expect(calls[0]?.headers["authorization"]).toBe(`Bearer ${TEST_EVALUATE_TOKEN}`);
+  });
+
+  it("verify_sends_evaluate_credential", async () => {
+    const { fetch, calls } = fakeFetch([trustedReceiptVerifier()]);
+    const client = new ChioClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch });
+
+    await client.verifyReceipt(allowReceipt());
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain("/chio/verify");
+    expect(calls[0]?.headers["authorization"]).toBe(`Bearer ${TEST_EVALUATE_TOKEN}`);
+  });
+
+  it("evaluate_fails_without_evaluate_token_before_any_request", async () => {
+    for (const token of [undefined, "", "   "]) {
+      const { fetch, calls } = fakeFetch([sidecarAllowEvaluateResponse()]);
+      const client = new ChioClient({ sidecarEvaluateToken: token, fetch });
+
+      await expect(
+        client.evaluateToolCall({ tool_server: "math", tool_name: "double", arguments: { n: 1 } }),
+      ).rejects.toMatchObject({
+        code: "sidecar_evaluate_token_missing",
+        message: expect.stringContaining("sidecarEvaluateToken"),
+      });
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("verify_fails_without_evaluate_token_before_any_request", async () => {
+    for (const token of [undefined, "", "   "]) {
+      const { fetch, calls } = fakeFetch([trustedReceiptVerifier()]);
+      const client = new ChioClient({ sidecarEvaluateToken: token, fetch });
+
+      await expect(client.verifyReceipt(allowReceipt())).rejects.toMatchObject({
+        code: "sidecar_evaluate_token_missing",
+        message: expect.stringContaining("sidecarEvaluateToken"),
+      });
+      expect(calls).toHaveLength(0);
+    }
+  });
+});
+
 // -- chioTool: basic shape --------------------------------------------------
 
 describe("chioTool: shape and type preservation", () => {
@@ -247,7 +303,7 @@ describe("chioTool: shape and type preservation", () => {
       inputSchema: params,
       execute: async ({ q }: { q: string }) => ({ q }),
       scope: { toolServer: "srv", toolName: "search" },
-      clientOptions: { sidecarUrl: "http://127.0.0.1:9090", fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: "http://127.0.0.1:9090", fetch },
     });
 
     expect(wrapped.description).toBe("Search");
@@ -263,7 +319,7 @@ describe("chioTool: shape and type preservation", () => {
       inputSchema: schema,
       execute: async ({ q }: { q: string }) => q,
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
     expect(wrapped.inputSchema).toBe(schema);
   });
@@ -276,7 +332,7 @@ describe("chioTool: shape and type preservation", () => {
       inputSchema: z.object({}),
       execute: async () => "ok",
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
     expect("scope" in wrapped).toBe(false);
     expect("clientOptions" in wrapped).toBe(false);
@@ -300,7 +356,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
       inputSchema: z.object({}),
       execute,
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).resolves.toBe("ok");
@@ -318,7 +374,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
       inputSchema: z.object({}),
       execute,
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toBeInstanceOf(ChioToolError);
@@ -335,7 +391,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
       inputSchema: z.object({}),
       execute,
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toMatchObject({ verdict: "incomplete" });
@@ -355,7 +411,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -434,7 +490,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch: fetchImpl, sidecarUrl: "http://sidecar.test" },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch: fetchImpl, sidecarUrl: "http://sidecar.test" },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -469,6 +525,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
       throw new Error(`unexpected client transport URL: ${url}`);
     }) as typeof fetch;
     const client = new ChioClient({
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       fetch: fetchImpl,
       sidecarUrl: "http://custom-sidecar.test",
     });
@@ -511,6 +568,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
     }) as typeof fetch;
     const wrapped = chioTool({
       clientOptions: {
+        sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
         fetch: fetchImpl,
         sidecarUrl: "http://sidecar.test",
         timeoutMs: 1,
@@ -571,7 +629,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch: fetchImpl, sidecarUrl: "http://sidecar.test" },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch: fetchImpl, sidecarUrl: "http://sidecar.test" },
     });
 
     await expect(run(wrapped, { n: 21 })).rejects.toMatchObject({
@@ -603,7 +661,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch: fetchImpl, sidecarUrl: "http://sidecar.test" },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch: fetchImpl, sidecarUrl: "http://sidecar.test" },
     });
 
     await expect(run(wrapped, { n: 21 })).rejects.toMatchObject({
@@ -631,7 +689,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, { n: 21 })).rejects.toMatchObject({
@@ -651,7 +709,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         toolName: "t",
         capabilityToken: '{"id":"cap-xyz"}',
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await run(wrapped, {});
@@ -674,7 +732,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         toolName: "t",
         metadata: { trace_id: "trace-1" },
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await run(wrapped, {});
@@ -695,7 +753,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, { n: 21 })).rejects.toMatchObject({
@@ -715,7 +773,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -727,7 +785,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
     // authorization fields, so this client must never advertise or emit them.
     // Governed flows belong to the kernel-mediated `/v1/evaluate` route.
     const { fetch, calls } = fakeFetch([sidecarAllowEvaluateResponse()]);
-    const client = new ChioClient({ fetch });
+    const client = new ChioClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch });
 
     await client.evaluateToolCall({
       capability_id: "cap-1",
@@ -753,7 +811,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
 
   it("rejects advisory evaluation wrappers as execution authorization", async () => {
     const { fetch } = fakeFetch([advisoryEvaluationResponse()]);
-    const client = new ChioClient({ fetch });
+    const client = new ChioClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch });
 
     await expect(
       client.evaluateToolCall({
@@ -770,7 +828,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
 
   it("rejects bare advisory receipts as execution authorization", async () => {
     const { fetch } = fakeFetch([advisoryReceipt()]);
-    const client = new ChioClient({ fetch });
+    const client = new ChioClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch });
 
     await expect(
       client.evaluateToolCall({
@@ -801,7 +859,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -819,7 +877,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
         return "ok";
       },
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const controller = new AbortController();
@@ -842,7 +900,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
       scope: { toolServer: "math", toolName: "double", capabilityId: "cap-1" },
       resolveCapabilityToken: async (capabilityId) =>
         capabilityId === "cap-1" ? CAPABILITY_TOKEN : undefined,
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -857,7 +915,7 @@ describe("chioTool: allow path invokes underlying execute", () => {
       inputSchema: z.object({ n: z.number() }),
       execute: async ({ n }: { n: number }) => ({ doubled: n * 2 }),
       scope: { toolServer: "math", toolName: "double", capabilityId: "cap-1" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, { n: 21 })).rejects.toMatchObject({
@@ -876,7 +934,7 @@ describe("chioTool: deny path throws ChioToolError", () => {
       inputSchema: z.object({ path: z.string() }),
       execute: async () => "should not run",
       scope: { toolServer: "fs", toolName: "read" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, { path: "/etc/passwd" })).rejects.toMatchObject({
@@ -905,7 +963,7 @@ describe("chioTool: deny path throws ChioToolError", () => {
         return "should not run";
       },
       scope: { toolServer: "fs", toolName: "read" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, { path: "/etc/passwd" })).rejects.toMatchObject({
@@ -929,7 +987,7 @@ describe("chioTool: deny path throws ChioToolError", () => {
         return "ran";
       },
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toBeInstanceOf(ChioToolError);
@@ -943,7 +1001,7 @@ describe("chioTool: deny path throws ChioToolError", () => {
       inputSchema: z.object({}),
       execute: async () => "ran",
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toMatchObject({
@@ -963,7 +1021,7 @@ describe("chioTool: deny path throws ChioToolError", () => {
         return "ran";
       },
       scope: { toolServer: "s", toolName: "t" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toMatchObject({
@@ -994,7 +1052,7 @@ describe("chioTool: streaming", () => {
         yield* execute();
       }),
       scope: { toolServer: "s", toolName: "gen" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     // The AI SDK checks Symbol.asyncIterator on the synchronous return value.
@@ -1022,7 +1080,7 @@ describe("chioTool: streaming", () => {
         yield 1;
       },
       scope: { toolServer: "s", toolName: "gen" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const returned = (wrapped.execute as (i: unknown, o: unknown) => AsyncIterable<number>)({}, EXECUTE_OPTIONS);
@@ -1045,7 +1103,7 @@ describe("chioTool: streaming", () => {
       inputSchema: z.object({}),
       execute: gen,
       scope: { toolServer: "s", toolName: "gen" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toMatchObject({
@@ -1062,7 +1120,7 @@ describe("chioTool: streaming", () => {
       inputSchema: z.object({}),
       execute: (async function* (): AsyncGenerator<number> { yield 1; }).bind(null),
       scope: { toolServer: "s", toolName: "gen" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const returned = (wrapped.execute as (i: unknown, o: unknown) => AsyncIterable<number>)({}, EXECUTE_OPTIONS);
@@ -1084,7 +1142,7 @@ describe("chioTool: streaming", () => {
       execute: make(),
       streaming: true,
       scope: { toolServer: "s", toolName: "gen" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const returned = (wrapped.execute as (i: unknown, o: unknown) => AsyncIterable<number>)({}, EXECUTE_OPTIONS);
@@ -1106,7 +1164,7 @@ describe("chioTool: streaming", () => {
       execute,
       streaming: true,
       scope: { toolServer: "s", toolName: "gen" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const returned = (wrapped.execute as (i: unknown, o: unknown) => AsyncIterable<number>)({}, EXECUTE_OPTIONS);
@@ -1126,7 +1184,7 @@ describe("chioTool: streaming", () => {
       inputSchema: z.object({}),
       execute: async () => stream,
       scope: { toolServer: "s", toolName: "stream" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     expect(await run(wrapped, {})).toBe(stream);
@@ -1139,7 +1197,7 @@ describe("chioTool: streaming", () => {
       inputSchema: z.object({}),
       execute: () => new ReadableStream<string>(),
       scope: { toolServer: "s", toolName: "stream" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, {})).rejects.toMatchObject({
@@ -1197,7 +1255,7 @@ describe("chioTool: generateText with AI SDK 7", () => {
       inputSchema: z.object({ q: z.string() }),
       execute,
       scope: { toolServer: "web", toolName: "search" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await generateText({ model: toolCallingModel(), tools: { search }, prompt: "go" });
@@ -1216,7 +1274,7 @@ describe("chioTool: generateText with AI SDK 7", () => {
       inputSchema: z.object({ q: z.string() }),
       execute,
       scope: { toolServer: "web", toolName: "search" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await generateText({ model: toolCallingModel(), tools: { search }, prompt: "go" });
@@ -1233,7 +1291,7 @@ describe("chioTool: generateText with AI SDK 7", () => {
       inputSchema: z.object({ q: z.string() }),
       execute,
       scope: { toolServer: "web", toolName: "search" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await generateText({
@@ -1256,7 +1314,7 @@ describe("chioTool: generateText with AI SDK 7", () => {
       inputSchema: z.object({ q: z.string() }),
       execute,
       scope: { toolServer: "web", toolName: "search" },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await generateText({
@@ -1277,7 +1335,7 @@ describe("chioTool: generateText with AI SDK 7", () => {
 describe("chioTool: client reuse", () => {
   it("reuses a caller-provided ChioClient across invocations", async () => {
     const { fetch, calls } = fakeFetch([allowReceipt(), allowReceipt()]);
-    const client = new ChioClient({ fetch });
+    const client = new ChioClient({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch });
     const wrapped = chioTool({
       verifyReceipt: trustedReceiptVerifier,
       inputSchema: z.object({}),
@@ -1314,7 +1372,7 @@ describe("chioTool: verdict lifting across wire shapes", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -1356,7 +1414,7 @@ describe("chioTool: verdict lifting across wire shapes", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     const result = await run(wrapped, { n: 21 });
@@ -1390,7 +1448,7 @@ describe("chioTool: verdict lifting across wire shapes", () => {
         capabilityId: "cap-1",
         capabilityToken: CAPABILITY_TOKEN,
       },
-      clientOptions: { fetch },
+      clientOptions: { sidecarEvaluateToken: TEST_EVALUATE_TOKEN, fetch },
     });
 
     await expect(run(wrapped, { n: 21 })).rejects.toMatchObject({

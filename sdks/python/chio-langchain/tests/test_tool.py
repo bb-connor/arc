@@ -12,6 +12,7 @@ import respx
 from chio_langchain.tool import ChioTool, ChioToolkit, _json_type_to_python
 
 BASE = "http://127.0.0.1:9090"
+EVALUATE_TOKEN = "test-evaluate-credential"
 
 
 def _make_advisory_receipt_dict(outcome: str = "evaluated") -> dict:
@@ -74,6 +75,7 @@ class TestChioTool:
             server_id="fs-server",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         assert tool.name == "read_file"
         assert tool.server_id == "fs-server"
@@ -103,6 +105,7 @@ class TestChioTool:
             server_id="srv",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         result = await tool._arun(path="/tmp/test.txt")
         data = json.loads(result)
@@ -132,6 +135,7 @@ class TestChioTool:
             server_id="srv",
             capability_id="cap-1",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         result = await tool._arun(path="/etc/shadow")
         data = json.loads(result)
@@ -157,11 +161,52 @@ class TestChioTool:
             server_id="s",
             capability_id="c",
             sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
         )
         result = await tool._arun(x=1)
         data = json.loads(result)
         assert data["error"] == "denied"
         assert data["guard"] == "TimeGuard"
+
+    @respx.mock
+    async def test_advisory_invocation_sends_evaluate_credential(self) -> None:
+        advisory = respx.post(f"{BASE}/v1/evaluate/advisory").mock(
+            return_value=httpx.Response(
+                200,
+                json=_advisory_wrapper(_make_advisory_receipt_dict()),
+            )
+        )
+        verify = respx.post(f"{BASE}/v1/receipts/verify").mock(
+            return_value=httpx.Response(200, json=_advisory_verify_report())
+        )
+        tool = ChioToolkit(
+            capability_id="cap-1",
+            sidecar_url=BASE,
+            sidecar_evaluate_token=EVALUATE_TOKEN,
+        ).create_tool(name="read_file", description="Read file", server_id="srv")
+        assert EVALUATE_TOKEN not in repr(tool)
+        await tool._arun(path="/tmp/test.txt")
+        for route in (advisory, verify):
+            assert (
+                route.calls[0].request.headers["authorization"]
+                == f"Bearer {EVALUATE_TOKEN}"
+            )
+
+    @respx.mock
+    async def test_missing_evaluate_token_fails_closed_before_sidecar_call(self) -> None:
+        advisory = respx.post(f"{BASE}/v1/evaluate/advisory")
+        tool = ChioTool(
+            name="read_file",
+            description="Read file",
+            server_id="srv",
+            capability_id="cap-1",
+            sidecar_url=BASE,
+        )
+        data = json.loads(await tool._arun(path="/tmp/test.txt"))
+        assert data["error"] == "chio_error"
+        assert "evaluate_token" in data["message"]
+        assert tool.last_receipt is None
+        assert not advisory.called
 
     def test_args_schema_generation(self) -> None:
         tool = ChioTool(
@@ -198,7 +243,7 @@ class TestChioTool:
 
 class TestChioToolkit:
     def test_create_tool(self) -> None:
-        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE)
+        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE, sidecar_evaluate_token=EVALUATE_TOKEN)
         tool = toolkit.create_tool(
             name="write_file",
             description="Write a file",
@@ -257,7 +302,7 @@ class TestChioToolkit:
             return_value=httpx.Response(200, json=health_data)
         )
 
-        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE)
+        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE, sidecar_evaluate_token=EVALUATE_TOKEN)
         tools = await toolkit.get_tools()
         assert len(tools) == 3
         assert tools[0].name == "read_file"
@@ -282,7 +327,7 @@ class TestChioToolkit:
             return_value=httpx.Response(200, json=health_data)
         )
 
-        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE)
+        toolkit = ChioToolkit(capability_id="cap-1", sidecar_url=BASE, sidecar_evaluate_token=EVALUATE_TOKEN)
         tools = await toolkit.get_tools(server_id="net")
         assert len(tools) == 1
         assert tools[0].name == "fetch"

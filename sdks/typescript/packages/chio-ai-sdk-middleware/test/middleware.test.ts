@@ -439,6 +439,57 @@ function jsonResponse(init: MockResponseInit = {}): Response {
   });
 }
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
+describe("sidecar evaluate credential", () => {
+  it("sends the evaluate credential on /chio/evaluate and /chio/verify", async () => {
+    const seen: Array<[string, string | null]> = [];
+    const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seen.push([url, new Headers(init?.headers).get("authorization")]);
+      if (url.endsWith("/chio/evaluate")) {
+        return jsonResponse({ body: evaluateResponseBody("r-credential") });
+      }
+      return jsonResponse({ body: authorityAllow() });
+    };
+
+    const wrapped = wrapWithChio(mockModel(), {
+      sidecarUrl: "http://sidecar.test",
+      fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
+    });
+    await wrapped.doGenerate(callOptions("search"));
+
+    expect(seen).toEqual([
+      ["http://sidecar.test/chio/evaluate", `Bearer ${TEST_EVALUATE_TOKEN}`],
+      ["http://sidecar.test/chio/verify", `Bearer ${TEST_EVALUATE_TOKEN}`],
+    ]);
+  });
+
+  it("fails before any request when sidecarEvaluateToken is unset or blank", async () => {
+    for (const token of [undefined, "", "   "]) {
+      let fetchCalls = 0;
+      let modelCalls = 0;
+      const fetchMock = async () => {
+        fetchCalls += 1;
+        return jsonResponse({ body: evaluateResponseBody() });
+      };
+      const wrapped = wrapWithChio(mockModel(() => {
+          modelCalls += 1;
+        }), {
+        sidecarUrl: "http://sidecar.test",
+        fetch: fetchMock as typeof fetch,
+        sidecarEvaluateToken: token,
+      });
+      await expect(wrapped.doGenerate(callOptions("search")))
+        .rejects
+        .toThrow("sidecarEvaluateToken");
+      expect(fetchCalls).toBe(0);
+      expect(modelCalls).toBe(0);
+    }
+  });
+});
+
 describe("receipt authority verification", () => {
   it("populates authority fields from explicit verifyReceipt and authorizes the call", async () => {
     const seenReceipts: Array<Record<string, unknown>> = [];
@@ -459,6 +510,7 @@ describe("receipt authority verification", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       verifyReceipt: (receipt) => {
         seenReceipts.push(receipt);
         return authorityAllow();
@@ -491,6 +543,7 @@ describe("receipt authority verification", () => {
         }), {
         sidecarUrl: "http://sidecar.test",
         fetch: fetchMock as typeof fetch,
+        sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
         verifyReceipt: () => authorityAllow(),
       });
       await wrapped.doGenerate(callOptions("search"));
@@ -528,6 +581,7 @@ describe("receipt authority verification", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     const result = await wrapped.doGenerate(callOptions("search"));
@@ -576,6 +630,7 @@ describe("receipt authority verification", () => {
       }), {
       // sidecarUrl deliberately omitted to exercise the documented default.
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     const result = await wrapped.doGenerate(callOptions("search"));
@@ -610,6 +665,7 @@ describe("receipt authority verification", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     const result = await wrapped.doGenerate(callOptions("search"));
@@ -639,6 +695,7 @@ describe("receipt authority verification", () => {
       // middleware must still authorize because both default to the
       // local sidecar and the authority response says allow.
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     const result = await wrapped.doGenerate(callOptions("search"));
@@ -664,6 +721,7 @@ describe("receipt authority verification", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     await expect(wrapped.doGenerate(callOptions("search")))
@@ -687,6 +745,7 @@ describe("receipt authority verification", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
       verifyReceipt: () => ({
         // Authority result is intentionally partial: it carries the descriptive
         // fields but omits parameter_hash_valid, so the middleware must deny.
@@ -737,6 +796,7 @@ describe("receipt authority verification", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     await expect(wrapped.doGenerate(callOptions("search")))
@@ -800,6 +860,7 @@ describe("receipt verdict lifting", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     const result = await wrapped.doGenerate(callOptions("search"));
@@ -839,6 +900,7 @@ describe("receipt verdict lifting", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     await expect(wrapped.doGenerate(callOptions("search"))).rejects.toThrow();
@@ -870,6 +932,7 @@ describe("receipt verdict lifting", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     await expect(wrapped.doGenerate(callOptions("search"))).rejects.toThrow(
@@ -917,6 +980,7 @@ describe("receipt verdict lifting", () => {
       }), {
       sidecarUrl: "http://sidecar.test",
       fetch: fetchMock as typeof fetch,
+      sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
     });
 
     await expect(wrapped.doGenerate(callOptions("search")))

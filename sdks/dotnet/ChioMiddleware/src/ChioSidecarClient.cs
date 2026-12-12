@@ -3,6 +3,7 @@
 // Communicates with the Chio Rust kernel running as a localhost sidecar.
 // Sends evaluation requests over HTTP and returns signed receipts.
 
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -27,16 +28,25 @@ public class ChioSidecarException : Exception
 /// <summary>
 /// Chio sidecar client. Sends evaluation requests to the Rust kernel.
 /// </summary>
+/// <remarks>
+/// <c>/chio/evaluate</c> and <c>/chio/verify</c> require the sidecar evaluate
+/// credential, sent as <c>Authorization: Bearer &lt;evaluateToken&gt;</c>.
+/// When <c>evaluateToken</c> is null or blank, <see cref="EvaluateAsync"/> and
+/// <see cref="VerifyReceiptAsync"/> throw <see cref="ChioSidecarException"/>
+/// before any network call. <c>/chio/health</c> takes no credential.
+/// </remarks>
 public class ChioSidecarClient : IDisposable
 {
     public const string DefaultSidecarUrl = "http://127.0.0.1:9090";
 
     private readonly string _baseUrl;
+    private readonly string? _evaluateToken;
     private readonly HttpClient _httpClient;
     private readonly JsonSerializerOptions _jsonOptions;
 
-    public ChioSidecarClient(string? baseUrl = null, int timeoutSeconds = 5)
+    public ChioSidecarClient(string? baseUrl = null, int timeoutSeconds = 5, string? evaluateToken = null)
     {
+        _evaluateToken = evaluateToken;
         _baseUrl = (baseUrl ?? Environment.GetEnvironmentVariable("CHIO_SIDECAR_URL") ?? DefaultSidecarUrl)
             .TrimEnd('/');
         _httpClient = new HttpClient
@@ -55,6 +65,7 @@ public class ChioSidecarClient : IDisposable
     /// </summary>
     public async Task<EvaluateResponse> EvaluateAsync(ChioHttpRequest request, string? capabilityToken = null)
     {
+        var authorization = RequireEvaluateCredential("/chio/evaluate");
         HttpResponseMessage response;
         try
         {
@@ -62,6 +73,7 @@ public class ChioSidecarClient : IDisposable
             {
                 Content = JsonContent.Create(request, options: _jsonOptions)
             };
+            message.Headers.Authorization = authorization;
             if (!string.IsNullOrWhiteSpace(capabilityToken))
             {
                 message.Headers.Add("X-Chio-Capability", capabilityToken);
@@ -120,13 +132,15 @@ public class ChioSidecarClient : IDisposable
     /// </summary>
     public async Task<VerifyReceiptResponse> VerifyReceiptAsync(HttpReceipt receipt)
     {
+        var authorization = RequireEvaluateCredential("/chio/verify");
         try
         {
-            var response = await _httpClient.PostAsJsonAsync(
-                $"{_baseUrl}/chio/verify",
-                receipt,
-                _jsonOptions
-            );
+            using var message = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/chio/verify")
+            {
+                Content = JsonContent.Create(receipt, options: _jsonOptions)
+            };
+            message.Headers.Authorization = authorization;
+            var response = await _httpClient.SendAsync(message);
 
             if (!response.IsSuccessStatusCode)
                 return new VerifyReceiptResponse();
@@ -154,6 +168,22 @@ public class ChioSidecarClient : IDisposable
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Returns the evaluate-credential header, or throws before any network
+    /// call when no evaluate token is configured.
+    /// </summary>
+    private AuthenticationHeaderValue RequireEvaluateCredential(string path)
+    {
+        if (string.IsNullOrWhiteSpace(_evaluateToken))
+        {
+            throw new ChioSidecarException(
+                ChioErrorCodes.SidecarEvaluateTokenMissing,
+                $"evaluateToken is required for POST {path}"
+            );
+        }
+        return new AuthenticationHeaderValue("Bearer", _evaluateToken);
     }
 
     public void Dispose()

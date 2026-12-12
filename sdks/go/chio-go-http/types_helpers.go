@@ -206,6 +206,9 @@ const (
 	ErrSidecarUnavailable = "chio_sidecar_unavailable"
 	ErrEvaluationFailed   = "chio_evaluation_failed"
 	ErrInvalidReceipt     = "chio_invalid_receipt"
+	// ErrSidecarEvaluateTokenMissing is returned by evaluate-class sidecar
+	// calls when no evaluate credential is configured.
+	ErrSidecarEvaluateTokenMissing = "chio_sidecar_evaluate_token_missing"
 )
 
 // ErrorResponse is the structured error body returned by Chio middleware.

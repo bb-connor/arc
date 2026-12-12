@@ -15,6 +15,7 @@ from chio_sdk.models_approvals import (
 )
 
 BASE = "http://127.0.0.1:9090"
+EVALUATE_TOKEN = "test-evaluate-credential"
 
 
 @pytest.mark.asyncio
@@ -84,7 +85,7 @@ async def test_list_pending_approvals_parses_array_payload():
             json={"approvals": [_pending_dict("ap-1"), _pending_dict("ap-2")], "count": 2},
         )
     )
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     rows = await client.list_pending_approvals()
     await client.close()
     assert len(rows) == 2
@@ -99,7 +100,7 @@ async def test_list_pending_approvals_rejects_bare_list():
     respx.get(f"{BASE}/approvals/pending").mock(
         return_value=httpx.Response(200, json=[_pending_dict("ap-9")])
     )
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     with pytest.raises(ChioError):
         await client.list_pending_approvals()
     await client.close()
@@ -117,7 +118,7 @@ async def test_get_approval_returns_either_pending_or_resolution():
             },
         )
     )
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     approval = await client.get_approval("ap-1")
     await client.close()
     assert approval.pending is not None
@@ -127,7 +128,7 @@ async def test_get_approval_returns_either_pending_or_resolution():
 
 @pytest.mark.asyncio
 async def test_get_approval_rejects_empty_id():
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     with pytest.raises(ChioValidationError):
         await client.get_approval("")
     await client.close()
@@ -151,7 +152,7 @@ async def test_respond_approval_posts_signed_token_with_string_verdict():
         )
 
     respx.post(f"{BASE}/approvals/ap-1/respond").mock(side_effect=_handler)
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     response = await client.respond_approval("ap-1", "approve", reason="ok", signed_token=_signed_vote())
     await client.close()
 
@@ -175,7 +176,7 @@ async def test_respond_approval_accepts_enum_verdict():
             },
         )
     )
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     response = await client.respond_approval("ap-1", ApprovalVerdict.DENIED, signed_token=_signed_vote("denied"))
     await client.close()
     assert response.outcome is ApprovalVerdict.DENIED
@@ -183,7 +184,7 @@ async def test_respond_approval_accepts_enum_verdict():
 
 @pytest.mark.asyncio
 async def test_respond_approval_rejects_unknown_verdict_string():
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     with pytest.raises(ValueError):
         await client.respond_approval("ap-1", "maybe")
     await client.close()
@@ -207,7 +208,7 @@ async def test_submit_for_approval_sends_full_arguments_and_signed_capability():
         )
 
     respx.post(f"{BASE}/approvals/submit").mock(side_effect=_handler)
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     args = {"command": "rm -rf old_build"}
     approval_id = await client.submit_for_approval(
         capability=_signed_capability(),
@@ -233,7 +234,7 @@ async def test_submit_for_approval_sends_full_arguments_and_signed_capability():
 
 @pytest.mark.asyncio
 async def test_submit_for_approval_rejects_missing_capability():
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     with pytest.raises(ChioValidationError):
         await client.submit_for_approval(
             capability_id="",
@@ -245,7 +246,7 @@ async def test_submit_for_approval_rejects_missing_capability():
 
 @pytest.mark.asyncio
 async def test_submit_for_approval_rejects_missing_tool_name():
-    client = ChioClient(BASE)
+    client = ChioClient(BASE, evaluate_token=EVALUATE_TOKEN)
     with pytest.raises(ChioValidationError):
         await client.submit_for_approval(
             capability_id="cap-1",
@@ -274,7 +275,7 @@ async def test_ap23_submit_requires_full_signed_capability():
             "trusted_approvers": [],
         })
     )
-    async with ChioClient(BASE) as client:
+    async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
         with pytest.raises(ChioValidationError):
             await client.submit_for_approval(
                 capability_id="cap-1", tool_name="effect", tool_args={"value": "A"},
@@ -291,7 +292,7 @@ async def test_ap23_respond_requires_approver_signed_token():
             "approval_id": "ap-1", "outcome": "approved", "resolved_at": 1,
         })
     )
-    async with ChioClient(BASE) as client:
+    async with ChioClient(BASE, evaluate_token=EVALUATE_TOKEN) as client:
         with pytest.raises(ChioValidationError):
             await client.respond_approval("ap-1", "approve")
     assert not route.called
@@ -317,7 +318,9 @@ async def test_configured_control_bearer_authenticates_approval_workflow_only():
         "approval_id": "ap-1", "outcome": "approved", "resolved_at": 1,
     }))
     respx.post(f"{BASE}/v1/evaluate").mock(side_effect=record({"status": "deny"}))
-    async with ChioClient(BASE, control_token="approval-control") as client:
+    async with ChioClient(
+        BASE, evaluate_token=EVALUATE_TOKEN, control_token="approval-control"
+    ) as client:
         await client.list_pending_approvals()
         await client.get_approval("ap-1")
         await client.submit_for_approval(capability=_signed_capability(), requested_by="bb" * 32,
@@ -328,7 +331,7 @@ async def test_configured_control_bearer_authenticates_approval_workflow_only():
     assert seen == {
         "/approvals/pending": "Bearer approval-control",
         "/approvals/ap-1": "Bearer approval-control",
-        "/approvals/submit": "Bearer approval-control",
+        "/approvals/submit": f"Bearer {EVALUATE_TOKEN}",
         "/approvals/ap-1/respond": "Bearer approval-control",
-        "/v1/evaluate": None,
+        "/v1/evaluate": f"Bearer {EVALUATE_TOKEN}",
     }

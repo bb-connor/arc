@@ -13,6 +13,7 @@ Usage in settings.py::
     ]
 
     CHIO_SIDECAR_URL = "http://127.0.0.1:9090"
+    CHIO_SIDECAR_EVALUATE_TOKEN = os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"]
     CHIO_EXCLUDE_PATHS = ["/health", "/ready"]
     CHIO_EXCLUDE_METHODS = ["OPTIONS"]
     CHIO_RECEIPT_HEADER = "X-Chio-Receipt"
@@ -82,12 +83,29 @@ def _extract_caller(request: HttpRequest) -> CallerIdentity:
     return CallerIdentity.anonymous()
 
 
+def _sidecar_unavailable() -> JsonResponse:
+    return JsonResponse(
+        {
+            "error": {
+                "code": "CHIO_SIDECAR_UNAVAILABLE",
+                "message": "Chio sidecar is unavailable",
+            }
+        },
+        status=503,
+    )
+
+
 class ChioDjangoMiddleware:
     """Django middleware that evaluates requests through the Chio sidecar.
 
     Reads configuration from Django settings:
 
     - ``CHIO_SIDECAR_URL``: sidecar base URL (default ``http://127.0.0.1:9090``)
+    - ``CHIO_SIDECAR_EVALUATE_TOKEN``: the sidecar's evaluate credential, sent
+      as ``Authorization: Bearer <token>`` on ``/chio/evaluate`` and
+      ``/chio/verify``. No default: without it every evaluated request gets
+      the same 503 answer as an unreachable sidecar, and the sidecar is not
+      called.
     - ``CHIO_EXCLUDE_PATHS``: list of paths to skip (default ``[]``)
     - ``CHIO_EXCLUDE_METHODS``: list of methods to skip (default ``["OPTIONS"]``)
     - ``CHIO_RECEIPT_HEADER``: response header for receipt ID
@@ -110,16 +128,29 @@ class ChioDjangoMiddleware:
             settings, "CHIO_RECEIPT_HEADER", "X-Chio-Receipt"
         )
         self._timeout: float = getattr(settings, "CHIO_TIMEOUT", 5.0)
+        self._evaluate_token: str | None = getattr(
+            settings, "CHIO_SIDECAR_EVALUATE_TOKEN", None
+        )
+
+    def _evaluate_headers(self) -> dict[str, str] | None:
+        token = self._evaluate_token
+        if not isinstance(token, str) or not token.strip():
+            return None
+        return {"Authorization": f"Bearer {token}"}
 
     def _verify_receipt(self, receipt_data: dict[str, Any]) -> bool:
         try:
             receipt = HttpReceipt.model_validate(receipt_data)
         except Exception:
             return False
+        evaluate_headers = self._evaluate_headers()
+        if evaluate_headers is None:
+            return False
         try:
             resp = httpx.post(
                 f"{self._sidecar_url}/chio/verify",
                 json=receipt.model_dump(exclude_none=True),
+                headers=evaluate_headers,
                 timeout=self._timeout,
             )
         except (httpx.ConnectError, httpx.TimeoutException):
@@ -184,9 +215,11 @@ class ChioDjangoMiddleware:
         if capability_id is not None:
             payload["capability_id"] = capability_id
 
-        request_headers: dict[str, str] | None = None
+        request_headers = self._evaluate_headers()
+        if request_headers is None:
+            return _sidecar_unavailable()
         if capability_token is not None:
-            request_headers = {"X-Chio-Capability": capability_token}
+            request_headers["X-Chio-Capability"] = capability_token
 
         try:
             resp = httpx.post(
@@ -196,15 +229,7 @@ class ChioDjangoMiddleware:
                 timeout=self._timeout,
             )
         except (httpx.ConnectError, httpx.TimeoutException):
-            return JsonResponse(
-                {
-                    "error": {
-                        "code": "CHIO_SIDECAR_UNAVAILABLE",
-                        "message": "Chio sidecar is unavailable",
-                    }
-                },
-                status=503,
-            )
+            return _sidecar_unavailable()
 
         if resp.status_code >= 400:
             return JsonResponse(

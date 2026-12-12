@@ -1,17 +1,21 @@
 // k8s admission-webhook driver smoke tests.
 //
 // Cover the scenario-corpus loader, the verdict-tuple normalizer, the
-// /chio/evaluate response decoder, the set-but-unreachable fail gate, and the
-// unsupported-without-sidecar path. Live execution against a running Chio
+// /chio/evaluate response decoder, the set-but-unreachable fail gate, the
+// unsupported-without-sidecar path, and the evaluate credential. Live execution against a running Chio
 // sidecar is covered by the operator-supplied CHIO_VERDICT_MATRIX_SIDECAR_URL
 // integration path.
 
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+const testEvaluateToken = "test-sidecar-evaluate-token"
 
 func TestDriverConstants(t *testing.T) {
 	if driverName != "k8s-admission-webhook" {
@@ -49,7 +53,7 @@ func TestRunDriverReportsUnsupportedWithoutSidecar(t *testing.T) {
 		t.Skipf("not running inside the chio repository: %v", err)
 	}
 	scenarioRoot := root + "/crates/tooling/chio-conformance/verdict_matrix/scenarios"
-	r, err := runDriver(scenarioRoot, "")
+	r, err := runDriver(scenarioRoot, "", "")
 	if err != nil {
 		t.Fatalf("runDriver failed: %v", err)
 	}
@@ -88,7 +92,7 @@ func TestRunDriverRecordsFailWhenSidecarIsSetButUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadScenarios failed: %v", err)
 	}
-	r, err := runDriver(scenarioRoot, "http://127.0.0.1:1")
+	r, err := runDriver(scenarioRoot, "http://127.0.0.1:1", testEvaluateToken)
 	if err != nil {
 		t.Fatalf("runDriver failed: %v", err)
 	}
@@ -193,5 +197,61 @@ func TestScenarioToHTTPRequestSetsToolCallFieldsAndGetForRead(t *testing.T) {
 	}
 	if _, ok := req["body_hash"]; ok {
 		t.Fatal("GET request must not carry a body hash")
+	}
+}
+
+func TestEvaluateScenarioSendsEvaluateCredential(t *testing.T) {
+	observed := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != evaluatePath {
+			http.NotFound(w, r)
+			return
+		}
+		observed = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"verdict":{"verdict":"allow"},"receipt":{"metadata":{"verdict_matrix":` +
+			`{"reason_code":"urn:chio:error:none","scope_set":["tool:read"]}}}}`))
+	}))
+	defer srv.Close()
+
+	s := scenario{
+		ID: "credential-001",
+		Script: scenarioScript{
+			Operation:        "tool.call",
+			Tool:             "files.read",
+			InputJSON:        "{}",
+			CapabilityScopes: []string{"tool:read"},
+		},
+		Expected: verdictTuple{Verdict: "allow", ReasonCode: reasonNone, ScopeSet: []string{"tool:read"}},
+	}
+	o := evaluateScenario(srv.Client(), srv.URL, testEvaluateToken, s)
+	if o.Status != "pass" {
+		t.Fatalf("status = %q (%s), want pass", o.Status, o.Diagnostic)
+	}
+	if want := "Bearer " + testEvaluateToken; observed != want {
+		t.Fatalf("Authorization = %q, want %q", observed, want)
+	}
+}
+
+func TestEvaluateScenarioFailsWithoutEvaluateTokenBeforeAnyRequest(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	s := scenario{ID: "credential-002", Script: scenarioScript{Operation: "tool.call", Tool: "files.read", InputJSON: "{}"}}
+	for _, token := range []string{"", "   "} {
+		o := evaluateScenario(srv.Client(), srv.URL, token, s)
+		if o.Status != "fail" {
+			t.Fatalf("status = %q, want fail", o.Status)
+		}
+		if !strings.Contains(o.Diagnostic, evaluateTokenEnv) {
+			t.Fatalf("diagnostic %q must name %s", o.Diagnostic, evaluateTokenEnv)
+		}
+	}
+	if requests != 0 {
+		t.Fatalf("expected no request to the sidecar, got %d", requests)
 	}
 }

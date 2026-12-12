@@ -455,7 +455,10 @@ void ChioMiddleware::invoke(const ::drogon::HttpRequestPtr& req,
   }
 
   const auto raw_capability = capability_token(*req);
-  chio::http::Evaluator evaluator(sidecar_url(options_), options_.transport, options_.timeout_ms);
+  chio::http::Evaluator evaluator(sidecar_url(options_),
+                                  options_.transport,
+                                  options_.timeout_ms,
+                                  options_.sidecar_evaluate_token);
   auto evaluation = evaluator.evaluate(chio_request.value(), raw_capability);
   if (!evaluation) {
     middleware_cb(chio_error_response(::drogon::k502BadGateway,

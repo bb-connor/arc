@@ -50,7 +50,7 @@ class MiniClusterAsyncJobIT {
                     .capabilityId("cap")
                     .toolServer("srv")
                     .subjectExtractor { e -> e["topic"]?.toString() ?: "" }
-                    .clientFactory { ChioClient(base, Duration.ofSeconds(2)) }
+                    .clientFactory { ChioClient(base, Duration.ofSeconds(2), "test-evaluate-token") }
                     .dlqRouterFactory { DlqRouter(defaultTopic = "chio-dlq") }
                     .receiptTopic("chio-receipts")
                     .build()

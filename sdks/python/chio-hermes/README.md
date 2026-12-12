@@ -86,7 +86,10 @@ The operator CLI accepts the resulting artifact with
 The slash equivalent is `/chio approve <id> '<signed-token-json>' [reason]`.
 Neither interface creates a signer or accepts an unsigned decision. The trusted
 operator CLI can use `CHIO_SIDECAR_CONTROL_TOKEN` for workflow HTTP access; the
-agent runtime does not inherit that bearer into its client. A trusted embedding
+agent runtime does not inherit that bearer into its client. The agent runtime
+reads `CHIO_SIDECAR_EVALUATE_TOKEN`, the sidecar's evaluate credential, and its
+client sends it on tool evaluation and approval submission. Without it, those
+calls fail closed before the sidecar is called. A trusted embedding
 must provide authorized workflow access if it enables submission in this plugin.
 
 Hermes does not yet resume an approved call through the authenticated durable

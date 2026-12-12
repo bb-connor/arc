@@ -19,6 +19,10 @@ CONTROL_URL="http://127.0.0.1:${TRUST_PORT}"
 APP_URL="http://127.0.0.1:${APP_PORT}"
 SIDECAR_URL="http://127.0.0.1:${SIDECAR_PORT}"
 RECEIPT_STORE="${STATE_DIR}/sidecar-receipts.sqlite3"
+# The sidecar takes two distinct credentials. The app gets only the evaluate
+# credential; the control token stays with the sidecar.
+SIDECAR_EVALUATE_TOKEN="hello-chi-evaluate-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+SIDECAR_CONTROL_TOKEN="hello-chi-control-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
 
 cleanup() {
   local code=$?
@@ -47,7 +51,9 @@ wait_for_http "${CONTROL_URL}/health"
 TRUSTED_ISSUER_KEY="$(trust_authority_public_key "${CONTROL_URL}" "${SERVICE_TOKEN}")"
 
 (
+  unset CHIO_SIDECAR_CONTROL_TOKEN
   export CHIO_SIDECAR_URL="${SIDECAR_URL}"
+  export CHIO_SIDECAR_EVALUATE_TOKEN="${SIDECAR_EVALUATE_TOKEN}"
   export HELLO_CHI_PORT="${APP_PORT}"
   "${EXAMPLE_ROOT}/run.sh"
 ) >"${LOG_DIR}/app.log" 2>&1 &
@@ -57,6 +63,8 @@ wait_for_port 127.0.0.1 "${APP_PORT}"
 
 (
   export CHIO_TRUSTED_ISSUER_KEY="${TRUSTED_ISSUER_KEY}"
+  export CHIO_SIDECAR_CONTROL_TOKEN="${SIDECAR_CONTROL_TOKEN}"
+  export CHIO_SIDECAR_EVALUATE_TOKEN="${SIDECAR_EVALUATE_TOKEN}"
   exec "${CHIO_BIN}" \
     api protect \
     --upstream "${APP_URL}" \

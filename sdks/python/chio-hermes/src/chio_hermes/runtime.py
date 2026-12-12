@@ -114,7 +114,10 @@ def build_runtime_handle() -> RuntimeHandle:
         return handle
 
     try:
-        client = ChioClient(base_url=sidecar_url)
+        client = ChioClient(
+            base_url=sidecar_url,
+            evaluate_token=os.environ.get("CHIO_SIDECAR_EVALUATE_TOKEN"),
+        )
     except Exception as exc:  # noqa: BLE001
         handle.init_error = f"failed to construct ChioClient: {exc}"
         return handle

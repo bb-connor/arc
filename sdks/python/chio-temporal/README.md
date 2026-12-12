@@ -50,12 +50,15 @@ class NotifyWorkflow:
 
 
 SIDECAR_CONTROL_TOKEN = os.environ["CHIO_SIDECAR_CONTROL_TOKEN"]
+SIDECAR_EVALUATE_TOKEN = os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"]
 my_executor = load_caller_executor()  # your chio_temporal.CallerExecutor
 
 
 async def main() -> None:
     client = await Client.connect("localhost:7233")
-    async with ChioClient("http://127.0.0.1:9090") as chio:
+    async with ChioClient(
+        "http://127.0.0.1:9090", evaluate_token=SIDECAR_EVALUATE_TOKEN
+    ) as chio:
         worker, interceptor, grant = await build_chio_worker(
             client,
             task_queue="notify",
@@ -99,7 +102,9 @@ asyncio.run(main())
 At runtime:
 
 * `POST /v1/evaluate` reserves the call with the workflow's complete
-  signed capability token. `deny` or `pending_approval` raises
+  signed capability token. It carries the sidecar's evaluate credential
+  from the `ChioClient` (`evaluate_token`); `/v1/caller/start` and
+  `/v1/caller/report` carry the control token. `deny` or `pending_approval` raises
   `ApplicationError(type="ChioCapabilityDenied", non_retryable=True)`
   and the activity body never runs.
 * `POST /v1/caller/start` commits the reservation. The interceptor

@@ -32,6 +32,16 @@ settings, calls `/chio/evaluate`, verifies the returned receipt through
 `/chio/verify`, stores receipt data on the request, and attaches
 `X-Chio-Receipt` to accepted responses.
 
+The sidecar has two credentials. The evaluate credential guards
+`/chio/evaluate` and `/chio/verify` (and the other evaluate-class routes); the
+control token guards every other `/chio/*`, `/v1/*` and `/approvals/*` route.
+`settings.py` reads only `CHIO_SIDECAR_EVALUATE_TOKEN` into the Django setting
+of the same name, and the middleware sends it on both calls. The app never
+holds the control token. Without the evaluate credential, the middleware
+answers every evaluated request with the same `503` as an unreachable sidecar.
+`smoke.sh` starts the sidecar with both credentials, set to different values,
+and gives the app the evaluate credential only.
+
 ## Architectural Constraints
 
 - Health checks must remain excluded from Chio evaluation.

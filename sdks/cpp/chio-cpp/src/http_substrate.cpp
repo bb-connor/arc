@@ -33,6 +33,18 @@ ParsedSidecarVerdict parse_sidecar_verdict(const detail::JsonValue& root) {
   return out;
 }
 
+bool is_blank(const std::string& value) {
+  return value.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
+Error missing_evaluate_token_error(const std::string& operation) {
+  Error error{ErrorCode::Transport,
+              "sidecar_evaluate_token is required for " + operation +
+                  "; no request was sent"};
+  error.operation = operation;
+  return error;
+}
+
 }  // namespace
 
 std::string AuthMethod::to_json() const {
@@ -85,19 +97,27 @@ std::string ChioHttpRequest::to_json() const {
   return out;
 }
 
-Evaluator::Evaluator(std::string sidecar_url, HttpTransportPtr transport, std::uint32_t timeout_ms)
+Evaluator::Evaluator(std::string sidecar_url,
+                     HttpTransportPtr transport,
+                     std::uint32_t timeout_ms,
+                     std::string sidecar_evaluate_token)
     : sidecar_url_(detail::trim_right_slash(std::move(sidecar_url))),
       transport_(std::move(transport)),
-      timeout_ms_(timeout_ms) {}
+      timeout_ms_(timeout_ms),
+      sidecar_evaluate_token_(std::move(sidecar_evaluate_token)) {}
 
 Result<std::string> Evaluator::evaluate(const ChioHttpRequest& request,
                                         const std::string& capability_token) const {
   if (!transport_) {
     return Result<std::string>::failure(Error{ErrorCode::Transport, "missing HTTP transport"});
   }
+  if (is_blank(sidecar_evaluate_token_)) {
+    return Result<std::string>::failure(missing_evaluate_token_error("sidecar evaluate"));
+  }
   std::map<std::string, std::string> headers{
       {"Content-Type", "application/json"},
       {"Accept", "application/json"},
+      {"Authorization", "Bearer " + sidecar_evaluate_token_},
       {"X-Chio-Timeout-Ms", std::to_string(timeout_ms_)},
   };
   if (!capability_token.empty()) {
@@ -126,10 +146,15 @@ Result<bool> Evaluator::verify_receipt(std::string receipt_json) const {
   if (!transport_) {
     return Result<bool>::failure(Error{ErrorCode::Transport, "missing HTTP transport"});
   }
+  if (is_blank(sidecar_evaluate_token_)) {
+    return Result<bool>::failure(missing_evaluate_token_error("sidecar verify"));
+  }
   HttpRequest request{
       "POST",
       sidecar_url_ + "/chio/verify",
-      {{"Content-Type", "application/json"}, {"Accept", "application/json"}},
+      {{"Content-Type", "application/json"},
+       {"Accept", "application/json"},
+       {"Authorization", "Bearer " + sidecar_evaluate_token_}},
       std::move(receipt_json),
   };
   request.timeout = std::chrono::milliseconds(timeout_ms_);

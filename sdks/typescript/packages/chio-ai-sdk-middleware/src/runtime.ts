@@ -34,6 +34,10 @@ export async function evaluateWithChio(
     request: runtimeOptions.request ?? null,
   };
 
+  const authorization = evaluateAuthorization(options);
+  if (authorization == null) {
+    throw new Error(MISSING_EVALUATE_TOKEN);
+  }
   const fetchImpl = runtimeOptions.fetch ?? options.fetch ?? globalThis.fetch;
   if (fetchImpl == null) {
     throw new Error("no fetch implementation available for Chio sidecar evaluation");
@@ -44,6 +48,7 @@ export async function evaluateWithChio(
     headers: {
       "content-type": "application/json",
       accept: "application/json",
+      authorization,
     },
     body: JSON.stringify(payload),
   });
@@ -105,6 +110,10 @@ async function applyReceiptAuthority(
   // `/chio/evaluate`. `resolveSidecarUrl` strips trailing slashes and
   // injects the localhost default; the only failure mode is when fetch
   // itself is unavailable in the runtime.
+  const authorization = evaluateAuthorization(options);
+  if (authorization == null) {
+    return denyForReason(evaluation, MISSING_EVALUATE_TOKEN);
+  }
   const base = resolveSidecarUrl(runtimeOptions.sidecarUrl ?? options.sidecarUrl);
   const fetchImpl = runtimeOptions.fetch ?? options.fetch ?? globalThis.fetch;
   if (fetchImpl == null) {
@@ -121,6 +130,7 @@ async function applyReceiptAuthority(
       headers: {
         "content-type": "application/json",
         accept: "application/json",
+        authorization,
       },
       // Send the raw receipt body. The Rust `/chio/verify` handler in
       // `crates/products/chio-api-protect/src/proxy.rs::sidecar_verify_handler`
@@ -225,6 +235,18 @@ function stringifyError(error: unknown): string {
   } catch {
     return "unknown error";
   }
+}
+
+const MISSING_EVALUATE_TOKEN =
+  "sidecar_evaluate_token_missing: sidecarEvaluateToken is required for sidecar evaluate and verify calls";
+
+/** Bearer header for evaluate-class sidecar routes, or null when unset or blank. */
+function evaluateAuthorization(options: ChioMiddlewareOptions): string | null {
+  const token = options.sidecarEvaluateToken;
+  if (token == null || token.trim().length === 0) {
+    return null;
+  }
+  return `Bearer ${token}`;
 }
 
 function resolveSidecarUrl(value: string | undefined): string {

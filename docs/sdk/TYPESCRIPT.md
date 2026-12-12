@@ -49,6 +49,8 @@ All Chio TypeScript SDKs communicate with the Chio Rust kernel through localhost
 - **No native compilation or FFI**: pure TypeScript/JavaScript over HTTP (uses `fetch`)
 - **Fail-closed by default**: when the sidecar is unreachable, requests receive a 502 response.
 
+The sidecar requires its evaluate credential on `POST /chio/evaluate` and `POST /chio/verify` (and its other evaluate-class routes). Pass it as `sidecarEvaluateToken` (in `ChioConfig`, `ChioClientOptions` for `@chio-protocol/ai-sdk`, or `ChioMiddlewareOptions` for `@chio-protocol/ai-sdk-middleware`). The SDK sends it as `Authorization: Bearer <token>`. It has no default and the SDK does not read it from the environment; the application passes it in, typically from the `CHIO_SIDECAR_EVALUATE_TOKEN` value the sidecar was started with. When it is unset or blank, evaluate and verify calls fail with `sidecar_evaluate_token_missing` before any request is made. `GET /chio/health` takes no credential.
+
 Use the terms precisely:
 
 - **Advisory evaluation**: `POST /v1/evaluate/advisory` returns `authorization: false`, `authorizationBasis: "advisory_only"`, and an advisory receipt. This is observability, not execution approval.
@@ -182,6 +184,7 @@ interface EvaluateResponse {
 ```ts
 interface ChioConfig {
   sidecarUrl?: string;             // Default: CHIO_SIDECAR_URL env or "http://127.0.0.1:9090"
+  sidecarEvaluateToken?: string;   // Required for evaluate/verify; no default, no env fallback
   config?: string;                 // Path to chio.yaml config file
   identityExtractor?: IdentityExtractor;
   routePatternResolver?: RoutePatternResolver;
@@ -211,6 +214,7 @@ import { ChioSidecarClient } from "@chio-protocol/node-http";
 
 const client = new ChioSidecarClient({
   sidecarUrl: "http://127.0.0.1:9090",
+  sidecarEvaluateToken: evaluateToken,
   timeoutMs: 5000,
 });
 

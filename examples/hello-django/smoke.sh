@@ -19,6 +19,9 @@ CONTROL_URL="http://127.0.0.1:${TRUST_PORT}"
 APP_URL="http://127.0.0.1:${APP_PORT}"
 SIDECAR_URL="http://127.0.0.1:${SIDECAR_PORT}"
 RECEIPT_STORE="${STATE_DIR}/sidecar-receipts.sqlite3"
+# Two distinct sidecar credentials. The app gets the evaluate credential only.
+SIDECAR_CONTROL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+SIDECAR_EVALUATE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 
 cleanup() {
   local code=$?
@@ -48,6 +51,7 @@ TRUSTED_ISSUER_KEY="$(trust_authority_public_key "${CONTROL_URL}" "${SERVICE_TOK
 
 (
   export CHIO_SIDECAR_URL="${SIDECAR_URL}"
+  export CHIO_SIDECAR_EVALUATE_TOKEN="${SIDECAR_EVALUATE_TOKEN}"
   export HELLO_DJANGO_PORT="${APP_PORT}"
   "${EXAMPLE_ROOT}/run.sh"
 ) >"${LOG_DIR}/app.log" 2>&1 &
@@ -57,6 +61,8 @@ wait_for_http "${APP_URL}/healthz"
 
 (
   export CHIO_TRUSTED_ISSUER_KEY="${TRUSTED_ISSUER_KEY}"
+  export CHIO_SIDECAR_CONTROL_TOKEN="${SIDECAR_CONTROL_TOKEN}"
+  export CHIO_SIDECAR_EVALUATE_TOKEN="${SIDECAR_EVALUATE_TOKEN}"
   exec "${CHIO_BIN}" \
     api protect \
     --upstream "${APP_URL}" \

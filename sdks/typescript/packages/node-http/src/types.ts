@@ -204,6 +204,14 @@ export interface ChioConfig {
   sidecarUrl?: string | undefined;
 
   /**
+   * Evaluate credential for the sidecar. Sent as `Authorization: Bearer <token>`
+   * on `POST /chio/evaluate` and `POST /chio/verify`. Required: there is no
+   * default and no environment-variable fallback. When unset or blank, those
+   * calls fail before any request with `sidecar_evaluate_token_missing`.
+   */
+  sidecarEvaluateToken?: string | undefined;
+
+  /**
    * Path to chio.yaml config file. When provided, the sidecar reads
    * route patterns and policies from this file.
    */

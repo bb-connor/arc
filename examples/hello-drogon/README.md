@@ -52,5 +52,11 @@ cmake --build .artifacts/build --target hello_drogon_contract_tests
 ctest --test-dir .artifacts/build --output-on-failure
 ```
 
+The app reads the sidecar evaluate credential from
+`CHIO_SIDECAR_EVALUATE_TOKEN` and passes it to `chio::drogon::Options`.
+`smoke.sh` starts the sidecar with two different credentials
+(`CHIO_SIDECAR_CONTROL_TOKEN` and `CHIO_SIDECAR_EVALUATE_TOKEN`) and gives the
+app the evaluate credential only.
+
 If Drogon is installed outside a default CMake search path, set
 `CMAKE_PREFIX_PATH` before running either script.

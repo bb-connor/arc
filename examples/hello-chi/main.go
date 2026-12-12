@@ -23,7 +23,10 @@ type echoResponse struct {
 }
 
 func main() {
-	handler := protectedHandler(envOrDefault("CHIO_SIDECAR_URL", "http://127.0.0.1:9090"))
+	handler := protectedHandler(
+		envOrDefault("CHIO_SIDECAR_URL", "http://127.0.0.1:9090"),
+		os.Getenv("CHIO_SIDECAR_EVALUATE_TOKEN"),
+	)
 	addr := "127.0.0.1:" + envOrDefault("HELLO_CHI_PORT", "8013")
 	log.Printf("hello-chi listening on http://%s", addr)
 	if err := http.ListenAndServe(addr, handler); err != nil {
@@ -31,10 +34,14 @@ func main() {
 	}
 }
 
-func protectedHandler(sidecarURL string) http.Handler {
+// protectedHandler wraps the router with chio-go-http. evaluateToken is the
+// sidecar evaluate credential; when it is empty every governed request is
+// denied before any sidecar call.
+func protectedHandler(sidecarURL, evaluateToken string) http.Handler {
 	return chio.Protect(
 		newRouter(),
 		chio.WithSidecarURL(sidecarURL),
+		chio.WithSidecarEvaluateToken(evaluateToken),
 	)
 }
 

@@ -7,7 +7,11 @@ internal static class HelloApp
     internal static WebApplication Create(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        builder.Services.AddChioProtection();
+        // The sidecar evaluate credential. The app never holds the sidecar
+        // control token.
+        builder.Services.AddChioProtection(options =>
+            options.SidecarEvaluateToken =
+                Environment.GetEnvironmentVariable("CHIO_SIDECAR_EVALUATE_TOKEN"));
 
         var app = builder.Build();
         app.MapGet("/healthz", HelloEndpoints.Health);

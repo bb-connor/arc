@@ -7,7 +7,8 @@ Chio capability, and routes the outputs:
 * RECEIPT_TAG  -> receipt envelopes (FileSink, newline-delimited).
 * DLQ_TAG      -> deny envelopes (FileSink, newline-delimited).
 
-Run locally (requires ``apache-flink`` installed):
+Run locally (requires ``apache-flink`` installed, and
+``CHIO_SIDECAR_EVALUATE_TOKEN`` set to the sidecar's evaluate credential):
 
     uv pip install 'chio-streaming[flink]'
     python examples/flink_fraud_scoring.py \\
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from typing import Any
 
 from chio_sdk.client import ChioClient
@@ -70,7 +72,10 @@ DLQ_TAG = OutputTag(DLQ_TAG_NAME, Types.PICKLED_BYTE_ARRAY())
 def build_chio_client() -> ChioClient:
     # Workers reconstruct the client inside open(), so connection-pool
     # state does not need to survive cloudpickle.
-    return ChioClient("http://127.0.0.1:9090")
+    return ChioClient(
+        "http://127.0.0.1:9090",
+        evaluate_token=os.environ["CHIO_SIDECAR_EVALUATE_TOKEN"],
+    )
 
 
 def build_dlq_router() -> DLQRouter:

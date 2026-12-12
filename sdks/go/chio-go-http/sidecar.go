@@ -15,21 +15,38 @@ import (
 // localhost sidecar. It sends evaluation requests over HTTP and returns
 // signed receipts.
 type SidecarClient struct {
-	baseURL string
-	client  *http.Client
+	baseURL       string
+	evaluateToken string
+	client        *http.Client
 }
 
-// NewSidecarClient creates a new sidecar client.
-func NewSidecarClient(baseURL string, timeoutSeconds int) *SidecarClient {
+// NewSidecarClient creates a new sidecar client. evaluateToken is the
+// sidecar evaluate credential. It is sent as "Authorization: Bearer <token>"
+// on every evaluate-class call (/chio/evaluate and /chio/verify). When it is
+// empty or blank, those calls fail before any request is made.
+func NewSidecarClient(baseURL string, timeoutSeconds int, evaluateToken string) *SidecarClient {
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = 5
 	}
 	return &SidecarClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL:       strings.TrimRight(baseURL, "/"),
+		evaluateToken: evaluateToken,
 		client: &http.Client{
 			Timeout: time.Duration(timeoutSeconds) * time.Second,
 		},
 	}
+}
+
+// requireEvaluateToken returns a *SidecarError when the evaluate credential
+// is not configured, so that evaluate-class calls fail before any request.
+func (c *SidecarClient) requireEvaluateToken() error {
+	if strings.TrimSpace(c.evaluateToken) == "" {
+		return &SidecarError{
+			Code:    ErrSidecarEvaluateTokenMissing,
+			Message: "sidecar evaluate credential is not configured; set WithSidecarEvaluateToken",
+		}
+	}
+	return nil
 }
 
 // SidecarError represents an error from the Chio sidecar.
@@ -49,6 +66,9 @@ func (e *SidecarError) Error() string {
 // Evaluate sends an HTTP request to the Chio sidecar for evaluation.
 // Returns the verdict, signed receipt, and guard evidence.
 func (c *SidecarClient) Evaluate(ctx context.Context, req ChioHTTPRequest, capabilityToken string) (*EvaluateResponse, error) {
+	if err := c.requireEvaluateToken(); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, &SidecarError{
@@ -66,6 +86,7 @@ func (c *SidecarClient) Evaluate(ctx context.Context, req ChioHTTPRequest, capab
 		}
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+c.evaluateToken)
 	if capabilityToken != "" {
 		httpReq.Header.Set("X-Chio-Capability", capabilityToken)
 	}
@@ -132,6 +153,9 @@ func (c *SidecarClient) Evaluate(ctx context.Context, req ChioHTTPRequest, capab
 
 // VerifyReceipt asks the sidecar to verify a receipt authority result.
 func (c *SidecarClient) VerifyReceipt(ctx context.Context, receipt HTTPReceipt) (VerifyReceiptResponse, error) {
+	if err := c.requireEvaluateToken(); err != nil {
+		return VerifyReceiptResponse{}, err
+	}
 	body, err := json.Marshal(receipt)
 	if err != nil {
 		return VerifyReceiptResponse{}, &SidecarError{
@@ -149,6 +173,7 @@ func (c *SidecarClient) VerifyReceipt(ctx context.Context, receipt HTTPReceipt) 
 		}
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+c.evaluateToken)
 
 	resp, err := c.client.Do(httpReq)
 	if err != nil {

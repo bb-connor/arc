@@ -28,6 +28,7 @@ def test_runtime_restores_full_capability_without_operator_bearer(
     monkeypatch.delenv("CHIO_POLICY_FILE", raising=False)
     monkeypatch.setenv("CHIO_CAPABILITY_ID", token["id"])
     monkeypatch.setenv("CHIO_SIDECAR_CONTROL_TOKEN", "operator-only")
+    monkeypatch.setenv("CHIO_SIDECAR_EVALUATE_TOKEN", "agent-evaluate")
     monkeypatch.setenv("CHIO_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.setattr(cli, "_load_cache", lambda: [{
         "capability_id": token["id"], "signed_capability": token, "revoked": False,
@@ -43,6 +44,7 @@ def test_runtime_restores_full_capability_without_operator_bearer(
     assert handle.signed_capability == token
     assert token["signature"] not in repr(handle)
     assert "control_token" not in constructor_args
+    assert constructor_args["evaluate_token"] == "agent-evaluate"
 
     monkeypatch.setattr(cli, "_load_cache", lambda: [{
         "capability_id": token["id"], "signed_capability": token, "revoked": True,

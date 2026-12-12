@@ -2,6 +2,13 @@
  * Typed blocking HTTP client for the Chio sidecar.
  *
  * Mirrors chio_sdk.client.ChioClient.
+ *
+ * Every POST this client makes goes to an evaluate-class sidecar route
+ * (/v1/evaluate/advisory, /chio/evaluate, /v1/receipts/verify,
+ * /chio/verify). Those routes require the sidecar evaluate credential as
+ * `Authorization: Bearer <sidecarEvaluateToken>`. When sidecarEvaluateToken
+ * is null or blank, those calls throw ChioError before any network call.
+ * /chio/health takes no credential.
  */
 package world.chio.sdk
 
@@ -29,6 +36,7 @@ class ChioClient
     constructor(
         baseUrl: String = SidecarPaths.DEFAULT_BASE_URL,
         private val timeout: Duration = Duration.ofSeconds(5),
+        private val sidecarEvaluateToken: String? = null,
     ) : AutoCloseable,
         ChioClientLike {
         private val base: String = baseUrl.trimEnd('/')
@@ -336,11 +344,28 @@ class ChioClient
             return handleResponse(status, body, path)
         }
 
+        /**
+         * Returns the evaluate credential, or throws before any network call
+         * when sidecarEvaluateToken is not set.
+         */
+        private fun requireEvaluateToken(path: String): String {
+            val token = sidecarEvaluateToken
+            if (token.isNullOrBlank()) {
+                throw ChioError(
+                    "sidecarEvaluateToken is required for POST $path",
+                    ChioErrorCodes.SIDECAR_EVALUATE_TOKEN_MISSING,
+                )
+            }
+            return token
+        }
+
+        /** POST to an evaluate-class route; every caller of this helper is one. */
         private fun postJson(
             path: String,
             body: Any?,
             extraHeaders: Map<String, String> = emptyMap(),
         ): JsonNode {
+            val token = requireEvaluateToken(path)
             val payload = CanonicalJson.writeBytes(body)
             val builder =
                 HttpRequest
@@ -348,6 +373,7 @@ class ChioClient
                     .uri(URI.create("$base$path"))
                     .timeout(timeout)
                     .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer $token")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
             for ((k, v) in extraHeaders) builder.header(k, v)
 

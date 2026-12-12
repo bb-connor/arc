@@ -29,7 +29,8 @@ Targets `net8.0`. Requires a running Chio sidecar (defaults to
 using Backbay.Chio;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddChioProtection();
+builder.Services.AddChioProtection(opts =>
+    opts.SidecarEvaluateToken = evaluateToken); // the sidecar's evaluate credential
 
 var app = builder.Build();
 app.UseChioProtection();
@@ -47,12 +48,13 @@ flow through the pipeline with the receipt id attached to the response.
 `AddChioProtection(Action<ChioMiddlewareOptions>)` accepts a configure
 callback. The available options are:
 
-| Option              | Purpose                                                            |
-| ------------------- | ------------------------------------------------------------------ |
-| `SidecarUrl`        | Sidecar base URL; defaults to `CHIO_SIDECAR_URL` env var.          |
-| `TimeoutSeconds`    | Sidecar HTTP timeout (default `5`).                                |
-| `IdentityExtractor` | Custom caller extraction; defaults to header-based extraction.     |
-| `RouteResolver`     | Map `(method, path)` to a route pattern such as `/pets/{petId}`.   |
+| Option                 | Purpose                                                          |
+| ---------------------- | ---------------------------------------------------------------- |
+| `SidecarUrl`           | Sidecar base URL; defaults to `CHIO_SIDECAR_URL` env var.        |
+| `TimeoutSeconds`       | Sidecar HTTP timeout (default `5`).                              |
+| `SidecarEvaluateToken` | Sidecar evaluate credential. Required; no default.               |
+| `IdentityExtractor`    | Custom caller extraction; defaults to header-based extraction.   |
+| `RouteResolver`        | Map `(method, path)` to a route pattern such as `/pets/{petId}`. |
 
 ```csharp
 builder.Services.AddChioProtection(opts =>
@@ -62,6 +64,20 @@ builder.Services.AddChioProtection(opts =>
         path.StartsWith("/pets/") ? "/pets/{petId}" : path;
 });
 ```
+
+### Sidecar evaluate credential
+
+The sidecar requires its evaluate credential on `POST /chio/evaluate` and
+`POST /chio/verify`. Set `SidecarEvaluateToken` (or pass `evaluateToken`
+to `ChioSidecarClient`); the client sends it as
+`Authorization: Bearer <token>`. It has no default, and the library reads
+no environment variable for it. When it is null or blank,
+`EvaluateAsync` and `VerifyReceiptAsync` throw `ChioSidecarException`
+with code `chio_sidecar_evaluate_token_missing` before any network call,
+so the middleware fails closed with `502`. `/chio/health` takes no
+credential. The sidecar control token is for the trusted tool server and
+operators only; never give it to the middleware. The two values must
+differ.
 
 ## Example
 

@@ -4,6 +4,8 @@ import http from "node:http";
 import { chio, chioErrorHandler } from "../src/index.js";
 import type { EvaluateResponse } from "@chio-protocol/node-http";
 
+const TEST_EVALUATE_TOKEN = "test-evaluate-credential";
+
 // Helper to make HTTP requests to a test server
 async function request(
   server: http.Server,
@@ -187,6 +189,7 @@ describe("chio() middleware", () => {
     app.use(
       chio({
         skip: ["/health", /^\/internal\//],
+        sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
         sidecarUrl: "http://127.0.0.1:1", // Unreachable on purpose
       }),
     );
@@ -210,6 +213,7 @@ describe("chio() middleware", () => {
     const app = express();
     app.use(
       chio({
+        sidecarEvaluateToken: TEST_EVALUATE_TOKEN,
         sidecarUrl: "http://127.0.0.1:1", // Unreachable
         timeoutMs: 500,
       }),
@@ -234,7 +238,7 @@ describe("chio() middleware", () => {
   it("preserves request bodies for downstream Express parsers", async () => {
     const sidecar = await startMockSidecar();
     const app = express();
-    app.use(chio({ sidecarUrl: sidecar.url }));
+    app.use(chio({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url }));
     app.use(express.json());
     app.post("/echo", (req, res) => {
       res.json({
@@ -272,7 +276,7 @@ describe("chio() middleware", () => {
   it("replays buffered bodies for downstream async iteration", async () => {
     const sidecar = await startMockSidecar();
     const app = express();
-    app.use(chio({ sidecarUrl: sidecar.url }));
+    app.use(chio({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url }));
     app.post("/stream", async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
@@ -309,7 +313,7 @@ describe("chio() middleware", () => {
       observed.push({ path: parsed.path, route_pattern: parsed.route_pattern });
     });
     const app = express();
-    const guard = chio({ sidecarUrl: sidecar.url });
+    const guard = chio({ sidecarEvaluateToken: TEST_EVALUATE_TOKEN, sidecarUrl: sidecar.url });
     app.post("/alpha/:id", guard, (_req, res) => res.send("alpha"));
     app.post("/beta/:id", guard, (_req, res) => res.send("beta"));
 

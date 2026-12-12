@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,10 @@ class ChioASGIConfig:
     ----------
     sidecar_url:
         Base URL of the Chio sidecar (default ``http://127.0.0.1:9090``).
+    sidecar_evaluate_token:
+        Evaluate credential the sidecar requires on ``/chio/evaluate`` and
+        ``/chio/verify``. No default: without it every evaluated request fails
+        closed before the sidecar is called.
     timeout:
         Request timeout in seconds for sidecar calls (default 5).
     exclude_paths:
@@ -26,6 +30,7 @@ class ChioASGIConfig:
     """
 
     sidecar_url: str = "http://127.0.0.1:9090"
+    sidecar_evaluate_token: str | None = field(default=None, repr=False)
     timeout: float = 5.0
     exclude_paths: frozenset[str] = frozenset()
     exclude_methods: frozenset[str] = frozenset({"OPTIONS"})

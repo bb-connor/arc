@@ -102,6 +102,12 @@ class ChioActivityInterceptor(Interceptor):
     ``executor`` and ``control_token`` are required: the interceptor is
     the caller executor for ``/v1/caller/start`` and
     ``/v1/caller/report``, which sit behind the sidecar-control bearer.
+
+    ``sidecar_evaluate_token`` is the sidecar's evaluate credential for the
+    ``/v1/evaluate`` reservation. It is used only when the interceptor
+    builds its own client (``chio_client`` is ``None``); an injected client
+    carries its own. Without it every reservation fails closed before the
+    sidecar is called.
     """
 
     def __init__(
@@ -111,6 +117,7 @@ class ChioActivityInterceptor(Interceptor):
         control_token: str,
         chio_client: ChioClientLike | None = None,
         sidecar_url: str = "http://127.0.0.1:9090",
+        sidecar_evaluate_token: str | None = None,
         default_tool_server: str = "",
         activity_tool_server_map: dict[str, str] | None = None,
         receipt_sink: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None,
@@ -131,6 +138,7 @@ class ChioActivityInterceptor(Interceptor):
         self._chio_client = chio_client
         self._owns_client = chio_client is None
         self._sidecar_url = sidecar_url
+        self._sidecar_evaluate_token = sidecar_evaluate_token
         self._default_tool_server = default_tool_server
         self._activity_tool_server_map: dict[str, str] = dict(
             activity_tool_server_map or {}
@@ -237,7 +245,9 @@ class ChioActivityInterceptor(Interceptor):
 
     def _arc(self) -> ChioClientLike:
         if self._chio_client is None:
-            self._chio_client = ChioClient(self._sidecar_url)
+            self._chio_client = ChioClient(
+                self._sidecar_url, evaluate_token=self._sidecar_evaluate_token
+            )
         return self._chio_client
 
     def _tool_server_for(self, info: activity.Info, grant: WorkflowGrant) -> str:
