@@ -191,6 +191,8 @@ pub(crate) const STEPS: &[Step] = &[
             program: "uv",
             args: &[
                 "run",
+                "--python",
+                "3.12",
                 "--with-requirements",
                 "scripts/gen-signing-wrapper-vectors.requirements.txt",
                 "python3",
@@ -203,6 +205,8 @@ pub(crate) const STEPS: &[Step] = &[
             program: "uv",
             args: &[
                 "run",
+                "--python",
+                "3.12",
                 "--with-requirements",
                 "scripts/gen-signing-wrapper-vectors.requirements.txt",
                 "python3",

@@ -285,6 +285,8 @@ def agent_command(script: str, *arguments: str) -> list[str]:
     return [
         "uv",
         "run",
+        "--python",
+        "3.12",
         "--project",
         str(SDK),
         str(EXAMPLE / script),
