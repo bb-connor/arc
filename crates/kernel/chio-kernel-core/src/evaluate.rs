@@ -541,9 +541,9 @@ mod tests {
         attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
         features::AGGREGATE_INVOCATION_BUDGET,
         scope::{ChioScope, Operation, ToolGrant},
-        token::{CapabilityToken, CapabilityTokenBody},
+        token::{CapabilityToken, CapabilityTokenBody, CHIO_CAPABILITY_SCHEMA},
     };
-    use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner};
+    use chio_core_types::crypto::{sign_wrapped, AuthorityRole, KeySet, Keypair, RoleSigner};
 
     fn capability_signer(issuer: &Keypair) -> RoleSigner {
         RoleSigner::new(AuthorityRole::Capability, Shared::new(issuer.clone()))
@@ -586,7 +586,15 @@ mod tests {
         subject: &Keypair,
         parent_capability_id: &str,
     ) -> CapabilityToken {
-        let delegator = Keypair::generate();
+        delegated_by(issuer, subject, parent_capability_id, &Keypair::generate())
+    }
+
+    fn delegated_by(
+        issuer: &Keypair,
+        subject: &Keypair,
+        parent_capability_id: &str,
+        delegator: &Keypair,
+    ) -> CapabilityToken {
         let key = delegator.public_key();
         let scope = delegated_scope();
         let parent_link = match DelegationLink::sign(
@@ -600,7 +608,7 @@ mod tests {
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            &RoleSigner::new(AuthorityRole::Subject, Shared::new(delegator)),
+            &subject_signer(delegator),
         ) {
             Ok(link) => link,
             Err(error) => panic!("failed to sign parent delegation link: {error:?}"),
@@ -623,6 +631,10 @@ mod tests {
             Ok(token) => token,
             Err(error) => panic!("failed to sign delegated capability: {error:?}"),
         }
+    }
+
+    fn subject_signer(key: &Keypair) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Subject, Shared::new(key.clone()))
     }
 
     fn direct_capability(issuer: &Keypair, subject: &Keypair) -> CapabilityToken {
@@ -755,6 +767,179 @@ mod tests {
                 "guard \"error-guard\" error (fail-closed): constraint evaluation failed: projection failure"
             )
         );
+    }
+
+    #[test]
+    fn basic_evaluators_accept_a_connected_plain_delegation() {
+        let issuer = Keypair::generate();
+        let token = delegated_capability(&issuer, &Keypair::generate(), "parent");
+        check_basic_delegation(&issuer, &token, None);
+    }
+
+    // Simulate a trusted issuer that signed a malformed chain outside the
+    // ordinary issuance API. Require a genuine outer signature in every case.
+    fn resign(issuer: &Keypair, token: &mut CapabilityToken) {
+        token.signature = sign_wrapped(
+            &capability_signer(issuer),
+            CHIO_CAPABILITY_SCHEMA,
+            &token.signing_body(),
+        )
+        .expect("sign outer body")
+        .0
+        .signature;
+    }
+
+    fn check_basic_delegation(issuer: &Keypair, token: &CapabilityToken, refusal: Option<&str>) {
+        struct AdmissionGuard {
+            may_run: bool,
+        }
+        impl Guard for AdmissionGuard {
+            fn name(&self) -> &str {
+                "admission-guard"
+            }
+
+            fn evidence_declaration(&self) -> crate::GuardEvidenceDeclaration {
+                crate::GuardEvidenceDeclaration::SAFE
+            }
+
+            fn evaluate(&self, _: &GuardContext<'_>) -> Result<Verdict, KernelCoreError> {
+                assert!(self.may_run, "guard reached before delegation refusal");
+                Ok(Verdict::Allow)
+            }
+        }
+        assert!(token
+            .verify_signature(&issuer.public_key())
+            .expect("outer signature"));
+        let keys = PinnedRoleKeys::pinned(AuthorityRole::Capability, [issuer.public_key()]);
+        let mut call = request();
+        call.agent_id = token.subject.to_hex();
+        assert_eq!(resolve_matched_grant_index(&token.scope, &call), Ok(0));
+        let clock = crate::FixedClock::new(150);
+        let guard = AdmissionGuard {
+            may_run: refusal.is_none(),
+        };
+        let guards: [&dyn Guard; 1] = [&guard];
+        let input = || EvaluateInput {
+            request: &call,
+            capability: token,
+            keys: &keys,
+            clock: &clock,
+            guards: &guards,
+            session_filesystem_roots: None,
+        };
+        let mut budgets = InMemoryBudgetRegistry::new();
+        budgets
+            .register_parent("parent".to_string(), MAX_BUDGET_SHARE_BPS)
+            .expect("register parent");
+        for verdict in [
+            evaluate(input()),
+            evaluate_with_budgets(input(), &mut budgets),
+        ] {
+            if let Some(reason) = refusal {
+                assert!(verdict.is_deny(), "{verdict:?}");
+                assert!(
+                    verdict
+                        .reason
+                        .as_deref()
+                        .is_some_and(|s| s.contains(reason)),
+                    "{verdict:?}"
+                );
+                assert!(verdict.verified.is_none());
+                assert_eq!(verdict.matched_grant_index, None);
+            } else {
+                assert!(verdict.is_allow(), "{verdict:?}");
+                assert_eq!(verdict.matched_grant_index, Some(0));
+            }
+        }
+        let split = budgets.split("parent").expect("registered parent");
+        if refusal.is_some() {
+            assert_eq!(split.child_count(), 0);
+            assert_eq!(split.current_total_child_bps(), Ok(0));
+        } else {
+            assert_eq!(split.child_count(), 1);
+            assert_eq!(
+                split.current_total_child_bps(),
+                Ok(u32::from(MAX_BUDGET_SHARE_BPS))
+            );
+        }
+    }
+
+    #[test]
+    fn basic_evaluators_check_final_subject_and_each_link_before_admission() {
+        let issuer = Keypair::generate();
+        let delegator = Keypair::generate();
+        let valid = delegated_by(&issuer, &Keypair::generate(), "parent", &delegator);
+        let mut wrong = valid.clone();
+        wrong.subject = Keypair::generate().public_key().id();
+        assert_ne!(wrong.subject, wrong.delegation_chain[0].delegatee);
+        resign(&issuer, &mut wrong);
+        check_basic_delegation(&issuer, &wrong, Some("final delegatee does not match"));
+
+        let mut tampered = valid.clone();
+        tampered.delegation_chain[0].timestamp = 99;
+        assert!(!tampered.delegation_chain[0]
+            .verify_signature(&delegator.public_key())
+            .expect("link verdict"));
+        resign(&issuer, &mut tampered);
+        check_basic_delegation(
+            &issuer,
+            &tampered,
+            Some("signature invalid at link index 0"),
+        );
+
+        let mut late = valid;
+        let mut body = late.delegation_chain[0].body();
+        body.timestamp = late.issued_at + 1;
+        late.delegation_chain[0] =
+            DelegationLink::sign(body, &subject_signer(&delegator)).expect("late link");
+        resign(&issuer, &mut late);
+        check_basic_delegation(
+            &issuer,
+            &late,
+            Some("token issuance precedes final delegation link"),
+        );
+    }
+
+    #[test]
+    fn basic_evaluators_refuse_disconnected_but_individually_signed_links() {
+        let issuer = Keypair::generate();
+        let first = Keypair::generate();
+        let second = Keypair::generate();
+        let mut token = delegated_by(&issuer, &Keypair::generate(), "parent", &second);
+        let mut body = token.delegation_chain[0].body();
+        body.capability_id = "earlier-parent".to_string();
+        body.delegator = first.public_key().id();
+        body.delegatee = Keypair::generate().public_key().id();
+        assert_ne!(body.delegatee, second.public_key().id());
+        let link =
+            DelegationLink::sign(body, &subject_signer(&first)).expect("signed earlier link");
+        token.delegation_chain.insert(0, link);
+        token.keys = Some(
+            KeySet::from_untrusted_keys([first.public_key(), second.public_key()])
+                .expect("both delegators"),
+        );
+        resign(&issuer, &mut token);
+        check_basic_delegation(
+            &issuer,
+            &token,
+            Some("link 1 delegator does not match link 0 delegatee"),
+        );
+    }
+
+    #[test]
+    fn basic_evaluators_refuse_an_invoke_only_grant_despite_unrelated_delegate() {
+        let issuer = Keypair::generate();
+        let delegator = Keypair::generate();
+        let mut token = delegated_by(&issuer, &Keypair::generate(), "parent", &delegator);
+        let mut other = grant("srv-b", "other");
+        other.operations.push(Operation::Delegate);
+        token.scope.grants = vec![grant("srv-a", "echo"), other];
+        let mut body = token.delegation_chain[0].body();
+        body.scope_hash = scope_hash(&token.scope).expect("mixed scope");
+        token.delegation_chain[0] =
+            DelegationLink::sign(body, &subject_signer(&delegator)).expect("matching scope");
+        resign(&issuer, &mut token);
+        check_basic_delegation(&issuer, &token, Some("authorizes delegation"));
     }
 
     #[test]

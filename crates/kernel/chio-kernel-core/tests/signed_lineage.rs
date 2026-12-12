@@ -705,3 +705,183 @@ fn signed_lineage_refuses_delegation_from_a_security_bound_parent() -> Result {
     );
     Ok(())
 }
+
+fn verified_lineage(
+    f: &Fixture,
+    parents: &[CapabilityToken],
+    leaf: &CapabilityToken,
+) -> Result<VerifiedCapability> {
+    Ok(verify_with_root(f, parents, leaf, None)?
+        .map_err(|error| format!("valid lineage refused: {error:?}"))?)
+}
+
+#[test]
+fn signed_empty_scope_still_requires_parent_delegation() -> Result {
+    let mut f = fixture()?;
+    for delegate in [true, false] {
+        let mut body = f.root.body();
+        body.scope = scope(&["read"]);
+        if !delegate {
+            body.scope.grants[0].operations = vec![Operation::Invoke];
+        }
+        f.root = CapabilityToken::sign(body, &capability_signer(&f.issuer))?;
+        assert!(f.root.verify_signature(&f.issuer.public_key())?);
+        let empty = issue_child(
+            &f.root,
+            &f.root_key,
+            &f.issuer,
+            f.child.subject,
+            "empty",
+            ChioScope::default(),
+            true,
+        )?;
+        assert!(empty.attenuation_proof.is_some());
+        let parents = std::slice::from_ref(&f.root);
+        if delegate {
+            assert_eq!(verified_lineage(&f, parents, &empty)?.id(), empty.id);
+        } else {
+            assert_eq!(
+                lineage_refusal(&f, parents, &empty, None)?,
+                "signed parent does not grant delegation for the child scope"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_plain_link_rejects_reflected_steps_and_wrong_predecessor_hash() -> Result {
+    let f = fixture()?;
+    let plain = issue_child(
+        &f.root,
+        &f.root_key,
+        &f.issuer,
+        f.child.subject,
+        "plain",
+        f.root.scope.clone(),
+        false,
+    )?;
+    let parents = std::slice::from_ref(&f.root);
+    assert_eq!(verified_lineage(&f, parents, &plain)?.id(), plain.id);
+    let mut declared = plain.delegation_chain[0].body();
+    declared.attenuations.push(Attenuation::ShortenExpiry {
+        new_expires_at: plain.expires_at,
+    });
+    let mut wrong = plain.delegation_chain[0].body();
+    wrong.scope_hash = scope_hash(&f.child.scope)?;
+    assert_ne!(wrong.scope_hash, declared.scope_hash);
+    for (body, expected) in [
+        (declared, "plain delegation link declares attenuation steps"),
+        (
+            wrong,
+            "delegation link scope differs from its signed ancestor scope",
+        ),
+    ] {
+        let mut child = plain.clone();
+        let link = DelegationLink::sign(body, &subject_signer(&f.root_key))?;
+        assert!(link.verify_signature(&f.root_key.public_key())?);
+        child.delegation_chain[0] = link;
+        child.signature = resign(&f.issuer, &child)?;
+        assert!(child.verify_signature(&f.issuer.public_key())?);
+        assert_eq!(lineage_refusal(&f, parents, &child, None)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_leaf_must_honor_its_own_expiry_declaration() -> Result {
+    let f = fixture()?;
+    let mut leaf = f.leaf.clone();
+    assert!(leaf.delegation_chain[1].attenuations.is_empty());
+    leaf.scope_attenuations = Some(vec![Attenuation::ShortenExpiry {
+        new_expires_at: leaf.expires_at - 1,
+    }]);
+    leaf.signature = resign(&f.issuer, &leaf)?;
+    assert!(leaf.verify_signature(&f.issuer.public_key())?);
+    let error = lineage_refusal(&f, &[f.root.clone(), f.child.clone()], &leaf, None)?;
+    assert!(
+        error.contains("declared ShortenExpiry step (249)"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn signed_leaf_cannot_omit_a_reduced_parent_share() -> Result {
+    let f = fixture()?;
+    let parents = [f.root.clone(), f.child.clone()];
+    assert_eq!(f.child.budget_share_bps, Some(1000));
+    assert_eq!(verified_lineage(&f, &parents, &f.leaf)?.id(), f.leaf.id);
+    let mut omitted = f.leaf.clone();
+    omitted.budget_share_bps = None;
+    omitted.signature = resign(&f.issuer, &omitted)?;
+    assert!(omitted.verify_signature(&f.issuer.public_key())?);
+    assert_eq!(
+        lineage_refusal(&f, &parents, &omitted, None)?,
+        "delegated validity or budget share widens its signed parent"
+    );
+    Ok(())
+}
+
+#[test]
+fn signed_delegation_may_end_but_cannot_begin_at_parent_expiry() -> Result {
+    let f = fixture()?;
+    // Keep both starts inside the skew allowance at now=150. Each child
+    // lives one second and its link is signed at precisely its issuance.
+    let mut parent = f.child.clone();
+    parent.expires_at = 160;
+    parent.signature = resign(&f.issuer, &parent)?;
+    assert!(parent.verify_signature(&f.issuer.public_key())?);
+    let parents = [f.root.clone(), parent];
+    for issued_at in [159, 160] {
+        let mut leaf = f.leaf.clone();
+        leaf.issued_at = issued_at;
+        leaf.expires_at = issued_at + 1;
+        let mut body = leaf.delegation_chain[1].body();
+        body.timestamp = issued_at;
+        let link = DelegationLink::sign(body, &subject_signer(&f.child_key))?;
+        assert!(link.verify_signature(&f.child_key.public_key())?);
+        leaf.delegation_chain[1] = link;
+        leaf.signature = resign(&f.issuer, &leaf)?;
+        assert!(leaf.verify_signature(&f.issuer.public_key())?);
+        if issued_at == 159 {
+            assert_eq!(verified_lineage(&f, &parents, &leaf)?.id(), leaf.id);
+        } else {
+            assert_eq!(
+                lineage_refusal(&f, &parents, &leaf, None)?,
+                "delegated validity or budget share widens its signed parent"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_ancestor_identity_and_window_are_checked_after_issuer_authentication() -> Result {
+    use chio_core_types::crypto::verify_wrapped;
+
+    let f = fixture()?;
+    for (id, issued_at, expires_at, expected) in [
+        ("root", 160, 160, "capability issuance must precede expiry"),
+        ("root", 160, 155, "capability issuance must precede expiry"),
+        ("", 100, 300, "capability id must not be empty"),
+    ] {
+        let mut parent = f.root.clone();
+        parent.id = id.into();
+        parent.issued_at = issued_at;
+        parent.expires_at = expires_at;
+        assert!(matches!(
+            verify_with_root(&f, std::slice::from_ref(&parent), &f.child, None)?,
+            Err(CapabilityError::InvalidSignature)
+        ));
+        parent.signature = resign(&f.issuer, &parent)?;
+        verify_wrapped(
+            &f.issuer.public_key(),
+            CHIO_CAPABILITY_SCHEMA,
+            &parent.signing_body(),
+            &parent.signature,
+        )?;
+        assert_eq!(lineage_refusal(&f, &[parent], &f.child, None)?, expected);
+    }
+    Ok(())
+}

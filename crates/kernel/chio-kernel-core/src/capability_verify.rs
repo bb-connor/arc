@@ -203,9 +203,9 @@ impl From<BudgetSplitError> for CapabilityError {
 
 /// Verify the signature, issuer trust, and time-bounds of a capability token.
 ///
-/// Returns a [`VerifiedCapability`] when all three checks succeed. Delegation
-/// chain validation, revocation lookup, and subject-binding checks are the
-/// caller's responsibility (see module docs).
+/// Ordinary delegation also checks the signed links and grant coverage.
+/// Independent scope pins and signed ancestry are checked by the full
+/// verifier. Revocation lookup and subject binding remain caller duties.
 ///
 /// This wrapper uses a [`NoopBudgetRegistry`] internally; callers that need
 /// sibling-sum budget enforcement must use [`verify_capability_with_budgets`]
@@ -240,6 +240,7 @@ pub fn verify_capability_with_budgets(
 ) -> Result<VerifiedCapability, CapabilityError> {
     let BaseVerification { verified, .. } =
         verify_capability_base(token, keys, clock, false, false)?;
+    verify_local_delegation(token)?;
     admit_delegated_budget(&verified, budgets)?;
     Ok(verified)
 }
@@ -291,16 +292,14 @@ fn verify_capability_base(
     aggregate_budget_enabled: bool,
     cumulative_approval_enabled: bool,
 ) -> Result<BaseVerification, CapabilityError> {
-    // Issuer trust check, by role, before any other work. The full kernel
-    // also trusts its own key and the keys of the capability authority; the
-    // resolver must enroll every key the caller trusts for `Capability`.
+    // Resolve only the Capability role, before checking negotiated features.
     let issuer_key = resolve_issuer(token, keys)?;
     if !aggregate_budget_enabled && token_uses_aggregate_budget(token) {
         return Err(CapabilityError::AttenuationViolation(
             "aggregate_invocation_budget was not negotiated".to_string(),
         ));
     }
-    if !cumulative_approval_enabled && token.scope.has_cumulative_approval() {
+    if !cumulative_approval_enabled && token_uses_cumulative_approval(token) {
         return Err(CapabilityError::AttenuationViolation(
             "cumulative_approval_budget was not negotiated".to_string(),
         ));
@@ -412,6 +411,7 @@ pub fn verify_capability_with_negotiation(
     )?;
     verify_negotiated_aggregate_budget(token, &issuer_key, aggregate_budget_enabled, None)?;
     verify_negotiated_cumulative_approval(token, &issuer_key, cumulative_approval_enabled, None)?;
+    verify_local_delegation(token)?;
     let mut budgets = NoopBudgetRegistry;
     admit_delegated_budget(&verified, &mut budgets)?;
     Ok(verified)
@@ -595,6 +595,11 @@ pub fn verify_capability_full_with_evidence(
     // single hop. Require the full ordered evidence for recursive narrowing.
     let lineage = match (ancestors, token.delegation_chain.as_slice(), direct_root) {
         ([], [_], Some(root)) => core::slice::from_ref(root),
+        ([], _, Some(_)) => {
+            return Err(CapabilityError::AttenuationViolation(
+                "unused direct root evidence".to_string(),
+            ));
+        }
         _ => ancestors,
     };
     if lineage.is_empty() {
@@ -616,6 +621,18 @@ fn validate_peer_capabilities(peer: &CapabilityNegotiation) -> Result<(), Capabi
             "invalid capability negotiation profile: {error}"
         ))
     })
+}
+
+fn token_uses_cumulative_approval(token: &CapabilityToken) -> bool {
+    token.scope.has_cumulative_approval()
+        || token
+            .delegation_chain
+            .iter()
+            .any(|link| link.cumulative_approval.is_some())
+        || token
+            .attenuation_proof
+            .as_ref()
+            .is_some_and(|proof| proof.normalized_subset_proof.cumulative_approval.is_some())
 }
 
 fn token_uses_aggregate_budget(token: &CapabilityToken) -> bool {
@@ -663,8 +680,8 @@ fn verify_negotiated_cumulative_approval(
     direct_root: Option<&CapabilityToken>,
 ) -> Result<(), CapabilityError> {
     if !enabled {
-        if token.scope.has_cumulative_approval()
-            || direct_root.is_some_and(|root| root.scope.has_cumulative_approval())
+        if token_uses_cumulative_approval(token)
+            || direct_root.is_some_and(token_uses_cumulative_approval)
         {
             return Err(CapabilityError::AttenuationViolation(
                 "cumulative_approval_budget was not negotiated".to_string(),
@@ -688,6 +705,15 @@ fn map_optional_feature_error(error: CoreError) -> CapabilityError {
         | CoreError::ScopeMismatch { reason } => CapabilityError::AttenuationViolation(reason),
         other => CapabilityError::Internal(other.to_string()),
     }
+}
+
+fn verify_local_delegation(token: &CapabilityToken) -> Result<(), CapabilityError> {
+    if token.requires_chain_binding() || !token.delegation_chain.is_empty() {
+        token
+            .validate_ordinary_delegation()
+            .map_err(map_optional_feature_error)?;
+    }
+    Ok(())
 }
 
 fn verify_delegation_chain_shape(token: &CapabilityToken) -> Result<(), CapabilityError> {

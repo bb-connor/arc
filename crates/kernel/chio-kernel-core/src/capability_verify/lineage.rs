@@ -109,6 +109,9 @@ pub(super) fn verify_signed_lineage(
                 "delegated validity or budget share widens its signed parent",
             ));
         }
+        if !child.requires_chain_binding() && !link.attenuations.is_empty() {
+            return Err(invalid("plain delegation link declares attenuation steps"));
+        }
         child
             .validate_hop_declarations(parent)
             .map_err(map_optional_feature_error)?;
@@ -150,25 +153,29 @@ fn verify_ordinary_transition(
         ));
     }
     validate_attenuation(&parent.scope, &child.scope).map_err(map_optional_feature_error)?;
-    if child.scope.grants.iter().any(|grant| {
-        !parent
-            .scope
-            .grants
-            .iter()
-            .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
-    }) || child.scope.resource_grants.iter().any(|grant| {
-        !parent
-            .scope
-            .resource_grants
-            .iter()
-            .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
-    }) || child.scope.prompt_grants.iter().any(|grant| {
-        !parent
-            .scope
-            .prompt_grants
-            .iter()
-            .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
-    }) {
+    if !parent.scope.authorizes_delegation()
+        || child.scope.grants.iter().any(|grant| {
+            !parent
+                .scope
+                .grants
+                .iter()
+                .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
+        })
+        || child.scope.resource_grants.iter().any(|grant| {
+            !parent
+                .scope
+                .resource_grants
+                .iter()
+                .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
+        })
+        || child.scope.prompt_grants.iter().any(|grant| {
+            !parent
+                .scope
+                .prompt_grants
+                .iter()
+                .any(|p| p.operations.contains(&Operation::Delegate) && grant.is_subset_of(p))
+        })
+    {
         return Err(invalid(
             "signed parent does not grant delegation for the child scope",
         ));
