@@ -32,6 +32,14 @@ W4C verified [draft #2094](https://github.com/bb-connor/arc/pull/2094) at `4f045
 - Both files pass rustfmt and the size checks without exceptions at 993 and 239 lines. Only this root exemption was removed. Isolated expirations fall from 41 to 40. Applying the same removal to the #2091 + #2093 checker at `bc94789103` leaves 85 entries and exactly 38 expirations. W4C matched all 38 to the lead's combined archive log. **Hygiene still fails with exit 1.**
 - W4D reports 25 passed and zero ignored on the exact draft, exit 0. Require integrated evidence.
 
+### Combined review of 14 drafts through #2121, 03:44 ET
+
+W4C matched the 14 draft heads in section 4 to their remote branches and compared their allowlists with the base at `2949907fc5`. The combined rehearsal removes exactly 17 distinct exceptions. All 71 surviving entries retain their original limits and dates. The hygiene check still exits 1 with 24 expired entries, down from 41. The other 23 targets in this card expire on December 31. This leaves **47 of 64 targets** outside the reviewed drafts.
+
+The three drafts covering two paths each are #2107, #2110 and #2111. The latter two share test support or build inputs across crates. Count each draft once. The #2109 review applies only to `254709af57`, which restores parent access to `entries` for the Linux tests.
+
+Before integration, preserve the root recovery selector in #2117, the four trust inventory references and scheduler lease selector in #2118, the shared threshold fixture in #2119 and the root `full_evidence_bundle_verifies_the_required_facets` selector for `manifest.finding.bond_backed` in #2121. Recompute proof inputs on the combined tree. The result column records static review of the draft heads. Crate tests and the integrated gate remain separate acceptance checks.
+
 ## 2. Change, per file
 
 - **Split by `mod` with `#[path]`**, which keeps privacy boundaries and `cargo fmt`. Never use new `include!` fragments, and remove existing ones where the split allows.
@@ -56,12 +64,12 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/platform/chio-http-session/src/lib.rs` | 1103 / 0 | chio-http-session | 2026-10-31 | no | [Draft #2091](https://github.com/bb-connor/arc/pull/2091), move verified at `7ba01d6d98`, W4D reports 22 passed |
 | `crates/products/chio-proof-room/src/lib.rs` | 1170 / 0 | chio-proof-room | 2026-10-31 | no | [Draft #2093](https://github.com/bb-connor/arc/pull/2093), move verified at `e151aa7d4a`, W4D reports 135 passed and 1 ignored |
 | `crates/platform/chio-risk-comptroller/src/lib.rs` | 1327 / 0 | chio-risk-comptroller | 2026-10-31 | no | [Draft #2094](https://github.com/bb-connor/arc/pull/2094), move verified at `4f045ea7b2`, W4D reports 25 passed |
-| `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | pending |
-| `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | pending |
-| `crates/platform/chio-agent-web-interop/src/lib.rs` | 1425 / 1 | chio-agent-web-interop | 2026-10-31 | no | pending |
+| `crates/trust/chio-selective-disclosure/src/lib.rs` | 1346 / 0 | chio-selective-disclosure | 2026-10-31 | no | [Draft #2104](https://github.com/bb-connor/arc/pull/2104), removal verified at `d17bf08b22` |
+| `crates/platform/chio-manifest/src/lib.rs` | 1385 / 1 | chio-manifest | 2026-10-31 | no | [Draft #2105](https://github.com/bb-connor/arc/pull/2105), removal verified at `e9ad9ddb79` |
+| `crates/platform/chio-agent-web-interop/src/lib.rs` | 1425 / 1 | chio-agent-web-interop | 2026-10-31 | no | [Draft #2107](https://github.com/bb-connor/arc/pull/2107), removal verified at `25a59fb081` |
 | `crates/trust/chio-reputation/src/lib.rs` | 1718 / 5 | chio-reputation | 2026-10-31 | no | pending |
-| `crates/security/chio-cage/src/lib.rs` | 1975 / 0 | chio-cage | 2026-10-31 | no | pending |
-| `crates/economy/chio-settle/src/channel/tests/support.rs` | 2030 / 0 | chio-settle | 2026-10-31 | no | pending |
+| `crates/security/chio-cage/src/lib.rs` | 1975 / 0 | chio-cage | 2026-10-31 | no | [Draft #2109](https://github.com/bb-connor/arc/pull/2109), removal verified at `254709af57` |
+| `crates/economy/chio-settle/src/channel/tests/support.rs` | 2030 / 0 | chio-settle | 2026-10-31 | no | [Draft #2108](https://github.com/bb-connor/arc/pull/2108), removal verified at `71122123fa` |
 | `crates/economy/chio-credit/src/obligation/credit_admission.rs` | 2042 / 0 | chio-credit | 2026-10-31 | no | pending |
 | `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | pending |
 | `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | pending |
@@ -69,17 +77,17 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | pending |
 | `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | pending |
 | `crates/platform/chio-control-plane/src/trust_control/capital_and_liability/liability.rs` | 2131 / 0 | chio-control-plane | 2026-11-30 | no | pending |
-| `crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs` | 2143 / 1 | chio-agent-web-interop | 2026-11-30 | no | pending |
+| `crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs` | 2143 / 1 | chio-agent-web-interop | 2026-11-30 | no | [Draft #2107](https://github.com/bb-connor/arc/pull/2107), removal verified at `25a59fb081` |
 | `crates/security/chio-keyring/src/sqlite.rs` | 2159 / 2 | chio-keyring | 2026-11-30 | yes | pending |
 | `crates/security/chio-quarantine/src/executor.rs` | 2168 / 1 | chio-quarantine | 2026-11-30 | no | pending |
 | `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | pending |
 | `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | pending |
-| `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | pending |
+| `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2121](https://github.com/bb-connor/arc/pull/2121), removal verified at `b4f7ca0e95` |
 | `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | pending |
 | `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
 | `crates/platform/chio-store-sqlite/src/finding_market_store.rs` | 2287 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
 | `crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs` | 2322 / 0 | chio-transaction-passport | 2026-11-30 | no | pending |
-| `crates/platform/chio-store-sqlite/tests/response_dispatch.rs` | 2332 / 1 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/tests/response_dispatch.rs` | 2332 / 1 | chio-store-sqlite | 2026-11-30 | no | [Draft #2118](https://github.com/bb-connor/arc/pull/2118), removal verified at `5e2bd4bdc8` |
 | `crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs` | 2372 / 2 | chio-store-sqlite | 2026-11-30 | no | pending |
 | `crates/economy/chio-settle/src/evm/tests.rs` | 2380 / 0 | chio-settle | 2026-11-30 | no | pending |
 | `crates/economy/chio-market/src/tests.rs` | 2387 / 0 | chio-market | 2026-11-30 | no | pending |
@@ -109,12 +117,12 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/economy/chio-credit/src/lib.rs` | base / 1 | chio-credit | 2026-10-31 | yes | pending |
 | `crates/guards/chio-policy/src/evaluate.rs` | base / 4 | chio-policy | 2026-12-31 | no | pending |
 | `crates/kernel/chio-kernel/src/budget_store.rs` | base / 1 | chio-kernel | 2026-10-31 | no | pending |
-| `crates/platform/chio-store-sqlite/src/budget_store/composite/caller_resume_tests.rs` | base / 1 | chio-store-sqlite | 2026-10-31 | no | pending |
-| `crates/products/chio-cli/build.rs` | base / 1 | chio-cli | 2026-10-31 | no | pending |
-| `crates/products/chio-proof-room/build.rs` | base / 1 | chio-proof-room | 2026-10-31 | no | pending |
-| `crates/protocol/chio-cross-protocol/src/tests.rs` | base / 1 | chio-cross-protocol | 2026-10-31 | no | pending |
-| `crates/protocol/chio-mcp-edge/src/runtime/runtime_tests/authorization.rs` | base / 1 | chio-mcp-edge | 2026-10-31 | no | pending |
-| `crates/security/chio-quarantine/tests/state_machine.rs` | base / 1 | chio-quarantine | 2026-10-31 | no | pending |
+| `crates/platform/chio-store-sqlite/src/budget_store/composite/caller_resume_tests.rs` | base / 1 | chio-store-sqlite | 2026-10-31 | no | [Draft #2119](https://github.com/bb-connor/arc/pull/2119), removal verified at `00653a32f1` |
+| `crates/products/chio-cli/build.rs` | base / 1 | chio-cli | 2026-10-31 | no | [Draft #2111](https://github.com/bb-connor/arc/pull/2111), removal verified at `db2d81912a` |
+| `crates/products/chio-proof-room/build.rs` | base / 1 | chio-proof-room | 2026-10-31 | no | [Draft #2111](https://github.com/bb-connor/arc/pull/2111), removal verified at `db2d81912a` |
+| `crates/protocol/chio-cross-protocol/src/tests.rs` | base / 1 | chio-cross-protocol | 2026-10-31 | no | [Draft #2110](https://github.com/bb-connor/arc/pull/2110), removal verified at `6d5d139707` |
+| `crates/protocol/chio-mcp-edge/src/runtime/runtime_tests/authorization.rs` | base / 1 | chio-mcp-edge | 2026-10-31 | no | [Draft #2110](https://github.com/bb-connor/arc/pull/2110), removal verified at `6d5d139707` |
+| `crates/security/chio-quarantine/tests/state_machine.rs` | base / 1 | chio-quarantine | 2026-10-31 | no | [Draft #2117](https://github.com/bb-connor/arc/pull/2117), removal verified at `2ab749b04f` |
 | `crates/tooling/chio-conformance/tests/active_defense.rs` | base / 1 | chio-conformance | 2026-10-31 | no | pending |
 | `formal/rust-verification/creusot-core/src/lib.rs` | base / 1 | chio-creusot-core-contracts | 2026-10-31 | yes | pending |
 
