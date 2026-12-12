@@ -147,9 +147,11 @@ and returns no key.
 
 The document contains:
 
-- `@context`. `TODO(pq-code)`: the context is being settled: DID 1.1 if its
-  context defines `JsonWebKey`, otherwise `https://www.w3.org/ns/did/v1`
-  with the Controlled Identifiers (`cid/v1`) context.
+- `@context`, exactly `["https://www.w3.org/ns/did/v1",
+  "https://www.w3.org/ns/cid/v1"]`. The `cid/v1` context defines
+  `JsonWebKey` and a protected, scoped `publicKeyJwk`. Both contexts are
+  protected, and the terms they share are defined identically. The reader
+  accepts this array and no other value.
 - `id`, the DID.
 - exactly one `verificationMethod` entry for the ML-DSA-87 key.
 - `authentication` referencing that entry.
