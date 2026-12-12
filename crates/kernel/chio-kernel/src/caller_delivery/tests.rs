@@ -447,7 +447,7 @@ fn temporal_golden() -> TestResult<String> {
             "kernel_key": fixture.kernel.public_key(),
         }))?;
     let receipt = chio_core::receipt::body::ChioReceipt::sign(body, &fixture.kernel)?;
-    let golden = serde_json::json!({
+    let mut golden = serde_json::json!({
         "authorization": authorization,
         "authorization_body_canonical":
             String::from_utf8(canonical_json_bytes(&authorization.authorization)?)?,
@@ -462,6 +462,9 @@ fn temporal_golden() -> TestResult<String> {
         "report": report,
         "report_body_canonical": String::from_utf8(canonical_json_bytes(&report.report)?)?,
     });
+    // Workspace feature unification can enable serde_json preserve_order.
+    // Keep the fixture byte-stable without changing the signed payloads.
+    golden.sort_all_objects();
     Ok(format!("{}\n", serde_json::to_string_pretty(&golden)?))
 }
 
