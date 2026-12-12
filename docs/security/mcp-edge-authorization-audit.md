@@ -93,10 +93,32 @@ package's unit-test target.
 | RS-21 | The MCP server MUST NOT pass through the token it received; it MUST NOT accept or transit other tokens. | The verified token becomes a `SessionAuthContext` holding claims and a SHA-256 fingerprint. Tool calls reach the wrapped server as kernel-mediated JSON-RPC over stdio; no code path forwards `Authorization`. | `chio-cli mcp_serve_http token_passthrough::mcp_serve_http_wrapped_server_never_observes_inbound_bearer` (the wrapped server records its environment, argv and every received message; neither the token, its signature nor its fingerprint appears); `chio-mcp-remote lib tests::bearer_verifier::jwt_bearer_verifier_builds_oauth_session_auth_context` | PASS |
 | RS-22 | Edge credentials do not reach the wrapped MCP server process. | `chio-mcp-adapter` `transport/utils.rs` `remove_chio_auth_env` strips `CHIO_AUTH_ENV_VARS` from the child environment | `chio-mcp-adapter lib transport::tests::stdio_transport_child_env_removes_chio_auth_tokens` | PASS |
 | RS-23 | Servers MUST store tokens securely (OAuth 2.1 section 7.1). | Session records and resume records keep `token_fingerprint`, never the token | `chio-mcp-remote lib tests::remote_session_auth_context_uses_static_bearer_fingerprint_and_origin`; `chio-mcp-remote lib tests::bearer_verifier::jwt_bearer_verifier_builds_oauth_session_auth_context` | PASS |
-| RS-24 | Token theft resistance: sender-constrained tokens are bound to the presenting TLS identity; DPoP-bound tokens and presented DPoP proofs are refused, never admitted as bearers. | `sender_constraint.rs` `validate_sender_constraint`; `cnf` binding in both verifiers | `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_refuses_dpop_sender_constraint`; `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_enforces_mtls_and_attestation_bound_sender_constraint`; `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_rejects_attestation_bound_sender_without_mtls` | PASS |
+| RS-24 | Token theft resistance: sender-constrained tokens are bound to the presenting TLS identity; DPoP-bound tokens and presented DPoP proofs are refused, never admitted as bearers. | `sender_constraint.rs` `validate_sender_constraint`; `cnf` binding in both verifiers; a proxy-asserted thumbprint is admitted only with `--trusted-proxy-mtls-thumbprints` (see below) | `chio-mcp-remote lib transport_identity::tests::proxy_thumbprint_is_refused_without_the_option`; `chio-mcp-remote lib transport_identity::tests::mtls_bound_token_is_refused_without_the_option`; `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_refuses_dpop_sender_constraint`; `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_enforces_mtls_and_attestation_bound_sender_constraint`; `chio-cli mcp_auth_server mcp_serve_http_local_auth_server_rejects_attestation_bound_sender_without_mtls` | PASS |
 | RS-25 | A session accepts only the authenticated context that created it; a different principal on the same session is `403`. | `bearer_auth.rs` `validate_session_auth_context` | `chio-mcp-remote lib hosted_tests::error_contract::hosted_mcp_rejects_expired_or_mismatched_auth_during_session_reuse_without_panicking`; `chio-cli mcp_serve_http mcp_serve_http_rejects_session_reuse_when_authenticated_principal_changes`; `chio-cli mcp_serve_http mcp_serve_http_dedicated_jwt_sessions_require_exact_bearer_continuity_and_separate_admin_token` | PASS |
 | RS-26 | The session credential and the administrative credential are distinct. | `admin_bearer_token`, `build_remote_auth_mode` | `chio-mcp-remote lib tests::jwt_remote_auth_requires_separate_admin_token`; `chio-mcp-remote lib tests::bearer_edge_requires_a_dedicated_admin_token`; `chio-mcp-remote lib hosted_tests::auth_flows::hosted_mcp_accepts_static_bearer_and_rejects_invalid_token` | PASS |
 | RS-27 | Error responses do not echo token or request input. | `oauth_error.rs` `OAuthRejection` keeps detail in a response extension; the wire body carries a registered code | `chio-mcp-remote lib tests::oauth_error_extensions_preserve_domain_context_with_redacted_wire_body` | PASS |
+
+#### Proxy-asserted mTLS thumbprints (RS-24)
+
+The edge does not terminate client certificates itself. An mTLS-bound token
+(`cnf` `x5t#S256`) is checked against a thumbprint that a trusted proxy writes
+in `x-chio-mtls-thumbprint-sha256`. That is a weaker statement than a
+certificate the edge verified, so it needs its own operator option.
+`--trusted-proxy-peer` and `--trusted-proxy-token-file` alone let the proxy
+assert a runtime attestation digest only. A request from the trusted proxy
+that carries the thumbprint header is refused with
+`urn:chio:error:transport:untrusted-proxy`, the same code as a request from a
+party that is not the proxy. Without the thumbprint header no transport
+thumbprint exists, so every mTLS-bound token is refused.
+
+`--trusted-proxy-mtls-thumbprints` (off by default) admits the header. The
+edge logs a warning at startup when it is on. The operator must then
+guarantee two things: the proxy overwrites `x-chio-proxy-authorization`,
+`x-chio-mtls-thumbprint-sha256` and `x-chio-runtime-attestation-sha256` on
+every request, and the proxy is the only party that can reach the edge from
+its socket address. The option is part of the trusted proxy fingerprint in the
+session resume contract, so a session started under one setting does not
+resume under the other.
 
 ### Communication security
 

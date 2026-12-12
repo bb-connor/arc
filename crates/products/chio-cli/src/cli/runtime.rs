@@ -1255,6 +1255,7 @@ pub(crate) fn cmd_mcp_serve_http(
     listen: SocketAddr,
     trusted_proxy_peers: &[std::net::IpAddr],
     trusted_proxy_token_file: Option<&Path>,
+    trusted_proxy_mtls_thumbprints: bool,
     auth_token: Option<&str>,
     auth_jwt_public_key: Option<&str>,
     auth_jwt_discovery_url: Option<&str>,
@@ -1331,7 +1332,11 @@ pub(crate) fn cmd_mcp_serve_http(
         transport,
         trusted_proxy: trusted_proxy_token_file
             .map(|path| {
-                remote_mcp::TrustedProxyConfig::from_token_file(trusted_proxy_peers.to_vec(), path)
+                remote_mcp::TrustedProxyConfig::from_token_file(
+                    trusted_proxy_peers.to_vec(),
+                    path,
+                    trusted_proxy_mtls_thumbprints,
+                )
             })
             .transpose()?,
         approval: approval_config

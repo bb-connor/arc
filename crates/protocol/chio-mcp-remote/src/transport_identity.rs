@@ -1,4 +1,10 @@
 //! Explicit trust in a sanitizing proxy, bound to both its socket peer and a dedicated secret.
+//!
+//! An authenticated proxy may assert a runtime attestation digest. It may assert a client
+//! certificate thumbprint only when the operator also enables `mtls_thumbprints`
+//! (`--trusted-proxy-mtls-thumbprints`). Without that option a proxy request that carries the
+//! thumbprint header is refused. With it, mTLS-bound tokens are checked against a value the
+//! proxy wrote, not against a certificate this process verified, and startup logs a warning.
 use crate::{
     CliError, RemoteServeHttpConfig, CHIO_MTLS_THUMBPRINT_HEADER, CHIO_RUNTIME_ATTESTATION_HEADER,
 };
@@ -21,24 +27,35 @@ const MAX_IDENTITY_BYTES: usize = 256;
 pub struct TrustedProxyConfig {
     peers: BTreeSet<IpAddr>,
     secret: Arc<Zeroizing<Vec<u8>>>,
+    mtls_thumbprints: bool,
 }
 impl std::fmt::Debug for TrustedProxyConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TrustedProxyConfig")
             .field("peers", &self.peers)
+            .field("mtls_thumbprints", &self.mtls_thumbprints)
             .finish_non_exhaustive()
     }
 }
 impl TrustedProxyConfig {
     /// Read a dedicated private token file using the same bounded custody checks as signing keys.
-    pub fn from_token_file(peers: Vec<IpAddr>, path: &Path) -> Result<Self, CliError> {
+    /// `mtls_thumbprints` admits the proxy's client certificate thumbprint header.
+    pub fn from_token_file(
+        peers: Vec<IpAddr>,
+        path: &Path,
+        mtls_thumbprints: bool,
+    ) -> Result<Self, CliError> {
         let mut secret = chio_control_plane::read_private_signing_custody(path, 513)?;
         if secret.last() == Some(&b'\n') {
             secret.pop();
         }
-        Self::new(peers, secret)
+        Self::new(peers, secret, mtls_thumbprints)
     }
-    fn new(peers: Vec<IpAddr>, secret: Zeroizing<Vec<u8>>) -> Result<Self, CliError> {
+    fn new(
+        peers: Vec<IpAddr>,
+        secret: Zeroizing<Vec<u8>>,
+        mtls_thumbprints: bool,
+    ) -> Result<Self, CliError> {
         if peers.is_empty()
             || peers.iter().any(IpAddr::is_unspecified)
             || !(32..=512).contains(&secret.len())
@@ -52,6 +69,7 @@ impl TrustedProxyConfig {
         Ok(Self {
             peers: peers.into_iter().collect(),
             secret: Arc::new(secret),
+            mtls_thumbprints,
         })
     }
     pub(crate) fn validate_separation(
@@ -78,7 +96,17 @@ impl TrustedProxyConfig {
         Ok(())
     }
     pub(crate) fn fingerprint(&self) -> serde_json::Value {
-        serde_json::json!({"peers":self.peers,"credential_sha256":crate::sha256_hex(self.secret.as_slice())})
+        serde_json::json!({
+            "peers": self.peers,
+            "credential_sha256": crate::sha256_hex(self.secret.as_slice()),
+            "mtls_thumbprints": self.mtls_thumbprints,
+        })
+    }
+    /// Startup warning text when proxy-asserted client certificate thumbprints are admitted.
+    pub(crate) fn thumbprint_warning(&self) -> Option<&'static str> {
+        self.mtls_thumbprints.then_some(
+            "--trusted-proxy-mtls-thumbprints is on: client certificate thumbprints are taken from a header the trusted proxy sets, not from a certificate this process verified",
+        )
     }
     fn authenticate(&self, request: &Request) -> Result<TransportIdentity, ProxyRejection> {
         let peer = request
@@ -93,13 +121,16 @@ impl TrustedProxyConfig {
         if !bool::from(self.secret.as_slice().ct_eq(token.as_bytes())) {
             return Err(ProxyRejection::Untrusted);
         }
+        let mtls = single_header(
+            request.headers(),
+            CHIO_MTLS_THUMBPRINT_HEADER,
+            MAX_IDENTITY_BYTES,
+        )?;
+        if mtls.is_some() && !self.mtls_thumbprints {
+            return Err(ProxyRejection::Untrusted);
+        }
         Ok(TransportIdentity {
-            mtls: single_header(
-                request.headers(),
-                CHIO_MTLS_THUMBPRINT_HEADER,
-                MAX_IDENTITY_BYTES,
-            )?
-            .map(str::to_owned),
+            mtls: mtls.map(str::to_owned),
             attestation: single_header(
                 request.headers(),
                 CHIO_RUNTIME_ATTESTATION_HEADER,
