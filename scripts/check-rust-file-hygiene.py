@@ -281,11 +281,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "trust-control cluster and reports surface with mixed-version revocation cursor coverage; capped to current size until split",
         max_lines=2_605,
     ),
-    "crates/economy/chio-web3/src/settlement_proof.rs": allow(
-        "2026-11-30",
-        "web3 settlement proof surface; capped to current size until split",
-        max_lines=2_053,
-    ),
     "crates/platform/chio-http-session/src/lib.rs": allow(
         "2026-10-31",
         "shared HTTP session crate root; capped to current size until split",
