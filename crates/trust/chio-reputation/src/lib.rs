@@ -77,12 +77,28 @@ fn receipt_authority_valid(receipt: &ChioReceipt, config: &ReputationConfig) -> 
     receipt_integrity_valid(receipt, config) && receipt.is_allowed()
 }
 
+mod compare;
 mod input;
-include!("model.rs");
-include!("score.rs");
-include!("compare.rs");
-include!("issuance.rs");
-include!("tests.rs");
+mod issuance;
+mod model;
+mod score;
+
+#[cfg(test)]
+mod imported_trust_tests;
+#[cfg(test)]
+mod tests;
+
+pub use compare::build_imported_reputation_signal;
+pub use model::{
+    BoundaryPressureMetrics, BudgetUsageRecord, CapabilityLineageRecord,
+    CapabilityLineageScopeJsonInput, DelegationHygieneMetrics, HistoryDepthMetrics,
+    ImportedIssuerIdentity, ImportedReputationProvenance, ImportedReputationSignal,
+    ImportedTrustMode, ImportedTrustPolicy, IncidentCorrelationMetrics, IncidentRecord,
+    LeastPrivilegeMetrics, LocalReputationCorpus, LocalReputationScorecard, MetricValue,
+    ReliabilityMetrics, ReputationConfig, ReputationError, ReputationWeights,
+    ResourceStewardshipMetrics, SpecializationMetrics,
+};
+pub use score::compute_local_scorecard;
 
 pub mod feed;
 pub mod feeds;

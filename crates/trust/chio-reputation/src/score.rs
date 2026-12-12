@@ -1,3 +1,12 @@
+use super::*;
+use crate::compare::{
+    compute_delegation_hygiene, compute_history_depth, compute_incident_correlation,
+    compute_reliability, compute_specialization,
+};
+use crate::issuance::{
+    clamp01, contribute_metric, decay_weight, receipt_subject_key, weighted_average,
+};
+
 /// Compute the local reputation scorecard for one agent.
 #[must_use]
 pub fn compute_local_scorecard(
