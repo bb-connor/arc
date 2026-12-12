@@ -286,6 +286,19 @@ bytes come from the same three sources as any other key id. Optional service
 endpoints, such as a receipt-log URL, may be attached by the resolving
 environment. `did:web`, `did:key` and `did:jwk` are not accepted as inputs.
 
+Wave 2 target (card w2b part B), not merged. The DID document is a derived
+view for outside consumers. It has one verification method,
+`did:chio:<KeyId>#key-1`, of type `JsonWebKey`, whose `publicKeyJwk` is
+`{"kty": "AKP", "alg": "ML-DSA-87", "pub": <unpadded base64url of the raw
+key>}` (RFC 9964 section 3), with no `kid`. The `KeyId` of `pub` MUST equal
+the DID's. A reader refuses unknown members at every level, and services
+whose id is foreign to the DID, repeated, or whose endpoint is not `https`.
+Chio never takes a key from a DID document: keys come only through the key
+resolver. External DID resolvers are boundary register row 23
+(`did-resolver-external`, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 16).
+`TODO(pq-code)`: the `@context` value
+([DID_CHIO_METHOD.md](../docs/reference/DID_CHIO_METHOD.md)).
+
 ### 4.5 Signing Wrapper
 
 Every Chio signature over bytes Chio defines signs a 152-byte signing wrapper

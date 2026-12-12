@@ -137,25 +137,28 @@ any, that reports deactivation to outside consumers.
 
 ## DID document
 
-Wave 2 target (cards w2a, w2b). Not built.
+Wave 2 target (card w2b part B). Written, not merged.
 
 The DID document is a derived W3C view for consumers outside Chio. Chio never
-parses a DID document to obtain a key. It always resolves the `KeyId` through
-one of the three sources above. A document is built only from a DID whose
-key has been resolved and checked.
+takes a key from a DID document. Keys come only through the key resolver,
+from the three sources above. A document is built only from a DID whose
+key has been resolved and checked. Chio's document reader checks a document
+and returns no key.
 
 The document contains:
 
-- `@context` with `https://www.w3.org/ns/did/v1`. `TODO(pq-code)`: the
-  context that defines the `JsonWebKey` verification method type.
+- `@context`. `TODO(pq-code)`: the context is being settled: DID 1.1 if its
+  context defines `JsonWebKey`, otherwise `https://www.w3.org/ns/did/v1`
+  with the Controlled Identifiers (`cid/v1`) context.
 - `id`, the DID.
 - exactly one `verificationMethod` entry for the ML-DSA-87 key.
 - `authentication` referencing that entry.
 - `assertionMethod` referencing that entry.
 - `service`, the optional services below.
 
-The verification method is a `JsonWebKey` whose `publicKeyJwk` is an `AKP`
-JWK (RFC 9964):
+The verification method is a `JsonWebKey` (W3C Controlled Identifiers 1.0,
+section 2.2.3) whose `publicKeyJwk` is an `AKP` JWK (RFC 9964 section 3,
+published May 2026 from draft-ietf-cose-dilithium-11):
 
 ```json
 {
@@ -165,7 +168,6 @@ JWK (RFC 9964):
   "publicKeyJwk": {
     "kty": "AKP",
     "alg": "ML-DSA-87",
-    "kid": "<KeyId>",
     "pub": "<base64url, no padding, of the 2,592 public-key bytes>"
   }
 }
@@ -173,15 +175,20 @@ JWK (RFC 9964):
 
 1. The verification method id is always `did:chio:<KeyId>#key-1`. A DID
    names one key, so the fragment never varies.
-2. `kty` MUST be `AKP` and `alg` MUST be `ML-DSA-87`. `kid` MUST equal the
-   DID's `KeyId` in lowercase hex. The `KeyId` of the key decoded from `pub`
-   MUST equal the DID's `KeyId`.
-3. The JWK carries no private member.
-4. Chio's resolver reads only this form. It MUST refuse a document whose
-   verification method has any other `type`, or a JWK with any other `kty`
-   or `alg`.
+2. `kty` MUST be `AKP` and `alg` MUST be `ML-DSA-87`. `pub` MUST be one
+   canonical ML-DSA-87 public key in unpadded base64url. The JWK has no
+   `kid`. The `KeyId` of the key decoded from `pub` MUST equal the DID's
+   `KeyId`.
+3. Unknown members are refused at every level: the document, the
+   verification method, the JWK and each service. A JWK with `kid`, `priv`
+   or `d` is refused.
+4. Chio's reader accepts only this form. It MUST refuse a document whose
+   verification method has any other `type`, a JWK with any other `kty` or
+   `alg`, and a verification method id, controller or reference that is not
+   this DID's.
 5. An external DID resolver is outside Chio's control. It is boundary
-   register row 23 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). A
+   register row 23, `did-resolver-external`
+   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). A
    resolver that does not know `AKP` fails closed.
 
 ## Use in credentials and tokens
@@ -204,8 +211,15 @@ Wave 2 target (cards w2a, w2b). Not built.
 ## Optional services
 
 Resolvers may attach service endpoints when the local environment knows
-where a subject's receipt log or passport status is published. Every
-`serviceEndpoint` MUST be an `https` URL.
+where a subject's receipt log or passport status is published. The writer
+and the reader apply the same rules, so every document Chio writes reads
+back:
+
+1. Every service id is a non-empty fragment of this DID. A foreign id is
+   refused (`ForeignService`).
+2. No service id repeats (`DuplicateService`).
+3. Every `serviceEndpoint` is an `https` URL. An `http` endpoint is
+   refused.
 
 Chio ships two service types:
 
