@@ -836,6 +836,337 @@ fn pin_and_receipt_reads_reauthenticate_history_after_open() {
     assert_eq!(store.latest_accepted_pin().test_unwrap(), Some(pin));
 }
 
+fn open_operator_store(path: &std::path::Path, fixture: &Fixture) -> SqliteKeyLogStore {
+    SqliteKeyLogStore::open_with_clock(
+        path,
+        fixture.policy(),
+        SigningTopology::LocalSingleWriter,
+        Arc::new(FixedClock(3_010)),
+    )
+    .test_unwrap()
+}
+
+#[test]
+fn append_refuses_ignored_writes_and_retries_from_an_empty_journal() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "ignored-append.sqlite");
+    let fixture = Fixture::new();
+    let genesis = fixture.genesis();
+    for (table, expected) in [
+        ("key_events", "key event was not inserted"),
+        ("key_checkpoints", "key checkpoint was not inserted"),
+        (
+            "key_enterprise_receipts",
+            "key enterprise receipt was not inserted",
+        ),
+        ("key_state", "key state was not persisted"),
+    ] {
+        let store = open_operator_store(&path, &fixture);
+        let db = rusqlite::Connection::open(&path).test_unwrap();
+        db.execute_batch(&format!(
+            "CREATE TRIGGER skip_append BEFORE INSERT ON {table}
+             BEGIN SELECT RAISE(IGNORE); END;"
+        ))
+        .test_unwrap();
+        let result = store.append_event(&genesis, &fixture.operator);
+        assert!(
+            matches!(&result, Err(KeyringError::StateInvariant(reason)) if *reason == expected),
+            "{table}: {result:?}"
+        );
+        assert!(store.load_events().test_unwrap().is_empty());
+        assert!(store.load_checkpoints().test_unwrap().is_empty());
+        assert!(store.load_enterprise_receipts().test_unwrap().is_empty());
+        assert_eq!(store.head().test_unwrap(), None);
+        db.execute_batch("DROP TRIGGER skip_append;").test_unwrap();
+    }
+
+    let store = open_operator_store(&path, &fixture);
+    let checkpoint = store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(
+        receipts[0].body.stage,
+        chio_keyring::KeyEnterpriseReceiptStage::Pending
+    );
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(
+        reopened
+            .append_event(&genesis, &fixture.operator)
+            .test_unwrap(),
+        checkpoint
+    );
+    assert_eq!(reopened.load_events().test_unwrap(), vec![genesis]);
+    assert_eq!(reopened.load_enterprise_receipts().test_unwrap(), receipts);
+    assert_eq!(reopened.head().test_unwrap().test_unwrap().tree_size, 1);
+}
+
+#[test]
+fn append_rechecks_stored_records_after_the_durable_head_update() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "altered-append.sqlite");
+    let fixture = Fixture::new();
+    let genesis = fixture.genesis();
+    let next = key(3);
+    let rotation = fixture.rotation(&genesis, &next, "event.rotation.1");
+    let store = open_operator_store(&path, &fixture);
+    store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let head = store.head().test_unwrap().test_unwrap();
+    let checkpoints = store.load_checkpoints().test_unwrap();
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+
+    // A fresh authorization for the same body leaves both hashes intact.
+    let other = fixture.rotation(&genesis, &next, "event.rotation.1");
+    assert_ne!(rotation, other);
+    assert_eq!(rotation.body, other.body);
+    db.execute_batch("CREATE TABLE substitute (envelope BLOB NOT NULL)")
+        .test_unwrap();
+    db.execute(
+        "INSERT INTO substitute VALUES (?1)",
+        [other.canonical_envelope_bytes().test_unwrap()],
+    )
+    .test_unwrap();
+
+    // All four writes report success. Only a final reread sees the drift.
+    for change in [
+        "UPDATE key_events SET canonical_envelope = (SELECT envelope FROM substitute)
+         WHERE sequence = NEW.last_sequence",
+        "UPDATE key_checkpoints SET stage = 'witnessed'
+         WHERE checkpoint_sequence = NEW.last_sequence",
+        "UPDATE key_state SET signing_epoch = NEW.signing_epoch + 1
+         WHERE singleton = NEW.singleton",
+    ] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER alter_append AFTER UPDATE OF last_sequence ON key_state
+             BEGIN {change}; END;"
+        ))
+        .test_unwrap();
+        let result = store.append_event(&rotation, &fixture.operator);
+        assert!(
+            matches!(
+                &result,
+                Err(KeyringError::StateInvariant(
+                    "stored key append differs from verified records"
+                ))
+            ),
+            "{change}: {result:?}"
+        );
+        assert_eq!(store.head().test_unwrap().as_ref(), Some(&head));
+        assert_eq!(store.load_events().test_unwrap(), vec![genesis.clone()]);
+        assert_eq!(store.load_checkpoints().test_unwrap(), checkpoints);
+        assert_eq!(store.load_enterprise_receipts().test_unwrap(), receipts);
+        db.execute_batch("DROP TRIGGER alter_append;").test_unwrap();
+    }
+    db.execute_batch("DROP TABLE substitute;").test_unwrap();
+    drop(db);
+    drop(store);
+    let store = open_operator_store(&path, &fixture);
+    assert_eq!(store.head().test_unwrap(), Some(head));
+    let checkpoint = store
+        .append_event(&rotation, &fixture.operator)
+        .test_unwrap();
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(
+        reopened
+            .append_event(&rotation, &fixture.operator)
+            .test_unwrap(),
+        checkpoint
+    );
+    assert_eq!(
+        reopened.load_events().test_unwrap(),
+        vec![genesis, rotation]
+    );
+    assert_eq!(reopened.load_enterprise_receipts().test_unwrap().len(), 2);
+}
+
+#[test]
+fn fresh_append_and_activation_cannot_overwrite_a_drifted_head() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "operator-before-mutation.sqlite");
+    let fixture = Fixture::new();
+    let store = open_operator_store(&path, &fixture);
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    let set_epoch = |epoch: u64| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_state SET signing_epoch = ?1 WHERE singleton = 1",
+                [epoch]
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    set_epoch(7);
+    assert!(matches!(
+        store.append_event(&rotation, &fixture.operator),
+        Err(KeyringError::StateInvariant(
+            "persisted key state does not match replay"
+        ))
+    ));
+    assert_eq!(store.load_events().test_unwrap(), vec![genesis]);
+    assert_eq!(store.head().test_unwrap().test_unwrap().signing_epoch, 7);
+    set_epoch(0);
+    let checkpoint = store
+        .append_event(&rotation, &fixture.operator)
+        .test_unwrap();
+    let hash = checkpoint.checkpoint_hash().test_unwrap();
+    for (id, key) in [
+        ("witness.a", &fixture.witness_a),
+        ("witness.b", &fixture.witness_b),
+    ] {
+        let slot = WitnessSignature::sign(&checkpoint, WitnessId::new(id).test_unwrap(), key)
+            .test_unwrap();
+        store.store_witness_signature(&hash, &slot).test_unwrap();
+    }
+    let activate = || store.activate_rotation(&rotation.body.event_id, &hash, &fixture.operator);
+    set_epoch(9);
+    assert!(matches!(
+        activate(),
+        Err(KeyringError::StateInvariant(
+            "persisted key state does not match replay"
+        ))
+    ));
+    assert_eq!(store.head().test_unwrap().test_unwrap().signing_epoch, 9);
+    set_epoch(0);
+    assert_eq!(
+        store.verified_checkpoint_stage(&hash).test_unwrap(),
+        CheckpointStage::Witnessed
+    );
+    assert_eq!(store.load_enterprise_receipts().test_unwrap().len(), 2);
+    assert_eq!(activate().test_unwrap().signing_epoch(), 1);
+    drop(db);
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(reopened.head().test_unwrap().test_unwrap().signing_epoch, 1);
+}
+
+#[test]
+fn existing_append_and_activation_require_the_replayed_head_and_committed_witness_ids() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "operator-retries.sqlite");
+    let fixture = Fixture::new();
+    let store = open_operator_store(&path, &fixture);
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let append = || store.append_event(&rotation, &fixture.operator);
+    let checkpoint = append().test_unwrap();
+    let hash = checkpoint.checkpoint_hash().test_unwrap();
+    let sign = |id: &str, signer: &RoleSigner| {
+        WitnessSignature::sign(&checkpoint, WitnessId::new(id).test_unwrap(), signer).test_unwrap()
+    };
+    let a = sign("witness.a", &fixture.witness_a);
+    let b = sign("witness.b", &fixture.witness_b);
+    store.store_witness_signature(&hash, &a).test_unwrap();
+    store.store_witness_signature(&hash, &b).test_unwrap();
+    let activate = || store.activate_rotation(&rotation.body.event_id, &hash, &fixture.operator);
+    let activated = activate().test_unwrap();
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    let head = store.head().test_unwrap().test_unwrap();
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    let set_epoch = |epoch: u64| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_state SET signing_epoch = ?1 WHERE singleton = 1",
+                [epoch]
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    set_epoch(head.signing_epoch + 1);
+    assert!(matches!(
+        activate(),
+        Err(KeyringError::StateInvariant(
+            "persisted key state does not match replay"
+        ))
+    ));
+    assert!(matches!(
+        append(),
+        Err(KeyringError::StateInvariant(
+            "persisted key state does not match replay"
+        ))
+    ));
+    assert_eq!(
+        store.head().test_unwrap().test_unwrap().signing_epoch,
+        head.signing_epoch + 1
+    );
+    set_epoch(head.signing_epoch);
+    assert_eq!(activate().test_unwrap(), activated);
+    assert_eq!(
+        append().test_unwrap().witness_signatures,
+        vec![a.clone(), b.clone()]
+    );
+
+    let replace = |before: &str, slot: &WitnessSignature| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_checkpoint_witnesses SET witness_id = ?1, signature = ?2
+                 WHERE checkpoint_hash = ?3 AND witness_id = ?4",
+                rusqlite::params![
+                    slot.witness_id.as_str(),
+                    slot.signature.to_text(),
+                    hash.to_string(),
+                    before
+                ],
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+    // A/C still reaches quorum, but the activation committed A/B.
+    let c = sign("witness.c", &fixture.witness_c);
+    replace("witness.b", &c);
+    let changed = store.load_checkpoints().test_unwrap().pop().test_unwrap();
+    let ids = changed
+        .checkpoint
+        .verify_witnesses(fixture.policy().witness_public_keys())
+        .test_unwrap();
+    assert_eq!(
+        ids,
+        std::collections::BTreeSet::from([a.witness_id.clone(), c.witness_id])
+    );
+    assert!(matches!(
+        append(),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        activate(),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    let fresh = sign("witness.b", &fixture.witness_b);
+    assert_ne!(fresh.signature, b.signature);
+    replace("witness.c", &fresh);
+    let mut expected = checkpoint;
+    expected.witness_signatures = vec![a, fresh];
+    assert_eq!(append().test_unwrap(), expected);
+    assert_eq!(activate().test_unwrap(), activated);
+    drop(db);
+    drop(store);
+    let reopened = open_operator_store(&path, &fixture);
+    assert_eq!(reopened.head().test_unwrap(), Some(head));
+    assert_eq!(reopened.load_enterprise_receipts().test_unwrap(), receipts);
+    assert_eq!(
+        reopened
+            .append_event(&rotation, &fixture.operator)
+            .test_unwrap(),
+        expected
+    );
+}
+
 #[test]
 fn append_retry_returns_existing_checkpoint_and_conflict_does_not_mutate_log() {
     let directory = private_tempdir().test_unwrap();

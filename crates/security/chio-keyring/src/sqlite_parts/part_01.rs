@@ -353,53 +353,46 @@ impl SqliteKeyLogStore {
         }
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut events = load_events_from(&transaction)?;
+        let snapshot = OperatorHistory::read(&transaction)?;
+        // Authenticate the old head before replacing it. Verifying only the
+        // candidate log could silently repair an inconsistent durable head.
+        self.verify_operator_history(&snapshot)?;
         if let Ok(sequence) = usize::try_from(event.body.sequence) {
-            if let Some(existing) = events.get(sequence) {
+            if let Some(existing) = snapshot.events.get(sequence) {
                 if existing != event {
                     return Err(KeyringError::SequenceMismatch {
-                        expected: u64::try_from(events.len())
+                        expected: u64::try_from(snapshot.events.len())
                             .map_err(|_| KeyringError::NumericRange)?,
                         actual: event.body.sequence,
                     });
                 }
-                let checkpoint = load_checkpoints_from(&transaction)?
+                let checkpoint = &snapshot
+                    .checkpoints
                     .get(sequence)
-                    .map(|stored| stored.checkpoint.clone())
                     .ok_or(KeyringError::StateInvariant(
                         "persisted event is missing its checkpoint",
-                    ))?;
-                let checkpoints = load_checkpoints_from(&transaction)?
-                    .into_iter()
-                    .map(|stored| stored.checkpoint)
-                    .collect::<Vec<_>>();
-                let activation_commits = load_activation_commits_from(&transaction)?;
-                let history = WitnessedActivationSet::verify_complete(
-                    &events,
-                    &checkpoints,
-                    &activation_commits,
-                    &self.policy,
-                )?;
-                KeyLogState::replay(events.iter(), &history, &self.policy)?;
-                let receipt = enterprise_receipt_for_event_stage(
-                    &transaction,
-                    &event.body.event_id,
-                    KeyEnterpriseReceiptStage::Pending,
-                )?
-                .ok_or(KeyringError::StateInvariant(
-                    "persisted event is missing its pending enterprise receipt",
-                ))?;
-                receipt.verify_against(event, &checkpoint, &self.policy, None)?;
+                    ))?
+                    .checkpoint;
+                let activation = snapshot
+                    .activation_commits
+                    .iter()
+                    .find(|commit| commit.body.event_id == event.body.event_id);
+                self.verify_event_receipts(&transaction, event, checkpoint, activation)?;
                 transaction.rollback()?;
-                return Ok(checkpoint);
+                return Ok(checkpoint.clone());
             }
         }
+        let OperatorHistory {
+            mut events,
+            checkpoints: previous_checkpoints,
+            activation_commits,
+            ..
+        } = snapshot;
         events.push(event.clone());
         let leaves = canonical_event_leaves(&events)?;
         let tree = MerkleTree::from_leaves(&leaves)?;
         let root_hash = tree.root();
         let tree_size = u64::try_from(events.len()).map_err(|_| KeyringError::NumericRange)?;
-        let previous_checkpoints = load_checkpoints_from(&transaction)?;
         let checkpoint_sequence =
             u64::try_from(previous_checkpoints.len()).map_err(|_| KeyringError::NumericRange)?;
         let previous_checkpoint_hash = previous_checkpoints
@@ -447,7 +440,6 @@ impl SqliteKeyLogStore {
             .map(|stored| stored.checkpoint)
             .collect::<Vec<_>>();
         checkpoints.push(checkpoint.clone());
-        let activation_commits = load_activation_commits_from(&transaction)?;
         let history = WitnessedActivationSet::verify_complete(
             &events,
             &checkpoints,
@@ -468,7 +460,15 @@ impl SqliteKeyLogStore {
         insert_event(&transaction, event)?;
         insert_checkpoint(&transaction, &checkpoint, CheckpointStage::Pending)?;
         insert_enterprise_receipt(&transaction, &receipt)?;
-        persist_state(&transaction, &state, &events, root_hash)?;
+        let head = derive_head(&state, &events, root_hash)?;
+        persist_state(&transaction, &head)?;
+        if !retained_append(&transaction, event, &checkpoint, &receipt)?
+            || load_head_from(&transaction)? != Some(head)
+        {
+            return Err(KeyringError::StateInvariant(
+                "stored key append differs from verified records",
+            ));
+        }
         transaction.commit()?;
         Ok(checkpoint)
     }
@@ -563,64 +563,47 @@ impl SqliteKeyLogStore {
         }
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let events = load_events_from(&transaction)?;
-        let checkpoints = load_checkpoints_from(&transaction)?;
-        let checkpoint_envelopes = checkpoints
-            .iter()
-            .map(|stored| stored.checkpoint.clone())
-            .collect::<Vec<_>>();
-        let now = self
-            .clock
-            .unix_millis()
-            .map(chio_security_types::clock::UnixMillis::get)?;
-        for checkpoint in &checkpoint_envelopes {
-            self.policy
-                .validate_checkpoint_time(checkpoint.body.issued_at, now)?;
-        }
-        let mut activation_commits = load_activation_commits_from(&transaction)?;
-        if let Some(existing) = activation_commits
+        let snapshot = OperatorHistory::read(&transaction)?;
+        let current = self.verify_operator_history(&snapshot)?;
+        if let Some(existing) = snapshot
+            .activation_commits
             .iter()
             .find(|commit| &commit.body.event_id == event_id)
         {
             if existing.body.checkpoint_hash != *checkpoint_hash {
                 return Err(KeyringError::InvalidWitnessActivation);
             }
-            let history = WitnessedActivationSet::verify_complete(
-                &events,
-                &checkpoint_envelopes,
-                &activation_commits,
-                &self.policy,
-            )?;
-            let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
-            let event = events
-                .iter()
-                .find(|event| &event.body.event_id == event_id)
+            let state = current.ok_or(KeyringError::InvalidWitnessActivation)?;
+            // Verified replay bound this sequence to the requested event and hash.
+            let sequence = usize::try_from(existing.body.checkpoint_sequence)
+                .map_err(|_| KeyringError::NumericRange)?;
+            let event = snapshot
+                .events
+                .get(sequence)
                 .ok_or(KeyringError::StateInvariant(
                     "activated event is absent from the durable log",
                 ))?;
-            let stored = checkpoints
-                .iter()
-                .find(|stored| stored.checkpoint.checkpoint_hash().ok() == Some(*checkpoint_hash))
+            let checkpoint = &snapshot
+                .checkpoints
+                .get(sequence)
                 .ok_or(KeyringError::StateInvariant(
                     "activated checkpoint is absent from the durable log",
-                ))?;
-            let checkpoint = &stored.checkpoint;
-            // Receipt verification below independently authenticates both quorums.
-            if stored.stage != CheckpointStage::Activated {
-                return Err(KeyringError::InvalidWitnessActivation);
-            }
-            let receipt = enterprise_receipt_for_event_stage(
-                &transaction,
-                event_id,
-                KeyEnterpriseReceiptStage::Active,
-            )?
-            .ok_or(KeyringError::StateInvariant(
-                "activated event is missing its enterprise receipt",
-            ))?;
-            receipt.verify_against(event, checkpoint, &self.policy, Some(existing))?;
+                ))?
+                .checkpoint;
+            self.verify_event_receipts(&transaction, event, checkpoint, Some(existing))?;
             transaction.rollback()?;
             return Ok(state);
         }
+        let OperatorHistory {
+            events,
+            checkpoints,
+            mut activation_commits,
+            ..
+        } = snapshot;
+        let checkpoint_envelopes = checkpoints
+            .iter()
+            .map(|stored| stored.checkpoint.clone())
+            .collect::<Vec<_>>();
         let mut stored = checkpoints
             .iter()
             .find(|stored| {
@@ -679,6 +662,8 @@ impl SqliteKeyLogStore {
             .map_err(|_| KeyringError::NumericRange)?
             .checked_add(1)
             .ok_or(KeyringError::NumericRange)?;
+        let pending_id =
+            self.verify_event_receipts(&transaction, event, &stored.checkpoint, None)?;
         let activation = SignedKeyActivationCommit::sign(
             KeyActivationCommitBody {
                 schema: KEY_ACTIVATION_COMMIT_SCHEMA.to_string(),
@@ -709,20 +694,12 @@ impl SqliteKeyLogStore {
             &self.policy,
         )?;
         let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
-        let pending_receipt = enterprise_receipt_for_event_stage(
-            &transaction,
-            event_id,
-            KeyEnterpriseReceiptStage::Pending,
-        )?
-        .ok_or(KeyringError::StateInvariant(
-            "activation is missing its pending enterprise receipt",
-        ))?;
         let receipt = SignedKeyEnterpriseReceipt::active(
             event,
             &stored.checkpoint,
             &activation,
             &self.policy,
-            vec![pending_receipt.body.receipt_id],
+            vec![pending_id],
             operator,
         )?;
         let canonical_activation = activation.canonical_bytes()?;
@@ -735,8 +712,8 @@ impl SqliteKeyLogStore {
             "UPDATE key_checkpoints SET stage = 'activated' WHERE checkpoint_hash = ?1 AND stage = 'witnessed'",
             [checkpoint_hash.to_string()],
         )?;
-        let root_hash = merkle_root(&events)?;
-        persist_state(&transaction, &state, &events, root_hash)?;
+        let head = derive_head(&state, &events, merkle_root(&events)?)?;
+        persist_state(&transaction, &head)?;
         stored.stage = CheckpointStage::Activated;
         if inserted != 1
             || updated != 1
@@ -749,7 +726,7 @@ impl SqliteKeyLogStore {
             )?
             .as_ref()
                 != Some(&receipt)
-            || load_head_from(&transaction)? != Some(derive_head(&state, &events, root_hash)?)
+            || load_head_from(&transaction)? != Some(head)
         {
             return Err(KeyringError::StateInvariant(
                 "activation did not retain its checkpoint and journal",
@@ -1276,7 +1253,51 @@ impl SqliteKeyLogStore {
         Ok(connection)
     }
 
-    fn verify_operator_history(&self, snapshot: &OperatorHistory) -> Result<()> {
+    // Verify the receipts for this event against the same snapshot used for
+    // replay. A pending receipt alone does not bind the activation roster.
+    fn verify_event_receipts(
+        &self,
+        connection: &Connection,
+        event: &SignedKeyLogEvent,
+        checkpoint: &SignedKeyLogCheckpoint,
+        activation: Option<&SignedKeyActivationCommit>,
+    ) -> Result<String> {
+        let pending = enterprise_receipt_for_event_stage(
+            connection,
+            &event.body.event_id,
+            KeyEnterpriseReceiptStage::Pending,
+        )?
+        .ok_or(KeyringError::StateInvariant(
+            "persisted event is missing its pending enterprise receipt",
+        ))?;
+        pending.verify_against(event, checkpoint, &self.policy, None)?;
+        if pending.body.source_receipt_ids
+            != latest_enterprise_receipt_lineage(connection, event.body.sequence)?
+        {
+            return Err(KeyringError::StateInvariant(
+                "pending key receipt source lineage is inconsistent",
+            ));
+        }
+        if let Some(commit) = activation {
+            let active = enterprise_receipt_for_event_stage(
+                connection,
+                &event.body.event_id,
+                KeyEnterpriseReceiptStage::Active,
+            )?
+            .ok_or(KeyringError::StateInvariant(
+                "activated event is missing its enterprise receipt",
+            ))?;
+            active.verify_against(event, checkpoint, &self.policy, Some(commit))?;
+            if active.body.source_receipt_ids != [pending.body.receipt_id.clone()] {
+                return Err(KeyringError::StateInvariant(
+                    "active key receipt source lineage is inconsistent",
+                ));
+            }
+        }
+        Ok(pending.body.receipt_id)
+    }
+
+    fn verify_operator_history(&self, snapshot: &OperatorHistory) -> Result<Option<KeyLogState>> {
         let OperatorHistory {
             events,
             checkpoints,
@@ -1290,7 +1311,7 @@ impl SqliteKeyLogStore {
                     "empty event log has persisted state or checkpoints",
                 ));
             }
-            return Ok(());
+            return Ok(None);
         }
         if checkpoints.len() != events.len() {
             return Err(KeyringError::StateInvariant(
@@ -1350,7 +1371,7 @@ impl SqliteKeyLogStore {
                 by_checkpoint.get(&sequence).copied(),
             )?;
         }
-        Ok(())
+        Ok(Some(state))
     }
 
     fn validate_startup(&self) -> Result<()> {
@@ -1387,8 +1408,57 @@ impl SqliteKeyLogStore {
     }
 }
 
+// Compare final bytes and metadata after all writes, including any trigger
+// effects. Primary-key lookups avoid a second walk or replay of the log.
+fn retained_append(
+    connection: &Connection,
+    event: &SignedKeyLogEvent,
+    checkpoint: &SignedKeyLogCheckpoint,
+    receipt: &SignedKeyEnterpriseReceipt,
+) -> Result<bool> {
+    let retained = connection.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM key_events AS e
+            JOIN key_checkpoints AS c ON c.checkpoint_sequence = e.sequence
+            JOIN key_enterprise_receipts AS r ON r.receipt_id = :receipt_id
+            WHERE e.sequence = :sequence AND e.event_id = :event_id
+              AND e.canonical_envelope = :event AND e.event_hash = :event_hash
+              AND e.leaf_hash = :leaf_hash AND e.operation = :operation
+              AND c.checkpoint_hash = :checkpoint_hash AND c.tree_size = :tree_size
+              AND c.root_hash = :root_hash AND c.canonical_body = :body
+              AND c.operator_key_id = :key_id AND c.operator_signature = :signature
+              AND c.stage = 'pending'
+              AND NOT EXISTS (
+                  SELECT 1 FROM key_checkpoint_witnesses WHERE checkpoint_hash = c.checkpoint_hash
+              )
+              AND r.event_id = e.event_id AND r.event_sequence = e.sequence
+              AND r.transaction_id = :transaction_id AND r.stage = 'pending'
+              AND r.canonical_envelope = :receipt
+        )",
+        rusqlite::named_params! {
+            ":sequence": to_i64(event.body.sequence)?,
+            ":event_id": event.body.event_id.as_str(),
+            ":event": event.canonical_envelope_bytes()?,
+            ":event_hash": event.event_hash()?.to_string(),
+            ":leaf_hash": event.merkle_leaf_hash()?.to_string(),
+            ":operation": event.body.operation.name(),
+            ":checkpoint_hash": checkpoint.checkpoint_hash()?.to_string(),
+            ":tree_size": to_i64(checkpoint.body.tree_size)?,
+            ":root_hash": checkpoint.body.root_hash.to_string(),
+            ":body": checkpoint.canonical_body_bytes()?,
+            ":key_id": checkpoint.operator_key_id.to_string(),
+            ":signature": checkpoint.operator_signature.to_text(),
+            ":receipt_id": receipt.body.receipt_id,
+            ":transaction_id": receipt.body.transaction_id,
+            ":receipt": receipt.canonical_bytes()?,
+        },
+        |row| row.get(0),
+    )?;
+    Ok(retained)
+}
+
 fn insert_event(connection: &Connection, event: &SignedKeyLogEvent) -> Result<()> {
-    connection.execute(
+    let inserted = connection.execute(
         "INSERT INTO key_events (sequence, event_id, canonical_envelope, event_hash, leaf_hash, operation) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             to_i64(event.body.sequence)?,
@@ -1399,6 +1469,9 @@ fn insert_event(connection: &Connection, event: &SignedKeyLogEvent) -> Result<()
             event.body.operation.name(),
         ],
     )?;
+    if inserted != 1 {
+        return Err(KeyringError::StateInvariant("key event was not inserted"));
+    }
     Ok(())
 }
 
@@ -1407,7 +1480,7 @@ fn insert_checkpoint(
     checkpoint: &SignedKeyLogCheckpoint,
     stage: CheckpointStage,
 ) -> Result<()> {
-    connection.execute(
+    let inserted = connection.execute(
         "INSERT INTO key_checkpoints (checkpoint_sequence, checkpoint_hash, tree_size, root_hash, canonical_body, operator_key_id, operator_signature, stage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             to_i64(checkpoint.body.checkpoint_sequence)?,
@@ -1420,6 +1493,11 @@ fn insert_checkpoint(
             stage.as_str(),
         ],
     )?;
+    if inserted != 1 {
+        return Err(KeyringError::StateInvariant(
+            "key checkpoint was not inserted",
+        ));
+    }
     Ok(())
 }
 
@@ -1428,7 +1506,7 @@ fn insert_enterprise_receipt(
     receipt: &SignedKeyEnterpriseReceipt,
 ) -> Result<()> {
     receipt.body.validate()?;
-    connection.execute(
+    let inserted = connection.execute(
         "INSERT INTO key_enterprise_receipts (receipt_id, transaction_id, event_id, event_sequence, stage, canonical_envelope) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             receipt.body.receipt_id,
@@ -1439,6 +1517,11 @@ fn insert_enterprise_receipt(
             receipt.canonical_bytes()?,
         ],
     )?;
+    if inserted != 1 {
+        return Err(KeyringError::StateInvariant(
+            "key enterprise receipt was not inserted",
+        ));
+    }
     Ok(())
 }
 
