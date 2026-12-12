@@ -521,12 +521,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=2_046,
         max_fragments=1,
     ),
-    "crates/security/chio-quarantine/src/executor.rs": allow(
-        "2026-11-30",
-        "quarantine executor assembled from include! fragments; capped until the fragments become modules",
-        max_lines=2_168,
-        max_fragments=1,
-    ),
     "crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs": allow(
         "2026-11-30",
         "agent-web interop core suite assembled from include! fragments; capped until the fragments become modules",

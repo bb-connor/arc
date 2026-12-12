@@ -3,6 +3,7 @@ use crate::executor_proof::{
     durable_execution_proof_snapshot,
     validate_dispatch_authorization as validate_dispatch_authorization_proof,
 };
+mod effect_journal;
 mod error;
 mod lease;
 
@@ -1370,8 +1371,6 @@ impl<
         Ok(partial)
     }
 }
-
-include!("executor_parts/effect_journal_methods.inc");
 
 struct EffectResultLookup<'a> {
     operation: EffectOperation,

@@ -1,3 +1,5 @@
+use super::*;
+
 impl<
         S: ResponseSchedulerStore + ?Sized,
         E: EffectPort + ?Sized,
@@ -5,7 +7,7 @@ impl<
         A: SecurityAlertPort + ?Sized,
     > ResponseExecutor<S, E, R, A>
 {
-    fn ensure_apply_intent(
+    pub(super) fn ensure_apply_intent(
         &self,
         plan: &ResponsePlan,
         effect: &PlannedResponseEffect,
@@ -59,7 +61,7 @@ impl<
         }
     }
 
-    fn load_effect_record(
+    pub(super) fn load_effect_record(
         &self,
         plan: &ResponsePlan,
         effect: &PlannedResponseEffect,
@@ -73,7 +75,7 @@ impl<
             .ok_or(ExecutorError::InvalidEffectJournal)
     }
 
-    fn decode_journal(
+    pub(super) fn decode_journal(
         &self,
         plan: &ResponsePlan,
         effect: &PlannedResponseEffect,
@@ -107,7 +109,7 @@ impl<
         Ok(journal)
     }
 
-    fn update_effect_record(
+    pub(super) fn update_effect_record(
         &self,
         plan_record: &ResponsePlanRecord,
         current: &ResponseEffectRecord,
@@ -136,7 +138,7 @@ impl<
             .map_err(ExecutorError::Store)
     }
 
-    fn rebind_pending_effect_command(
+    pub(super) fn rebind_pending_effect_command(
         &self,
         plan_record: &ResponsePlanRecord,
         current: &ResponseEffectRecord,
@@ -155,7 +157,7 @@ impl<
         self.update_effect_record(plan_record, current, journal, work)
     }
 
-    fn record_effect_mutation(
+    pub(super) fn record_effect_mutation(
         &self,
         current: &ResponsePlanRecord,
         work: &ScheduledWork,
@@ -263,7 +265,7 @@ impl<
         Ok(cursor.current_evidence_id)
     }
 
-    fn append_receipt(
+    pub(super) fn append_receipt(
         &self,
         plan_record: &ResponsePlanRecord,
         _effect_record: Option<&ResponseEffectRecord>,
@@ -272,7 +274,10 @@ impl<
         self.reconcile_snapshot_receipts(&snapshot)
     }
 
-    fn reconcile_receipts(&self, plan_record: &ResponsePlanRecord) -> Result<(), ExecutorError> {
+    pub(super) fn reconcile_receipts(
+        &self,
+        plan_record: &ResponsePlanRecord,
+    ) -> Result<(), ExecutorError> {
         let snapshot = decode_response_record(plan_record)?;
         self.reconcile_snapshot_receipts(&snapshot)
     }
@@ -365,7 +370,7 @@ impl<
         }
     }
 
-    fn page_rollback_failure(
+    pub(super) fn page_rollback_failure(
         &self,
         snapshot: &ResponseSnapshot,
         record: &ResponsePlanRecord,
@@ -413,7 +418,7 @@ impl<
         Ok(())
     }
 
-    fn load_effect_execution_status(
+    pub(super) fn load_effect_execution_status(
         &self,
         plan: &ResponsePlan,
         effect: &PlannedResponseEffect,
@@ -448,7 +453,7 @@ impl<
             .map_err(ExecutorError::EffectQuery)
     }
 
-    fn state_machine(&self) -> ResponseStateMachine<S> {
+    pub(super) fn state_machine(&self) -> ResponseStateMachine<S> {
         ResponseStateMachine::new(Arc::clone(&self.store))
     }
 }
