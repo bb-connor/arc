@@ -209,6 +209,29 @@ fn public_server_accepts_secp384r1mlkem1024_only_client_without_retry() -> TestR
 }
 
 #[test]
+fn chio_server_refuses_x25519_only_client() -> TestResult<()> {
+    let chain = ml_dsa_root_and_leaf(&[NAME])?;
+    let server = chio_server(
+        Identity::new(vec![chain.leaf], chain.key)?,
+        ClientAuth::None,
+        &[],
+    )?;
+    let client = hand_built_client(
+        CryptoProvider {
+            kx_groups: vec![kx_group::X25519],
+            ..aws_lc_rs::default_provider()
+        },
+        &chain.root,
+    )?;
+    let error = match handshake(client, server, NAME) {
+        Ok(_) => return Err("an X25519-only client reached a Chio server".into()),
+        Err(error) => error,
+    };
+    assert!(is_refusal(&error), "unexpected error: {error:?}");
+    Ok(())
+}
+
+#[test]
 fn chio_client_refuses_external_profile_server() -> TestResult<()> {
     let chain = p384_root_and_leaf(&[NAME])?;
     let server = public_server(
