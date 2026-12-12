@@ -321,6 +321,21 @@ impl<'de> Deserialize<'de> for Signature {
 
 /// An ML-DSA-87 signing key: its 32-byte seed, its public key and the
 /// backend key expanded from the seed.
+///
+/// Persist only the seed via [`Self::seed_bytes`] or [`Self::seed_hex`].
+/// Expanded key material and PKCS#8 are not exported.
+///
+/// ```compile_fail,E0599
+/// use chio_core_types::crypto::Keypair;
+/// let key = Keypair::from_seed(&[7; 32]);
+/// let _ = key.expanded_key();
+/// ```
+///
+/// ```compile_fail,E0599
+/// use chio_core_types::crypto::Keypair;
+/// let key = Keypair::from_seed(&[7; 32]);
+/// let _ = key.to_pkcs8();
+/// ```
 #[derive(Clone)]
 pub struct Keypair {
     seed: Zeroizing<[u8; SEED_LEN]>,
@@ -808,27 +823,45 @@ mod tests {
         let kp2 = Keypair::from_seed(&seed);
         assert_eq!(kp1.public_key().as_bytes(), kp2.public_key().as_bytes());
         assert_eq!(kp1.public_key(), kp2.public_key());
-        assert_eq!(kp1.seed_bytes(), seed);
     }
 
     #[test]
-    fn keypair_seed_hex_roundtrip() {
-        let kp = Keypair::generate();
-        let restored = Keypair::from_seed_hex(&kp.seed_hex()).unwrap();
-        assert_eq!(kp.public_key().as_bytes(), restored.public_key().as_bytes());
+    fn keypair_exposes_and_persists_only_its_32_byte_seed() -> Result<()> {
+        static_assertions::assert_not_impl_any!(Keypair: serde::Serialize);
+        let seed: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let kp = Keypair::from_seed(&seed);
+        let bytes: [u8; 32] = kp.seed_bytes();
+        let text = kp.seed_hex();
+        assert_eq!(bytes, seed);
+        assert_eq!(text.len(), 64);
+        assert_eq!(text, hex::encode(seed));
+        for restored in [Keypair::from_seed(&bytes), Keypair::from_seed_hex(&text)?] {
+            assert_eq!(restored.public_key().as_bytes(), kp.public_key().as_bytes());
+        }
+        assert!(Keypair::from_seed_hex(&text[..62]).is_err());
+        assert!(Keypair::from_seed_hex(&format!("{text}00")).is_err());
+        Ok(())
+    }
+
+    fn reference_key_id(pk: &PublicKey) -> [u8; 32] {
+        sha2::Sha256::new()
+            .chain_update(b"chio.key-id.v1\0")
+            .chain_update(b"pk1\0")
+            .chain_update(pk.as_bytes())
+            .finalize()
+            .into()
     }
 
     #[test]
-    fn key_id_matches_the_definition() {
+    fn key_id_matches_the_definition() -> Result<()> {
         let pk = Keypair::from_seed(&[5; 32]).public_key();
-        let mut hasher = Sha256::new();
-        hasher.update(b"chio.key-id.v1\0");
-        hasher.update(b"pk1\0");
-        hasher.update(pk.as_bytes());
-        let expected: [u8; 32] = hasher.finalize().into();
+        let expected = reference_key_id(&pk);
+        let decoded = PublicKey::from_bytes(pk.as_bytes())?;
+        assert_eq!(decoded.id().as_bytes(), &expected);
         assert_eq!(pk.id().as_bytes(), &expected);
         assert_eq!(pk.id().to_hex(), hex::encode(expected));
-        assert_eq!(KeyId::from_hex(&hex::encode(expected)).unwrap(), pk.id());
+        assert_eq!(KeyId::from_hex(&hex::encode(expected))?, pk.id());
+        Ok(())
     }
 
     #[test]
@@ -851,11 +884,7 @@ mod tests {
         let pk = Keypair::from_seed(&[8; 32]).public_key();
         let json = serde_json::to_string(&pk).unwrap();
         let restored: PublicKey = serde_json::from_str(&json).unwrap();
-        let mut hasher = Sha256::new();
-        hasher.update(b"chio.key-id.v1\0");
-        hasher.update(b"pk1\0");
-        hasher.update(restored.as_bytes());
-        let expected: [u8; 32] = hasher.finalize().into();
+        let expected = reference_key_id(&pk);
         assert_eq!(restored.id().as_bytes(), &expected);
         assert_eq!(restored, pk);
         let from_text = PublicKey::from_text(&pk.to_text()).unwrap();
