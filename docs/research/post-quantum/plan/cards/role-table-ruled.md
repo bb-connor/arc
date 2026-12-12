@@ -1,4 +1,56 @@
-# Role table, ruled: the 206 registered ids without a role, plus `chio.sd.presentation.v1`
+# Role table and registry reconciliation
+
+## Effective decisions for ARC #2054
+
+The approved enum has **36 roles**. The local implementation snapshot at `4a714068aa` has **33**. Use the snapshot as the baseline and apply the deltas here and the later per-wave decisions before freezing. The numbered sections below preserve the first investigation of 206 unassigned ids and its decision history. Their earlier totals, DELETE entries, OPEN rows and role proposals do not override this reconciliation or the later rulings.
+
+### Baseline checked from source
+
+| Source | Roles in `AuthorityRole::ALL` | Single-role ids | Any-role custody ids | Unassigned | Pending deletion | Unsigned bodies | Total wrapper catalog |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `274aff99bd` | 33 | 296 | 2 | 0 | 144 | 6 | 448 |
+| `4a714068aa` | 33 | 286 | 2 | 0 | 121 | 39 | 448 |
+
+The 286 rows use 31 roles. `ExemptJws` and `ExemptDsse` are separate external-format roles without native wrapper rows. The two custody statements are restricted to the signing key's own custody and exclude the exempt roles. The four decision ids listed at the end of this file moved from TrustServiceAttestation to Capability (29 to 25 and 17 to 21 respectively). Ten Subject rows became unsigned (141 to 131). Together with 23 formerly pending deletions they add 33 to the original six unsigned bodies. Keep all 39 live for the w9 check and refuse them at every signing entry point. See [deletion inventory](../deleted-id-reachability.md) for exact membership and separate downstream deletion decisions.
+
+Static check at both pins, without executing Rust: resolve `src/signed_artifact/schema_specs/{core_artifacts,ecosystem_artifacts,pq_cutover}.rs` in `crates/core/chio-core-types` and compare the 448 distinct ids with the disjoint union of `SCHEMA_ROLES`, `ANY_ROLE_SCHEMAS`, `IDS_WITHOUT_ROLE`, `IDS_DELETED_PENDING_REMOVAL` and `UNSIGNED_BODY_SCHEMAS`. The sets match. Within each snapshot, unsigned ids equal exactly the `kind=unsigned-body` rows of `spec/schemas/registry.json`. The JSON catalog is broader (706 entries). The seven wrapper ids absent there equal `PENDING_BODY_FREEZE_IDS` in `tests/support/pending_body_freeze.rs`. This comparison records draft state. Require the worker's compiled `role_rows_and_lists_partition_the_registry` and registry parity tests on the integrated ref.
+
+### Approved changes beyond the baseline
+
+CR-2 replaces the one shared `Recovery` role with three roles, yielding 35. CR-7 adds `AuthorityRecovery` for the offline kernel root, yielding 36 (34 wrapper roles and two exempt). Remove the shared variant and wire name. Keep the other 32 baseline variants. The 20 existing rows move exactly once each. The final row below is new.
+
+| Schema | Role | Wire name |
+|---|---|---|
+| `chio.recovery-setup-probe.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery-setup-report.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.grant.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-archive-manifest.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-artifact-certificate.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-authority-coverage.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-confined-disclosure.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-confined-endorsement.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-explanation-report.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-explanation-view.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-policy-deployment-change.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.recovery.signed-provider-finality.v1` | `FlowRecovery` | `flow_recovery` |
+| `chio.key-log.event.v1` | `KeyLogRecovery` | `key_log_recovery` |
+| `chio.recovery.signed-scoped-endorsement.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.recovery.signed-semantic-annotation.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.recovery.signed-semantic-audience.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.recovery.signed-semantic-deployment.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.recovery.signed-semantic-package.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.recovery.signed-semantic-prerequisite.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.recovery.signed-semantic-transformation.v1` | `SemanticRootRecovery` | `semantic_root_recovery` |
+| `chio.authority-recovery.v1` | `AuthorityRecovery` | `authority_recovery` |
+
+- **CR-2.** `SemanticRootRecovery` (7) retains the semantic operator, publisher and annotation trust constraints. `FlowRecovery` (12) covers the flow and recovery artifacts. `KeyLogRecovery` (1) is confined to the recovery signatures on the key-log event. Bootstrap, old-key and new-key custody signatures still use the key-authorization schema under the applicable key role. A role match never substitutes for the holder's scope, pinned root, quorum or purpose checks.
+- **CR-7.** Only `AuthorityRecovery` signs a kernel `Recover` transition under `chio.authority-recovery.v1`. Resolve against the pinned offline authority recovery root. Reject `Recover` under `chio.authority-lifecycle.v1` even with a valid Capability signature. Refuse fallback to a lifecycle key or to a key drawn from any other recovery set.
+- **CR-1.** Before w3d-2, T2-7 registers `chio.holder-key-binding.v1` under Subject. The verified native holder binds its separate `ExemptJws` public key. Both issuance and verification must validate holder identity and the binding against `cnf.jwk`. Reject a substituted holder or key, a shared key and use of either signing role in the other's format. No new role is created.
+- **Count test.** Applied alone to the pin, CR-2 changes no row count, CR-7 adds one and CR-1 adds one. That projection has 288 single-role ids (Subject 132), 450 total. Recompute the actual totals on each integration, including other new ids and deletions. Neither projection is an end-state schema count.
+- **Refusal matrix.** Give each recovery role a distinct resolver set and signer. Check every mapped id with its own role as a positive control. For each of the four recovery roles and Capability, require all 20 ordered cross-role combinations to refuse both signing and verification on representative native ids, including valid signatures presented under the wrong role. Reject an aliased key in two recovery sets, a missing root, a removed `recovery` wire value and an unknown role. Include `capability_key_cannot_sign_authority_recovery` and `lifecycle_schema_refuses_recover_transition`. Require exactly 36 distinct names and wire values and no empty wrapper role.
+
+## Historical evidence for the 206 unassigned ids and `chio.sd.presentation.v1`
+
 
 - **Date:** 2026-12-12. **Author:** fresh card author for the plan steward (chio-research).
 - **Ref read:** arc `origin/main` at `2949907fc5c777906839d5e9eb70dc89437fa073`, read with `git show` and `git grep` in named folders. Nothing was built, run or checked out.
@@ -27,7 +79,7 @@
 
 ## 1. Ruled table
 
-| id | final class | holder or reason | evidence (origin/main) | for DELETE: branch to remove (or signing path to stop) |
+| id | initial class | holder or reason | evidence (origin/main) | for DELETE: branch to remove (or signing path to stop) |
 |---|---|---|---|---|
 | `chio.active-response-policy-authority-request.v1` | DELETE (D2) | No production signer: `ProductionActiveResponseAuthorityClient::new` is called only in tests; the orchestration takes the planner as an injected `dyn` [R2] | sign `AR/client.rs:195-207`; only constructor `crates/security/chio-active-response-authority/src/runtime.rs:654` (tests from :328); planner field `crates/platform/chio-control-plane/src/security/orchestration.rs:89` [R2] | verifier `AR/validation.rs:71` (daemon request check); signer `AR/client.rs:195-207` |
 | `chio.active-response-policy-authority-response.v1` | DELETE (D1, flow whole) | Signed by the daemon only in reply to the request above; its only verifier is the client, which no production code builds. Part 1 had ActiveResponse | sign `AR/protocol.rs:295-306`; verify `AR/client.rs:234-252` | signer `AR/protocol.rs:295-306`; verifier `AR/client.rs:234-252` |
@@ -271,7 +323,7 @@ Ids kept with a role: 60. DELETE by rule (140):
 
 Changed from the part tables by these rulings: 13 ids moved from a role to DELETE (active-response response, declassification grant, enterprise approval case, finding status operator authorization, governed upstream call-chain proof, iroh revocation-signer endorsement, capability proof, first-run capability proof, proof-room receipt evidence, terminal receipt signature, swarm route-plan receipt signature, trust scorecard snapshot, trust reputation-import report). Each row names the old class.
 
-## 3. The closed role enum: 34
+## 3. Historical 34-role proposal
 
 PriceOracle and SecurityEventProducer were settled by the evidence read as D2 DELETE (section 4). No 35th or 36th role is created.
 
@@ -454,3 +506,16 @@ The id set was checked with a script against `role-table-ids-part1.txt` and `rol
   - **Holder of AttestationAuthority for `hosted-replication-check`:** the `chio-finding-market-server` replication checker's attestation key.
   - **Holder of AttestationAuthority for `worker-attested-result`:** the `chio-finding-worker` attestation key. It is one key per worker, enrolled in the AttestationAuthority key log. A worker key cannot sign any other role's id.
   - **Holder of Revocation for `status-intent-submission`:** the control-plane revocation service key (signing call in `chio-control-plane`), which is the same holder as the other Revocation ids.
+- **Authority test on the two registry ids (steward read for chio-lead, 2026-12-12):**
+  - **`chio.registry.trust-activation.v1` is AUTHORITY-BEARING.** It is a decision: listings need an explicit activation (`chio-listing` `listing.rs:69-90`, `search.rs:55-90`); open-market penalties need an activation from the governing operator, whose `admission_class` must fall in the fee schedule scope (`chio-open-market` `evaluation.rs:185-335`, `penalty.rs:216-221`); and it is verified against `trusted_local_operator_signer` (`trust_activation.rs:343`). It binds the listing by `listing_sha256` over the listing body (`:127-129`, `:301`). It moves to **GovernanceAuthority**, pending chio-lead.
+  - **`chio.registry.namespace.v1` is AUTHORITY-BEARING by design.** It names the key that may sign a namespace's listings. On main nothing verifies the signed namespace record: listings declare their own `namespace_ownership.signer_public_key` (`chio-listing` `util.rs:27-44`). Main is not exposed, because admission needs a trust activation that pins the listing body digest, owner key included. At the cutover the listing check resolves the owner from the signed namespace record, and a listing whose signer is not the recorded owner is refused. Test: `listing_signed_by_a_key_other_than_the_recorded_namespace_owner_is_refused`. Owner: the chio-listing map card (w2e-1). It moves to **GovernanceAuthority**, pending chio-lead.
+  - **If approved,** TrustServiceAttestation holds 34 ids.
+  - **Finding worker key (F9).** The per-worker AttestationAuthority key is loaded from the worker's seed (RoleSeedDirectory), enrolled in the AttestationAuthority key log before first use, and never generated at worker start. A worker with no enrolled seed refuses to start. Test: `finding_worker_without_an_enrolled_attestation_seed_refuses_to_start`. Owner: the `chio-finding-worker` map card.
+  - **chio-lead APPROVED (2026-12-12):** `registry.trust-activation` and `registry.namespace` move to GovernanceAuthority, so TrustServiceAttestation holds 34. The namespace-owner test is in w2e-1.
+- **chio-lead rulings (2026-12-12):**
+  - **Passkeys DELETED:** `chio.passkey-capability.v1`, `webauthn-rs`, `webauthn-rs-proto` and the custody-hw dependency on revocation-oracle go (w2-trust-1, Step 1 clean). Register row 6 is dropped.
+  - **Six disclosure ids** (w2-trust B7) are reclassified from deleted to registry kind `unsigned-body`. This replaces the earlier "rename" rule, provided the registry ENFORCES the kind: every signing entry point refuses an id of kind `unsigned-body` (test `signing_an_unsigned_body_id_is_refused`, owned by w1b). The comptroller surface-report may use the same kind instead of a rename (w3a decides; one or the other, not both).
+- **w1b baseline (274aff99bd), reclassification (4a714068aa) and money-moving and authority-shaped ids (steward, applying the lead's facts-vs-decisions principle, 2026-12-12):**
+  - **Kept on Capability because they move money (5):** `market.claim-payout-instruction`, `market.claim-settlement-instruction`, `credit.capital-instruction`, `credit.capital-allocation`, `credit.loss-lifecycle`. The loss lifecycle's `reserve_release`, `reserve_slash` and `write_off` events execute under an authority chain with a window and rail, so it is a decision, not a recorded fact. Test: `money_moving_instructions_stay_on_capability`.
+  - **Also moved back to Capability (4):** `market.pricing-authority`, `market.auto-bind`, `market.claim-adjudication` and `underwriting.decision`. They are DECISIONS (they set prices, bind cover, award amounts and grant underwriting), even though they move no funds directly. The role split is "a key that mints or decides must not sign facts", so TrustServiceAttestation holds only the attesting facts.
+  - **Counts after this:** Capability 21, TrustServiceAttestation 25. Whether decisions and payouts get a separate settlement or underwriting role is still owner question 9.

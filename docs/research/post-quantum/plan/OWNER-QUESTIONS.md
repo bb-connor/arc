@@ -64,6 +64,9 @@ In short, three features are removed whole because nothing in production reaches
 | Signed nodes of the minimal governed action graph, except trust roots | No production producer of `chio.capability.proof.v1` | A production proof producer |
 | Portable agent passport verify (public Swift SDK `Chio.verifyPassport`, mobile and C ABI bindings) | Never signed in production, and the verifiers took a caller-supplied issuer key | A production passport issuer and a pinned issuer role |
 | `chio proof verify` branches for the eight commerce D2 ids and the four risk ids | Signed only by the proof fixture generator | A production commerce or risk signer |
+| Passkey capability issuance and WebAuthn (`chio-custody-hw`), OQ 23 | No production caller; classical ES256 | A login-only boundary design, if wanted |
+| BBS selective-disclosure projections (`chio-selective-disclosure`), if Step 1 finds a live caller | Pairing-based, classical | A PQ selective-disclosure scheme |
+| Public SDK package `@chio-protocol/passkey` 0.1.0, with `docs/demo/passkey/` and its release, CI and fuzz references (deleted by w7-sdks) | Passkeys deleted (OQ 23). Not published: the npm registry returns 404 for the package (checked 2026-12-12), so no registry deprecation is needed | A login-only boundary design, if wanted |
 | Destructive admission: gated by a refusal now | The pheromone policy gate (`chio-runtime-core` `pheromone_policy.rs:30-34`) goes with pheromone. Destructive admission refuses (`DestructiveAdmissionGateUnavailable`) until the replacement gate lands | The GovernanceAuthority-signed destructive-action approval (recommended to chio-lead 2026-12-12) |
 
 Each deletion PR lists the CLI commands and routes it removes. The full id list is in `cards/role-table-ruled.md`.
@@ -105,5 +108,8 @@ Decision: which KMS account holds the release-builder key, and who holds the col
 **18. Stray files in the workspace (not chio).**
 Decision: archive or delete `~/backbay/lor-merge-backup-20261126` (a directory, about 69 MB, dated 2026-11-26) and `~/backbay/cc401.txt` (1.4 KB, 2026-12-01). The workspace rules forbid backup copies in `~/backbay`; retiring means archiving to `~/backbay/archive/` with a `path-index.tsv` line. Default: left in place. Raised by chio-lead.
 
-**20. Quorum for destructive admission?**
+**22. Quorum for destructive admission?**
 Decision: should destructive runtime admission need a governance quorum (k of n GovernanceAuthority approvals) instead of one key? Default: one key at the cutover, with the hook left in if it is cheap. Raised by chio-lead, 2026-12-12. Plan: cutover-wave-items "Destructive admission after pheromone".
+
+**23. Passkeys (ruled: deleted).**
+chio-lead, 2026-12-12: Step 1 found no production passkey surface (webauthn-rs is a dependency of chio-custody-hw only, and `chio.passkey-capability.v1` is minted only in tests). `webauthn-rs`, `webauthn-rs-proto` and `chio.passkey-capability.v1` are deleted at the cutover, and register row 6 is dropped. Connor may reintroduce passkeys later as a login-only boundary (never a Chio role key). Confirm.
