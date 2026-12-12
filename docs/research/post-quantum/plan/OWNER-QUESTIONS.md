@@ -36,7 +36,7 @@ Decision: should admission check that a pod holds the subject key? Today anyone 
 **8. Runtime configuration artifacts on a process host.**
 Decision: how does a host load the four runtime configuration artifacts (verifier trust bundle, pheromone policy, peer weights, query report) and their pinned keys, and are they bound into the signed swarm profile? No production code loads them today; card a8r only makes the hook refuse artifacts without keys. Options: a loader with pinned `OperatorConfig` keys, bound into the profile or not. Default: nothing loads them. Raised by chio-lead. Plan: ASSUMPTIONS owner question 7 (a8r part 2).
 
-**9. A `SettlementOperator` role.**
+**9. A `SettlementOperator` role.** *(Update 2026-12-12: the report-signing split is done by lead ruling, with the new `TrustServiceAttestation` role for the trust service's signed facts. The settlement split is still open.)*
 Decision: split settlement signing out of the existing roles after the cutover? Options: add the role in a post-cutover change request, or keep the current mapping. Default: no split before the cutover. Raised by chio-lead under CR-4. Plan: MASTER-PLAN 3.1; ASSUMPTIONS CR-4.
 
 **10. Multi-hop delegation across organisations?**
@@ -62,6 +62,9 @@ In short, three features are removed whole because nothing in production reaches
 | Runtime-security signature checks (8 ids plus the terminal receipt) | Only fixture signers | A production attester |
 | Financial passport presentation flow | Library code nothing reaches | A production producer |
 | Signed nodes of the minimal governed action graph, except trust roots | No production producer of `chio.capability.proof.v1` | A production proof producer |
+| Portable agent passport verify (public Swift SDK `Chio.verifyPassport`, mobile and C ABI bindings) | Never signed in production, and the verifiers took a caller-supplied issuer key | A production passport issuer and a pinned issuer role |
+| `chio proof verify` branches for the eight commerce D2 ids and the four risk ids | Signed only by the proof fixture generator | A production commerce or risk signer |
+| Destructive admission: gated by a refusal now | The pheromone policy gate (`chio-runtime-core` `pheromone_policy.rs:30-34`) goes with pheromone. Destructive admission refuses (`DestructiveAdmissionGateUnavailable`) until the replacement gate lands | The GovernanceAuthority-signed destructive-action approval (recommended to chio-lead 2026-12-12) |
 
 Each deletion PR lists the CLI commands and routes it removes. The full id list is in `cards/role-table-ruled.md`.
 
@@ -101,3 +104,6 @@ Decision: which KMS account holds the release-builder key, and who holds the col
 
 **18. Stray files in the workspace (not chio).**
 Decision: archive or delete `~/backbay/lor-merge-backup-20261126` (a directory, about 69 MB, dated 2026-11-26) and `~/backbay/cc401.txt` (1.4 KB, 2026-12-01). The workspace rules forbid backup copies in `~/backbay`; retiring means archiving to `~/backbay/archive/` with a `path-index.tsv` line. Default: left in place. Raised by chio-lead.
+
+**20. Quorum for destructive admission?**
+Decision: should destructive runtime admission need a governance quorum (k of n GovernanceAuthority approvals) instead of one key? Default: one key at the cutover, with the hook left in if it is cheap. Raised by chio-lead, 2026-12-12. Plan: cutover-wave-items "Destructive admission after pheromone".

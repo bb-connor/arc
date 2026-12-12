@@ -105,3 +105,4 @@ Cards edited (one appended section each): `w1a-core-suite-types.md`, `w1b-keyset
 |---|---|---|
 | Embedded adapters require proof of subject-key possession before evaluate | `evaluate_without_subject_proof_is_refused` (browser, mobile, C ABI); subject proof under another key refused; replayed subject proof refused | w3c |
 | Exported adapter APIs take no caller-chosen clock | `exported_api_has_no_clock_parameter` | w3c |
+| Known gap on main until w4-kernel: chio-process persists delegation seeds (`process_delegation_keys.seed_hex`) and generates keys in production. Not exposed through any API or export (steward read, 2026-12-12) | w4-kernel | `no_seed_or_secret_column_in_any_store_schema_or_migration`; the migration drops the column |

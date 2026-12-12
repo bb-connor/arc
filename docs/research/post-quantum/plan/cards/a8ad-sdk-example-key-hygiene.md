@@ -40,3 +40,9 @@ Each item of the cards/README review bar applies. In particular:
 - No verifier accepts a value anyone can compute.
 - No private key leaves the process that owns it.
 - The PR body uses hardening language only.
+
+## Added (steward, 2026-12-12, from the worker's read)
+Second commit, the same class and the same example:
+- `services/approval.py:18` `DEFAULT_APPROVER_SEED_HEX = "11"*32` signs approval tokens under a public constant when the env var is unset. The constant is deleted, the approval service generates or loads its own identity at start (the coordinator pattern), and it refuses to start with an explicit public seed. Test: `approval_service_has_no_default_seed`.
+- `approval.py:38` reads `public_key_hex`, which `Identity` does not have; it becomes `.pk`.
+- The unused `uuid` import is removed.

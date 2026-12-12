@@ -37,10 +37,26 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 
 | Card | Item | Status |
 |---|---|---|
+| `freeze-README.md` | Body freeze: rules for every family, shared step (encodings table, example harness), commands, tranche list, tranche 2 plan in wave order, shared steward items and blockers | Freeze tranche 1, final per author; not yet reviewed by the steward |
+| `f1-key-log.md` | Freeze tranche 1 (M): key-log bodies and envelopes per the w2a ruling; key-authorization body; `log_id` binds the log's role; body-only chain, checkpoint and activation identities; time anchor with one kind; `sealed_heads` held | Freeze tranche 1, final per author; not yet reviewed by the steward |
+| `f1-quorum.md` | Freeze tranche 1 (M): new `quorum/` schemas (certificate, roster, roster link, acceptance, epoch and slot checkpoints); the four key-log leaf domains; FROST files left for w2d | Freeze tranche 1, final per author; not yet reviewed by the steward |
+| `f1-kernel-artifacts.md` | Freeze tranche 1 (M): capability token (`keys` table, closed attenuations), delegation link, root bindings, receipt (`signer`, no BBS, no `disclosure`), kernel checkpoint envelope | Freeze tranche 1, final per author; not yet reviewed by the steward |
+| `f1-approval.md` | Freeze tranche 1 (S): governed approval token, threshold proposal, verified approval set; `KeyId` signers; kept proposal digest recorded | Freeze tranche 1, final per author; not yet reviewed by the steward |
+| `f1-seal.md` | Freeze tranche 1 (S): `chio.seal.key-delegation.v1` and `chio.seal.operator-enrolment.v1`; exact scope sets per seal-key class | Freeze tranche 1, final per author; not yet reviewed by the steward |
+| `f2-secret-broker.md` | Freeze tranche 2 (wave 5, `chio-secret-broker`, native broker): 12 ids (SecretBroker 7, AuditRunner, Dispatch 2, Capability, Subject); `signerKey` to `signer` KeyId; new `audience` on authority request and register-attempt authorization; signed-bytes digests and the admin `operation_id` defect (F6) | Final per author; not yet reviewed by the steward |
+| `f2-trust-service-capability.md` | Freeze tranche 2 (wave 5, trust-service authority key): 29 Capability ids (15 `chio.market.*`, 9 `chio.credit.*`, underwriting 2, appraisal 2, behavioral feed); embedded signed artifacts replaced by body-digest references (S-TS1); floats to basis points | Final per author; not yet reviewed by the steward |
+| `f2-control-plane-registry.md` | Freeze tranche 2 (wave 5, `chio-control-plane`, `chio-store-sqlite`): 18 ids (discovery, portable reputation, registry and governance, passport revocation root, certify check, attestation evidence, cluster peer); D5 signing paths that stop; two roles sent back (signer readiness probe, enterprise migration transition) | Final per author; not yet reviewed by the steward |
+| `f2-edge-guards.md` | Freeze tranche 2 (wave 4 and `chio-mcp-remote`): 8 ids (http receipt, compliance certificate, three MCP ids, wasm module, tool manifest, Bedrock IAM principals); anchor discovery artifact: delete recommended | Final per author; not yet reviewed by the steward |
+| `f2-cli-operator-config.md` | Freeze tranche 2 (wave 6, `chio-cli`): 6 ids frozen (container launch, swarm profile, cage launch policy, verifier trust bundle, model card, deployment promotion approval); 3 pheromone runtime ids sent back as DELETE | Final per author; not yet reviewed by the steward |
+| `f2-proof-bundles.md` | Freeze tranche 2 (wave 5, proof and workflow): 3 ids frozen (transaction passport, first-run trust roots, workflow receipt per CR-2); 5 `chio.transaction.*` and 4 `chio.risk.*` sent back as DELETE | Final per author; not yet reviewed by the steward |
+| `f2-commerce-finding.md` | Freeze tranche 2 (waves 5 and 6, platform finding and commerce signers): 5 `chio.finding.*` ids frozen; 29 placed in another tranche (economy library bodies); 31 sent back as DELETE (all 16 `chio.commerce.*`, 15 hosted finding ids); 4 Subject rows look wrong | Final per author; not yet reviewed by the steward |
 | `a1a-delete-floors-features.md` | A1: floors, backends, features | Released; `pq/a1a` in progress |
 | `a8ab-receipt-admission-enrolled-kernel-keys.md` | PHASE A FAST-TRACK on main: receipt admission, replication and every consumer require enrolled kernel keys; signed feeds and checkpoints re-verify each receipt | Steward card 2026-12-12, lead-approved scope; released, jumps the merge queue |
 | `a8ac-evidence-import-operator-trust.md` | Phase A fast-track (a8ab priority): evidence import verifies only under operator-configured trust; stored shares used only while trusted | Steward-written 2026-12-12 under the lead's pre-ruling; released |
 | `a8ad-sdk-example-key-hygiene.md` | Phase A fast-track: delete chio-bedrock's MAC receipt verifier (public constant key) and the example that sends a seed over HTTP | Steward-written 2026-12-12; released |
+| `a8ae-capability-restrictions-fail-closed.md` | Phase A fast-track (lead ruling): every enforcement point enforces or refuses each capability restriction; unknown means deny | Steward-written 2026-12-12 from a read-only survey; lead-approved; split a8ae-1 (URGENT, HTTP delegation links and limits), a8ae-2 (kernel-core), a8ae-3 (webhook and SDKs); released in that order |
+| `a8ag-2-rusqlite-revendor-sqlite-3-54.md` | Phase A HIGH (MAIN-GREEN): re-vendor the rusqlite fork on upstream 0.41, SQLite 3.54 (RUSTSEC-2026-0459) | Steward-written 2026-12-12 (lead-approved); released |
+| `a8ah-unmaintained-crates.md` | Phase A low (MAIN-GREEN): a8ah-1 jwt via oci-distribution (first), a8ah-2 chrono and chrono-tz (M), a8ah-3 humantime via opentimestamps, a8ah-4 pin-utils | Steward-written 2026-12-12; released at low priority |
 | `a8aa-trusted-key-sets-refuse-empty-at-startup.md` | Follow-up on main: an enabled trust family with an empty `--trusted-*-key` set refuses to start | Steward card 2026-12-12; starts after a8o and a8q merge |
 | `a1c-floor-member-refusal-test.md` | Follow-up on main after a1a: a configuration naming a deleted floor member is refused at load (security-properties row 5) | Steward card 2026-12-12; starts when a1a merges |
 | `a1b-delete-alt-key-types.md` | A1: alternative key data forms | Cancelled; scope moved to W1a |
@@ -126,6 +142,7 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `w3a-kernel-authorities.md` | Wave 3 `chio-kernel`: KernelAuthorities (six role slots, one key per role, no generated key), role key resolver, atomic reload with frozen signer ids, five threshold issuance tests, CR-6, CR-7, ExemptDsse key, body-only identities; quorum and approval callers split to w3b (specified inside) | Steward-read 2026-12-12; released at its wave 3 row with w3b stacked; D8 moved to chio-core |
 | `w5v-verification-results-server.md` | N4, two cards (property rows 20, 22): N4a sidecar `/chio/verify` and `POST /v1/receipts/verify` return `level: signature-verified` bound to the receipt body ref, refusals 422 (waves 4 and 6); N4b offline bundle verifier, exporter and `/v1/evidence/import` archive-verified or refused, per-role trust file, request-supplied trust deleted (bundle-verify row, wave 5; archive path held on B1, bundle format, B-N4-1 crate placement) | Steward-read 2026-12-12; N4a released; N4b part 1 released, part 2 held; B-N4-1 ruled (chio-keylog-verify) |
 | `w8k-operator-key-cli.md` | Wave 6 `chio key`: role-bound seed file format, `generate`, `show`, key-log events (enrol, rotate, abort-rotation, retire, revoke, suspend, recover) as prepare, authorize, append, witness; deletes every generate-on-missing seed loader (w3a F9) with `MissingSeed` at startup; bootstrap key binding held for a ruling (K1) | Steward-read 2026-12-12; released at wave 6 as w8k-1 then w8k-2; K1 ruled |
+| `w2e-economy-leaves.md` | Wave 2 owner card for the 12 `crates/economy` crates of map `w2e`, split w2e-1 (web3-bindings, fincred, listing), w2e-2 (fiscal, finding, appraisal, underwriting), w2e-3 (open-market), w2e-4 (credit, market, web3, autonomy) around w2-trust, w2d and w2b; role-resolved verification everywhere, `SignedBodyRef` replaces every envelope and signature digest (F1 fiscal charter re-sign), six market purchase ids live with lead roles, deletes descriptor, status proof, parametric, oracle and proof-bundle signatures, autonomy aliases, listing search; clearing onto the w2d quorum certificate; row 38 binding pinning in chio-web3; blocks B1 (envelope owner) to B6 | Steward-reviewed 2026-12-12: accepted with rulings B1 to B6 (B1: the envelope change goes to w1a) |
 
 ## Review bar (chio-lead, 2026-12-12; applies to every card and every PR)
 
@@ -146,6 +163,16 @@ Anything that merely works but is not correct by construction is flagged.
 ## Crate ownership (chio-lead rule, 2026-12-12)
 
 Every workspace crate on the cutover is owned by exactly one card. That card delivers the crate compiling and tested on the stack, with both the mechanical migration and the semantic changes. A card migrates its crates only after all their workspace dependencies are migrated. The map is `../crate-migration-order.md`, and it gates every further wave card. Feature cards such as w3a and w8k layer on after the owner card.
+
+## Deletion Step 1 (chio-lead rule, 2026-12-12)
+
+Every card that deletes a signed id starts with Step 1. Read every site that `../deleted-id-reachability.md` lists for the id, and the callers of the defining crate's public API. The outcome depends on what Step 1 finds:
+- **A production signer** always stops the deletion, and the id goes to chio-lead as a change request.
+- **A production verifier** stops a D1 deletion (the flow is live). It does NOT stop a D2 deletion: D2 means verified but never signed in production, and verifying what nobody signs authorizes nothing.
+- **A D2 deletion that removes a public SDK or API surface** (for example the Swift `Chio.verifyPassport`): the PR body lists the surface, and it is added to the OWNER-QUESTIONS 19 cuts table.
+- **A D2 verifier whose result feeds an authorization or money decision on main today with caller-supplied keys** is a live bug. Report it to chio-lead (the a8ab pattern). The deletion still proceeds.
+
+The PR body records the Step 1 result for each id. (chio-lead, 2026-12-12)
 
 ## Author queue (lead order, 2026-12-12)
 

@@ -379,3 +379,16 @@ w2a adds `SqliteKeyLogStore::verify_extends(older, newer)`, an RFC 6962 consiste
 ## Crate split for offline verification (from N4 B-N4-1, steward, 2026-12-12)
 
 w2a creates `chio-keylog-verify` (it depends only on `chio-core-types` and has no SQLite) and moves into it the key-log state replay, event and authorization verification, checkpoint, inclusion and consistency proofs (including `verify_extends`), and time. `chio-keyring` keeps storage and the runtime, and calls the new crate. The two-proof `ArchiveVerified` type is defined there once, constructible only by `verify_archive`. Tests: `offline_verifier_has_no_sqlite_in_its_tree` and `archive_verified_cannot_be_built_from_a_key_log_proof_alone`.
+
+## Steward rulings on the worker's gaps (aedb6ab833, 2026-12-12)
+
+- **G1, role binding of a key log (freeze change).** The genesis event body names the log's `AuthorityRole`. `log_id` is SHA-256(`chio.key-log.log-id.v1\0` || canonical genesis body), so a log's identity includes its role. A verifier for role X refuses a log whose genesis names Y, before reading further. Sync responses need no extra binding, because the log id carries it. The body change goes to freeze tranche 1 (`f1-key-log`). Test: `role_x_verifier_refuses_a_role_y_log_with_the_same_keys`.
+- **G3.** Narrow the grep gate to the named verifier functions, listed in the card. `import_seal` is not a verifier.
+- **G4.** 24 is right.
+- **G6.** Sync paging is by bytes. A page holds as many whole events as fit in 1 MiB, and the cursor continues. `MAX_SYNC_ITEMS` is the per-page item cap, never a total. Test: `log_of_4096_mldsa_events_syncs_completely_over_pages`.
+- **Decisions:** accepted, with two conditions.
+  - Retire and Revoke may leave `deactivated_at` alone only if the validity check reads lifecycle state together with position. Test: `signature_after_the_revoke_position_is_refused`.
+  - `load_service_seed_signer` returns a `RoleSigner` bound to `KeyLogOperator`, not `Arc<dyn Signer>`.
+- **G1, lead pre-ruling (extends the above).** Every checkpoint and event body carries the `log_id` (which binds the role). Syncs, inclusion proofs and consistency proofs from a log of another role are refused even with the same keys. This covers the federation leaves on the key log: their checkpoint carries the log id. Tests: `role_x_verifier_refuses_a_role_y_log_with_the_same_keys` and `inclusion_proof_from_a_log_of_another_role_is_refused`.
+- **Seed loaders (2026-12-12; this replaces the KeyLogOperator line above).** `load_witness_seed_signer` returns a `RoleSigner` for KeyLogWitness and `load_auditor_seed_signer` one for KeyLogAuditor. There is no runtime role argument. Tests: a witness-bound signer refuses an audit schema, and the reverse.
+- **From freeze tranche 1 (K1 to K4):** the chain link, `checkpoint_hash`, the activation commit and the transaction id are over bodies only, and witness signatures leave the activation commit body.

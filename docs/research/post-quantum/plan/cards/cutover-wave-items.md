@@ -282,3 +282,71 @@ Every command or route that reports verification (`chio proof verify`, the Mercu
 - **Attestation verifiers (w5-control-plane).** The RSA, P-384 and JWT verifiers for external TEE attestation (cloud vendor formats) are external-format verification. Each gets a boundary register row naming its format, or is deleted if no production path reaches it. Chio's own finding-market checks (Ed25519-only today) move to ML-DSA-87 under their role.
 - **Keys generated in production code (w5-control-plane, F9 class).** `Keypair::generate()` at `passport_verifier.rs:1891` and `finding_verified_fix.rs:228` (outside a8c) is replaced by a configured role key, or the site is deleted.
 - **Comptroller rename.** The response schema string is in `chio-kernel`, so the rename belongs to `w3a`, which carries the semantic layer on chio-kernel. The test-only signer deletion stays with w5-control-plane.
+
+## From the w2c branch (5fcaad31b3, 2026-12-12)
+- **F10 (w3a):** `RevocationSnapshot.root_hash` is computed over the signed root body, never over bytes that include its signature.
+- **C ABI passport binding:** `chio-cpp-kernel-ffi`'s `verify_passport_json_str` is deleted by w3c, its owner. w2c does not touch it. Until then the crate does not build on the stack, as expected under the map.
+- **Fuzz key seed:** it lives only in the fuzz crate or a `fixtures` module, never in a release build of kernel-core.
+
+## Wave 4 findings from the chio-docs skeletons (2026-12-12)
+- **The guard Sigstore removal is owned by `w2-sweep`,** not "wave 4, guards": `chio-guard-registry` holds the code, and the map places it in w2-sweep. That overrides any wave 4 guards wording above.
+- **HttpAuthority (w4-platform, chio-http-core).** One `Keypair` signs `chio.http-receipt.v1` (Receipt) and the nonce-retry `CapabilityToken` (Capability) (`authority.rs:1096`). It takes two role keys. `Keypair::generate()` used only to get a public key is deleted. Tests: `http_authority_refuses_one_key_for_receipt_and_capability` and `http_authority_generates_no_key`.
+- **Callers of `PublicKey::to_hex` and `ed25519_bytes` (deleted by w1a)** are also in chio-anchor, chio-http-core, chio-acp-proxy and chio-a2a-edge, not only chio-pheromone and chio-fiscal. Each owner card's zero-hit grep gate covers them.
+- **Deleted protocol ids** `chio.ag-ui-receipt.v1` and `chio.provenance-stamp.v1` are deleted by w3-sweep, which owns their crates.
+
+## Federation policy signer role (from a8ac, 2026-12-12)
+On main, a8ac pins the federation policy signer under the import trust's `kernel_keys`, which mixes roles. In the cutover, the federation policy is signed by its own role key (FederationIdentity per the role table), and the import trust names that role. Owner: w5-control-plane, with chio-bundle-verify (its map owner).
+
+## Findings from the w4 to w6 completion skeletons (2026-12-12)
+- **w4-platform:** all four verifiers that parse `sig-ed25519:` strings move to `sig1.` (f2-proof-bundles names one of them; the owner card handles all four). In `chio-config`, `"generate"` creates a key, which is the F9 class: it refuses and names `chio key generate`.
+- **chio-runtime-harness:** a non-test library signs two deleted ids with fixed seeds. The signing moves out of the library into `fixtures` or test code, and the deleted ids go with their owner cards.
+- **w5-security (secret-broker):** one sealed identity key signs all 7 SecretBroker ids, which is correct, because they are one role. `SigningBackend` (41 files) is replaced by w1b's `RoleSigner` for `SecretBroker`. The card names that, and no other replacement type.
+- **Conformance:** the owner card's Step 1 reconciles 15 against 12 deleted ids using `deleted-id-reachability.md`.
+- **chio-arena** signs and verifies nothing, so it is mechanical sweep only.
+
+## Destructive admission after pheromone (w4-kernel, chio-runtime-core; lead hard rule, 2026-12-12)
+- **On main.** `evaluate_runtime_pheromone_policy` (`pheromone_policy.rs:30-34`) rejects every destructive admission that lacks a signed pheromone policy, peer weights and query report (`runtime_pheromone_required_for_destructive`), with the signers checked against `trusted_verifier_keys`.
+- **When pheromone is deleted,** the gate does not become an allow. Destructive admission refuses with `DestructiveAdmissionGateUnavailable` until the replacement gate lands. Test: `destructive_admission_without_a_gate_is_refused`.
+- **Replacement (steward recommendation to chio-lead):** a GovernanceAuthority-signed destructive-action approval. Its body binds:
+  - the admission bundle's body digest;
+  - the action class id;
+  - the runtime's KeyId as audience;
+  - an expiry of at most 15 minutes;
+  - a single-use nonce, recorded in the runtime's replay store.
+
+  It is verified role-pinned. Tests: `destructive_approval_for_another_bundle_is_refused`, `replayed_destructive_approval_is_refused` and `destructive_approval_signed_by_a_non_governance_key_is_refused`. The id is registered at the freeze (tranche 2) if chio-lead approves.
+- **Lead approval (2026-12-12).** The replacement gate is approved and registered in freeze tranche 2, under these conditions:
+  1. **Nonce first.** The single-use nonce is written durably to the runtime replay store before the admission is granted. Test `destructive_approval_nonce_is_durable_before_grant`: a crash after the write and before the action leaves the approval unusable, and a crash before the write changes nothing.
+  2. **Closed action classes.** The action class id is a closed enum, and an unknown class is refused.
+  3. **Expiry.** The expiry is at most 15 minutes after `issued_at`. The 30 s not-before skew (a8x) applies, and expiry gets no skew.
+  4. **Quorum.** One GovernanceAuthority key for now. If w1a's quorum types make it cheap, the approval is a `VerifiedApproval` set with a threshold of 1. Whether destructive actions need an operator-set quorum is owner question 20.
+
+- **Correction (2026-12-12):** the chio-web3 binding pinning (row 38) is owned by `w2e-4` (map rule), not "wave 3".
+
+## Rulings on the w3 and w4 skeleton findings (steward, 2026-12-12)
+- **BBS removal.** BBS removal from `chio-selective-disclosure` and `chio-attest-buyer-core` is owned by those crates' map owner cards (crate ownership rule).
+- **kernel_key in the disclosure messages.** a8p and line 12 do not conflict: a8p keeps `kernel_key` on main, and the cutover deletes it. The workflow receipt is now D2 DELETE, so the disclosure message for `kernel_key` goes with it.
+- **chio-kernel (w3a-0).** Every chio-kernel site is w3a-0's, including the four unnamed signers (for example `signing_task.rs`) and the `chio.active-response-artifact-authority-attestation.v1` deletion (the active-response flow is cut; Step 1 applies). The w3a-0 author drops the four paths that do not exist on main.
+- **chio-core (w3d).** The 18 re-exported deleted constants go with w3d. chio-credentials' digests over signed bytes follow the digest rule (body-only identity), and its embedded-key verifiers are pinned by role. Both are owned by w3d, with negative tests.
+- **xtask (w3x).** w3x names the vector generator module and is its only owner. The new error codes land in the wave of the crate that defines them (map rule), so w1a wins over line 129.
+- **chio-process (w4-kernel).** `Keypair::generate()` in production is the F9 class: keys come from RoleSeedDirectory. Delegation seeds stored in SQLite are deleted: a delegation is signed by the delegator's role key, and no delegated seed is persisted. Test: `no_seed_column_in_the_process_store`. Reported to chio-lead for a main fast-track decision.
+- **chio-attest-loopback (w4-trust).** Its fixed seeds go with the workflow-receipt D2 deletion. Library code holds no seeds, and chio-cli's use is removed with it.
+- **FROST in a wave 4 crate.** The wave 4 crate's owner card (w4-trust) deletes the FROST code there. w2d deletes only what is in its own crates (crate ownership rule).
+- **chio-process (lead ruling, 2026-12-12): cutover, not fast-track.** Steward read: `seed_hex` (`store.sql:45`, table `process_delegation_keys`) is read only inside `store/children.rs` and `store/prepared.rs` to sign, through `Zeroizing`. No API, export or other crate reads it, so it is not exposed. w4-kernel requirements:
+  - no seed or private key is persisted in any store, enforced by the gate test `no_seed_or_secret_column_in_any_store_schema_or_migration`, which greps the store schemas and migrations;
+  - the deletion migration DROPS `seed_hex` and `process_delegation_keys`, and does not leave dead data.
+- **Signer readiness (lead ruling, 2026-12-12).** `chio.signer-readiness-probe.v1` is DELETED with its two callers (control-plane `native_evidence.rs:135`, `response_simulation.rs:234`). Readiness comes from the post-sign self-check of the first real signature, which fails closed: if the self-check fails, the signer is not ready and nothing signed is released. Tests: `readiness_check_signs_no_artifact` and `failed_post_sign_self_check_releases_nothing`. Owner: the control-plane wave 5 card.
+- **Risk verifiers (steward read).** `validate_risk_report_signature` refuses an empty trusted set and checks membership before it verifies. In production the trusted keys come from the operator environment (`proof/env.rs:710`), not from the caller. There is no live bug, and the D2 deletion proceeds.
+
+## Pheromone crate deletion order (steward, 2026-12-12)
+Pheromone is deleted whole, but `chio-pheromone` (map `w2-trust`) has dependents in later waves: chio-open-market (w2e-3), chio-federation (w2d), chio-federation-transport-iroh (w4i, deleted whole), chio-three-vendor-example (w4-sweep), chio-runtime-core (w4-kernel) and chio-cli (w6-cli). Every step must compile, so:
+1. **w1x** deletes `chio-pheromone-runtime` and `chio-pheromone-relay` (the transit), as mapped.
+2. **w2-trust** does not migrate `chio-pheromone`. It deletes the crate's signing code and every signed pheromone id (8 sites), so the crate holds no classical crypto, and it keeps only the plain types that later dependents still name.
+3. **Each dependent's owner card** removes its use of the crate: w2e-3 (`finding_pheromone`), w2d, w4i, w4-sweep, and w4-kernel. w4-kernel's removal turns the runtime-core gate into the `DestructiveAdmissionGateUnavailable` refusal, never into an allow.
+4. **w6-cli** removes the last use and deletes the crate. w9 adds the gate `no_pheromone_crate_in_the_workspace`.
+
+## Wave-order corrections from the skeletons (map wins)
+- chio-web3 work (lines 64-65 and 119 above) is w2e-4, not wave 3.
+- `chio-workflow` is wave 3 (map), not wave 5 as `f2-proof-bundles` lists. The f2 card is a freeze tranche, not a crate wave.
+- The w2d / w2e cycle is resolved by the w2e split: w2e-1, w2-trust, w2e-2, w2e-3, w2d, w2b, w2e-4.
+- `chio-revocation-oracle` `signer.rs:121` generates a key when the config says "generate". That is the F9 class, owned by the crate's map owner card: it refuses and names `chio key generate`. Test: `generate_keyword_is_refused`.

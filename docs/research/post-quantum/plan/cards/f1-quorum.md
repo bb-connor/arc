@@ -59,7 +59,7 @@ Generated outputs: `MANIFEST.sha256` and README block (generator), `chio_wire_v1
 | leaf: completed slot | SHA-256(0x00 \|\| `"chio.key-log.leaf.quorum-completed-slot.v1"` \|\| 0x00 \|\| canonical(slot checkpoint body whose `state.status` is `completed`)) | lead B2 |
 | node | SHA-256(0x01 \|\| left \|\| right) | lead B2 |
 
-The four leaf domains are frozen as ruled; none is renamed and none is merged. The seven FROST prefixes on main (`chio.frost.roster.id.v1`, `.roster.digest.v1`, `.epoch-checkpoint.digest.v1`, `.authorization.id.v1`, `.authorization.slot.id.v1`, `.authorization.session.id.v1`, `.authorization-slot-checkpoint.digest.v1` [V]) go with the code; `chio.frost.roster.id.v1` has no successor (`roster_id` and `roster_digest` collapse, w2d 3.1).
+The four leaf domains are frozen as ruled; none is renamed and none is merged. The leaves carry no `log_id` of their own: the key-log checkpoint that commits them carries the log's `log_id`, which binds the log's role (f1-key-log, lead pre-ruling [R]), so an inclusion proof from a log of another role is refused even with the same keys (w2a test `inclusion_proof_from_a_log_of_another_role_is_refused`). The seven FROST prefixes on main (`chio.frost.roster.id.v1`, `.roster.digest.v1`, `.epoch-checkpoint.digest.v1`, `.authorization.id.v1`, `.authorization.slot.id.v1`, `.authorization.session.id.v1`, `.authorization-slot-checkpoint.digest.v1` [V]) go with the code; `chio.frost.roster.id.v1` has no successor (`roster_id` and `roster_digest` collapse, w2d 3.1).
 
 ## 5. Schema files
 

@@ -179,7 +179,7 @@ This replaces my earlier ruling, which the crypto review showed would let one fo
 - **Capability over HTTP.** Tokens no longer fit in a header. `POST /v1/capabilities/present` takes the token in the body and returns a **random 32-byte handle**, stored hashed, valid only for the caller that presented it. Every presentation carries a single-use proof signed by the token's subject key, so possession is proven once; the handle then binds to the presenter's mTLS certificate when there is one, otherwise to the subject key, and each use without mTLS carries a fresh proof (cards a8a, a8i-2; lead ruling 2026-12-12). A bearer session never binds. The presentation route answers every refusal with one status and body. `X-Chio-Capability` carries that handle. A content hash may identify a token; it never authorises one. The `chio_capability` query-parameter fallback at `chio-tower/src/evaluator.rs:331` is deleted.
 - DPoP proofs travel in the request body [V `kernel_service.rs:676`; the MCP edge carrier is experiment 34].
 - OAuth access tokens are opaque 32-byte handles bound to the grant's `cnf` and checked on every lookup. The store holds claims, not a JWS signed and verified by the same process.
-- Selective disclosure replaces BBS with a salted SHA-256 Merkle commitment: `disclosure { projection_version, message_count, root }` in the receipt signing body and outside the receipt-id input. Salts derive from a per-receipt random seed without the receipt id (the first draft was circular). A presentation is signed by the key named as subject in the receipt.
+- Selective disclosure: BBS is deleted, and the receipt body has no `disclosure` member (ASSUMPTIONS ruling, 2026-12-12: parameters stay in the clear unless the owner chooses salted commitments; superseded text removed 2026-12-12 at the body freeze).
 
 ### 5.3 Federation
 
@@ -270,14 +270,14 @@ Release signing (project root ceremony, KMS builder key, `verify-release.sh`), s
 
 | Item | Owner |
 |---|---|
-| `RoleSigner`, `AuthorityRole` hosting; receipt `disclosure` type | WS1 |
+| `RoleSigner`, `AuthorityRole` hosting | WS1 |
 | Role assignment for every schema id; body freeze; key-directory and evidence-bundle spec text; DPoP `agent_key_id`; scoped enrolment of seal keys; sealer process | WS2 |
 | Federation epoch and slot checkpoints as log leaves | WS3, on WS2's log |
 | Disclosure logic | WS4 |
 | Capability-by-reference including `chio-tower` | WS5 |
 | Sidecar `/chio/verify` (and `POST /v1/receipts/verify`) returns the two verification results of 5.1, never a bare `valid` boolean; found by chio-docs 2026-12-12 against HTTP-SUBSTRATE 2.4 | WS5, in the wave that moves `chio-api-protect` |
 | Unassigned signers found by chio-docs 2026-12-12, on the freeze list: `chio.workflow-receipt.v1` (signed by the kernel and by vendor co-signers, so one id has two signers today), agent passport keys, signed configuration files, model cards | WS2 with WS1, before the body freeze |
-| Selective disclosure: how a verifier authenticates disclosed fields without the full receipt body (open; see `ASSUMPTIONS.md`) | steward recommendation to chio-lead before the body freeze |
+| Selective disclosure: resolved (ASSUMPTIONS ruling, 2026-12-12: no `disclosure` member; owner question open) | (closed) |
 | LM-OTS secret store; project key directory; release runbook | WS6 |
 | `deny.toml`, all gates, the boundary register file, the single schedule, cargo-vet budget per track | WS7 |
 

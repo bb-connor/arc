@@ -1,22 +1,22 @@
-# skel-w5-sweep: wave 5 sweep card (chio-proof-room skeletoned; six crates not yet skeletoned)
+# skel-w5-sweep: wave 5 sweep card (all seven crates)
 
 Skeleton by chio-docs, 2026-12-12, from origin/main 2949907fc5. Facts only; research adds design and tests.
 
-Read with `git show`, `git grep` and `git ls-tree` on `origin/main`, scoped to `crates/products/chio-proof-room/`. Nothing was built, run or checked out. Paths below are relative to `crates/products/chio-proof-room/` unless they start with `crates/`, `spec/` or `docs/`.
+Read with `git show`, `git grep` and `git ls-tree` on `origin/main`, scoped to one crate folder at a time (`crates/products/chio-proof-room/` first; the coverage pass added the other six folders). Nothing was built, run or checked out. Paths below are relative to `crates/products/chio-proof-room/` unless they start with `crates/`, `spec/` or `docs/`.
 
 ## 1. Crates
 
-`crate-migration-order.md` (lines 46, 224-234) assigns seven crates to `w5-sweep` (61 hits). Only `chio-proof-room` was in this skeleton's scope; the other six are listed as not yet skeletoned.
+`crate-migration-order.md` (lines 46, 224-234) assigns seven crates to `w5-sweep`: wave 5, 61 hits. The first pass covered `chio-proof-room`; the coverage pass (section headings "Coverage pass" below) adds the other six.
 
 | Crate | Path | Level | Hits (map) | Skeleton status |
 |---|---|---|---|---|
 | `chio-proof-room` | `crates/products/chio-proof-room` | 18 | 32 | Skeletoned below (sections 1-6 cover this crate only) |
-| `chio-loadgen` | `bench/chio-loadgen` | 19 | 1 | not yet skeletoned |
-| `chio-runtime` | `crates/kernel/chio-runtime` | 19 | 2 | not yet skeletoned |
-| `chio-runtime-harness` | `crates/kernel/chio-runtime-harness` | 19 | 6 | not yet skeletoned |
-| `chio-tee` | `crates/trust/chio-tee` | 19 | 7 | not yet skeletoned |
-| `chio-chaos` | `bench/chio-chaos` | 20 | 0 | not yet skeletoned |
-| `chio-replay-corpus` | `crates/trust/chio-replay-corpus` | 20 | 13 | not yet skeletoned |
+| `chio-loadgen` | `bench/chio-loadgen` | 19 | 1 | Skeletoned in the coverage pass blocks of sections 1-6 |
+| `chio-runtime` | `crates/kernel/chio-runtime` | 19 | 2 | Skeletoned in the coverage pass blocks of sections 1-6 |
+| `chio-runtime-harness` | `crates/kernel/chio-runtime-harness` | 19 | 6 | Skeletoned in the coverage pass blocks of sections 1-6 |
+| `chio-tee` | `crates/trust/chio-tee` | 19 | 7 | Skeletoned in the coverage pass blocks of sections 1-6 |
+| `chio-chaos` | `bench/chio-chaos` | 20 | 0 | Skeletoned in the coverage pass blocks of sections 1-6 |
+| `chio-replay-corpus` | `crates/trust/chio-replay-corpus` | 20 | 13 | Skeletoned in the coverage pass blocks of sections 1-6 |
 
 chio-proof-room detail:
 
@@ -28,6 +28,20 @@ Other facts:
 - `build.rs` is one line: `include!("../proof_fixture_build.rs")`, a file at `crates/products/proof_fixture_build.rs`, outside the crate folder. `src/lib.rs:870` includes the generated `proof_fixture_files.rs` (fixture files embedded at build time).
 - No direct dependency on `ed25519-dalek`, `p256`, `ring` or `chio-core`. Crypto comes through `chio-core-types` (`PublicKey`, `Signature`, `crypto::verify_exempt`, `crypto::verify_wrapped`, test `Keypair`) and the verifier functions of the other 14 `chio-*` dependencies in `Cargo.toml` lines 23-37. `sha2` is used for digests.
 - `Cargo.toml` has no `pq` feature (chio-store-sqlite and chio-control-plane do).
+
+### 1.2 Coverage pass: the other six crates
+
+| crate path | purpose | map line, hits | owning card | other cards that touch it |
+|---|---|---|---|---|
+| `bench/chio-loadgen` | "Real-stack load generator for the Chio kernel and its SQLite receipt store" (`src/lib.rs` doc; `Cargo.toml` has no description); `publish` not set | 227, 1 | `w5-sweep` | none found (no non-skeleton card names it) |
+| `crates/kernel/chio-runtime` | "Chio runtime admission and orchestration boundary" | 228, 2 | `w5-sweep` | a8r (runtime config requires verifier keys, 20 mentions), f2-cli-operator-config (17), a3, a8p, a8q, f2-edge-guards, w0, w1b lines 356, 376, 382. None of them owns a file listed in section 2 here. |
+| `crates/kernel/chio-runtime-harness` | "Live Chio runtime loopback harness library"; `publish = false`; library only | 229, 6 | `w5-sweep` | a8r (5 mentions), a8p, a8q, f2-cli-operator-config (1 each) |
+| `crates/trust/chio-tee` | "Chio TEE shadow runner: captures kernel decisions and emits signed, redacted replay frames"; lib `chio_tee` and bin `chio-tee` | 231, 7 | `w5-sweep` | a2 (owns `sign_frame`, `src/capture.rs:166-190`, a2 lines 63, 147), a8c (owns `new_event_id` and `decode_seed_low_bytes`, `src/capture.rs:62-90`, a8c lines 28, 33, 101), a1a (`Cargo.toml` lines 13-16 `fips` feature; README and ARCHITECTURE lines, a1a lines 263-264), a5 (feature `tee-quote-chain`, a5 line 138), a8e-2 |
+| `bench/chio-chaos` | "Real fault-injection chaos harness for the Chio receipt store" (`src/lib.rs` doc; no description); `publish = false` | 232, 0 | `w5-sweep` | a8e-2 and c2 name only the workflow `chio-chaos-nightly.yml`, not the crate; w0 line 224 names the same workflow |
+| `crates/trust/chio-replay-corpus` | "Replay corpus helpers for Chio TEE captures: canonical invocation dedupe and default re-redaction." | 234, 13 | `w5-sweep` | none found. Role-table line 414 (owner rule) says "`chio-replay-corpus` and `scripts/` go to wave 7"; see section 6. |
+
+Dependencies that matter: `chio-runtime` wraps `chio-runtime-core` (`w4-kernel`, map line 183). `chio-runtime-harness` uses `chio-attest-loopback` (`w4-trust`) and `chio-federation` keys and signers. `chio-tee` and `chio-replay-corpus` use `chio-tee-frame` (`w2-trust`, map line 118), which defines `TEE_CAPTURE_FRAME_SCHEMA = "chio.tee-capture-frame.v1"` (`crates/trust/chio-tee-frame/src/schema.rs:105`). None of the six depends directly on `ed25519-dalek`, `p256` or `ring`.
+
 
 ## 2. Crypto sites on origin/main
 
@@ -114,11 +128,198 @@ The minimal-passport generator writes `fixtures/proof-room/minimal-passport` (he
 
 Counts: 10 direct production rows (2.1), 18 delegated-verify rows (2.2), 15 key-load rows (2.3), 15 test rows (2.4).
 
+### 2.5 Coverage pass: the other six crates
+
+**Method for 2.5.** Every `.rs` file of each crate (from `git ls-tree -r`) was read with `git show origin/main:<file>` by a script, one crate folder at a time. Patterns: sign (`sign_*(`, `.sign(`, `::sign(`, `try_sign(`), verify (`verify_*(`, `.verify(`, `verify_strict`), key-load (`from_seed`, `*seed_file*`, `load_*key`, `VerifyingKey::from*`, `PublicKey::from_*`, `Keypair::from_*`), key-gen (`Keypair::generate`, `SigningKey::generate`, `OsRng`), key-encoding (`.to_hex()` on a key or signature, `ed25519_bytes`, `PublicKey::from_hex`, `SigningAlgorithm::Ed25519`; added because w1a deletes `PublicKey::to_hex` and `ed25519_bytes`, `cutover-wave-items.md` lines 169-176), hash-for-id (`fingerprint(`, `key_hash`), schema (`*_SCHEMA: &str =` and `"chio.<name>.vN"` literals; constants from `chio-core-types` are resolved), and Sigstore names (`sigstore`, `cosign`, `rekor`, `fulcio`, `AttestVerifier`, `ExpectedIdentity`, `VerifiedAttestation`, `issuer_san`). Dropped: comment lines; lines with "design", "signal", "assign" or "consign"; and `verify_*` functions that check no signature (hash, ABI, WIT world, Kani, OTS, Merkle inclusion, manifest surface, provenance chain). "prod" means `src/` outside `#[cfg(test)]` modules and `#[cfg(test)]` functions, and outside `src/fuzz.rs` (feature `fuzz`) and Kani files. Production rows are listed one per line and include function definitions as well as call sites. Test, fuzz and Kani sites are counted per file. The "API or type" column is the matched tokens, not a reading of the types. Rows marked [R] were read by hand.
+
+#### `bench/chio-loadgen`
+
+Counts: 3 production rows, 0 test, fuzz or Kani rows, 0 production lines naming Sigstore, Rekor or cosign.
+
+| site | fn | kind | API or type | schema id |
+|---|---|---|---|---|
+| `src/stack.rs:86` | `boot_inner` | key-gen | Keypair,generate,Keypair::generate |  |
+| `src/stack.rs:136` | `boot_inner` | key-gen | Keypair,generate,Keypair::generate |  |
+| `src/stack.rs:247` | `build_request` | key-encoding | subject.to_hex |  |
+
+Read by hand [R]: `src/stack.rs:86` boots `ChioKernel::new(kernel_config(Keypair::generate(), deadlines))`: the kernel key is a fresh random key per run. `:136` draws a random subject `Keypair`; `:247` sends `capability.subject.to_hex()` as `agent_id`. No key is loaded from disk.
+
+#### `crates/kernel/chio-runtime`
+
+Counts: 19 production rows, 16 test, fuzz or Kani rows, 0 production lines naming Sigstore, Rekor or cosign.
+
+| site | fn | kind | API or type | schema id |
+|---|---|---|---|---|
+| `src/lib.rs:237` | `sign_runtime_admission_report` | sign | sign_runtime_admission_report |  |
+| `src/lib.rs:241` | `sign_runtime_admission_report` | sign | sign_runtime_admission_report |  |
+| `src/lib.rs:260` | `verify_signed_runtime_admission_report` | verify | verify_signed_runtime_admission_report |  |
+| `src/lib.rs:264` | `verify_signed_runtime_admission_report` | verify | verify_signed_runtime_admission_report |  |
+| `src/stores.rs:19` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:24` | `verify_operation_owned_runtime_source` | verify | verify_operation_owned_runtime_source |  |
+| `src/stores.rs:106` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:111` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:501` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:502` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:505` | `verify_operation_owned_runtime_source` | verify | verify_operation_owned_runtime_source |  |
+| `src/stores.rs:509` | `verify_operation_owned_runtime_source` | verify | verify_operation_owned_runtime_source |  |
+| `src/stores.rs:598` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:703` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:709` | `verify_retained_runtime_treaty_authorization` | verify | verify_retained_runtime_treaty_authorization |  |
+| `src/stores.rs:713` | `verify_operation_owned_runtime_source` | verify | verify_operation_owned_runtime_source |  |
+| `src/stores.rs:717` | `verify_operation_owned_runtime_source` | verify | verify_operation_owned_runtime_source |  |
+| `src/stores/source_qualification.rs:22` | `verify_exact` | verify | verify_exact |  |
+| `src/stores/source_qualification.rs:26` | `verify_exact` | verify | verify_exact |  |
+
+Test, fuzz and Kani sites (counted per file, not listed line by line):
+
+| file | scope | sign | verify | key-load | key-gen | key-encoding | other | schema ids seen |
+|---|---|---|---|---|---|---|---|---|
+| `tests/reserved_caller.rs` | test | 1 | 1 | 0 | 3 | 1 | 0 |  |
+| `tests/runtime_boundary.rs` | test | 1 | 0 | 1 | 2 | 1 | 2 | `chio.runtime.provider-bindings.v1`, `chio.runtime.trust-floor-state.v1` |
+| `tests/runtime_boundary/source_qualification.rs` | test | 0 | 3 | 0 | 0 | 0 | 0 |  |
+
+Read by hand [R]:
+- `src/lib.rs:237-264`: `sign_runtime_admission_report` and `verify_signed_runtime_admission_report` are thin wrappers over `chio_runtime_core::sign_runtime_admission_report` / `verify_signed_runtime_admission_report` (`chio.runtime.admission-report.v1`). `git grep admission_report` in this crate finds no caller outside `src/lib.rs`.
+- `src/stores.rs` and `src/stores/source_qualification.rs` rows are trait methods and delegations (`verify_retained_runtime_treaty_authorization`, `verify_operation_owned_runtime_source`, `verify_exact`) into `chio-runtime-core` and the kernel admission store. No signature API is called in this crate; whether the delegated checks verify a signature was not read.
+- The two schema ids in this crate (`chio.runtime.provider-bindings.v1`, `chio.runtime.trust-floor-state.v1`) appear only in `tests/runtime_boundary.rs:220, 23`.
+
+#### `crates/kernel/chio-runtime-harness`
+
+Counts: 17 production rows, 3 test, fuzz or Kani rows, 1 production lines naming Sigstore, Rekor or cosign.
+
+| site | fn | kind | API or type | schema id |
+|---|---|---|---|---|
+| `src/buyer_closure.rs:244` | `build_runtime_loopback_buyer_closure` | sign | sign_chio_bilateral_dsse_envelope |  |
+| `src/kernel.rs:85` | `runtime_loopback_capability` | sign | sign |  |
+| `src/kernel.rs:150` | `runtime_loopback_policy_inputs` | key-load | Keypair,from_seed,Keypair::from_ |  |
+| `src/kernel.rs:177` | `runtime_loopback_policy_inputs` | sign | sign |  |
+| `src/kernel.rs:226` | `runtime_loopback_policy_inputs` | sign | sign |  |
+| `src/kernel.rs:233` | `runtime_loopback_policy_inputs` | sign | sign |  |
+| `src/kernel.rs:240` | `runtime_loopback_policy_inputs` | schema | "chio.pheromone.query-report.v1" | `chio.pheromone.query-report.v1` |
+| `src/kernel.rs:251` | `runtime_loopback_policy_inputs` | sign | sign |  |
+| `src/kernel.rs:385` | `execute_runtime_loopback_step` | sign | sign |  |
+| `src/kernel.rs:446` | `execute_runtime_loopback_step` | key-load | Keypair,from_seed,Keypair::from_ |  |
+| `src/kernel.rs:517` | `execute_runtime_loopback_step` | key-encoding | public_key().to_hex |  |
+| `src/kernel.rs:570` | `runtime_loopback_agent_keypair` | key-load | Keypair,from_seed,Keypair::from_ |  |
+| `src/proof_assembly.rs:174` | `assemble_runtime_loopback_outputs` | verify | verify_package_report |  |
+| `src/proof_parity.rs:35` | `materialize_final_runtime_proof_parity_report` | verify | verify_package_report |  |
+| `src/treaty.rs:61` | `insert_runtime_loopback_treaty_context` | sign | sign_treaty_epoch_record | `CHIO_TREATY_EPOCH_SCHEMA` |
+| `src/treaty.rs:159` | `insert_runtime_loopback_treaty_context` | sign | sign |  |
+| `src/treaty.rs:311` | `insert_runtime_loopback_treaty_context` | sign | sign_chio_bilateral_dsse_envelope |  |
+
+Sigstore, Rekor or cosign references in production code (lines naming them, grouped by file):
+
+| file | lines | count | functions |
+|---|---|---|---|
+| `src/kernel.rs` | 405-405 | 1 | `execute_runtime_loopback_step` |
+
+Test, fuzz and Kani sites (counted per file, not listed line by line):
+
+| file | scope | sign | verify | key-load | key-gen | key-encoding | other | schema ids seen |
+|---|---|---|---|---|---|---|---|---|
+| `src/buyer_closure.rs` | test (inline mod) | 0 | 0 | 1 | 0 | 0 | 0 |  |
+| `src/treaty.rs` | test (inline mod) | 0 | 0 | 2 | 0 | 0 | 0 |  |
+
+Read by hand [R]: this is a library crate, not test code, and every key in it is a fixed seed or a fixed key from another crate.
+- `src/kernel.rs:150` `verifier_key = Keypair::from_seed(&[1_u8; 32])` signs four `SignedExportEnvelope`s: verifier trust bundle (`CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA`, `:164`, signed `:177`), peer weights (`CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA`, `:184`, signed `:226`), pheromone policy (`CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA`, `:202`, signed `:233`), and a `RuntimePheromoneQueryReport` with body schema `chio.pheromone.query-report.v1` (`:240`, signed `:251`).
+- `src/kernel.rs:85` `CapabilityToken::sign(body, issuer)`; `:385` `PeerHandshakeEnvelope::sign` (chio-federation trust establishment); `:446` `Ed25519Backend::new(Keypair::from_seed(&[1_u8; 32]))` is the treaty epoch backend; `:570` `runtime_loopback_agent_keypair` derives a seed from the step index.
+- `src/treaty.rs:61` `sign_treaty_epoch_record` (`CHIO_TREATY_EPOCH_SCHEMA`, `chio.treaty-epoch.v1`); `:159` `ChioReceipt::sign`; `:311` and `src/buyer_closure.rs:244` `sign_chio_bilateral_dsse_envelope` with keys from `chio_attest_loopback::runtime_buyer_keypair()` / `runtime_vendor_keypair(step_index)` (`src/buyer_closure.rs:238-241`).
+- `src/proof_assembly.rs:174`, `src/proof_parity.rs:35`: `verify_package_report` delegations.
+- The one "Sigstore" row (`src/kernel.rs:405`) is a false positive: `set_federation_cosigner` matched the `cosign` pattern.
+
+#### `crates/trust/chio-tee`
+
+Counts: 13 production rows, 19 test, fuzz or Kani rows, 0 production lines naming Sigstore, Rekor or cosign.
+
+| site | fn | kind | API or type | schema id |
+|---|---|---|---|---|
+| `src/capture.rs:73` | `new_event_id` | key-gen/key-load | Keypair,generate,Keypair::generate,seed_hex |  |
+| `src/capture.rs:82` | `decode_seed_low_bytes` | key-load | seed_hex |  |
+| `src/capture.rs:84` | `decode_seed_low_bytes` | key-load | seed_hex |  |
+| `src/capture.rs:174` | `sign_frame` | sign | Keypair,sign_frame |  |
+| `src/capture.rs:184` | `sign_frame` | sign | sign_wrapped | `TEE_CAPTURE_FRAME_SCHEMA` |
+| `src/main.rs:82` | `run` | key-load | load_tenant_key |  |
+| `src/main.rs:86` | `run` | key-load | load_at_rest_key |  |
+| `src/main.rs:155` | `load_tenant_keypair` | key-load | Keypair,load_tenant_key |  |
+| `src/main.rs:159` | `load_tenant_keypair` | key-gen | Keypair,generate,Keypair::generate |  |
+| `src/main.rs:162` | `load_tenant_keypair` | key-load | Keypair,from_seed,Keypair::from_,seed_hex |  |
+| `src/main.rs:168` | `load_tenant_keypair` | key-load | Keypair,from_seed,Keypair::from_,seed_hex |  |
+| `src/main.rs:179` | `load_at_rest_key` | key-load | load_at_rest_key |  |
+| `src/runner.rs:382` | `capture` | sign | sign_frame |  |
+
+Test, fuzz and Kani sites (counted per file, not listed line by line):
+
+| file | scope | sign | verify | key-load | key-gen | key-encoding | other | schema ids seen |
+|---|---|---|---|---|---|---|---|---|
+| `src/capture.rs` | test (inline mod) | 3 | 0 | 4 | 0 | 0 | 0 |  |
+| `src/runner.rs` | test (inline mod) | 2 | 1 | 1 | 0 | 0 | 0 |  |
+| `src/tap.rs` | test (inline mod) | 2 | 0 | 0 | 3 | 0 | 0 |  |
+| `tests/cli.rs` | test | 2 | 0 | 1 | 0 | 0 | 0 |  |
+
+Read by hand [R]:
+- `src/capture.rs:174-190` `sign_frame(inputs, keypair: &Keypair)`: `keypair.sign_wrapped(TEE_CAPTURE_FRAME_SCHEMA, &body)` (`chio.tee-capture-frame.v1`, constant in `chio-tee-frame`), stored as `tenant_sig = "ed25519:<base64>"`. Caller `src/runner.rs:382`.
+- `src/capture.rs:73` `new_event_id` takes ULID entropy from `Keypair::generate().seed_hex()` (card a8c's target).
+- `src/main.rs:155-176` `load_tenant_keypair`: env `CHIO_TEE_TENANT_KEY` is a 64-hex seed (`Keypair::from_seed_hex`, `:162`) or the word `generate` (`Keypair::generate()`, `:159`); else `CHIO_TEE_TENANT_KEY_FILE` holds a hex seed (`:168`). `:179` `load_at_rest_key` is the tenant at-rest encryption key (`TenantKey`, 64 hex), not a signing key.
+- No production verify site in this crate; the one verify row is in `src/runner.rs` tests.
+
+#### `bench/chio-chaos`
+
+Counts: 2 production rows, 1 test, fuzz or Kani rows, 0 production lines naming Sigstore, Rekor or cosign.
+
+| site | fn | kind | API or type | schema id |
+|---|---|---|---|---|
+| `src/lib.rs:110` | `chaos_receipt` | key-gen | Keypair,generate,Keypair::generate |  |
+| `src/lib.rs:113` | `chaos_receipt` | sign | sign |  |
+
+Test, fuzz and Kani sites (counted per file, not listed line by line):
+
+| file | scope | sign | verify | key-load | key-gen | key-encoding | other | schema ids seen |
+|---|---|---|---|---|---|---|---|---|
+| `tests/kernel_faults.rs` | test | 0 | 1 | 0 | 0 | 0 | 0 |  |
+
+Read by hand [R]: `src/lib.rs:110-113` `chaos_receipt` signs a `ChioReceipt` (`chio.receipt.v1`) with a fresh `Keypair::generate()` per receipt.
+
+#### `crates/trust/chio-replay-corpus`
+
+Counts: 11 production rows, 10 test, fuzz or Kani rows, 0 production lines naming Sigstore, Rekor or cosign.
+
+| site | fn | kind | API or type | schema id |
+|---|---|---|---|---|
+| `src/audit.rs:18` |  | schema | _SCHEMA: &str =,"chio.tee-bless-audit.v1" | `chio.tee-bless-audit.v1` |
+| `src/audit.rs:153` | `sign` | sign | sign_wrapped | `chio.tee-bless-audit.v1` |
+| `src/audit.rs:159` | `sign` | key-encoding | signature.to_hex |  |
+| `src/audit.rs:164` | `verify_signature` | verify | PublicKey,verify_signature |  |
+| `src/audit.rs:170` | `verify_signature` | key-encoding | Signature,Signature::from_hex | `chio.tee-bless-audit.v1` |
+| `src/audit.rs:171` | `verify_signature` | verify | verify_wrapped | `chio.tee-bless-audit.v1` |
+| `src/fixture_writer.rs:26` |  | schema | _SCHEMA: &str = | `chio.replay.bless-checkpoint/v1` |
+| `src/fixture_writer.rs:205` | `write_fixture` | verify | verify_exact_shape |  |
+| `src/fixture_writer.rs:228` | `ensure_existing_shape_allows_write` | verify | verify_exact_shape_or_empty |  |
+| `src/fixture_writer.rs:234` | `verify_exact_shape_or_empty` | verify | verify_exact_shape_or_empty |  |
+| `src/fixture_writer.rs:249` | `verify_exact_shape` | verify | verify_exact_shape |  |
+
+Test, fuzz and Kani sites (counted per file, not listed line by line):
+
+| file | scope | sign | verify | key-load | key-gen | key-encoding | other | schema ids seen |
+|---|---|---|---|---|---|---|---|---|
+| `tests/audit_log_entry.rs` | test | 4 | 2 | 4 | 0 | 0 | 0 |  |
+
+Read by hand [R]: `src/audit.rs:18` `TEE_BLESS_AUDIT_SCHEMA = "chio.tee-bless-audit.v1"`. `TeeBlessAuditEntry::sign` (`:151-161`) calls `keypair.sign_wrapped` and stores `"ed25519:" + signature.to_hex()` (`ED25519_SIGNATURE_PREFIX`); `verify_signature` (`:164-180`) strips the prefix, parses `Signature::from_hex` and calls `chio_core::crypto::verify_wrapped`. `write_tee_bless_audit_entry` is at `:190`. `git grep` for `.sign(` and `verify_signature` in `src/` finds no caller outside `src/audit.rs`. The four `verify_exact_shape*` rows in `src/fixture_writer.rs` check fixture shape, not a signature; `chio.replay.bless-checkpoint/v1` (`:26`) is an unsigned file tag.
+
+Coverage-pass totals: production rows 3 + 19 + 17 + 13 + 2 + 11 = 65 (of which 1 is the `cosigner` false positive, 4 are shape checks and 16 are delegations in `chio-runtime`).
+
+
 ## 3. cutover-wave-items.md entries naming this crate
 
 None. `grep -n -i 'proof room\|proof-room\|receipt_coverage\|runtime_security_claims'` over `cards/cutover-wave-items.md` finds no line. The only wave 5 entries (lines 224, 226) name `chio-store-sqlite`.
 
 MASTER-PLAN.md section 6, line 252: wave 5 is "`chio-store-sqlite` (371 length constraints [V]), `chio-proof-room`, `chio-control-plane`", depth 18-20, 2 workers. Line 256: wave 8 regenerates "7,312 proof-room fixture files".
+
+### Coverage pass: the other six crates
+
+Search: a read of `cards/cutover-wave-items.md` for each crate name (`chio-loadgen`, `chio-runtime` as a whole word and `kernel/chio-runtime/`, `chio-runtime-harness`, `chio-tee` as a whole word, `chio-chaos`, `chio-replay-corpus`).
+- None of the six is named. The substring `runtime` matches lines 12, 36, 53, 55, 59-61, 79, 110, 116, 139, 142, 156 and 223, but they name `chio-runtime-core`, `chio.runtime.*` ids, `runtime_devnet.rs` or other crates, not `crates/kernel/chio-runtime`. Line 53 describes `TreatyScope` in `chio-runtime-core` and the signed treaty epoch record that `chio-runtime-harness/src/treaty.rs:61` signs; it does not name the harness.
+- Line 184 matches `tee` inside other words only; it is about `chio-kernel` threshold tests.
+
 
 ## 4. Role-table ids
 
@@ -166,6 +367,22 @@ Deleted ids (spec section 9.34 of `pq-spec` `e75d872c35`, see section 6) whose c
 
 That is 31 deleted ids with a literal in this crate (`git grep -o 'chio\.[a-z0-9._-]+\.v[0-9]+'` intersected with the 158 ids of spec 9.34).
 
+### Coverage pass: the other six crates
+
+| id | role or class | crate | sign site | verify site | source |
+|---|---|---|---|---|---|
+| `chio.tee-capture-frame.v1` | `CaptureFrame` | `chio-tee` | `src/capture.rs:184` | none in this crate | w1b line 153 |
+| `chio.receipt.v1` | `Receipt` | `chio-runtime-harness`, `chio-chaos` | harness `src/treaty.rs:159`; chaos `src/lib.rs:113` | none | w1b line 136 |
+| `chio.treaty-epoch.v1` | no role row (`cutover-wave-items.md` line 55: change request to chio-lead) | `chio-runtime-harness` | `src/treaty.rs:61` | none | CWI line 55 |
+| `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.peer-weights.v1` | `OperatorConfig` | `chio-runtime-harness` | `src/kernel.rs:177`, `:226` (fixed seed `[1; 32]`) | none | w1b line 140 |
+| capability token | `Capability` | `chio-runtime-harness` | `src/kernel.rs:85` | none | w1b line 138 |
+
+- delete: `chio.tee-bless-audit.v1` (`crates/trust/chio-replay-corpus/src/audit.rs:18` schema, `:151-161` sign, `:164-180` verify, `:190` writer). Role-table line 218, DELETE (D1), "No caller outside the crate"; role-table-part2 line 120; spec 9.34 line 1348.
+- delete: `chio.pheromone.query-report.v1` (`crates/kernel/chio-runtime-harness/src/kernel.rs:240` body literal, signed `:251`). Spec 9.34 line 1231; role-table line 419 (local pheromone DELETED whole, owner `wave2:chio-pheromone`, done by w1x). w1b line 140 still lists it under `OperatorConfig`. Its doc lines are in `deleted-id-doc-references.md` (section 5).
+- delete: `chio.runtime.pheromone-policy.v1` (`crates/kernel/chio-runtime-harness/src/kernel.rs:202` via `CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA`, signed `:233`). Spec 9.34 line 1231; role-table line 419. Constant value from `crates/kernel/chio-runtime-core/src/schema.rs:16`.
+- delete (wrapper only): `chio.runtime.admission-report.v1` (`crates/kernel/chio-runtime/src/lib.rs:237-264` wrappers; the signer and verifier are in `chio-runtime-core/src/serde_io.rs:114-148`). Role-table line 196, DELETE (D1). The `chio-runtime-core` card (`w4-kernel`) owns the code.
+
+
 ## 5. Doc references
 
 From `deleted-id-doc-references.md`, the lines for the 13 ids of the spec group "Capability proof, guard decision and proof-room evidence" plus `chio.runtime.terminal-receipt-signature.v1` (104 lines). Line numbers in the left column are lines of `deleted-id-doc-references.md`.
@@ -188,6 +405,16 @@ Generated (regenerated by the deleting card, per the file's header):
 
 Lines for the other deleted ids this crate mentions (enterprise, web3 settlement, disclosure, agent-web, runtime terminal receipt and trusted-time proof, digests, policy bundle) belong to those ids' families and are not repeated here.
 
+### Coverage pass: the other six crates
+
+Lines of `deleted-id-doc-references.md` (left number) for the deleted ids whose code is in these six crates. That file was being edited during this pass; the numbers were read at 2026-12-11 21:56 local time and may shift.
+- `chio.tee-bless-audit.v1` (`chio-replay-corpus`): 278 `spec/CHIO-PQ-1.md:1362`; 538 `spec/schemas/chio-wire/v1/README.md:388`; 819 `spec/schemas/registry.json:4364`; 1135 `spec/schemas/signed-artifact-schemas.json:3807`; 1278 `spec/wire-schemas.lock:5758`.
+- `chio.runtime.pheromone-policy.v1` (constant used in `chio-runtime-harness`; deletion owned by w1x / `wave2:chio-pheromone`): 1300 `spec/fixtures/shared-security-identifiers.json:124`; 1302 `spec/schemas/chio-runtime/v1/pheromone-policy.schema.json:29`; 1304 `spec/schemas/chio-wire/v1/README.md:365`; 1307, 1308 `spec/schemas/chio-wire/v1/runtime/runtime-pheromone-policy-body.schema.json:4, 100`; 1310 `spec/schemas/registry.json:4217`; 1312 `spec/schemas/signed-artifact-examples/chio.runtime.pheromone-policy.v1/captured-1.json:26`; 1315, 1316 `spec/schemas/signed-artifact-schemas.json:3637, 3641`; 1318 `spec/wire-schemas.lock:5298`.
+- `chio.pheromone.query-report.v1` (literal in `chio-runtime-harness`; deletion owned by w1x / `wave2:chio-pheromone`): 1301 `spec/schemas/chio-pheromone/v1/query-report.schema.json:9`; 1303 `spec/schemas/chio-wire/v1/README.md:317`; 1305, 1306 `spec/schemas/chio-wire/v1/pheromone/pheromone-query-report-body.schema.json:4, 49`; 1309 `spec/schemas/registry.json:3910`; 1311 `spec/schemas/signed-artifact-examples/chio.pheromone.query-report.v1/captured-1.json:11`; 1313, 1314 `spec/schemas/signed-artifact-schemas.json:3190, 3194`; 1317 `spec/wire-schemas.lock:4048`.
+- `chio.runtime.admission-report.v1` (wrappers in `chio-runtime`; code owned by `chio-runtime-core`): 82 `docs/security/toolchain/wire-schema-duplicates.md:822`; 181 `spec/CHIO-PQ-1.md:1271`; 350 `spec/fixtures/shared-security-identifiers.json:40`; 422 `spec/schemas/chio-runtime/v1/admission-report.schema.json:31`; 690 `spec/schemas/registry.json:789`; 958 `spec/schemas/signed-artifact-examples/chio.runtime.admission-report.v1/captured-1.json:150`; 1258 `spec/wire-schemas.lock:5183`.
+- `chio-loadgen`, `chio-tee`, `chio-chaos`: no deleted id in their code, so no lines.
+
+
 ## 6. Facts the skeleton could not settle
 
 - The brief and `deleted-id-doc-references.md` cite "CHIO-PQ-1 section 9.36"; in `pq-spec` at `e75d872c35` the deleted-ids list is section 9.34 (line 1201), and section 9.35 is "Freeze questions". The doc-references file was built at `684c7d931b`; its `spec/CHIO-PQ-1.md:1275` line for `chio.capability.proof.v1` is line 1252 in `e75d872c35`.
@@ -200,3 +427,15 @@ Lines for the other deleted ids this crate mentions (enterprise, web3 settlement
 - `build.rs` includes `crates/products/proof_fixture_build.rs`, outside this crate; whether it hashes or embeds signed fixtures that wave 8 regenerates was not read.
 - Which card or wave deletes the BBS checks (`src/crypto_context.rs:175`, `src/fixture_b.rs:676`) and the `bbs` feature on `chio-selective-disclosure` (`Cargo.toml:33`) is not stated in the inputs read.
 - Callers in `chio-cli` (`PF/collect.rs`, `PF/fixture*.rs`) produce what this crate verifies; they are wave 6 and were not read.
+
+### Coverage pass: the other six crates
+
+- Correction to section 4 above (first pass): per the brief's ADDENDUM, `chio.proof-room.bundle.v1` is NOT deleted. It is an exempt DSSE payloadType (`EXEMPT_PAYLOAD_TYPES`, card w1b), and `deleted-id-doc-references.md` (header) leaves it out. The first-pass "delete: `chio.proof-room.bundle.v1`" line and the matching section 6 bullet predate that ruling.
+- `chio-replay-corpus`: the map puts it in wave 5 (`w5-sweep`, line 234); role-table line 414 (owner rule, steward 2026-12-12) says it goes to wave 7. Which wins is not stated.
+- `chio-runtime-harness` is a non-test library that signs with fixed seeds (`[1; 32]`, step-index seeds) and with `chio-attest-loopback` fixed keys. Whether that is in scope for card a8ad (SDK and example key hygiene) or a8c was not checked; neither names the crate.
+- `chio-runtime-harness` signs two ids that spec 9.34 deletes (`chio.pheromone.query-report.v1`, `chio.runtime.pheromone-policy.v1`). Whether the harness keeps a pheromone path after w1x is not stated.
+- `chio.treaty-epoch.v1` has no role row (`cutover-wave-items.md` line 55); the harness signs it at `src/treaty.rs:61`.
+- `chio-tee` `tenant_sig` is a string `"ed25519:<base64>"` whose format is defined by `chio-tee-frame` (`w2-trust`); `chio-replay-corpus` uses `"ed25519:<hex>"`. Neither prefix is covered by a wave item read here.
+- `chio-tee` accepts `CHIO_TEE_TENANT_KEY=generate` in the production binary (`src/main.rs:158-160`). No card read here rules on it.
+- `chio-loadgen` and `chio-chaos` sign with a fresh `Keypair::generate()` per run or per receipt; no card names either crate's code.
+- Whether `chio-runtime`'s delegated `verify_retained_runtime_treaty_authorization` checks a signature inside `chio-runtime-core` was not read (outside these folders).

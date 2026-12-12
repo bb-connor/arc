@@ -423,3 +423,34 @@ The id set was checked with a script against `role-table-ids-part1.txt` and `rol
   5. **Formal plans:** FV-C1 items that assume a signed trace observation are deleted, and items about trace semantics stay. In FV-C2 and FV-D3, the items about the settlement-execution receipt verifier are deleted, and the `chio-anchor` verifier items stay (the anchor survives, wave 4).
   6. **Comptroller surface report RENAME:** owner cards `w5-control-plane` for deleting the test-only signer (`TC/reports.rs:292-293`) and `w3a` for the rename, because the string is in chio-kernel. The rename names the unsigned response schema `chio.comptroller.surface-report-response.v1`. That is an unsigned response schema, so it is not in the signed registry.
 - **`chio.proof-room.bundle.v1` is not a deleted id (steward, 2026-12-12).** It leaves the signed-artifact registry and `IDS_DELETED_PENDING_REMOVAL` both. w1b lists it in a new constant, `EXEMPT_PAYLOAD_TYPES` (ExemptDsse payload types; for now exactly this one). The registry test pins that no exempt payload type is a wrapper schema id. The w9 gate does not fire on it, because it is in neither list. The two BBS ids stay as true deletions, because BBS is deleted. The partition count becomes 449 minus 1 for the registry. If a test pins 449, it moves to 448 plus 1 exempt payload type.
+- **Market purchase ids are LIVE (lead change request approved, 2026-12-12).** The finding market's purchase route (`router.rs:812`) signs and verifies them in production, which the re-diff missed:
+  - `chio.marketplace.bid-request.v1`: Subject (buyer credential key, `finding_operator_purchase.rs:814`).
+  - `chio.marketplace.ask-response.v1`: Capability (the seller key, which also mints the capability, `:364-377`).
+  - `chio.marketplace.accepted-bid.v1`: Subject (buyer, `:1344-1351`).
+  - `chio.marketplace.reservation-receipt.v1`: FindingPool (the venue purchase key, `finding_purchase_coordinator.rs:1179`). Test: `venue_purchase_key_is_refused_for_capability`.
+  - `chio.marketplace.listing-pricing-hint.v1`: Subject (the venue listing key, the same holder as `chio.registry.listing.v1`, `finding_verified_fix.rs:1239-1258`). Only `chio-listing` `discovery::search` and its pricing-hint verifier branch are deleted.
+  - `chio.finding.operator-purchase-job.v1` (new row): Subject (the buyer's signature over the ask body, `finding_purchase_coordinator.rs:73-98`).
+  - Custodial buyer and seller keys come from `RoleSeedDirectory` and are never generated (F9).
+  - Test: `tampering_with_price_or_good_identity_anywhere_in_the_purchase_chain_is_refused`.
+- **Reachability and ownership (steward, 2026-12-12):**
+  - `../deleted-id-reachability.md` lists every site outside the defining crates for each deleted id. Deletion Step 1 (cards/README) reads it.
+  - Where the role-table owner rule and `crate-migration-order.md` disagree on a crate's wave, the map wins. For example, `chio-replay-corpus` deletions are owned by `w5-sweep`.
+  - Every `chio.pheromone*` id signed in the `chio-three-vendor` example is DELETE (pheromone is deleted whole), and the example's signer goes with it (wave 7 examples).
+  - `chio.signed-security-event.v1` is deleted by `w4-sweep`, which owns `chio-security-kernel`, after Step 1.
+  - `chio-active-response-authority` is deleted whole, because the active-response flow is cut (OWNER-QUESTIONS 19). Its owner card in the map does that.
+- **Lead rulings on freeze tranche 2 (2026-12-12):**
+  - `chio.enterprise-migration-transition.v1` moves to OperatorConfig, signed by a key from RoleSeedDirectory and never generated. Test: `migration_transition_key_is_refused_for_key_log_events`.
+  - Finding `hosted-replication-check` and `worker-attested-result` move to AttestationAuthority.
+  - `status-intent-submission` moves to Revocation.
+  - `chio.workflow-receipt.v1` is D2 DELETE, subject to Step 1.
+  - **New role `TrustServiceAttestation` (CR approved; the enum is 33, closed).** It signs the trust service's signed facts: reports, credit records and liability-market records that the service attests. It is separate from Capability, because a key that mints capabilities must not sign facts about the world. Which ids move is listed in `f2-trust-service-capability.md` (F-10, S-TS5); the w1b worker moves them.
+- **TrustServiceAttestation scope and the holders of the moved ids (steward, applying the lead ruling, 2026-12-12):**
+  - **Seven more ids join TrustServiceAttestation.** These are signed today by the trust-service public authority key (f2-control-plane-registry sections 3.2 to 3.8):
+    - `public-issuer-discovery`, `public-verifier-discovery`, `public-discovery-transparency`;
+    - `portable-negative-event`, `portable-reputation-summary`;
+    - `registry.namespace`, `registry.trust-activation`.
+
+    They are facts the service publishes, and they mint nothing. Under the lead's principle (a key that mints capabilities must not sign facts) they move with the 29. The total is 36, matching spec §9.3.
+  - **Holder of AttestationAuthority for `hosted-replication-check`:** the `chio-finding-market-server` replication checker's attestation key.
+  - **Holder of AttestationAuthority for `worker-attested-result`:** the `chio-finding-worker` attestation key. It is one key per worker, enrolled in the AttestationAuthority key log. A worker key cannot sign any other role's id.
+  - **Holder of Revocation for `status-intent-submission`:** the control-plane revocation service key (signing call in `chio-control-plane`), which is the same holder as the other Revocation ids.

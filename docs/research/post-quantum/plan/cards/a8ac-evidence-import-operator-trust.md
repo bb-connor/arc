@@ -60,3 +60,11 @@ Each item of the cards/README review bar applies. In particular:
 - Admission and use are each checked against current operator trust (no TOCTOU between import and use).
 - An empty set fails closed.
 - The PR body uses hardening language only.
+
+## Steward rulings after the worker's step-1 read (2026-12-12)
+
+1. **Typed share trust: accepted.** `ShareTrust::{Operator(NonEmptyTrustedShareSigners), LocalLineageOnly}`. `LocalLineageOnly` never reads the federated tables, and a chain that reaches a federated parent is refused (the existing conflict). The process host's evidence export and `chio passport create` use `LocalLineageOnly`. The trust service uses `Operator` from `--evidence-import-trust`. CLI local readers use `Operator` from a required, repeatable `--trusted-share-signer`, which covers `trust_reports.rs:159`, `reputation.rs:114, 269, 281, 459`, `evidence_export.rs:540` and the rest of the B-list. `ShareTrust` stays a separate type from a8ab's kernel trust set, so share signers and kernel keys cannot be confused.
+2. **Section 4 is amended.** Export route paths and scopes are unchanged. Internal function signatures may change.
+3. **Order.** a8ac starts after a8ab's store-side signature commit is on its branch, and rebases on it.
+4. **TOCTOU.** The share check and `persist_federated_delegation_lineage` run in ONE write transaction, re-checking the signer key id against the same trust snapshot. Test: `share_removed_from_trust_between_check_and_persist_is_refused`.
+5. **Lead rule applied (2026-12-12): no trust configured means refuse, never accept.** The process host and `chio passport create` take an optional operator-configured share trust (a config entry for the process host, and `--trusted-share-signer` for passport create). When it is configured, they use `Operator`. When it is absent, they use `LocalLineageOnly`: any lineage that reaches a federated parent is refused with the named error `FederatedShareTrustNotConfigured`, and purely local lineage is unaffected. No path reads a federated share without explicit operator trust. Test: `federated_parent_without_configured_share_trust_is_refused_by_name`.

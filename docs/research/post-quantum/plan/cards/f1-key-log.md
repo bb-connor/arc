@@ -73,6 +73,7 @@ Key ids lose `0x`; every other hash in the family keeps `0x` (it is the family's
 | `activation_commit_hash` | SHA-256(`"chio.key-log.activation-commit-body.v1"` \|\| 0x00 \|\| canonical activation commit body) | `chio.key-log.activation-envelope.v1` over the signed activation envelope (`enterprise_receipt.rs:14, 411-413` [V]) |
 | `transaction_id` | `"key-tx:"` + hex SHA-256(`"chio.key-log.enterprise-transaction-id.v2"` \|\| 0x00 \|\| canonical unsigned event body) | v1 over the canonical event envelope (`enterprise_receipt.rs:12, 383-386` [V]) |
 | `receipt_id` | unchanged: `chio.key-log.enterprise-receipt-id.v1` over `{transaction_id, stage, checkpoint_hash}` (`:388-409` [V]); its inputs are now body-derived | |
+| `log_id` | `"0x"` + hex SHA-256(`"chio.key-log.log-id.v1"` \|\| 0x00 \|\| canonical genesis event body without `log_id`). The genesis body names the log's `AuthorityRole` (3.1), so the log's identity binds its role [R steward addition, lead pre-ruling] | a free identifier chosen by the operator (`keyLogIdentifier`) |
 | key id | w1a `KeyId` | `chio.key-log.key-id.v1` with an algorithm input (`event.rs:17` [V]): deleted |
 | witness set | deleted; the body lists `witness_ids` (3.5) | `chio.key-log.witness-set.v1` over the witness signature array (`checkpoint.rs:16, 221` [V]) |
 | artifact hash | unchanged: `chio.keyring.artifact-hash.v1` over the 152-byte wrapper (`router.rs:17-21` [V]); no signature input | |
@@ -104,6 +105,26 @@ After:
   {"if": {"properties": {"sequence": {"const": 0}}}, "then": {"not": {"required": ["previous_event_hash"]}}, "else": {"required": ["previous_event_hash"]}}
 ]
 ```
+
+**`log_id` binds the role** (steward addition and lead pre-ruling, from a w2a worker finding [R]). In every body of this family that carries `log_id` (event, key authorization, checkpoint, activation commit, enterprise receipt), `$defs/keyLogIdentifier` is replaced for that member by:
+
+```json
+"logId": {"type": "string", "pattern": "^0x[0-9a-f]{64}$",
+  "description": "SHA-256(\"chio.key-log.log-id.v1\" || 0x00 || canonical genesis event body without log_id). The genesis body names the log's AuthorityRole, so a log of another role has another log_id even with the same keys."}
+```
+
+The genesis body hashes without its own `log_id` member (the member cannot be an input to itself); the verifier recomputes `log_id` from the genesis body it holds and refuses the log if the carried value differs. Every later event and every checkpoint carries the same `log_id`; the checkpoint body is what commits the federation leaves of f1-quorum, so those leaves are bound to the log's role through it. A verifier for role X checks the genesis role first and refuses a role Y log before any other check; it refuses inclusion proofs, consistency proofs and sync pages whose checkpoints carry another `log_id`. Other `keyLogIdentifier` members (`event_id`, `authority_id`, recovery and witness ids) are unchanged.
+
+The genesis operation variant gains the role:
+
+```json
+{"type": "object", "additionalProperties": false, "required": ["type", "role"],
+ "properties": {"type": {"const": "genesis"},
+   "role": {"enum": ["<every AuthorityRole in its serde form>"],
+     "description": "AuthorityRole of the log, snake_case serde form (w1b 3.1), closed: the worker copies the enum from AuthorityRole on the freeze base and lists it in the PR."}}}
+```
+
+The enum is copied from code, not written here, because the role list changed three times on 2026-12-12 (34, 33, then 32 closed, role-table-ruled [R]); a test in w2a pins schema enum equal to `AuthorityRole`'s variants (`key_log_genesis_role_enum_equals_authority_role`).
 
 `operation.oneOf`: every `previous_key_id` becomes `{"$ref": "#/$defs/keyId"}`; add the seventh variant:
 
@@ -237,6 +258,8 @@ Body: `event_envelope_hash` is renamed `event_body_hash` (same domain and value 
 
 `key-log-sync-response-v1.schema.json`: no own change. `sealed_heads` is not added; it waits for the seal half (w2a ruling [R]) and is tranche 2, T2-0, after f1-seal. `KeyRecord` has no wire schema on main (it is the serde type at `crates/security/chio-keyring/src/state.rs:331` [V]); w2a section 5 asks for it "if `KeyRecord` is on the wire [U]". It is not, so nothing is added; w2a deletes its `algorithm` member in code.
 
+Sync pages are bounded in bytes (1 MiB of whole events) by w2a's code, in addition to the existing count bounds [R steward addition]. No body change is needed for that.
+
 ### 3.10 Keyring artifact signature (fence)
 
 `keyring-artifact-signature-v1.schema.json`: `key_id` to `keyId`, both signatures to the encodings def. The generated body includes `artifact_signature` [V]: the fence signature signs a body that holds the artifact signature. That is a signature over a signature, not an identity over one, and w2a keeps the two-signature record (w2a section 4, "the two signatures stay" [R]). Overrides for the Gen body: `"/key_id"` to the `keyId` ref, `"/artifact_signature"` to the `signature` ref, `"/artifact_hash"` to the `0x` hash.
@@ -254,7 +277,7 @@ w2a ruling (adopted as written); w2a "Federation leaves on the key log" (the key
 
 ## 6. Must not change
 
-`log_id`, `sequence`, `event_id`, `authority_id`, `effective_at`, `verify_until`, `reason`, `issued_at`; the rotate, abort_rotation, retire, revoke and recover member sets apart from key-id text; the 64-item bounds; the 4,096 bounds of the sync response; the witness majority rule; `receipt_id`'s preimage.
+`sequence`, `event_id`, `authority_id`, `effective_at`, `verify_until`, `reason`, `issued_at`; the rotate, abort_rotation, retire, revoke and recover member sets apart from key-id text; the 64-item bounds; the 4,096 bounds of the sync response; the witness majority rule; `receipt_id`'s preimage.
 
 ## 7. Tests (examples)
 
@@ -287,10 +310,14 @@ Invalid (`examples/invalid/`, each pinned in `invalid-expectations.json` as `{pa
 | `key-log-artifact-time-anchor-body-v1.receipt-checkpoint.json` | `/anchor/type` | `const` |
 | `key-log-enterprise-receipt-body-v1.event-envelope-hash.json` | `` | `additionalProperties` |
 | `keyring-artifact-signature-v1.key-id-0x.json` | `/key_id` | `pattern` |
+| `key-log-event-body-v1.genesis-without-role.json` | `/operation` | `oneOf` |
+| `key-log-event-body-v1.genesis-unknown-role.json` (`"role": "root_seal"`) | `/operation` | `oneOf` |
+| `key-log-event-body-v1.log-id-free-text.json` (`"log_id": "receipt-log-1"`) | `/log_id` | `pattern` |
+| `key-log-checkpoint-body-v1.log-id-free-text.json` | `/log_id` | `pattern` |
 
 Signed-artifact examples (`spec/schemas/signed-artifact-examples/`): `chio.key-log.event.v1/freeze-1.json` (genesis), `freeze-2.json` (rotate), `freeze-3.json` (suspend); `chio.key-log.key-authorization.v1/freeze-1.json`; `chio.key-log.checkpoint.v1/freeze-1.json`; `chio.key-log.witness-statement.v1/freeze-1.json`; `chio.key-log.activation-commit.v1/freeze-1.json`; `chio.key-log.artifact-time-anchor.v1/freeze-1.json`; `chio.key-log.enterprise-receipt.v1/freeze-1.json` (pending), `freeze-2.json` (active); `chio.key-log.audit-readiness.v1/freeze-1.json`; `chio.key-log.witness-readiness.v1/freeze-1.json`; `chio.keyring.artifact-signature.v1/freeze-1.json`. Each is the unsigned body the wrapper covers.
 
-Rust tests are w2a's (its ruling names four for the statement and `suspend_from_another_log_or_sequence_is_refused`). This card adds two that w2a must carry because they pin K1 and K2: `two_signings_of_one_event_have_one_previous_event_hash` and `two_operator_signatures_of_one_checkpoint_have_one_checkpoint_hash`.
+Rust tests are w2a's (its ruling names four for the statement and `suspend_from_another_log_or_sequence_is_refused`). This card adds tests that w2a must carry because they pin K1, K2 and the role binding: `two_signings_of_one_event_have_one_previous_event_hash`, `two_operator_signatures_of_one_checkpoint_have_one_checkpoint_hash`, `role_x_verifier_refuses_a_role_y_log_with_the_same_keys` (steward addition [R]), `inclusion_proof_from_a_log_of_another_role_is_refused` (lead pre-ruling [R]), `log_id_that_is_not_the_genesis_hash_is_refused` and `key_log_genesis_role_enum_equals_authority_role`. The valid genesis examples (body and envelope) carry a `role` and a `log_id` computed by the rule above; the worker computes the placeholder `log_id` with a three-line script in the session temp directory and records the command in the PR.
 
 ## 8. Acceptance evidence
 
@@ -311,4 +338,5 @@ The command list of `freeze-README.md` section 5, each exiting 0, plus:
 - **K3. Activation commit restructured** (`witness_ids` in the body, signatures in the envelope, `witness_set_hash` deleted). Needed because its identity is used by the enterprise receipt. Beyond the ruled text; touches w2a's `checkpoint.rs` and `enterprise_receipt.rs`.
 - **K4. `active_key` envelope member** for retire and revoke (main uses `old_key`). The ruled slot enum has `active_key`; the envelope must name the slot the statement signs, so the member moves. Confirm.
 - **K5. Duplicate checkpoint body on main** (3.4): resolved by deleting the generated twin. Confirm, since it also removes a generator entry.
+- **K7. `log_id` text form and preimage.** The addition says `log_id` = SHA-256(domain || canonical genesis body). The genesis body carries `log_id`, so this card hashes the genesis body without that member, and writes the result in the family's hash form (`0x` + 64 hex). Confirm both choices. It also means a log's id is not known until its genesis body is final, so operators can no longer name logs (`receipt-log-1` style names on main stop validating).
 - **K6.** The ruling says "Envelopes: they move to `pk1.`, `sig1.`". The event body's `public_key` is `pk1.` too; this card reads the ruling as covering it.

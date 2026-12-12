@@ -44,7 +44,7 @@ The freeze changes schema files under `spec/schemas/` (mostly `spec/schemas/chio
 
 | Card | Family | Size | New ids registered |
 |---|---|---|---|
-| `f1-key-log.md` | `security/` key-log bodies and envelopes, sync response, time anchor | M | `chio.key-log.key-authorization.v1` (registered by w1b; body frozen here) |
+| `f1-key-log.md` | `security/` key-log bodies and envelopes, sync response, time anchor; `log_id` = genesis hash, binding the log's role (steward addition) | M | `chio.key-log.key-authorization.v1` (registered by w1b; body frozen here) |
 | `f1-quorum.md` | federation quorum bodies (new `quorum/`), the four key-log leaf domains | M | the four `chio.quorum.*` wrapper ids (registered by w1b; bodies frozen here) |
 | `f1-kernel-artifacts.md` | capability token, delegation link, root bindings, receipt, kernel checkpoint | M | none |
 | `f1-approval.md` | governed approval token, threshold proposal, verified approval set | S | none |
@@ -127,3 +127,56 @@ Tranche 2 is about 3 times tranche 1 by id count. The author recommends splittin
 - **X3.** Generator ownership: the bodies of `chio.capability.v1`, `chio.receipt.v1`, `chio.checkpoint_statement.v1`, `chio.delegation-link.v1`, `chio.cumulative-approval-root.v1`, `chio.aggregate-budget-root.v1`, `chio.governed-approval-token.v1`, `chio.threshold-approval-proposal.v1`, `chio.key-log.checkpoint.v1`, `chio.key-log.witness-statement.v1` and `chio.keyring.artifact-signature.v1` are generated from examples [V `signed-artifact-schemas.json`]. Each card changes them through examples and overrides only.
 - **X4.** The security signed-wire vector gate verifies Ed25519 in Python (`scripts/check-security-wire-vectors.py`, run by `.github/workflows/enterprise-hardening.yml:337, 353` [V]). Every key-log vector fails after f1-key-log until wave 8 regenerates the vectors and replaces the verifier. Expected red on `project/pq-cutover`; listed so nobody "fixes" it in the freeze.
 - **X5.** `PENDING_BODY_FREEZE_IDS` (w1b test support: four quorum ids, peer-auth, release-manifest, key-authorization) must be empty and deleted when the freeze is complete (cutover-wave-items [R]). Tranche 1 empties five of the seven. Of the other two, the peer-auth id lost its role when `TransportAuth` was removed (role-table-ruled, lead ruling: "the iroh peer-auth id and the three relay ids, all deleted" [R]), so it leaves the list by deletion in its wave, and `chio.release-manifest.v1` waits for Phase C (c9).
+
+## Steward rulings on tranche 1 (2026-12-12)
+
+**The digest rule, clarified (conflict 1, S-K4).** Identity and dedup are over bodies only, with no exceptions. A value used as an artifact's id, a dedup key, a chain link or a cache key is computed over the body. A commitment whose job is to prove that particular signed bytes existed may cover the signed envelope: a log leaf, an evidence-bundle member digest, a transparency entry. Nothing may use such a commitment as identity. The five cutover-wave-items digests are allowed only where they are commitments of that kind. Each card names which kind each digest is. Receipt-log leaves may cover the signed receipt, but the receipt log refuses a second leaf whose receipt body id is already present. Test: `second_signature_over_a_logged_receipt_body_is_refused_by_the_log`.
+
+**Conflicts 2 to 10:**
+2. Accepted. Key-log chain link, `checkpoint_hash`, activation commit and transaction id are body-only. Witness signatures leave the activation commit body (K1 to K4). Amend w2a to match.
+3. The approval body uses `KeyId`. The freeze implementation PR for f1-approval changes the chio-core-types type with it, as a layer on the w1b stack. No other wave holds it.
+4. MASTER-PLAN 5.2's `disclosure` member is deleted (the ASSUMPTIONS ruling stands).
+5. The cards use the path a3's branch uses.
+6. registry.json is right that there are six FROST ids. w1b's count is corrected through the w1b worker, and the role table covers all six.
+7. The economic quorum binding and the DSSE predicate go in tranche 2: accepted.
+8. Suite succession goes in T2-0: accepted (lead approved freeze registration).
+9. Seal-key revocation as `action: revoke` inside the delegation schema is accepted, provided:
+   - `action` is a closed enum and is in the signed body;
+   - a revoke names the delegation it ends by body digest;
+   - test: `delegation_statement_with_an_unknown_action_is_refused`.
+10. The seal ids are registered in Rust by the freeze implementation PR in chio-core-types (the w1b stack).
+
+**K7, the key-log log_id: accepted.**
+- The genesis body is hashed without its own `log_id`.
+- `log_id` uses the family's `0x` + 64-hex form.
+- Operator-chosen log names stop validating. There is no backward compatibility.
+
+**Blockers:**
+- **A3 not merged.** The freeze implementation waits on a3. The steward asks the workers for a3's status.
+- **COVERAGE.md** is hand-maintained. The rule becomes "update COVERAGE.md in the same PR". There is no generator requirement.
+- **Leaked negative bodies.**
+  - The schema generator and the wave 8 capture importer take positive vectors only. A negative fixture never shapes a schema.
+  - Remove `smuggled`, `fixture` and `n`.
+  - `checkpoint_seq` is required, and `null` follows the code.
+  - Test: `generated_schemas_admit_no_member_seen_only_in_negative_fixtures`.
+- **Receipt body closed to fixtures.**
+  - Caller data (`metadata`, tool parameters) is typed as bounded opaque JSON (a byte cap, depth cap and duplicate-key refusal), not as the shapes the fixtures held.
+  - Every Chio-defined member stays closed.
+- **Two key-log checkpoint schemas.** One canonical file (f1-key-log's). The other is deleted, and `previous_checkpoint_hash` is required except at genesis.
+- **Token delegation link.** Add the two missing members. `attenuations` and `scope_attenuations` get closed item schemas, and `caveat.sig` is deleted.
+- **Kernel checkpoint envelope.** Add the envelope schema in f1-kernel-artifacts.
+- **root-anchor** stays in tranche 2.
+- **The security vector gate's Python Ed25519** is expected red on the cutover branch until wave 8. It is listed in w9's expected-red register, with wave 8 as the owner.
+- **Rows outside `chio-wire/v1/`.** The freeze covers all 706 registry rows. Tranche 2 (T2-0 to T2-13) takes everything tranche 1 does not.
+
+## Lead review: tranche 1 APPROVED (chio-lead, 2026-12-12)
+
+The lead read freeze-README in full, spot-checked f1-key-log and f1-seal, and checked the encoding arithmetic. Approved: the digest rule as clarified, the receipt log's second-leaf refusal, K7, S1, S2, S3, S6, and X1 to X5. Three changes:
+- (a) The LAST tranche bumps `spec/schemas/VERSION` to `2.0.0`, so a reader holding 1.0.0 schemas can see they are stale.
+- (b) T2-12's "about 177 live ids without a role" is stale. Use the ruled table's numbers (`role-table-ruled.md`; partition 448 at w1b `ce6b284d0f`, plus the market change request below), and split T2-12 by crate owner. Pheromone ids are deleted, so `chio-pheromone/` schemas leave T2-12.
+- (c) Seal-key revocation: confirmed. `chio.seal.key-delegation.v1` with `action: revoke` is sealed by the pinned cold root (f1-seal lines 63 and 89), never by the delegated key itself. Test: `seal_key_revocation_signed_by_the_revoked_key_is_refused`.
+
+Connor's second review remains a hard gate on the cutover PR to main (MASTER-PLAN section 8). The implementation starts when a3 (#2060) merges.
+
+## Registry row kinds (steward, 2026-12-12, from w1b)
+The shared step of the freeze implementation makes `gen-signed-artifact-schemas.py` emit `kind` on every `registry.json` row, from a closed set: `signed-wrapper`, `exempt-dsse-payload-type`, `unsigned-body`. A row with no kind, or an unknown kind, fails `--check`. w1b's `every_registry_json_signed_row_is_known` then becomes exact in both directions: the `signed-wrapper` rows equal the known ids, and the `exempt-dsse-payload-type` rows equal `EXEMPT_PAYLOAD_TYPES`. That closes the gap where a stale wrapper row filed under a feature label goes unnoticed.
