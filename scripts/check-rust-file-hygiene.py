@@ -286,11 +286,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "web3 settlement proof surface; capped to current size until split",
         max_lines=2_053,
     ),
-    "crates/platform/chio-http-session/src/lib.rs": allow(
-        "2026-10-31",
-        "shared HTTP session crate root; capped to current size until split",
-        max_lines=1_103,
-    ),
     "crates/economy/chio-credit/src/obligation/credit_admission.rs": allow(
         "2026-10-31",
         "authoritative credit admission surface; capped to current size until split",
