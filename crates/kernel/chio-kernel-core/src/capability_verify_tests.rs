@@ -6,6 +6,7 @@ use alloc::boxed::Box as Shared;
 #[cfg(target_has_atomic = "ptr")]
 use alloc::sync::Arc as Shared;
 use alloc::vec;
+use alloc::vec::Vec;
 use chio_core_types::capability::{
     aggregate_invocation::{AggregateInvocationBudget, AggregateInvocationScope},
     attenuation::{

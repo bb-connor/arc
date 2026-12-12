@@ -108,10 +108,12 @@ mod test_keys;
 /// A build without the `fuzz` feature exports no fuzz surface. The receipt
 /// replay entry point exists only under that feature, and it takes the
 /// pinned key as an argument: no key seed lives in this crate. The fixture
-/// seed belongs to the fuzz harness crate.
+/// seed belongs to the fuzz harness crate. Check the exported signature
+/// when fuzzing is enabled and the missing import otherwise.
 #[cfg_attr(not(feature = "fuzz"), doc = "```compile_fail,E0432")]
-#[cfg_attr(feature = "fuzz", doc = "```ignore")]
+#[cfg_attr(feature = "fuzz", doc = "```")]
 /// use chio_kernel_core::fuzz::fuzz_receipt_log_replay;
+/// let _: fn(&[u8], &chio_core_types::crypto::PublicKey) = fuzz_receipt_log_replay;
 /// ```
 #[cfg(doctest)]
 pub struct DefaultBuildExportsNoFuzzSurface;
