@@ -124,7 +124,9 @@ impl BudgetMutationKind {
     }
 }
 
-include!("budget_store/model.rs");
+mod model;
+
+pub use model::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetAuthorizeHoldRequest {
