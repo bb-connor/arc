@@ -77,6 +77,16 @@ a7i, route names in `trust_control/service_types/paths.rs`).
 | `LineageRead` | `/v1/lineage/{capability_id}`, `/v1/lineage/{capability_id}/chain` |
 | `ReportsRead` | `/v1/receipts/analytics`, `/v1/reports/operator` |
 
+Finding challenge submission, challenge lookup and purchase use a
+separate credential rule. Require a scoped operator on control. On web,
+reject operator credentials even with the matching scope and require
+the handler to authenticate the buyer. At `dcafc502bb`,
+`finding_buyer_routes_hold_caller_credentials_to_caller_rules` in
+`trust_control/route_authorization_tests.rs` checks all three routes.
+Its web fixture passes the buyer token through unchanged. That result
+proves neither buyer authentication by the handler nor consent to debit.
+Keep purchase on hold pending the [purchase checks](../operations/PQ-CUTOVER-OPERATOR-NOTES.md#finding-purchases-on-hold).
+
 `TODO(pq-code)`: confirm the internal listener's certificate and root
 configuration and renewal procedure when a7c and a7i land.
 
