@@ -65,7 +65,9 @@ checks.
 
 `tests/integration_smoke.rs` signs and verifies through public APIs.
 `manifest_admission.rs` and its JSON-boundary cases check strict fields, admission,
-topology, and original signed input. `input_schema.rs` covers local
+topology, original signed input, and consumer corpus freshness. The ignored
+writer lives in `manifest_consumer_regeneration.rs`. Both targets use the same
+builder in `manifest_admission/consumer_corpus.rs`. `input_schema.rs` covers local
 references and external-reference rejection; `server_tools.rs` covers
 native-tool classification and allowlisting. Run `cargo test -p
 chio-manifest`. The README uses existing default dependencies and performs

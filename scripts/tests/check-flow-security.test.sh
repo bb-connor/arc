@@ -111,7 +111,7 @@ expected_counts = {
     "security response types": 19,
     "security session-throttle types": 3,
     "flow lattice and enforcement engine": 48,
-    "strict manifest": 28,
+    "strict manifest": 29,
     "security kernel adapters": 55,
     "durable flow state": 41,
     "native flow custody": 131,
@@ -309,6 +309,11 @@ def validate(calls: dict[str, tuple[bool, list[str], list[str]]]) -> None:
             "flow exact inventory labels/counts changed without updating the contract: "
             f"expected={expected_counts!r} observed={observed_counts!r}"
         )
+    _, manifest_tests, manifest_command = calls["strict manifest"]
+    if manifest_command != ["cargo", "test", "-p", "chio-manifest", "--test", "manifest_admission"]:
+        raise SystemExit("strict manifest must run the complete admission target")
+    if "manifest_consumer_corpus_is_current" not in manifest_tests or "regenerate_manifest_consumer_corpus" in manifest_tests:
+        raise SystemExit("strict manifest must check the corpus without its writer")
     for label, (allow_filtered, _, _) in calls.items():
         if allow_filtered == (label in unfiltered):
             raise SystemExit(f"{label}: incorrect filtered-test policy")
@@ -381,6 +386,17 @@ for label in ("Cohere canonical stream", *required_native_commands):
         line for line in logical_lines if f'--label "{label}"' not in line
     )
     rejects(f"missing {label}", changed, "flow exact inventory labels/counts changed")
+
+rejects(
+    "manifest writer substituted for freshness check",
+    source.replace("manifest_consumer_corpus_is_current", "regenerate_manifest_consumer_corpus"),
+    "strict manifest must check the corpus without its writer",
+)
+rejects(
+    "manifest regeneration target substituted for admission",
+    source.replace("--test manifest_admission", "--test manifest_consumer_regeneration"),
+    "strict manifest must run the complete admission target",
+)
 
 native_filter = "admission_operation_store::tests::security_participant_state::"
 prepared_filter = "security::adapters::tests::prepared_dispatch::"
