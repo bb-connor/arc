@@ -643,6 +643,7 @@ fn one_step_attenuation_predicate(
 /// Full-width not-before skew boundary: accepted at `issued_at - 30`, refused
 /// at `issued_at - 31`, saturating at `u64::MAX`, and no skew on expiry.
 #[kani::proof]
+#[kani::unwind(8)]
 pub fn verify_time_window_not_before_skew_boundary() {
     assert_eq!(NOT_BEFORE_SKEW_SECS, 30);
 
@@ -695,6 +696,7 @@ pub fn verify_time_window_not_before_skew_boundary() {
         classify_time_window(u64::MAX - 31, u64::MAX, u64::MAX),
         TimeWindowStatus::NotYetValid
     );
+    kani::cover!(true, "verify_time_window_not_before_skew_boundary");
 }
 
 #[kani::proof]

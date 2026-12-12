@@ -19,6 +19,7 @@ required_assumption_ids = [
   "ASSUME-FINDING-STATUS-OPERATOR-COMPLETENESS",
   "ASSUME-FINDING-SELLER-TOOL-SERVER",
   "ASSUME-KEYID-FROM-BYTES",
+  "ASSUME-ROLE-SIGNER-REFUSAL",
 ]
 
 assumptions = [
@@ -38,6 +39,7 @@ assumptions = [
   "ASSUME-FINDING-STATUS-OPERATOR-COMPLETENESS|audited_service|The qualified cognition-market profile verifies authentic fresh status-feed state but assumes the external status operator inserts every required retraction into that feed.|P4,P7,P10",
   "ASSUME-FINDING-SELLER-TOOL-SERVER|audited_service|The qualified cognition-market profile binds kernel-observed seller output bytes and receipts but assumes the seller tool server performs any claimed effect outside Chio's observation boundary.|P3,P6,P10",
   "ASSUME-KEYID-FROM-BYTES|audited_crypto|Kani harnesses build public keys with the cfg(kani)-only constructor chio_core_types::PublicKey::from_bytes_with_id, which skips the SHA-256 that links a key id to its bytes. Public key equality, hashing and ordering compare the id only. The link is established by the chio-core-types unit tests key_id_matches_the_definition, different_key_bytes_give_unequal_keys and deserialization_recomputes_the_key_id in src/crypto.rs, not by Kani; collision resistance stays under ASSUME-SHA256.|P2,P3,P4",
+  "ASSUME-ROLE-SIGNER-REFUSAL|audited_crypto|The four public_sign_receipt_* Kani harnesses in crates/kernel/chio-kernel-core/src/kani_public_harnesses.rs use ReceiptSigner::from_model to check relay signer identity and direct content hash handling. They assume production ReceiptSigner::new rejects a non-Receipt role before key access and a Receipt RoleSigner refuses out-of-role wrappers before invoking its inner signer. Test coverage includes crates/kernel/chio-kernel-core/tests/portable_build.rs::receipt_signer_with_a_non_receipt_role_is_refused_before_signing, crates/core/chio-core-types/tests/role_signer.rs::role_refuses_a_schema_with_no_row and crates/core/chio-core-types/tests/role_signer.rs::receipt_role_refuses_execution_nonce_schemas. These harnesses do not establish role enforcement or cryptographic signature validity.|P4",
 ]
 
 # Retiring an assumption requires named model evidence and a concrete

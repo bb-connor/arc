@@ -33,7 +33,9 @@ PROTOCOL_HARNESSES = (
     "verify_family_binding_preservation",
     "verify_threshold_distinct_signers",
 )
+TIME_WINDOW_HARNESS = "verify_time_window_not_before_skew_boundary"
 REACHABLE_HARNESSES = (
+    TIME_WINDOW_HARNESS,
     "verify_family_binding_preservation",
     "verify_revocation_snapshot_timestamp_freshness",
     "public_sign_receipt_rejects_kernel_key_mismatch_before_signing",
@@ -291,7 +293,7 @@ def reachability_errors(
             errors.append(
                 f"reachable proof must select the portable hash backend: {name}"
             )
-    expected_memcmp = {name: 66 for name in KEY_COMPARISON_HARNESSES}
+    expected_memcmp = {name: 33 for name in KEY_COMPARISON_HARNESSES}
     observed_memcmp = {
         name: row["memcmp_unwind"]
         for name, row in entries.items()
@@ -299,7 +301,7 @@ def reachability_errors(
     }
     if observed_memcmp != expected_memcmp:
         errors.append(
-            "key comparison loop bounds differ from the complete 65-byte contract"
+            "key comparison loop bounds must be 33 for the complete 32-byte KeyId"
         )
     hash_harnesses = (
         "public_sign_receipt_refuses_content_hash_mismatch",
@@ -316,6 +318,10 @@ def reachability_errors(
             "receipt hash proofs must retain the checked key recursion bound 8"
         )
     source = source_path.read_text(encoding="utf-8")
+    if entries.get(TIME_WINDOW_HARNESS, {}).get("default_unwind") != 8 or not re.search(
+        rf"(?m)^#\[kani::unwind\(8\)\]\s+pub fn {TIME_WINDOW_HARNESS}\(", source
+    ):
+        errors.append("time window harness must declare its ordinary bound 8")
     for name in hash_harnesses:
         if entries.get(name, {}).get("default_unwind") != 66 or not re.search(
             rf"(?m)^#\[kani::unwind\(66\)\]\s+pub fn {re.escape(name)}\(", source
