@@ -450,3 +450,20 @@ Run on the build lane, on the branch.
 - The SDK README paths that carry the replica paragraph.
 - Worst-case file size: 65,536 capability records at the largest presented token size after the cutover; `MAX_PRESENTED_CAPABILITY_BYTES` was not read.
 
+
+## Steward read, line by line (2026-12-12), against the review bar
+
+Read in full: sections 1 to 3.8 and the test list. Accepted and released, with one requirement for point 4.
+
+- **The handle file's mode is a check, not a hope.** The `[U]` on mode `0600` in 3.3 is resolved: `SqliteHandleStore::open` creates the file and its `-wal` and `-shm` companions with mode `0600` on Unix. It refuses to open an existing file whose mode grants any group or other access, with `Unavailable("handle store file must not be readable by group or others")`, so the sidecar does not start. The file holds capability tokens in clear. Tests: `handle_db_created_with_mode_0600` and `handle_db_readable_by_others_refuses_to_start`.
+
+Points met as written:
+- per-kind SHA-256 domains, with a length prefix on the nonce key;
+- the store never sees a handle;
+- `take` before any comparison, with a constant-time binding comparison;
+- an atomic consume under an `Immediate` transaction, with racing tests across two stores;
+- fail closed, with no memory fallback and `503` on a store or task failure;
+- single replica refused at start, with the fail-open path of unshared files named and tested;
+- store calls off the runtime worker;
+- a `Debug` that prints no key, owner or payload;
+- a negative test for each property.

@@ -1,20 +1,21 @@
-# A8a-6: `chio capability present` and `chio capability prove`
+# A8a-6: `chio capability present`, `chio capability prove` and `chio capability subject-key`
 
-Part of master plan item A8 "capability-by-reference transport". The SDK cards (a8a-3a to 3d) give no SDK a signing function in Phase A; their samples, example scripts and drivers get a capability handle and a proof handle by running the two commands this card adds.
+Part of master plan item A8 "capability-by-reference transport". The SDK cards (a8a-3a to 3d) give no SDK a signing function in Phase A; their samples, example scripts and drivers get a capability handle and a proof handle by running the commands this card adds, and the public key for a subject seed file they generated from a third.
 
 ## 1. Goal
 
-The `chio` binary gets a command group `capability` with two commands. Each signs a subject proof with a key read from a file, presents it, and prints one handle.
+The `chio` binary gets a command group `capability` with three commands. `present` and `prove` each sign a subject proof with a key read from a file, present it, and print one handle. `subject-key` reads a subject seed file and prints its public key; it sends nothing.
 
 | Command | Does | Prints on stdout |
 |---|---|---|
 | `chio capability present` | Presents a capability token, with a subject proof in the same body. | The capability handle, `caph1.` plus 64 lowercase hex characters, and a newline. |
 | `chio capability prove` | Presents a subject proof for one request (method, URL, body) that uses an already presented capability. | The proof handle, `prfh1.` plus 64 lowercase hex characters, and a newline. |
+| `chio capability subject-key` | Derives the public key of a subject seed file. No network use. | The public key as `chio_core::PublicKey::to_hex` writes it, and a newline. That is the form `subjectPublicKey` takes in `POST /v1/capabilities/issue` (the example helper sends that member, `examples/_shared/hello-http-common.sh:142` [V]). |
 
 Rules (lead ruling 2026-12-11), all of them tested in section 7:
 
 - The key is read from a file path. No option takes a key value.
-- Stdout carries the handle and nothing else. Every diagnostic goes to stderr.
+- Stdout carries the handle (for `subject-key`, the public key) and nothing else. Every diagnostic goes to stderr.
 - The replay authority is a required option (or its environment variable). It has no default and is never fetched from the server.
 - A refused presentation is not retried. Each command sends each request once.
 - Nothing printed or logged contains the proof, the token, the seed, or the transport bearer.
@@ -83,8 +84,18 @@ pub(crate) enum CapabilityCommands {
         #[arg(long)]
         transport_bearer_file: Option<PathBuf>,
     },
+    /// Print the public key of a subject seed file, in hex, and nothing else.
+    /// Use it to issue a capability to a key you generated. Sends no request.
+    SubjectKey {
+        /// File holding the subject signing seed. The key is never taken from an
+        /// argument value or an environment variable.
+        #[arg(long)]
+        subject_seed_file: PathBuf,
+    },
 }
 ```
+
+`SubjectKey` has exactly one option and no `env`. Clap derives the command name `subject-key` from the variant name.
 
 `CHIO_DPOP_REPLAY_AUTHORITY_FILE` is the variable `chio api protect` already reads (`chio_control_plane::DPOP_REPLAY_AUTHORITY_FILE_ENV`, used at `src/cli/runtime/dpop_authority.rs:5`), and the file is the same canonical JSON descriptor. The operator gives the agent a copy of that file. The descriptor is public: every agent signs it into every proof.
 
@@ -114,6 +125,9 @@ pub(crate) enum CapabilityCommands {
 
 ```rust
 pub(crate) fn dispatch_capability(command: CapabilityCommands) -> Result<(), CliError>;
+
+/// `chio capability subject-key`.
+fn print_subject_key(subject_seed_file: &Path) -> Result<(), CliError>;
 
 /// Everything both commands load before any request is sent.
 struct Presenter {
@@ -202,6 +216,12 @@ fn checked_handle(value: &str, label: &str) -> Result<String, CliError>;
 6. Status `200`: decode `{"handle": String, "capability_id": String, "expires_at": u64}`, require `capability_id == token.id`, then `println!("{}", checked_handle(handle, chio_http_core::CAPABILITY_HANDLE_LABEL)?)`.
 7. Anything else: error as in `present_proof` step 4. The proof's nonce is spent; the command does not sign another.
 
+**`subject-key`** (`print_subject_key`).
+
+1. `crate::load_existing_authority_keypair(subject_seed_file)`, the same loader as `load_presenter` step 2. It reads an existing file and never creates one. It reads at most 256 bytes, refuses a file that is not valid UTF-8, and parses the trimmed text with `Keypair::from_seed_hex` ([V] `crates/platform/chio-control-plane/src/signing_custody.rs:12-17`; the metadata checks it applies through `validate_authority_seed_metadata`, line 34, were not read [U]).
+2. `println!("{}", keypair.public_key().to_hex())`.
+3. Nothing else: no URL, no request, no replay authority, no token. An error names the option, never the file's content.
+
 **`prove`.**
 
 1. `load_presenter`; `parse_method`; parse `url` (scheme `http` or `https`, no fragment); `query_map`.
@@ -211,13 +231,15 @@ fn checked_handle(value: &str, label: &str) -> Result<String, CliError>;
 
 The caller then sends its request with `x-chio-proof-handle: <printed value>` and, where the route needs a capability, `x-chio-capability: <capability handle>`. A proof handle is single use and lives 60 seconds (a8i-2), so a script runs `present` once, then `prove` once per request, directly before it. Behind several replicas all of these must reach the same replica (a8i-2).
 
-Output discipline: the two `println!` calls above are the only writes to stdout in this file. Errors return `CliError::cli_other_error(..)` and reach stderr through the existing top-level printer. No `tracing` call in this file takes the proof, the token, the seed, a handle, or a request body as a field.
+Output discipline: the three `println!` calls above (present, prove, subject-key) are the only writes to stdout in this file. Errors return `CliError::cli_other_error(..)` and reach stderr through the existing top-level printer. No `tracing` call in this file takes the proof, the token, the seed, a handle, or a request body as a field. The seed's public key is printed only by `subject-key`'s `println!`.
 
 ### Names for documentation
 
 `chio capability present --url <base> --token-file <path> --subject-seed-file <path> --replay-authority-file <path> [--transport-bearer-file <path>]`
 
 `chio capability prove --url <request url> --method <METHOD> [--body-file <path>] --token-file <path> --subject-seed-file <path> --replay-authority-file <path> [--transport-bearer-file <path>]`
+
+`chio capability subject-key --subject-seed-file <path>`
 
 ## 4. Plan corrections that apply
 
@@ -259,6 +281,8 @@ a8a-2 edits `crates/products/chio-cli/src/cli/runtime.rs`; this card does not.
 - `capability_commands_have_no_key_value_option`: `--subject-seed <hex>` and `--subject-key <hex>` are parse errors.
 - `capability_commands_have_no_header_or_bearer_value_option`: `--header x: y`, `-H x: y`, `--transport-bearer <value>` and `--bearer <value>` are parse errors; `CHIO_TRANSPORT_BEARER` and `CHIO_TRANSPORT_BEARER_FILE` in the environment set nothing.
 - `capability_prove_parses_method_url_and_body_file`
+- `capability_subject_key_reads_the_seed_from_a_file_only`: `--subject-seed-file <path>` parses; `--subject-seed <hex>`, a positional seed value and `--url` are parse errors; with `CHIO_SUBJECT_SEED_FILE` and `CHIO_SUBJECT_SEED` set in the environment and no option, parsing fails.
+- `capability_subject_key_help_names_the_file_option`: the rendered help of `chio capability subject-key --help` contains `--subject-seed-file` and the words `public key`.
 
 **`crates/products/chio-cli/tests/capability_present.rs`** (new). Runs `env!("CARGO_BIN_EXE_chio")` against a `wiremock` server (dev-dependency already present). Helpers write a seed file (mode 0600), a token signed for that subject, and a replay authority descriptor into a `tempfile` directory.
 
@@ -289,6 +313,10 @@ a8a-2 edits `crates/products/chio-cli/src/cli/runtime.rs`; this card does not.
 | `transport_bearer_does_not_change_the_proof_binding` | The `action_hash` with and without the option is the same for the same request. |
 | `missing_seed_file_is_refused_and_not_created` | Exit non-zero; the path still does not exist. |
 | `two_runs_use_different_nonces` | The two posted proofs differ in `nonce`. |
+| `subject_key_prints_only_the_public_key` | Seed file written by the helper (mode 0600): exit 0; stdout is exactly `Keypair::from_seed_hex(seed).public_key().to_hex()` and a newline; stderr is empty; neither stream contains the seed text. |
+| `subject_key_matches_the_key_present_signs_with` | A token issued to the printed key is accepted by `present` against the mock with the same seed file (no `subject seed does not match` error). |
+| `subject_key_refuses_a_missing_seed_file_and_does_not_create_it` | Exit non-zero; stdout empty; the path still does not exist. |
+| `subject_key_refuses_a_malformed_seed_file` | A file of 63 hex characters, and a non-UTF-8 file: exit non-zero, stdout empty, stderr does not contain the file's bytes. |
 
 **`crates/products/chio-cli/tests/capability_present_e2e.rs`** (new). Starts `chio api protect` the way `tests/api_protect_dpop_authority_file.rs:50-75` does (authority seed file, `CHIO_DPOP_REPLAY_AUTHORITY_FILE`, a spec with `GET /items`, upstream `http://127.0.0.1:9`), with a token the listener trusts.
 
@@ -319,10 +347,16 @@ git grep -n -i -E 'header: |long = "header"|transport_bearer[^_]*env' HEAD -- cr
 git grep -n "$(printf '\342\200\224')" HEAD -- crates/products/chio-cli/src/cli/dispatch/capability.rs crates/products/chio-cli/src/cli/types/capability.rs crates/products/chio-cli/tests/capability_present.rs crates/products/chio-cli/tests/capability_present_e2e.rs
 ```
 
-Must print exactly two lines:
+Must print exactly three lines:
 
 ```
 git grep -n 'println!' HEAD -- crates/products/chio-cli/src/cli/dispatch/capability.rs
+```
+
+Must print nothing (the seed file option of `subject-key` has no environment form):
+
+```
+git grep -n -E 'env *= *"CHIO_SUBJECT' HEAD -- crates/products/chio-cli/src/cli/types/capability.rs
 ```
 
 ## 9. Unverified
@@ -338,3 +372,34 @@ git grep -n 'println!' HEAD -- crates/products/chio-cli/src/cli/dispatch/capabil
 - The `--bins capability_` filter assumes the parsing tests compile into the binary's unit tests, as the other `main_tests_*` files do.
 - Whether a platform proxy such as Cloud Run forwards the `Authorization` header to the listener after checking it was not verified. If it does, the listener's caller extractor sees a bearer it does not know; that gives an unverified caller label and no source (a8i-1a), which is harmless for these two routes.
 - The request the caller sends afterwards with the printed handles also needs the platform bearer; that request is the caller's own and is outside these commands.
+
+## Applied by the plan steward's author (2026-12-12)
+
+- Title, goal, rules, section 3 and the documentation names: a third command, `chio capability subject-key --subject-seed-file <path>`, prints the hex public key of a seed file on one line and nothing else. The seed comes from a file only (no argument value, no environment variable). It reuses `load_existing_authority_keypair` and sends no request. Reason: the sample helper and drivers in `a8a-3c` generate a subject seed and must issue the capability to its public key. No command in `chio-cli` printed one (searched `src/cli/types.rs` and `src/cli`).
+- Section 7: two parsing tests and four integration tests for `subject-key`.
+- Section 8: `println!` count is three; the seed option has no `CHIO_SUBJECT*` environment form.
+
+## Amendment from a8a-7 (2026-12-12)
+
+Card `a8a-7-verdict-matrix-drivers-by-reference.md` (lead ruling 2026-12-12, "Conformance issuer") adds a **sidecar target** to `present` and `prove`. It is built on `pq/a8a-7`, after `pq/a8a-joint` has merged, in this card's files `src/cli/types/capability.rs`, `src/cli/dispatch/capability.rs`, `tests/capability_present.rs` and `src/main_tests_parsing.rs`, plus a new `tests/capability_present_sidecar_e2e.rs`. Nothing in this card's own branch changes: build it as written above.
+
+What the later change does to this card's commands, so this card's worker does not build anything that blocks it:
+
+- `--url` becomes optional on `present` and `prove`, required unless `--sidecar-url` is given, and conflicting with it. Keep `url` parsing in one helper so the change is local.
+- New options: `--sidecar-url <base>`, `--sidecar-evaluate-token-file <path>` (sidecar target only) and, on `prove`, `--request-path <path?query>`. No `env` on any of them. The CLI never reads `CHIO_SIDECAR_EVALUATE_TOKEN`.
+- The sidecar target posts to `/chio/capabilities/present` with body `{"caller": CallerIdentity::anonymous(), "presentation": "<the direct target's body bytes as a string>"}` and to `/chio/proofs/present`, with `Authorization: Bearer <evaluate credential>`. The proof for `present` still binds `POST /v1/capabilities/present` (a8i-2).
+- **Credential rule.** The transport bearer and the evaluate credential both use `Authorization: Bearer`. The sidecar target takes only the evaluate credential, from a file, and refuses `--transport-bearer-file`: clap `conflicts_with`, and a check in `load_target` that runs before either file is opened. The rule in section 1 ("the only request header a user can cause the commands to send is `Authorization: Bearer`, from a file") still holds: on any one request there is exactly one such header, from one file.
+- The evaluate credential file is checked locally: no group or other mode bits, at most 512 bytes after trimming, RFC 6750 alphabet, one line. Its value is redacted exactly as the transport bearer is.
+- `Presenter.transport_bearer` becomes `Presenter.target: Target` (`Direct { origin, transport_bearer }` or `Sidecar { base, evaluate_token }`). Keep the transport bearer behind one field so the change is local.
+- Stdout rules, the three `println!` calls, the no-retry rule and every test in section 7 stay. a8a-7 adds tests; it deletes none.
+
+Fact for section 9 found while writing a8a-7: `load_existing_authority_keypair` calls `read_private_signing_custody(path, 256)`, which refuses a symlink, a file with more than one link, a file not owned by the effective user, and any group or other mode bit (0600 or stricter) [V `crates/platform/chio-control-plane/src/signing_custody.rs:12-17, 98-118`].
+
+## Steward read (2026-12-12), against the review bar
+
+Read: sections 1 to 3 (the command line), 7 in full, and both amendments. Accepted and released, with two additions for point 4 (secrets):
+
+- **Seed file permissions.** Every command that reads `--subject-seed-file` refuses a file whose mode grants any group or other access (Unix), before reading it, with `subject seed file must not be readable by group or others`. That matches the 0600 rule of card a8a-7. Test: `seed_file_readable_by_others_is_refused_unread` (mode 0644: exit non-zero, no request, nothing printed).
+- **Zeroized seed.** The seed bytes and the derived signing key are held in `zeroize::Zeroizing` (or the w1a key type's own zeroizing drop) for their whole life in the command, and no `Debug` of a type holding them prints the bytes. Test: the existing `stderr` checks cover output; add `seed_holder_debug_redacts` for the holder type.
+
+Points met as written: the proof is bound to method, path, query and body; one request with no retry; no redirect follow; the replay authority is required and never fetched; the handle shape is validated, so a malformed one is refused; bearer values never appear in output; and a negative test exists for each property. The `PublicKey::to_hex` output of `subject-key` is main's form; the cutover moves it to `pk1.` text with w1a.

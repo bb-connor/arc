@@ -83,7 +83,7 @@ The scripts need a subject key they hold. Today the shared helper `issue_demo_ca
 - `examples/internet-of-agents-web3-network/internet_web3/clients.py`
 - `docs/sdk/PYTHON.md` line 439
 
-The three Python example programs present the token through `ChioClient.present_capability` or the application's `/v1/capabilities/present` route, whichever matches how the file sends the header today.
+The three Python example programs get their handles the same way as the smoke scripts ("No SDK signs" above, steward correction 2026-12-12): each generates or is given a subject seed file, runs the a8a-6 commands (`chio capability subject-key`, `present`, `prove`) as subprocesses with `--subject-seed-file`, and sends the returned handle. They do not call a `ChioClient.present_capability` method; if that method exists in the SDK, this card does not make it sign. Where a program's capability is issued to a key it does not hold, it is issued to the seed's public key instead, as card a8a-3c does for the shared shell helper.
 
 ## 4. Plan corrections that apply
 

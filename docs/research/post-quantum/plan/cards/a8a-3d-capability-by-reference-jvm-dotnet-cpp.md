@@ -88,6 +88,8 @@ Each driver sends `capabilityTokenFor(...)` in `x-chio-capability` to the sideca
 
 These two drivers are in this card and not in `a8a-3c` because they call the SDK methods this card adds.
 
+Correction (2026-12-12): `capabilityTokenFor` in both drivers is not a capability token. It is an unsigned `{"id":"cap-<scenario>","scopes":[...]}` stand-in with no issuer, signature or subject ([V] `dotnet/Program.cs:225-240`, `jvm/src/main/kotlin/Driver.kt:193-201`), and the caller each driver sends claims `"verified": true` ([V] `Program.cs:192`, `Driver.kt:176`). There is no subject key to prove, so presenting it as written fails. Make the same change as `a8a-3c` section 3, "Conformance drivers": delete the stand-in and the `verified` claim, and present through a real token, a subject seed the driver generated, and the a8a-6 commands only after the open ruling in `a8a-3c` section 9; until then every scenario that needs a capability is reported `unsupported`. Presentation goes through the a8a-6 commands, not `PresentCapabilityAsync` / `presentCapability`, unless that ruling picks option (b).
+
 ### Examples
 
 Each smoke script that sends token JSON in the header or the query gets its handles from the two a8a-6 commands instead ("No SDK signs" above): `chio capability present` once, then `chio capability prove` directly before each governed request, and it sends the two printed values as `X-Chio-Capability` and `x-chio-proof-handle`. No script builds the presentation envelope or a proof by hand. Each has exactly one line that names the header today.
@@ -205,3 +207,7 @@ Each exits 0.
 - The C++ SDK's test command was not found (`sdks/cpp/chio-cpp` has `CMakeLists.txt` and a `tests` folder; `sdks/cpp/chio-drogon/tests/smoke.cpp` exists). It is left to the build lane, and the C++ `CallerIdentity` type name is the worker's to confirm in the header.
 - `examples/istio-ext-authz/**` and `docs/protocols/ENVOY-EXT-AUTHZ-INTEGRATION.md` use the Envoy header `x-chio-capability-token` and are not edited.
 - Header hygiene: the facts in "Header hygiene" come from reading the lines cited and from a search of each source folder for logging calls by name. Whether a framework's own access log or tracing integration records request headers is outside the middleware and was not examined; the README must tell operators to keep `x-chio-capability` and `x-chio-proof-handle` out of access logs and traces.
+
+## Applied by the plan steward's author (2026-12-12)
+
+- Section 3, "Conformance drivers": added a correction. The dotnet and jvm drivers send an unsigned stand-in with no subject and claim `verified: true`; they follow `a8a-3c`'s driver change and its open ruling.

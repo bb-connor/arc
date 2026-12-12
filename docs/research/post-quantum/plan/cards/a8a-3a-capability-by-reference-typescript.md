@@ -186,3 +186,7 @@ Each exits 0.
 - Whether `sdks/typescript/packages/express`, `chio-next`, `deno`, `edge` and `workers` reach the capability only through `node-http` (no direct hit for the header or query name in those packages) was inferred from the absence of hits, not read.
 - `sdks/typescript/packages/conformance/src/_generated/index.ts` is generated and is not edited.
 - Header hygiene: the facts in "Header hygiene" come from reading the lines cited and from a search of each source folder for logging calls by name. Whether a framework's own access log or tracing integration records request headers is outside the middleware and was not examined; the README must tell operators to keep `x-chio-capability` and `x-chio-proof-handle` out of access logs and traces.
+
+## Added by the plan steward (2026-12-12): the TypeScript verdict-matrix driver
+
+This card also owns `crates/tooling/chio-conformance/verdict_matrix/drivers/typescript/run_scenarios.ts`: delete the unsigned `{id, scopes}` stand-in (lines 308-323, built at 162) and the `verified: true` claim for an anonymous caller (line 195), and keep the driver's existing unsupported gate for scenarios that need a capability. This is the same change cards a8a-3c and a8a-3d make for the k8s, lambda, dotnet and jvm drivers. Presenting real capabilities from the drivers waits on card a8a-7 and a lead decision on the issuer.

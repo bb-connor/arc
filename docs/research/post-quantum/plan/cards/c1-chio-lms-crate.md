@@ -301,3 +301,8 @@ git grep -nE 'OsRng|thread_rng|getrandom' HEAD -- crates/economy/chio-lms/src
 - `rustix` and `rusqlite` workspace entries and features were not re-read for this card; `chio-custody-hw` uses both.
 - The exact text `cargo tree -i` prints for a package that is in no selected graph was not checked; the `cargo metadata` line is the binding evidence.
 - Whether `crates/economy` is the right family for the crate. It sits beside `chio-settle` and `chio-web3`, its only users.
+
+## Lead rulings (2026-12-12)
+
+- **Cross-check oracle:** `lms-signature = "=0.1.0-rc.2"` as a dev-dependency only, with a cargo-vet exemption at safe-to-run. A guard (a check in the card's acceptance) fails if it ever appears as a normal or build dependency.
+- **Durable use before release, unconditional.** The one-time-key store marks a key used and makes that durable before the signature leaves the signing function. The file is synced (`File::sync_all`, accepted in place of rustix fsync), and if a rename is involved the parent directory is fsynced too. Crash-injection test: a crash injected between the durable mark and the return never lets that key sign again after restart, and a crash before the mark never yields a signature.

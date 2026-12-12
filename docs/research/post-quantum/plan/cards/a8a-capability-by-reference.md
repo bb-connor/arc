@@ -571,3 +571,8 @@ Prints nothing (the pattern is the UTF-8 em dash).
 - The exact line numbers of the tonic and axum tests' request builders beyond the header lines listed.
 - gRPC clients that cannot issue a plain `POST` to the same origin were not surveyed. The tonic tests in this crate can, because the middleware answers the path before the gRPC service.
 - Callers of `chio-tower` outside the crate were searched in `crates`, `examples`, `integrations`, `docs` and `sdks` by name only; no Rust crate other than `chio-cli` (doctor text) names it.
+- **Verdict-matrix drivers (2026-12-12).** No a8a card owns `crates/tooling/chio-conformance/verdict_matrix/drivers/typescript/run_scenarios.ts`. Like the other HTTP drivers it sends an unsigned `{"id":"cap-<scenario>","scopes":[...]}` stand-in with no subject in `x-chio-capability` to the sidecar's `/chio/evaluate` through `ChioSidecarClient.evaluate` ([V] lines 162 and 308-320) and claims `verified: true` for the caller ([V] line 195); it holds no subject key and calls no presentation route. After a8a-2 that value resolves to nothing. Change needed: delete the stand-in and the `verified` claim, and handle scenarios that need a capability as `a8a-3c` section 3, "Conformance drivers" rules (open ruling in `a8a-3c` section 9). The plan steward assigns the file, most likely to `a8a-3a`, which owns `ChioSidecarClient`. The k8s and lambda drivers are in `a8a-3c`, the dotnet and jvm drivers in `a8a-3d`. `tests/conformance` has no driver that sends a capability.
+
+## Applied by the plan steward's author (2026-12-12)
+
+- Section 9: added "Verdict-matrix drivers", naming the unowned TypeScript driver and the change it needs.

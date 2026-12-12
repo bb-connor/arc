@@ -345,3 +345,22 @@ After the merge, the lane measures sign and verify time on workstation2 and writ
 - **Proof assumption (chio-lead condition).** The `#[cfg(kani)]` constructor `from_bytes_with_id` skips the hash that links a key's id to its bytes. Record it in the formal assumptions file under `docs/formal/` (the file that lists `ASSUME-ED25519` today; find it by `git grep -n 'ASSUME-ED25519' -- docs/formal formal`), as a new entry stating that the KeyId-from-bytes link is established by tests in this crate, not by Kani, and naming those tests. If no such file exists, stop and ask the steward.
 - Outside `cfg(kani)` no `PublicKey` can exist whose id was not computed from its bytes; the tests for that are part of acceptance.
 - The frontier workflow (card w0) is not written yet. Until it exists, the acceptance evidence is the lane commands in section 8.
+
+## Added by the plan steward (2026-12-12)
+
+Section 7 gains `malformed_text_is_refused_without_panicking` in `tests/crypto_wire_bounds.rs`. It replaces the property of the deleted `malformed_unicode_and_prefixes_reject_without_panicking` on the new text forms. Fixed cases: a body of exactly `PUBLIC_KEY_TEXT_LEN` or `SIGNATURE_TEXT_LEN` bytes holding multi-byte UTF-8 (byte length right, character count off), NUL and U+FFFD in the body, non-ASCII in the label. A proptest over arbitrary strings, and over arbitrary strings padded or truncated to each exact length. Every case asserts a text-decoding error from `from_text` and from serde, and no panic. A panic found by this test is a decoder bug fixed in this card.
+
+## Quorum counting (steward and lead rulings, 2026-12-12)
+
+- `GovernedApprovalToken::artifact_digest` becomes body-only under a v2 domain and serves identity only.
+- `VerifiedApproval` is constructible only by the threshold verifier. `ApprovalSetBody::new` takes verified approvals, never digests. It checks the eligible set itself and counts the deduplicated set of approver `KeyId`s. A duplicate approver key refuses the whole set.
+- Every path that rebuilds an `ApprovalSetBody` from stored tokens (the receipt-store reconstruction, the SQLite nonce capture) goes through the same verifier, re-verifying on load, and never through a raw constructor.
+- Negative tests:
+  - same key, same body signed twice: refused;
+  - same key, two different bodies: refused;
+  - two distinct keys: counts 2;
+  - a key outside the approver set: refused;
+  - threshold minus one distinct keys plus a duplicate: refused;
+  - a reconstruction from a stored set with a duplicate approver: refused.
+- Finding on main, read 2026-12-12: no live bypass. `threshold_approval/verification.rs` and the collector (`collector_validation.rs:161`) already refuse a duplicate signer, so this change makes that invariant structural.
+- `Signature` has no `Hash`/`Ord` (pinned by `assert_not_impl_any!`).

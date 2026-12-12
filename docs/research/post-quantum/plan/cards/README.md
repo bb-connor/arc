@@ -47,8 +47,8 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a6-suite-crates-crosscheck.md` | A6 | PR #2067 at 2d3a2065ae: lane evidence accepted; waits for lock and re-pin in queue order and the cargo-vet comment |
 | `a7a-chio-tls.md` | A7 TLS crate | PR #2065; code read, waiting for the lane build and lock commit |
 | `a7b-chio-pki.md` | A7 PKI crate | Final; held until a7a merges |
-| `a7c`, `a7d`, `a7e`, `a7f`, `a7h` | A7 joint merge on `pq/a7-joint` | Final per author; not yet reviewed by the steward |
-| `a7g-sqlx-jwt-ring-removal.md` | A7 last step; adds register row 20 | Final per author; depends on a5 |
+| `a7c`, `a7d`, `a7e`, `a7f`, `a7h`, `a7i` | A7 joint merge on `pq/a7-joint` | Steward read: a7c, a7d, a7e (one condition), a7f in full or in part; a7h sections 1 to 4. a7i gate closed 2026-12-12 (steward ruling on seven GET writes). Released together when a7a merges |
+| `a7g-sqlx-jwt-ring-removal.md` | A7 last step; adds register row 20 | Final; steward read 2026-12-12; after the joint merge |
 | `a8a-capability-by-reference.md`, `a8a-2`, `a8a-3` | A8 capability by reference | Final from the author; steward read pending; starts after a8i-2 |
 | `a8a-4-capability-lambda-extension.md` | A8 Lambda extension | PR #2059 review-clean |
 | `a8c-entropy-misuse.md` | A8 entropy | PR #2057 review-clean |
@@ -97,8 +97,29 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `a8u-anchor-proof-bundle-signer-pin.md` | Anchor proof bundle verifies only under a pinned kernel key; report stops claiming a chain read | Released 2026-12-12 (normal priority; callers are tests only) |
 | `a8v-k8s-webhook-tls13.md` | Kubernetes admission webhook: TLS 1.3 only, refuses to start without a certificate (boundary row 21) | Released 2026-12-12 (FIPS API server finding goes to the lead, no fallback) |
 | `a8w-dashboard-dead-pheromone-calls.md` | Dashboard calls to routes the trust service does not have | Commissioned 2026-12-12 |
+| `a8x-not-before-clock-skew.md` | A8 bounded 30 s skew on not-before for capability and call-chain time windows (lead, 2026-12-12) | Final (steward); released; normal priority |
+| `a8y-durable-lifecycle-checker-wrapper.md` | A8 durable lifecycle checker verifies the wrapped bytes; fixes a red check on main | Final (steward); released |
 | `a8n-shared-handle-store.md` | Handle store trait, SQLite store, single-replica enforcement | Final from author; steward read pending; after a8a, a8a-2, a8i-2 |
 | `a8n-2-postgres-handle-store.md` | PostgreSQL handle store; condition of the release after the alpha | Final from author; steward read pending; after a8n |
 | `a8h-2-deploy-templates-evaluate-credential.md` | Deploy templates and samples supply sidecar credentials from files | Final from author; released when a8h merges |
 | `a7i-trust-web-listener.md` | Trust service public-profile web listener (dashboard, third-party routes, bearer reads) | Commissioned 2026-12-12; TLS joint set |
 | `role-table-rediff.md` | Table, not a card: every registered signed id, its signer and its role or outcome | In progress; counts provisional until the compiled registry dump |
+| `a8a-7-verdict-matrix-drivers-by-reference.md` | A8 verdict-matrix drivers present by reference: local conformance issuer binary (operator seed file, 0600), sidecar target for a8a-6's commands, five drivers present and prove; branch `pq/a8a-7` after the joint merge | Final; steward read 2026-12-12; released after the joint merge |
+| `w2a-keyring-revocation-suspend-delegation.md` | Wave 2 `chio-keyring`: status at the anchored log position, provisional `Revoke`/`Retire`, `Suspend`, sealed `Recover`, seal delegations (held on an unassigned id), two verification results | Final; steward read 2026-12-12 against the review bar; released (w2a: seal half held on B1, B2) |
+| `w2b-did.md` | Wave 2 `chio-did`: `did:chio:<KeyId>`, resolution through `KeyResolver`; DID document part held for a lead ruling | Final; steward read 2026-12-12; part A released, part B ruled (AKP JWK) |
+
+## Review bar (chio-lead, 2026-12-12; applies to every card and every PR)
+
+Review as a senior cryptographer and Rust systems engineer. Each card's author and each reviewer checks, and the card or PR says where each is met or why it does not apply:
+
+1. Domain separation of every signed and every hashed thing (distinct schema id or domain string, versioned).
+2. Identity over bodies, never signatures: no id, digest, dedup or map key over signature bytes; `Signature` has no `Hash`/`Ord` (w1a).
+3. Hedged-signing consequences: no test or logic assumes signing is deterministic outside the KAT build.
+4. Constant-time comparison of secrets and MACs; secrets zeroized on drop; no secret in `Debug`.
+5. Fail-closed error paths: every error refuses; nothing defaults to allow.
+6. A negative test for every security property.
+7. Types that make illegal states unrepresentable (verified versus unverified types, closed enums, no stringly-typed roles or schemas).
+8. No TOCTOU between verify and use: the verified value is the one used.
+9. Replay, downgrade and confused-deputy considered for every authenticated message.
+
+Anything that merely works but is not correct by construction is flagged.

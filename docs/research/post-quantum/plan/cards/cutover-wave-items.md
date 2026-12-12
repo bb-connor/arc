@@ -134,7 +134,7 @@ For the wave 3 card that holds `chio-settle` (master plan section 6, row 3). Wri
 
 ## Body freeze: two questions from the w1b worker (read by the core author on `origin/main` `2949907fc5`, 2026-12-12)
 
-- **`chio.key-log.artifact-time-anchor.v1` is signed on main; the `KeyLogTimeAnchor` row stands.** The worker's note "registered, nothing signs it" (w1b, section "Found by the worker after release") is wrong and is corrected by this item. Facts:
+- **(Moved 2026-12-12: card w2a owns this item now; kept here for the record.)** **`chio.key-log.artifact-time-anchor.v1` is signed on main; the `KeyLogTimeAnchor` row stands.** The worker's note "registered, nothing signs it" (w1b, section "Found by the worker after release") is wrong and is corrected by this item. Facts:
   - Signer: `SignedArtifactTimeAnchor::sign` (`crates/security/chio-keyring/src/time.rs:53-61`) signs the wrapper under this id through `sign_wrapped_value` (`crates/security/chio-keyring/src/signing.rs:11-21`). A search for a direct `sign_wrapped` call with the id does not find it, because the call goes through that helper and the constant `ARTIFACT_TIME_ANCHOR_SCHEMA`.
   - Producer: `build_local_artifact_time_anchor` (`crates/security/chio-keyring/src/sqlite_parts/part_01.rs:777-824`), called by the keyring router on every routed signature when a time signer is configured (`crates/security/chio-keyring/src/router.rs:538-549`). The only production constructor that sets one is `KeyringSigningRouter::open_enterprise` (`router.rs:228-256`), called at `crates/platform/chio-control-plane/src/keyring_runtime.rs:992-997`.
   - Key: a dedicated key. The signer's public key must equal the key the key-log policy pins for that anchor id (`part_01.rs:770-774`); the policy document field is `artifact_time_public_keys`, and an empty map is refused (`crates/security/chio-keyring/src/service.rs:34, 44-46`).
@@ -158,3 +158,58 @@ For the wave 3 card that holds `chio-settle` (master plan section 6, row 3). Wri
 ## Body freeze: finalized bond snapshot (plan steward, 2026-12-12, raised by chio-docs)
 
 `chio.finding.finalized-bond-snapshot.v1` (PROTOCOL 6.4.7.15) carries an identity-registry record, a key hash and an epoch. Card c7 deletes the identity registry and no card replaces those members. Owner: the body freeze, with the wave 3 `chio-settle` cutover as the consumer. Decide what identifies the bond's operator key after the registry is gone (expected: the operator's `KeyId` from the escrow offer, c4) and delete the registry members. Until then the protocol text carries a TODO naming this item.
+
+## Durable lifecycle checker (found 2026-12-12, classified by the plan steward)
+
+`apalache-safety.yml` step "Check durable trace refusal contract" fails on main at `2949907fc5` with "invalid receipt signature" (`scripts/formal/durable_lifecycle.py:45`). Classified by a read, not a run: **a stale test exporter and checker, not a producer defect.** The kernel signs a receipt over the signing wrapper (`receipt/body.rs:516`, `verify_wrapped(key, CHIO_RECEIPT_SCHEMA, signing_body, ..)`), and the same test verifies each receipt in Rust before exporting it (`active_response/tests/lifecycle_trace.rs:492-495`). But the test exports only the unwrapped canonical body as `signing_bytes` (`:496-497`), and the Python checker verifies the Ed25519 signature over those raw bytes (`durable_lifecycle.py:41-46`). The signature was never over those bytes.
+
+- **On main (card a8y):** the exporter writes the bytes the key actually signed (the wrapped bytes) and, separately, the canonical body; the checker verifies over the wrapped bytes and checks that they are the wrapper of `chio.receipt.v1` around the canonical body, rebuilt in Python from the wrapper's published layout. No Rust production change.
+- **On the cutover branch (owner w1a):** w1a changes the receipt signature to ML-DSA-87 over wrapper v2, so w1a also moves this exporter and checker: wrapper v2 layout, ML-DSA-87 verification with the Python verifier the SDK cards use for the generated vectors, `FIXTURE_SIGNER` replaced by the fixture's `pk1.` key. Added to w1a's file list by this note.
+
+## Callers of the removed `PublicKey` hex and Ed25519 API (found on the w1a lane, 2026-12-12; lead ruling)
+
+w1a deletes `PublicKey::to_hex` and `ed25519_bytes` in `chio-core-types`. Two crates outside w1a's frontier still call them; each crate's wave card owns its fix, not w1a:
+
+- `chio-pheromone`, `src/lib.rs:733, 740, 742` (`to_hex`, `ed25519_bytes`): move to `KeyId` or the `pk1.` text form, whichever the field means (an identifier takes `KeyId`; a key that travels takes `pk1.`).
+- `chio-fiscal`, `src/fiscal.rs:812` (`to_hex`): the same rule.
+
+The wave card for each crate lists these lines in its file table. Until that wave, both crates are outside the frontier and do not compile on the cutover branch, which is expected.
+
+## Whole-workspace generators on the cutover branch (ruled 2026-12-12)
+
+`cargo xtask gen proof-coverage` builds the whole workspace, so it cannot run on the cutover branch until every wave has landed. Rule: a wave card whose own crates compile runs only per-crate steps; whole-workspace generators (proof coverage, `formal/COVERAGE.md`, the proof report for `formal/assumptions.toml`) are **not run and not hand-edited** on intermediate waves. Each such PR says in its text which generator it skipped. The regeneration is a required step of the last wave, the one that makes the workspace build, and the merge of `project/pq-cutover` into main is gated on it: the generated files are regenerated there and the diff is reviewed. Any wave that changes `formal/assumptions.toml` by hand lists the change in this section so the last wave can check the regenerated report against it.
+
+## Threshold issuance properties to restore on ML-DSA (found reviewing the a1a contract re-pin, 2026-12-12)
+
+a1a deletes these `chio-kernel` threshold issuance tests with the hybrid backends (listed in a1a section 7 under #2054). Five of them assert properties that do not depend on the hybrid scheme and are untested on main from a1a until the wave that installs `KernelAuthorities` (wave 3). **Done condition of wave 3 (lead ruling 2026-12-12), not optional:** the wave 3 card lists each test and its property in its acceptance evidence, restores each on ML-DSA-87 `RoleSigner`s under the name below, and adds each to the `chio-tee-fips.yml` exact inventory. Wave 3 is not done until all five pass in CI:
+
+- `rotated_authority_does_not_resign_retained_proposal`: after the threshold proposal authority rotates, a retained proposal keeps its original signature and is never re-signed by the new key.
+- `missing_seed_preserves_previous_authority` (was `..._and_floor`): a boot reconfiguration with no signing seed leaves the installed authority in place and fails closed.
+- `failed_boot_reconfiguration_preserves_previous_authority` (was `..._and_floor`): any failed boot reconfiguration leaves the previously installed authority unchanged.
+- `incompatible_installed_signer_denies_without_publishing_proposal`: a signer whose key does not match the boot-verified authority is refused, and no proposal is published.
+- `reconstructed_kernel_without_signer_refuses_retained_proposal` (was `..._retained_hybrid_proposal`): a kernel rebuilt without a signer refuses to dispatch a retained proposal.
+
+## Body freeze: the signing-wrapper vector generator's recorded command (found on a8z, 2026-12-12)
+
+`scripts/gen-signing-wrapper-vectors.py:62` embeds its own run command (`GENERATOR["command"]`) in the committed vectors, so pinning its `uv run` to `--python 3.12` (as a8z did for the xtask calls) changes vector bytes. Left unpinned on main. The freeze regenerates these vectors for wrapper v2 anyway; when it does, the recorded command includes `--python 3.12`, the same pin xtask uses.
+
+## Hedged signing breaks identity hashes that include a signature (found on the w1a stack lane, 2026-12-12)
+
+ML-DSA-87 signing is hedged, so signing one body twice gives two different signatures. Ed25519 was deterministic, and code that hashed a signed struct, signature included, to get an identity or to deduplicate worked by accident. First case: `CumulativeApprovalBindingMarker.root_binding_digest` hashed the whole `CumulativeApprovalRootBinding`, so two identical cumulative-approval constraints stopped deduplicating (w1a fixes it by hashing the body only, under a new domain string). **Rule for every wave:** an identity, digest, id or dedup key is computed over the signed body, never over signature bytes. Each wave card's worker greps its crates for digests, ids, `Hash`/`Ord`/`PartialEq` derivations or dedup over a type that contains a `Signature`, and lists each one in the PR text with its fix. The body freeze records the changed digest domains. **Compile rule (lead ruling 2026-12-12, in w1a):** `Signature` and every type wrapping raw signature bytes implement neither `Hash`, `Ord` nor `PartialOrd` (equality stays), pinned by `static_assertions::assert_not_impl_any!`, so any signed struct that derives them fails to build. The grep stays required: the w1a bug was a serde-computed digest over the whole signed struct, held in a `String`, which the compile rule does not catch.
+
+## Clock-skew policy for third-party attestations (follow-up from a8x, 2026-12-12)
+
+`RuntimeAttestationEvidence::is_valid_at` and the control plane's upstream attestation checks (`attestation/verification.rs:333, 463, 709, 843` on main) use zero skew on not-before. They are freshness checks of third-party statements (Azure MAA, Google Confidential VM, AWS Nitro, enterprise verifiers). a8x deliberately leaves them alone. A later card sets one policy for all of them together, in one place, with tests at the boundary; until then they stay at zero, which fails closed.
+
+## Body freeze: digests changed or kept by the hedged-signing rule (w1a, 2026-12-12)
+
+- Changed to body-only, new domain strings: `CumulativeApprovalRootBinding::digest` (`chio.cumulative-approval-root-binding-digest.v2\0`), `AggregateBudgetRootBinding::digest` (`...aggregate-budget-root-binding-digest.v2\0`), `GovernedApprovalToken::artifact_digest` (v2, body-only, identity only).
+- Kept over the signed artifact on purpose, each pinning one exact artifact with no dedup or count: `ThresholdApprovalProposal` digest, economic `checkpoint_digest` (covers `anchor_signature` by design; a re-sealed batch is refused at commit), `IdpKeySnapshot::digest`, the presentation `chain_digest`, `confined_capability_digest`. The freeze records why each stays.
+- The spec text (IETF draft, `protocol-primitives-design.md:110`) still describes the v1 aggregate digest; the freeze updates it.
+- Threshold approval counting moves from digests to distinct approver `KeyId`s (w1a; quorum invariant, steward and lead 2026-12-12).
+
+## Generated wire types over signature text derive Hash and Ord (found on w1a, 2026-12-12)
+
+`crates/core/chio-core-types/src/_generated/chio_wire_v1.rs` has about 40 typify `String` newtypes over signature text (`ChioCapabilityTokenSignature`, `DelegationLinkSignature`, `SignatureHex`, ...) that derive `Hash`, `Ord` and `PartialOrd`. They are regenerated only and not compiled into the library; only `tests/protocol_primitives_generated.rs` includes them by `#[path]`. Two items:
+- **Now (w1a):** a check that no crate outside tests includes `_generated/chio_wire_v1.rs` (a grep gate over `crates/*/src` for the path), so the types stay out of production code.
+- **Body freeze and the wave 3 generator:** the codegen settings stop deriving `Hash`/`Ord`/`PartialOrd` on any generated type whose schema is signature text (by schema `format` or name), or the signature-text types are emitted as one shared type that does not derive them. The wave that regenerates the wire module adds the same `assert_not_impl_any!` for those types.

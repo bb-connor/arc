@@ -208,3 +208,11 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 - **[U]** `RootCerts::new_with_certs(&[])` with an empty slice yields an empty root store and a handshake error, not a panic or a fall back to ureq's built-in roots [D]. `control_client_built_before_roots_fails_closed` (b) is the proof.
 - **[U]** Kernel hosts and sidecars that reach the control service through `chio-api-protect` or `chio-mcp-remote` take the setting only if their binary is `chio` (it is: both run as `chio` subcommands [V, `crates/products/chio-cli/src/cli/runtime.rs`]). A separate binary embedding the client must call `configure_control_tls` itself.
 - **[U]** Assumption 8 in `ASSUMPTIONS.md` as in a7f.
+
+## Steward read, sections 5 to 9 (2026-12-12), against the review bar
+
+Sections 1 to 4 were read earlier; this read completes the card. Accepted, with one requirement (points 5 and 9: fail closed and downgrade).
+
+- **The control client refuses plain HTTP off loopback.** Today a `http://` control URL sends the operator's bearer in clear to any host; the server side needs `--allow-plaintext` for that (a7c), but the client does not check. The control client and the `chio finding` commands now apply the remote signer's rule (section 6): `https://`, or `http://` only to a loopback host (`127.0.0.0/8`, `::1`, `localhost`). Anything else is refused before any socket is opened, with `control URL must use https unless the host is loopback`. Tests: `control_client_refuses_plain_http_to_a_non_loopback_host` (no connection is attempted), and `control_client_allows_plain_http_to_loopback`, which the existing plain-HTTP tests already exercise. This changes no request a working Chio-profile deployment makes. It refuses only the cleartext-bearer case.
+
+Points met as written: the client fails closed with no roots (an empty root store, not ureq's built-in roots); the process-wide root is set once, a second set is refused, and a client built earlier fails; the remote signer keeps its HTTPS-or-loopback rule and never returns the body text in errors; no test is deleted; ureq 2 and its API names are gated out by grep.
