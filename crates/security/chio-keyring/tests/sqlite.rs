@@ -451,6 +451,240 @@ fn hedged_witness_retry_counts_once_and_preserves_the_first_signature() {
 }
 
 #[test]
+fn witness_retry_refuses_drift_below_a_previously_observed_quorum() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "witness-drift.sqlite");
+    let fixture = Fixture::new();
+    let store = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    let head = store
+        .append_event(&fixture.genesis(), &fixture.operator)
+        .test_unwrap();
+    let hash = head.checkpoint_hash().test_unwrap();
+    let sign = |id: &str, signer: &RoleSigner| {
+        WitnessSignature::sign(&head, WitnessId::new(id).test_unwrap(), signer).test_unwrap()
+    };
+    let a = sign("witness.a", &fixture.witness_a);
+    let b = sign("witness.b", &fixture.witness_b);
+    store.store_witness_signature(&hash, &a).test_unwrap();
+    let witnessed = store.store_witness_signature(&hash, &b).test_unwrap();
+    assert_eq!(witnessed.stage, CheckpointStage::Witnessed);
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    assert_eq!(
+        db.execute(
+            "DELETE FROM key_checkpoint_witnesses WHERE checkpoint_hash = ?1 AND witness_id = 'witness.b'",
+            [hash.to_string()],
+        ).test_unwrap(),
+        1
+    );
+
+    let retry = sign("witness.a", &fixture.witness_a);
+    assert_ne!(a.signature, retry.signature);
+    assert!(matches!(
+        store.store_witness_signature(&hash, &retry),
+        Err(KeyringError::StateInvariant(
+            "checkpoint stage does not match witness quorum"
+        ))
+    ));
+    assert!(store.verified_checkpoint_stage(&hash).is_err());
+    let drifted = store.load_checkpoints().test_unwrap().pop().test_unwrap();
+    assert_eq!(drifted.stage, CheckpointStage::Witnessed);
+    assert_eq!(drifted.checkpoint.witness_signatures, vec![a]);
+
+    // Only the missing slot can restore the quorum.
+    assert_eq!(
+        store.store_witness_signature(&hash, &b).test_unwrap(),
+        witnessed
+    );
+    drop(store);
+    let reopened = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    assert_eq!(reopened.load_checkpoints().test_unwrap(), vec![witnessed]);
+}
+
+#[test]
+fn operator_witness_updates_confirm_the_exact_slot_and_promotion() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "witness-update.sqlite");
+    let fixture = Fixture::new();
+    let store = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    let head = store
+        .append_event(&fixture.genesis(), &fixture.operator)
+        .test_unwrap();
+    let hash = head.checkpoint_hash().test_unwrap();
+    let sign = |id: &str, signer: &RoleSigner| {
+        WitnessSignature::sign(&head, WitnessId::new(id).test_unwrap(), signer).test_unwrap()
+    };
+    let a = sign("witness.a", &fixture.witness_a);
+    let b = sign("witness.b", &fixture.witness_b);
+    let pending = store.store_witness_signature(&hash, &b).test_unwrap();
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    // Substituting fresh, valid bytes under the same ID is still a failed
+    // insert. A retry must be able to recover the exact first signature.
+    let other_a = sign("witness.a", &fixture.witness_a);
+    assert_ne!(other_a.signature, a.signature);
+    db.execute_batch("CREATE TABLE substitute (signature TEXT NOT NULL)")
+        .test_unwrap();
+    db.execute(
+        "INSERT INTO substitute VALUES (?1)",
+        [other_a.signature.to_text()],
+    )
+    .test_unwrap();
+    // Each write reports one affected row even if undone or substituted.
+    for trigger in [
+        "CREATE TRIGGER suppress_write AFTER INSERT ON key_checkpoint_witnesses BEGIN
+            UPDATE key_checkpoint_witnesses SET signature = (SELECT signature FROM substitute)
+            WHERE checkpoint_hash = NEW.checkpoint_hash AND witness_id = NEW.witness_id;
+        END;",
+        "CREATE TRIGGER suppress_write AFTER INSERT ON key_checkpoint_witnesses BEGIN
+            DELETE FROM key_checkpoint_witnesses
+            WHERE checkpoint_hash = NEW.checkpoint_hash AND witness_id = NEW.witness_id;
+        END;",
+        "CREATE TRIGGER suppress_write AFTER UPDATE OF stage ON key_checkpoints
+        WHEN NEW.stage = 'witnessed' BEGIN
+            UPDATE key_checkpoints SET stage = 'pending' WHERE checkpoint_hash = NEW.checkpoint_hash;
+        END;",
+    ] {
+        db.execute_batch(trigger).test_unwrap();
+        assert!(matches!(
+            store.store_witness_signature(&hash, &a),
+            Err(KeyringError::StateInvariant("stored checkpoint differs from witnessed update"))
+        ));
+        assert_eq!(store.load_checkpoints().test_unwrap(), vec![pending.clone()]);
+        db.execute_batch("DROP TRIGGER suppress_write").test_unwrap();
+    }
+    let witnessed = store.store_witness_signature(&hash, &a).test_unwrap();
+    assert_eq!(witnessed.stage, CheckpointStage::Witnessed);
+    assert_eq!(witnessed.checkpoint.witness_signatures, vec![a, b]);
+    assert_eq!(store.load_checkpoints().test_unwrap(), vec![witnessed]);
+}
+
+#[test]
+fn activated_operator_rows_require_committed_ids_but_accept_fresh_signatures() {
+    let directory = private_tempdir().test_unwrap();
+    let path = trusted_temp_path(&directory, "activated-slots.sqlite");
+    let fixture = Fixture::new();
+    let open = || {
+        SqliteKeyLogStore::open_with_clock(
+            &path,
+            fixture.policy(),
+            SigningTopology::LocalSingleWriter,
+            Arc::new(FixedClock(3_010)),
+        )
+    };
+    let store = open().test_unwrap();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, &key(3), "event.rotation.1");
+    store
+        .append_event(&genesis, &fixture.operator)
+        .test_unwrap();
+    let head = store
+        .append_event(&rotation, &fixture.operator)
+        .test_unwrap();
+    let hash = head.checkpoint_hash().test_unwrap();
+    let sign = |id: &str, signer: &RoleSigner| {
+        WitnessSignature::sign(&head, WitnessId::new(id).test_unwrap(), signer).test_unwrap()
+    };
+    let a = sign("witness.a", &fixture.witness_a);
+    let b = sign("witness.b", &fixture.witness_b);
+    let c = sign("witness.c", &fixture.witness_c);
+    store.store_witness_signature(&hash, &a).test_unwrap();
+    store.store_witness_signature(&hash, &b).test_unwrap();
+    let db = rusqlite::Connection::open(&path).test_unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER suppress_activation AFTER UPDATE OF stage ON key_checkpoints
+        WHEN NEW.stage = 'activated' BEGIN
+            UPDATE key_checkpoints SET stage = 'witnessed' WHERE checkpoint_hash = NEW.checkpoint_hash;
+        END;",
+    ).test_unwrap();
+    let activate = || store.activate_rotation(&rotation.body.event_id, &hash, &fixture.operator);
+    assert!(matches!(
+        activate(),
+        Err(KeyringError::StateInvariant(
+            "activation did not retain its checkpoint and journal"
+        ))
+    ));
+    assert_eq!(
+        store.verified_checkpoint_stage(&hash).test_unwrap(),
+        CheckpointStage::Witnessed
+    );
+    db.execute_batch("DROP TRIGGER suppress_activation")
+        .test_unwrap();
+    let activated = activate().test_unwrap();
+    let pin = store.head_pin().test_unwrap().test_unwrap();
+    let receipts = store.load_enterprise_receipts().test_unwrap();
+    let replace = |before: &str, slot: &WitnessSignature| {
+        assert_eq!(
+            db.execute(
+                "UPDATE key_checkpoint_witnesses SET witness_id = ?1, signature = ?2
+                 WHERE checkpoint_hash = ?3 AND witness_id = ?4",
+                rusqlite::params![
+                    slot.witness_id.as_str(),
+                    slot.signature.to_text(),
+                    hash.to_string(),
+                    before
+                ],
+            )
+            .test_unwrap(),
+            1
+        );
+    };
+
+    // A/C is a genuine quorum on this checkpoint, but activation committed A/B.
+    replace("witness.b", &c);
+    let changed = store.load_checkpoints().test_unwrap().pop().test_unwrap();
+    assert_eq!(
+        changed
+            .checkpoint
+            .verify_witnesses(fixture.policy().witness_public_keys())
+            .test_unwrap()
+            .len(),
+        2
+    );
+    assert!(matches!(
+        store.verified_checkpoint_stage(&hash),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        store.store_witness_signature(&hash, &a),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        store.head_pin(),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(matches!(
+        store.latest_accepted_pin(),
+        Err(KeyringError::InvalidWitnessActivation)
+    ));
+    assert!(store.load_enterprise_receipts().is_err());
+    assert!(activate().is_err());
+
+    let fresh = sign("witness.b", &fixture.witness_b);
+    assert_ne!(fresh.signature, b.signature);
+    replace("witness.c", &fresh);
+    assert_eq!(
+        store.verified_checkpoint_stage(&hash).test_unwrap(),
+        CheckpointStage::Activated
+    );
+    assert_eq!(
+        store
+            .store_witness_signature(&hash, &b)
+            .test_unwrap()
+            .checkpoint
+            .witness_signatures,
+        vec![a, fresh]
+    );
+    assert_eq!(store.head_pin().test_unwrap().as_ref(), Some(&pin));
+    assert_eq!(
+        store.latest_accepted_pin().test_unwrap().as_ref(),
+        Some(&pin)
+    );
+    assert_eq!(store.load_enterprise_receipts().test_unwrap(), receipts);
+    assert_eq!(activate().test_unwrap(), activated);
+    drop(store);
+    assert_eq!(open().test_unwrap().head_pin().test_unwrap(), Some(pin));
+}
+
+#[test]
 fn pin_and_receipt_reads_reauthenticate_history_after_open() {
     let directory = private_tempdir().test_unwrap();
     let path = trusted_temp_path(&directory, "read-drift.sqlite");

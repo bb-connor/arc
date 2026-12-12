@@ -250,6 +250,38 @@ impl OperatorHistory {
     }
 }
 
+// Only the operator store freezes the checkpoint's witness slots at activation.
+// A verifier's earlier, unsealed page can legitimately carry different slots.
+fn check_operator_stage(
+    stored: &StoredCheckpoint,
+    has_quorum: bool,
+    activation: Option<&SignedKeyActivationCommit>,
+) -> Result<()> {
+    if (stored.stage == CheckpointStage::Pending) == has_quorum {
+        return Err(KeyringError::StateInvariant(
+            "checkpoint stage does not match witness quorum",
+        ));
+    }
+    if (stored.stage == CheckpointStage::Activated) != activation.is_some() {
+        return Err(KeyringError::StateInvariant(
+            "checkpoint activation stage does not match activation journal",
+        ));
+    }
+    if let Some(commit) = activation {
+        // The two signatures for one ID can differ under hedged signing.
+        if stored
+            .checkpoint
+            .witness_signatures
+            .iter()
+            .map(|slot| &slot.witness_id)
+            .ne(&commit.body.witness_ids)
+        {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
+    }
+    Ok(())
+}
+
 impl SqliteKeyLogStore {
     pub fn configuration_binding(&self) -> Result<Hash> {
         self.policy.configuration_binding()
@@ -468,7 +500,8 @@ impl SqliteKeyLogStore {
             .witness_signatures
             .iter()
             .any(|slot| slot.witness_id == witness.witness_id);
-        if !existing && stored.stage != CheckpointStage::Activated {
+        let adding = !existing && stored.stage != CheckpointStage::Activated;
+        if adding {
             // An activated checkpoint's witness set is frozen into its activation
             // commit and active receipt. A signature that arrives later is
             // verified above but not recorded, so the stored set keeps matching.
@@ -485,17 +518,17 @@ impl SqliteKeyLogStore {
                     "witness signature was not retained",
                 ));
             }
-            stored = checkpoint_by_hash(&transaction, checkpoint_hash)?
-                .ok_or(KeyringError::InvalidCheckpoint("checkpoint disappeared"))?;
+            let slots = &mut stored.checkpoint.witness_signatures;
+            slots.push(witness.clone());
+            slots.sort_unstable_by(|left, right| left.witness_id.cmp(&right.witness_id));
         }
         let verified = stored
             .checkpoint
             .verify_witness_signatures(&self.policy.witness_keys)?;
-        if verified.len() >= self.policy.witness_threshold()?
-            && stored.stage == CheckpointStage::Pending
-        {
+        let has_quorum = verified.len() >= self.policy.witness_threshold()?;
+        if adding && has_quorum && stored.stage == CheckpointStage::Pending {
             let updated = transaction.execute(
-                "UPDATE key_checkpoints SET stage = 'witnessed' WHERE checkpoint_hash = ?1",
+                "UPDATE key_checkpoints SET stage = 'witnessed' WHERE checkpoint_hash = ?1 AND stage = 'pending'",
                 [checkpoint_hash.to_string()],
             )?;
             if updated != 1 {
@@ -505,6 +538,14 @@ impl SqliteKeyLogStore {
             }
             stored.stage = CheckpointStage::Witnessed;
         }
+        // Row counts cannot detect a trigger that silently changes the slot or
+        // undoes a promotion. Check the exact verified result before commit.
+        if adding && checkpoint_by_hash(&transaction, checkpoint_hash)?.as_ref() != Some(&stored) {
+            return Err(KeyringError::StateInvariant(
+                "stored checkpoint differs from witnessed update",
+            ));
+        }
+        self.check_checkpoint_journal(&transaction, &stored, has_quorum)?;
         transaction.commit()?;
         Ok(stored)
     }
@@ -557,12 +598,17 @@ impl SqliteKeyLogStore {
                 .ok_or(KeyringError::StateInvariant(
                     "activated event is absent from the durable log",
                 ))?;
-            let checkpoint = checkpoint_envelopes
+            let stored = checkpoints
                 .iter()
-                .find(|checkpoint| checkpoint.checkpoint_hash().ok() == Some(*checkpoint_hash))
+                .find(|stored| stored.checkpoint.checkpoint_hash().ok() == Some(*checkpoint_hash))
                 .ok_or(KeyringError::StateInvariant(
                     "activated checkpoint is absent from the durable log",
                 ))?;
+            let checkpoint = &stored.checkpoint;
+            // Receipt verification below independently authenticates both quorums.
+            if stored.stage != CheckpointStage::Activated {
+                return Err(KeyringError::InvalidWitnessActivation);
+            }
             let receipt = enterprise_receipt_for_event_stage(
                 &transaction,
                 event_id,
@@ -575,7 +621,7 @@ impl SqliteKeyLogStore {
             transaction.rollback()?;
             return Ok(state);
         }
-        let stored = checkpoints
+        let mut stored = checkpoints
             .iter()
             .find(|stored| {
                 stored.checkpoint.checkpoint_hash().ok().as_ref() == Some(checkpoint_hash)
@@ -680,17 +726,35 @@ impl SqliteKeyLogStore {
             operator,
         )?;
         let canonical_activation = activation.canonical_bytes()?;
-        transaction.execute(
+        let inserted = transaction.execute(
             "INSERT INTO key_activations (event_id, signing_epoch, canonical_activation) VALUES (?1, ?2, ?3)",
             params![event_id.as_str(), to_i64(signing_epoch)?, canonical_activation],
         )?;
         insert_enterprise_receipt(&transaction, &receipt)?;
-        transaction.execute(
-            "UPDATE key_checkpoints SET stage = 'activated' WHERE checkpoint_hash = ?1",
+        let updated = transaction.execute(
+            "UPDATE key_checkpoints SET stage = 'activated' WHERE checkpoint_hash = ?1 AND stage = 'witnessed'",
             [checkpoint_hash.to_string()],
         )?;
         let root_hash = merkle_root(&events)?;
         persist_state(&transaction, &state, &events, root_hash)?;
+        stored.stage = CheckpointStage::Activated;
+        if inserted != 1
+            || updated != 1
+            || checkpoint_by_hash(&transaction, checkpoint_hash)?.as_ref() != Some(&stored)
+            || load_activation_commits_from(&transaction)? != activation_commits
+            || enterprise_receipt_for_event_stage(
+                &transaction,
+                event_id,
+                KeyEnterpriseReceiptStage::Active,
+            )?
+            .as_ref()
+                != Some(&receipt)
+            || load_head_from(&transaction)? != Some(derive_head(&state, &events, root_hash)?)
+        {
+            return Err(KeyringError::StateInvariant(
+                "activation did not retain its checkpoint and journal",
+            ));
+        }
         transaction.commit()?;
         Ok(state)
     }
@@ -703,27 +767,52 @@ impl SqliteKeyLogStore {
         load_checkpoints_from(&*self.connection()?)
     }
 
+    fn check_checkpoint_journal(
+        &self,
+        connection: &Connection,
+        stored: &StoredCheckpoint,
+        has_quorum: bool,
+    ) -> Result<()> {
+        let hash = stored.checkpoint.checkpoint_hash()?;
+        let activations = load_activation_commits_from(connection)?;
+        let mut matching = activations
+            .iter()
+            .filter(|commit| commit.body.checkpoint_hash == hash);
+        let activation = matching.next();
+        if matching.next().is_some() {
+            return Err(KeyringError::InvalidWitnessActivation);
+        }
+        if let Some(commit) = activation {
+            commit.verify_operator(&self.policy.operator_key)?;
+            // Same IDs can have freshly randomized signatures. Check both sets.
+            if commit.witness_signatures != stored.checkpoint.witness_signatures {
+                let mut committed = stored.checkpoint.clone();
+                committed
+                    .witness_signatures
+                    .clone_from(&commit.witness_signatures);
+                committed.verify_witnesses(&self.policy.witness_keys)?;
+            }
+        }
+        check_operator_stage(stored, has_quorum, activation)
+    }
+
     pub fn verified_checkpoint_stage(&self, checkpoint_hash: &Hash) -> Result<CheckpointStage> {
-        let stored = checkpoint_by_hash(&*self.connection()?, checkpoint_hash)?
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let stored = checkpoint_by_hash(&transaction, checkpoint_hash)?
             .ok_or(KeyringError::InvalidCheckpoint("checkpoint is unknown"))?;
         stored
             .checkpoint
             .verify_operator(&self.policy.operator_key)?;
-        stored
+        let verified = stored
             .checkpoint
             .verify_witness_signatures(&self.policy.witness_keys)?;
-        if matches!(
-            stored.stage,
-            CheckpointStage::Witnessed | CheckpointStage::Activated
-        ) {
-            stored
-                .checkpoint
-                .verify_witnesses(&self.policy.witness_keys)?;
-        } else if stored.checkpoint.witness_signatures.len() >= self.policy.witness_threshold()? {
-            return Err(KeyringError::StateInvariant(
-                "pending checkpoint already has a durable witness quorum",
-            ));
-        }
+        self.check_checkpoint_journal(
+            &transaction,
+            &stored,
+            verified.len() >= self.policy.witness_threshold()?,
+        )?;
+        transaction.commit()?;
         Ok(stored.stage)
     }
 
@@ -1243,28 +1332,23 @@ impl SqliteKeyLogStore {
             ));
         }
 
-        let activation_checkpoint_hashes = activation_commits
+        let by_checkpoint = activation_commits
             .iter()
-            .map(|activation| activation.body.checkpoint_hash.to_string())
-            .collect::<std::collections::BTreeSet<_>>();
+            .map(|commit| (commit.body.checkpoint_sequence, commit))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let threshold = self.policy.witness_threshold()?;
         for stored in checkpoints {
             let verified = stored
                 .checkpoint
                 .verify_witness_signatures(&self.policy.witness_keys)?;
-            let has_quorum = verified.len() >= self.policy.witness_threshold()?;
-            if (stored.stage == CheckpointStage::Pending) == has_quorum {
-                return Err(KeyringError::StateInvariant(
-                    "checkpoint stage does not match witness quorum",
-                ));
-            }
-            let checkpoint_hash = stored.checkpoint.checkpoint_hash()?.to_string();
-            if (stored.stage == CheckpointStage::Activated)
-                != activation_checkpoint_hashes.contains(&checkpoint_hash)
-            {
-                return Err(KeyringError::StateInvariant(
-                    "checkpoint activation stage does not match activation journal",
-                ));
-            }
+            // verify_complete already bound these sequences to the signed
+            // checkpoint hashes and authenticated the activation quorums.
+            let sequence = stored.checkpoint.body.checkpoint_sequence;
+            check_operator_stage(
+                stored,
+                verified.len() >= threshold,
+                by_checkpoint.get(&sequence).copied(),
+            )?;
         }
         Ok(())
     }
