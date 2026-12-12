@@ -1,13 +1,13 @@
 # Kernel signing authority
 
-Every kernel signature is ML-DSA-87 over signing wrapper v2
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 2 and 3). There is one
-suite, no algorithm member in any artifact and no boot-time choice of scheme.
-`KernelAuthorities` gives each authority role its own `RoleSigner`
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 8). A role signer refuses any
-wrapper whose schema digest is not assigned to its role.
-`TODO(pq-code)`: confirm the `KernelAuthorities` constructor name and the boot
-configuration entry point (wave 3).
+**Cutover design.** The kernel must select the signing authority from the
+operation. A receipt records a decision. Its key cannot authorize dispatch,
+issue a capability or recover an issuer. For Chio-defined signing inputs,
+the target is ML-DSA-87 over signing wrapper v2. Section 4 of
+[CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) covers exempt external formats.
+The following role assignments are review targets. The
+[candidate checks](#candidate-checks) below show which parts have test
+sources and which still require integrated evidence.
 
 | Path | Authority and checks |
 | --- | --- |
@@ -16,16 +16,42 @@ configuration entry point (wave 3).
 | Receipt signing queue | Same Receipt role signer, exact caller-supplied signer key id and content preimage |
 | Queue-count or aggregate-byte fallback | Same Receipt role signer and signing primitive |
 | Execution nonces and caller dispatch authorization | Dispatch role signer, never the Receipt role |
-| Durable terminal projection and replay | Current receipt authority, retained operation binding and original signed receipt |
+| Durable terminal projection and replay | Retained operation binding, original signed receipt and authority trusted for that receipt at its anchored position |
+| Finding-pool mutation | Separate FindingPool signer, refused for ordinary receipts |
+| Issuer lifecycle and snapshot | Capability signer, except for issuer recovery |
+| Issuer recovery | Independently pinned AuthorityRecovery root |
 
-The queue still enforces its count, per-request and aggregate-byte limits. Each
-ML-DSA-87 signature is 4,627 bytes and a receipt is about 6 KB, so the byte
-limits are sized for those values. `TODO(pq-code)`: confirm the queue byte
-limits after the wave-1 benchmarks. Boot reconfiguration preserves those limits
-and terminal shutdown state. An unavailable required key leaves the installed
-authorities and signing task unchanged. Configure signing before serving
-requests. Reconfiguration is not a key-log rotation, and it does not revoke a
-previously returned signing handle.
+## Startup and queue limits
+
+The proposed boot interface constructs `KernelAuthorities` from supplied
+signers (`new`) or an explicit seed source (`from_seeds`). Only the
+single-node profile may use `derive_local`. The kernel takes the complete
+snapshot through `KernelConfig.authorities`. A missing required role,
+unreadable signer or repeated key across roles must prevent installation.
+On reload the old snapshot stays active until the replacement passes all
+checks. Keep one snapshot for the duration of a request. Reload alone
+does not rotate a key in the log or revoke an outstanding handle.
+
+The kernel candidate below still constructs its signing backend from
+`config.keypair` in `src/kernel/construction.rs`. It has no completed
+per-role boot path. `TODO(pq-code)` Verify the final constructor, boot and
+reload behavior with missing, repeated and unavailable keys.
+
+**What the queue counts.** The candidate bounds queued canonical content
+preimages. The signature and serialized receipt sizes do not set the
+preimage budget. See `src/kernel/construction.rs`,
+`src/kernel/kernel_struct.rs` and `src/kernel/signing_task.rs`.
+
+- The channel holds up to 256 requests. The kernel passes zero for the
+  per-request cap, disabling that optional check.
+- The aggregate byte budget follows `max_stream_total_bytes`. Its default
+  is 256 MiB. A zero stream limit restores the default queue budget.
+  The permit count cannot exceed `u32::MAX`.
+- A preimage larger than the entire queue budget takes the inline path.
+  The signer must still check the exact content and signer identity.
+
+`TODO(pq-code)` Recheck these bounds and fallbacks with the integrated
+role signers and record the benchmark results before sizing a deployment.
 
 ## Key structure
 
@@ -47,17 +73,20 @@ own key id and its own revocation.
 
 ## Identity and role separation
 
-`receipt_signing_key_id()` exposes the receipt signer's `KeyId` without
-exposing private key material. `TODO(pq-code)`: confirm the accessor names that
-replace `receipt_signing_public_key()` and `public_key()`. Signed bodies name
-the signer by `KeyId` in the `signer` member, never by a full public key
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 5.1). A key enrolled for one
-role never verifies an artifact of another role, even when the signature is
-valid. Installing a receipt signer does not add it to the capability issuer
-set, approver roster or separately configured active-response authorities.
+The planned lookup is `key_id(role)` on the authority snapshot. Resolve
+the ID only within the expected role. Missing IDs and IDs pinned only to
+another role must both produce `UnresolvedSigner` before signature
+verification. A bad signature under a resolved key is a different failure.
+Do not search other roles to explain a lookup failure.
 
-ML-DSA-87 signing is hedged. Fresh signatures over the same wrapper differ in
-their bytes, and each is independently valid. Inline and channel signing must
+The candidate still exposes `receipt_signing_public_key()` in
+`src/kernel/signing_authority.rs`. `TODO(pq-code)` Verify the public
+lookup method at integration and test that unresolved signers never reach
+the verifier. Installing a receipt signer must leave the issuer set,
+approver roster and active-response authorities unchanged.
+
+ML-DSA-87 signing is hedged. Fresh signatures over the same wrapper can
+differ in their bytes while each remains valid. Inline and channel signing must
 preserve the same canonical body. Durable replay returns the original complete
 signed envelope byte-for-byte; it does not mint a fresh equivalent signature.
 Every signer verifies its own signature before releasing it.
@@ -72,7 +101,7 @@ The ordinary kernel signer never substitutes for it.
 ## Recovery and remaining qualification
 
 Durable receipt qualification uses the same authority as receipt construction.
-Replay verifies its signature under the Receipt role as well as the exact
+Replay must verify the signature under the Receipt role and check the exact
 retained operation, output, decision, metadata and tenant bindings. Key status
 is evaluated at the receipt's anchored log position, not at replay time
 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 11). Changing the signer does
@@ -85,9 +114,9 @@ artifact anchoring, independent services, key-log activation and qualified
 old-key history. General KMS and HSM signer backends are a separate project
 outside the post-quantum migration.
 
-Capability issuance, child receipts, session anchors, checkpoints and other
-separately owned artifacts each require their own role signer and
-qualification. Ordinary tool approvals now require the separate
+Capability issuance uses Capability. Child receipts and session anchors
+use Receipt. Checkpoint statements use Checkpoint. Each path requires
+its own qualification. Ordinary tool approvals now require the separate
 roster and exact invocation binding described in
 [approval collection](threshold-approval-collection.md). Complete
 pending-operation cancellation/recovery remains open.
@@ -100,8 +129,8 @@ boundaries remain explicit launch gates.
 ## Compliance and product-truth review (October 1, 2026)
 
 The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. The October 2 [issuer and approval execution record](../reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
-locally accepts KG2/KG3 within its Linux and operator boundaries. Current
-dispositions against key custody and issuer trust:
+locally accepts KG2/KG3 within its Linux and operator boundaries. The historical
+dispositions follow. They do not certify the cutover.
 
 - **KG1, High, source repair.** Both cluster import paths now require an
   authenticated chain rooted in an operator-pinned checkpoint. Off-loopback
@@ -111,7 +140,7 @@ dispositions against key custody and issuer trust:
   signed rotation, retirement, revocation and independent-root recovery; live
   keyring projection enforces `verify_until`. Receipt, capability and approval
   authority are separate. See [issuer lifecycle](issuer-lifecycle.md) for the
-  protocol, CLI, legacy migration and explicit custody-handover limits.
+  protocol, CLI and explicit custody-handover limits.
 - **KG3, Medium, locally accepted source repair.** Linux authority stores
   require private directories, database and sidecars before seed writes and
   recheck ownership and identity. Other OS implementations fail closed. Seeds
@@ -121,18 +150,30 @@ dispositions against key custody and issuer trust:
 
 ## Signed cluster authority replication (KG1)
 
-Authority replication uses a named, operator-pinned checkpoint and a rotation
-chain signed with ML-DSA-87 under the operator key. Each rotation commits to the
-exact predecessor, next generation, next key id and complete issuer set, and is
-anchored in the key log. The cold root (SLH-DSA, offline) enrols a replacement
-operator key. An unsealed retire or revoke in the chain is provisional until the
-next sealed key-log head confirms it
-([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 7.3 and 11).
-`TODO(pq-code)`: confirm that the replication chain events map onto key-log
-`Rotate`, `Retire` and `Revoke` events. The final
-head signs a live snapshot envelope with a maximum five-minute lifetime. The
-receiver rejects future-issued and expired envelopes, unsigned input, changed
-history, generation conflicts, unpinned streams and unhealthy or regressing time.
+The operator pins a checkpoint for a named stream. That pin establishes
+the starting state. The current Capability issuer signs ordinary
+transitions and the live snapshot. Each transition commits to the
+predecessor, next generation, successor and issuer set. Recovery requires
+the independently pinned AuthorityRecovery key. Reject a recovery change
+under the ordinary lifecycle signing context, even if its signature is
+valid. These controls are separate from key-log recovery and cold-root
+enrollment. See [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) sections 9.3,
+9.12 and 11.
+
+**Integration gap.** In the kernel candidate, `sign_change` in
+`src/authority/replication.rs` selects a separate recovery key but uses
+the same transition schema for both paths. Its `commitment` hashes the
+signed transition. The cutover requires separate signing contexts and
+stable commitments over unsigned bodies so that signing again cannot
+change the chain identity. `TODO(pq-code)` Check the integrated transition
+and replay paths against the reviewed freeze, including a valid recovery
+signature presented under the ordinary lifecycle context.
+
+A live snapshot lasts at most five minutes. The candidate refuses future
+issue times by default. A receiver may explicitly allow up to 60 seconds
+of future skew. This allowance never extends expiry. Reject unsigned
+input, changed history, generation conflicts, unpinned streams and
+unhealthy or regressing time.
 
 Both incremental pulls and full cluster recovery use the same SQLite import.
 Signature checks and the durable predecessor comparison run under an immediate
@@ -144,55 +185,31 @@ from its custodian; it cannot sign a fresh envelope without that head's key.
 Local seeds stay local. Reopening a follower never adds its private-key identity
 back to the verification set. A follower with a mismatched seed cannot issue or
 rotate the replicated authority. Peer transport tokens do not grant issuer trust.
-Peer HTTPS is a Chio-to-Chio link and uses the `chio-tls` `Profile::Chio` configuration: TLS 1.3, `MLKEM1024` only, and ML-DSA-87 certificates from `chio-pki` ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). HTTP
+The cutover requires `Profile::Chio` for HTTPS between Rust peers, with
+TLS 1.3, only `MLKEM1024` and ML-DSA-87 certificates from `chio-pki`
+([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 14). HTTP
 peers must use literal loopback IP addresses; the local-address override does not
 permit plaintext elsewhere, and peer snapshot clients do not follow redirects.
 
-### Provisioning and unsigned-state migration
+### Provisioning a replication stream
 
-Provision offline, before starting peer replication. Initialize the source's
-current public state as an explicit checkpoint:
+1. Stop writers and authenticate the source's current public state.
+   Initialize a named checkpoint offline. Independently pin the recovery
+   root if issuer recovery is required.
+2. Transfer the public anchor to each follower. Authenticate the canonical
+   digest through a separate operator channel before pinning the anchor.
+   A different stored pin must block replacement. Never transfer a
+   private seed to establish follower trust.
+3. Confirm the follower accepts the pinned history, refuses a substituted
+   anchor and retains its own custody after restart. Enable peer traffic
+   only after those checks. See the [issuer lifecycle](issuer-lifecycle.md)
+   for the proposed CLI and outstanding flag checks.
 
-```bash
-chio federation authority replication-init \
-  --database /private/source-authority.db \
-  --stream-id production-cluster-1:capability-authority \
-  --out authority-anchor.json
-```
-
-The command prints the canonical checkpoint digest. Transfer the public anchor
-file and authenticate that digest through an independent operator channel. On a
-follower, pin the checkpoint before enabling cluster traffic:
-
-```bash
-chio federation authority replication-pin \
-  --database /private/follower-authority.db \
-  --anchor authority-anchor.json \
-  --expected-anchor-digest "$AUTHENTICATED_ANCHOR_DIGEST"
-```
-
-The command rejects a mismatched digest before opening the follower database.
-Pinning replaces the follower's public verification set and preserves its private
-seed. Repeating the same checkpoint is idempotent; changing a stored pin rejects.
-Review every issuer in a legacy checkpoint before distributing it. This operation
-asserts operator trust in the current state; it does not manufacture signatures
-for old rotations. Unconfigured databases continue single-node use but refuse
-authority network import and export, and clustered trust control (`--authority-db`
-with `[[cluster.peers]]` in the access configuration) refuses to start on one. Schema revision 3 makes older store
-binaries refuse the upgraded database rather than reopening unsigned or
-lifecycle-unaware paths.
-
-An existing database whose current head is absent from its persisted issuer
-history refuses to open. This includes incomplete legacy initialization with a
-missing or empty history table. Opening never repairs that state by adding the
-local seed's key. Stop the service, retain the database for investigation, and
-restore a known-good authenticated backup before checkpointing. If no trustworthy
-history exists, provision a new authority database and distribute its checkpoint
-explicitly; do not treat the old seed as evidence for missing history.
-
-Upgrade and provision every receiving peer before relying on this boundary.
-Unsigned older peers cannot participate in the authenticated stream. Local
-checks do not establish that a deployed cluster has completed this migration.
+If the current head is missing from the persisted issuer history, stop the
+service and preserve the database for investigation. Restore a known-good
+authenticated backup. If none exists, provision a new authority and
+distribute its checkpoint explicitly. A local seed cannot reconstruct
+missing history.
 
 A stream permits at most 1,024 signed transitions after its pinned checkpoint and
 4,096 retained issuers, with bounded persisted records. Reaching a bound denies a
@@ -205,3 +222,41 @@ or qualify a release.
 See the [protocol design](../superpowers/specs/2026-10-02-authority-replication-design.md)
 and [execution plan](../superpowers/plans/2026-10-02-identity-authority-release-closure.md)
 for the acceptance controls and remaining qualification.
+
+## Candidate checks
+
+These are source references to two separate local revisions. They do not
+record test runs or establish that the candidates work together.
+
+**Core roles** at `9897f9d648e72783ecd9c9e227a20cc382255b0a`, in
+`crates/core/chio-core-types/tests/role_signer.rs`:
+
+- `receipt_role_refuses_execution_nonce_schemas` and
+  `dispatch_role_signs_them` cover the two execution nonces and caller
+  dispatch authorization. They do not cover the broker paths.
+- `finding_pool_refuses_the_receipt_schema_cr6` checks separation from
+  ordinary receipts. The mutation receipt still needs a positive test in
+  the integrated kernel.
+- `recovery_and_capability_refuse_every_cross_role_signature` exercises
+  20 ordered role mismatches across Capability and four recovery roles.
+  `duplicate_role_keys_refuse_construction_and_reload` checks pin reuse.
+  `capability_key_cannot_sign_authority_recovery` checks the two signing
+  contexts. These tests do not validate the kernel's transition body.
+
+**Kernel** at `9b2ccb2a36573abf5b3c2da3577e0f25a98867b5`, paths relative
+to `crates/kernel/chio-kernel/`:
+
+- `tests/signing_queue_bound.rs` includes
+  `oversized_preimage_signs_inline_without_exceeding_queue_bound` and
+  `oversized_inline_fallback_still_refuses_render_a_sign_b`. They use a
+  four-byte queue budget to exercise the fallback and content check.
+- `src/kernel/tests/session_reports.rs` includes
+  `receipt_signing_public_key_fails_closed_on_unreadable_identity` for
+  the existing accessor.
+- `src/authority/replication/clock_policy_tests.rs` includes
+  `final_f11_future_skew_and_exclusive_expiry_have_independent_boundaries`
+  and `final_f11_future_skew_policy_rejects_unbounded_configuration`.
+- At the same revision, the repository file
+  `crates/platform/chio-store-sqlite/src/authority/replication/tests.rs`
+  includes `network_state_never_bootstraps_or_repins_authority` and
+  `failed_head_or_replay_write_rolls_back_import_and_rotation`.
