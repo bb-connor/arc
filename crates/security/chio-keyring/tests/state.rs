@@ -604,6 +604,28 @@ fn genesis_and_pending_rotation_preserve_one_active_signer() {
 }
 
 #[test]
+fn artifact_time_roots_cannot_leave_uncommitted_key_exclusions() {
+    let fixture = Fixture::new();
+    let roots = BTreeMap::from([(
+        AnchorId::new("timestamp.service.v1").test_unwrap(),
+        keypair(TIME_ANCHOR_SEED + 1).public_key(),
+    )]);
+    let replacement = KeyLogPolicy::new(fixture.policy_config())
+        .test_unwrap()
+        .with_artifact_time_roots(roots.clone())
+        .test_unwrap();
+    let initial = fixture.policy_without_auditors();
+    assert_ne!(
+        initial.configuration_binding().test_unwrap(),
+        replacement.configuration_binding().test_unwrap()
+    );
+    assert!(matches!(
+        initial.with_artifact_time_roots(roots),
+        Err(KeyringError::InvalidArtifactTimeEvidence)
+    ));
+}
+
+#[test]
 fn witnessed_rotation_requires_the_policy_that_verified_the_checkpoints() {
     let fixture = Fixture::new();
     let policy = fixture.policy();
@@ -677,6 +699,10 @@ fn empty_and_genesis_histories_are_bound_to_the_verifying_policy() {
     let initial = fixture.history(&[&genesis], None);
     assert_eq!(empty.activation_count(), 0);
     assert_eq!(initial.activation_count(), 0);
+    assert!(matches!(
+        KeyLogState::replay([], &empty, &policy),
+        Err(KeyringError::StateInvariant("active key is absent"))
+    ));
     assert!(matches!(
         KeyLogState::replay([], &empty, &other),
         Err(KeyringError::InvalidWitnessActivation)
@@ -1262,19 +1288,26 @@ fn complete_history_and_replay_reject_malformed_sequences_and_role_key_overlap()
     let genesis = fixture.genesis();
     let rotation = fixture.rotation(&genesis);
 
-    let overlapping_policy = KeyLogPolicy::new(KeyLogPolicyConfig {
-        operator_key: fixture.old.public_key(),
-        witness_keys: BTreeMap::from([(
-            WitnessId::new("witness.a").test_unwrap(),
-            role_key(&fixture.witness_a),
-        )]),
-        recovery_keys: BTreeMap::new(),
-        recovery_threshold: 0,
-        ..fixture.policy_config()
-    });
-    assert!(overlapping_policy.is_ok());
+    // Authenticate the checkpoint under the very same policy used for
+    // replay. Only the lifecycle key's overlap with the operator must fail.
+    let overlap = Fixture {
+        old: keypair(10),
+        ..Fixture::new()
+    };
+    let overlapping_policy = overlap.policy();
+    let overlapping_genesis = overlap.genesis();
+    assert_eq!(
+        overlapping_genesis.body.key_id,
+        overlapping_policy.operator_public_key().id()
+    );
+    let verified = overlap.history(&[&overlapping_genesis], None);
+    assert!(matches!(
+        KeyLogState::replay([&overlapping_genesis], &verified, &overlapping_policy),
+        Err(KeyringError::StateInvariant(
+            "lifecycle key overlaps an independent trust role"
+        ))
+    ));
     let history = fixture.history(&[&genesis], None);
-    assert!(KeyLogState::replay([&genesis], &history, &overlapping_policy.test_unwrap()).is_err());
 
     let duplicate_role_policy = KeyLogPolicy::new(KeyLogPolicyConfig {
         witness_keys: BTreeMap::from([(

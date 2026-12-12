@@ -230,11 +230,16 @@ impl KeyLogPolicy {
         Ok(chio_core_types::sha256(&canonical))
     }
 
+    /// Install the time roots once. Replacing them would leave obsolete
+    /// lifecycle exclusions outside the configuration binding.
     pub fn with_artifact_time_roots(
         mut self,
         artifact_time_keys: BTreeMap<AnchorId, PublicKey>,
     ) -> Result<Self> {
-        if artifact_time_keys.is_empty() || artifact_time_keys.len() > MAX_WITNESS_SIGNATURES {
+        if !self.artifact_time_keys.is_empty()
+            || artifact_time_keys.is_empty()
+            || artifact_time_keys.len() > MAX_WITNESS_SIGNATURES
+        {
             return Err(KeyringError::InvalidArtifactTimeEvidence);
         }
         for key in artifact_time_keys.values() {
