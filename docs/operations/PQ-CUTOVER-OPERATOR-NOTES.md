@@ -58,7 +58,9 @@ deployment starts clean:
   `TODO(pq-code)`: the negotiated provider and groups, card a7g.
 - **Trust service listeners.** `chio trust serve --listen` (the control
   listener) and the internal listener use the Chio profile, so only Chio's
-  own Rust processes reach them. The command refuses `--tls-profile public`.
+  own Rust processes reach them. Require rejection of `--tls-profile public`
+  on control before deployment. The candidate parser alone accepts this
+  value. Verify the final listener wiring separately.
   Add `--web-listen`, `--web-tls-cert`, `--web-tls-key` and
   `--web-advertise-url` if browsers, wallets, third parties or SDK
   receipt-query clients must reach the service. Without it there is no such
@@ -290,34 +292,65 @@ separation only.
 
 ### 4.4 Native process outcome evidence
 
-Qualify the budget and clean-exit fixtures on native Linux x86_64 with
-Docker, a working native cage and empty tmpfs rollback-anchor directories.
-An architecture refusal, a skipped test or a zero-test run leaves the
-evidence unqualified. Review the exact source and image pins before
-dispatch. Keep private keys, secrets and raw campaign state out of
-published artifacts. Never run untrusted inputs in this workflow.
+The manual review candidate `f90a3a6b6e` checks out the separate source
+`f047ae723992c576f23aaa146cf2acb7364f11df`. Review the workflow on the
+default branch before any dispatch. Its job requires the upstream repository
+and `refs/heads/main`. A draft branch alone cannot run this job. Check
+the pinned source and a clean checkout. Keep the review isolated from
+untrusted inputs and secrets. Only the lead can authorize dispatch.
+
+Require native Linux x86_64, Docker, a working native cage and temporary
+rollback anchors on tmpfs under `/dev/shm`. The candidate uses Ubuntu
+24.04. Verify that the privileged discovery test
+`privileged_discovery_enforces_identity_filesystem_deadline_and_cleanup`
+passed exactly once and the digest of the campaign's `chio-cage-init`
+matches the qualified helper. A host refusal or skipped test leaves
+the evidence unqualified.
 
 Use the digest-pinned `worker_base` from
 `crates/products/chio-cli/tests/fixtures/process-worker-outcomes/provenance.json`
 with `examples/reference-swarm/QualificationWorker.Dockerfile`.
-Both campaigns invoke `/opt/chio/process-observe-worker.py`. At
-`2949907fc5` the ordinary process worker image omits that file.
-Record the actual source, binary digests and built image identity with
-the new evidence. Verify each outcome against independent kernel and
-launch-policy pins before accepting either fixture.
+Both campaigns invoke `/opt/chio/process-observe-worker.py`. Check the
+five input digests in `scripts/review-native-outcomes.py` and require the
+actual linux/amd64 image id in both reports.
 
-After recapture, require both retained-fixture tests to run and pass.
+| Campaign | Launches | Expected terminal evidence |
+| --- | ---: | --- |
+| Budget | 4 | Absent for every launch |
+| Clean exit | 2 | Present for both launches |
+
+Check full enforcement, including Landlock filesystem and network status
+and seccomp. Match each prepared target to the built probe digest. Compare
+each retained outcome, launch-policy pins file and kernel public key with
+the corresponding capture. The recapture script checks each outcome
+against the campaign runtime id, provisioned launch-policy keys and
+campaign kernel public key. Those inputs come from the same campaign.
+Matching them does not establish independent deployment trust. The helper stages six files in the disposable
+checkout. Keep raw state and private keys out of logs and uploads.
+
+After capture the reviewer runs each exact test in the `chio` binary
+target. These commands illustrate the two checks in the qualified job.
+They do not run a campaign.
 
 ```sh
-cargo test --locked -p chio-cli --lib process_host::call_evidence::outcomes::native::tests::
+set -eu
+for test_name in \
+  retained_crash_outcomes_bind_actual_launches_without_inventing_exits \
+  clean_exit_outcome_verifies_its_actual_launch_exit
+do
+  cargo test --locked -p chio-cli --bin chio --features real-linux-enforcement \
+    "process_host::call_evidence::outcomes::native::tests::${test_name}" \
+    -- --exact --format pretty
+done
 ```
 
-- `retained_crash_outcomes_bind_actual_launches_without_inventing_exits`
-- `clean_exit_outcome_verifies_its_actual_launch_exit`
-
-The filename `outcomes_native.rs` maps to the Rust module
-`outcomes::native`. Check both names in the test output. The fixture tests
-alone cannot demonstrate that a new native campaign ran.
+The filename `outcomes_native.rs` maps to `outcomes::native`. Require one
+named success and a summary of one pass, zero failures and zero ignored
+for **each** command. A zero-test exit can look successful. Record the
+reviewed source, tool digests, worker base, input hashes, image id and
+six fixture digests from the final summary. This review leaves
+`m5_acceptance_complete` false. It neither publishes replacement fixtures
+nor establishes release qualification.
 
 ## 5. Contracts
 
