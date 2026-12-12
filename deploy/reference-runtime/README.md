@@ -17,8 +17,8 @@ edge carries only public pins and the wrapped command.
 
 | Path | Purpose |
 |------|---------|
-| `systemd/chio-trust-control.service` | trust-control on `127.0.0.1:8940`, readiness on `/health` |
-| `systemd/chio-mcp-edge.service` | remote MCP edge on `127.0.0.1:8931`, preflight with `--require-enforcement`, readiness on `/admin/health` |
+| `systemd/chio-trust-control.service` | proposed Chio control on 8940, internal on 8941, External web readiness at `https://127.0.0.1:8942/health` |
+| `systemd/chio-mcp-edge.service` | proposed External MCP edge with `--require-enforcement` preflight and authenticated readiness at `https://127.0.0.1:8931/admin/health` |
 | `systemd/chio-keylog-witness@.service` | key-log witness instance (`a`, `b`, `c`) |
 | `systemd/chio-keylog-audit@.service` | key-log audit monitor instance (`a`, `b`) |
 | `systemd/chio-secret-broker.service` | separately provisioned broker with descriptor credentials and child-bound socket readiness |
@@ -187,17 +187,37 @@ baseline is present, and the keylog example configs agree with the units.
    newline is removed; any other padding or control character fails the
    launch.
 
-4. Start trust-control and pin its authority key.
+4. Check the HTTPS unit configuration before starting trust-control.
+   These steps target the proposed split at `f68337adcf`. Keep the edge
+   stopped if the installed units do not match. Check the credential
+   files under `/etc/chio/credentials/` against the unit declarations.
+
+   | Listener | Identity and trust |
+   | --- | --- |
+   | Control 8940 and internal 8941 | Chio TLS with `trust-control.pem` and `trust-control.key`. The edge pins `trust-control-root.pem`. Keep `internal_listen` in `trust-access.toml`. |
+   | Web 8942 | External TLS with `trust-web.pem` and `trust-web.key`. The supervisor uses `trust-web-ca.pem` for the health probe. |
+   | MCP 8931 | External TLS with `edge.pem` and `edge.key`. The supervisor uses `edge-ca.pem` and the admin bearer for the edge probe. |
+
+   Check certificate coverage for the loopback IP. Keep each supervisor's
+   extra roots out of the child process. The candidate test
+   `https_supervisors_pin_the_probe_and_listener_credentials` checks unit
+   configuration. Verify deployed handshakes separately.
 
    ```bash
    systemctl enable --now chio-trust-control.service
-   curl -s -H "Authorization: Bearer $(cat /etc/chio/credentials/edge-workload-token)" \
-     http://127.0.0.1:8940/v1/authority | jq -r .publicKey
    ```
 
-   The key is stable across restarts because the unit runs with
-   `--authority-db`. Put it in `CHIO_CONTROL_AUTHORITY_PUBLIC_KEY` of the edge
-   environment file; the edge refuses any other current authority key.
+   Use a Chio TLS client with the independently provisioned
+   `trust-control-root.pem` to send
+   `GET https://127.0.0.1:8940/v1/authority`. Authenticate with the
+   `edge-workload-token` bearer using its `authority:read` scope.
+   Never send that credential to the web listener. Stop if the client
+   cannot verify the control endpoint. Do not fall back to HTTP.
+
+   Compare the returned `publicKey` with the expected authority key
+   obtained out of band. Only after a match, set
+   `CHIO_CONTROL_AUTHORITY_PUBLIC_KEY` in the edge environment file.
+   The authority database retains this key across restarts.
 
 5. Install the cage helper and the three reference tools from the same verified
    archive, then provision the edge's launch material as root at the Enforced

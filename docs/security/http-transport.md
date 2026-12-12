@@ -61,6 +61,13 @@ In the proposed split, `--web-listen` names the local socket and
 clients a wildcard bind address. Keep `--advertise-url` for control and
 cluster communication. See the [deployment checks](../operations/pq-deployment.md#trust-web-deployment-checks-a7i-draft).
 
+For the proposed [passport wallet](../reference/AGENT_PASSPORT_GUIDE.md#remote-wallet-routing-proposed-listener-split),
+require an explicit HTTPS `--web-url` and a dedicated External client.
+Reject mixed control and wallet configuration before I/O, including
+an inherited `CHIO_CONTROL_TOKEN`. The wallet client has no operator
+or peer authority. Keep authenticated status and offer creation on Chio
+control. Do not switch listeners on authentication failure.
+
 Without `--web-listen` the web surface is off. The web listener has no
 operator writes, admin routes, peer routes or metrics. SCIM provisioning
 from an external identity provider is not reachable on web. Both SCIM

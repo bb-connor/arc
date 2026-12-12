@@ -130,16 +130,39 @@ chio passport issuance credential \
   --passport-statuses-file passport-statuses.json
 ```
 
-Remote trust-control flow:
+### Remote wallet routing (proposed listener split)
 
-```text
-chio trust serve \
-  --listen 127.0.0.1:8090 \
-  --advertise-url https://trust.example.com \
-  --access-config trust-access.toml \
-  --passport-issuance-offers-file passport-issuance-offers.json \
-  --passport-statuses-file passport-statuses.json
-```
+The preceding token-file example is local only. For remote wallet work,
+supply `--web-url` explicitly from the operator's advertised HTTPS web
+origin (`--web-advertise-url`). The dedicated External TLS wallet client
+must stay on that issuer. Check the offer issuer against the configured
+origin before sending the code. Never derive the destination from an
+offer. Disable redirects, proxies, retries and fallback to another host,
+profile or local execution.
+Check the installed CLI before using these proposed options.
+
+| Operation | Destination and credentials |
+| --- | --- |
+| Issuer discovery, including the lookup during redemption | Web `GET /.well-known/openid-credential-issuer` without a bearer. |
+| Redeem the offer | Web `POST /v1/passport/issuance/token` with the single-use code in the body and no authorization header. |
+| Receive the credential | Web `POST /v1/passport/issuance/credential` with only the wallet access token as bearer. |
+| Public lifecycle lookup for verify, evaluate or status resolve | Web `GET /v1/public/passport/statuses/resolve/{passport_id}` without a bearer. |
+| Create an offer | Chio control `POST /v1/passport/issuance/offers` with `PassportWrite`. |
+| Authenticated status resolve | Chio control `GET /v1/passport/statuses/resolve/{passport_id}` with `PassportRead`. |
+
+For remote redemption, use `passport issuance credential` with
+`--web-url` and `--offer` in one session. Keep the access token in memory.
+Do not export a remote token or supply a saved `--token`.
+
+Use separate wallet and control environments. A web request must fail
+before network I/O if `--control-url`, `--control-token` or an inherited
+`CHIO_CONTROL_TOKEN` makes the request ambiguous. Even an anonymous
+status lookup must reject that conflict. A failed authenticated control
+request must never retry anonymously. Keep offer creation, verifier
+administration and authenticated challenge verification on control.
+
+For the service, configure the [web listener and dedicated stores](../operations/pq-deployment.md#trust-web-deployment-checks-a7i-draft)
+and supply `--passport-issuance-offers-file` for issuance.
 
 Remote compatibility is bounded intentionally:
 
@@ -251,28 +274,13 @@ Lifecycle state is historical metadata layered beside the signed passport
 artifact. Publishing a replacement supersedes the older artifact but does not
 rewrite the old signed object or change what it verified at an earlier time.
 
-If you expose lifecycle over trust-control, start the service with a dedicated
-registry file:
-
-```text
-chio trust serve \
-  --listen 127.0.0.1:8090 \
-  --advertise-url https://trust.example.com \
-  --access-config trust-access.toml \
-  --passport-statuses-file passport-statuses.json
-```
-
-The service exposes the same publish/list/get/resolve/revoke surface remotely.
-When `--advertise-url` is set, published records inherit
-`https://.../v1/public/passport/statuses/resolve` as the default holder/verifier
-resolution endpoint unless the operator overrides it explicitly. Public
-resolution is only advertised when the distribution also carries an explicit
-`cacheTtlSecs`, and resolutions now expose `updatedAt` so consumers can
-distinguish current `active` state from fail-closed `stale` state.
-
-`chio passport status resolve --control-url ...` now uses that public read path
-when no `--control-token` is supplied. Admin-only lifecycle operations remain
-operator-authenticated.
+For remote lifecycle support, configure a dedicated
+`--passport-statuses-file`. In the proposed split, publish the public
+resolution URL under `--web-advertise-url` with an explicit `cacheTtlSecs`.
+Use `updatedAt` to distinguish current `active` state from fail-closed
+`stale` state. Choose the [public or authenticated lookup](#remote-wallet-routing-proposed-listener-split)
+explicitly. Omitting a control token cannot select the web listener.
+Administrative lifecycle operations stay on control.
 
 You can also advertise the lifecycle endpoint through the subject DID document:
 
@@ -368,7 +376,7 @@ When this flag is enabled:
 - evaluation rejects `stale`, `superseded`, `revoked`, and `notFound`
   lifecycle states
 - evaluation also rejects if neither `--passport-statuses-file` nor
-  `--control-url` is available to resolve lifecycle state
+  an explicit wallet `--web-url` is available under the proposed split
 - output includes `passportLifecycle` plus human-readable `passportReasons`
   describing the lifecycle denial
 
@@ -459,7 +467,7 @@ without pretending it became first-party local history.
 
 ```text
 chio \
-  --control-url https://trust.example.com \
+  --control-url https://control.example.com \
   --control-token <control-token> \
   evidence import \
   --input upstream-evidence-package \
@@ -476,7 +484,7 @@ chio trust federated-delegation-policy-create \
   --expires-at 1900000000
 
 chio \
-  --control-url https://trust.example.com \
+  --control-url https://control.example.com \
   --control-token <control-token> \
   trust federated-issue \
   --presentation-response response.json \
@@ -619,7 +627,7 @@ challenge and response artifacts. The proof material is unchanged:
 What changed is transport:
 
 - remote `passport challenge create` now returns optional typed `transport`
-  metadata when trust-control is started with `--advertise-url`
+  metadata from the web origin in the proposed split (`--web-advertise-url`)
 - `transport.challengeUrl` is a holder-safe public read endpoint for the stored
   challenge
 - `transport.submitUrl` is a holder-safe public submit endpoint for the signed
@@ -634,7 +642,7 @@ Remote holder flow:
 ```text
 chio \
   --json \
-  --control-url https://trust.example.com \
+  --control-url https://control.example.com \
   --control-token verifier-token \
   passport challenge create \
   --output challenge.json \
@@ -662,17 +670,13 @@ The public holder transport is intentionally narrow:
 
 ## Remote Verifier Surface
 
-```text
-chio trust serve \
-  --listen 127.0.0.1:8090 \
-  --advertise-url https://trust.example.com \
-  --access-config trust-access.toml \
-  --passport-statuses-file passport-statuses.json \
-  --verifier-policies-file verifier-policies.json \
-  --verifier-challenge-db verifier-challenges.sqlite3
+For the proposed split, configure the web listener as above, plus
+`--verifier-policies-file` and `--verifier-challenge-db`. The operator
+uses the control origin. The verifier identity names the public web origin.
 
+```text
 chio \
-  --control-url https://trust.example.com \
+  --control-url https://control.example.com \
   --control-token verifier-token \
   passport policy create \
   --output verifier-policy.json \
@@ -683,7 +687,7 @@ chio \
   --expires-at 1900000000
 
 chio \
-  --control-url https://trust.example.com \
+  --control-url https://control.example.com \
   --control-token verifier-token \
   passport challenge create \
   --output challenge.json \
@@ -691,7 +695,7 @@ chio \
   --policy-id rp-default
 
 chio \
-  --control-url https://trust.example.com \
+  --control-url https://control.example.com \
   --control-token verifier-token \
   passport challenge verify \
   --input response.json \
@@ -704,8 +708,7 @@ passport lifecycle publish/list/get/resolve/revoke, and challenge create/verify
 endpoints to credentials holding `passport:read` or `passport:write`, such as
 the `operator` role.
 
-When `--advertise-url` is configured, trust-control also exposes the bounded
-holder transport plane:
+In the proposed split the web listener exposes these holder routes:
 
 - `GET /v1/public/passport/challenges/{challenge_id}`
 - `POST /v1/public/passport/challenges/verify`
