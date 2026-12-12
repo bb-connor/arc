@@ -118,11 +118,14 @@ state is the state of its key in the key directory
 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md), key status and revocation
 section).
 
-1. A DID is deactivated for an artifact when its key is `Revoked`,
-   `Retired` or `Suspended` at the artifact's anchored log position. A
-   resolver in mode B then returns no key for that artifact.
-2. A DID whose key was deactivated after the artifact's anchored position
-   still resolves for that artifact.
+1. Positions are tree sizes. A DID is deactivated for every artifact
+   anchored at or after its key's `deactivated_position`: the tree size that
+   first includes the key's `Retire`, `Revoke` or `Suspend` event, or the
+   `Recover` that replaces it. A resolver in mode B returns no key for such
+   an artifact.
+2. A DID resolves for an artifact anchored at `p` only when
+   `activated_position <= p < deactivated_position`. The artifact is judged
+   by the key-log events with `sequence < p`.
 3. A provisional `Revoke` or `Retire` deactivates the DID provisionally. A
    verifier reports it as provisional until a sealed head covers it.
 4. A deactivated DID is never reactivated. A key id is never re-used, and
@@ -177,11 +180,9 @@ JWK (RFC 9964):
 4. Chio's resolver reads only this form. It MUST refuse a document whose
    verification method has any other `type`, or a JWK with any other `kty`
    or `alg`.
-5. An external DID resolver is outside Chio's control and is a boundary
-   register entry ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md), boundary
-   register). A resolver that does not know `AKP` fails closed.
-   `TODO(pq-code)`: the register row and tag; the master plan numbers it
-   row 23, and the spec register has no such row yet.
+5. An external DID resolver is outside Chio's control. It is boundary
+   register row 23 ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 16). A
+   resolver that does not know `AKP` fails closed.
 
 ## Use in credentials and tokens
 
@@ -191,7 +192,8 @@ Wave 2 target (cards w2a, w2b). Not built.
   `did:chio:<KeyId>#key-1` and carries the signature as a `sig1.` value. The
   signature is ML-DSA-87 over signing wrapper v2 under the artifact's schema
   id. The proof carries no key and no algorithm name. The proof `type` is a
-  fixed constant with no year in it. `TODO(pq-code)`: the proof type name.
+  fixed constant with no year in it. `TODO(pq-code)`: the proof type name,
+  fixed at the body freeze.
 - **JWTs.** Chio-issued JWTs use RFC 9964 JOSE: `kty` `AKP`, `alg`
   `ML-DSA-87`, and `kid` equal to the signing key's `KeyId` in hex
   ([CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md) section 4).

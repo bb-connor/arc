@@ -555,8 +555,6 @@ Wrapper schema ids, one per signed artifact type:
 | WASM guard module | `chio.wasm-module.v1` |
 | TEE capture frame | `chio.tee-capture-frame.v1` |
 | Passport revocation epoch root | `chio.trust.passport-revocation-root.v1` |
-| Key enrolment | `chio.key-enrolment.v1` |
-| Seal-key delegation | `chio.seal-key-delegation.v1` |
 | Suite succession | `chio.suite-succession.v1` |
 | Quorum certificate member signature | `chio.quorum.authorization.v1` |
 | Quorum roster acceptance | `chio.quorum.roster-acceptance.v1` |
@@ -568,6 +566,11 @@ A signed artifact type with no registered schema id cannot be signed or
 verified. Every id in this table is listed in `spec/schemas/registry.json` and
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS` before an implementation emits it, and the
 verification helper refuses any id outside that list.
+
+The names `chio.seal-key-delegation.v1` (seal-key delegation) and
+`chio.key-enrolment.v1` (operator-key enrolment) are proposed, pending role
+assignment (B1 and B2). They are non-normative and not registered, and every
+verifier refuses them ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1).
 
 ### 4.6 Key Log And Revocation
 
@@ -584,12 +587,15 @@ section states what every Chio verifier relies on.
   `Suspend` and `Recover`. There are no others. A key id is never re-used.
 - Key statuses are `Active`, `Pending`, `VerificationOnly`, `Suspended`,
   `Retired` and `Revoked`.
-- An artifact's log position is the tree size of the key-log checkpoint that
-  its time anchor (`chio.key-log.artifact-time-anchor.v1`) names. A verifier
-  MUST judge a signer key by the honoured events with `sequence` below that
-  position, never by the log's current state. A key revoked, retired or
-  suspended after the position still verifies the artifact. A key in that
-  state at the position does not.
+- Positions are tree sizes. An artifact's log position `p` is the tree size
+  of the key-log checkpoint that its time anchor
+  (`chio.key-log.artifact-time-anchor.v1`) names. A verifier MUST judge a
+  signer key by the honoured events with `sequence < p`, never by the log's
+  current state.
+- A key is valid for an artifact anchored at `p` only when
+  `activated_position <= p < deactivated_position`. `deactivated_position`
+  is the tree size that first includes the deactivating event. An artifact
+  anchored exactly at `deactivated_position` is refused.
 - `Revoke` and `Retire` are authorised by the active key, never name the
   active key, and take effect at once. They are provisional until a sealed
   head at or after their position covers them. A verifier MUST report a
@@ -614,6 +620,7 @@ section states what every Chio verifier relies on.
   schema id, and a delegation that names any other scope. `TODO(pq-code)`:
   the seal-delegation and operator-enrolment schema ids, from the role-table
   batch. Until they land, a verifier refuses every key-log seal.
+  `TODO(pq-code)`: delegation expiry is decided at the body freeze.
 - Every verifier returns `signature-verified` or `archive-verified`
   ([CHIO-PQ-1.md](CHIO-PQ-1.md), verification results section). No verifier
   returns a bare success.
@@ -753,9 +760,11 @@ Verifier builds also expose the same IDs through
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS`. Unknown signed-artifact schemas are rejected at
 load time and again at signature verification time.
 
-The suite `chio-pq-1` registers the key-directory and cold-root schemas
-`chio.key-enrolment.v1`, `chio.seal-key-delegation.v1` and
+The suite `chio-pq-1` registers the cold-root schema
 `chio.suite-succession.v1` ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 3.1). The
+names `chio.seal-key-delegation.v1` and `chio.key-enrolment.v1` are proposed,
+pending role assignment (B1 and B2), and non-normative. They are not
+registered. The
 recovery-quorum signatures on key-log events, `Suspend` included, sign
 `chio.key-log.event.v1` (sections 4.5 and 4.6). A seal has no schema id of its own: it signs the wrapper of the
 subject it seals. A release manifest carries the builder's ML-DSA-87 signature
@@ -3320,8 +3329,10 @@ The checkpoint body names its signer by `KeyId` in `signer`, a key enrolled
 for the Checkpoint role. It also carries `receipt_signers`: the sorted set of
 Receipt-role key ids that signed receipts in the batch. A verifier MUST refuse
 a checkpoint whose range holds a receipt signed by a key not listed in
-`receipt_signers`, or a listed key that was not active for the Receipt role at
-the checkpoint's `issued_at` according to the key directory. A checkpoint can
+`receipt_signers`, or a listed key that was not valid for the Receipt role at
+the checkpoint's anchored key-log position according to the key directory
+(section 4.6). A signer's status is judged at the artifact's anchored
+key-log position, never at its `issued_at`. A checkpoint can
 therefore span a receipt-key rotation, and the checkpoint key can differ from
 the receipt keys. The checkpoint carries no full public key.
 `TODO(pq-code)`: confirm the complete body member list at the wave-1 body
@@ -3356,6 +3367,13 @@ section 12):
   seal verifies under a delegated checkpoint-seal key, and every signer key
   was in a permitting status at the receipt's anchored log position. This
   result requires trust mode B (a pinned cold root).
+
+Archive verification needs two proofs. An artifact is `archive-verified` only
+when its own hash is included in an SLH-DSA-sealed log at or before its
+anchored position. The anchor is signed by an ML-DSA key, which a lattice
+break can forge to backdate a new artifact to an old, sealed position. The
+ML-DSA anchor alone is never enough. The key log alone proves only the key's
+status ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 12).
 
 The offline evidence-bundle verifier requires `archive-verified`. A head with
 its seal stripped yields at most `signature-verified`, so stripping a seal is
@@ -5619,13 +5637,16 @@ before the lifecycle registry is written:
 
 - `GET /v1/public/passport/revocations/root` returns a
   `chio.trust.passport-revocation-root.v1` document whose `signedRoot` is the
-  oracle's `SignedEpochRoot`, an ML-DSA-87 signature by the trust-control
-  authority key over the signing wrapper; its `issued_at_unix_ms` is the
-  signing time and its `signer_id` is the authority key's `KeyId`
+  oracle's `SignedEpochRoot`, an ML-DSA-87 signature over the signing
+  wrapper by a dedicated key in the Revocation role (not the trust-control
+  authority key; [CHIO-PQ-1.md](CHIO-PQ-1.md) section 9); its
+  `issued_at_unix_ms` is the signing time and its `signer_id` is that key's
+  `KeyId`. Partners pin this key, not the authority key
   (`TODO(pq-code)`: confirm the wrapper schema id of `SignedEpochRoot` and
   the signer member name)
-- `GET /v1/public/passport/revocations/leaves?after={seq}` returns a
-  `chio.trust.passport-revocation-leaves.v1` page of the leaves with a sequence
+- `GET /v1/public/passport/revocations/leaves?after={seq}` returns an
+  unsigned `chio.trust.passport-revocation-leaves.v1` page; the page id is a
+  tag, and the signed root covers the leaves. The page holds the leaves with a sequence
   number above `after`, in insertion order, at most 256 leaves and 512 KiB;
   each leaf carries `seq`, `kind` (`passport` or `credential`) and `subject`
   (the passport id or the credential digest), and `after` is required
@@ -5646,7 +5667,7 @@ in an operator-local `chio.revocation-partner-registry.v1` registry:
 - each entry carries `partnerId` (1 to 64 bytes of lowercase ASCII letters,
   digits, `-` or `_`, equal to its map key), `issuer` (an `https` URL without
   userinfo, query, fragment or trailing slash), `authorityPublicKey` (the
-  `pk1.` key that signs the partner's revocation roots), `issuerPublicKeys`
+  `pk1.` Revocation-role key that signs the partner's revocation roots), `issuerPublicKeys`
   (1 to 8 distinct `pk1.` keys the partner signs native passport credentials
   under,
   including the authority key and any retired key whose credentials are still
