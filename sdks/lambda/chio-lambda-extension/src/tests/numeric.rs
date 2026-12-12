@@ -33,7 +33,8 @@ fn unsigned_envelope_numbers_keep_document_semantics() -> Result<(), Box<dyn std
                     Some(expected)
                 );
                 if request.capability.is_some() {
-                    assert!(resolve_capability(&request)?.verify_signature_at(FIXTURE_NOW_SECS)?);
+                    assert!(resolve_capability(&request)?
+                        .verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
                     assert_eq!(
                         decode_evaluate_request(exponent_issued_at(&body).as_bytes()).err(),
                         Some(format!("failed to decode evaluate request: {SIGNED_INPUT}"))
@@ -68,7 +69,7 @@ fn exponent_issued_at(json: &str) -> String {
 fn body_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::Error>> {
     let issuer = Keypair::generate();
     let capability = signed_capability(&issuer);
-    assert!(capability.verify_signature_at(FIXTURE_NOW_SECS)?);
+    assert!(capability.verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
     let body = serde_json::json!({
         "capability_id": "cap",
         "tool_server": "srv",
@@ -77,7 +78,8 @@ fn body_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::Er
     })
     .to_string();
     let request = decode_evaluate_request(body.as_bytes())?;
-    assert!(resolve_capability(&request)?.verify_signature_at(FIXTURE_NOW_SECS)?);
+    assert!(resolve_capability(&request)?
+        .verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
     assert_eq!(
         decode_evaluate_request(exponent_issued_at(&body).as_bytes()).err(),
         Some(format!("failed to decode evaluate request: {SIGNED_INPUT}"))
@@ -89,7 +91,7 @@ fn body_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::Er
 fn header_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::Error>> {
     let issuer = Keypair::generate();
     let capability = signed_capability(&issuer);
-    assert!(capability.verify_signature_at(FIXTURE_NOW_SECS)?);
+    assert!(capability.verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
     let token = serde_json::to_string(&capability)?;
     let bare = br#"{"tool_server":"srv","tool_name":"tool"}"#;
     let mut headers = hyper::HeaderMap::new();
@@ -97,7 +99,8 @@ fn header_refuses_non_writer_numeric_tokens() -> Result<(), Box<dyn std::error::
     let mut request = decode_evaluate_request(bare)?;
     hydrate_request_from_headers(&headers, &mut request)?;
     assert_eq!(request.capability_id, "cap");
-    assert!(resolve_capability(&request)?.verify_signature_at(FIXTURE_NOW_SECS)?);
+    assert!(resolve_capability(&request)?
+        .verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
 
     headers.insert("x-chio-capability", exponent_issued_at(&token).parse()?);
     for id in ["cap", ""] {
@@ -117,7 +120,7 @@ async fn configured_tokens_refuse_non_writer_numeric_tokens(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let issuer = Keypair::generate();
     let capability = signed_capability(&issuer);
-    assert!(capability.verify_signature_at(FIXTURE_NOW_SECS)?);
+    assert!(capability.verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
     let token = serde_json::to_string(&capability)?;
     let mut request = request_for(&capability);
     request.capability = None;
@@ -126,7 +129,7 @@ async fn configured_tokens_refuse_non_writer_numeric_tokens(
         resolve_capability(&request)
     })
     .await?;
-    assert!(resolved.verify_signature_at(FIXTURE_NOW_SECS)?);
+    assert!(resolved.verify_signature_at(&issuer.public_key(), FIXTURE_NOW_SECS)?);
 
     let configured = exponent_issued_at(&configured);
     let result = with_env_var(CAPABILITY_TOKENS_ENV, &configured, async {
