@@ -1091,7 +1091,7 @@ assert_rejected(
     "enterprise-hardening.yml",
     replace_in_named_job(
         "linux-enforcement",
-        "            authorized-security\n",
+        "            security-image-source\n",
         "            candidate\n",
     ),
     "builds an image from candidate-controlled tooling",
@@ -2645,7 +2645,7 @@ assert_rejected(
     "enterprise-linux-capture.yml",
     replace_in_named_job(
         "capture-linux-enforcement",
-        "            authorized-security\n",
+        "            security-image-source\n",
         "            candidate\n",
     ),
     "builds an image from candidate-controlled tooling",
@@ -6391,6 +6391,26 @@ assert_rejected(
     "enterprise portable contracts do not hydrate the APK source unit",
 )
 for hydration_workflow in ("enterprise-hardening.yml", "enterprise-linux-capture.yml"):
+    assert_rejected(
+        "trusted checkout hydrated in place: " + hydration_workflow,
+        hydration_workflow,
+        replace_in_named_step(
+            "Build digest-addressed trusted security execution image",
+            "-C security-image-source lfs pull",
+            "-C authorized-security lfs pull",
+        ),
+        "does not hydrate the trusted APK archives",
+    )
+    assert_rejected(
+        "image worktree detached from wrong revision: " + hydration_workflow,
+        hydration_workflow,
+        replace_in_named_step(
+            "Build digest-addressed trusted security execution image",
+            "../security-image-source HEAD",
+            "../security-image-source HEAD^",
+        ),
+        "does not build a digest-addressed trusted image",
+    )
     assert_rejected(
         "trusted image build omits APK LFS hydration: " + hydration_workflow,
         hydration_workflow,

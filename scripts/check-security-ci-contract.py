@@ -90,9 +90,26 @@ APK_SOURCES_HYDRATE = (
     "deploy/docker/security-evidence-apk-sources/**' --exclude=''"
 )
 APK_IMAGE_HYDRATE = (
-    "/usr/bin/git -C authorized-security lfs pull "
+    "/usr/bin/git -C security-image-source lfs pull "
     "--include='deploy/docker/security-evidence-apks/**' --exclude=''"
 )
+# Hydrate only a detached build context. The authorized checkout must remain
+# clean even when the execution boundary disables global Git LFS filters.
+EXPECTED_SECURITY_IMAGE_BUILD = r'''set -euo pipefail
+GIT_LFS_SKIP_SMUDGE=1 /usr/bin/git -C authorized-security worktree add --detach ../security-image-source HEAD
+test "$(/usr/bin/git -C security-image-source rev-parse HEAD)" = "$(/usr/bin/git -C authorized-security rev-parse HEAD)"
+/usr/bin/git -C security-image-source lfs pull --include='deploy/docker/security-evidence-apks/**' --exclude=''
+tag="chio-security-execution:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+/usr/bin/docker build \
+  --platform linux/amd64 \
+  --file security-image-source/deploy/docker/Dockerfile.security-evidence-runner \
+  --tag "${tag}" \
+  security-image-source
+image_id="$(/usr/bin/docker image inspect --format '{{.Id}}' "${tag}")"
+[[ "${image_id}" =~ ^sha256:[0-9a-f]{64}$ ]]
+test "$(/usr/bin/docker image inspect --format '{{.Os}}/{{.Architecture}}' "${tag}")" = "linux/amd64"
+echo "image=${image_id}" >> "${GITHUB_OUTPUT}"
+'''
 EXPECTED_APK_REPOSITORY = "https://dl-cdn.alpinelinux.org/alpine/v3.22/main"
 EXPECTED_APK_SIGNING_KEY = "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
 SECURITY_CA_PACKAGE = SECURITY_APK_ARCHIVES / "ca-certificates-20260611-r0.apk"
@@ -959,7 +976,7 @@ EXPECTED_ENTERPRISE_BOUNDARY_STEP_INVENTORIES = {
     ),
 }
 EXPECTED_TRUST_JOB_DIGESTS = {
-    ("enterprise Linux capture", "aggregate-refreshed-evidence"): "5a5f5800225a858342e9f27d7d1777e544b96ccdf1f8683f1c914ff865c3f4f8",
+    ("enterprise Linux capture", "aggregate-refreshed-evidence"): "3df8f98b3d800a77fc49f4a0aabd578dee48441ddcac1f6dea1cf41ff3c0f33d",
     (
         "enterprise-hardening",
         "bind-source",
@@ -975,11 +992,11 @@ EXPECTED_TRUST_JOB_DIGESTS = {
     (
         "enterprise Linux capture",
         "refresh-linux-evidence",
-    ): "4d64cf8f2ea44f1068092be0d029043554d99972502ff7b2e4232b33f5504516",
+    ): "a6f63caff7d399a4ae88bf05bd1817f19380bda8028ac1e06852a8cd2a56937e",
     (
         "enterprise Linux capture",
         "capture-linux-enforcement",
-    ): "ca9f8b3f60fd6f8b0bf92fce7d42e8c99b92137374932880b5687952aaee00e8",
+    ): "17552f358d95c04d03bd2e2ca85a141fa6421e3673f0645040e5da28ac4b2c65",
     (
         "enterprise Linux capture",
         "dispatch-trusted-finalizer",
@@ -5562,30 +5579,15 @@ def validate_isolated_execution_job(
     if build.get("id") != "security-image":
         raise ContractError(f"{contract} image identity is not exported")
     build_run = build.get("run")
-    if not isinstance(build_run, str) or not build_run.startswith(
-        "set -euo pipefail\n" + APK_IMAGE_HYDRATE + "\n"
-    ):
+    if not isinstance(build_run, str) or APK_IMAGE_HYDRATE not in build_run.splitlines():
         raise ContractError(f"{contract} does not hydrate the trusted APK archives")
-    build_markers = (
-        "--platform linux/amd64",
-        "--file authorized-security/deploy/docker/Dockerfile.security-evidence-runner",
-        '--tag "${tag}"',
-        "authorized-security",
-        "docker image inspect --format '{{.Id}}'",
-        '[[ "${image_id}" =~ ^sha256:[0-9a-f]{64}$ ]]',
-        "image inspect --format '{{.Os}}/{{.Architecture}}'",
-        '"linux/amd64"',
-        'echo "image=${image_id}" >> "${GITHUB_OUTPUT}"',
-    )
-    if not isinstance(build_run, str) or any(
-        marker not in build_run for marker in build_markers
-    ):
-        raise ContractError(
-            f"{contract} does not build a digest-addressed trusted image"
-        )
     if " candidate" in build_run or "--file candidate/" in build_run:
         raise ContractError(
             f"{contract} builds an image from candidate-controlled tooling"
+        )
+    if build_run != EXPECTED_SECURITY_IMAGE_BUILD:
+        raise ContractError(
+            f"{contract} does not build a digest-addressed trusted image"
         )
     execution = named_step(job_body, execution_step_name)
     execution_run = execution.get("run")
