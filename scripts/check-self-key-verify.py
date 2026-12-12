@@ -242,6 +242,10 @@ EMBEDDED_KEY_CALLERS: dict[tuple[str, str], tuple[str, int]] = {
     ("crates/kernel/chio-kernel/src/kernel/active_response_admission.rs", "new"): ("GUARDED", 1),
     ("crates/kernel/chio-kernel/src/kernel/active_response_admission.rs", "validate_active_response_submission"): ("GUARDED", 1),
     ("crates/kernel/chio-kernel/src/kernel/active_response_artifact.rs", "verify_active_response_artifact_authority_attestation"): ("PINNED", 1),
+    # Terminal identity must match both the persisted anchor and the operation authority.
+    ("crates/kernel/chio-kernel/src/kernel/active_response_coordinator/execution_validation.rs", "validate_active_response_terminal_executor_receipt"): ("GUARDED", 1),
+    # The receipt key must equal the request's executor subject before signature verification.
+    ("crates/kernel/chio-kernel/src/kernel/active_response_coordinator/execution_validation.rs", "verify_active_response_completion_receipt"): ("PINNED", 1),
     ("crates/kernel/chio-kernel/src/kernel/admission_terminal_receipt.rs", "validate_terminal_receipt_payload"): ("GUARDED", 1),
     ("crates/kernel/chio-kernel/src/kernel/governed_validation.rs", "validate_governed_call_chain_upstream_proof"): ("GUARDED", 2),
     ("crates/kernel/chio-kernel/src/kernel/governed_validation.rs", "verify_governed_approval_signature"): ("GUARDED", 1),
