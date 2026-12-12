@@ -68,7 +68,7 @@ All paths checked on arc `origin/main` at `2949907fc5`. Line numbers are from th
 **New file `src/proxy/capability_present.rs`**, declared in `src/proxy.rs`:
 
 ```rust
-/// Proxy mode. Body: capability token JSON. Caller: this request's own headers.
+/// Proxy mode. Body: `chio_http_core::CapabilityPresentationRequest` (the envelope of card 1).
 pub(crate) async fn capability_present_handler(
     State(state): State<Arc<ProxyState>>,
     request: Request<Body>,
@@ -85,9 +85,14 @@ pub(crate) async fn sidecar_capability_present_handler(
 pub(crate) struct SidecarCapabilityPresentRequest {
     /// The caller the SDK middleware authenticated.
     pub caller: chio_http_core::CallerIdentity,
-    /// Capability token JSON, as a string: the exact bytes the agent posted.
-    pub capability: String,
-    /// The `x-chio-proof` value the middleware received, byte for byte (a8i-2).
+    /// The presentation body the agent posted to the application, as a string:
+    /// the exact bytes of its `{"capability": ...}` envelope (card 1).
+    pub presentation: String,
+    /// The `x-chio-proof-handle` value the middleware received on the agent's
+    /// presentation request, byte for byte (a8i-2). The usual carrier.
+    #[serde(default)]
+    pub caller_proof_handle: Option<String>,
+    /// An inline proof string, for a party that writes this body itself (a8i-2).
     #[serde(default)]
     pub caller_proof: Option<String>,
 }
@@ -95,16 +100,18 @@ pub(crate) struct SidecarCapabilityPresentRequest {
 
 Identity rule, both handlers: a handle is bound only to a verified source of the caller (card 1), and each handler calls `HttpAuthority::authenticate_caller` exactly once before `present_capability`. The type and the carriers come from `a8i-1-verified-caller-mtls.md` and `a8i-2-subject-proof.md`.
 
-- Proxy mode (`POST /v1/capabilities/present`): evidence is the connection's TLS peer, the single `x-chio-proof` header, and `ProofRequest { method: POST, path: "/v1/capabilities/present", query: <the request's query>, body_sha256: <SHA-256 of the body> }`, built the way a8i-2 builds it in `proxy_handler`. The header is not forwarded anywhere.
-- Sidecar mode (`POST /chio/capabilities/present`): the proof travels in the body field `caller_proof`, not in a header (after the cutover the value is about 13 KiB). The envelope `caller` is always unverified on input. Evidence is no TLS peer, `caller_proof`, and `ProofRequest { method: POST, path: "/v1/capabilities/present", query: <empty>, body_sha256: <SHA-256 of the bytes of `capability`> }`. That is the request the agent signed: the SDK relay (cards 3a to 3d) refuses a presentation request that has a query string and passes the body through unchanged. `SubjectProof` is the only source in sidecar mode; a deployment whose callers use only mTLS at the application server cannot present through a sidecar.
+- Proxy mode (`POST /v1/capabilities/present`): evidence is the connection's TLS peer, the single `x-chio-proof-handle` header as `ProofCarrier::Handle` (the agent got the handle from `POST /v1/proofs/present`, a8i-2), and `ProofRequest { method: POST, path: "/v1/capabilities/present", query: <the request's query>, body_sha256: <SHA-256 of the body> }`, built the way a8i-2 builds it in `proxy_handler`. No header carries a signature. The handle header is not forwarded anywhere.
+- Sidecar mode (`POST /chio/capabilities/present`): the body carries exactly one of `caller_proof_handle` and `caller_proof`; both present, or a handle that is not well formed, is a8i-2's `401`. The SDK relay (cards 3a to 3d) sends `caller_proof_handle`: the agent presented its proof through the relayed `POST /v1/proofs/present` and sent the handle with its presentation request. The envelope `caller` is always unverified on input. Evidence is no TLS peer, the carrier (`ProofCarrier::Handle` or `ProofCarrier::Inline`), and `ProofRequest { method: POST, path: "/v1/capabilities/present", query: <empty>, body_sha256: <SHA-256 of the bytes of `presentation`> }`. That is the request the agent signed: `presentation` is the agent's whole request body, so the digest equals the one a direct listener computes. The relay refuses a presentation request that has a query string and passes the body through unchanged. `SubjectProof` is the only source in sidecar mode; a deployment whose callers use only mTLS at the application server cannot present through a sidecar.
 - With no verified source the answer is `401`. A proof that fails gets a8i-2's `401` `chio_caller_proof_refused`.
 - `ChioHttpRequest.caller_proof` on `/chio/evaluate` is added and verified by a8i-2; this card does not touch it.
 
-Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode: plus 4,096 bytes for the envelope) with `axum::body::to_bytes`, decode with `input::decode_arguments`, and answer with the status table of card 1 section 3 (`405` is produced by axum's method routing). Response headers: `content-type: application/json`, `cache-control: no-store`. The handle and the token are never logged.
+Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode: `2 * MAX_PRESENTED_CAPABILITY_BYTES + 32 * 1024`, because JSON string escaping of the embedded body can nearly double it; the embedded `presentation` itself is still held to `MAX_PRESENTED_CAPABILITY_BYTES` by card 1's decode) with `axum::body::to_bytes`, decode with `input::decode_arguments`, and answer with the status table of card 1 section 3 (`405` is produced by axum's method routing). Response headers: `content-type: application/json`, `cache-control: no-store`. The handle and the token are never logged.
 
 **`src/proxy/sidecar.rs`.** `sidecar_evaluate_handler` (line 3): replace `extract_transport_capability(&parts.headers, &transport_query)` at line 9 with `extract_transport_capability_handle(&parts.headers)`, delete the now unused `transport_query`, and pass the handle to `evaluate_chio_request`. The revocation pre-check at line 31 receives the resolved token.
 
 **`src/error.rs`.** Add `CapabilityPresent(String)` to `ProtectError`.
+
+**Handle lifetime.** Add `pub capability_handle_ttl_secs: Option<u64>` to the config struct in `src/proxy/config.rs` beside `sidecar_control_token` (line 42): `None` means 900; a value outside 30 to 900 stops the sidecar at startup with `ProtectError::Config` (the error from `CapabilityHandleRegistry::new`, card 1). `crates/products/chio-cli/src/cli/runtime.rs` reads it from `CHIO_CAPABILITY_HANDLE_TTL_SECS` where it reads `CHIO_SIDECAR_CONTROL_TOKEN` (lines 506 and 611); a value that does not parse as an integer is a startup error. Tests: `startup_refuses_capability_handle_ttl_outside_30_to_900`, `handle_lifetime_follows_configured_value`.
 
 **`README.md` and `ARCHITECTURE.md`** of the crate, if they describe capability transport: replace with the presentation flow. (See Unverified.)
 
@@ -122,6 +129,7 @@ Both read at most `chio_http_core::MAX_PRESENTED_CAPABILITY_BYTES` (sidecar mode
 
 ## 5. Dependencies and overlaps
 
+- **Dependency chain.** a7a and a7b, then the TLS joint merge (a7c, a7d, a7e, a7f, a7h), then `a8i-1-verified-caller-mtls.md` (it extends the listener a7c rewrites), then `a8i-2-subject-proof.md`. `a8a-capability-by-reference.md` compiles against a8i-1 alone but its proof tests need a8i-2, so it merges after a8i-2, alone. `a8h-sidecar-evaluate-auth.md` is independent and already released. Then `pq/a8a-joint` (a8a-2, a8a-3a to 3d) branches from `main` and merges as one. `a8a-5-envoy-ext-authz-capability-header.md` merges alone any time after a8a. `a8a-4-capability-lambda-extension.md` has no dependency.
 - **Joint merge (ruled 2026-12-11).** `a8a-2` and the four `a8a-3` cards land in one merge. Each is written and reviewed on its own branch (`pq/a8a-2`, `pq/a8a-3a` to `pq/a8a-3d`), stacked on the joint branch `pq/a8a-joint`, which branches from `main` after `pq/a8h`, the a8i branch and `pq/a8a` have merged. Only the joint branch merges to `main`, and only when every language suite named in the five cards is green on it. The reason: once `a8a-2` lands the sidecar and the direct proxy accept only handles, so every SDK, driver and example that still sends a token fails until its `a8a-3` card lands.
 - `a8h-sidecar-evaluate-auth.md`, `a8i-1-verified-caller-mtls.md` and `a8i-2-subject-proof.md` (WS4) must merge first.
 - `a8a-capability-by-reference.md` must merge first (it adds `CapabilityHandleRegistry`, `CAPABILITY_PRESENT_PATH`, `HttpAuthority::present_capability`).
@@ -155,9 +163,11 @@ Add in `crates/products/chio-api-protect/src/proxy/tests.rs` (or a new `src/prox
 - `sidecar_present_refuses_every_caller_when_no_evaluate_token_is_configured`
 - `sidecar_present_accepts_evaluate_credential_with_verified_source`
 - `sidecar_present_binds_subject_proof_from_caller_proof_field`
+- `sidecar_present_binds_subject_proof_from_caller_proof_handle` (handle from `POST /chio/proofs/present`; a second presentation with the same handle is `401`)
+- `sidecar_present_refuses_both_proof_carriers`
 - `sidecar_present_ignores_verified_fields_in_envelope_caller`
 - `sidecar_present_refuses_proof_bound_to_another_path`
-- `sidecar_present_refuses_proof_when_capability_bytes_differ`
+- `sidecar_present_refuses_proof_when_presentation_bytes_differ`
 - `sidecar_present_refuses_replayed_proof`
 - `proxy_present_with_mtls_and_proof_binds_both`
 - `sidecar_present_refuses_envelope_caller_with_no_verified_source`
@@ -202,9 +212,10 @@ Prints two route lines.
 
 ## 9. Unverified
 
+- **Proof carrier.** Taken from a8i-2 as revised on 2026-12-11 ("Present, then reference" and "Sidecar-native routes"). a8i-2 words the sidecar binding as the digest of the bytes of the `capability` member; this card's body has no such member, and the digest here is over `presentation`, the agent's whole body. The two must name the same bytes; raised with the a8i-2 author.
 - The construction sites of `RequestEvaluator` and the full body of `proxy_handler` (`router.rs:150-366`) were not read line by line; the card names the functions that touch the capability, found by `git grep` for their names.
 - The a8i cards were read at their consumer interface blocks and section 3 of a8i-2; they were not on `origin/main` when this card was written. How a8i-2 names its evidence constructor (`CallerEvidence::new(tls_peer, proof, request)` in its section 3) is as written there.
-- `SidecarCapabilityPresentRequest.capability` must be byte-identical to the body the agent posted, or the proof's `body_sha256` will not match. A JSON string round trip preserves the bytes only if the relay does not re-encode the token; cards 3a to 3d say so, and `sidecar_present_refuses_proof_when_capability_bytes_differ` checks it here.
+- `SidecarCapabilityPresentRequest.presentation` must be byte-identical to the body the agent posted, or the proof's `body_sha256` will not match. A JSON string round trip preserves the bytes only if the relay does not re-encode the token; cards 3a to 3d say so, and `sidecar_present_refuses_proof_when_presentation_bytes_differ` checks it here.
 - Whether the crate's `README.md` or `ARCHITECTURE.md` mention the capability header (no hit for the header name in a search of `crates/products/chio-api-protect` other than source and tests).
 - The execution nonce header transport is deleted by `a8g-execution-nonce-by-reference.md`, not by this card.
 - `docs/protocols/AGENT-FRAMEWORK-INTEGRATION.md:253` uses `chio_capability` as a Python attribute name, not the query parameter; left alone.

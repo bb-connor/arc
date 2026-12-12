@@ -10,7 +10,7 @@ The last change on `project/pq-cutover` before its pull request to main. When it
 
 ## 2. Branch
 
-`pq/w9-teardown`, from `project/pq-cutover`, after waves 1 to 8, the contracts branch merge and the other wave 9 cards (spec, docs, threat model, gate promotion) have merged, and after the latest main has been merged into `project/pq-cutover`. It merges into `project/pq-cutover` and is the last commit there.
+`pq/w9-teardown`, from `project/pq-cutover`, after waves 1 to 8, the contracts branch merge and the other wave 9 cards (spec, docs, threat model, gate promotion) have merged, and after the final merge of main into `project/pq-cutover`, which by lead ruling happens before the gate-promotion card (`w9a-gate-promotion.md`) starts. This card does not merge main. The lock freeze (master plan section 6 named gate) is already in force when this card starts: it began with w9a. It merges into `project/pq-cutover` and is the last commit there.
 
 ## 3. Files and crates
 
@@ -34,6 +34,9 @@ python3 scripts/check-pq-cutover-frontier.py complete
 - `scripts/check-pq-cutover-frontier.py`
 - `scripts/tests/check-pq-cutover-frontier.test.py`
 - `scripts/pq-cutover-ignore-baseline.tsv`
+- `.github/workflows/pq-gates.yml` (card A5's advisory workflow, switched to enforce mode by w9a so the gates kept running on the cutover branch; on main the same gates are in required CI through `ci.yml`, so it goes)
+
+With the last deletion, remove the line `".github/workflows/pq-gates.yml",` from `GATE_FILES` in `scripts/pq_gate_common.py`. That is the only edit to an A5 script in this card.
 
 ### 3.3 Re-enable workflows
 
@@ -44,6 +47,12 @@ Remove every line that carries the comment `# pq-cutover: removed in wave 9` in 
 - eight entries, `- '!project/pq-cutover'` and `- '!project/pq-contracts'` in each of four files, under `push: branches:` in `chio-arena-determinism.yml`, `chio-replay-gate.yml`, `chio-tee-image.yml`, `chio-tee-fips.yml`.
 
 After the edit, each of the 32 files must differ from main only by changes that some other cutover card made on purpose. For a file no cutover card touched, `git diff origin/main -- <file>` prints nothing.
+
+### 3.3a The one expected contract failure on the cutover branch
+
+From W0 until this card, `python3 scripts/check-security-ci-contract.py` fails on the cutover branch in exactly one place because of W0: `validate_nonce_fips_contract` (line 5792 on main) checks the triggers of `chio-tee-fips.yml`, and W0 added the marked filter lines to that workflow. (The `Cargo.lock` pin is a separate, known mismatch that 3.4 fixes.)
+
+Before removing the marked lines, run the contract and record its output in the pull request. After 3.3 and 3.4, run it again: it must exit 0. Any contract failure other than the `chio-tee-fips.yml` trigger check and the lock pin, before or after, is a real finding. Stop and report it; do not edit the contract or a workflow to clear it.
 
 ### 3.4 Re-pin the lockfile hashes
 
@@ -77,7 +86,7 @@ This card is the stated exception to "only the wave-8 worker regenerates baselin
 - In the 32 workflow files: anything except the marked lines.
 - `.kani/harnesses.toml`, `deny.toml`, `ci.yml`.
 - In `scripts/check-security-ci-contract.py` and `Dockerfile.security-evidence-runner`: anything except the digests named in 3.4.
-- `pq-gates.yml` and the A5 scripts; the gate-promotion card owns them.
+- The A5 gate scripts, allowlists and `deny.toml`, except the one `GATE_FILES` line named in 3.2. Before deleting `pq-gates.yml`, its last run on `project/pq-cutover` must be green in enforce mode; if it is red, stop and report.
 
 ## 7. Tests
 
@@ -93,9 +102,10 @@ After the edits, on the build machine from the repo root:
 
 ```
 git grep -n 'pq-cutover' -- .github scripts ci-gates crates sdks tests xtask formal fuzz bench examples
-git ls-files .github/workflows/pq-cutover-frontier.yml ci-gates/pq-cutover-frontier.toml scripts/check-pq-cutover-frontier.py scripts/tests/check-pq-cutover-frontier.test.py scripts/pq-cutover-ignore-baseline.tsv
+git ls-files .github/workflows/pq-cutover-frontier.yml ci-gates/pq-cutover-frontier.toml scripts/check-pq-cutover-frontier.py scripts/tests/check-pq-cutover-frontier.test.py scripts/pq-cutover-ignore-baseline.tsv .github/workflows/pq-gates.yml
+git grep -n 'pq-gates' -- scripts .github
 ```
-Expected: both print nothing.
+Expected: all three print nothing.
 
 ```
 sha256sum Cargo.lock rust-toolchain.toml
@@ -124,7 +134,9 @@ Then the pull request from `project/pq-cutover` to main is opened, and the defin
 
 ## 9. Unverified
 
-- Nothing was built or run. The five files in 3.2 and the marked lines in 3.3 do not exist yet; they are specified by the W0 card.
+- Nothing was built or run.
+- That `validate_nonce_fips_contract` is the only contract check W0's filters trip. This is the lead's report from the W0 branch (PR #2066); the function exists on main at `scripts/check-security-ci-contract.py:5792`, and its behaviour on the cutover branch was not run here.
+- The five frontier files in 3.2 and the marked lines in 3.3 do not exist yet; they are specified by the W0 card.
 - Whether workflows without `workflow_dispatch` and without a matching path in the teardown diff can be exercised before the pull request to main. If not, they first run there.
 - Whether any check that runs in `ci.yml` pins workflow content that another cutover card changed on the branch. This card restores only W0's lines.
 - Whether `cargo xtask gen proof-coverage` has inputs other than the lockfile and the `.rs` file list that the cutover changes (for example harness names in `.kani/harnesses.toml`), which would need their own review rather than a mechanical regeneration.

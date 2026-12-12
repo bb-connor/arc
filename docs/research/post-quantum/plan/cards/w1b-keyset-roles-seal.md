@@ -43,7 +43,7 @@ pub enum AuthorityRole {          // closed: no non-exhaustive attribute
     KeyLogOperator, KeyLogAuditor, KeyLogWitness, KeyLogTimeAnchor, Recovery, Manifest,
     GuardModule, CaptureFrame, Swarm, StopRoot, ClusterPeer, Subject,
     QuorumMember, EpochAnchor, SlotAnchor, TransportAuth, FederationIdentity, DirectoryIssuer,
-    ReleaseBuilder,
+    ReleaseBuilder, GovernanceAuthority, OperatorConfig,
     ExemptJws, ExemptDsse,
 }
 
@@ -133,9 +133,11 @@ The enum is closed and has no non-exhaustive attribute. `RootSeal` is not a role
 
 | Role | May sign | Source |
 |---|---|---|
-| `Receipt` | `chio.receipt.v1`; child request receipt; receipt lineage statement; session anchor; signed admission terminal projection; channel terminal outcome commitment; session compliance certificate; factor assignment acknowledgement and not-applied | WS2 1-4, 6, 9, 10, 33 |
+| `Receipt` | `chio.receipt.v1`; child request receipt; receipt lineage statement; session anchor; signed admission terminal projection; channel terminal outcome commitment; session compliance certificate; factor assignment acknowledgement and not-applied; `chio.evidence_export_commitment.v1` [R]; `chio.compliance.certificate.v1` [R] (`crates/protocol/chio-acp-proxy/src/compliance.rs:339, 512` [V]; the verifier requires the signer to be the kernel key that signed the session receipts, `:599-610`) | WS2 1-4, 6, 9, 10, 33; chio-lead ruling 2026-12-12 |
 | `Dispatch` | `chio.execution_nonce.v1`, `chio.operation_execution_nonce.v1`, `chio.caller-dispatch-authorization.v1` [X] | WS2 5, 7; master plan 3.1 |
 | `Capability` | capability token (`CHIO_CAPABILITY_SCHEMA`); aggregate budget root and cumulative approval root bindings; threshold approval proposal; authority lifecycle transition and snapshot envelope; budget snapshot anchor commitment; `chio.cluster-budget-anchor-signature.v1` [R]; the federation capability lease `chio.capability-lease.v1` (`crates/trust/chio-governance/src/lease.rs:7` [V]) | WS2 11, 13, 15, 31 |
+| `GovernanceAuthority` | `chio.governance-receipt.v1` (`crates/trust/chio-governance/src/authorization.rs:7` [V]) and nothing else. It is its own role because under `Capability` the holder of a lease key could approve its own destructive step | chio-lead ruling CR-1, 2026-12-12 |
+| `OperatorConfig` | the six operator configuration ids [R]: `chio.runtime.verifier-trust-bundle.v1`, `chio.runtime.pheromone-policy.v1`, `chio.runtime.peer-weights.v1`, `chio.pheromone.query-report.v1` (signed at `crates/products/chio-cli/src/cli/chio/dispatch/runtime/signing.rs:7-80` [V]), `chio.mcp.cage-launch-policy.v1` (`crates/products/chio-cli/src/cli/mcp/cage_policy.rs:499-511` [V]) and `chio.root-policy.v1` (`src/root_authority/root_policy.rs:24, 480-490` [V]). It is its own role because a kernel's hot key must not sign the configuration that checks that key. The role keeps every other role's key out; it does not tell the three operator keys apart. Each verifier keeps its own pin for that: `trusted_verifier_keys`, the cage policy trust root, and the pinned root policy key | chio-lead ruling CR-3, 2026-12-12 |
 | `Checkpoint` | `chio.checkpoint_statement.v1` | WS2 16 |
 | `ActiveResponse` | active-response admission and artifact | WS2 19 |
 | `FindingPool` | finding-pool mutation receipt; pool allocation | WS2 20 |
@@ -151,12 +153,12 @@ The enum is closed and has no non-exhaustive attribute. `RootSeal` is not a role
 | `CaptureFrame` | `chio.tee-capture-frame.v1` | WS2 30 |
 | `StopRoot` | stop operator config | WS2 18 |
 | `ClusterPeer` | `chio.cluster.peer-signature.v1` [R]; signer readiness probe | WS2 34 |
-| `Subject` | delegation link; `chio.dpop_proof.v1` [R]; governed approval token; `chio.caller-delivery-report.v1` [X]; config approval; every artifact a party signs with its own identity key, which covers the economy families `chio.finding.*`, `chio.commerce.*`, `chio.clearing.*`, `chio.channel.*`, `chio.fiscal.*`, `chio.fincred.*`, `chio.outcome.*`, `chio.risk.*`, `chio.factor.*`, `chio.credit.*`, `chio.transaction.*` (about 110 ids [R]) **[assumed]** | WS2 8, 12, 14, 17, 18; the economy rows are [assumed]: not read from code, re-derived at the freeze |
+| `Subject` | delegation link; `chio.dpop_proof.v1` [R]; governed approval token; `chio.caller-delivery-report.v1` [X]; config approval; the holder-signed passport presentation responses `chio.agent-passport-presentation-response.v1` and `chio.financial-agent-passport-presentation-response.v1` [R] (`crates/trust/chio-credentials/src/presentation.rs:21-22` [V]); `chio.passport-verifier-policy.v1` [R] (`crates/trust/chio-credentials/src/registry.rs:1-38` [V]; card a8q pins its signer in the registry path); `chio.certify.check.v1` [R] (`crates/platform/chio-control-plane/src/certify/artifact.rs:282-296` [V]); the vendor co-signatures on `chio.workflow-receipt.v1` [R], which carries no kernel signature after the cutover; every artifact a party signs with its own identity key, which covers the economy families `chio.finding.*` (other than the six `chio.finding.effect.*` tags below), `chio.commerce.*`, `chio.clearing.*`, `chio.channel.*`, `chio.fiscal.*`, `chio.fincred.*`, `chio.outcome.*`, `chio.risk.*`, `chio.factor.*`, `chio.credit.*`, `chio.transaction.*` (about 110 ids [R]) **[assumed]** | WS2 8, 12, 14, 17, 18; chio-lead rulings 2026-12-12 (passport ids; certify check; CR-2 workflow receipt); the economy rows are [assumed]: not read from code, re-derived at the freeze |
 | `QuorumMember` | `chio.quorum.authorization.v1` (one member's signature inside a quorum certificate), `chio.quorum.roster-acceptance.v1` (the member's consent to a roster). No existing role covers it: member keys are roster keys, distinct from every kernel key | `ws3-federation-threshold.md` lines 100-109, 160, 399 |
 | `EpochAnchor` | `chio.quorum.epoch-checkpoint.v1`. Separate from `SlotAnchor`, as main pins them today (`FrostArtifactTrustStore` roles): one role would let a slot-anchor key present an old roster as current | `ws3-federation-threshold.md` lines 29, 181, 399; chio-lead ruling |
 | `SlotAnchor` | `chio.quorum.authorization-slot-checkpoint.v1` | same |
 | `TransportAuth` | `chio.federation.transport.peer-auth.v1` (`PeerAuthV1`). Not `ClusterPeer`: WS3 gives each directory entry a dedicated `transport_auth_key` so that no other key is online per connection (line 277); `ClusterPeer` signs control-plane requests between cluster nodes. Other wrapper-signed transport proofs join this role when their owner names them; WS4's file names none | `ws3-federation-threshold.md` lines 268, 277, 399 |
-| `FederationIdentity` | the organisation's federation identity key: `chio.federation-kernel-handshake.v1`, `chio.iroh.transport-endorsement.v1` [kernel author's read]. `chio.bilateral.dsse-cosigning.v1` is a message tag, not a signed id; the signatures inside it are DSSE PAE and belong to `ExemptDsse` | chio-lead ruling 2026-12-12 |
+| `FederationIdentity` | the organisation's federation identity key: `chio.federation-kernel-handshake.v1`, `chio.iroh.transport-endorsement.v1` [kernel author's read]. `chio.bilateral.dsse-cosigning.v1` is a message tag, not a signed id; the signatures inside it are DSSE PAE and belong to `ExemptDsse`. Also `chio.federation-open-admission-policy.v1` [R] (verified at `crates/platform/chio-control-plane/src/federation_policy.rs:180-194` [V]) and `chio.federation-policy.v1` [R] (signed at `crates/platform/chio-control-plane/src/evidence_export.rs:413-468`, verified at `crates/tooling/chio-bundle-verify/src/federation.rs:11-30` [V]). On main neither verifier pins the signer; card a8q adds the pin | chio-lead rulings 2026-12-12 |
 | `DirectoryIssuer` | `chio.federation.transport.iroh.peer-directory-bundle.v1` [X] | chio-lead ruling 2026-12-12 |
 | `ReleaseBuilder` | `chio.release-manifest.v1`, wrapper v2. Not `Manifest`: that key signs a tool manifest (`chio.manifest.v1`); the builder key is a KMS key that only the tagged release workflow can use, and it is never a co-signer key (WS6 confirmed) | `ws6-third-party-boundary.md` line 140 |
 | `ExemptJws` | exempt format `JwsSigningInput` only | master plan section 3; steward ruling |
@@ -166,6 +168,14 @@ The enum is closed and has no non-exhaustive attribute. `RootSeal` is not a role
 
 The four ids `chio.key-log.audit-response.v1`, `chio.key-log.audit-ipc-response.v1`, `chio.key-log.witness-response.v1` and `chio.key-log.witness-ipc-response.v1` are unsigned envelope tags, not in the core registry: no row, and not on the freeze list.
 
+Also unsigned tags with no row, by chio-lead ruling 2026-12-12: the six `chio.finding.effect.*` ids (`fee`, `seller-impair`, `challenge-bond`, `root-intent`, `retraction`, `anchor-evidence`), `chio.evidence_export_manifest.v1`, and every `chio.certify.*` id other than `chio.certify.check.v1` (`registry`, `discovery-network`, `discovery-metadata`, `search`, `transparency`, `consume`). Nothing signs a wrapper under these ids, so every `RoleSigner` refuses them. Model cards are a cosign bundle (`crates/trust/chio-weights/src/bundle.rs:57-71`), a third-party boundary item and not a wrapper artifact: no row.
+
+Refused by ruling, with no row: `chio.portable-agent-passport.v1` (verified against pinned authority keys in `chio-kernel-core`, no signer outside tests on main) and `chio.enterprise.evidence-export-bundle.v1` (no production signer on main).
+
+Deleted by ruling: the four federation export ids `chio.federation-activation-exchange.v1`, `chio.federation-qualification-matrix.v1`, `chio.federation-quorum-report.v1` and `chio.federation-reputation-clearing.v1` have no signer and no caller outside `crates/trust/chio-federation/src/tests.rs`. The cutover wave that owns `chio-federation` deletes the types, their registry entries and their spec and doc files. In this card they have no row.
+
+**Workflow receipt (CR-2).** On main `chio.workflow-receipt.v1` is signed by the kernel and co-signed by vendors, which would give one id two roles. By ruling the kernel signature is removed: only vendor co-signatures remain, under `Subject`. Removing the kernel signature and the `workflow.kernel_signature` verifier report is a separate kernel card, not this one.
+
 Not roles, by ruling:
 
 - **PKI.** `chio-pki` signs X.509 `TBSCertificate` bytes through rcgen and aws-lc with its own key type. That is neither a wrapper nor an exempt format and never goes through `Signer`.
@@ -173,7 +183,7 @@ Not roles, by ruling:
 
 The five `chio.quorum.*` and `chio.federation.transport.*` ids, `chio.release-manifest.v1` and `chio.key-log.key-authorization.v1` are not registered on main; `chio.frost.*` is [R]. This card adds the seven ids to the registry with no generated-schema entry (`(id, None)` rows in a new `src/signed_artifact/schema_specs/pq_cutover.rs`, wired into `SCHEMA_GROUPS`), so the role rows pass `role_rows_name_registered_schema_ids_only`. Removing `chio.frost.*` is WS3's wave.
 
-Registered ids with no row yet (the freeze assigns them; until then every `RoleSigner` refuses them): `chio.anchor_batch.v1`, `chio.anchor-inclusion-proof.v1`, `chio.anchor-proof-bundle.v1`, the five `chio.frost.*` ids (deleted by WS3, never assigned), the three inferred kernel rows (evidence-export bundle, certify records, finding-market effects), `chio.governance-receipt.v1` (`crates/trust/chio-governance/src/authorization.rs:7` [V]), `chio.federation-activation-exchange.v1`, `chio.federation-open-admission-policy.v1`, `chio.federation-qualification-matrix.v1`, `chio.federation-quorum-report.v1`, `chio.federation-reputation-clearing.v1`, `chio.federation-policy.v1`, `chio.passkey-capability.v1`, `chio.attestation-verification.v1`, `chio.sd.presentation.v1`, and the families `chio.trust.*` (other than the two above), `chio.disclosure.*`, `chio.transparency.*`, `chio.policy.*`, `chio.runtime.*`, `chio.enterprise.*`, `chio.agent-web.*`, `chio.proof-room.*`, `chio.proof.*`, `chio.workflow.*`, `chio.guard.decision.v1`, `chio.capability.proof.v1`, `chio.request.digest.v1`, `chio.response.digest.v1`, `chio.crypto.verification-context.v1`, `chio.lineage.signed-subgraph.v1`, `chio.bbs-projection.manifest.v1`, `chio.attest.selective-disclosure-proof.v1`, the web3 settlement ids and the pheromone ids. **Owner:** WS2 with WS1, the body-freeze owners, read the callers of every id on this list, the governance receipt, the six federation ids and the three inferred kernel rows included, and assign or delete each before the body freeze. Until then they stay refused.
+Registered ids with no row yet (the freeze assigns them; until then every `RoleSigner` refuses them): `chio.anchor_batch.v1`, `chio.anchor-inclusion-proof.v1`, `chio.anchor-proof-bundle.v1`, the five `chio.frost.*` ids (deleted by WS3, never assigned), `chio.passkey-capability.v1`, `chio.attestation-verification.v1`, `chio.sd.presentation.v1`, and the families `chio.trust.*` (other than the two above), `chio.disclosure.*`, `chio.transparency.*`, `chio.policy.*`, `chio.runtime.*` (other than the three `OperatorConfig` ids), `chio.enterprise.*`, `chio.agent-web.*`, `chio.proof-room.*`, `chio.proof.*`, `chio.workflow.*` (the two preflight ids; `chio.workflow-receipt.v1` has a row), `chio.guard.decision.v1`, `chio.capability.proof.v1`, `chio.request.digest.v1`, `chio.response.digest.v1`, `chio.crypto.verification-context.v1`, `chio.lineage.signed-subgraph.v1`, `chio.bbs-projection.manifest.v1`, `chio.attest.selective-disclosure-proof.v1`, the web3 settlement ids and the pheromone ids other than `chio.pheromone.query-report.v1`. **Owner:** WS2 with WS1, the body-freeze owners, read the callers of every id on this list, and assign or delete each before the body freeze. Until then they stay refused.
 
 ## 4. Plan corrections that apply
 
@@ -181,7 +191,7 @@ Registered ids with no row yet (the freeze assigns them; until then every `RoleS
 - Section 12, row `ws2-kernel-authorities.md`: `RootSeal` is not an `AuthorityRole` (the WS2 enum at its line 42 lists it; it is left out here). No `kind` member.
 - Section 12, row `ws1-core-suite.md`: no `RootSealBody`, no `chio.root-seal.v1`, no `RootKeypair`, no `chio.kem-key-binding.v1`; seals are signed by OpenSSL.
 - Section 3, "Exempt formats": a key enrolled for an exempt format is refused for every wrapper schema, and the reverse. `ExemptJws` and `ExemptDsse` implement that.
-- Steward and chio-lead rulings, 2026-12-11 and 2026-12-12: the enum is closed and frozen at 28 roles (section 3.4); a further role finding is a change request to chio-lead, not an edit; two exempt roles, not one per user; `QuorumMember`, `EpochAnchor`, `SlotAnchor`, `TransportAuth`, `FederationIdentity`, `DirectoryIssuer`, `ReleaseBuilder`, `KeyLogAuditor` and `KeyLogTimeAnchor` are added to the WS2 list; no `RootSeal`; no PKI role, because certificate signing never goes through `Signer`; cold-root statements are seals, not roles; two any-role schema ids exist, not roles; an exact duplicate entry in a `KeySet` is refused.
+- Steward and chio-lead rulings, 2026-12-11 and 2026-12-12: the enum is closed and frozen at 30 roles (section 3.4; 28 on 2026-12-12, then `GovernanceAuthority` by change request CR-1 and `OperatorConfig` by CR-3 the same day); a further role finding is a change request to chio-lead, not an edit; two exempt roles, not one per user; `QuorumMember`, `EpochAnchor`, `SlotAnchor`, `TransportAuth`, `FederationIdentity`, `DirectoryIssuer`, `ReleaseBuilder`, `KeyLogAuditor`, `KeyLogTimeAnchor`, `GovernanceAuthority` and `OperatorConfig` are added to the WS2 list; no `RootSeal`; no PKI role, because certificate signing never goes through `Signer`; cold-root statements are seals, not roles; two any-role schema ids exist, not roles; an exact duplicate entry in a `KeySet` is refused.
 - A0 ruling: seal verification in wasm has a budget of 3 ms; the differential lane measures it, this card does not gate on it.
 - Section 3, "Key identity": two different keys for one id reject the whole set.
 - Section 5.1, sealer rule: every seal is verified before release. `verify_seal` is the function a sealer and a verifier both call.
@@ -235,6 +245,17 @@ Registered ids with no row yet (the freeze assigns them; until then every `RoleS
 - `every_wrapper_role_signs_the_keyring_artifact_signature`, `exempt_roles_refuse_the_keyring_artifact_signature`
 - `any_role_set_has_exactly_two_schemas_and_no_table_row` (length pinned at 2, both ids named)
 - `own_custody_key_authorization_refuses_another_keys_id`, `own_custody_artifact_signature_refuses_another_keys_id`, `own_custody_helper_refuses_a_schema_outside_the_set`
+- `capability_refuses_the_governance_receipt_and_governance_authority_refuses_capability_schemas` (both directions; `GovernanceAuthority` also refuses `chio.capability-lease.v1`)
+- `governance_authority_signs_only_the_governance_receipt`
+- `operator_config_signs_exactly_its_six_schemas`
+- `capability_and_receipt_roles_refuse_each_operator_config_schema` (loops over all six ids for both roles)
+- `operator_config_refuses_the_receipt_schema` (`chio.receipt.v1`)
+- `federation_identity_signs_the_two_federation_policy_schemas`
+- `subject_signs_passport_presentation_responses_and_verifier_policy`
+- `portable_agent_passport_and_evidence_export_bundle_have_no_role`
+- `receipt_role_signs_export_commitment_and_compliance_certificate`
+- `subject_signs_certify_check_and_workflow_receipt_and_receipt_role_refuses_the_workflow_receipt`
+- `unsigned_tags_from_the_freeze_read_have_no_role` (the six finding-effect ids, the export manifest id, the six other certify ids)
 - `key_log_time_anchor_signs_only_its_schema`, `directory_issuer_signs_only_its_schema`, `directory_issuer_and_federation_identity_refuse_each_others_schema`
 - `unsigned_envelope_tags_have_no_role` (the four response ids)
 - `role_table_matches_the_card` (pins the count of rows per role, so a row cannot move between roles unnoticed)
@@ -282,7 +303,7 @@ git grep -niE 'rcgen|TBSCertificate|tbs_certificate|sign_certificate|certificate
 
 Must print exactly one new marker line: `git grep -n 'pq-cutover-freeze: role assignment' HEAD -- crates/core/chio-core-types`.
 
-`AuthorityRole` has 28 variants: `authority_role_serde_names_are_snake_case_and_unknown_names_fail` lists all 28 names and fails on a count mismatch.
+`AuthorityRole` has 30 variants: `authority_role_serde_names_are_snake_case_and_unknown_names_fail` lists all 30 names and fails on a count mismatch.
 
 The cutover frontier workflow is green for `chio-core-types`.
 
@@ -290,7 +311,7 @@ The cutover frontier workflow is green for `chio-core-types`.
 
 - Nothing was compiled.
 - The `slh-dsa` 0.2.0 verify call for SHA2-256s with an empty context, its error type, and whether it builds `no_std` for wasm32 without `alloc`-only caveats. A0 measured verification on native and wasm32 but did not record the `no_std` flags.
-- The role table in 3.4. The WS2 rows were copied from its table, not re-derived from code. Ids tagged [X] were found by grep in their own crates; whether each is in the core registry was not checked. The assignment of the economy families to `Subject` is an assumption that WS4 or the economy owner must confirm row by row. The ids with no row are refused by every `RoleSigner` until the freeze.
+- The role table in 3.4. The WS2 rows were copied from its table, not re-derived from code. Ids tagged [X] were found by grep in their own crates; whether each is in the core registry was not checked. The assignment of the economy families to `Subject` is an assumption that WS4 or the economy owner must confirm row by row. The ids with no row are refused by every `RoleSigner` until the freeze. The rows and unsigned-tag statements added by the 2026-12-12 rulings for the governance receipt, the workflow receipt, the export commitment and manifest and the finding-effect ids rest on the WS2 author's code read; this card's author read only the compliance certificate and certify check signers.
 - The certificate grep in section 8 prints nothing on main today [V]. The plain word `x509` does appear in the crate as data (generated wire types, workload identity), so it is not in the pattern.
 - Whether the master plan 5.3 change to the roster chain adds a wrapper-signed statement that needs a role. WS3 file as written needs none beyond the rows above.
 - Whether a `KeySet` should refuse an exact duplicate entry or accept it. This card refuses, on the fail-closed rule.
@@ -300,5 +321,5 @@ The cutover frontier workflow is green for `chio-core-types`.
 ## 10. Release notes (steward, 2026-12-11)
 
 - Released early by chio-lead's instruction. Branch `pq/w1b` from `pq/w1a` as soon as W1a's public API in its section 3.1 compiles; do not wait for W1a to be finished.
-- The role enum is closed and frozen at 28 (chio-lead, 2026-12-12). Sections 3.1, 3.4 and 7 carry the final list; `role.rs` and `roles.rs` may be written.
+- The role enum is closed and frozen at 30 (chio-lead, 2026-12-12: 28, then `GovernanceAuthority` by CR-1 and `OperatorConfig` by CR-3). Sections 3.1, 3.4 and 7 carry the final list; `role.rs` and `roles.rs` may be written.
 - Whether the lockfile pins in `cards/README.md` are re-pinned on each cutover PR or once before the merge to main is decided by card w0 (cutover frontier). Until that card exists, re-pin on the lane as on main.

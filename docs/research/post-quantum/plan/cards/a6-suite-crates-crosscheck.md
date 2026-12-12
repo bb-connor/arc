@@ -175,3 +175,27 @@ The vendored vectors total under 20 MB (`du -sk crates/tooling/chio-pq-crosschec
 - Which duplicate-version rows `cargo deny` will ask for.
 - A wasm32 test run. This card only compiles the tests for wasm32; running them needs a runner, which is the cutover's differential lane (master plan section 8).
 - The full reference digests for the KAT test; only their first and last eight hex characters are in `a0-results.md`.
+
+## Card corrections found by the worker (2026-12-12), all accepted
+
+1. The `fips205` 0.5.0 feature is `slh-dsa-sha2-256s` (hyphens). `slh_dsa_sha2_256s` is the module name.
+2. The aws-lc evidence path in this card does not exist. In the vendored fork ML-DSA is in `third_party/aws-lc-rs-chio/src/pqdsa/{key_pair,signature}.rs` and is exported from stable `aws_lc_rs::signature` (`PqdsaKeyPair`, `ML_DSA_87`, `ML_DSA_87_SIGNING`); no `unstable` feature is needed. Empty context only still holds.
+3. `AcvpFile` needs `is_sample: bool` (every upstream file has `isSample`).
+4. `WycheproofCase`: `msg` is optional, and `mu` and `rnd` are optional members. 17 cases flagged `Internal` carry `mu` and no `msg`; 1 case flagged `Randomized` carries `rnd`. `ml-dsa` runs the `mu` cases through `sign_mu_deterministic`, which is KAT code only.
+5. The trimmed ACVP sigGen files keep a non-deterministic external/pure group (15 ML-DSA-87 cases with `rnd`, 7 SLH-DSA cases with `additionalRandomness`). Two tests cover them: `acvp_siggen_mldsa87_supplied_rnd` and `acvp_siggen_slhdsa_sha2_256s_supplied_randomness`. "0 skipped" stays the rule.
+6. New transitive crates are `shake` 0.1.0, `keccak` 0.2.3 and `sponge-cursor` 0.1.0; `ctutils` moves from 0.4.2 to at least 0.4.7, possibly with `cmov`. The lane's cargo-vet output is the authority.
+7. wasm32 needs a target-only dev-dependency `getrandom = { version = "0.2", features = ["js"] }`, as `chio-core-types` has.
+8. `scripts/check-review-slices.py` needs `crates/tooling/chio-pq-crosscheck/**` classified.
+9. The opt-level overrides also cover `keccak`, `shake`, `hybrid-array` and `sponge-cursor`.
+Resolved: Wycheproof `testvectors_v1` has no SLH-DSA file at commit c0cfeee065.
+
+## KAT digests reported on `pq/a6` at 570a274a3e (2026-12-12)
+
+Reported by the worker before the lane build; final only when the lane run confirms them. Seed `000102..1f`, pinned in `tests/kat_signer.rs`. KAT signer: `fips204` `try_sign_with_seed(&[0; 32], msg, &[])`.
+
+| Item | SHA-256 |
+|---|---|
+| Public key (2,592 bytes) | `91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd` |
+| Signature over `"chio.signing-wrapper.v2\0"` followed by 128 bytes of `0x42` | `aecdf4549bc0e7e1fe9940d84092c9706074bb564f0513f9c42dd3c012b5bfdd` |
+| Signature over bytes `0x00..0x97` (152 bytes) | `c1d0438da85b129fbfbf8ad77b32f1d255696a863ffc126aa7503715255797a7` |
+| Negative pin: `Sign_internal` over message 1 with `rnd` = 0 (the old `pq-kat` shape), which all three verifiers must refuse | `96982b9b20ebf3955c4fc2df4811da592fa24f8318a491122fd7f31659bb6787` |

@@ -59,3 +59,32 @@ Found by chio-docs while writing the spec. Master plan 5.2 puts `disclosure { pr
 Code read 2026-12-12 (card author, origin/main, read not run): tool receipts commit nothing; every body field including call parameters is in the clear; `ReceiptCommitment` and `open_commitments` have no caller outside `chio-core-types` and the salt table has no writer. The kernel never issues BBS receipts, and in the buyer flow that was read the proof package carries every tool receipt in full. Lead ruling 2026-12-12, conditional on the three unread BBS users (CLI disclosure lineage, `chio-proof-room`, `chio-attest-loopback`) having no verifier that works without the body: BBS is deleted; the planned `disclosure { projection_version, message_count, root }` field and Merkle scheme are NOT added; a presentation is the full signed receipts plus a holder-signed `chio.sd.presentation.v1` statement; spec and docs state that a presentation reveals the whole receipt.
 
 **Owner question (Connor), default applies at the body freeze:** should the kernel carry call parameters and content as salted commitments in the receipt body, using the existing unused commitment code, opened by `chio.receipt-disclosure.v1`? Default if unanswered by the freeze: no, parameters stay in the clear as today.
+
+## Items for the owner to review after the fact (2026-12-12)
+
+- cargo-vet exemption justifications. The repository gate (`.github/workflows/cargo-vet.yml`, `scripts/check-cargo-vet-exemptions.py`) accepts new exemption keys only with a comment starting `cargo-vet-exemption-justification:` from an owner, member or collaborator account. chio-lead decided to post these for the pq PRs under delegated authority, each marked as posted by the lead agent and pending owner review. Expected on PR 2061 (a8e: 59 new keys, count 739 to 786, including p256, p384, p521, rsa 0.10.0, ecdsa, sha1 and md5 reached only through WebAuthn verification, one pre-release, one new major of syn) and PR 2065 (a7a: rustls and rcgen version bumps, count unchanged at the time of writing; recompute once the lockfile is committed).
+
+Selective disclosure, final (lead ruling 2026-12-12 after the last read): the ruling above stands. The only body-less BBS verification on main (CLI disclosure lineage, `chio-proof-room`) is over a fixture's synthetic message list signed with a constant key. Wave 6 addition: the capsule's crypto-context claim becomes the holder-signed statement, and the hidden-predicate feature is removed, not relabelled: its one predicate (`amount_lte_100`) has no range proof behind it, so it is a false claim on main today. chio-docs removes every page and claims entry that presents it as proven now, not at wave 9. Second owner question, no default needed: whether real range proofs are ever wanted.
+
+Withdrawn steward ruling (2026-12-12): "the replay-authority value is returned by the capability present response" cannot work, because the first proof signs the presentation request. Replacement, accepted by chio-lead: required client configuration with no default, also served on an unauthenticated GET.
+
+## Owner questions for after the cutover (collected 2026-12-12)
+
+1. Receipts: commit call parameters and content as salted commitments (real hiding)? Default at the body freeze: no.
+2. Range proofs: is a real hidden-predicate feature wanted? The fixture-only one is removed.
+3. Kubernetes admission: require proof of possession of the subject key? Today anyone who can read a pod can copy the `chio.world/capability-token` annotation onto another pod with matching admission parameters; RBAC on pod read is the only control. Accepted for now by chio-lead with the limit stated in the k8s docs.
+4. A redeeming approval decorator for the Python SDK (the presence-only `chio_approval` decorator is deleted by card a8l as a security fix).
+
+## Rulings of 2026-12-12 on contracts, certify and operator files
+
+- **Bonds settle once** (lead ruling). One LM-OTS-signed settlement carries the whole slash distribution. On main a bond could be impaired several times before release. Listed for the owner as a product behaviour change.
+- **No on-chain operator gate** on `createEscrow` and `lockBond` (lead ruling). The depositor checks the operator through the ML-DSA-signed offer.
+- **Pause blocks creation only** (lead ruling). Release and settlement always work; the remainder is pulled by a separate call.
+- **CR-4 open:** role for `chio.web3-escrow-release-key-offer.v1` and `chio.web3-bond-release-key-offer.v1`. A read of the existing `chio.web3-settlement-*` ids comes first.
+- **Correction:** `ci.yml` on main does build the contracts on pull requests (`scripts/check-web3-contract-parity.sh`, pinned bytecode hashes and gas budgets). Card c6 updates the script and the two standards files before the wave 9 merge.
+- **Certify (a8o):** the consume route uses the pinned check as well as the listing builder (steward ruling, accepted).
+- **Workflow receipt (CR-2):** the format change is body-freeze and cutover work. Card a8p removes the `workflow.kernel_signature` report entry on main now (lead ruling).
+- **Operator-authored files verified through Sigstore bundles** (the Bedrock IAM principals file is the known one) become `OperatorConfig`-signed artifacts; card a8s after a read of every such file.
+- **LM-OTS store limit:** a whole-volume snapshot restore is not detected; after any restore every issued and unsigned key is abandoned. Stated in the crate README and operator docs.
+
+Added to "Owner questions for after the cutover": (5) bonds settle once; (6) revise, withdraw or archive the paper at `docs/papers/bilateral-receipt-admission/`.

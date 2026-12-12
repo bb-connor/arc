@@ -32,11 +32,25 @@ pub const CAPABILITY_HANDLE_LABEL: &str = "caph1.";
 pub const CAPABILITY_HANDLE_BYTES: usize = 32;
 /// 6 label bytes plus 64 hex characters.
 pub const CAPABILITY_HANDLE_WIRE_LEN: usize = 70;
-pub const DEFAULT_CAPABILITY_HANDLE_TTL_SECS: u64 = 900;
+/// Default and largest handle lifetime.
+pub const MAX_CAPABILITY_HANDLE_TTL_SECS: u64 = 900;
+pub const DEFAULT_CAPABILITY_HANDLE_TTL_SECS: u64 = MAX_CAPABILITY_HANDLE_TTL_SECS;
+/// Smallest lifetime an operator may configure.
+pub const MIN_CAPABILITY_HANDLE_TTL_SECS: u64 = 30;
 pub const DEFAULT_CAPABILITY_HANDLE_CAPACITY: usize = 65_536;
 pub const DEFAULT_CAPABILITY_HANDLES_PER_BINDING: usize = 64;
-/// Largest request body `POST /v1/capabilities/present` accepts.
-pub const MAX_PRESENTED_CAPABILITY_BYTES: usize = crate::input::MAX_CAPABILITY_BYTES;
+/// Largest request body `POST /v1/capabilities/present` accepts: the envelope,
+/// one token of at most `MAX_CAPABILITY_BYTES`, and room for the `keys` table the
+/// cutover adds.
+pub const MAX_PRESENTED_CAPABILITY_BYTES: usize = 2 * crate::input::MAX_CAPABILITY_BYTES;
+
+/// Body of `POST /v1/capabilities/present`.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityPresentationRequest {
+    /// The capability token, as a JSON object.
+    pub capability: serde_json::Value,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CapabilityHandleError {
@@ -107,7 +121,7 @@ impl CapabilityHandleRegistry {
         store: Arc<dyn CapabilityHandleStore>,
         rng: Arc<dyn Rng + Send + Sync>,
         ttl_secs: u64,
-    ) -> Self;
+    ) -> Result<Self, CapabilityHandleError>;
     /// `InMemoryCapabilityHandleStore::default()`, `chio_kernel::rng::OsEntropyRng`, default TTL.
     pub fn in_memory() -> Self;
     /// Stores an already validated token. Callers outside this crate use
@@ -140,16 +154,18 @@ Rules the implementation must follow:
 - **Proof of possession source.** For `SubjectProof` and `MtlsPeerAndSubjectProof`, `present` also requires `subject_key.key() == &capability.subject`; otherwise it returns `Unauthenticated`. a8i-2 separately refuses a proof whose `capability_id` is not the presented token's id. Because the source exists only on a request whose proof a8i-2 verified, and a proof is single use, a handle bound this way needs a fresh proof on every use: a request with the handle and no proof has no such source, so `resolve` returns `Unknown`. On use, the proof's `capability_id` must be the id of the token the handle resolves to (the `capability_id` returned by `present`); pass the caller's proof to `validate_capability_token` the way `prepare` does after a8i-2. This card adds no proof parsing or verification of its own.
 - **mTLS source.** The handle is usable only on a connection whose peer certificate has the bound fingerprint.
 - Consequence that the README and the spec text must state: a deployment with neither mutual TLS nor proof of possession cannot present a capability, and every request that needs one is denied. The sources come only from `authenticate_caller` (a8i-1 for mTLS, a8i-2 for the proof). No default is changed in this card to make presentation easier.
+- **Lifetime (ruled 2026-12-11).** A handle lives for `min(token expiry, configured value)`. An operator can only lower the value: `CapabilityHandleRegistry::new` returns `CapabilityHandleError::InvalidTtl` unless `MIN_CAPABILITY_HANDLE_TTL_SECS <= ttl_secs <= MAX_CAPABILITY_HANDLE_TTL_SECS` (30 to 900). Add the variant `#[error("capability handle lifetime must be 30 to 900 seconds")] InvalidTtl` to `CapabilityHandleError`. `chio-tower` passes the value through its evaluator constructor; `chio-api-protect` takes it from configuration (card 2). There is no way to raise it and no per-request lifetime.
 - `present`: derive the binding, draw the handle, compute `expires_at = min(token_expires_at, now + ttl_secs)`. If `expires_at <= now` return `Unknown`. Insert, then return the wire handle.
 - `resolve`: parse the wire form, hash, `get`, then compare the stored binding with the caller's binding using `subtle::ConstantTimeEq`. A missing record, an expired record and a binding mismatch all return `Unknown`, so the error is not an oracle. A caller with no verified source gets `Unknown` on resolve.
+- **Replay authority (ruled 2026-12-11).** A proof names the deployment's replay authority. It is deployment configuration: a client holds it before its first request, as a required configuration value with no default. The server also serves it without a credential at `GET /v1/proofs/authority` (a8i-2, `PROOF_AUTHORITY_PATH`), and a8i-2 fixes the presentation answer member **`proof_replay_authority`** (type `Option<chio_kernel::dpop::authority::DpopReplayAuthority>`, omitted when the authority has none; value from `HttpAuthority::proof_replay_authority()`, a8i-2 section 3). Add that field to `PresentedCapabilityHandle` with `#[serde(skip_serializing_if = "Option::is_none")]` and fill it in `present_capability`. A client never takes the value for its first proof from this answer: that proof is made before any answer exists. The answer member lets a client check that its configured value equals the server's and stop if it does not.
 - A handle is reusable until it expires. Presenting the same token twice gives two different handles.
 - No `unwrap`, `expect` or `panic!` outside `#[cfg(test)]`. A poisoned mutex maps to `CapabilityHandleError::Store`.
 
 **`src/routes.rs`.** Add next to the other path constants (`EVALUATE_PLAN_PATH` is at line 42):
 
 ```rust
-/// Capability presentation endpoint. The request body is the capability
-/// token JSON; the response is a `PresentedCapabilityHandle`.
+/// Capability presentation endpoint. The request body is a
+/// `CapabilityPresentationRequest`; the response is a `PresentedCapabilityHandle`.
 pub const CAPABILITY_PRESENT_PATH: &str = "/v1/capabilities/present";
 ```
 
@@ -189,6 +205,13 @@ impl HttpAuthority {
 ```
 
 `present_capability` body, in order: reject a caller with no verified source first (`Handle(Unauthenticated)`), read `now` the way `prepare` does (`self.kernel.authority_clock_reading()?.unix_millis().as_secs()`), call the private `validate_capability_token(token_json, self.trusted_capability_issuers(), None, None, now)` (line 1359) and map its error to `Rejected(reason.to_string())`, call the private `presented_capability_revocation(&token, &|id| self.kernel.is_capability_revoked(id)...)` (line 1256) and map `Ok(Some(reason))` to `Rejected` and `Err(reason)` to `Revocation`, then `registry.present(caller, token_json, &token.id, token.expires_at, now)`. `resolve_capability_handle` reads `now` the same way and calls `registry.resolve`.
+
+**Request shape and keys.**
+
+- On `origin/main` a capability reaches `validate_capability_token` (`authority.rs:1359`) as bare token JSON. The token is self-contained: it embeds the issuer key and the subject key, the issuer must be one of the pinned `trusted_issuers` (line 1369), and the signature is checked with the embedded key (`verify_integrity_embedded_key`, line 1373). There is no side table of keys anywhere on this path. A token with an `attenuation_proof` is refused (line 1379), and the delegation chain is read only for revocation by id (line 1261), so no delegation key is needed either.
+- This card makes the presentation body an envelope with one member, `capability`. `present_capability` takes the raw body: it decodes `CapabilityPresentationRequest` with `crate::input::decode(body, MAX_PRESENTED_CAPABILITY_BYTES)`, serializes `capability` with `serde_json::to_string`, and passes that string to `validate_capability_token` (which applies `MAX_CAPABILITY_BYTES` to the token) and to the registry as `token_json`. Its first parameter is therefore the body bytes, `body: &[u8]`, not a token string.
+- Where the keys come from under this card: the issuer key and the subject key from the token itself, the issuer checked against the pinned list; the proof key from the caller's verified source, compared with the token's subject. Nothing else.
+- Why an envelope now: after the cutover a token carries key ids, and the full subject key (and any delegation keys, if the HTTP path ever accepts them) must arrive beside it in the unsigned `keys` side table of master plan section 5 ("Key identity"), re-hashed on load. The cutover adds `keys` to this struct. No wave card names `CapabilityPresentationRequest` yet: `w1b-keyset-roles-seal.md` leaves the place of each `keys` table to the body freeze, and no card in `cards/` lists this struct (checked 2026-12-11). The plan steward assigns it to a wave 3 card; until a card names it, this is an open item, listed in section 9. With the envelope in place that is one new member, not a new body shape, and the proof binding (a digest of the body) is unaffected. Until then `deny_unknown_fields` refuses a body that carries `keys`: a spec sample that sends `{capability, keys}` before the cutover gets `400`.
 
 **`src/lib.rs`.** Add `mod capability_handle;` and re-export every public item listed above, plus `CapabilityPresentError` in the existing `pub use authority::{...}` block (line 44) and `CAPABILITY_PRESENT_PATH` in the existing `pub use routes::{...}` block (line 77).
 
@@ -269,7 +292,7 @@ impl HttpAuthority {
   | `Handle(StoreFull)`, `Handle(Entropy)`, `Handle(Store)`, `Clock`, `Revocation` | 503 | `{"error":"capability_presentation_unavailable"}` |
   | Success | 200 | the serialized `PresentedCapabilityHandle` |
 
-  The rejection reason is logged with `tracing::warn!` and is not echoed in the body. The handle is never logged. The request body is the capability token JSON document itself, with no envelope. Presentation signs no receipt: it performs no protected effect, and every later use of the handle is receipted by the existing path.
+  The rejection reason is logged with `tracing::warn!` and is not echoed in the body. The handle is never logged. The request body is an envelope, `CapabilityPresentationRequest`: `{"capability": <token object>}`. See "Request shape and keys" below. Presentation signs no receipt: it performs no protected effect, and every later use of the handle is receipted by the existing path.
 
 **`src/error.rs`.** Add `CapabilityPresent(String)` to `ChioTowerError` and `impl From<chio_http_core::CapabilityPresentError>`.
 
@@ -279,11 +302,11 @@ impl HttpAuthority {
 
 ### Spec
 
-**`spec/HTTP-SUBSTRATE.md`.** Replace the unsafe-methods bullet at lines 482-484 and add a subsection "6.1 Capability presentation" that states, normatively: the endpoint and method; request body is the token; response fields; the `caph1.` wire form; the handle is 32 random bytes and the server stores only its SHA-256 hash; the handle is valid only for the verified source that presented it (the mTLS peer certificate, or a proof of possession under the capability's subject key, which is then required on every use); a caller with neither MUST be refused; lifetime is the smaller of token expiry and 900 seconds; a content hash, token id or token JSON in `X-Chio-Capability` MUST be denied; a capability MUST NOT be read from a query parameter; the status table above.
+**`spec/HTTP-SUBSTRATE.md`.** Replace the unsafe-methods bullet at lines 482-484 and add a subsection "6.1 Capability presentation" that states, normatively: the endpoint and method; the request body is the envelope `{"capability": <token object>}`, with no other member before the cutover; the size cap; response fields; the `caph1.` wire form; the handle is 32 random bytes and the server stores only its SHA-256 hash; the handle is valid only for the verified source that presented it (the mTLS peer certificate, or a proof of possession under the capability's subject key, which is then required on every use); a caller with neither MUST be refused; lifetime is the smaller of token expiry and 900 seconds; a content hash, token id or token JSON in `X-Chio-Capability` MUST be denied; a capability MUST NOT be read from a query parameter; the status table above.
 
 ## 4. Plan corrections that apply
 
-- Section 5.2, "Capability over HTTP": random 32-byte handle, stored hashed, valid only on the authenticated session or mTLS identity that presented it; a content hash may identify a token and never authorises one; the query fallback at `chio-tower/src/evaluator.rs:331` is deleted.
+- Section 5.2, "Capability over HTTP": random 32-byte handle, stored hashed, valid only for the verified source that presented it. The master plan's words are "authenticated session or mTLS identity"; by ruling of 2026-12-11 that means a verified source from a8i (an mTLS peer certificate, a subject proof, or both) and nothing weaker, so a bearer session never binds (section 3); a content hash may identify a token and never authorises one; the query fallback at `chio-tower/src/evaluator.rs:331` is deleted.
 - Section 12, row `ws5-sdks-spec-vectors.md`: "`X-Chio-Capability` carries a bound random handle, not a content hash." The content-hash design in the workstream file is void.
 - Section 5 hash rule: SHA-256 for identifiers and digests outside the signing wrapper. Both hashes in this card are SHA-256.
 - Section 8 negative vectors: "a content hash presented as a capability handle" is covered by the tests below.
@@ -291,6 +314,7 @@ impl HttpAuthority {
 
 ## 5. Dependencies and overlaps
 
+- **Dependency chain.** a7a and a7b, then the TLS joint merge (a7c, a7d, a7e, a7f, a7h), then `a8i-1-verified-caller-mtls.md` (it extends the listener a7c rewrites), then `a8i-2-subject-proof.md`. `a8a-capability-by-reference.md` compiles against a8i-1 alone but its proof tests need a8i-2, so it merges after a8i-2, alone. `a8h-sidecar-evaluate-auth.md` is independent and already released. Then `pq/a8a-joint` (a8a-2, a8a-3a to 3d) branches from `main` and merges as one. `a8a-5-envoy-ext-authz-capability-header.md` merges alone any time after a8a. `a8a-4-capability-lambda-extension.md` has no dependency.
 - **Merges alone, before the joint merge (ruled 2026-12-11).** This card changes `chio-http-core` (new API only; `HttpAuthorityInput` and `prepare` are unchanged) and `chio-tower` (header carries a handle, query lookup deleted), and rewrites `chio-tower`'s own tests. `main` stays green with it alone: a search of `crates`, `sdks`, `examples`, `deploy` and `docs/sdk` on `origin/main` found no crate, SDK, driver or example that sends a capability to a `chio-tower` service (the only mentions outside the crate are comments, a metrics probe in `crates/products/chio-cli/src/doctor/kernel_runtime.rs`, and one guard name string). The SDKs and examples talk to `chio-api-protect`, which this card does not change. `a8a-2` and the four `a8a-3` cards then land together on `pq/a8a-joint`, which branches from `main` after this card. If the build lane finds a consumer this search missed, this card joins the joint merge: stop and tell the plan steward.
 - `a8i-1-verified-caller-mtls.md` and `a8i-2-subject-proof.md` (WS4) must merge first. a8i-1 defines the type and the mTLS source; a8i-2 adds the proof source, which this card's tests use. `crates/platform/chio-http-core/src/authority.rs` is shared with a8i-2: whichever merges second adds the proof argument at the other's `validate_capability_token` call site.
 - `a8a-2-capability-by-reference-sidecar.md` and `a8a-3-capability-by-reference-sdks.md` build on the `chio-http-core` API added here and must merge after this card.
@@ -337,6 +361,12 @@ Add in `crates/platform/chio-http-core/src/capability_handle.rs` (`#[cfg(test)] 
 - `uppercase_hex_handle_is_malformed`
 - `handle_expires_at_token_expiry_when_sooner_than_ttl`
 - `handle_expires_at_ttl_when_sooner_than_token_expiry`
+- `registry_refuses_ttl_below_30_and_above_900`
+- `registry_accepts_ttl_30_and_900`
+- `presentation_body_is_an_envelope_with_capability`
+- `bare_token_body_is_refused_400`
+- `envelope_with_keys_member_is_refused_400`
+- `envelope_over_cap_is_refused_413_and_token_over_64_kib_is_refused`
 - `expired_handle_is_unknown`
 - `full_store_fails_closed_without_evicting_live_handles`
 - `per_binding_quota_fails_closed`
@@ -420,6 +450,11 @@ Prints nothing (the pattern is the UTF-8 em dash).
 
 ## 9. Unverified
 
+- `crate::input::decode` was assumed to apply its strict rules (duplicate keys, depth) to the whole envelope including the nested token, and `serde_json::to_string` of the parsed `capability` to give a string that `validate_capability_token` accepts. Neither was compiled.
+- Function signatures earlier in section 3 that show `token_json: &str` as the first parameter of `present_capability` and of the tower handler are superseded by "Request shape and keys": the parameter is the body bytes.
+- **Replay authority field.** Name and type are from a8i-2 as revised on 2026-12-11 (`proof_replay_authority`, `HttpAuthority::proof_replay_authority()`); a8i-2 was not on `origin/main` when this card was written.
+- **Proof carrier.** A subject proof on a direct request is presented at `POST /v1/proofs/present` and referenced by a single-use `x-chio-proof-handle` header (a8i-2). This card reads only the caller's verified source and does not touch the carrier. Tests in section 7 that need a `SubjectProof` caller get one through a8i-2's presentation route or its test helper.
+- **`keys` at the cutover.** No card owns adding `keys` to `CapabilityPresentationRequest` (see "Request shape and keys"). Open with the plan steward.
 - The constants (`caph1.`, 900 s, 65,536, 64 per caller) were confirmed by the plan steward on 2026-12-11.
 - The a8i cards were read at their consumer interface blocks and section 3 of a8i-2; they were not on `origin/main` when this card was written, so their names are as written in those cards, not as merged.
 - The per-caller limit of 64 live handles counts by binding. With the proof of possession source that is 64 per subject key.

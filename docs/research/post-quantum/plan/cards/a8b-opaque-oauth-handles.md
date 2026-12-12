@@ -8,7 +8,7 @@ All paths below are under `crates/protocol/chio-mcp-remote/src/remote_mcp/` unle
 
 ## 1. Goal
 
-The embedded authorization server of the MCP edge (`--auth-server-seed-file`) stops signing Ed25519 JWTs. An access token is 32 random bytes; the server keeps the claims in memory under the SHA-256 of those bytes; the edge resolves a presented token by lookup and checks the grant's sender constraint (`cnf`) on every lookup. The JWKS route, the JWT signer and the local verification key go away. This removes one classical signature from the product without waiting for the cutover.
+The embedded authorization server of the MCP edge (turned on today by `--auth-server-seed-file`; by `--auth-local-server` after this card) stops signing Ed25519 JWTs. An access token is 32 random bytes; the server keeps the claims in memory under the SHA-256 of those bytes; the edge resolves a presented token by lookup and checks the grant's sender constraint (`cnf`) on every lookup. The JWKS route, the JWT signer and the local verification key go away. This removes one classical signature from the product without waiting for the cutover.
 
 Today [V]: `oauth/local_server.rs:635-665` builds a claims object and calls `sign_jwt(&self.signing_key, &claims)`; `oauth/helpers.rs:17-38` signs it as `EdDSA`; `http_service_auth.rs:504-517` verifies it with `JwtVerificationKeySource::Static(<same key>)`; `oauth/local_server.rs:554-569` verifies it again for token exchange; `oauth/local_server.rs:667-678` publishes the key at `/oauth/jwks.json`.
 
@@ -114,8 +114,8 @@ Rules:
 
 ### `http_service_auth.rs`
 
-- `build_remote_auth_mode`, lines 504 to 517 [V]: the seed-file branch returns `RemoteAuthMode::LocalHandle { verifier: Arc::new(LocalHandleVerifier { clock, tokens: LocalTokenStore::default(), issuer: Some(expected_bearer_issuer(config, local_addr, None)?), audience: config.auth_jwt_audience.clone(), required_scopes: config.auth_scopes.clone(), provider_profile, enterprise_provider_registry }) }`. It no longer calls `load_or_create_authority_keypair`. (The function is also called at lines 278 and 315 [V] only to test for `StaticBearer`; the throwaway store those calls create is harmless.)
-- `build_local_auth_server` (line 696 [V]) gains a third parameter `tokens: Option<LocalTokenStore>`. With a seed path and `None` it returns `CliError::cli_other_error("local authorization server requires the local handle auth mode".to_string())`. It no longer loads the keypair; `tokens` fills the new field.
+- `build_remote_auth_mode`, lines 504 to 517 [V]: the local-server branch (`if config.auth_local_server`) returns `RemoteAuthMode::LocalHandle { verifier: Arc::new(LocalHandleVerifier { clock, tokens: LocalTokenStore::default(), issuer: Some(expected_bearer_issuer(config, local_addr, None)?), audience: config.auth_jwt_audience.clone(), required_scopes: config.auth_scopes.clone(), provider_profile, enterprise_provider_registry }) }`. It no longer calls `load_or_create_authority_keypair`. (The function is also called at lines 278 and 315 [V] only to test for `StaticBearer`; the throwaway store those calls create is harmless.)
+- `build_local_auth_server` (line 696 [V]) gains a third parameter `tokens: Option<LocalTokenStore>`. With `auth_local_server` and `None` it returns `CliError::cli_other_error("local authorization server requires the local handle auth mode".to_string())`. It no longer loads the keypair; `tokens` fills the new field.
 - `build_authorization_server_metadata`, line 331 [V]: delete the `"jwks_uri"` entry from the local document. Add nothing in its place: no `introspection_endpoint`.
 
 ### `http_service.rs`
@@ -162,7 +162,7 @@ Delete `sign_jwt` (lines 17 to 38 [V]) and `jwk_key_id` (lines 40 to 43 [V]); bo
 
 ### `session_resume.rs`
 
-Lines 354 to 374 [V]: the seed-file branch of the auth contract fingerprint sets `mode: "local_handle"`. Set `verification_key_identity: None` and delete the `authority_public_key_from_seed_file` call in this branch: no key verifies local tokens any more.
+Lines 354 to 374 [V]: the local-server branch (`else if config.auth_local_server`) of the auth contract fingerprint sets `mode: "local_handle"`. Set `verification_key_identity: None` and delete the `authority_public_key_from_seed_file` call in this branch: no key verifies local tokens any more.
 
 ### `root_exchange/kinds/local_as.rs`
 
@@ -203,6 +203,40 @@ No production code calls `verify_issue` or `verify_reexchange` today [V, search 
 
 `docs/security/mcp-edge-authorization-audit.md`, the "Local authorization server" entry (line 18 [V]) and the section at line 110 [V]: access tokens are opaque handles held in process memory; a restart invalidates them; there is no JWKS and no introspection endpoint; one edge process is one authorization server and one resource server.
 
+### Unbound tokens (ruled 2026-12-11)
+
+A grant with no sender constraint (`cnf`) yields a plain bearer handle. That is refused unless the operator turns it on, and even then only on a loopback listener.
+
+| Path | Change |
+|---|---|
+| `session_core.rs` | `RemoteServeHttpConfig` gains `pub auth_allow_unbound_local_tokens: bool` (default `false`; add it to the test config builders at `tests.rs:248`, `hosted_tests/support.rs:629` [V] and the other literals the compiler names). `LocalAuthorizationServer` gains `allow_unbound_tokens: bool`. |
+| `http_service_auth.rs` | `build_local_auth_server`: `allow_unbound_tokens = config.auth_allow_unbound_local_tokens && local_addr.ip().is_loopback()`. New `pub(super) fn unbound_local_token_warning(config: &RemoteServeHttpConfig, local_addr: SocketAddr) -> Option<String>`: `None` when the flag is off; with the flag on a loopback listener, `"--auth-allow-unbound-local-tokens is on: local access tokens without a sender constraint are plain bearer secrets"`; with the flag on any other listener, `"--auth-allow-unbound-local-tokens is ignored on a non-loopback listener: unbound local tokens are refused"`. |
+| `http_service.rs` | After line 76 [V]: `if let Some(text) = unbound_local_token_warning(&config, local_addr) { tracing::warn!("{text}"); }`. |
+| `oauth/local_server.rs` | In `approve_authorization`, after the sender constraint is built from the request (before the code is stored, line 237 [V]): when it is absent or empty and `!self.allow_unbound_tokens`, return `redirect_oauth_error`-style `invalid_request` with description "a sender constraint is required" (use the error path the function already uses for a bad request after the redirect URI is validated). In `issue_access_token`: the same condition returns `oauth_token_error(StatusCode::BAD_REQUEST, OAuthError::InvalidRequest, "a sender constraint is required")` and stores nothing; this covers token exchange. |
+| `crates/products/chio-cli/src/cli/types/runtime.rs`, `src/cli/dispatch/api_mcp.rs`, `src/cli/runtime.rs` | New flag next to `auth_local_server` (the flag that replaces line 846 [V], below): `/// Allow local access tokens with no sender constraint. Loopback listeners only; a warning is logged.` `#[arg(long, requires = "auth_local_server")] auth_allow_unbound_local_tokens: bool`, threaded to the config the way `identity_federation_seed_file` is (`api_mcp.rs:137, 181`, `runtime.rs:1266, 1350` [V]). |
+| existing tests | `test_local_authorization_server` (`tests.rs:450` [V]) sets `allow_unbound_tokens: true` so the existing flow tests keep their meaning. `crates/products/chio-cli/tests/mcp_auth_server.rs`: `spawn_http_server_with_local_auth_and_proxy` (line 168 [V]) passes `--auth-allow-unbound-local-tokens` (the test server listens on loopback). |
+
+### The switch: `--auth-local-server` replaces `--auth-server-seed-file` (ruled 2026-12-11)
+
+After this card the local server holds no key, so an option that names a key file is a leftover. It is replaced, not kept beside the new one: the old flag and the old config field are deleted and an invocation that passes the old flag fails in the argument parser.
+
+| Path | Change |
+|---|---|
+| `crates/products/chio-cli/src/cli/types/runtime.rs:844-846` [V] | Replace with `/// Run the embedded authorization server. It issues opaque access tokens held in this process's memory.` `#[arg(long)] auth_local_server: bool`. |
+| `crates/products/chio-cli/src/cli/dispatch/api_mcp.rs:136, 180` [V], `src/cli/runtime.rs:1265, 1349` [V] | The parameter becomes `auth_local_server: bool` and fills the config field of the same name. |
+| `crates/protocol/chio-mcp-remote/src/remote_mcp/session_core.rs:199` [V] | `pub auth_server_seed_path: Option<PathBuf>` becomes `pub auth_local_server: bool`. |
+| `http_service_auth.rs:459, 467, 504, 623, 700` [V] | Each `config.auth_server_seed_path.is_some()` / `.is_none()` / `if let Some(seed_path)` becomes a test of `config.auth_local_server`. No path is read anywhere. |
+| `http_service_auth.rs:471, 579, 652, 703` [V] | The four operator messages name `--auth-local-server` where they name `--auth-server-seed-file`. |
+| `session_identity.rs:356`, `session_resume.rs:354` [V] | Same replacement. |
+| `tests.rs:247, 1531, 1710`, `hosted_tests/support.rs:629` [V] | `auth_local_server: false`. |
+| `hosted_tests/support.rs:792-794`, `hosted_tests/auth_config.rs:15, 134, 146`, `tests/local_authorization.rs:76, 190` [V] | Set `config.auth_local_server = true` (or `false` where the line sets `None`); delete the seed path variables that become unused. `auth_config.rs:87, 139`: the expected refusal texts name the new flag. |
+| `crates/products/chio-cli/tests/mcp_auth_server.rs:180, 221-222` [V] | Pass `--auth-local-server`; delete the seed path. |
+| `docs/security/mcp-edge-authorization-audit.md:18, 110` [V] | Name the new flag; say the server has no signing key. |
+
+### Replicas and restarts (ruled 2026-12-11: accepted, documented)
+
+Handles live in the memory of the process that issued them. A restart invalidates every local access token, and two edge processes behind one name do not accept each other's tokens. `docs/security/mcp-edge-authorization-audit.md` states both in the local authorization server section, with the consequence: run one edge process per local authorization server, or use an external identity provider.
+
 ## 4. Plan corrections that apply
 
 - Section 5.2, quoted at the top.
@@ -228,7 +262,7 @@ No production code calls `verify_issue` or `verify_reexchange` today [V, search 
 - `sender_constraint.rs`. The DPoP refusal stays: a `chio_sender_key` constraint or a presented DPoP header is refused.
 - `JwtBearerVerifier` and `IntrospectionBearerVerifier` for third-party identity providers (`--auth-jwt-*`, `--auth-introspection-url`). "No introspection" means the local server offers none; the client for an external provider's introspection endpoint is a boundary and stays.
 - Error bodies and status codes of the bearer path for third-party JWTs (lines 429 to 596 move without edits).
-- The `--auth-server-seed-file` flag name. It still turns the local server on. After this card nothing reads the file's contents (section 9 asks whether to replace the flag).
+- `--identity-federation-seed-file` and everything that reads it (a8f).
 - No persistence of tokens, no refresh tokens (`offline_access` stays refused, `http_service_auth.rs:494-502` [V]).
 
 ## 7. Tests
@@ -255,7 +289,13 @@ In `hosted_tests/auth_flows.rs`:
 | Test | Asserts |
 |---|---|
 | `local_handle_authenticates_an_mcp_session` | Full flow against the router: code, token, then an MCP request with the handle is accepted and the admin auth label is `"local_handle"`. |
-| `eddsa_jwt_with_the_old_local_key_shape_is_refused` | A JWT signed by any Ed25519 key with the local issuer is answered 401 "missing or invalid bearer token" when the edge runs with a seed file. |
+| `eddsa_jwt_with_the_old_local_key_shape_is_refused` | A JWT signed by any Ed25519 key with the local issuer is answered 401 "missing or invalid bearer token" when the edge runs with `--auth-local-server`. |
+| `old_seed_file_flag_is_gone` | In `crates/products/chio-cli/src/main_tests_surfaces.rs` (or where the `serve-http` argument tests live): parsing `mcp serve-http .. --auth-server-seed-file x` fails with clap's unknown-argument error; `--auth-local-server` parses. |
+| `unbound_grant_is_refused_by_default` | Server with `allow_unbound_tokens: false`: an authorization request with no sender constraint is answered `invalid_request` "a sender constraint is required"; no code is stored. A token exchange of an unbound subject handle (inserted directly in the test) is `400` and stores nothing. |
+| `unbound_grant_is_accepted_with_the_flag_on_loopback` | `build_local_auth_server` with the flag and `127.0.0.1:0`: the flow completes and the handle resolves with no transport identity. |
+| `unbound_grant_is_refused_with_the_flag_on_a_non_loopback_listener` | The flag with `192.0.2.1:8443` as `local_addr`: `allow_unbound_tokens` is `false` and the request is refused as in the first test. |
+| `unbound_token_warning_is_emitted` | `unbound_local_token_warning` is `None` without the flag, and `Some` with the two texts above for loopback and non-loopback. With a `tracing` test subscriber (use the one the crate's tests already use if there is one; otherwise `tracing::subscriber::with_default` and a small collecting layer written in the test), starting the service with the flag records one `WARN` event containing the text. |
+| `sender_bound_grant_needs_no_flag` | Flag off, mTLS-bound request: the flow completes. |
 | `local_jwks_route_is_gone` | `GET /oauth/jwks.json` is 404 and the authorization server metadata has no `jwks_uri` and no `introspection_endpoint`. |
 
 Deleted: `local_authorization_server_rejects_subject_token_without_exp` and the `SignatureInvalid` row of `local_token_refusals` (#2054), as listed in section 3.
@@ -288,6 +328,8 @@ Run from the arc repo root on the build host.
 5. The handle comes from OS entropy: `git grep -n 'OsEntropyRng' HEAD -- crates/protocol/chio-mcp-remote/src/remote_mcp/oauth/token_store.rs` must print one line, and `git grep -n 'Keypair' HEAD -- crates/protocol/chio-mcp-remote/src/remote_mcp/oauth/token_store.rs` must print nothing.
 6. `python3 scripts/check-negative-assertions.py` (with the arguments CI passes) must exit 0, and `python3 -I scripts/check-pq-bans.py --mode report` (from A5) must report no new entry under `crates/protocol/chio-mcp-remote`.
 
+7. Flag removal: `git grep -n -e auth-server-seed-file -e auth_server_seed HEAD -- crates docs examples scripts sdks deploy` must print exactly one line, the argument string inside the test `old_seed_file_flag_is_gone`, and `cargo test -p chio-cli old_seed_file_flag_is_gone` must end with `test result: ok`.
+
 ## 9. Unverified
 
 - **[U]** Test files other than those read (`tests/local_authorization.rs`, `tests/clock_custody.rs`, `hosted_tests/auth_config.rs`, `crates/products/chio-cli/tests/mcp_serve_http.rs`) may decode a local access token or fetch the local JWKS. They were found by pattern only. The rule in section 3 covers them: read claims through the store, or assert behaviour.
@@ -295,7 +337,8 @@ Run from the arc repo root on the build host.
 - **[U]** Whether any A2 or wave card lists `oauth/helpers.rs:36` (`ExemptFormat::JwsSigningInput`) as a signer to route. This card deletes that site; A5's signer allowlist would then show it as `stale`, which is expected and is not regenerated here.
 - **[U]** `chio_core::rng::Rng` is the path of the entropy trait through this crate's `chio-core` alias (`Cargo.toml:22` [V]); A8c's card gives `chio_core_types::rng::Rng`.
 - **[U]** `SenderRequest<'_>` is `Copy` (inferred from `PresentedSender` deriving `Copy` around it, `local_as.rs:62-63` [V]).
-- **Question for the plan steward (multi-replica edges).** With signed tokens, two edge processes sharing a seed file accepted each other's tokens. With an in-memory store they do not, and a restart invalidates every token (lifetime is `auth_access_token_ttl_secs`). This card accepts that, matching how authorization codes are already held (`codes`, in memory [V]). If replicated edges behind one issuer must work, the store needs a shared backend, which is a separate card.
-- **Question (unbound tokens).** A grant with no `cnf` yields a handle that is a plain bearer secret, as today. Section 5.2 says handles are "bound to the grant's `cnf`"; this card enforces the binding whenever the grant has one and does not make a binding mandatory, because the only bindings the edge can verify are mTLS and attestation and most MCP clients have neither. Rule whether unbound local tokens stay allowed.
-- **Question (the flag).** After this card `--auth-server-seed-file` names a file that nothing reads: the local server needs no key. The card keeps the flag as the switch that turns the local server on, to keep the change in one crate. The clean form is a boolean `--auth-local-server` and deleting the path from `RemoteServeHttpConfig`, the CLI arguments and the tests that pass it; rule whether to do that here or in a follow-up card.
+- **[U]** How `approve_authorization` reports an error after the redirect URI is validated (redirect with `error=` or a direct response); lines 197 to 236 were read only in part. Use the path the neighbouring checks use.
+- **[U]** Whether the crate has a `tracing` capture helper for tests.
+- **Seed derivation (ruled: needs a named owner).** `session_identity.rs:680-696` is fixed by `a8f-federation-derivation-secret.md` (branch `pq/a8f`, pre-cutover, wave A8, owner WS4). It is not in this card: the file it reads is the one named by `--identity-federation-seed-file`, not the auth server seed, and the fix with its tests is over 50 lines.
+- **[U]** Other callers of the old flag outside the folders searched (`crates/protocol/chio-mcp-remote/src`, `crates/products/chio-cli/src` and `tests`, `docs/reference`, `docs/security`). Before the PR, run `git grep -n -e auth-server-seed-file -e auth_server_seed HEAD -- crates docs examples scripts sdks deploy` and change every line it prints; acceptance repeats it.
 - **[U]** Persisted session records carry the auth contract fingerprint; changing its `mode` string from `"jwt_bearer"` to `"local_handle"` makes sessions persisted before this change fail to resume. No compatibility path is added (house rule).

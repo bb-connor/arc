@@ -152,7 +152,8 @@ No test is deleted.
 |---|---|---|
 | `crates/platform/chio-control-plane/src/trust_control/service_runtime/tests/client.rs` | `control_agent_without_roots_is_external_and_reaches_plain_http` | An existing plain-HTTP test server answers through `control_agent`. |
 | same | `control_agent_returns_error_statuses_as_responses` | A 409 with a body reaches the `Status` arm with that body. |
-| `crates/platform/chio-control-plane/tests/control_tls.rs` (new integration test, its own process because the setting is process-wide) | `control_client_with_roots_reaches_a_chio_profile_service_only` | Start the trust service the way `init/tests.rs::trust_transport_serves_authenticated_requests_over_tls` does, with a `chio_pki` fixture and the default listener profile; after `configure_control_tls(vec![root_pem])`, `build_client(..)` completes an authenticated GET; a second `configure_control_tls` with another root returns `CliError::Other(_)`. |
+| `crates/platform/chio-control-plane/tests/control_tls.rs` (new integration test, its own process because the setting is process-wide) | `control_client_with_roots_reaches_a_chio_profile_service_only` | Start the trust service the way `init/tests.rs::trust_transport_serves_authenticated_requests_over_tls` does, with a `chio_pki` fixture and the default listener profile; after `configure_control_tls(vec![root_pem])`, `build_client(..)` completes an authenticated GET. |
+| `crates/platform/chio-control-plane/tests/control_tls_second_value.rs` (new, its own process) | `second_different_control_root_is_refused` | `configure_control_tls(vec![root_a])` is `Ok`. `configure_control_tls(vec![root_b])` with a different fixture root returns `CliError::Other(text)` where `text` contains `already configured`. Afterwards a request to a service under root A still succeeds and a request to a service under root B fails with `Unreachable(_)`: the first value stays in force. A second call with the same `root_a` is refused the same way (one configuration per process, no comparison). |
 | `crates/platform/chio-control-plane/tests/control_tls_external.rs` (new, its own process) | `control_client_without_roots_cannot_reach_a_chio_profile_service` | Same service, no `configure_control_tls`: the request fails with `CliError::ControlPlane(ControlPlaneError::Unreachable(_))`. |
 | `crates/trust/chio-signing-remote/src/lib.rs` | `error_status_is_a_request_failure` | `read_json` on a 500 response returns the "remote signer request failed" error and never the body text. |
 | same | `agent_is_built_with_the_external_profile` | `build_agent(Duration::from_secs(1))` is `Ok`. |
@@ -168,7 +169,7 @@ Run from the arc repo root on the build host, on `pq/a7-joint`.
 2. ```
    cargo test -p chio-signing-remote
    cargo test -p chio-control-plane --lib trust_control
-   cargo test -p chio-control-plane --test control_tls --test control_tls_external
+   cargo test -p chio-control-plane --test control_tls --test control_tls_external --test control_tls_second_value
    cargo test -p chio-cli --lib finding
    cargo test -p chio-cli --lib control_tls_root_is_a_global_argument
    cargo test -p chio-cli --test start_control_authority_pin

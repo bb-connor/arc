@@ -268,3 +268,12 @@ Each exits 0.
 - The deploy manifests were read only at the lines that name the control token. Other manifests under `deploy/` and the example apps may start a sidecar without an evaluate credential; after this card such a sidecar refuses every evaluate-class route.
 - `/chio/health` is described as dependency-aware (`router.rs` comment near line 63); what it discloses to an uncredentialed caller was not read.
 - Whether `chio-cli` has other places that build a `ProtectConfig` besides `runtime.rs:530` and `640`.
+
+## Card gaps found by the worker (2026-12-12), accepted by the plan steward
+
+1. `chio-ai-sdk-middleware` (`runtime.ts`) calls `/chio/evaluate` and `/chio/verify` with its own fetch, so it has its own `sidecarEvaluateToken` option. A missing token throws on evaluate and denies on the verify fallback. It has no health method, so no health test there.
+2. Python packages that call evaluate-class routes and were not listed: `chio-fastapi` (uses the `ChioClient` default), `chio-hermes` (reads `CHIO_SIDECAR_EVALUATE_TOKEN` in its agent runtime), `chio-langchain` and `chio-temporal` (new `sidecar_evaluate_token` option), and the `chio-streaming` flink example. `airflow`, `crewai`, `dagster`, `iac`, `llamaindex`, `prefect` and `ray` build `ChioClient(sidecar_url)` with no token and now fail closed unless a client is injected. Steward condition: each of those seven must have a documented and tested way to supply the credential; client injection counts only if its README shows it and one test per package covers it.
+3. The verdict-matrix drivers (dotnet, jvm, k8s, lambda, typescript) reach an operator-supplied sidecar and read `CHIO_SIDECAR_EVALUATE_TOKEN` from their own environment; `manifest.toml` gains `requires_sidecar_evaluate_env`.
+4. Spring binds the evaluate token only through the `chio.sidecar-evaluate-token` property, with no environment fallback in the library.
+5. `deploy/azure/container-app.bicep` wires no credential, so its evaluate routes refuse every request after this card. Not changed here; a follow-up card wires both credentials in the deploy templates.
+6. Line numbers in several SDK files were off by a few; the method and route mapping held.

@@ -8,7 +8,7 @@ Last card of the TLS track. The split is in `a7a-chio-tls.md`. It merges after t
 
 ## 1. Goal
 
-After this card the only paths that still bring `ring` into the workspace lock are the iroh family (wave 4) and `aws-sigv4`. sqlx uses rustls's aws-lc provider (D1), no crate depends on `rcgen` 0.13, `jsonwebtoken` and `x509-parser` verify with aws-lc, and the docs say what the database link and the AWS SDK links do and do not guarantee.
+After this card the only path that still brings `ring` into the workspace lock is the iroh family (wave 4). sqlx uses rustls's aws-lc provider (D1), no crate depends on `rcgen` 0.13, `jsonwebtoken` and `x509-parser` verify with aws-lc, and the docs say what the database link and the AWS SDK links do and do not guarantee.
 
 ## 2. Branch
 
@@ -56,9 +56,9 @@ After this card the only paths that still bring `ring` into the workspace lock a
 
 This is the one card in the track where the author cannot write the final code without the compiler: the two version bumps are API ports of third-party crates. The author makes the manifest edits and the known call-site changes; the build lane returns errors for the rest in one batch.
 
-### AWS SDK
+### AWS SDK (ruled 2026-12-11: a documented boundary, register row 20)
 
-No code change. Facts for the docs:
+One manifest change, one register row, docs, and one measurement. Facts:
 
 - `aws-sdk-bedrockruntime`, `aws-sdk-marketplaceentitlement`, `aws-sdk-marketplacemetering` (workspace, lines 393 to 403 [V]) and `aws-sdk-sts` (`crates/protocol/chio-bedrock-converse-adapter/Cargo.toml:25` [V]) use the SDK's `default-https-client`, which is hyper 1 with rustls on aws-lc [D].
 - The stable SDK API has no way to hand it a rustls configuration or a restricted provider. `aws-smithy-http-client` selects a provider by enum (`CryptoMode::{Ring, AwsLc, AwsLcFips}`); a custom provider exists only behind the unstable `aws_sdk_unstable` cfg [D]. Assumption 10 in `ASSUMPTIONS.md` does not hold for the stable API.
@@ -66,8 +66,20 @@ No code change. Facts for the docs:
 
 | Path | Change |
 |---|---|
-| `crates/protocol/chio-bedrock-converse-adapter/ARCHITECTURE.md`, `integrations/aws-bedrock/control-plane/README.md` | One paragraph each with the three facts above. |
-| `docs/security/database-transport.md` | A second section "AWS SDK links" with the same facts. (Rename the page `docs/security/third-party-transport.md` if the plan steward prefers; one page either way.) |
+| `crates/protocol/chio-bedrock-converse-adapter/Cargo.toml` | Lines 25 to 29 [V]: delete `"sigv4a"` from the `aws-sdk-sts` feature list. Nothing uses SigV4A: the only mention of it in `crates/protocol/chio-bedrock-converse-adapter` and `integrations/aws-bedrock` is that feature line [V, case-insensitive search for `sigv4a`], and the one STS client (`src/iam_principals.rs:44-49` [V]) makes ordinary regional calls. SigV4A is the asymmetric (P-256) request signature for multi-region endpoints. |
+| `spec/security/chio-classical-boundary-register.v1.json` (created by A5) | Append row 20: `"row": 20`, `"tag": "aws-sdk-link"`, `"classes": ["hybrid-kex", "classical-dh", "ecdsa-nist", "rsa"]`, in the same form as row 17 (`database-link`). `dependency` and `controlled_by` are copied from master plan section 7 row 20. Master plan section 7 has row 20 (line 299 of the plan as of 2026-12-11, controlled by AWS). |
+| `scripts/pq_gate_common.py` (A5) | `load_register`: the expected row count and the row-number range change from 19 to 20, in the code and in its docstring. |
+| `scripts/tests/check-*.test.py` (A5's seven self-tests) | Every fixture or assertion that expects 19 rows expects 20 (find them with `git grep -n -e 19 -e nineteen HEAD -- scripts/tests scripts/pq_gate_common.py`); add a case that a register with 19 rows is refused. |
+| `crates/protocol/chio-bedrock-converse-adapter/ARCHITECTURE.md`, `integrations/aws-bedrock/control-plane/README.md` | One paragraph each with the facts above and the operator guidance below. |
+| `docs/security/database-transport.md` | A second section "AWS SDK links": the facts above; the register tag `aws-sdk-link`; the measured provider and groups from acceptance step 9, written as measured; operator guidance from the boundary author: prefer a VPC interface endpoint or private link; treat data on this link as recordable now and decryptable later; do not send long-lived secrets over it that are not already wrapped. Exit condition: the SDK accepts a caller-supplied provider or negotiates a post-quantum group by default; then the row is deleted. |
+
+Crates that construct an AWS SDK client, and so the only paths the gate allowlist may name under `aws-sdk-link` [V, search for `aws_sdk_*::Client`, `aws_sdk_*::Config` and `aws_config::` under `crates`, `integrations`, `examples`]:
+
+- `crates/protocol/chio-bedrock-converse-adapter` (`src/transport.rs`, `src/iam_principals.rs`; Bedrock runtime and STS)
+- `integrations/aws-bedrock/control-plane` (`src/lib.rs`; Marketplace entitlement and metering)
+- `sdks/lambda/chio-lambda-extension` (`src/main.rs:175-178` [V]; DynamoDB; its own workspace)
+
+The allowlist rows themselves are A5's or wave 8's; send this list to the gate owner.
 
 ### Not in this card
 
@@ -84,7 +96,7 @@ No code change. Facts for the docs:
 
 ## 5. Dependencies and overlaps
 
-**Must merge first:** a7a, a7b, and the joint merge (a7c, a7d, a7e, a7f, a7h).
+**Must merge first:** a7a, a7b, the joint merge (a7c, a7d, a7e, a7f, a7h), and `a5-gates-report-only.md` (this card edits the register file and loader A5 creates).
 
 | File | Other card | Owner |
 |---|---|---|
@@ -94,13 +106,14 @@ No code change. Facts for the docs:
 | `crates/trust/chio-custody-hw/src/attestation/*.rs` | A8e if the `webauthn-rs` bump touches them | A8e merges first if both are open; a7g rebases. |
 | `crates/trust/chio-attest-verify/Cargo.toml` | A1 (pq feature [V, a5 card]), WS6 cards | a7g owns the `rcgen` line. |
 | `crates/platform/chio-finding-hosted-edge/src/tls.rs` | a7c | a7c owns it; a7g touches it only if x509-parser 0.18 needs a change. |
-| `spec/security/chio-classical-boundary-register.v1.json` | A5 | Not touched. Row 17 (sqlx) exists by D1; an AWS SDK row is requested in section 9. |
+| `spec/security/chio-classical-boundary-register.v1.json`, `scripts/pq_gate_common.py` and its self-test | A5 creates them with 19 rows | A5 first. a7g adds row 20 and changes the count (ruled 2026-12-11). |
+| `crates/protocol/chio-bedrock-converse-adapter/Cargo.toml` | A1, WS6 cards | a7g owns the `sigv4a` deletion. |
 
 ## 6. Must not change
 
 - Which attestation formats and algorithms `chio-custody-hw` and `chio-attest-verify` accept. These verify third-party evidence (WS6 boundary).
 - `PgSslMode::VerifyFull` and the database URL handling.
-- AWS SDK feature lists and client construction (`crates/protocol/chio-bedrock-converse-adapter/src/transport.rs:230-266` [V]).
+- AWS SDK client construction (`crates/protocol/chio-bedrock-converse-adapter/src/transport.rs:230-266` [V]) and every AWS feature except `sigv4a`.
 - sqlx-core: not patched, not vendored (D1).
 - `deny.toml`.
 
@@ -131,7 +144,7 @@ Run from the arc repo root on the build host, on `pq/a7g`.
    ```
    cargo tree --workspace -e normal,build,dev -i ring --depth 1
    ```
-   The direct dependents printed must be a subset of: `aws-sigv4`, `hickory-proto`, `noq-proto`, `quinn-proto`, `tokio-websockets`, `rustls`, `rustls-webpki`. It must not list `jsonwebtoken`, `rcgen`, `x509-parser`, `ureq` or `sqlx-core`.
+   Every direct dependent printed must itself be reachable only from `iroh` (check each with `cargo tree --workspace -i <crate> | grep -c iroh`, which must be at least 1, and confirm no Chio crate outside the three iroh users in section 3 appears above it). `ring` is allowed only under iroh until wave 4; A5's ban list enforces that by path. The output must not list `aws-sigv4`, `jsonwebtoken`, `rcgen`, `x509-parser`, `ureq` or `sqlx-core`. If `aws-sigv4` still appears after `sigv4a` is gone, report which feature holds it; do not add an exception.
 4. Who turns on rustls's `ring` feature:
    ```
    cargo tree --workspace -e features -i rustls | grep 'rustls feature "ring"' -A3
@@ -146,6 +159,10 @@ Run from the arc repo root on the build host, on `pq/a7g`.
 7. `python3 scripts/check-cargo-vet-exemptions.py` and `python3 scripts/check-cargo-deny-duplicate-baseline.py` (with the arguments CI passes) must exit 0. If the duplicate baseline shrinks, the build lane regenerates `scripts/cargo-deny-duplicate-baseline.txt` in this branch; this card says so explicitly, as the README requires.
 8. `python3 -I scripts/check-tls-constructors.py --mode report` and `python3 -I scripts/check-pq-bans.py --mode report` (from A5) must exit 0.
 
+9. Measure what the AWS SDK negotiates on this build (a fact to record, not a pass or fail). Add the ignored test `aws_sdk_tls_negotiation_report` to `crates/protocol/chio-bedrock-converse-adapter/tests/` : it starts a local `tokio-rustls` server with a self-signed P-256 certificate (rcgen), default aws-lc provider, TLS 1.2 and 1.3 enabled, points an `aws_sdk_sts::Client` at it with `endpoint_url`, lets the call fail on the certificate, and prints from the server's `ClientHello` (through `rustls::server::Acceptor`) the offered key-share groups in order, the offered versions and the cipher suites. Run `cargo test -p chio-bedrock-converse-adapter --test aws_sdk_tls_negotiation_report -- --ignored --nocapture` and `cargo tree -p chio-bedrock-converse-adapter -i aws-lc-rs`. Paste both outputs into the PR and write the result into `docs/security/database-transport.md` in plain words (for example "aws-lc-rs provider; offers X25519MLKEM768 first, then X25519, secp256r1; TLS 1.3 and 1.2"). If the provider is not aws-lc-rs or no hybrid group is offered, say so in the doc and tell the plan steward; the row's classes already cover it.
+10. The seven gate self-tests must pass with 20 rows: `for t in classical-crypto crypto-features pq-bans pq-signer-trait sdk-crypto-deps signed-artifact-vectors tls-constructors; do python3 -I "scripts/tests/check-${t}.test.py"; done` must exit 0. `python3 -I -c "import sys; sys.path.insert(0,'scripts'); import pq_gate_common as g; print(len(g.load_register(g.REPO_ROOT)))"` must print `20`.
+11. `git grep -n 'sigv4a' HEAD -- crates integrations Cargo.toml` must print nothing.
+
 ## 9. Unverified
 
 - **[U]** jsonwebtoken 10's feature names (`aws_lc_rs`, `use_pem`) and that 10.4.0, already in the lock [V], is the version the workspace line resolves to. Which crate holds 10.4.0 today was not looked up.
@@ -153,8 +170,10 @@ Run from the arc repo root on the build host, on `pq/a7g`.
 - **[U]** `verify-aws` is x509-parser 0.18's feature for aws-lc verification; it is the name rcgen 0.14 refers to [D].
 - **[U]** rcgen 0.14 keeps `CustomExtension::from_oid_content`, `Ia5String` and `date_time_ymd`.
 - **[U]** `reqwest` 0.12.28 and `webpki-roots` 0.26.11 stay in the lock through other crates (`hyper-rustls`, `iroh-relay`, `sqlx-core` are listed as `webpki-roots` dependents [V]); this card does not remove them.
-- **[U]** Assumption 9 in `ASSUMPTIONS.md` is settled by A0 and D1 (sqlx cannot take the config). Assumption 10 (AWS SDK) is contradicted by the published API read for this card; nobody has run it. **Question for the plan steward:** rule the AWS SDK links a boundary like D1 (this card assumes so and writes docs only), or require a custom `HttpClient` for the SDK built on `chio-tls::external_client` (a new card, size M to L, on the unstable smithy surface). If a boundary, section 7 of the master plan needs a row and A5's register file needs the entry.
-- **[U]** `aws-sigv4` depends on `ring` [V, lock] most likely through the `sigv4a` feature that `aws-sdk-sts` enables at `crates/protocol/chio-bedrock-converse-adapter/Cargo.toml:25-29` [V]. SigV4a is a P-256 request signature to AWS, a WS6 boundary question. **Question:** may the `sigv4a` feature be dropped? This card leaves it.
+- **[U]** Assumption 9 in `ASSUMPTIONS.md` is settled by A0 and D1. Assumption 10 (AWS SDK) is contradicted by the published API read for this card; nobody has run it. Ruled 2026-12-11: AWS SDK links are a documented boundary, register row 20; acceptance step 9 measures what the SDK actually negotiates.
+- **[U]** `aws-sigv4` depends on `ring` [V, lock], assumed to be through the `sigv4a` feature this card deletes. Not built; acceptance step 3 shows whether it is gone.
+- **[U]** Which of A5's seven self-tests hold a 19-row fixture was not read; the grep in section 3 finds them once A5 is merged.
+- **[U]** `rustls::server::Acceptor` exposes the `ClientHello` key shares and versions needed for step 9 [D]; if it exposes only signature schemes and cipher suites, record what the server negotiated in two runs (default provider, then a provider with `X25519MLKEM768` removed) instead.
 - **[U]** `hickory-proto` depends on `ring` [V, lock]; which crate brings it (iroh's resolver is likely) was not traced.
 - **[U]** "`ring` leaves the tree" is therefore not complete at the end of A7: the iroh family keeps it until wave 4 bumps iroh to 1.7 with `tls-aws-lc-rs` (A0 row 13 shows `ring` gone after that bump). The master plan sentence in 5.4 should be read with that timing; reported to the plan steward.
 - **[U]** The Postgres integration job needs a server whose TLS the aws-lc provider can talk to; any TLS 1.2 or 1.3 server qualifies, since sqlx keeps default groups.

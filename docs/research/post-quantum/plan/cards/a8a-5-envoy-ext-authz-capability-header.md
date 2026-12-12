@@ -50,7 +50,7 @@ Current behaviour, stated once: `crates/protocol/chio-envoy-ext-authz/src/transl
 
 - `extract_caller_identity` (line 273): delete the capability branch (lines 278-286) and the first step of the doc comment (lines 269-272 become two steps). The caller is the bearer hash (`verified: false`), or the Envoy peer principal (`verified: true`, an assertion by Envoy), or anonymous. A capability handle never changes the caller.
 
-- `CallerIdentity.subject` doc (line 28) and `verified` doc (lines 34-37): add one sentence each: a subject with `verified: false` is a label for logs and policy hints and must not be treated as an identity.
+- `CallerIdentity.subject` doc (line 28) and `verified` doc (lines 34-37): add one sentence each: a subject with `verified: false` is a label for logs and policy hints and must not be treated as an identity; and `verified: true` here is Envoy's claim about the peer, carried in a request body, not a Chio verified source. An implementer maps this local type to `chio_http_core::CallerIdentity::unverified(..)` in every case. The `verified: true` at line 307 stays as data (a8i-1 section 3 says the same).
 
 - `collect_policy_headers` (line 255): `STRIP_HEADERS` becomes `["authorization", CAPABILITY_HANDLE_HEADER, REMOVED_CAPABILITY_TOKEN_HEADER]`.
 
@@ -106,9 +106,12 @@ There is no implementation of `EnvoyKernel` in this repository (only the sample 
 
 ## 5. Dependencies and overlaps
 
+- **Dependency chain.** a7a and a7b, then the TLS joint merge (a7c, a7d, a7e, a7f, a7h), then `a8i-1-verified-caller-mtls.md` (it extends the listener a7c rewrites), then `a8i-2-subject-proof.md`. `a8a-capability-by-reference.md` compiles against a8i-1 alone but its proof tests need a8i-2, so it merges after a8i-2, alone. `a8h-sidecar-evaluate-auth.md` is independent and already released. Then `pq/a8a-joint` (a8a-2, a8a-3a to 3d) branches from `main` and merges as one. `a8a-5-envoy-ext-authz-capability-header.md` merges alone any time after a8a. `a8a-4-capability-lambda-extension.md` has no dependency.
 - `a8a-capability-by-reference.md` must merge first: it defines the `caph1.` wire form and `HttpAuthority::resolve_capability_handle`, which the trait documentation names.
 - `a8i-1-verified-caller-mtls.md` and `a8i-2-subject-proof.md` must merge first for the same reason: the trait documentation refers to the verified source it defines. This crate does not import that type; it keeps its own small `CallerIdentity` (`translate.rs:27`) by design (`translate.rs:4-6`).
 - **Merges alone, after a8a.** It shares no file with `a8a-2` or the four `a8a-3` cards, so it is not part of the `pq/a8a-joint` merge. (`a8a-3d` lists `examples/istio-ext-authz/**` and this doc as not edited.)
+- **`translate.rs` and a8i-1.** `a8i-1-verified-caller-mtls.md` lists this crate among the places where `chio_http_core::CallerIdentity` literals become `CallerIdentity::unverified(..)` and where a test asserts `!call.caller.verified()`. That does not apply: this crate defines its own `CallerIdentity` (`translate.rs:27`) with a public `verified` field and has no `chio-http-core` dependency (`Cargo.toml` `[dependencies]`: tonic, prost, prost-types, tokio, async-trait, thiserror, tracing, sha2, hex). This card owns every edit to `translate.rs`; a8i-1 makes none. The order between the two does not matter.
+- An Envoy deployment has no verified source after a8i (Envoy's peer claim does not count), so it cannot present or use a capability until it forwards a subject proof. This card does not add that; it is reported in a8i-1 section 9.
 - `docs/protocols/ENVOY-EXT-AUTHZ-INTEGRATION.md` may be edited again by the WS5 spec rewrite card; this card owns the capability lines only.
 
 ## 6. Must not change
