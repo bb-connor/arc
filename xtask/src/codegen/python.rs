@@ -600,6 +600,8 @@ fn invoke_datamodel_codegen(
     let mut cmd = Command::new("uv");
     cmd.arg("tool")
         .arg("run")
+        .arg("--python")
+        .arg("3.12")
         .arg("--from")
         .arg(PYTHON_CODEGEN_TOOL_PIN)
         .arg("datamodel-codegen")
