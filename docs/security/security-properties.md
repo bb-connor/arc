@@ -91,12 +91,37 @@ freeze supplies a schema id. It does not run until then.
 
 ## 3. Roles
 
+### Candidate test sources
+
+The following functions are in
+`crates/core/chio-core-types/tests/role_signer.rs` at the revisions shown.
+These are source checks. A passing runtime result, generated registry
+parity and an approved schema freeze each need separate evidence.
+
+| Revision | Property | Test |
+|---|---|---|
+| `9897f9d648` | Four recovery authorities and Capability refuse cross-role signatures | `recovery_and_capability_refuse_every_cross_role_signature` |
+| `9897f9d648` | Duplicate role keys cannot be installed or reloaded | `duplicate_role_keys_refuse_construction_and_reload` |
+| `9897f9d648` | An absent recovery root cannot verify a valid signature | `missing_recovery_root_refuses_valid_signature_after_reload` |
+| `9897f9d648` | A Capability key cannot sign the authority recovery body | `capability_key_cannot_sign_authority_recovery` |
+| `da59ace017` | Channel roles and their pins remain distinct | `channel_rows_and_authority_pins_are_isolated` |
+| `da59ace017` | A failed reservation reload replaces neither pin | `rejected_reservation_reload_installs_neither_replacement` |
+| `da59ace017` | The two reservation domains require independent pins on identical bytes | `reservation_domains_require_independent_pins_on_the_same_bytes` |
+
+The first revision has 36 roles. The second adds three channel roles.
+It does not establish that the production channel path requires both
+signatures. The unsigned reservation tag is present in the second
+revision's JSON registry, but its manifest still records a different
+registry digest. Verify the regenerated manifest at the integration pin.
+
+### Target properties
+
 | Property | Enforced by | Status |
 |---|---|---|
 | A role signer refuses a wrapper whose schema digest belongs to another role, and never calls the inner signer. | `w1b-keyset-roles-seal.md`: `role_refuses_another_roles_schema_without_calling_the_inner_signer`, `role_signer_refuses_an_outcome_from_another_key`. | specified in card w1b |
-| A schema id with no role row cannot be signed. | `w1b-keyset-roles-seal.md`: `role_refuses_a_schema_with_no_row`. | specified in card w1b |
+| An id outside both the role table and the two native own-custody exceptions cannot be wrapper-signed. | `w1b-keyset-roles-seal.md`: `role_refuses_a_schema_with_no_row`. | specified in card w1b |
 | No schema id belongs to two roles, and the row count per role is pinned. | `w1b-keyset-roles-seal.md`: `no_schema_id_has_two_roles`, `role_table_matches_the_card`, `role_rows_name_registered_schema_ids_only`. | specified in card w1b |
-| Every registered schema id has a role. | `w1b-keyset-roles-seal.md`: `every_registered_schema_has_a_role`, held until the body freeze. | specified in card w1b |
+| Every live native signed id has one role or a restricted own-custody exception. Unsigned tags have no signer. | `w1b-keyset-roles-seal.md`: `every_registered_schema_has_a_role`, held until the body freeze. | specified in card w1b |
 | The role set is closed, and an unknown role name fails to parse. | `w1b-keyset-roles-seal.md`: `authority_role_serde_names_are_snake_case_and_unknown_names_fail`. | specified in card w1b |
 | Every role has a non-empty signing scope: at least one wrapper schema id, or its one exempt format (JWS for ExemptJws, DSSE for ExemptDsse). | `w1b-keyset-roles-seal.md`: `every_role_has_at_least_one_signed_id`. | specified in card w1b |
 | A SecretBroker key is refused for every other role. | `w1b-keyset-roles-seal.md`: `secret_broker_key_is_refused_for_every_other_role`. | specified in card w1b |
@@ -108,9 +133,9 @@ freeze supplies a schema id. It does not run until then.
 | A Capability key cannot sign a GovernanceAuthority schema (the governance receipt, the deployment promotion approval, the registry governance charter and case, and the market penalty), and a GovernanceAuthority key cannot sign a capability schema. | `w1b-keyset-roles-seal.md`: `capability_refuses_the_governance_receipt_and_governance_authority_refuses_capability_schemas`, `governance_authority_signs_exactly_its_schemas`. | specified in card w1b |
 | Receipt and Capability keys cannot sign operator configuration. | `w1b-keyset-roles-seal.md`: `capability_and_receipt_roles_refuse_each_operator_config_schema`, `operator_config_signs_exactly_its_schemas`. | specified in card w1b |
 | A runtime configuration hook with no trusted signer keys refuses an artifact. | `a8r-runtime-config-requires-verifier-keys.md`: `configuration_with_no_keys_is_refused`, `trust_bundle_cannot_be_set_without_keys`. | specified in card a8r |
-| Only the Recovery role signs key-log events. | `w1b-keyset-roles-seal.md`: `recovery_signs_the_key_log_event_and_operator_does_not`. | specified in card w1b |
+| Only KeyLogRecovery signs recovery quorum statements for key-log events. | `w1b-keyset-roles-seal.md`: `key_log_recovery_signs_the_key_log_event_and_operator_does_not`. | specified in card w1b |
 | Neither a KeyLogOperator key nor the routed signing key can sign a key-log time anchor. | `crates/security/chio-keyring/tests/time.rs`: `artifact_time_root_cannot_overlap_any_independent_role` (today's form). `w2a-keyring-revocation-suspend-delegation.md`: `key_log_operator_key_and_routed_key_cannot_sign_a_time_anchor`. | test exists on main |
-| The two schema ids every role may sign only describe the signing key's own custody. | `w1b-keyset-roles-seal.md`: `own_custody_key_authorization_refuses_another_keys_id`, `own_custody_artifact_signature_refuses_another_keys_id`, `any_role_set_has_exactly_two_schemas_and_no_table_row`. | specified in card w1b |
+| The two schema ids every native wrapper role may sign only describe the signing key's own custody. | `w1b-keyset-roles-seal.md`: `own_custody_key_authorization_refuses_another_keys_id`, `own_custody_artifact_signature_refuses_another_keys_id`, `any_role_set_has_exactly_two_schemas_and_no_table_row`. | specified in card w1b |
 | An id that the role table deletes has no role, and every role signer refuses it until its code is removed. The cutover does not merge while any such id is registered. | `w1b-keyset-roles-seal.md`: `deleted_ids_have_no_role_and_every_signer_refuses_them`. `w9-cutover-teardown.md`: hard gate "Pending removals". | specified in card w1b |
 | A key-log verifier refuses an artifact whose schema is outside the role it expects. | `w2a-keyring-revocation-suspend-delegation.md`: `verifier_refuses_an_artifact_schema_outside_the_logs_role`, `log_provisioned_for_one_role_is_refused_by_a_verifier_for_another`. No card names a test for verifiers outside `chio-keyring`. | specified in card w2a |
 | An SDK verifier requires the trusted issuers for each role and has no default trust set. | New card N5 (commissioned): `sdk_verifier_without_trusted_issuers_for_a_role_refuses` (proposed). | card commissioned (N5) |

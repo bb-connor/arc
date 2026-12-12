@@ -1847,9 +1847,10 @@ signature -> "sig1." followed by 6,170 base64url characters (4,627 bytes)
 signer    -> ^[0-9a-f]{64}$
 ```
 
-`spec/schemas/chio-crypto/v1/encodings.schema.json` defines these patterns,
-and the receipt schema refers to it. Decoders check the label, then the exact
-length, then canonical base64url ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6). A
+The receipt decoder checks the total encoded byte length before the
+expected label. It then checks canonical unpadded base64url and trailing
+bits, decoded length and key validity where applicable. It never normalizes
+input ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6). A
 receipt carries no `algorithm` member and no full public key.
 
 Ad hoc byte concatenation is not a valid signing input. Verifiers

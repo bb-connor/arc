@@ -1457,9 +1457,23 @@ accept it by signing `chio.quorum.roster-acceptance.v1` (QuorumMember).
 The channel migration moves `chio.channel.reservation.v1` to
 `unsigned-body`. Neither party signs under that id (section 9.37).
 
+**Bodies retained by the economic migration.** The Web3 settlement
+proof bundle and nine autonomy and capital-pool reports retain their
+validators. Move these ten ids from pending deletion to unsigned bodies
+in the owning change. Remove their signing entry points. Verify the
+underlying evidence independently and reject attempts to sign the tags.
+
+- `chio.web3-settlement-proof-bundle.v1`,
+  `chio.autonomous-comparison-report.v1`, `chio.autonomous-drift-report.v1`,
+  `chio.autonomous-execution-decision.v1`,
+  `chio.autonomous-pricing-authority-envelope.v1`,
+  `chio.autonomous-pricing-decision.v1`, `chio.autonomous-pricing-input.v1`,
+  `chio.autonomous-rollback-plan.v1`, `chio.capital-pool-optimization.v1`,
+  `chio.capital-pool-simulation-report.v1`.
+
 ### 9.34 Deleted ids
 
-The role table deletes these ids. They have no role. Until the wave that
+These ids are removal targets. The workflow entry has an explicit hold. Until the wave that
 owns each one removes its code, the id is listed in
 `IDS_DELETED_PENDING_REMOVAL`, and every role signer and every verifier
 refuses it. The cutover does not merge while that list holds any id. The
@@ -1550,18 +1564,12 @@ refused (section 9.12).
   `chio.iroh.transport-endorsement.v1`. Chio has no iroh transport, and the
   dependency gates ban the iroh packages (section 14).
 - **Web3 settlement and anchoring.**
-  `chio.web3-settlement-proof-bundle.v1`, `chio.settlement-closure.v1`,
+  `chio.settlement-closure.v1`,
   `chio.anchor_batch.v1`.
 - **Economic continuity and obligation status.**
   `chio.economy.anchor-view.v1`, `chio.economy.effect-dispatch-commit.v1`,
   `chio.economy.state-batch.v1`, `chio.obligation.status-proof.v1`.
-- **Autonomy, capital-pool and conformance reports.**
-  `chio.autonomous-comparison-report.v1`, `chio.autonomous-drift-report.v1`,
-  `chio.autonomous-execution-decision.v1`,
-  `chio.autonomous-pricing-authority-envelope.v1`,
-  `chio.autonomous-pricing-decision.v1`, `chio.autonomous-pricing-input.v1`,
-  `chio.autonomous-rollback-plan.v1`, `chio.capital-pool-optimization.v1`,
-  `chio.capital-pool-simulation-report.v1`,
+- **Conformance report.**
   `chio.econsim.qualification-matrix.v1`.
 - **Open marketplace and parametric insurance.**
   `chio.parametric.contest.v1`,
