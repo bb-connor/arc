@@ -4,7 +4,7 @@ on:
   workflow_call:
   pull_request:
     # Main PRs run through CI's required reusable call.
-    branches-ignore: [main, 'project/pq-cutover']  # pq-cutover: removed in wave 9
+    branches-ignore: [main, 'project/pq-cutover', 'project/pq-contracts']  # pq-cutover: removed in wave 9
     paths:
       - .github/workflows/chio-tee-fips.yml
       - crates/trust/chio-tee/**
@@ -26,6 +26,7 @@ on:
     branches:
       - 'project/**'
       - '!project/pq-cutover'  # pq-cutover: removed in wave 9
+      - '!project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - .github/workflows/chio-tee-fips.yml
       - crates/trust/chio-tee/**

@@ -5,6 +5,7 @@ on:
   pull_request:
     branches-ignore:
       - 'project/pq-cutover'  # pq-cutover: removed in wave 9
+      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - "crates/products/chio-api-protect/**"
       - "crates/core/chio-core-types/**"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the post-quantum cutover frontier on project/pq-cutover.
+"""Check the post-quantum cutover frontier on project/pq-cutover and project/pq-contracts.
 
 The frontier file lists the workspace packages the cutover has finished.
 `run` fails when one of their commands fails; `beyond` and the marker

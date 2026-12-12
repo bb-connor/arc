@@ -10,10 +10,12 @@ on:
   push:
     branches:
       - 'project/pq-cutover'
+      - 'project/pq-contracts'
       - 'pq/w*'
   pull_request:
     branches:
       - 'project/pq-cutover'
+      - 'project/pq-contracts'
 
 permissions:
   contents: read
