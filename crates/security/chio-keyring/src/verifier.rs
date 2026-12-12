@@ -269,6 +269,7 @@ impl SqlitePinnedKeyLogVerifier {
             .unix_millis()
             .map(chio_security_types::clock::UnixMillis::get)?;
         let connection = self.connection()?;
+        ensure_no_local_conflicts(&connection, &self.policy)?;
         let events = load_events(&connection)?;
         let checkpoints = load_checkpoints(&connection)?;
         let activation_commits = load_commits(&connection)?;
@@ -474,6 +475,7 @@ impl KeyLogAuditMonitor {
 }
 
 fn rebuild_state(connection: &Connection, policy: &KeyLogPolicy, now: u64) -> Result<KeyLogState> {
+    ensure_no_local_conflicts(connection, policy)?;
     let checkpoints = load_checkpoints(connection)?;
     let events = load_events(connection)?;
     let commits = load_commits(connection)?;
@@ -731,12 +733,22 @@ fn load_gossip(connection: &Connection) -> Result<Vec<CheckpointGossip>> {
     )
 }
 
+/// A conflicting sync stores the evidence but does not install the rejected
+/// branch. Replaying the installed history alone would therefore miss a fork.
+/// Only authenticated evidence for this log halts use of its unsealed state.
+fn ensure_no_local_conflicts(connection: &Connection, policy: &KeyLogPolicy) -> Result<()> {
+    if !crate::gossip::scoped_conflicts(load_conflicts(connection)?, policy)?.is_empty() {
+        return Err(KeyringError::EquivocationDetected);
+    }
+    Ok(())
+}
+
 fn validate_retained_gossip(
     connection: &Connection,
     policy: &KeyLogPolicy,
     now: u64,
 ) -> Result<Vec<CheckpointGossip>> {
-    crate::gossip::scoped_conflicts(load_conflicts(connection)?, policy)?;
+    ensure_no_local_conflicts(connection, policy)?;
     let observations = crate::gossip::scoped_gossip(load_gossip(connection)?, policy, now)?;
     let checkpoints = load_checkpoints(connection)?;
     for checkpoint in &checkpoints {

@@ -403,15 +403,23 @@ fn two_conflicting_unsealed_checkpoints_still_halt_with_equivocation() {
     // The same event under a checkpoint issued at another time: a second,
     // conflicting head for sequence 0.
     let second = fixture.store_with_genesis(&trusted_temp_path(&directory, "second.sqlite"), 3_050);
+    let verifier_path = trusted_temp_path(&directory, "verifier.sqlite");
     let verifier = SqlitePinnedKeyLogVerifier::provision(
-        trusted_temp_path(&directory, "verifier.sqlite"),
+        &verifier_path,
         fixture.policy(),
         Arc::new(FixedClock(3_060)),
     )
     .test_unwrap();
-    verifier
+    let initial_pin = verifier
         .apply_sync(&first.synchronization_response(None).test_unwrap())
         .test_unwrap();
+    let key_id = fixture.old.public_key().id();
+    let artifact_hash = sha256(b"before equivocation");
+    let evidence = fixture.evidence_at(artifact_hash, 3_010, &head(&first, 0));
+    let verified = verifier
+        .verify_key_for_artifact(&key_id, &artifact_hash, &evidence)
+        .test_unwrap();
+    assert!(!verified.is_key_status_archive_verified());
     assert!(matches!(
         verifier.apply_sync(&second.synchronization_response(None).test_unwrap()),
         Err(KeyringError::EquivocationDetected)
@@ -420,6 +428,26 @@ fn two_conflicting_unsealed_checkpoints_still_halt_with_equivocation() {
     // The conflict is retained: every later sync halts as well.
     assert!(matches!(
         verifier.apply_sync(&first.synchronization_response(None).test_unwrap()),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    assert!(matches!(
+        verifier.witnessed_state(),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    assert!(matches!(
+        verifier.verify_key_for_artifact(&key_id, &artifact_hash, &evidence),
+        Err(KeyringError::EquivocationDetected)
+    ));
+    // Audit reads remain available, with no duplicate evidence or pin advance.
+    assert_eq!(verifier.conflicts().test_unwrap().len(), 1);
+    assert_eq!(verifier.pin().test_unwrap(), Some(initial_pin));
+    drop(verifier);
+    assert!(matches!(
+        SqlitePinnedKeyLogVerifier::open(
+            &verifier_path,
+            fixture.policy(),
+            Arc::new(FixedClock(3_060)),
+        ),
         Err(KeyringError::EquivocationDetected)
     ));
 }
