@@ -1861,7 +1861,7 @@ Number 11 is not assigned.
 | 15 | `kms-vault-transport` | KMS and Vault transport: server authentication is classical WebPKI | Cloud providers |
 | 16 | `release-bootstrap` | Distribution of the release root pin, installers and docs | WebPKI, GitHub |
 | 17 | `database-link` | Database links: TLS to the operator's Postgres through sqlx with default groups | Operator, database vendor |
-| 18 | `quic-initial-aes128` | AES-128-GCM for QUIC Initial packets (a protocol requirement, not a classical public-key dependency) | RFC 9001 |
+| 18 | `quic-initial-aes128` | AES-128-GCM for QUIC Initial packets (a protocol requirement, not a classical public-key dependency). `TODO(pq-code)`: pending card w4i, which checks whether any QUIC user remains | RFC 9001 |
 | 19 | `oid4vp-wallet-key-binding` | Holder key-binding algorithms of external wallets in OID4VP presentations | Wallet vendors |
 | 20 | `aws-sdk-link` | AWS SDK links: the stable SDK takes no custom TLS provider, so these links cannot use the `chio-tls` constructor. The negotiated provider and groups are recorded by card a7g | AWS |
 | 21 | `TODO(pq-code)`: tag from card a8v (specified, not built) | Kubernetes admission webhook: the API server connects with TLS 1.3 to a certificate the operator supplies; the webhook refuses to start without one | Kubernetes |

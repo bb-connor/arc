@@ -98,7 +98,7 @@ freeze supplies a schema id. It does not run until then.
 | No schema id belongs to two roles, and the row count per role is pinned. | `w1b-keyset-roles-seal.md`: `no_schema_id_has_two_roles`, `role_table_matches_the_card`, `role_rows_name_registered_schema_ids_only`. | specified in card w1b |
 | Every registered schema id has a role. | `w1b-keyset-roles-seal.md`: `every_registered_schema_has_a_role`, held until the body freeze. | specified in card w1b |
 | The role set is closed, and an unknown role name fails to parse. | `w1b-keyset-roles-seal.md`: `authority_role_serde_names_are_snake_case_and_unknown_names_fail`. | specified in card w1b |
-| Every role signs at least one id. | `w1b-keyset-roles-seal.md`: `every_role_has_at_least_one_signed_id`. | specified in card w1b |
+| Every role has a non-empty signing scope: at least one wrapper schema id, or its one exempt format (JWS for ExemptJws, DSSE for ExemptDsse). | `w1b-keyset-roles-seal.md`: `every_role_has_at_least_one_signed_id`. | specified in card w1b |
 | A SecretBroker key is refused for every other role. | `w1b-keyset-roles-seal.md`: `secret_broker_key_is_refused_for_every_other_role`. | specified in card w1b |
 | An AttestationAuthority key is refused for every other role. | `w1b-keyset-roles-seal.md`: `attestation_authority_key_is_refused_for_every_other_role`. | specified in card w1b |
 | A ProofBundleIssuer key is refused for every other role. | `w1b-keyset-roles-seal.md`: `proof_bundle_issuer_key_is_refused_for_every_other_role`. | specified in card w1b |
