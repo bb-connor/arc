@@ -31,7 +31,7 @@ follows RFC 8785 (JCS). DSSE follows the Secure Systems Lab spec
   Implementations switch to the in-toto vocabulary once (or if) it is
   accepted.
 - **Engagement contacts named:** Aditya Sirish A Yelgundhalli (in-toto),
-  Tom Hennen (SLSA). See section 12.
+  Tom Hennen (SLSA). See section 11.
 
 ---
 
@@ -95,12 +95,15 @@ verification rejects it as conformance evidence.
 
 Chio offline package verification is verifier-owned. The proof package
 MUST NOT define its own peer pins, accepted ladder refs, action-class
-policy, workflow-intersection acceptance hash, revocation checkpoint, BBS
-issuer trust, authority lifecycle, or disclosure policy. Those values are
+policy, workflow-intersection acceptance hash, revocation checkpoint,
+authority lifecycle, or disclosure policy. Those values are
 supplied by `chio.federation.verifier-trust-bundle.v1` plus the required
 `chio.federation.verification-context.v1`. A verifier MUST reject packages
-whose embedded hints disagree with the trust bundle or whose BBS proof
-nonce is not bound to the verifier context.
+whose embedded hints disagree with the trust bundle or whose
+selective-disclosure presentation (a salted SHA-256 Merkle opening, see
+`CHIO_SELECTIVE_DISCLOSURE.md`) is not bound to the verifier context.
+`TODO(pq-code)`: confirm the member of the disclosure presentation that
+binds it to the verifier context.
 
 ---
 
@@ -255,13 +258,13 @@ predicate validates against the schema below.
     },
     "consistency_anchor": {
       "type": "string",
-      "enum": ["chio-anchor", "hash-chain", "frost-quorum"],
+      "enum": ["chio-anchor", "hash-chain", "quorum-certificate"],
       "description": "REQUIRED for `totally-ordered` and `quorum-required` consistency models."
     },
     "cross_org_visibility": {
       "type": "string",
       "enum": ["private", "treaty_only", "federated", "public"],
-      "description": "Mirrors the ladder. Drives downstream gossip and BBS+ disclosure decisions."
+      "description": "Mirrors the ladder. Drives downstream gossip and selective-disclosure decisions."
     },
     "co_sign": {
       "type": "string",
@@ -288,7 +291,7 @@ predicate validates against the schema below.
     "kernelIdentity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kernel_id", "passport_key_fingerprint", "alg"],
+      "required": ["kernel_id", "passport_key_fingerprint"],
       "properties": {
         "kernel_id": {
           "type": "string",
@@ -297,11 +300,7 @@ predicate validates against the schema below.
         "passport_key_fingerprint": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "SHA-256 of the kernel's passport public key, hex-encoded."
-        },
-        "alg": {
-          "type": "string",
-          "enum": ["ed25519", "hybrid:ed25519:mldsa65"]
+          "description": "KeyId of the kernel's ML-DSA-87 key enrolled for the DSSE exempt format (64 lowercase hex characters)."
         }
       }
     },
@@ -321,7 +320,12 @@ predicate validates against the schema below.
 ```
 
 A predicate that fails this schema MUST be rejected before any
-signature verification is attempted.
+signature verification is attempted. The `kernelIdentity` object names no
+signature algorithm: every co-signature is ML-DSA-87 (section 6), and a
+predicate that carries an `alg` member fails the schema.
+`TODO(pq-code)`: confirm the `quorum-certificate` anchor value against
+`CHIO_LADDER.md` and the schema files, and whether
+`passport_key_fingerprint` is renamed now that it holds a `KeyId`.
 
 ---
 
@@ -331,7 +335,7 @@ This predicate uses the standard DSSE envelope
 (`secure-systems-lab/dsse`) with **exactly two signatures** for the
 default `bilateral_required` and `bilateral_if_cross_org` co-sign modes.
 For the `n_of_m` mode the envelope carries `n` signatures (where `n` is
-the FROST quorum size) but the verification contract still requires
+the quorum size) but the verification contract still requires
 that **every signature in the envelope verify**; threshold rejection
 falls back to the chio governance ladder, not to DSSE's `(t,n)`
 permissive default.
@@ -344,12 +348,12 @@ The serialised envelope:
   "payload": "<Base64(canonical-JSON Statement)>",
   "signatures": [
     {
-      "keyid": "<sha256 of tool_server_a passport public key, hex>",
-      "sig": "<Base64(Ed25519 signature over PAE)>"
+      "keyid": "<KeyId of tool_server_a DSSE key, 64 lowercase hex>",
+      "sig": "<Base64(ML-DSA-87 signature over PAE, 4,627 bytes)>"
     },
     {
-      "keyid": "<sha256 of tool_server_b passport public key, hex>",
-      "sig": "<Base64(Ed25519 signature over PAE)>"
+      "keyid": "<KeyId of tool_server_b DSSE key, 64 lowercase hex>",
+      "sig": "<Base64(ML-DSA-87 signature over PAE, 4,627 bytes)>"
     }
   ]
 }
@@ -362,11 +366,25 @@ PAE("application/vnd.in-toto+json", canonical-JSON Statement bytes)
   = "DSSEv1" SP LEN(type) SP type SP LEN(body) SP body
 ```
 
-Both kernels sign the same PAE bytes. The `keyid` for each signature
-MUST equal the SHA-256 of the corresponding kernel's passport public
-key (hex-encoded), and MUST equal the `passport_key_fingerprint` of
+Both kernels sign the same PAE bytes. DSSE pre-authentication encoding is
+one of the two exempt formats of the suite `chio-pq-1`
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 4): an external standard fixes the
+signing bytes, so the co-signatures are not made over the Chio signing
+wrapper. Each co-signature is ML-DSA-87 (FIPS 204, pure, hedged, empty
+context) over the PAE bytes, under a key enrolled for the DSSE exempt
+format. Such a key is refused for every wrapper schema, and a key enrolled
+for wrapper schemas is refused for DSSE. A signer refuses PAE input that
+does not open with `DSSEv1 `, and refuses anything that opens with the
+wrapper prefix.
+
+The `keyid` for each signature MUST equal the `KeyId`
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 5) of the corresponding kernel's DSSE
+key, and MUST equal the `passport_key_fingerprint` of
 that kernel as declared in the predicate's `tool_server_a` or
-`tool_server_b` field. This binding is what distinguishes a
+`tool_server_b` field. A verifier resolves that key id to a key it trusts,
+enrolled for the DSSE exempt format; a key carried only beside the envelope
+grants no trust. `TODO(pq-code)`: name the authority role and the enrolment
+record for DSSE co-signing keys. This binding is what distinguishes a
 bilateral-cosign-invocation envelope from "two independent signers
 happen to sign the same Statement": the predicate body itself names
 which two keys MUST appear in the envelope, and the envelope is
@@ -403,17 +421,19 @@ verify_bilateral_cosign_invocation(envelope, pinned_epoch, peer_pin_set):
      (verifier MUST resolve the receipt body from a trusted chio
      audit store and re-hash; no resolution => fail-closed)
                                                    -> subject.digest_mismatch
-  8. require both kernel_ids in peer_pin_set with passport keys whose
-     fingerprints match pred.tool_server_*.passport_key_fingerprint
+  8. require both kernel_ids in peer_pin_set with DSSE-enrolled ML-DSA-87
+     keys whose KeyIds match pred.tool_server_*.passport_key_fingerprint
                                                    -> peer.unpinned_or_keyid_mismatch
   9. require both passports are non-revoked at pinned_epoch against
      the chio-revocation-oracle epoch root        -> peer.revoked_at_epoch
  10. compute pae = "DSSEv1" SP LEN(payloadType) SP payloadType
                           SP LEN(statement_bytes) SP statement_bytes
- 11. require exactly one signature with keyid == server_a fingerprint
-     verifies under A's passport key against pae  -> signature.server_a_invalid
- 12. require exactly one signature with keyid == server_b fingerprint
-     verifies under B's passport key against pae  -> signature.server_b_invalid
+ 11. require exactly one signature with keyid == server_a KeyId
+     that verifies (ML-DSA-87) under A's DSSE key over pae
+                                                   -> signature.server_a_invalid
+ 12. require exactly one signature with keyid == server_b KeyId
+     that verifies (ML-DSA-87) under B's DSSE key over pae
+                                                   -> signature.server_b_invalid
  13. require server_a_verdict.verdict == server_b_verdict.verdict and
      (if present) joint_disposition equals that common verdict
                                                    -> policy.verdict_disagreement
@@ -426,8 +446,10 @@ verify_bilateral_cosign_invocation(envelope, pinned_epoch, peer_pin_set):
  16. if consistency_model == "totally-ordered": require consistency_anchor
        in {"chio-anchor","hash-chain"} and reconcilable with verifier view
                                                    -> consistency.anchor_unverified
-     if consistency_model == "quorum-required": require envelope contains
-       the declared quorum's signatures (FROST aggregate or n-of-m)
+     if consistency_model == "quorum-required": require a quorum
+       certificate: exactly t independent ML-DSA-87 signatures from
+       distinct enrolled members, in ascending member_id order, each
+       verified on its own (signatures are never aggregated)
                                                    -> consistency.quorum_underpopulated
  17. return Ok(VerifiedBilateralCoSignInvocation { ... })
 ```
@@ -446,10 +468,10 @@ The following codes MUST be surfaced verbatim. Each maps to a
 | `predicate.type_unrecognised` | predicateType is neither the proposed in-toto URI nor the chio-namespaced fallback. |
 | `predicate.schema_invalid` | Predicate body fails section 5 schema. |
 | `subject.digest_mismatch` | Subject SHA-256 does not match the resolved receipt body's canonical JSON. |
-| `peer.unpinned_or_keyid_mismatch` | Either kernel identity is not pinned in the verifier's peer set, or its declared fingerprint disagrees with the pinned passport. |
+| `peer.unpinned_or_keyid_mismatch` | Either kernel identity is not pinned in the verifier's peer set, or its declared key id disagrees with the pinned DSSE key. |
 | `peer.revoked_at_epoch` | A participating kernel's passport is revoked at the pinned epoch. |
-| `signature.server_a_invalid` | tool_server_a's signature does not verify under its passport key. |
-| `signature.server_b_invalid` | tool_server_b's signature does not verify under its passport key. |
+| `signature.server_a_invalid` | tool_server_a's signature does not verify under its DSSE key. |
+| `signature.server_b_invalid` | tool_server_b's signature does not verify under its DSSE key. |
 | `policy.verdict_disagreement` | The two kernels' policy verdicts disagree, or joint_disposition is inconsistent. |
 | `capability.lease_expired_or_unknown` | The named capability lease cannot be resolved or is past its `expires_at_unix_ms`. |
 | `governance.receipt_required_missing` | A receipt-backed class lacks a `governance_receipt_ref`. |
@@ -493,35 +515,7 @@ primitive.
 
 ---
 
-## 9. Composition With Rekor
-
-The DSSE envelope MAY be additionally submitted to a Sigstore Rekor v2
-instance for transparency-log evidence. Recommended Rekor entry kind:
-`dsse` (Rekor v2's native DSSE entry). The envelope is anchored
-verbatim; no chio-specific transformation is required.
-
-This composition is a **free property**. The verification contract in
-section 7 does not depend on Rekor inclusion. A Rekor-anchored envelope
-gains:
-
-- Public, append-only proof that the envelope existed at the inclusion
-  time, defending against retroactive forgery if both kernels' audit
-  stores are later compromised.
-- A discoverable index for third-party auditors who do not have direct
-  access to either kernel's receipt store.
-
-A Rekor inclusion proof MAY be carried alongside the envelope in a
-Sigstore Bundle. Verifiers SHOULD treat Rekor inclusion as **additional
-evidence**, not as a substitute for the bilateral verification
-contract: a Rekor-anchored envelope that fails section 7 is invalid;
-a non-Rekor-anchored envelope that satisfies section 7 is valid. Chio
-already integrates with Sigstore at
-[../crates/trust/chio-attest-verify/src/lib.rs](../crates/trust/chio-attest-verify/src/lib.rs);
-the inverse (writing chio receipts into Rekor) is a small extension.
-
----
-
-## 10. Comparison Table
+## 9. Comparison Table
 
 | Property | bilateral-cosign-invocation/v1 (this proposal) | runtime-trace/v0.1 | slsa-provenance/v1 | single-party DSSE on Rekor |
 | --- | --- | --- | --- | --- |
@@ -532,7 +526,7 @@ the inverse (writing chio receipts into Rekor) is a small extension.
 | Policy-verdict agreement contract | yes (`policy_evaluation_summary` MUST agree) | no | no | no |
 | Workflow composition primitive | yes (sibling workflow-receipt predicate) | no | no (build, not workflow) | no |
 | Consistency-model declaration | yes (CRDT / totally-ordered / quorum) | no | no | no |
-| Transparency-log anchoring | optional (Rekor v2) | optional | optional | required (by the Rekor model) |
+| Transparency-log anchoring | not part of this predicate (the underlying receipts sit in each kernel's receipt log) | optional | optional | required (by the Rekor model) |
 | What it proves | both kernels independently evaluated and jointly committed to the same canonical action under named capabilities | a monitor observed these events during a build | this artifact was produced by this builder under this configuration | this signer signed this payload |
 | What it does NOT prove | that any third party observed the action; that the action's effects are durable beyond the kernels' audit stores | cross-org consent; per-action capability scoping | runtime invocation; multi-party intent | multi-party intent; capability scoping; workflow context |
 
@@ -546,7 +540,7 @@ two independent assertions or a single joint commit.
 
 ---
 
-## 11. Open Questions for the WG
+## 10. Open Questions for the WG
 
 1. **Predicate adoption vs sibling envelope.** Does in-toto want to
    absorb a multi-signer predicate type into its core vocabulary, or
@@ -555,7 +549,7 @@ two independent assertions or a single joint commit.
    the latter keeps the Statement layer minimal.
 2. **DSSE threshold vs named-set semantics.** DSSE permits `(t,n)`
    thresholds. This proposal narrows that to a **named, ordered set**
-   (signatures keyed by passport fingerprints declared in the predicate
+   (signatures keyed by the key ids declared in the predicate
    body). Should in-toto define a recommended "named multi-signer"
    pattern other predicates can reuse?
 3. **Subject as event-hash vs file-hash.** This proposal points
@@ -573,7 +567,7 @@ two independent assertions or a single joint commit.
 
 ---
 
-## 12. Engagement Plan
+## 11. Engagement Plan
 
 The chio maintainers intend the following next steps:
 

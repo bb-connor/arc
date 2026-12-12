@@ -16,7 +16,7 @@ The design rationale, regulatory mapping, and integration details are in
 
 ## 1. Purpose
 
-Chio runtimes produce Ed25519-signed receipts for every tool invocation and
+Chio runtimes produce ML-DSA-87-signed receipts for every tool invocation and
 commit them to Merkle-rooted checkpoint batches. A compliance certificate
 composes receipt-level evidence into a single auditor-ready document. A
 third party can verify the certificate without replaying every guard
@@ -24,7 +24,8 @@ evaluation.
 
 A valid certificate asserts that:
 
-1. Every receipt in the session has a valid Ed25519 signature.
+1. Every receipt in the session has a valid ML-DSA-87 signature under a key
+   trusted for the Receipt role.
 2. The receipt chain is continuous with no gaps, duplicates, or reordering.
 3. Every tool invocation fell within its capability's authorized scope.
 4. No budget limit (invocation count or monetary) was exceeded.
@@ -54,7 +55,7 @@ The unsigned body of a compliance certificate.
 | `budget_compliant` | bool | Whether budget limits were respected. |
 | `guards_compliant` | bool | Whether all required guards have evidence in every receipt. |
 | `anomalies` | string[] | Summary of any anomalies detected. Empty if fully compliant. |
-| `kernel_key` | PublicKey | The kernel public key that signed the session receipts. |
+| `kernel_key` | KeyId | `KeyId` of the kernel Receipt-role key that signed the session receipts (64 lowercase hex characters). The full key is never in the body. `TODO(pq-code)`: confirm the member name at the wave-1 body freeze. |
 | `receipt_set_digest` | string | Lowercase hex SHA-256 commitment to the ordered, domain-separated set of signed receipts. |
 | `compliance_profile_digest` | string | Lowercase hex SHA-256 of the canonical `chio.acp.compliance-profile.v1` commitment to the configured checks. |
 | `invocation_count` | u64 | Count of allowed mediated receipts. MUST NOT exceed `receipt_count`. |
@@ -73,17 +74,27 @@ The signed certificate wrapping the body.
 | Field | Type | Description |
 |-------|------|-------------|
 | `body` | ComplianceCertificateBody | The unsigned body. |
-| `signer_key` | PublicKey | Public key that signed the certificate. |
-| `signature` | Signature | Ed25519 signature over canonical JSON of `body`. |
+| `signer` | KeyId | `KeyId` of the key that signed the certificate. `TODO(pq-code)`: confirm the member name (`signer_key` on `main`). |
+| `signature` | Signature | ML-DSA-87 signature over the signing wrapper v2, `sig1.` encoding. |
 
-The signature MUST be computed over `canonical_json_bytes(body)` using
-RFC 8785 (JCS) canonical JSON serialization.
+The signature MUST cover the 152-byte signing wrapper v2 (PROTOCOL.md section
+4.5, [CHIO-PQ-1.md](CHIO-PQ-1.md) section 3) whose schema id is the
+certificate's registered schema id, equal to `body.schema`, and whose body
+digest is taken over the RFC 8785 (JCS) canonical JSON of `body`. No path
+signs the canonical body directly. The certificate carries no `algorithm`
+member and no full public key. `TODO(pq-code)`: this page describes two
+registered artifacts. The body table above matches the ACP client
+certificate (`chio.compliance.certificate.v1`), while the kernel generator of
+section 3 emits `SessionComplianceCertificate` under
+`chio.session-compliance-certificate.v1`. Split or reconcile them in the
+wave 9 rewrite.
 
 ### 2.3 Coverage
 
-The certificate body's `kernel_key` field identifies which kernel signed the
-session's receipts. Verifiers SHOULD confirm this key belongs to a trusted
-kernel in their trust configuration.
+The certificate body's `kernel_key` field names, by `KeyId`, the key that
+signed the session's receipts. Verifiers SHOULD resolve this key id to a key
+trusted for the Receipt role in their trust configuration (a pinned key, or a
+key enrolled in the key directory).
 
 The `receipt_count` field, combined with `first_receipt_at` and
 `last_receipt_at`, indicates the temporal and volumetric scope of the
@@ -107,7 +118,8 @@ generate_compliance_certificate(session_id, receipts, config, keypair)
 1.  If receipts is empty, return Err(EmptySession(session_id)).
 
 2.  For each receipt in sequence order:
-      a. Verify Ed25519 signature.
+      a. Verify the ML-DSA-87 signature over the receipt's signing
+         wrapper under the trusted Receipt-role key.
          Fail: Err(InvalidReceiptSignature { receipt_id }).
 
 3.  Verify chain continuity:
@@ -132,9 +144,11 @@ generate_compliance_certificate(session_id, receipts, config, keypair)
 7.  Construct ComplianceCertificateBody with all fields set to their
     compliant values.
 
-8.  Sign: keypair.sign(canonical_json_bytes(body)) -> signature.
+8.  Sign: build the signing wrapper v2 over canonical_json_bytes(body)
+    under the certificate's schema id, and sign it with the kernel's
+    ML-DSA-87 role signer -> signature.
 
-9.  Return ComplianceCertificate { body, signer_key, signature }.
+9.  Return ComplianceCertificate { body, signer, signature }.
 ```
 
 ### 3.2 Configuration
@@ -158,7 +172,7 @@ issued.
 | Error | Fields | Meaning |
 |-------|--------|---------|
 | `EmptySession` | `session_id: String` | No receipts found for the session. |
-| `InvalidReceiptSignature` | `receipt_id: String` | A receipt failed Ed25519 signature verification. |
+| `InvalidReceiptSignature` | `receipt_id: String` | A receipt failed ML-DSA-87 signature verification. |
 | `ChainDiscontinuity` | `expected: u64, found: u64` | Gap or reordering in the receipt sequence. |
 | `ScopeViolation` | `receipt_id: String, resource: String` | A tool invocation fell outside authorized scope. |
 | `BudgetExceeded` | `used: u64, limit: u64` | The session's invocation count exceeded the budget. |
@@ -181,8 +195,11 @@ in the trusted computing base.
 ```
 verify_lightweight(cert) -> CertificateVerificationResult
 
-1. Serialize cert.body to canonical JSON bytes.
-2. Verify cert.signature against the bytes using cert.signer_key.
+1. Serialize cert.body to canonical JSON bytes and rebuild the signing
+   wrapper v2 under the expected certificate schema id.
+2. Resolve cert.signer to a trusted key and verify cert.signature over the
+   wrapper under that key. A key carried only beside the certificate grants
+   no trust.
 3. Confirm all boolean fields in body are true.
 4. Confirm body.anomalies is empty.
 5. Return pass/fail with summary.
@@ -204,7 +221,7 @@ verify_full_bundle(cert, receipts) -> CertificateVerificationResult
 
 1. Perform all lightweight checks from 5.1.
 2. For each receipt in the bundle:
-     Verify Ed25519 signature.
+     Verify the ML-DSA-87 signature over its signing wrapper.
      Count successes and failures.
 3. Confirm all receipt signatures are valid.
 4. Return pass/fail with receipt re-verification counts.
@@ -217,7 +234,7 @@ the raw receipts rather than trusting the certificate body's summary fields.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `certificate_signature_valid` | bool | Whether the certificate signature passed. |
+| `certificate_signature_valid` | bool | Whether the certificate signature passed. A pass is *signature-verified* ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11), never *archive-verified*. `TODO(pq-code)`: decide whether this result names the verification result explicitly. |
 | `body_consistent` | bool | Whether all body fields indicate compliance. |
 | `receipts_reverified` | u64 | Number of receipts re-verified (full-bundle only, 0 for lightweight). |
 | `receipt_failures` | u64 | Number of receipt signature failures (full-bundle only). |
@@ -269,7 +286,7 @@ performing cryptographic verification. Useful for debugging and auditing
 workflows.
 
 Output includes: session ID, receipt count, time range, compliance boolean
-summary, anomaly list, and signer key fingerprint.
+summary, anomaly list, and the signer's `KeyId`.
 
 ---
 
@@ -279,6 +296,8 @@ All certificate fields use canonical JSON (RFC 8785 / JCS) for deterministic
 hashing and signature verification. This is consistent with all other Chio
 signed artifacts.
 
-The signature covers `canonical_json_bytes(&body)`. Verifiers MUST
-re-serialize the body to canonical JSON before checking the signature;
-non-canonical JSON serialization will produce verification failures.
+The signature covers the signing wrapper v2 over `canonical_json_bytes(&body)`
+(Section 2.2), not the canonical bytes themselves. Verifiers MUST
+re-serialize the body to canonical JSON and rebuild the wrapper before
+checking the signature; non-canonical JSON serialization will produce
+verification failures.

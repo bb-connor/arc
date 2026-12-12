@@ -23,9 +23,11 @@ a local process and exposes an HTTP API on localhost. Language-specific middlewa
 
 The substrate defines:
 
-- A sidecar evaluation protocol (three HTTP endpoints)
+- A sidecar evaluation protocol (three evaluation endpoints, plus a
+  capability presentation endpoint, Section 6.1)
 - A typed request model (`ChioHttpRequest`) for policy evaluation
 - A typed receipt model (`HttpReceipt`) for signed proof of evaluation
+- Capability presentation by a session-bound handle (Section 6.1)
 - Supporting types for caller identity, authentication, sessions, and verdicts
 - A deterministic mapping from `HttpReceipt` to the core `ChioReceipt` type
 
@@ -46,13 +48,14 @@ All request and response bodies **MUST** use `Content-Type: application/json`.
 
 ### 2.2 Endpoints
 
-The sidecar exposes three endpoints:
+The sidecar exposes these endpoints:
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/chio/evaluate` | POST | Evaluate an HTTP request against policy |
 | `/chio/verify` | POST | Verify a receipt signature |
 | `/chio/health` | GET | Sidecar health check |
+| `/chio/capabilities/present` | POST | Present a capability token for a caller and receive a handle (Section 6.1) |
 
 ### 2.3 POST /chio/evaluate
 
@@ -83,7 +86,8 @@ field.
 
 ### 2.4 POST /chio/verify
 
-Verifies the Ed25519 signature on a previously issued `HttpReceipt`.
+Verifies the ML-DSA-87 signature on a previously issued `HttpReceipt`
+(Section 4.3).
 
 **Request body:** `HttpReceipt` (see [Section 4](#4-httpreceipt))
 
@@ -97,6 +101,14 @@ Verifies the Ed25519 signature on a previously issued `HttpReceipt`.
 
 - `200 OK`: Verification completed. The `valid` field indicates the result.
 - `400 Bad Request`: The request body is malformed.
+
+`valid: true` means the receipt is *signature-verified*
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 11): the signature is valid over the
+expected wrapper under a key the sidecar trusts for the Receipt role. It never
+means *archive-verified*. A caller that needs an archive-verified result uses
+the offline evidence-bundle verifier. `TODO(pq-code)`: decide whether the
+response replaces the boolean `valid` with a `result` member naming the
+verification result, as CHIO-PQ-1 section 11 requires of every API.
 
 A receipt with a valid signature but an expired timestamp is still `valid: true`
 from the verification endpoint's perspective. Temporal validity is the caller's
@@ -157,7 +169,7 @@ sequenceDiagram
     participant Sidecar as Chio Sidecar (127.0.0.1:9090)
 
     Verifier->>Sidecar: POST /chio/verify (HttpReceipt)
-    Sidecar->>Sidecar: Extract body, verify Ed25519 signature
+    Sidecar->>Sidecar: Extract body, rebuild wrapper, verify ML-DSA-87 signature
     Sidecar-->>Verifier: 200 { valid: true/false }
 ```
 
@@ -183,6 +195,15 @@ sidecar alike).
 | `session_id` | `string` or `null` | MAY | `null` | Session ID this request belongs to |
 | `capability_id` | `string` or `null` | MAY | `null` | Capability token ID presented with this request |
 | `timestamp` | `integer` | MUST | | Unix timestamp (seconds) when the request was received |
+
+The capability token itself is never a member of `ChioHttpRequest` and never
+travels in a request header. It is presented once at the capability
+presentation endpoint (Section 6.1), and later requests name it by handle.
+When the matched grant requires a DPoP proof (`chio.dpop_proof.v1`,
+PROTOCOL.md section 5.3.1), the proof travels in the request body, never in
+an HTTP header. It names the subject key by `agent_key_id`.
+`TODO(pq-code)`: name the request member that carries the DPoP proof on
+`/chio/evaluate` and on the direct proxy routes.
 
 **Content hash computation:** The content hash that binds a request to its
 receipt is computed as the SHA-256 hex digest of the canonical JSON (RFC 8785)
@@ -334,7 +355,10 @@ Evidence from a single guard's evaluation during the request pipeline.
 
 A signed receipt proving that an HTTP request was evaluated by the Chio kernel.
 The receipt binds the request identity, route, method, verdict, and guard
-evidence under an Ed25519 signature from the kernel.
+evidence under an ML-DSA-87 signature from the kernel's Receipt-role key. The
+signature covers the signing wrapper v2 under the registered schema id
+`chio.http-receipt.v1` (PROTOCOL.md section 4.5,
+[CHIO-PQ-1.md](CHIO-PQ-1.md) section 3).
 
 ### 4.1 Fields
 
@@ -361,8 +385,11 @@ evidence under an Ed25519 signature from the kernel.
 | `trust_level` | `TrustLevel` | MUST | | Yes | `mediated` for a mediated decision; `advisory` for an observation |
 | `capability_id` | `string` or `null` | MAY | `null` | Yes | Capability ID that was exercised, if any |
 | `metadata` | JSON value | MAY | absent | Yes | Extensibility metadata |
-| `kernel_key` | `string` | MUST | | Yes | Kernel's Ed25519 public key (64-character hex) |
-| `signature` | `string` | MUST | | No | Ed25519 signature over canonical JSON of the body fields (128-character hex) |
+| `signer` | `string` | MUST | | Yes | `KeyId` of the kernel's Receipt-role key (64 lowercase hex characters). The full key is never in the receipt |
+| `signature` | `string` | MUST | | No | ML-DSA-87 signature over the signing wrapper under `chio.http-receipt.v1`, `sig1.` encoding (Section 4.4) |
+
+`TODO(pq-code)`: confirm that the signer member is named `signer` (it is
+`kernel_key` on `main`) at the wave-1 body freeze.
 
 ### 4.2 Signing
 
@@ -380,8 +407,11 @@ To produce a signed receipt:
    with the `id` field omitted.
 4. Serialize the complete body, including its computed `id`, to canonical JSON
    (RFC 8785).
-5. Sign the canonical bytes with the kernel's Ed25519 private key and attach
-   the resulting signature. The body's `kernel_key` MUST identify that signer.
+5. Build the 152-byte signing wrapper v2 over that canonical body under the
+   schema id `chio.http-receipt.v1`, sign the wrapper with the kernel's
+   Receipt-role ML-DSA-87 key, and attach the signature. The body's `signer`
+   MUST be the `KeyId` of that key. No path signs the canonical bytes
+   directly.
 
 ### 4.3 Verification
 
@@ -391,9 +421,14 @@ To verify a receipt:
 2. Validate the authority semantics defined in Section 4.2.
 3. Recompute the content-addressed `id` and require equality with the supplied
    identifier.
-4. Serialize the body to canonical JSON (RFC 8785).
-5. Verify the `signature` against the canonical bytes using the `kernel_key`
-   embedded in the receipt.
+4. Serialize the body to canonical JSON (RFC 8785) and rebuild the signing
+   wrapper v2 under `chio.http-receipt.v1`. The verifier takes the schema id
+   from its own context, never from the receipt.
+5. Resolve `signer` to a key trusted for the Receipt role: a pinned key, or a
+   key enrolled for that role in the key directory at the receipt's anchored
+   position. A key found only in an unsigned `keys` side table grants no
+   trust (PROTOCOL.md section 4.5, key binding).
+6. Verify the ML-DSA-87 `signature` over the wrapper under that key.
 
 Metadata presence is signed: an omitted `metadata` field and an explicit JSON
 `null` are distinct. Decoding MUST preserve this distinction for ID and signature
@@ -405,16 +440,21 @@ their verification policy. Advisory observations do not authorize effects.
 
 ### 4.4 Cryptographic Representations
 
-- `kernel_key`: Ed25519 public key serialized as a 64-character lowercase hex
-  string (32 bytes). Pattern: `^[0-9a-f]{64}$`.
-- `signature`: Ed25519 signature serialized as a 128-character lowercase hex
-  string (64 bytes). Pattern: `^[0-9a-f]{128}$`.
+- `signer`: a `KeyId`, 64 lowercase hex characters. Pattern:
+  `^[0-9a-f]{64}$`.
+- `signature`: an ML-DSA-87 signature (4,627 bytes) as `sig1.` followed by
+  base64url without padding, 6,175 characters including the label. Decoders
+  check the label, then the exact length, then canonical base64url
+  ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6).
+- The receipt carries no `algorithm` member and no full public key. A receipt
+  that carries either fails strict decoding.
 
 ## 5. HttpReceipt to ChioReceipt Mapping
 
 The `to_chio_receipt_with_keypair()` conversion maps an authenticated HTTP
 receipt into a separately signed `ChioReceipt` for unified storage and
-cross-surface querying. Both signatures MUST use the same kernel key.
+cross-surface querying. Both signatures MUST use the same Receipt-role key,
+so the outer `signer` equals the embedded HTTP receipt's `signer`.
 
 ### 5.1 Field Mapping
 
@@ -434,7 +474,7 @@ cross-surface querying. Both signatures MUST use the same kernel key.
 | `evidence` | `evidence` | Copied directly (same `GuardEvidence` type) |
 | `metadata` | `metadata` | Object entries are retained; other present values are wrapped under `original_metadata` |
 | Complete signed receipt | `metadata.chio_http_receipt_v1` | Retains every signed HTTP field and the HTTP signature |
-| `kernel_key` | `kernel_key` | Copied directly |
+| `signer` | `signer` | Copied directly (a `KeyId`) |
 | Matching signing key | `signature` | Signs the core receipt independently |
 
 ### 5.2 Verdict to Decision Mapping
@@ -454,14 +494,14 @@ request `content_hash`. It inserts the complete signed HTTP receipt under
 the core `content_hash` with that digest. Core receipt signing then binds the
 HTTP `id` as `metadata.chio_receipt_signing_nonce`, computes the core receipt's
 content-addressed `id`, and signs the core body with the matching kernel key.
-The projected `tenant_id` and `bbs_projection_version` are absent.
+The projected `tenant_id` and `disclosure` commitment are absent.
 
 The top-level HTTP record and signing nonce use those exact values even when
 the source metadata contains the same keys. The complete source metadata
 remains bound inside the embedded HTTP receipt.
 
-An evidence verifier **MUST** verify both signatures, require equal signer
-keys, and compare the complete canonical core body against this construction.
+An evidence verifier **MUST** verify both signatures, require equal `signer`
+key ids, and compare the complete canonical core body against this construction.
 The comparison includes the embedded source, action, authority semantics,
 metadata, content hash, signing nonce, and receipt ID. The verification policy
 MUST trust the outer signer.
@@ -480,11 +520,125 @@ The HTTP substrate defines default policy behavior based on HTTP method safety:
   are considered side-effect-free and are permitted without an explicit
   capability token.
 - **Unsafe methods** (POST, PUT, PATCH, DELETE): Deny by default. These methods
-  require an explicit capability token presented in the `X-Chio-Capability`
-  request header or via `capability_id` in the `ChioHttpRequest`.
+  require a capability. The caller presents the token once at
+  `POST /v1/capabilities/present` and then sends the returned handle in the
+  `X-Chio-Capability` request header (Section 6.1).
 
 When a route is not matched in the loaded policy, the evaluator **MUST** fall
 back to method-based default policy.
+
+### 6.1 Capability Presentation
+
+A capability token is about 25 KB at delegation depth 3
+([CHIO-PQ-1.md](CHIO-PQ-1.md) section 16). It does not fit in an HTTP header,
+and it **MUST NOT** travel in a header or a query string. This section
+implements PROTOCOL.md section 5, "Capability Presentation", for the HTTP
+substrate.
+
+**Endpoint.** `POST /v1/capabilities/present` on the protected HTTP surface
+(the Chio middleware or the direct proxy). The path is reserved: the
+middleware answers it and never forwards it upstream.
+
+**Request.** The request body is the capability token JSON document, with no
+envelope. The unsigned `keys` side table travels with the token in the body.
+`TODO(pq-code)`: confirm how the `keys` side table is placed in the request
+body once tokens name keys by `KeyId`.
+
+**Caller binding.** The handle is valid only on the session or mTLS identity
+that presented it. The binding is a verified source of the caller, and
+nothing else:
+
+- the mTLS peer certificate of the connection, or
+- a proof of possession under the capability's subject key, verified by the
+  HTTP authority on the presenting request. The proving key **MUST** equal
+  the capability's `subject`. A handle bound this way requires a fresh proof
+  on every request that uses it.
+
+When both sources are present, the binding covers both. A bearer token, API
+key or cookie is not a verified source and never binds a handle. A caller
+with no verified source **MUST** be refused, so a deployment with neither
+mutual TLS nor proof of possession cannot present a capability.
+`TODO(pq-code)`: confirm the verified-source type and the carrier of the
+proof of possession (card A8i).
+
+**Processing.** Before it stores anything, the server **MUST** validate the
+token as it validates a presented capability at evaluation: trusted issuer,
+ML-DSA-87 signatures over the delegation chain, time bounds and revocation.
+A token that fails is refused. On success the server:
+
+1. Draws a handle of 32 random bytes from the operating system's random
+   source. An entropy failure is an error, with no fallback source.
+2. Stores only `SHA-256("chio.capability-handle.v1" || 0x00 || handle)`,
+   together with the binding and the verified token. The raw handle is never
+   stored and never logged.
+3. Sets the handle's expiry to the earliest of the token's `expires_at`, the
+   end of the presenting session, and the presentation lifetime cap (900
+   seconds by default). `TODO(pq-code)`: confirm the default cap.
+
+Presenting the same token twice yields two different handles. Presentation
+signs no receipt. It performs no protected effect, and every later use of the
+handle is receipted on the normal evaluation path.
+
+**Response.** On success, `200` with `content-type: application/json` and
+`cache-control: no-store`:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `handle` | `string` | MUST | The capability handle, in its text form |
+| `capability_id` | `string` | MUST | The `id` of the presented token |
+| `expires_at` | `integer` | MUST | Unix timestamp (seconds) when the handle expires |
+
+The handle's text form is the 32 handle bytes as 64 lowercase hex characters.
+`TODO(pq-code)`: card A8a prefixes the label `caph1.` (70 characters in
+total), so that a bare SHA-256 content hash never parses as a handle. Confirm
+the wire form and correct this sentence.
+
+**Errors.** Every error answer has `content-type: application/json` and
+`cache-control: no-store`. The rejection reason is logged and is not echoed
+in the body.
+
+| Condition | Status | Body |
+| --- | --- | --- |
+| Method is not `POST` | 405 | `{"error":"method_not_allowed"}` |
+| Body larger than the capability size limit | 413 | `{"error":"capability_presentation_too_large"}` |
+| Body empty or not UTF-8 | 400 | `{"error":"capability_presentation_malformed"}` |
+| No verified source, or the proving key is not the capability's `subject` | 401 | `{"error":"capability_presentation_unauthenticated"}` |
+| Token refused (issuer, signature, time or revocation) | 403 | `{"error":"capability_presentation_rejected"}` |
+| Caller holds too many live handles | 429 | `{"error":"capability_presentation_quota"}` |
+| Handle store full, entropy failure, store, clock or revocation lookup failure | 503 | `{"error":"capability_presentation_unavailable"}` |
+
+**Use.** A request names its capability by sending the handle in the
+`X-Chio-Capability` header. The server resolves the handle by its hash and
+compares the stored binding with the caller's verified source in constant
+time.
+
+- A missing, expired or foreign-bound handle is unknown. All three yield the
+  same denial, so the answer is not an oracle.
+- A content hash, a token id or token JSON in `X-Chio-Capability` **MUST** be
+  denied. The evaluator never treats the header value as a token.
+- Expiry, revocation, issuer status and scope are checked again on every use.
+  A handle caches the token bytes and nothing else. It never caches
+  authority.
+- A capability **MUST NOT** be read from a query parameter. A
+  `chio_capability` query parameter is an ordinary parameter: it is hashed
+  and forwarded like any other and never read as a capability.
+- A content hash of a token may identify the token in evidence. It never
+  authorises a request.
+
+**Sidecar relay.** In sidecar deployments the SDK middleware relays the
+presentation to `POST /chio/capabilities/present`. The request body is a JSON
+object with exactly two members: `caller`, the `CallerIdentity` the
+middleware verified, and `capability`, the token JSON as a string. The route
+is an evaluate-class route: it requires the sidecar evaluate credential, and
+it also requires a verified source for `caller`. A caller with no verified
+source is answered `401`. Responses and errors follow the tables above. On
+`/chio/evaluate`, the middleware passes the handle it received, and the
+sidecar resolves it for the same `caller`. `TODO(pq-code)`: confirm the relay
+member names and the `ChioHttpRequest` member that carries the handle
+(cards A8a-2 and A8h).
+
+Native and framed transports carry the token in the request message itself
+and do not use handles (WIRE_PROTOCOL.md section 2.4).
 
 ## 7. Error Handling
 

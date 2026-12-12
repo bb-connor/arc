@@ -29,6 +29,9 @@ Pick the sequence that matches why you are here:
 
 - `PROTOCOL.md`: repository-wide Chio profile and the canonical version banner
   for this directory.
+- `CHIO-PQ-1.md`: normative cryptographic suite `chio-pq-1`: ML-DSA-87
+  signatures, the signing wrapper, key ids and encodings, the SLH-DSA seal,
+  trust modes, verification results and the boundary register.
 - `WIRE_PROTOCOL.md`: shipped wire protocol narrow enough for an independent
   implementation, covering the four cooperating surfaces.
 - `GUARDS.md`: normative guard taxonomy, fail-closed pipeline invariants,
@@ -46,7 +49,7 @@ Pick the sequence that matches why you are here:
 - `BRIDGES.md`: normative companion to `PROTOCOL.md` covering each bridge and
   edge crate, its invocation flow, fidelity assessment, and receipt mapping.
 - `COMPLIANCE-CERTIFICATE.md`: normative Session Compliance Certificate
-  format, signing algorithm, error semantics, and verification modes.
+  format, signing procedure, error semantics, and verification modes.
 - `CONFIGURATION.md`: normative `chio.yaml` configuration file format and
   parser requirements.
 

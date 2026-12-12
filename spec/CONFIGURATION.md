@@ -55,13 +55,16 @@ identity and receipt storage.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `signing_key` | string | Yes | -- | Ed25519 signing key in hex, or the literal `"generate"` for dev mode |
+| `signing_key` | string | Yes | -- | ML-DSA-87 private key as its 32-byte FIPS 204 seed in 64 lowercase hex characters, or the literal `"generate"` for dev mode |
 | `receipt_store` | string | No | `"sqlite:///var/chio/receipts.db"` | URI for the receipt store backend |
 | `log_level` | string | No | `"info"` | Log level override for the kernel subsystem |
 
-The `signing_key` field MUST NOT be empty. The value `"generate"` instructs
-the runtime to create an ephemeral keypair at startup; this mode is intended
-for development only and MUST NOT be used in production deployments.
+The `signing_key` field MUST NOT be empty. The seed is the only private key
+form ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 2); an expanded ML-DSA-87 private
+key is refused. The value `"generate"` instructs the runtime to create an
+ephemeral keypair at startup; this mode is intended for development only and
+MUST NOT be used in production deployments. `TODO(pq-code)`: confirm whether this
+one key becomes per-role keys (`KernelAuthorities`, CHIO-PQ-1 section 8).
 
 ---
 

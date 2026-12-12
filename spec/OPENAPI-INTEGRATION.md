@@ -295,9 +295,13 @@ Operations classified as DenyByDefault require the caller to present a valid
 capability token. Without a token, the proxy **MUST** return a structured 403
 response (see Section 4.4).
 
-The caller presents a capability token via the `X-Chio-Capability` HTTP header
-or the `chio_capability` query parameter. When a valid token is present, the
-request proceeds to the upstream.
+The caller presents the capability token once in the body of
+`POST /v1/capabilities/present` and receives a handle bound to its verified
+source. Later requests send that handle in the `X-Chio-Capability` HTTP
+header. The header never carries the token itself, and no query parameter
+carries a capability ([HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 6.1).
+When the handle resolves for this caller and the token it names is still
+valid, the request proceeds to the upstream.
 
 ### 3.4 Extension Overrides
 
@@ -370,7 +374,7 @@ this schema:
   "error": "chio_access_denied",
   "message": "<human-readable denial reason>",
   "receipt_id": "<receipt ID for the denial>",
-  "suggestion": "provide a valid capability token in the X-Chio-Capability header or chio_capability query parameter"
+  "suggestion": "present the capability at POST /v1/capabilities/present and send the returned handle in the X-Chio-Capability header"
 }
 ```
 
@@ -401,11 +405,15 @@ of whether the request is allowed or denied. The receipt records:
 | `timestamp` | Unix timestamp of the request |
 | `content_hash` | Hash of the request content |
 | `policy_hash` | SHA-256 hash of the loaded OpenAPI spec |
-| `kernel_key` | Public key of the proxy's ephemeral keypair |
+| `signer` | `KeyId` of the proxy's ephemeral ML-DSA-87 receipt key |
 
-The receipt **MUST** be signed using the proxy's ephemeral keypair, which is
-generated at startup. The receipt signature **MUST** be verifiable using the
-`kernel_key` field embedded in the receipt.
+The receipt **MUST** be signed with the proxy's ephemeral ML-DSA-87 key, which
+is generated at startup. The signature covers the signing wrapper v2 under
+`chio.http-receipt.v1` ([HTTP-SUBSTRATE.md](HTTP-SUBSTRATE.md) section 4.2).
+A verifier **MUST** resolve `signer` to a key it trusts for the Receipt role
+before it relies on the receipt. A key carried only beside the receipt proves
+which bytes the id names and grants no trust. `TODO(pq-code)`: state how an
+operator obtains and pins the ephemeral proxy key's `KeyId`.
 
 ### 4.6 Receipt Header
 

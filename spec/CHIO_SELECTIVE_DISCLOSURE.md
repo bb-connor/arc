@@ -1,20 +1,24 @@
 # Chio Selective Disclosure Over Chio Receipts
 
-**Status:** v1 wire format with a real-BBS implementation slice.
+**Status:** v1 wire format, salted SHA-256 Merkle commitment. Draft for the
+post-quantum cutover; normative once the cutover merges. Until then the code
+on `main` does not implement this document.
 
-This specification describes the v1 wire format and verification
-contract for **selective-disclosure proofs over chio receipts and
-workflow receipts**. The repository now includes
-`chio-selective-disclosure` with an opt-in `bbs` feature that signs
-receipt, workflow, and step projections and verifies reveal-set BBS
-proof packages. Compatibility federation placeholder proof packages are not a
-conformance surface and any schema ending in `.stub` is rejected by the
-v1 proof schema and verifier. Hidden range predicates, VC Data
-Integrity interop, and zkVM proofs are still deferred.
+This specification defines the v1 commitment, presentation format and
+verification contract for **selective disclosure over chio receipts and
+workflow receipts**. A producer commits to the disclosable messages of a
+receipt with a salted SHA-256 Merkle root inside the signed receipt body. A
+holder later reveals chosen messages with their salts and Merkle paths.
+Section 8.1 states what the verifier still sees, because every presentation
+carries the signed receipt.
 
-The v1 contract defines privacy and selective-disclosure support over signed
-canonical-JSON receipts. Signed receipts remain authoritative; a secondary
-commitment is added for efficient proof generation.
+The receipt's ML-DSA-87 signature over the signing wrapper is the only
+receipt signature (PROTOCOL.md section 4.5, [CHIO-PQ-1.md](CHIO-PQ-1.md)).
+It covers the commitment. There is no second signature scheme, no separate
+disclosure key and no issuer key for disclosure.
+
+Markers: `TODO(pq-code)` names a value that the implementation fixes and this
+text must then match.
 
 The keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, SHOULD NOT, MAY
 are to be interpreted as described in RFC 2119. Canonical JSON
@@ -25,110 +29,133 @@ insignificant whitespace, exact-form numbers.
 
 ## 1. Motivation
 
-The three motivating use cases are structurally identical: a cybersec peer
-proves a detection meets a confidence threshold
-without revealing the indicator; a finance counterparty proves a
-settlement falls within an amount cap without disclosing amount or
-counterparty; a compliance verifier proves KYC tier sits at or above
-a floor without revealing tier or evidence. All reduce to one
-primitive: **a verifier wants a predicate over a signed chio receipt
-body without learning the body.**
+A verifier often needs some fields of a signed chio receipt and must not
+learn the others. A cybersec peer shows which tool ran and what it decided
+without revealing the indicator. A finance counterparty shows the settlement
+rail and outcome without revealing the counterparty. A compliance verifier
+sees the tool and policy hash without seeing the evidence body.
 
-The 3-vendor cross-vendor fixture exercises the same primitive at the workflow
-layer: a buyer auditor
-verifies "the refund step transferred no more than $250 to a customer
-at KYC tier 2 or higher" without learning customer, exact amount, or
-upstream prompts. The implemented v1 slice proves reveal-set BBS
-disclosure. Hidden comparisons such as "amount <= $250 while the amount
-is hidden" remain G6 follow-up work. Gaps G3 and G9 are now handled by
-the workflow verifier through optional `StepRecord` fields, while the
-BBS step projection remains limited to stable step summary fields.
+The 3-vendor cross-vendor fixture exercises the same need at the workflow
+layer: a buyer auditor sees which step ran the refund, its tool and outcome,
+and its cost, without learning the customer or the upstream prompts.
+
+The v1 mechanism reveals values. It does not prove a predicate over a hidden
+value. "The refund was at most $250 while the amount stays hidden" is not
+expressible in v1 (section 2.2).
 
 ---
 
 ## 2. Scope
 
-### 2.1 Implemented slice
+### 2.1 In v1
 
-- BBS secondary commitments over a single
-  [`ChioReceipt`](../crates/core/chio-core-types/src/receipt/body.rs) body.
-- BBS secondary commitments over a
-  [`WorkflowReceipt`](../crates/platform/chio-workflow/src/receipt.rs) body and
-  its inner `StepRecord` list.
-- A canonical envelope schema (`chio.selective-disclosure-proof.v1`)
-  for reveal-set proofs.
-- An opt-in implementation crate:
+- A salted SHA-256 Merkle commitment over the disclosable messages of a
+  [`ChioReceipt`](../crates/core/chio-core-types/src/receipt/body.rs) body,
+  carried in the signed body as `disclosure` (section 3).
+- The same commitment over a
+  [`WorkflowReceipt`](../crates/platform/chio-workflow/src/receipt.rs) body
+  and its inner `StepRecord` list (section 6).
+- A signed presentation, `chio.sd.presentation.v1`, that reveals chosen
+  messages to one verifier (section 8).
+- The implementation crate
   [`chio-selective-disclosure`](../crates/trust/chio-selective-disclosure/src/lib.rs).
 
-### 2.2 Target scope still open
+### 2.2 Not provided
 
-- A frozen predicate language: three primitives (`eq`, `cmp`,
-  `member`), `AND`-only composition, hard ceiling of eight clauses.
-- Predicate verification for hidden comparisons or membership.
+- **Predicates over hidden values.** Equality, range and set-membership
+  proofs over a hidden message are not part of v1. A verifier applies its
+  own policy to revealed values only.
+- **Unlinkability.** Every presentation of one receipt shows the same root,
+  the same receipt id and the same receipt signature. Verifiers can
+  correlate presentations of one receipt with each other and with the
+  producer.
+- **Proofs over several receipts** and boolean logic over hidden values.
+- **Hiding from the receiving verifier.** The presentation carries the
+  signed receipt body (8.1).
 
-### 2.3 Out of scope (future-projection gated)
-
-- The future zkVM lane (Risc0 / SP1 + Groth16 wrap) for chained-receipt
-  proofs, predicates over the Ed25519 signature itself, predicates
-  over fields hashed into a single BBS message (5.6), and
-  non-arithmetic boolean composition (`OR`, negation, nested
-  quantifiers). Section 13 enumerates the deferred surfaces.
-- SD-JWT VC bridging for EUDI Wallet interop: the EUDI ARF does not
-  approve BLS12-381, so a separate SD-JWT VC mapping is required for
-  EUDI-facing verifiers. Flagged in section 14.
-- `OR` and negation in the predicate language; deferred so v1 stays
-  expressible by BBS+ + AnonCreds-v2 range proofs alone.
+A later mechanism for any of these is a specification change under a new
+projection version and a new presentation schema id.
 
 ---
 
-## 3. Cryptosuite Pinning
+## 3. Commitment Construction
 
-This specification pins the BBS+ surface to:
+### 3.1 The `disclosure` member
 
-- **Cryptosuite:** `bbs-2023` (W3C *Data Integrity BBS Cryptosuites
-  v1.0*, Candidate Recommendation Draft). Implementations MUST track
-  W3C CR exit and bind to the eventual recommendation hash.
-- **Signature:** IRTF CFRG BBS+ per `draft-irtf-cfrg-bbs-signatures-10`
-  over BLS12-381 (`bls12-381-sha-256` default; `bls12-381-shake-256`
-  MAY be negotiated).
-- **`cmp` range proofs:** Hyperledger AnonCreds v2 `RangeStatement`
-  (Bulletproofs-style commitments + range proofs) over the same
-  BLS12-381 commitments the BBS+ projection produces.
-- **`member` Merkle inclusion:** SHA-256 binary Merkle tree, RFC 9162
-  leaf encoding (`0x00 || leaf`) and node encoding
-  (`0x01 || left || right`). Roots are signed by an external signer
-  whose public key is part of the proof's public inputs.
+A receipt that supports selective disclosure carries:
 
-Ed25519 over RFC 8785 JCS remains the **authoritative** signature on
-every chio receipt and workflow receipt. The BBS+ signature is a
-**secondary commitment**: verifiers uninterested in selective
-disclosure ignore it and rely on Ed25519 exactly as today. Verifiers
-that do care MUST first verify Ed25519, then verify the BBS+
-commitment was produced over the canonical projection of the same
-body (section 9). Two signatures bind one body.
+```text
+disclosure: {
+  projection_version: string,   // selects the projection, section 5.3
+  message_count:      u16,      // number of leaves
+  root:               HEX64     // SHA-256 Merkle root, 64 lowercase hex
+}
+```
 
-v1 pins narrowly: implementations MUST NOT ship BBS#, threshold-BBS,
-or other variants. Future revisions MAY add them under new schema ids
-once IRTF and W3C documents stabilise.
+`disclosure` sits inside the receipt's signing body
+(`ChioReceiptSigningBody { id, body }`) and outside the receipt-id input
+(PROTOCOL.md section 6, "Receipt Identity And DAG"). The authoritative
+ML-DSA-87 signature therefore covers the commitment, while the receipt id
+does not depend on it. A receipt without `disclosure` cannot be selectively
+disclosed.
+
+### 3.2 Seed, salts, leaves and root
+
+The producer draws a fresh 32-byte `disclosure_seed` from the operating
+system's random source for each receipt. The seed does not depend on the
+receipt id or on any body member. The producer keeps the seed beside the
+receipt. The seed is never signed, never placed in the receipt and never
+revealed.
+
+For each message index `i` in `0 .. message_count - 1`, in the order the
+projection version fixes:
+
+```text
+salt_i = HKDF-SHA-512(ikm = disclosure_seed,
+                      info = "chio.sd.salt.v1" || 0x00 || u16_be(i),
+                      L = 32)
+leaf_i = SHA-256(0x00 || "chio.sd.leaf.v1" || 0x00 || u16_be(i) || salt_i || message_bytes_i)
+root   = RFC 6962 Merkle tree hash over leaf_0 .. leaf_{message_count - 1}
+```
+
+`leaf_i` is the RFC 6962 leaf hash of the salted leaf input, and interior
+nodes are `SHA-256(0x01 || left || right)`, as in
+`crates/core/chio-core-types/src/merkle.rs`. `message_bytes_i` is the
+encoded message of section 5.2.
+
+Each salt is independent of every other salt, so revealing message `i` with
+`salt_i` gives a verifier nothing with which to test a guess for message
+`j`. A hidden message stays hidden only while its salt stays secret.
+
+`TODO(pq-code)`: confirm the salt and leaf derivations, the trailing `0x00`
+on both domain strings, and where the producer stores `disclosure_seed`.
+
+### 3.3 Production order
+
+1. Assemble the receipt body and bind the signing nonce (PROTOCOL.md
+   section 6).
+2. Compute the receipt `id` over the receipt-id input.
+3. Project the body to messages (section 5 or 6), draw the seed, and compute
+   the root.
+4. Place `disclosure` in the signing body and sign the wrapper under
+   `chio.receipt.v1` with the Receipt-role ML-DSA-87 key.
+
+No step depends on a later one, so the construction has no circular
+dependency.
 
 ---
 
 ## 4. Cross-Spec Consistency
 
-- [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 reserves a
-  future BBS+ projection over the pheromone deposit body; when it lands,
-  its ordering rule MUST follow the same canonical-ordering principle
-  (5.1) used here.
-- [CHIO_LADDER.md](./CHIO_LADDER.md) section 9 lists "BBS+
-  projection of the manifest body" as open; once specified, the
-  manifest projection inherits this spec's predicate language and
-  envelope schema by reference.
+- [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 points to this
+  specification for deposits. A deposit projection, when one is defined,
+  follows the canonical-ordering rule of 5.1.
 - [CHIO_BILATERAL_COSIGN_INVOCATION.md](./CHIO_BILATERAL_COSIGN_INVOCATION.md):
-  a disclosure proof MAY bind to a bilateral-cosign invocation by
+  a disclosure presentation MAY bind to a bilateral-cosign invocation by
   referencing the invocation's `subject.digest.sha256` in the
-  envelope's `subject_receipt_sha256` field. The disclosure proof
-  attests properties of the receipt body that the bilateral envelope
-  signs over; it does not replace it.
+  presentation's `subject_receipt_sha256` member. The presentation reveals
+  parts of the receipt body that the bilateral envelope signs over; it does
+  not replace the envelope.
 
 ---
 
@@ -137,26 +164,22 @@ once IRTF and W3C documents stabilise.
 ### 5.1 Canonical message ordering
 
 Each disclosable top-level field of `ChioReceiptBody` projects to one
-BBS message (one BLS12-381 scalar). Ordering is **alphabetical by
-serde field name**, frozen by `bbs_projection_version` (5.3). The
-`bbs_projection_version` field itself is a projection selector, not a
-projected message; it is bound by `ChioReceiptIdInput` and by the BBS
-header's `projection_version`.
-Alphabetical wins over schema-declared because (a) inserting a field
-forces a new projection version rather than silently shifting
-indices, (b) it is mechanically reproducible from the struct with no
-sidecar manifest, and (c) RFC 8785 already mandates alphabetical key
-ordering for canonical JSON, so projection and JCS walk the same
-fields in the same sequence.
+message. Ordering is **alphabetical by serde field name**, frozen by the
+projection version (5.3). The `disclosure` member itself is not a message.
+Alphabetical wins over schema-declared because (a) inserting a field forces
+a new projection version rather than silently shifting indices, (b) it is
+mechanically reproducible from the struct with no sidecar manifest, and (c)
+RFC 8785 already mandates alphabetical key ordering for canonical JSON, so
+projection and JCS walk the same fields in the same sequence.
 
 ### 5.2 Field-by-field projection table
 
-`chio.bbs-projection.receipt.v1` maps `ChioReceiptBody` to messages
-in alphabetical-by-serde-field-name order. Encoding shorthand: `S` =
-UTF-8 bytes hashed to scalar; `H` = SHA-256 over canonical JSON of a
-structured sub-body, mapped to scalar (wholesale-only per 5.6); `Hx`
-= hex-decoded 32-byte SHA-256 mapped to scalar; `U64` = u64
-little-endian; `Opt<S>` = `S` with `None` projected as `"\u{0000}"`.
+The v1 receipt projection maps `ChioReceiptBody` to messages in
+alphabetical-by-serde-field-name order. Encoding shorthand for
+`message_bytes_i`: `S` = UTF-8 bytes; `H` = SHA-256 over the canonical JSON
+of a structured sub-body (wholesale-only per 5.4); `Hx` = the 32 bytes of a
+hex-encoded SHA-256; `U64` = u64 little-endian; `Opt<S>` = `S` with `None`
+projected as `"\u{0000}"`.
 
 | Index | Field | Encoding | Notes |
 |---|---|---|---|
@@ -166,98 +189,65 @@ little-endian; `Opt<S>` = `S` with `None` projected as `"\u{0000}"`.
 | 3  | `decision`      | H        | wholesale-only |
 | 4  | `evidence`      | H        | wholesale-only |
 | 5  | `id`            | S        | disclosable |
-| 6  | `kernel_key`    | H        | disclosable |
-| 7  | `metadata`      | H (`None` -> `"null"`) | wholesale-only |
-| 8  | `policy_hash`   | Hx       | disclosable |
+| 6  | `metadata`      | H (`None` -> `"null"`) | wholesale-only |
+| 7  | `policy_hash`   | Hx       | disclosable |
+| 8  | `signer`        | Hx       | disclosable; the Receipt-role `KeyId` |
 | 9  | `tenant_id`     | Opt<S>   | disclosable |
-| 10 | `timestamp`     | U64      | `cmp`-able |
+| 10 | `timestamp`     | U64      | disclosable |
 | 11 | `tool_name`     | S        | disclosable |
 | 12 | `tool_server`   | S        | disclosable |
 | 13 | `trust_level`   | S (`as_str()`) | disclosable |
 
-Hash-to-scalar is `BBS.hash_to_scalar` from
-`draft-irtf-cfrg-bbs-signatures-10` section 4.4. Default ciphersuite
-`bls12-381-sha-256`; `bls12-381-shake-256` MAY be negotiated out of
-band.
+`TODO(pq-code)`: the receipt body has gained members since this table was
+drawn (`receipt_kind`, `boundary_class`, `tool_origin` and others). Fix the
+complete table, and the byte encoding of each message kind, with the
+projection version in `chio-selective-disclosure`.
 
-### 5.3 Schema versioning
+### 5.3 Projection versions
 
-`ChioReceiptBody` gains an optional `bbs_projection_version: Option<String>`
-declaring which projection produced the BBS+ commitment. v1
-implementations MUST emit `"chio.bbs-projection.receipt.v1"` when a
-`bbs_signature` is present and MUST omit it otherwise. Older receipts
-that lack the field deserialize unchanged. Unknown versions fail
-closed (`disclosure.unknown_projection_version`).
+`disclosure.projection_version` names the projection that produced the
+leaves. A verifier MUST refuse an unknown version
+(`disclosure.unknown_projection_version`). A change to the field set, the
+order or an encoding requires a new version. `TODO(pq-code)`: the version
+strings for the receipt, workflow and step projections.
 
-### 5.4 New optional `bbs_signature` field
+### 5.4 Nested-field disclosure constraint
 
-`ChioReceipt` gains an optional
-`bbs_signature: Option<BbsReceiptSignature>` carrying:
-
-- `schema = "chio.receipt.bbs_signature.v1"`
-- `projection_version`
-- `algorithm = "bbs"`
-- `ciphersuite`
-- `issuer_fingerprint`
-- `issuer_public_key_hex`
-- `message_count`
-- `signature_hex`
-
-The Ed25519 authoritative signature MUST cover this field through the
-canonical `ChioReceiptSigningBody` wrapper. `ChioReceiptIdInput`
-includes `bbs_projection_version` but not the BBS signature bytes, so
-producers can compute the final receipt id, project that final body,
-produce the BBS signature, then bind the BBS material into the
-authoritative Ed25519 signature without a circular id dependency.
-Verifiers that ignore selective disclosure MUST still re-canonicalize
-and re-verify Ed25519 with the field included when present, preserving
-the two-commitment binding.
-
-### 5.5 Per-kernel BBS keypair
-
-Each kernel maintains a **separate** BBS+ keypair from its Ed25519
-federation identity. BLS12-381 and Ed25519 are not interchangeable
-and their security analyses do not compose. The BBS+ public key MUST
-be advertised in the kernel's `chio-credentials` passport under a new
-`bbs_public_key` field (sibling work; v1 treats as a forward
-reference). Issuer fingerprints that do not resolve to a non-revoked
-passport at pinned_epoch fail closed
-(`disclosure.bbs_issuer_unknown_or_revoked`).
-
-### 5.6 Nested-field disclosure constraint
-
-Wholesale-only rows (0, 3, 4, 7 of the 5.2 table) carry a single BBS
-message. They MAY be revealed wholesale (producer discloses the
-nested JSON body, verifier re-hashes) or kept hidden, but v1
-clauses cannot reach inside. Predicates over individual
-`GuardEvidence` elements MUST defer to the future zkVM lane. This is a
-deliberate v1 simplification: the nested-field count is small,
-wholesale disclosure covers most asks, and the future zkVM lane handles
-the residual.
+Wholesale-only rows (0, 3, 4 and 6 of the 5.2 table) are one message each.
+They MAY be revealed wholesale (the holder reveals the nested JSON body and
+the verifier re-hashes it) or kept hidden. v1 cannot reveal part of a nested
+body. A deployment that needs one `GuardEvidence` element on its own needs a
+new projection version that lists it as a message.
 
 ---
 
 ## 6. WorkflowReceipt Projection
 
+A workflow receipt that supports selective disclosure carries the same
+`disclosure` member (3.1) in its signed body, so the workflow signature over
+the wrapper under `chio.workflow-receipt.v1` covers it. `TODO(pq-code)`:
+confirm that `WorkflowReceiptBody` gains `disclosure`; the plan names it for
+`ChioReceipt` only.
+
 ### 6.1 Workflow-level messages
 
-`chio.bbs-projection.workflow.v1` maps `WorkflowReceiptBody`
-alphabetically (encoding shorthand from 5.2):
+The v1 workflow projection maps `WorkflowReceiptBody` alphabetically
+(encoding shorthand from 5.2):
 
 | Index | Field | Enc. | Notes |
 |---|---|---|---|
 | 0  | `agent_id`       | S      | disclosable |
 | 1  | `capability_id`  | S      | disclosable |
-| 2  | `completed_at`   | U64    | `cmp`-able |
-| 3  | `duration_ms`    | U64    | `cmp`-able |
+| 2  | `completed_at`   | U64    | disclosable |
+| 3  | `duration_ms`    | U64    | disclosable |
 | 4  | `id`             | S      | disclosable |
-| 5  | `kernel_key`     | H      | disclosable |
-| 6  | `outcome`        | H      | wholesale-only |
-| 7  | `schema`         | S      | disclosable |
-| 8  | `session_id`     | Opt<S> | disclosable |
+| 5  | `outcome`        | H      | wholesale-only |
+| 6  | `schema`         | S      | disclosable |
+| 7  | `session_id`     | Opt<S> | disclosable |
+| 8  | `signer`         | Hx     | disclosable |
 | 9  | `skill_id`       | S      | disclosable |
 | 10 | `skill_version`  | S      | disclosable |
-| 11 | `started_at`     | U64    | `cmp`-able |
+| 11 | `started_at`     | U64    | disclosable |
 | 12 | `total_cost`     | H      | wholesale-only at workflow level (per-step `cost` is in 6.2) |
 
 The `steps` field is **not** projected here; each `StepRecord`
@@ -265,8 +255,7 @@ contributes its own message list per 6.2.
 
 ### 6.2 StepRecord projection
 
-`chio.bbs-projection.step.v1` (encoding shorthand from 5.2; `B` = u8
-padded to scalar):
+The v1 step projection (encoding shorthand from 5.2; `B` = one byte):
 
 | Idx | Field | Enc. |
 |---|---|---|
@@ -283,10 +272,10 @@ padded to scalar):
 Chio workflow receipts include optional `StepRecord` fields for bilateral
 DSSE linkage, governance receipt id, parent receipt hash, consistency anchor,
 and destructive-step status. Those fields are verified by the offline Chio
-package verifier. They are not part of `chio.bbs-projection.step.v1`; adding
-them to the BBS projection would require a future projection profile.
+package verifier. They are not part of the v1 step projection; adding them
+requires a new projection version:
 
-| Idx | Field (future-projection gated) | Enc. |
+| Idx | Field (future projection) | Enc. |
 |---|---|---|
 | 9  | `bilateral_dsse_sha256` | Hx |
 | 10 | `governance_receipt_id` | Opt<S> |
@@ -294,312 +283,236 @@ them to the BBS projection would require a future projection profile.
 | 12 | `consistency_anchor` | S (CHIO_LADDER 4.2 enum) |
 | 13 | `destructive` | B |
 
-Until then, `step.v1` stops at index 8 and verifiers MUST reject
-proofs referencing indices 9-13. Disclosure proofs carry their own
-projection version; verifiers fall back fail-closed on unknown
-versions.
+Until then, the v1 step projection stops at index 8 and verifiers MUST
+reject a presentation that references indices 9-13.
 
 ### 6.3 Composition
 
-The workflow-level BBS+ signature commits to a **list-of-lists**: the
-ordered concatenation of (a) workflow-level messages, then (b)
-per-step messages in `step_index` order. Step count N is bound via a
-standard BBS+ header value (hash of the serialized count). Proofs MAY
-reveal subsets of workflow-level messages by index, per-step messages
-by `(step_index, message_index)`, or assert predicates over hidden
-messages.
+The workflow commitment is one flat message list: the workflow-level
+messages first, then the messages of each step in `step_index` order. A
+presentation addresses a workflow-level message by `index` and a step
+message by `(step_index, index)`; the verifier maps both to the flat leaf
+position. The step count is fixed by `message_count`.
 
 ### 6.4 Worked example: 3-vendor buyer auditor
 
-The auditor verifies "the refund step transferred no more than $250
-to a customer at KYC tier 2 or higher" without learning customer,
-exact amount, or upstream prompts. The producer:
+The auditor needs the refund step's tool, outcome and cost, and must not
+learn the customer or the upstream prompts. The holder:
 
-- `subject_receipt_sha256`: SHA-256 of canonical-JSON
-  `WorkflowReceiptBody`.
-- Discloses workflow-level messages 7 (`schema`), 9 (`skill_id`),
-  10 (`skill_version`).
-- For refund `step_index = 4`, discloses step messages 0, 2, 5.
-- Wholesale-discloses step 4 message 7 (`cost`); a parallel BBS
-  message commits `cost.amount_minor` (7.2) and the `cmp` clause runs
-  against it.
-- A separate child receipt's projection contributes a `kyc_tier`
-  message; `cmp(kyc_tier, >=, 2)` runs against that commitment.
+- sets `subject_receipt_sha256` to the SHA-256 of the canonical-JSON
+  `WorkflowReceiptBody`;
+- reveals workflow-level messages 6 (`schema`), 9 (`skill_id`) and
+  10 (`skill_version`);
+- for the refund step `step_index = 4`, reveals step messages 0, 2 and 5;
+- reveals step 4 message 7 (`cost`) wholesale.
 
-Clauses:
-`[cmp(refund_amount_minor, <=, 25000, scale=2), cmp(kyc_tier, >=, 2, scale=0)]`.
-The auditor verifies per section 9 and learns nothing beyond the two
-predicate outcomes plus the disclosed step fields.
+The auditor verifies per section 9 and then applies its own rule
+(`cost.amount_minor <= 25000` with scale 2) to the revealed cost. It learns
+the revealed fields, including the exact refund amount. Section 8.1 states
+what else the carried receipt shows it.
 
 ---
 
-## 7. Predicate Language v1 (frozen)
+## 7. Who Presents
 
-### 7.1 Primitives
-
-**`eq(field, const)`**: field equals a public constant. Disclosed ->
-direct comparison; withheld -> producer attaches an equality
-commitment in the BBS+ PoK binding the hidden message to the constant
-via the projection hash-to-scalar.
-
-**`cmp(field, op, const)`** with `op` in `< | <= | > | >=`. BBS+ has
-no native inequality. Implementations MUST use AnonCreds v2
-`RangeStatement` (Bulletproofs-style commitment + range proof) over
-the BBS commitment to prove the message lies on the appropriate side
-of the constant. Const MUST be a non-negative integer or fixed-point
-decimal with public `scale: u8`; negatives rejected
-(`disclosure.range_negative_constant`).
-
-**`member(field, merkle_root)`**: field is in a public set committed
-by `merkle_root`. Root MUST be signed by an external signer (CCIP
-allowlist, OFAC sanctions list, indicator hash set, etc.); the
-signer's Ed25519 public key is in the proof's public inputs. The
-envelope's `merkle_proofs[]` carries the inclusion path; verifiers
-check it against the signed root plus an equality commitment binding
-the hidden BBS message to the leaf.
-
-### 7.2 Fixed-point and amount conventions
-
-Monetary amounts MUST project as `amount_minor` (smallest currency
-unit; USD cents, JPY yen) with explicit `scale` (USD `2`, JPY `0`).
-Scale MUST be public and declared inline; mismatches rejected at
-construction (`disclosure.scale_mismatch`).
-
-### 7.3 Composition
-
-**AND only**, hard ceiling of **eight clauses per proof**. v1
-forbids `OR`, negation, nested quantifiers, and predicates over
-wholesale-only field hashes (5.2, 6.1, 6.2); all flow to the future
-zkVM lane. The ceiling is a deliberate cost cap; section 1 use cases
-do not motivate more than four. Producers fail at construction,
-verifiers reject (`disclosure.predicate_clause_count_exceeded`).
-
-### 7.4 No predicates over nested-field hashes
-
-A clause naming a wholesale-only field MUST be rejected at
-construction with `disclosure.unknown_predicate_field`. Wholesale
-disclosure plus a parallel projection clause (6.4) is the v1 path;
-native predicates over nested sub-fields are future zkVM lane.
+A presentation is signed by the key that the receipt names as its subject:
+the `KeyId` bound to the caller in the capability the receipt exercised. A
+party that holds a copy of a receipt, its salts and its paths, but not the
+subject key, cannot present it. `TODO(pq-code)`: name the receipt member
+that carries the subject `KeyId`, and define how the subject obtains the
+salts it reveals while the seed stays with the producer.
 
 ---
 
-## 8. Disclosure Envelope Schema
+## 8. Presentation Schema
 
-The envelope schema id is `chio.selective-disclosure-proof.v1`. JSON
-Schema (Draft 2020-12):
+The presentation is a signed artifact. Its registered schema id is
+`chio.sd.presentation.v1`. It carries the signed receipt it presents
+(8.1). The signature is ML-DSA-87 over the signing
+wrapper v2 under that id, with the canonical JSON of the presentation
+without `signature` as the body (PROTOCOL.md section 4.5). The presentation
+binds at least the root, the revealed indexes, the verifier's nonce and the
+audience. `TODO(pq-code)`: register `chio.sd.presentation.v1` in
+`spec/schemas/registry.json` with its role, and confirm the signing body.
 
 All objects below have `"type": "object", "additionalProperties": false`
 (elided for brevity); `HEX64` is shorthand for
 `{"type":"string","pattern":"^[0-9a-f]{64}$"}`; `IDX` is
-`{"type":"integer","minimum":0}`; `CIDX` is
-`{"type":"integer","minimum":0,"maximum":7}`.
+`{"type":"integer","minimum":0}`.
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "chio.selective-disclosure-proof.v1",
-  "required": ["schema_id", "subject_receipt_sha256", "projection_version",
-    "predicate_clauses", "disclosed_messages", "withheld_messages",
-    "bbs_proof_bytes", "issuer_bbs_public_key_fingerprint"],
+  "$id": "chio.sd.presentation.v1",
+  "required": ["schema", "subject_receipt_sha256", "subject_receipt_kind",
+    "receipt", "projection_version", "message_count", "root", "revealed",
+    "verifier_nonce", "audience", "presenter", "signature"],
   "properties": {
-    "schema_id": { "const": "chio.selective-disclosure-proof.v1" },
+    "schema": { "const": "chio.sd.presentation.v1" },
     "subject_receipt_sha256": HEX64,
     "subject_receipt_kind": { "enum": ["chio_receipt", "workflow_receipt"] },
-    "projection_version": { "enum": [
-      "chio.bbs-projection.receipt.v1", "chio.bbs-projection.workflow.v1",
-      "chio.bbs-projection.step.v1",    "chio.bbs-projection.step.v1.1" ] },
-    "predicate_id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
-    "predicate_clauses": { "type":"array","minItems":0,"maxItems":8,
-                           "items":{"$ref":"#/$defs/clause"} },
-    "disclosed_messages": { "type":"array","items":{"$ref":"#/$defs/disclosed"} },
-    "withheld_messages":  { "type":"array","items":{"$ref":"#/$defs/withheld"} },
-    "range_proofs":       { "type":"array","items":{"$ref":"#/$defs/rangeProof"} },
-    "merkle_proofs":      { "type":"array","items":{"$ref":"#/$defs/merkleProof"} },
-    "bbs_proof_bytes": { "type": "string" },
-    "issuer_bbs_public_key_fingerprint": HEX64,
-    "verifier_image_hash": HEX64
+    "receipt": { "type": "object" },
+    "projection_version": { "type": "string" },
+    "message_count": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "root": HEX64,
+    "revealed": { "type": "array", "minItems": 1,
+                  "items": { "$ref": "#/$defs/revealed" } },
+    "verifier_nonce": { "type": "string" },
+    "audience": { "type": "string" },
+    "presenter": HEX64,
+    "signature": { "type": "string" }
   },
   "$defs": {
-    "clause": {
-      "required": ["kind", "field"],
+    "revealed": {
+      "required": ["index", "value", "salt", "audit_path"],
       "properties": {
-        "kind": { "enum": ["eq", "cmp", "member"] },
-        "field": { "type": "string" },
-        "op": { "enum": ["<", "<=", ">", ">="] },
-        "const_value": {},
-        "scale": { "type": "integer", "minimum": 0, "maximum": 18 },
-        "merkle_root": HEX64, "merkle_root_signer_pk": HEX64,
-        "merkle_root_signature": { "type": "string" },
-        "step_index": IDX
-      },
-      "allOf": [
-        { "if": {"properties":{"kind":{"const":"cmp"}}},
-          "then": {"required":["op","const_value","scale"]} },
-        { "if": {"properties":{"kind":{"const":"member"}}},
-          "then": {"required":["merkle_root","merkle_root_signer_pk","merkle_root_signature"]} }
-      ]
-    },
-    "disclosed": { "required":["index","value"],
-                   "properties":{"index":IDX,"step_index":IDX,"value":{}} },
-    "withheld":  { "required":["index"],
-                   "properties":{"index":IDX,"step_index":IDX} },
-    "rangeProof": { "required":["clause_idx","bytes"],
-                    "properties":{"clause_idx":CIDX,"bytes":{"type":"string"}} },
-    "merkleProof": {
-      "required": ["clause_idx", "path"],
-      "properties": {
-        "clause_idx": CIDX,
-        "path": { "type":"array", "items":{
-          "required":["sibling","side"],
-          "properties":{"sibling":HEX64,"side":{"enum":["left","right"]}} } },
-        "leaf_commitment_proof": { "type": "string" }
+        "index": IDX,
+        "step_index": IDX,
+        "value": {},
+        "salt": HEX64,
+        "audit_path": { "type": "array", "items": HEX64 }
       }
     }
   }
 }
 ```
 
-Envelopes are canonical-JSON-encoded per RFC 8785 before storage and
-gossip.
+- `receipt` is the complete signed receipt: its signing body, its `signer`
+  `KeyId` and its 4,627-byte ML-DSA-87 signature, exactly as the producer
+  signed them (8.1).
+- `presenter` is the `KeyId` of the signing key. `signature` is a `sig1.`
+  value ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6).
+- `audit_path` is the RFC 6962 audit path for the leaf. Its node positions
+  follow from the leaf position and `message_count`.
+- `revealed` is in strictly ascending leaf position, with no duplicates.
+- The presentation carries no `algorithm` member and no full public key.
+  The presenter's key comes from the verifier's trust configuration or from
+  an unsigned `keys` side table, which proves the key bytes and grants no
+  trust.
+
+Presentations are canonical-JSON-encoded per RFC 8785 before storage and
+transport.
+
+### 8.1 Known cost: the signed receipt travels with every presentation
+
+A verifier authenticates `disclosure.root` only through the signed receipt:
+the receipt body, its signature, and the signer key resolved by `KeyId`. The
+signature covers the SHA-512 digest of the whole canonical body inside the
+signing wrapper, so no smaller object proves the root, and v1 defines none.
+Every presentation therefore carries the signed receipt body plus its
+4,627-byte signature (a signed receipt is about 6 KB). This is a known cost
+of the construction.
+
+Consequence: the carried body holds every projected message in the clear,
+because the signature covers the whole body. In v1 a presentation therefore
+hides no message from the verifier that receives it. The revealed entries,
+checked against the signed root and signed by the subject key, state which
+messages the holder vouches for to that verifier and audience. Hiding a
+message from a verifier needs a construction in which the signature does not
+cover that message in the clear, and v1 defines none. `TODO(pq-code)`: plan
+steward to confirm this consequence, or to rule how hidden messages stay
+hidden while the full signed body travels.
 
 ---
 
 ## 9. Verification Algorithm
 
-A conforming verifier MUST execute these steps in order. Any failure
-aborts with the corresponding code from section 12.
+A conforming verifier MUST execute these steps in order. Any failure aborts
+with the corresponding code from section 12.
 
 ```text
-verify(envelope, pinned_receipt, pinned_epoch, peer_pin_set):
-  1.  validate envelope against section 8 schema -> envelope_invalid
-  2.  verify pinned Ed25519+JCS signature; require
-      sha256_hex(canonical_json(body)) == envelope.subject_receipt_sha256
+verify(presentation, pinned_epoch, expected_nonce, expected_audience):
+  1.  validate presentation against the section 8 schema
+                                              -> envelope_invalid
+  2.  take the signed receipt from presentation.receipt; decode it
+      strictly                                -> subject_receipt_unresolved
+      require sha256_hex(canonical_json(body)) == subject_receipt_sha256
                                               -> subject_receipt_mismatch
-  3.  for ChioReceipt subjects, require pinned.bbs_signature present and
-      body.bbs_projection_version == envelope.projection_version
-                                              -> unknown_projection_version
-      for WorkflowReceipt subjects, require envelope.projection_version
-      is a workflow projection version and rely on the proof header's
-      subject hash binding until workflow-embedded BBS material lands
-  4.  resolve issuer_bbs_public_key_fingerprint to non-revoked passport
-      at pinned_epoch; verify fingerprint    -> bbs_issuer_unknown_or_revoked
-  5.  recompute projection (section 5/6) -> message vector M
-                                              -> projection_recompute_failed
-  6.  for ChioReceipt subjects, verify pinned.bbs_signature against M
-      and issuer key
-                                              -> bbs_signature_invalid
-      for WorkflowReceipt subjects, continue with proof verification
-      against the trusted issuer key and recomputed workflow projection
-  7.  verify envelope.bbs_proof_bytes as BBS+ PoK over the
-      disclosed/withheld split, binding disclosed values to indices
-                                              -> bbs_proof_invalid
-  8.  require predicate_clauses.len() <= 8    -> predicate_clause_count_exceeded
-  9.  for each clause c at index i in predicate_clauses:
-        a. require c.field resolves to a known index AND the index is
-           not wholesale-only (or wholesale-disclosed with a parallel
-           projection message per 6.4)        -> unknown_predicate_field
-        b. eq disclosed: compare value         -> eq_clause_mismatch
-           eq withheld:  verify BBS equality commitment
-                                              -> eq_commitment_invalid
-        c. cmp: require range_proofs[i].clause_idx == i; verify range
-                proof on commitment of c.field, c.op, c.const_value,
-                c.scale                       -> range_proof_invalid
-        d. member: require merkle_proofs[i].clause_idx == i;
-                   verify Ed25519(c.merkle_root_signature) under
-                   c.merkle_root_signer_pk    -> merkle_root_signature_invalid
-                   verify inclusion path      -> merkle_proof_invalid
-                   verify leaf_commitment_proof binds hidden BBS msg
-                                              -> merkle_leaf_commitment_invalid
- 10.  all clauses MUST verify (AND fails closed)
-                                              -> predicate_and_failed
- 11.  return Ok(VerifiedDisclosure { ... })
+  3.  resolve the receipt's signer KeyId to a key trusted for the
+      Receipt role, rebuild the signing wrapper and verify the
+      ML-DSA-87 signature                     -> receipt_signature_invalid
+  4.  require body.disclosure present         -> commitment_missing
+      require projection_version known and equal to
+      body.disclosure.projection_version      -> unknown_projection_version
+      require message_count == body.disclosure.message_count
+      and root == body.disclosure.root        -> root_mismatch
+  5.  for each revealed entry:
+        a. map (step_index, index) to a leaf position below
+           message_count; positions strictly ascending
+                                              -> index_invalid
+        b. require the position is disclosable or a wholesale reveal
+           of a wholesale-only message        -> unknown_field
+        c. encode value per the projection; recompute leaf
+                                              -> leaf_recompute_failed
+        d. verify audit_path from leaf to root
+                                              -> audit_path_invalid
+  6.  require presenter == the receipt's subject KeyId
+                                              -> presenter_not_subject
+  7.  resolve presenter to its key and verify the ML-DSA-87 signature
+      over the wrapper under chio.sd.presentation.v1
+                                              -> presentation_signature_invalid
+  8.  require verifier_nonce == expected_nonce and
+      audience == expected_audience           -> presentation_binding_mismatch
+  9.  return Ok(VerifiedDisclosure { revealed messages,
+                                     result: signature-verified })
 ```
 
-`pinned_receipt` (step 2) is the verifier's locally-held authoritative
-receipt, fetched via its own audit-store lookup keyed on
-`subject_receipt_sha256`. Verifiers that cannot resolve a pinned
-receipt MUST fail closed (`disclosure.subject_receipt_unresolved`);
-v1 does not specify a proof-carrying-receipt mode.
+The result is *signature-verified* ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
+11). A verifier that also needs the receipt to be *archive-verified* checks
+its inclusion under a sealed checkpoint head separately.
+
+Steps 2 and 3 are the only way a verifier authenticates
+`disclosure.root` (8.1). A key carried only in an unsigned `keys` side table
+proves which bytes the id names and grants no trust. A presentation whose
+receipt is missing or does not decode MUST fail closed
+(`disclosure.subject_receipt_unresolved`).
 
 ---
 
 ## 10. Implementation Crate Placement
 
-The implemented slice lives in
+The implementation lives in
 [`chio-selective-disclosure`](../crates/trust/chio-selective-disclosure/src/lib.rs).
-It is outside the default build and enabled with the crate's `bbs`
-feature. Federation does not ship a parallel selective-disclosure
-proof path; BBS projection, signing, proof derivation, and verification
-are owned by `chio-selective-disclosure`.
+It is part of the default build and has no feature flag. It needs only
+SHA-256, HKDF-SHA-512, the RFC 6962 Merkle code of `chio-core-types` and the
+Chio signing wrapper; it depends on no pairing or elliptic-curve library.
+Federation does not ship a parallel selective-disclosure path; projection,
+commitment, presentation and verification are owned by this crate.
 
-The implementation uses `affinidi-bbs = 0.1.0`, pinned until an upgrade has
-its compatibility and proof vectors reviewed. It keeps the baseline Chio
-build BLS12-381-free unless the `bbs` feature is selected.
+Dependencies: `chio-core-types` (receipt body, canonical JSON, Merkle code,
+signing wrapper) and `chio-workflow` (workflow receipt body, step record).
 
-Dependencies: `chio-core-types` (receipt body, canonical JSON,
-signature primitives); `chio-workflow` (workflow receipt body, step
-record); and the external BBS implementation. Range predicates still
-need a future range-proof dependency.
-
-Public surface:
-
-```rust
-pub struct SelectiveDisclosureProof {
-    pub schema_id: String,
-    pub predicate_id: Option<String>,
-    pub public_inputs: PublicInputs,
-    pub proof_bytes: Vec<u8>,
-}
-
-pub struct PublicInputs {
-    pub subject_receipt_sha256: [u8; 32],
-    pub projection_version: String,
-    pub disclosed_messages: Vec<DisclosedMessage>,
-    pub merkle_root_signers: Vec<Ed25519PublicKey>,
-    pub issuer_bbs_public_key_fingerprint: [u8; 32],
-}
-
-pub fn verify(
-    proof: &SelectiveDisclosureProof,
-    pinned_receipt: &PinnedReceipt,
-    pinned_epoch: AnchorEpoch,
-    peer_pin_set: &PeerPinSet,
-) -> Result<VerifiedDisclosure, DisclosureError>;
-```
-
-`verify` fail-closes mirroring
-[chio-attest-verify](../crates/trust/chio-attest-verify/src/lib.rs): every
-error path returns a stable `DisclosureError` whose `code()` yields
-one of section 12's canonical strings.
+Every error path returns a stable `DisclosureError` whose `code()` yields one
+of section 12's canonical strings. `TODO(pq-code)`: the public surface
+(presentation type, `verify` signature, `VerifiedDisclosure`).
 
 ---
 
-## 11. Future Test Corpus Expectations
+## 11. Test Corpus Expectations
 
-A future complete implementation must ship, at minimum, fixtures under
-its own `tests/fixtures/` directory:
+The implementation ships, at minimum, these fixtures under its own
+`tests/fixtures/` directory. Signatures come from the known-answer test
+signer ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 18), so the fixtures are
+reproducible.
 
-1. `chio-receipt-roundtrip.json`: ChioReceipt signed Ed25519+JCS and
-   BBS+ over v1; proof reveals `tool_server`, `tool_name`, `decision`;
-   verifies per section 9.
-2. `workflow-receipt-three-steps-disclose-one.json`: discloses only
-   step 1's `(step_index, server_id, tool_name, outcome)`; steps 0
-   and 2 hidden.
-3. `predicate-eq-fixture.json`: `eq(tool_name, "refund")` over a
-   withheld field; equality commitment verifies.
-4. `predicate-cmp-fixture.json`: `cmp(timestamp, <=, 1234567890)`;
-   range proof verifies.
-5. `predicate-member-fixture.json`:
-   `member(content_hash, <signed root>)`; inclusion + signed root
-   verify.
-6. `predicate-and-all-three.json`: composed `eq` + `cmp` + `member`.
-7. `3vendor-buyer-auditor.json`: full section 6.4 worked example.
-8. `negative-tampered-disclosure.json` -> `bbs_proof_invalid`.
-9. `negative-revoked-issuer.json` -> `bbs_issuer_unknown_or_revoked`.
-10. `negative-invalid-range-proof.json` -> `range_proof_invalid`.
-11. `negative-merkle-wrong-signer.json` -> `merkle_root_signature_invalid`.
-12. `negative-nine-clauses.json`: rejected at construction with
-    `predicate_clause_count_exceeded`.
+1. `chio-receipt-roundtrip.json`: a `ChioReceipt` with `disclosure`,
+   signed over the wrapper under `chio.receipt.v1`; a presentation reveals
+   `tool_server`, `tool_name` and `decision`; verifies per section 9.
+2. `workflow-receipt-three-steps-disclose-one.json`: reveals only step 1's
+   `(step_index, server_id, tool_name, outcome)`; steps 0 and 2 hidden.
+3. `3vendor-buyer-auditor.json`: the section 6.4 worked example.
+4. `every-subset.json`: every subset of indexes of a small receipt
+   verifies.
+5. `negative-flipped-bit.json`: one bit changed in a value, a salt, an index
+   or a path node -> `audit_path_invalid` or `leaf_recompute_failed`.
+6. `negative-root-mismatch.json` -> `root_mismatch`.
+7. `negative-wrong-presenter.json`: signed by a key other than the subject
+   -> `presenter_not_subject`.
+8. `negative-replayed-presentation.json`: a valid presentation checked
+   under another nonce or audience -> `presentation_binding_mismatch`.
+9. `negative-unknown-projection.json` -> `unknown_projection_version`.
+10. `negative-step-index-9.json`: references step message 9 ->
+    `index_invalid`.
 
 CI MUST regenerate each fixture and diff against checked-in canonical
 JSON to guard against silent format drift, mirroring
@@ -609,76 +522,36 @@ JSON to guard against silent format drift, mirroring
 
 ## 12. Failure Modes
 
-All rejections are fail-closed; verifiers return an error and surface
-no predicate result. Error codes (all prefixed `disclosure.`) are
-stable strings:
+All rejections are fail-closed; verifiers return an error and surface no
+revealed value. Error codes (all prefixed `disclosure.`) are stable strings.
+`TODO(pq-code)`: confirm the code strings against `DisclosureError`.
 
 | Code | Cause |
 |---|---|
-| `envelope_invalid` | Envelope JSON fails section 8 schema. |
-| `subject_receipt_mismatch` | `subject_receipt_sha256` mismatches the verifier's pinned receipt. |
-| `subject_receipt_unresolved` | No pinned receipt resolves for `subject_receipt_sha256`. |
-| `unknown_projection_version` | Version not enumerated, or disagrees with the receipt's `bbs_projection_version`. |
-| `bbs_issuer_unknown_or_revoked` | Issuer fingerprint does not resolve to a non-revoked passport at pinned_epoch. |
-| `projection_recompute_failed` | Recomputing the BBS message vector raised an error. |
-| `bbs_signature_invalid` | Receipt's `bbs_signature` fails to verify against recomputed messages. |
-| `bbs_proof_invalid` | Envelope's BBS+ PoK fails on the disclosed/withheld split. |
-| `unknown_predicate_field` | Clause names a missing or wholesale-only field. |
-| `unknown_predicate_clause` | Clause `kind` not in `{eq, cmp, member}`. |
-| `eq_clause_mismatch` | Disclosed value not equal to `eq` constant. |
-| `eq_commitment_invalid` | Hidden equality commitment does not bind. |
-| `range_proof_invalid` | `cmp` range proof fails. |
-| `range_negative_constant` | `cmp` clause supplies a negative constant. |
-| `scale_mismatch` | `cmp` `scale` disagrees with projection convention. |
-| `merkle_root_signature_invalid` | Ed25519 signature over Merkle root fails under declared signer. |
-| `merkle_proof_invalid` | Merkle inclusion path does not chain to signed root. |
-| `merkle_leaf_commitment_invalid` | Leaf-commitment proof does not bind hidden BBS message to leaf. |
-| `predicate_clause_count_exceeded` | More than eight clauses. |
-| `predicate_and_failed` | Catch-all when no per-clause code is more specific. |
+| `envelope_invalid` | Presentation JSON fails the section 8 schema. |
+| `subject_receipt_unresolved` | The presentation's `receipt` is missing or fails strict decoding. |
+| `subject_receipt_mismatch` | `subject_receipt_sha256` mismatches the carried receipt body. |
+| `receipt_signature_invalid` | The receipt's ML-DSA-87 signature fails, or its signer is not trusted for the Receipt role. |
+| `commitment_missing` | The receipt carries no `disclosure` member. |
+| `unknown_projection_version` | Version unknown, or disagrees with the receipt's `disclosure.projection_version`. |
+| `root_mismatch` | `root` or `message_count` disagrees with the receipt's `disclosure`. |
+| `index_invalid` | A position is out of range, repeated, out of order, or reserved (6.2). |
+| `unknown_field` | A revealed index names a field outside the projection. |
+| `leaf_recompute_failed` | A revealed value cannot be encoded per the projection. |
+| `audit_path_invalid` | A Merkle audit path does not lead to the committed root. |
+| `presenter_not_subject` | `presenter` is not the receipt's subject key. |
+| `presentation_signature_invalid` | The presentation's ML-DSA-87 signature fails. |
+| `presentation_binding_mismatch` | `verifier_nonce` or `audience` differs from the verifier's own. |
 
 Error envelopes follow `chio.error.v1`; see `spec/errors/README.md`.
 
 ---
 
-## 13. Future zkVM Lane (deferred)
-
-The future zkVM lane uses a zkVM (Risc0 or SP1) plus Groth16 wrap for
-expressivity BBS+ cannot reach. Use cases:
-
-- **Chained-receipt proofs.** Properties over N receipts ("every
-  receipt in this child chain shares the same parent capability lease
-  and falls within a 5-minute window"). BBS+ commits to one body;
-  chained proofs require a chain-walking circuit.
-- **Predicates over the Ed25519 signature itself.** "Signed by a key
-  in this set" without revealing which. v1 reveals the kernel key.
-- **Non-arithmetic boolean logic.** `OR`, negation, nested
-  quantifiers, anything past v1's AND-of-eight.
-- **Predicates over wholesale-only fields.** Future zkVM circuits crack
-  nested bodies (`evidence`, `metadata`, `outcome`) and prove
-  sub-field predicates without disclosing them.
-
-v1 reserves the optional `verifier_image_hash` envelope field so a
-future zkVM proof can ride the same envelope, with the image binding as
-a public input. Proof-bytes wire format is **not** specified here.
-
----
-
-## 14. Open Questions for v1 Review
+## 13. Open Questions for v1 Review
 
 1. **Canonical ordering rule.** This spec picks alphabetical (5.1);
-   [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 has not
-   committed. Review SHOULD confirm alphabetical for both or flag the
-   divergence.
-2. **Per-kernel BBS keypair separate from Ed25519 signing key.** 5.5
-   mandates separate keypairs (BLS12-381 vs Ed25519). Confirm the
-   `chio-credentials` passport extension to advertise `bbs_public_key`
-   alongside `kernel_key` is the right shape.
-3. **SD-JWT VC bridging for EUDI.** EUDI does not approve BLS12-381;
-   a separate SD-JWT VC mapping is required. Out of scope; flagged
-   for the future zkVM lane.
-4. **`predicate_id` registry: cross-org or local?** Inline clauses
-   work without one. A cross-org registry would let buyers reference
-   predicates by name (`chio.refund_cap_v1`) but introduces a bootstrap
-   problem. v1 leaves the field optional; review SHOULD confirm
-   whether to draft a cross-org registry post-v1 or rely on local
-   ladder-manifest declarations indefinitely.
+   [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 has not committed to
+   a deposit projection. Review SHOULD confirm alphabetical for both.
+2. **SD-JWT VC mapping.** The salted-hash construction is close to SD-JWT.
+   Review SHOULD decide whether an SD-JWT VC mapping for EUDI-facing
+   verifiers is worth a separate profile.

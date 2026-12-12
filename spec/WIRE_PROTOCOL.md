@@ -119,7 +119,7 @@ All agent-to-kernel frames are JSON objects with a `type` discriminator.
 | `threshold_approval_proposal` | optional `ThresholdApprovalProposal` | Returned proposal, requiring at least one collected vote |
 | `supplemental_authorization` | optional opaque authorization object | Kernel-verified authorization extension |
 | `execution_nonce` | optional `SignedExecutionNonce` | Exact preflight retry token in supported execution-nonce profiles |
-| `dpop_proof` | optional `DpopProof` | Subject-signed `chio.dpop_proof.v1` invocation proof with required replay authority, verified before dispatch; required when the matched grant sets `dpop_required` |
+| `dpop_proof` | optional `DpopProof` | Subject-signed `chio.dpop_proof.v1` invocation proof with required replay authority, naming the subject key by `agent_key_id` and verified before dispatch; required when the matched grant sets `dpop_required` |
 
 #### 2.4.2 KernelMessage
 
@@ -179,7 +179,7 @@ discriminator.
 `pending_approval` is not execution success, a terminal denial, or execution
 authority. Its `proposal` is the complete signed `ThresholdApprovalProposal`
 committed by the receipt's content hash. Senders **MUST** preserve the proposal
-without changing its signed fields, algorithm metadata or signature. The response,
+without changing its signed fields or signature. The response,
 receipt and proposal request identifiers **MUST** match. A pending response
 **MUST NOT** carry an execution nonce or emit tool-output chunks.
 
@@ -226,7 +226,13 @@ Normative requirements:
 - A native sender **MUST NOT** rewrite or recanonicalize nested signed object
   fields prior to forwarding.
 - Receivers **SHOULD** verify signatures before treating capability or receipt
-  content as authoritative.
+  content as authoritative. Every signature is ML-DSA-87 over the signing
+  wrapper (PROTOCOL.md section 4.5). Signed objects name keys by `KeyId`. A
+  full key comes from pinned configuration, the key directory or the unsigned
+  `keys` side table beside the object ([CHIO-PQ-1.md](CHIO-PQ-1.md) section
+  5.2).
+  `TODO(pq-code)`: confirm where the `keys` side table sits in each native
+  frame.
 
 ## 3. Hosted MCP HTTP Session Transport
 
@@ -397,7 +403,7 @@ Request body:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `subjectPublicKey` | string | Ed25519 subject key in hex |
+| `subjectPublicKey` | string | ML-DSA-87 subject public key, `pk1.` encoding ([CHIO-PQ-1.md](CHIO-PQ-1.md) section 6). The issued token names it by its `KeyId` in `subject`. `TODO(pq-code)`: confirm the member name and whether issuance takes the key or a `KeyId` plus `keys` side table |
 | `scope` | `ChioScope` | Capability scope to issue |
 | `ttlSeconds` | integer | Requested lifetime |
 | `runtimeAttestation` | object, optional | Attestation evidence used by issuance policy |

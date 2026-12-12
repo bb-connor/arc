@@ -21,8 +21,11 @@ way around). Federation gossip lives in a thin sibling module under
 
 Key words MUST, SHOULD, and MAY are used per RFC 2119. Canonical JSON
 follows RFC 8785 (JCS): UTF-8, sorted object keys, no insignificant
-whitespace, exact-form numbers. Signed bodies are signed over the JCS
-encoding of the body with the `signature` field omitted.
+whitespace, exact-form numbers. A signed body is signed through the
+signing wrapper v2 (`PROTOCOL.md` section 4.5): the signature covers the
+152-byte wrapper over the artifact's registered schema id and the JCS
+encoding of the body with the `signature` field omitted. Every signature is
+ML-DSA-87 under the suite `chio-pq-1` (`spec/CHIO-PQ-1.md`).
 
 **Consistency model.** All pheromone deposits are intrinsically
 `crdt-commutative` in the sense defined by `spec/CHIO_LADDER.md`
@@ -57,16 +60,18 @@ Unknown schema ids MUST be rejected fail-closed (see `PROTOCOL.md` section
 ### 2.1 Body
 
 `chio.pheromone-deposit.v1` carries one signed deposit. The body is the
-canonical JSON object below with the `signature` field excluded; the
-signature is computed over that body and reattached as the value of
-`signature` in the on-the-wire artifact.
+canonical JSON object below with the `signature` field excluded. The
+signature is an ML-DSA-87 signature over the signing wrapper v2 whose schema
+id is `chio.pheromone-deposit.v1` and whose body digest is taken over that
+canonical body. It is reattached as the value of `signature` in the
+on-the-wire artifact.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `schema` | string | Yes | MUST be `"chio.pheromone-deposit.v1"` |
 | `kernel_id` | string | Yes | `did:chio` of the depositing kernel; pinned at federation handshake |
-| `agent_passport_key_hash` | string | Yes | SHA-256 hex of the agent passport public key (see section 5) |
-| `agent_passport_jwk_thumbprint` | string | Yes | RFC 7638 JWK thumbprint of the same key, for cross-format binding |
+| `agent_passport_key_hash` | string | Yes | `KeyId` of the agent passport key (64 lowercase hex characters; see section 5). `TODO(pq-code)`: confirm the member name at the wave-1 body freeze |
+| `agent_passport_jwk_thumbprint` | string | Yes | RFC 7638 JWK thumbprint of the same key in its RFC 9964 `AKP` JWK form, for cross-format binding. `TODO(pq-code)`: confirm the thumbprint input members for `AKP` keys, or drop this member |
 | `subject_class` | string | Yes | Domain-supplied class identifier (threat class, signal class, compliance class) |
 | `subject_class_namespace` | string | Yes | Reverse-DNS namespace owning the class (e.g. `dev.chio.cybersec.mitre-attack`) |
 | `indicator` | object | Yes | Opaque-to-substrate indicator payload; canonical JSON object |
@@ -79,13 +84,13 @@ signature is computed over that body and reattached as the value of
 | `treaty_scope` | string[] | Yes | Treaty ids under which this deposit may be gossiped (empty list means local-only) |
 | `cost_commitment` | object | No | `chio.pheromone-cost-commitment.v1` body when present (see section 7) |
 | `workflow_context` | object | No | Origin-owned `chio.pheromone-workflow-context.v1` body binding this deposit to workflow receipt evidence (see section 2.5) |
-| `signature` | string | Yes | Ed25519 signature over the JCS encoding of this object with `signature` removed |
+| `signature` | string | Yes | ML-DSA-87 signature over the signing wrapper v2 under `chio.pheromone-deposit.v1`, `sig1.` encoding |
 
-The `signature` field uses the self-describing encoding from
-`PROTOCOL.md` section 4.1. Hybrid prefixes (`hybrid:<classical>:<pq>:<alg_set>`)
-MUST be accepted by verifiers that already accept hybrid signatures elsewhere
-in the Chio stack; v1 substrates MAY decline hybrid material but MUST then
-reject deposits that present it rather than silently downgrade.
+The `signature` field uses the `sig1.` encoding of `spec/CHIO-PQ-1.md`
+section 6: the label, then base64url without padding, 6,175 characters in
+total. Verifiers check the label, then the exact length, then canonical
+base64url. The deposit carries no `algorithm` member and no full public key;
+a deposit that carries an `algorithm` member fails strict decoding.
 
 ### 2.2 Canonical JSON ordering
 
@@ -97,8 +102,12 @@ own canonicalization is authoritative).
 
 ### 2.3 Signing rule
 
-The signing key is the agent passport key (Ed25519 by default; hybrid
-prefixed per section 2.1). Kernel keys MUST NOT be used to sign deposits;
+The signing key is the agent passport key, an ML-DSA-87 key named in the
+body by its `KeyId`. A verifier resolves that key id to a passport key
+admitted under `kernel_id`; a key carried only in an unsigned `keys` side
+table proves which bytes the id names and grants no trust
+(`spec/CHIO-PQ-1.md` section 5.2). `TODO(pq-code)`: name the authority role
+under which agent passport keys sign deposits. Kernel keys MUST NOT be used to sign deposits;
 verifiers MUST reject any deposit whose `signature` validates only against a
 kernel key. This is the source-diversity load-bearing property called out in
 section 5.
@@ -538,7 +547,7 @@ canonical error envelope (see `spec/errors/`).
 
 | Code | Cause |
 |---|---|
-| `signature_invalid` | Ed25519 (or hybrid) verification failed |
+| `signature_invalid` | ML-DSA-87 verification over the signing wrapper failed, or the `signature` value is not a canonical `sig1.` encoding |
 | `signature_key_mismatch` | `agent_passport_key_hash` does not match the verifying key used |
 | `unknown_origin_agent` | Verifying key is not a passport key admitted under `kernel_id` (or is a kernel key) |
 | `kernel_key_used_for_deposit` | Verifying key matches a kernel federation identity |
@@ -568,27 +577,25 @@ pheromone deposits) is normatively specified in
 `spec/CHIO_SELECTIVE_DISCLOSURE.md` (v1). The high-level
 direction:
 
-- BBS+ projection over the deposit body (`bbs-2023` cryptosuite plus
-  AnonCreds v2 `RangeStatement` predicates) enabling proofs of the
-  form "concentration in class C at anchored epoch E exceeds threshold
-  T" without revealing indicators or per-deposit confidences.
-- Ed25519 signature over JCS remains the authoritative wire signature
-  on a deposit; the BBS+ signature is a secondary commitment over the
-  same projected messages.
-- Predicate language frozen at `eq` / `cmp(<, <=, >, >=)` /
-  `member(merkle_root)`, AND-composed up to 8 clauses.
-- A zkVM (Risc0/SP1 + Groth16 wrap) escape hatch covers chained-receipt
-  proofs and predicates over the Ed25519 signature itself; not in
-  v1 of the disclosure spec.
+- Selective disclosure is a salted SHA-256 Merkle commitment
+  `disclosure { projection_version, message_count, root }` over the
+  disclosable messages of a signed body. The commitment sits inside the
+  signed body, so the ML-DSA-87 signature over the signing wrapper is the
+  only signature and covers the root.
+- A presentation reveals chosen messages with their salts and Merkle
+  paths. Undisclosed messages stay hidden behind their salted leaf
+  hashes.
+- The mechanism reveals values. It does not prove predicates over hidden
+  values, so proofs of the form "concentration in class C at anchored
+  epoch E exceeds threshold T" without revealing the deposits are not
+  part of v1.
 
-This pheromone spec does not freeze the BBS+ wire shape itself. The
-disclosure spec owns the `bbs_messages()` projection ordering, the
-disclosure envelope schema, and the verification algorithm.
-Implementations MAY emit BBS+ material under an experimental
-`bbs_v01_messages` field on a deposit; receivers MUST ignore unknown
-fields per the additive-fields rule. The field name tracks the
-disclosure-spec projection identifier and MUST be updated as that
-identifier evolves.
+This pheromone spec does not freeze the disclosure projection of a deposit.
+The disclosure spec owns the projection ordering, the presentation schema
+and the verification algorithm. A deposit carries no other disclosure
+material: an unknown member fails strict decoding.
+`TODO(pq-code)`: decide whether `chio.pheromone-deposit.v1` gains a
+`disclosure` member, and fix its projection version.
 
 ---
 
@@ -598,8 +605,11 @@ The `chio-pheromone` crate ships, at minimum, the following fixtures
 under `crates/trust/chio-pheromone/tests/fixtures/`:
 
 1. **deposit-roundtrip.json**: a valid deposit body, its JCS encoding,
-   and its Ed25519 signature; re-canonicalize, re-sign, verify
-   bit-exact equality.
+   its 152-byte signing wrapper, and its ML-DSA-87 signature from the
+   known-answer test signer; re-canonicalize, rebuild the wrapper, verify
+   bit-exact wrapper equality, and verify the signature. Production
+   signing is hedged, so a re-signed deposit differs in its signature
+   bytes.
 2. **deposit-signature-tamper.json**: same deposit with one byte of
    `confidence` flipped; MUST fail with `signature_invalid`.
 3. **deposit-kernel-key.json**: deposit signed by a kernel federation
@@ -639,8 +649,6 @@ guard against silent format drift.
 ## 13. Open Questions Deferred Post-v1
 
 - Catch-up replay (section 3.5).
-- BBS+ projection ordering and secondary-keypair binding (section 11).
 - Cross-domain subject-class translation tables (the
   `subject_class_namespace` field is forward-compatible; translation
   rules live with the ladder manifest spec).
-- Hybrid-signature acceptance policy on the substrate side.

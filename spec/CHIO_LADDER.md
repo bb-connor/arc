@@ -259,8 +259,8 @@ manifests against this schema before signature verification.
         },
         "consistency_anchor": {
           "type": "string",
-          "enum": ["chio-anchor", "hash-chain", "frost-quorum", "external-checkpoint"],
-          "description": "REQUIRED for `totally-ordered` (hash-chain, chio-anchor, or external-checkpoint) and `quorum-required` (frost-quorum)."
+          "enum": ["chio-anchor", "hash-chain", "quorum-certificate", "external-checkpoint"],
+          "description": "REQUIRED for `totally-ordered` (hash-chain, chio-anchor, or external-checkpoint) and `quorum-required` (quorum-certificate)."
         },
         "aliases": {
           "type": "array",
@@ -294,16 +294,24 @@ manifests against this schema before signature verification.
     "signature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["signer_key", "alg", "value"],
+      "required": ["signer", "value"],
       "properties": {
-        "signer_key": { "type": "string", "description": "Hex-encoded Ed25519 or hybrid prefix." },
-        "alg": { "type": "string", "enum": ["ed25519", "hybrid:ed25519:mldsa65"] },
-        "value": { "type": "string", "description": "Hex-encoded signature over canonical JSON of the body excluding `signature`." }
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "KeyId of the signing ML-DSA-87 key." },
+        "value": { "type": "string", "description": "ML-DSA-87 signature, `sig1.` encoding, over the signing wrapper v2 of the canonical JSON of the body excluding `signature`." }
       }
     }
   }
 }
 ```
+
+The manifest signature is ML-DSA-87 over the 152-byte signing wrapper v2
+(PROTOCOL.md section 4.5) whose schema id is
+`chio.federation.governance-ladder-manifest.v1` and whose body digest is
+taken over the canonical JSON of the manifest without `signature`. The
+`signature` object names its key by `KeyId` and carries no algorithm
+member. A verifier resolves `signer` to the peer's federation kernel key
+pinned at handshake. `TODO(pq-code)`: confirm that the manifest is a
+registered signed-artifact schema with this id, and the `signer` member name.
 
 ---
 
@@ -367,8 +375,8 @@ the lease; mandatory reconciliation case at heal time.
 
 **Forbidden actions:** any action that lacks a staged lease; any action
 whose `partition_fallback.lease_kind` is unset; any action whose
-`consistency_model` is `quorum-required` (FROST quorum cannot be assembled
-under partition by definition).
+`consistency_model` is `quorum-required` (a quorum certificate cannot be
+assembled under partition by definition).
 
 ### 3.5 Maintenance
 
@@ -434,42 +442,55 @@ no commutative interpretation: revocations of jointly-issued credentials,
 multi-party settlements, treaty-wide sanctions, passport invalidations
 that span issuing orgs.
 
-**Signature shape:** FROST-aggregated Ed25519 signature over the signing
-wrapper (PROTOCOL 4.5) of `RFC8785(FrostAuthorizationBodyV1)` under
-`chio.frost.authorization.v1`. The
+**Signature shape:** a quorum certificate (PROTOCOL.md section 5, federation
+quorum substrate): exactly `t` independent ML-DSA-87 signatures from distinct
+roster members, in strictly ascending `member_id` order, each over the same
+152-byte signing wrapper (PROTOCOL 4.5) of the canonical authorization body
+under `chio.quorum.authorization.v1`. `t` is the roster threshold. The
+signatures are never aggregated, so rogue-key attacks do not apply. The
 authorization body's `action_digest` binds the exact canonical consumer action
 body; it also binds domain, action class, authority scope, resource id, resource
 version, lifecycle fence, roster digest and key epoch. It additionally signs the
 canonical ladder-entry digest and exact quorum `n`, `m`, and scope. The active
 roster threshold/count and trusted scope classification MUST match that entry.
-The trusted roster commits the group key. Its `chio.frost.roster.v1` signature
-is verified against a pinned roster-authority key, not artifact-supplied key
-material. An external signed monotonic `chio.frost.epoch-checkpoint.v1`
-checkpoint prevents a restored local roster database from reactivating an older
-key. Every execution rereads that checkpoint so a retained verified-roster
-handle cannot survive rotation. A separate external signed
-`chio.frost.authorization-slot-checkpoint.v1` checkpoint permanently binds the
-exact domain/action/message for one scope/resource/version/fence before any
-commitment is published. The roster, epoch, and slot authority keys are
-role-separated pinned trust roots; embedded authority keys and cross-role key
-reuse are rejected. The verifier rejects a domain/action pair absent from its
-exhaustive registry. The manifest
-uses `consistency_anchor: "frost-quorum"` and declares quorum scope in
-`co_sign_quorum`. Bilateral trees are **insufficient** and MUST be rejected for
-this model.
+The roster names its members by `KeyId` and is valid through each member's
+`chio.quorum.roster-acceptance.v1` signature and its place in the roster
+chain. The genesis roster is pinned by its digest.
 
-**Divergent co-sign handling:** a valid group signature proves threshold-group
-authorization for one exact body. It does not prove the signer subset. Durable
-nonce/share sessions plus external epoch and same-epoch slot continuity prevent
-a second message for one authorization slot, including after local snapshot
+The roster chain is in the log. A signed `chio.quorum.epoch-checkpoint.v1`
+and each completed `chio.quorum.authorization-slot-checkpoint.v1` are leaves
+of the witnessed, sealed receipt log. The epoch checkpoint prevents a restored
+local roster database from reactivating an older roster. Every execution
+rereads it, so a retained verified-roster handle cannot survive rotation. The
+slot checkpoint permanently binds the exact domain/action/message for one
+scope/resource/version/fence. A verifier that walks the roster chain requires
+an inclusion proof for each link, that the predecessor precedes the successor
+in the log, and that the rotation's `issued_at` falls inside the
+predecessor's validity window. A member removed by a rotation is recorded as
+retired and refused afterwards, and every roster has a maximum lifetime. The
+epoch and slot anchor keys are role-separated trusted keys named by `KeyId`;
+embedded keys and cross-role key reuse are rejected. The verifier rejects a
+domain/action pair absent from its exhaustive registry. The manifest
+uses `consistency_anchor: "quorum-certificate"` and declares quorum scope in
+`co_sign_quorum`. Bilateral trees are **insufficient** and MUST be rejected for
+this model. `TODO(pq-code)`: confirm the authorization body member names and
+the maximum roster lifetime at the wave-1 body freeze.
+
+**Divergent co-sign handling:** a valid quorum certificate proves that `t`
+named roster members authorized one exact body, and it names the signer
+subset. The external epoch and same-epoch slot continuity prevent a second
+message for one authorization slot, including after local snapshot
 restore. The consumer MUST also verify the current rollback-independent resource
 head and consume the authorization through that resource/effect gate; a
 rollbackable local compare-and-swap is insufficient. Only that winner may
 execute, and an action class without such an owned gate remains disabled.
 
-**Residual:** FROST key custody, DKG and rotation overhead, signer availability,
-possible threshold equivocation, and correct consumer resource fencing. The
-opt-in is per class so this overhead is paid only where needed.
+**Residual:** member key custody, roster rotation overhead, signer
+availability, possible member equivocation (two certificates from
+overlapping member sets for different bodies), and correct consumer resource
+fencing. Consistency rests on the anchors and the log; authorization rests on
+the quorum. The opt-in is per class so this overhead is paid only where
+needed.
 
 A manifest MUST be rejected at handshake with
 `ladder.consistency_underspecified` if any `destructive: true` class
@@ -617,7 +638,7 @@ Signature blocks are elided for brevity.
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     }
   ]
 }
@@ -754,7 +775,7 @@ and [../crates/economy/chio-settle/src/lib.rs](../crates/economy/chio-settle/src
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "channel.close",
@@ -766,7 +787,7 @@ and [../crates/economy/chio-settle/src/lib.rs](../crates/economy/chio-settle/src
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "settle.commitment",
@@ -778,7 +799,7 @@ and [../crates/economy/chio-settle/src/lib.rs](../crates/economy/chio-settle/src
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "settle.rollback",
@@ -823,7 +844,7 @@ and this action class has no partition fallback.
 For `fiscal.amendment_activate`, the local authority floor is high assurance.
 The active fiscal charter's independent m-of-n approval set is the domain
 authorization check, so ladder `co_sign` remains `none` and does not imply a
-FROST quorum. The external checkpoint orders the continuity sequence, schedule
+quorum certificate. The external checkpoint orders the continuity sequence, schedule
 heads, activation history, runtime readiness digest, and trusted clock
 high-water mark.
 
@@ -935,11 +956,11 @@ and
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 3, "m": 5, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "governance.roster_rotate",
-      "title": "FROST roster rotation",
+      "title": "Quorum roster rotation",
       "mode": "receipt_backed",
       "destructive": true,
       "cross_org_visibility": "federated",
@@ -947,7 +968,7 @@ and
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 3, "m": 5, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum"
+      "consistency_anchor": "quorum-certificate"
     },
     {
       "id": "credentials.passport_revoke",
@@ -959,7 +980,7 @@ and
       "co_sign": "n_of_m",
       "co_sign_quorum": { "n": 2, "m": 3, "scope": "treaty" },
       "consistency_model": "quorum-required",
-      "consistency_anchor": "frost-quorum",
+      "consistency_anchor": "quorum-certificate",
       "aliases": [
         { "domain": "cybersec", "id": "pouncer.revoke_credential" }
       ]
@@ -1282,8 +1303,6 @@ verifiable.
 
 ## 9. Open Items
 
-- BBS+ projection of the manifest body so a peer can prove "we declare a
-  class X at receipt_backed" without revealing the full class table.
 - The `chio-pheromone` substrate spec is the sibling gating spec;
   pheromone-deposit action classes pin to its wire format.
 - A `ladder.dispute_resolution` workflow that turns a section 7 finding

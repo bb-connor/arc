@@ -18,8 +18,11 @@ The bundle:
   partner-review samples.
 
 The bundle parser today accepts only the local `test-sha256` signature
-kind. Real partner cryptographic attestation is not yet claimed; cosign
-+ GitHub OIDC and PGP detached lanes are tracked as backlog work for a
-future v3.x release. Until those lanes land, the schema enum and the
-verifier are intentionally aligned on a single closed allow-list and
-any other `kind` value is rejected fail-closed.
+kind. Real partner cryptographic attestation is not yet claimed. The
+planned lane is a partner builder signature: ML-DSA-87 over the Chio
+signing wrapper v2 under a registered schema id, with the signer named by
+`KeyId` (`spec/CHIO-PQ-1.md`). It is tracked as backlog work.
+`TODO(pq-code)`: the schema id and `kind` value for that lane. Until it
+lands, the schema enum and the verifier are intentionally aligned on a
+single closed allow-list and any other `kind` value is rejected
+fail-closed.
