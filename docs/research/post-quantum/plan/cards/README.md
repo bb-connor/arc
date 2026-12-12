@@ -157,6 +157,15 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `w3a-0-chio-kernel-mechanical.md` | Wave 3 `chio-kernel` owner card (XL; PR-A library, PR-B tests): onto the w1a API with no trust decision changed; three codemods (`backend_to_signer`, `ed25519_predicates`, `key_hex`) plus 102 listed human sites; w2c seam adopted with a minimal `KernelKeyResolver`; w3b approval items 1 and 2 ride as commit 6; findings F-a to F-h (rule 4 versus cargo dev-dependencies, w3a section 5 errors); gated by the listed dependency owners | Steward-reviewed, lead-approved and released 2026-12-12 (PR-A, PR-B) |
 | `w3d.md` | Wave 3 owner card for `chio-core` and `chio-credentials` (map `w3d`), split w3d-1 (`chio-core`, S: 18 deleted-id re-exports and deleted crypto names dropped, four unregistered identity-network signed aliases and non-`did:chio` methods deleted, D8 `receipt_body_ref`) and w3d-2 (`chio-credentials`, L, stacked PR-A deletions, PR-B native lane, PR-C JOSE lane); every verifier role-pinned (no embedded key), body-only passport id, credential digest and request ref, `SignedBodyRef` for portable reputation and financial bundles, required challenge and policy, ppm, AKP JWK and `ExemptJws`; deletes the 11 cross-issuer and financial passport ids (Step 1: no outside caller); findings F1 to F10; blocks B1 to B7 (T2-7 freeze, fincred roles, JOSE holder key) | Steward-reviewed 2026-12-12: accepted; B3 separate ExemptJws key approved subject to holder verification; needs freeze T2-7 before w3d-2 |
 | `w3e.md` | Link, metering and settlement. w3e-4 owns c5 on the joint branch after contracts and B8. Run it before w3e-3. | Reviewed. D9 migration approved. Sequence c5 before channel changes. |
+| `w3-sweep.md` | Eight crates in five parts. Manifest before w3x and FFI after it. | D2, N6, buyer configuration and ABI gates apply |
+| `w3e-d9-review.md` | Production kernel signer and public authority setter, with consumer map | Independent review, D9 criteria failed |
+| `w3e-economic-review.md` | Economic anchor verification | B2 approved, consumer verification required |
+| `w4-guards.md` | Guard admission and reload paths | G1 transport and G2 startup gates |
+| `w4-kernel.md` | Runtime admission and process custody | Authority and journal gates |
+| `w4-platform.md` | Platform verification and configuration | Profile removal and configuration rulings pending |
+| `w4-protocol.md` | Protocol adapters and middleware | Checkpoint, Bedrock and Tower checks |
+| `w4-sweep.md` | Anchor, evidence and integration | Public cuts and evidence projections held |
+| `w4-trust.md` | Federation, finding and buyer paths | Purchase authority and D2 proof gates |
 | `w5-control-plane.md` | Control plane and authority custody | Require independent head and operator sidecar |
 | `w5-security.md` | Secret broker authorization | Coordinate kernel request identity |
 | `w5-store-sqlite.md` | Durable economic and authority state | Require CAS and retry tests |
@@ -165,16 +174,13 @@ Main pins the sha256 of `Cargo.lock` in `scripts/check-security-ci-contract.py` 
 | `w6-cli.md` | Operator commands and proof export | Coordinate P5 and w8k |
 | `w6-products.md` | Canary and replication verification | Independent evidence required |
 | `w6-protocol.md` | MCP admission, credential custody and provenance | IdP binding required or refuse |
-| `w3e-economic-review.md` | Economic anchor verification | B2 approved, consumer verification required |
-| `w4-guards.md` | Guard admission and reload paths | G1 transport and G2 startup gates |
-| `w4-kernel.md` | Runtime admission and process custody | Authority and journal gates |
-| `w4-platform.md` | Platform verification and configuration | Profile removal and configuration rulings pending |
-| `w4-protocol.md` | Protocol adapters and middleware | Checkpoint, Bedrock and Tower checks |
-| `w4-sweep.md` | Anchor, evidence and integration | Public cuts and evidence projections held |
-| `w4-trust.md` | Federation, finding and buyer paths | Purchase authority and D2 proof gates |
 | `w6-sweep.md` | Authority daemon retirement and arena replay | Coordinate w5 removal and CLI packaging |
-| `w3e-d9-review.md` | Production kernel signer and public authority setter, with consumer map | Independent review, D9 criteria failed |
-| `w3-sweep.md` | Eight crates in five parts. Manifest before w3x and FFI after it. | D2, N6, buyer configuration and ABI gates apply |
+| `w7-examples.md` | Examples and standalone comparisons | Comparison format needs ruling |
+| `w7-formal.md` | Formal properties, Kani and Loom | Proof execution required |
+| `w7-fuzz.md` | Fuzz targets and corpus migration | Require target and seed coverage |
+| `w7-sdks.md` | SDK verification and provider effects | Bedrock journaling, Kubernetes chain and ABI tests |
+| `w7-tests.md` | Cross-language fixtures and conformance | Generator completeness and external corpus pins |
+| `w8-regenerate.md` | Signed fixture regeneration and independent replay | Exhaustive ownership, exclusive writer and attended goldens |
 | `f2-credentials.md` | T2-7 holder binding and credentials, before w3d-2 | Binding fields and mandatory sidecar approved, proof literal pending |
 
 ## Review bar (chio-lead, 2026-12-12; applies to every card and every PR)
