@@ -47,6 +47,7 @@ use super::active_response_proof::{
     verify_active_response_dispatch_authorization,
 };
 use super::admission_cleanup::ActiveResponseOperationAnchorJournalError;
+use super::authorities::KernelAuthoritySnapshot;
 use super::{
     derive_active_response_dispatch_id, ActiveResponseExecutionApproval,
     ActiveResponseExecutionEvidence, ActiveResponseExecutionOutcome,
@@ -98,13 +99,18 @@ impl ChioKernel {
         request: &ActiveResponseAdmissionRequest,
     ) -> Result<PreparedActiveResponseAdmission, KernelError> {
         self.require_governed_active_response_plans_enabled()?;
-        let verified_admission =
-            self.verify_active_response_admission_at(request, self.read_authority_time()?.get())?;
-        self.prepare_verified_active_response_admission(request, verified_admission)
+        let live = self.authority_snapshot();
+        let verified_admission = self.verify_active_response_admission_at(
+            &live,
+            request,
+            self.read_authority_time()?.get(),
+        )?;
+        self.prepare_verified_active_response_admission(&live, request, verified_admission)
     }
 
     pub(super) fn prepare_verified_active_response_admission(
         &self,
+        live: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         verified_admission: VerifiedActiveResponseAdmission,
     ) -> Result<PreparedActiveResponseAdmission, KernelError> {
@@ -129,6 +135,7 @@ impl ChioKernel {
                 }
                 let now = self.read_authority_time()?.get();
                 let expected = match self.verify_active_response_admission_with_authorized_at(
+                    live,
                     request,
                     now,
                     claimed.authorized_at_unix_ms,
@@ -384,8 +391,12 @@ impl ChioKernel {
         }
     }
 
+    /// The original preparation authenticates the retained binding. Live
+    /// admission must use this request's independent selection.
     pub(crate) fn commit_active_response_dispatch(
         &self,
+        original: &KernelAuthoritySnapshot,
+        live: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         reservation: &GovernedActiveResponseReservation,
     ) -> Result<ActiveResponseDispatchPermit, KernelError> {
@@ -421,11 +432,13 @@ impl ChioKernel {
                 .durable_dispatch_binding(request.response_plan())?;
             let authenticated_expires_at_unix_ms = self
                 .verify_active_response_prepared_request_binding_at(
+                    original,
                     request,
                     &binding,
                     now_unix_ms,
                 )?;
             let verified = match self.verify_active_response_admission_with_authorized_at(
+                live,
                 request,
                 now_unix_ms,
                 reservation.authorized_at_unix_ms,
@@ -780,14 +793,21 @@ impl ChioKernel {
 
     fn verify_active_response_admission_at(
         &self,
+        live: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         now_unix_ms: u64,
     ) -> Result<VerifiedActiveResponseAdmission, KernelError> {
-        self.verify_active_response_admission_with_authorized_at(request, now_unix_ms, now_unix_ms)
+        self.verify_active_response_admission_with_authorized_at(
+            live,
+            request,
+            now_unix_ms,
+            now_unix_ms,
+        )
     }
 
     pub(super) fn verify_active_response_admission_with_authorized_at(
         &self,
+        live: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         validation_now_unix_ms: u64,
         stable_authorized_at_unix_ms: u64,
@@ -799,6 +819,7 @@ impl ChioKernel {
         }
         validate_executable_response_plan(request)?;
         let bindings = self.verify_active_response_authorization_at(
+            live,
             request.authorization(),
             validation_now_unix_ms,
         )?;

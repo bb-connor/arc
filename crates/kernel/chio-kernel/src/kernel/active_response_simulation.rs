@@ -137,8 +137,10 @@ impl ChioKernel {
         request: &ActiveResponseSimulationRequest,
     ) -> Result<VerifiedResponseSimulationAuthorization, KernelError> {
         self.require_governed_active_response_plans_enabled()?;
+        let live = self.authority_snapshot();
         let now = self.read_authority_time()?.get();
-        let bindings = self.verify_active_response_authorization_at(&request.authorization, now)?;
+        let bindings =
+            self.verify_active_response_authorization_at(&live, &request.authorization, now)?;
         self.verify_active_response_artifact_authority_attestation(request, &bindings, now)?;
         let requirement = self.resolve_active_response_requirement(&bindings)?;
         let approval_set_hash = match requirement.approval_requirement() {

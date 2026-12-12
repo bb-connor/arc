@@ -35,7 +35,7 @@ fn executor_subject_of_another_key_is_refused() -> Result<(), KernelError> {
     let executor = Keypair::from_seed(&[52; 32]).public_key();
     let other = Keypair::from_seed(&[53; 32]).public_key();
     let encoded = executor.id().to_hex();
-    validate_executor_subject(&encoded, &executor, &executor)?;
+    validate_executor_subject(&encoded, &executor, executor.id())?;
     for (subject, governed) in [
         (other.id().to_hex(), &executor),
         (encoded.clone(), &other),
@@ -43,7 +43,7 @@ fn executor_subject_of_another_key_is_refused() -> Result<(), KernelError> {
         (executor.to_text(), &executor),
     ] {
         assert!(matches!(
-            validate_executor_subject(&subject, governed, &executor),
+            validate_executor_subject(&subject, governed, executor.id()),
             Err(KernelError::GovernedTransactionDenied(_))
         ));
     }

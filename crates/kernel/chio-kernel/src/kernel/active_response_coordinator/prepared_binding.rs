@@ -7,6 +7,7 @@ impl ChioKernel {
     /// authenticates evidence only and cannot authorize execution.
     pub(in crate::kernel) fn verify_active_response_prepared_request_binding_at(
         &self,
+        original: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         binding: &PreparedActiveResponseDispatchBinding,
         now_unix_ms: u64,
@@ -48,6 +49,7 @@ impl ChioKernel {
         }
 
         let bindings = self.verify_active_response_immutable_authorization_at(
+            original,
             request.authorization(),
             binding.authorized_at_unix_ms,
         )?;
@@ -152,13 +154,20 @@ impl ChioKernel {
 
     pub(in crate::kernel) fn require_definitive_active_response_denial(
         &self,
+        original: &KernelAuthoritySnapshot,
+        live: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         binding: &PreparedActiveResponseDispatchBinding,
     ) -> Result<(), KernelError> {
         let now_unix_ms = self.read_authority_time()?.get();
-        let authenticated_expires_at_unix_ms =
-            self.verify_active_response_prepared_request_binding_at(request, binding, now_unix_ms)?;
-        let denial = match self.verify_active_response_admission_at(request, now_unix_ms) {
+        let authenticated_expires_at_unix_ms = self
+            .verify_active_response_prepared_request_binding_at(
+                original,
+                request,
+                binding,
+                now_unix_ms,
+            )?;
+        let denial = match self.verify_active_response_admission_at(live, request, now_unix_ms) {
             Ok(_) => {
                 return Err(active_response_denied(
                     "current live admission remains valid and cannot be terminated",
