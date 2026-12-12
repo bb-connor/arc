@@ -1,242 +1,230 @@
-The examples in this appendix are built from two cases of the Chio
-binding vector corpus, `capability/v1.json` case
-`valid_no_delegation_chain` and `receipt/v1.json` case `allow_receipt`,
-so every key, hash, and signature in them is exact. Lines longer than 69
-characters are folded as described in {{RFC8792}}, and each folded block
-begins with the header line that document defines.
+This example isolates the signing wrapper. A verifier can use the public
+key and signature below without generating a key pair. The seven body
+octets form a canonical JSON value but do not constitute a valid
+capability or receipt. Neither probe grants authority.
 
-## Capability Token {#example-capability}
+All key material is public and reserved for testing. Unfold marked
+blocks according to {{RFC8792}} before decoding. The final line ending
+of each block is outside the value.
 
-The following case is `capability/v1.json` case
-`valid_no_delegation_chain` from the Chio binding vector corpus. It is a
-directly issued token with no delegation chain and one tool grant,
-pretty-printed here for reading. Capability tokens are defined in
-{{capabilities}}.
+## Constructing the Message {#probe-message}
 
-~~~ json
-=============== NOTE: '\' line wrapping per RFC 8792 ================
-
-{
-  "expires_at": 1710000800,
-  "id": "cap-bindings-direct",
-  "issued_at": 1710000200,
-  "issuer": "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb\
-      6810c473a",
-  "schema": "chio.capability.v1",
-  "scope": {
-    "grants": [
-      {
-        "constraints": [
-          {
-            "type": "path_prefix",
-            "value": "/workspace/"
-          }
-        ],
-        "max_invocations": 3,
-        "operations": [
-          "invoke",
-          "read_result"
-        ],
-        "server_id": "srv-files",
-        "tool_name": "file_read"
-      }
-    ]
-  },
-  "signature": "423e1a5ce4c07d2ef4aa8c11c065b1d778dba80d4e91242ca59c\
-      0a431529965bc6a332f9e431d4fd11c68b0431fde84b48991476dd5bea9137\
-      d8c8c8471c6804",
-  "subject": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da\
-      8eb6e39f2d"
-}
-~~~
-
-The signing body of the token is its canonical form without the
-`signature` member. The member `"schema":"chio.capability.v1"` sorts
-between `issuer` and `scope`. The signing body is the
-`capability_signing_body_canonical_json` value of the case:
-{: keepWithNext="true"}
+The capability probe uses schema identifier `chio.capability.v1` and the
+following body without a trailing newline.
 
 ~~~ json
-=============== NOTE: '\' line wrapping per RFC 8792 ================
-
-{"expires_at":1710000800,"id":"cap-bindings-direct","issued_at":\
-1710000200,"issuer":\
-"66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a",\
-"schema":"chio.capability.v1","scope":{"grants":[{"constraints":\
-[{"type":"path_prefix","value":"/workspace/"}],"max_invocations":3,\
-"operations":["invoke","read_result"],"server_id":"srv-files",\
-"tool_name":"file_read"}]},"subject":\
-"0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d"}
+{"a":1}
 ~~~
 
-The signing wrapper ({{signing-wrapper}}) of this body under the schema
-id `chio.capability.v1` is these 88 octets, in hex:
-{: keepWithNext="true"}
+The message comprises three fields. The first is the ASCII domain label
+followed by one zero octet. The next two are the SHA-512 digests of the
+UTF-8 schema identifier and body, respectively. The schema identifier
+has no surrounding quotes. The following blocks show each field in
+hexadecimal, in message order.
+
+~~~
+6368696f2e7369676e696e672d777261707065722e763200
+~~~
 
 ~~~
 =============== NOTE: '\' line wrapping per RFC 8792 ================
 
-6368696f2e7369676e696e672d777261707065722e7631005d8d33c3d56ece64cca5\
-a6fa61a763d04ce26ebfd9235ec1f75e81b28a6a535f89dfefe2ef217fd1b424ff7e\
-d5825d3920ae3258f527b25fc9c573a994bbdba3
+a6a3bfb572e1ea8cd12c91bc0d99a4aa6f17d7a37c025e3d734dcdf5eabc8895dcc1\
+b125d25d9787e2fead237ca283eff9e4bdf5bb5e4aeaf7bc8089f2f819a0
 ~~~
-
-The `signature` member is an Ed25519 signature over the wrapper that
-verifies under the key in `issuer`.
-
-## Tool Call Request Frame {#example-frame}
-
-The following request is built from `capability/v1.json` case
-`valid_no_delegation_chain` and `receipt/v1.json` case `allow_receipt`
-of the Chio binding vector corpus. Its `capability_token` is the token
-of {{example-capability}}, and its `server_id`, `tool`, and `params` are
-the `tool_server`, `tool_name`, and `action.parameters` members of the
-receipt of {{example-receipt}}. Its `id` is illustrative. The request is
-not a case of the corpus, and its canonical form is:
-{: keepWithNext="true"}
-
-~~~ json
-=============== NOTE: '\' line wrapping per RFC 8792 ================
-
-{"capability_token":{"expires_at":1710000800,"id":\
-"cap-bindings-direct","issued_at":1710000200,"issuer":\
-"66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a",\
-"schema":"chio.capability.v1","scope":{"grants":[{"constraints":\
-[{"type":"path_prefix","value":"/workspace/"}],"max_invocations":3,\
-"operations":["invoke","read_result"],"server_id":"srv-files",\
-"tool_name":"file_read"}]},"signature":"423e1a5ce4c07d2ef4aa8c11c065\
-b1d778dba80d4e91242ca59c0a431529965bc6a332f9e431d4fd11c68b0431fde84b\
-48991476dd5bea9137d8c8c8471c6804","subject":\
-"0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d"},\
-"id":"req-001","params":{"mode":"read","path":\
-"/workspace/docs/roadmap.md"},"server_id":"srv-files","tool":\
-"file_read","type":"tool_call_request"}
-~~~
-
-In the native transport ({{native-transport}}), a message is sent as a
-frame: a four-octet length in big-endian order, followed by the
-canonical form as the payload. The payload here is 758 octets long, so
-the length prefix is:
-{: keepWithNext="true"}
-
-~~~
-000002f6
-~~~
-
-The first 32 octets of the payload are the ASCII text
-`{"capability_token":{"expires_at`. In hex they are:
-{: keepWithNext="true"}
-
-~~~
-7b226361706162696c6974795f746f6b656e223a7b22657870697265735f6174
-~~~
-
-## Receipt {#example-receipt}
-
-The following case is `receipt/v1.json` case `allow_receipt` from the
-Chio binding vector corpus. It records an allow decision for a call with
-the server, tool, and parameters of {{example-frame}}, and it is
-pretty-printed here for reading. Its `capability_id` is
-`cap-bindings-001`. The capability and receipt cases of the corpus are
-independent, so that value is not the `id` of the token in
-{{example-capability}}. Receipts are defined in {{receipts}}.
-
-~~~ json
-=============== NOTE: '\' line wrapping per RFC 8792 ================
-
-{
-  "action": {
-    "parameter_hash": "035350b0e6a021a4c924a149111944945e94d12f6d8a5\
-        e24e4461e7009ebf929",
-    "parameters": {
-      "mode": "read",
-      "path": "/workspace/docs/roadmap.md"
-    }
-  },
-  "boundary_class": "prevent",
-  "capability_id": "cap-bindings-001",
-  "content_hash": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f161477\
-      4328ef045150f93",
-  "decision": {
-    "verdict": "allow"
-  },
-  "evidence": [
-    {
-      "details": "path allowed",
-      "guard_name": "ForbiddenPathGuard",
-      "verdict": true
-    },
-    {
-      "details": "no secrets detected",
-      "guard_name": "SecretLeakGuard",
-      "verdict": true
-    }
-  ],
-  "id": "c9909f733d5fb367922293f0167d06db715393be114f212096cf2866f29\
-      433ea",
-  "kernel_key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421\
-      eea691446d22c",
-  "metadata": {
-    "surface": "bindings-vectors",
-    "version": 1
-  },
-  "policy_hash": "policy-bindings-v1",
-  "receipt_kind": "mediated_decision",
-  "redaction_mode": "none",
-  "signature": "67e3bfef7a6f3da592811e088d396f3186fbc1533632b273fbd3\
-      a2f6ce60eb099418d256853398661d802d179ea869acb584bed757681f501f\
-      2c40fd4fde790a",
-  "timestamp": 1710000200,
-  "tool_name": "file_read",
-  "tool_origin": "caller_executed",
-  "tool_server": "srv-files",
-  "trust_level": "mediated"
-}
-~~~
-
-The signing body of the receipt is the canonical form of a JSON object
-with two members: `body`, which is the receipt without its `id` and
-`signature` members, and `id`, which is the SHA-256 digest of the
-canonical form of `body`, in lowercase hex. The
-`receipt_body_canonical_json` value of the case is the canonical form of
-the receipt without its `signature` member. The signing body is:
-{: keepWithNext="true"}
-
-~~~ json
-=============== NOTE: '\' line wrapping per RFC 8792 ================
-
-{"body":{"action":{"parameter_hash":\
-"035350b0e6a021a4c924a149111944945e94d12f6d8a5e24e4461e7009ebf929",\
-"parameters":{"mode":"read","path":"/workspace/docs/roadmap.md"}},\
-"boundary_class":"prevent","capability_id":"cap-bindings-001",\
-"content_hash":\
-"4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93",\
-"decision":{"verdict":"allow"},"evidence":[{"details":\
-"path allowed","guard_name":"ForbiddenPathGuard","verdict":true},\
-{"details":"no secrets detected","guard_name":"SecretLeakGuard",\
-"verdict":true}],"kernel_key":\
-"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",\
-"metadata":{"surface":"bindings-vectors","version":1},"policy_hash":\
-"policy-bindings-v1","receipt_kind":"mediated_decision",\
-"redaction_mode":"none","timestamp":1710000200,"tool_name":\
-"file_read","tool_origin":"caller_executed","tool_server":\
-"srv-files","trust_level":"mediated"},"id":\
-"c9909f733d5fb367922293f0167d06db715393be114f212096cf2866f29433ea"}
-~~~
-
-The signing wrapper ({{signing-wrapper}}) of this body under the schema
-id `chio.receipt.v1` is these 88 octets, in hex:
-{: keepWithNext="true"}
 
 ~~~
 =============== NOTE: '\' line wrapping per RFC 8792 ================
 
-6368696f2e7369676e696e672d777261707065722e76310030a0a0cb00102ac64808\
-db450924b39544cc41b773e6d2b7f0d899021a6c2ae16d0752cbe80e4a4f8204063c\
-d20e9a17bbcb5c5ce16d3ea122fd05cfe80365ee
+efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729\
+b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707
 ~~~
 
-The `signature` member is an Ed25519 signature over the wrapper that
-verifies under the key in `kernel_key`. The `parameter_hash` member of
-`action` is the SHA-256 digest of the canonical form of its `parameters`
-member, in the same encoding.
+Concatenating the decoded fields yields this 152-octet message, shown in
+hexadecimal.
+
+~~~
+=============== NOTE: '\' line wrapping per RFC 8792 ================
+
+6368696f2e7369676e696e672d777261707065722e763200a6a3bfb572e1ea8cd12c\
+91bc0d99a4aa6f17d7a37c025e3d734dcdf5eabc8895dcc1b125d25d9787e2fead23\
+7ca283eff9e4bdf5bb5e4aeaf7bc8089f2f819a0efb7a8298f905ae743dbe2152e16\
+2415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a3\
+7ea9fec3da351983536f72785d7ab707
+~~~
+
+## Verifying the Signature {#probe-verification}
+
+The test key comes from the following 32-octet seed in hexadecimal. The
+derivation appears in {{test-vectors}}.
+
+~~~
+44b306022999947c271399e4d679590aeabe94212a52e6c3c6f4861097259eef
+~~~
+
+The encoded public key follows. The unpadded base64url text after `pk1.`
+decodes to 2592 octets.
+
+~~~
+=============== NOTE: '\' line wrapping per RFC 8792 ================
+
+pk1.Kg8g4SNq5SUYnDhtQhRS6qGQqT2xzsQ6tfVIWJJz6re2ZOQmKkYPqppbOcVLN82W\
+HhpP7KPBkUmrAjPa4AnJnXDNh2kPeZrmOTz5SgeN0SkjCvbyIAaKrs6PRq6ZACJV1off\
+d-pnZl2zovpwTQ0ttPJaAQVfB51gnZk4X7N1Sp67a6MFFRpciojcFl02xy6Vw7MYAoeo\
+zk4D98gJWCz2M1HfRmQ70g-3wIh7r1oK04_hO-ur6xbQTziv5xkYoLwDcO1mog9IcTe-\
+D6bKSp0HFLTJVOwZc8PP8knj_eL1GZzwT2y-rIMqL5VGjMLPhO4JPALl4f2oa36jE6KZ\
+LHLOgnCgSBEpzNJVMCRidBRAPGt71T7B22lRn7I6inGYH5wD0WiOC6p6eY_M1BoVbP4I\
+QJHzOk2K83uVIL9x1ewXFX5HvgOZvz7uMIxPuzuER24BTFi_qu-qmBr5ZFeul21NvfUF\
+7MGMw4tw_WQxxjm23eAASZFYSR9BvS53wEx4jacK-P4FidQR1WBJ10GsBEzNApWYNMH1\
+wAd7lI-ern5dJMp-042vSDsiDILI-8oRxNFkmDumsyy_HwOfCeXBxrZsRoI6m68i3k2a\
+n86zT9ENB33g86FamHcOQHEPqE32jX5fKbg42lM6G8f7nfesEYmGlyemayTVebguVizz\
+AM69sIueTsOxfpzZs0JcYqPhFW23bwY6smoEVv5Efh8pbH8QNDSh8Em543yS39gwpwxZ\
+As3KeSofBidNUm9c29P0znj9SclCHJJc2tzqh9GnzdepAYorQLZTWikp-nUlzTrEq0mT\
+x37DItY2r6goKhWXc0UTjkXD_87PPC1OsYdsJovVc9DX42_jJOyaiqcjyDTOQp2MS8PJ\
+WdG8eFP33u26fSyR-21IxKD2PtKaj71ENukrRhjZy7xcK3M9srUQQCrRn0-DNK8bOZzf\
+D6b9LjeLAlABi68b4oPNtbAR1yR96QoM08aVnDNSmd4R5YKPedGMXNFjexFzQMdfUEk-\
+CgKyR8EitlrGsVqv1-8RqD-_Tew8OcvZ8HW-5WtHEUMmDwTh-YGoIklb-3P86xB1uBHg\
+hiDC9DjWnELXBsWDgPU_me2QChHuuuB819nSaPSLcvvbA27-IUBvQ2pB9Ob6oF-HJsTi\
+nVEH7EfHypvwSPSIZropEPCzGCHr_rd3bTQmZ0vARjj7h_ZQtCplUctSkuGARe2QfiHX\
+rFulyK-bFIg21nh7pl63ZXSs_kndAz0lnuhfA2y-RT6vCWbEbXNrNCshfBu4CbaWyHFk\
+c7Q_77a66NJpQgWUEyiM0HosvAL89DqgSU4i6GAy1Of_VpfzHfJ-CR-zZiZiOBmhBHSS\
+MDdGvbo36EKbiKyDj2gakdYFzhUMldgJIFr0Ode14xtrspbu4N3nHyucqKZN_8n1a4VX\
+aHfsPlC4ezeEtoc0Sx5DcCrabM67y1kH23dMqfuIQth9bad3-alzMbRZLxm9nCexYa2U\
+78AiPg_agLpjqpwfElHLy2s3C4gB-0TYWDKYtqKJHPz8pPn8CL8-Wd9kQlAkBvNkqWR8\
+KU1sZ0whAX4YTMuY3GkgH0qycOKMm4iv76Vh61P4Q8eMnrugrKe-rLe5YIDmnS6KROzt\
+D1rKWjRGwxHZEoXvYnAKwCBPpjSZQ-YekH2HvUs_SK54euj1B0AYaxBURpKCJVELLVbE\
+ubtlKopLEqytFtWfvCE2KLADV8oAupAQDzNkMY3uFcrHsyeo4u4rdS-BM0gnlSCXbxTZ\
+eW7VSVve1S3Hh3A205WUQe3VYsLPxkAoqeSeOBEH8_9fkfqgFZDMZcp2yebOq00Mn9bB\
+jlVzo8ItX2Y8dxgczkaM_KlEHyl0ul2gWtyvBPDnncvyDbaqPXdnmfUVfB25F5KfW1Ex\
+RFKfEh9XNaCBc81qU84TSCB2_rF30YU6l49ObkYf-ps8oEEC0U-tmQc8ItsUkpGkbRMf\
+2ixhHc8hH9xfIniD9RUhWCwcltldsjg7p0neMnrqLXG7biiBB_ZlmkIG9ip7W6dJ8l05\
+b-o0vTE554sjKXcwb8v9jtak1IHlga-eB9LKTV7zQYdpEM6o6f0Cr60lR6l5S8roDweL\
+HJ8eNNz47Pxa3g8rKZDqAlV64gMBf0sdXe5K8E-4Cf2jBgyEY3DvP17d0Kix3xdaUskM\
+Ne-_jSjqGocD4U6VR19gpnA-KbCZ3UCpIjd3UI0QDpY3GAJtnIMIq2KE_jRUj21cj17w\
+11K0N3VnsY7DRMGREZ-cWCqKXNDB61mR9T6BcNNiaEJtimPVJ38INku6Y1Vp72j1iEc3\
+TEn2CcTtgWlIRKBya9re3qWzO3OTf-yAEr-6PIWXaosQXTgs1_UPTFhKmqcyEt9CdQhn\
+Q2fy30gHYPUl5F4uUzzzOrjvWturdTw4nnVdPDlHFGC5LtN9ZuJVnXLGmFNgfx4dDy5k\
+GrH9mnps17cLC_eIbaxvEkrBu6C6WXdTgVjUKZl_XYtwekZK7fE3MwlVxvIBoDUGvYkN\
+sZUEQcmj0mwLHlOtEgOfAH0bkdBsG3_JAzJRNlFQJ69QLxkg45AfKNX90tnWI_i8TsFb\
+IKWbe8uWPJ1dbCtw-Z146SafkY57nO3rLqMagiYUb_gEnbZdI0VHJWypQyPF3FibWkI_\
+eOS0fa-RiLo1RYprGrQxgQpNJFMh1edr1PP-eEOkOlP1oD7eFE4V3n-Vp2SRn02iERWk\
+aAJub6ohLXAvRioW3b_KAnxGwDw8ZGKwHY9a__gGusAo_B1wC5BUMrIACdVSwtH5zo4U\
+eivbraiNXP2l4uz137B1l2eXotwbK2F18O6FpIi1VS-IhkqEovQwQB7WNFBZ-tRpPA1A\
+fOfVGp5YUE9DMxbmJmF2bnqBf7D2XBPSwcIHJgwjQTg1QWaBKKfwXjmW6R8J_vjyDJJn\
+XSRaYnd4C2ciFqSJ2ainABowdSkVniy8JES59ackkGhuQtnL92xS1EORdkz0HMidrYCx\
+NCBiDG1EmTTV7rD2TuFu9FbRsSz8EAD4mgQs0ZEI-gLV8BjoLxVsA5o9z6kvCzLSj57_\
+L7xhPTDeDAwVfActJAEj8hbRHA5e4FOeu3bJImgV1BjUAjECquNioFBcAxgsQM6yUW02\
+DrpJSttgRs3EUcpKQGsD1lhunSVMcpKZe1CzvbCuKEEyyeoGgxBUwF1LjzEzI9vdrr6V\
+UBGugZNIfkpFu8BZu5zSrnI3RCEclxpEtG_-1nJjtDMKZ0wPXwprl0-MNQgW0UFW1Uez\
+jhfUjsG8jCDPJc2eQsu5xy6eAdtOuIAS9B6v5ysdZbt0WetzpIPKtKwULhrKKUo3mRPV\
+5RZ92ZzsO4nHkciqIaBvvnpG4zIL1pxdF0NquZWZKpgQtWjkh80snTSBFknRN7fj_Sur\
+Nj2fbjIq_YpsPGmV3cGf8b0nfH1ZHaJ3zDLAxn0cxTpATNdXh0jzD4Ir4mkp
+~~~
+
+The expected key identifier is the following hexadecimal value.
+
+~~~
+6534c7e1037bd4c35b5906f161741ab04f87bdc2dd6860ead0c219721e25071d
+~~~
+
+The encoded signature follows. The unpadded base64url text after `sig1.`
+decodes to 4627 octets.
+
+~~~
+=============== NOTE: '\' line wrapping per RFC 8792 ================
+
+sig1.1S_G89a-1hcrNK9tZtrLdCC55wBXLmlZxALO6AjfyYmOCpvtmlYNbvoTSnBr0tE\
+xQnw4E3NlANsTlyj_APUtSTUlppBzu8OzTVRMguVhpBYrm1MQw-pN4Rt1Zp4eACm36y4\
+F98IDs7_Pxy5-aE3urHUuraLccmMLoHP_NfCLsYZFHkSbtVZGGWETUDaAgx5E9YKm7Ut\
+gNMtue17Yr2u1ss3tXY_PfA8seF6too5IQqxSjhUdVq-fhpZE4vkelFIU--LMSUOuJLc\
+SfpNldbewY8bbUUA71oM9vEhM9lhzSZ6L4RsfKNeEc00TZmotGp-J5HC96HY2EvVoMOH\
+m6wHenvVVrCVxhJ8DUoxNfqrf3nGc3o0VzpHiuCOllQ4VtVTu8fWMXn7I8cdI6fXZuy4\
+4XQwRikxb2IkcXXJniGs-UBxpRDQ4rgNzns-LkJ9Li9_m2OBFxx-lHSvAZJ9Hlsul9-v\
+1BLrC3kYHTLdGZH_trHEj0ikbW3G4kwwXjQzYWtUwlft8xJzbh39eMfMiIr82qXosmPK\
+-9kBRqcQBWGGSIeVCvnwzCjTnrAJcZMFzVOq1B0rwe4VF1QyGtZ0BhR0rbglvSesnAGl\
+2E9f6eyAkhL7L0wtD23UCMoDarHragGNIGmffKaOINEmNDw25hf4TOfOMD7O2Tqpgk0-\
+TVfwjNu662p9sdVOvW1k7Se9FuQnTHFPEnlcVUZ5Mv3kB2VxDL78nQ833t4yqHNpDKuG\
+jw3C9klVUav22QEZLmck5vIA2ymzcZyGIInmaQJGL30hhewamWDuFmicZyXnJia0ri9t\
+5bG2zxCGm5y0NQRlhRgQ5r9u1VuvMShtcdMXhtOlFHpSL97Sme5olE8JqObDJB4yXGgM\
+JoXeIRhMkSIX8s9MBO_L1UGW-Ccmev7U_Ta30rR6o7pi_L7YxmG-SYiG3Hq0XR9s-WyA\
+Pnk7fzqzi2XHTk9yMugACXg4T6AOtpEWeMDn2PYwxqIP9Khrke51NOvU0UAYYLK36-AF\
+SsmNXy-fL10_HEgYTJ2VfnUFbaevc7dlxunAPTsM8KZHO35LoSL0uA_nr69TPNfIw-Sj\
+edycDFRyUAUpcEpINa9PFION3-0weVnFlDViVe2EXmoEVDLFuNmcYaB3S1R5VN5yEdHj\
+4DtXGviPKDh7F2Ej1F2nUxMMXODe5UTdQ8Eyw7iUl-yGw6iqhiJ25O7BwxF69dIXqv5l\
+OxpE5z7INTnkMV4TlhzwPH03RrrFIdQvOJwxRDOk7gTituIvewjolELxq6mf2rF66UZH\
+DND3JIVhRd2dm-6EyJoY3b43YTGpvMRXkYfaYqLPQHbR-kjsYNqJ12b7RHflb1_tm8B8\
+2a2huUJ-8JA9a-XCq8Dh0N8ceOFFSVjIvHXl2AXBXp9Ps4uXMSASVOiqK_-NoyKyLPwL\
+1jW-bBna6r2JJXrFx4l8zRfQdb2CfcdTz1JnLTLWEGMcQX2p3DvLMaEC32LMVHLbAEaZ\
+PGpEds7k5WZ96pH3GCDfT5NDHlBm0blbMDWdA9MjGbAxO8nsliY8Y8K6t-QnmKuaTexe\
+owWVfjCLuvuAHG_rUTjR7C9iJA_iYkZ36wOYFn4wClR4P8F_Y_soygvrdA84wnhoC1jb\
+FSc-QObXb0zUdKC7kKQQn57ErZTAr51i094NUMhAPT-nO0EC4rP0XRE51vpGGb39uzKw\
+9D9XTvuPpqyuYUd1D6bMrIWm8GIUuuoRCE0fI2c4fZxfGTU7tHrh4Ch_GhInKFHVWJHV\
+MLTVwPieBCGJL0gIoQHCeDctlUqSDJ5T_m3UJhwo2xEOuK45r55iJU8_PkixZBRRv40-\
+bEgV00Oq6t9mnjY9zHnEgd6cYZHSY3q57Xxa5Pc-0UjQhx3WKJSK8FuVwd6C-5ERpIl3\
+a0INFLT7f_55tDI2soXtj6pabHRNIuemujKQ7HHo1D_qbscf-tb7b6tPnyX7hWtzE1FU\
+lgWq-rZlmt5uPMgUhiPh7lTGdSTzavhA9f5msZAGY0Ew42_6HseHEOWE4kENHD5W9a4z\
+aLgudVEkA1d2Sacvo3kMsyGdyxQx1vCjqQhFrfjg42jc9MSD3LxxHSgpCC15-78pdXCw\
+5UYHEnY3si_on1I6vyn70zEs_Wamrbxa6FG2MbHngSch5PZmFY3BElVZ4rFFAfP_8XqF\
+0043MwqH6EYO43aeKttKA5aRH78Y-LOGPC9I-YbOqGu5rETwXEsp5siYgXd2OSmIcuSi\
+yH5n_QMGyE2dhT6obeJtomJIrpHZtjWqYC50MWEUxlA0DCiyTeO8mStyLFVpYp6hQU6c\
+_sIdA_4YDZbub2y0zM0qEACN1X4MIMA-3aNaUd8pS1Lt0iq-pxLxWJq2MTGeiRJt1jdK\
+Zney__pxdZbUdcoydw3qKgfsIFUHE6QhbvVgiSemzK70-AJbt58M1sEMmmXG_tkd5U2m\
+CMzLHVWuMbAwjLzCT8mPyoDbu4hTcCfWMUhSanZvWL5Jx8tjRa2CVzeZLKWfD_sTueyD\
+f4ThL5VmtLVCs0ffJsSZtLvb15CIU1y7NKrQ8cw2X-Xs_3by637419ISsWaw7lUgio_Q\
+GCNO1nhcclTDd574NvciJ257hktC6LJy4xrMB91phqoP4xaltbwi9-sChBPN-nCMmSIi\
+J4yhVaQFx94aV6MBfq7JEGohtQ3hQ1dunZSzM8B1HZMjdyp8xthhfjGtuGx0cJrgybqW\
+uuBR-J-B1oxSYKl9Zh7dLmFSSlvCL9-YfKiuRnC4cmUWJd0VoD_Iq0Pqer39_oh7he11\
+rou6K57FXjpbvZgT18-Sz70Tcu8iCBFWxlg7vKKub7Da-9QBthZXjkO2Jg5Abz9ZrusI\
+sSr1eNgVCD7WoOkmxvRIy90Z5EVdCiS7W-cJYLABCENqMVRg-bhr86h23UwMYPnVdZ0g\
+EjGqrWHHThA5HPaoqGHy6xR0zyemUoZTYncDeUlaamfDucle2dQ85KnrfSPEA4QFjQ4n\
+oeMfaVnyG4euIZizSbQsC4fN63g7NnHYEnntsGM99DnE4P0NlsyZGyDC3lXC8zab9r7N\
+Y6Hw-aJy7y_UvfRnyCYWVkWjzceRcsQUe5IxaSEfTUEMCDM0uPJKbZlr1EtkzqkjsNaj\
+DBfYF5LcWPA25w6rxEyCPltQHb_QxiZYi9UkIhl8PCC9LoW5CGXqijr2TyL7u2uFaSM8\
+dv87iITdLMyawmiie7tGy7Tc02ekrobO8366Vyzv_DMAIMrqdWmW7wi7bVQ1EI9b5WJb\
+KSGrNC5VAiPoVTdxJNhn_jy2VCNmFRqgzRigtuz1cogpIkcRARX_LCjxJK9eCTHvxd1a\
+XPzHjLakcygCQk9V27EIC8DrzJ8DREwd9AHUjCwnatlE6DXNul0_5HHwCnmdDrfDE9H5\
+Q55vcDHXewvNJfpo1E_X-LwE3aWj4GGzQwewYDRRd1VYMYNd2pyvw7Rh8d89NMPgMKHu\
+BjAlSORnuLURcEIsGyM6RlJLzSlvl__gSKkIzF88sRFn57Qzy_nqjNs6uMlEgYr9GXjO\
+bNCbBj_zf3PQc8D4bxJNT2SjWeNDT1jNaK6rEAEPlPED1gmmMGuVSM1ADe5Xe66lqKD8\
+H_PWfqLB0gHDUnO_a5WHRYtcU5vZOy9UNqOBFU0B6DCMBPFP3XznGO1j9M7l0TYpbVkr\
+NZqauAHpKE1vSuW9eoiU1g8Mw_Mgtz1Xbi6tdFe1Sd-rA0jt3DrQ7zyOXIQ7T1rnXb_-\
+2PWH8LfNg1IQrHY2hRc3Ix_34G5k5VxGIPG59ge-rV_IsWdy-fTVjD-2PGXpHQdWOQVn\
+nt_DyTNh-GDnTmFuk2txpnOIAdQJdf-m9rt1DHMN00iNBEM3kQlUk6y8zfK_sj73_sy7\
+avmiOYhZj2G1k49DPsfz0WmDeThgVOk5Vncv_nQfMntYWBQiITrOM6H7_7gVSi-ojaDP\
+XU4kvaZwKchHZIl_wYB_CQqqfoO_-Hw4R_Fg80ZCRzxsfwLW4rX91DLwOVku0iry30uc\
+-730vU5LV8GrpvRRU38boIssNfTF3L35cxPDco3b6vNPprzPl9O_CrX4bcba1boWO7dS\
+ZnUikSj-GInCRsRkr02QRGGKg2dKQmJSjqJDgi8sq7bSluOgVB0oEgTLlFYSIp46nzUl\
+Ec99JH_z9B9VagZR0h_sfujs11ndaGMgvc0bT0elUbMNJIbjr1cMm2sbS_qgV0vO9Pbj\
+nNdd2NgCPtqnmHCZwpZpYNJ1UMTcKoU_6PRs0H-ivzU8Ha_hssqlst2S5-ATrdP_PJCB\
+BsQd30txTfdTv-7ObPMWUcX-nyTAjyTz2bJxMyMeiAv5XfX4hc9nZsHhJtEbgtCBIlRo\
+2A0k02oR3VwRR95eoX1i_6Zvlts7IwqUUKNrOMXIPlyD-iSncMO7yATE1k4T_dwrGEiJ\
+n-HQCt7zexliKIb3SQB5DFMf3g2gyKv8BUya3mq-PsUPIJ5a0vlgmXUOgaTkMWgeA6y9\
+7h3zvrSyCJZ4_VpjQsrygMRZPpi1Yl2H7G8TJx61c8eriHnBtWNZRv7vdA1xO_l5UIW8\
+ZPZc4bmWHJkLWIXhxZ8fST7ic2c04nM1bVCuuVJBMOmWWwFERfyUdEYejsfEW-EGLiqp\
+LV3b2K0hMzOZfVc_jYQyGOQedaF4dlkApQExrT6KOo_nV5lqFmMGV-SacxKutfhVQPt4\
+TvWTLvbD9A5c1TOUELk09tLiqctDO3F8XjMMjaY3jAGHLcvs_2axh3Etd5O9IonIerls\
+wJxQ-SVAKeqE4NDTTKaRQFjUPoF-qIzIpnqRCklheDcU4f9CySdBoqlpVxil-qA-Bl5T\
+BZom3XaC-nWnoftr3WweMeDaBMJOivo4Wos3DcPWw6CcrH6VRRmqJeTaj2iI8nE6thJy\
+NFBWzjUf54gimOsZXdJGGRJS8lV-amJ7ZuvE06fKUxd1NuT6dKjCZ7YEzNdDNXJ-LJZY\
+10iV31SPEy4eKXLWQmtxIX0SpU8Kyi0iBlpD989n4a-AuDMhL49HaU-gY9xvIWuh1rj9\
+ZvrSw26r6YNfnwABXqDSvFzr7fK9nD7ukDb-Abu-fDytJPex5l6jgkWlEPN5Qo_LFWl1\
+IOAmbHn8WG2z71luMoTGwh3Mlc3beooYcnZAkDo-Ufg7mNAX8hSKuNlMlESLE_Wt0zR7\
+5P8uTXINVqI8Ji7p5ntlC-DklKpaE5sUw5oGGe2ByXUieNANCNYrtgEZlqrtNXN3G9Us\
+vmn_yahLCkfpW81SSw6Wl6D9q8_2U_YFLS2LyvKiTd2bAthNpNOIOYi7CU-I3cKbKz8p\
+9MWnuHxUX5NppHyHm9NnuJ6YZop-mIN1u9EF7VktrQAygUcjE529CoupAZAAV-6ne3m7\
+habsRBVDKhvey0XclICOY8IwqX_RnEzOpTU3ELnEQr-JVDHIipPXXZxnv5-Jrb-_RsiP\
+r013C_OCglMQZy_7x9b2p5qcpR9SS3wDrsr6T3dAM_l7jNmB-5vG0tOCm0xLRaCQv1U0\
+A-dzY9fxpEjACFYX9x0qagmCnFVh5Tb-LF61P5seXnrO1NxDf6Q7qDsRLJBQCv3R1KWi\
+KCkr2tfZkbZN54z9-LPAGHR0fsf6aC0YBP90wvFn4E8yC1B4Dq29rDfe6uvJlGgRGnpx\
+MIQ3dV7xSarWYabKxVGSWS7RF8RG8ZsXYNPh4Ye_6xy5scX5i4GqnXJmUgTd-f0TKagx\
+IAUjleJK5UaPHZAP_jcO4sLYyM0unLsP9DHOtzsPxKIGeDXqcGGC3PZpLmPudlQfVk7D\
+U0XTomI8kDc23qwk5p9N6bk3TTC7zRQD-9M4CykPxePKIgQm4P186GrCFzMFOLEiSRQx\
+sUvzplssEfH_xV2WveRqSEfLlwJe7mgRZw2ZyLRuuW3kGQGD0cGLfFqI-Z-khM2GAhmM\
+gZGJjfliXdtCyiYN1TgcFro-CrDILSUkmazAIoqPPl2-R3QFn_HK_823VItGKO6DDHG3\
+-ng-TAuwc0O3zEk7vqMh5yjr8xWbZRF2pzZ3uZ6EOn57rRE39VpveAijxcKmVgjasdog\
+FsqBv4ogL6-UGF8PZ-fv8THaXr9x1ePsABTtUnrPkE-gMGC9UWV5om6GxtMfOAiUvOEt\
+MZH-AmPb4HXT6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHDA8WGCUxNA
+~~~
+
+Pure ML-DSA-87 verification with this public key, the 152-octet message,
+this signature and an empty context should succeed.

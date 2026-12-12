@@ -15,7 +15,8 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$here"
 out=draft-whelan-chio-protocol-00
 
-python3 tools/render_vectors.py --vectors ../../tests/bindings/vectors --out generated --check
+python3 tools/render_pq_appendix.py --check
+python3 tools/test_pq_appendix.py
 python3 tools/test_render_vectors.py
 python3 tools/test_build_gates.py
 python3 tools/check_fonts.py

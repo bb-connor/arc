@@ -1,35 +1,36 @@
-# Submission package for draft-whelan-chio-protocol-00
+# Individual Internet-Draft working package
 
-Prepared September 30, 2026. This is an individual Internet-Draft with intended status Standards Track. It has not been posted: the Datatracker document URL returned HTTP 404 on September 30. The draft is not an adopted working-group document or an RFC.
+**The Chio Protocol: A Post-Quantum Foundation for Agentic Computing**
 
-The single source is `draft-whelan-chio-protocol.md`. The upload file is `draft-whelan-chio-protocol-00.xml`, the expanded RFCXML v3 rendering. The prepped XML is the docs reader's source; the text and PDF are companion renderings. `CLAIMS.md` contains the independent implementation review and its claim limits.
+The working revision is `draft-whelan-chio-protocol-00`, dated December 12, 2026, with intended status Standards Track. Exact [Datatracker document](https://datatracker.ietf.org/api/v1/doc/document/?name=draft-whelan-chio-protocol) and [submission](https://datatracker.ietf.org/api/v1/submit/submission/?name=draft-whelan-chio-protocol) lookups both returned zero records at 18:49 UTC that day. The precursor's proposed revision increment assumed an earlier posting. Recheck the records before posting. This package has no submission, adoption or publication status.
 
-Author: Connor Whelan, Backbay Industries, `connor@backbay.io`. Discussion: `agentproto@ietf.org`; public issues: <https://github.com/backbay-labs/chio/issues>.
+## Edition inputs
 
-## Owner submission steps
+Edit `draft-whelan-chio-protocol.md` and the appendix generator sources. The reviewed corpus is `vectors/signing-wrapper-v2.json`. For one edition use all four generated files from the same commit.
 
-1. Review the source, claim ledger, and rendered PDF. Set the source's `date` to the actual submission date if it differs from September 30, 2026, then regenerate all outputs and run `make -C spec/ietf submission-check`, which fails while the document date is more than three days from today. A date change also requires refreshing the website's generated document and downloads.
-2. Open <https://datatracker.ietf.org/submit/> and upload `draft-whelan-chio-protocol-00.xml`.
-3. Confirm the extracted name, revision `00`, title, author email, IETF stream, Standards Track intended status, date, and generated expiry. Confirm the author's BCP 78/79 declarations in the submission tool.
-4. Submit and complete the confirmation email sent to `connor@backbay.io`. Confirm that <https://datatracker.ietf.org/doc/draft-whelan-chio-protocol/> shows revision `00` and the intended metadata.
-5. Verify the public Chio source revision used by the website, regenerate its pin/data/downloads, and merge the site PR only after posting. Check the deployed page, downloads, source links, official anchors, and OG image against the posted document.
+| Suffix | Purpose |
+|---|---|
+| `-00.xml` | Expanded RFCXML v3 for author review |
+| `-00.prepped.xml` | Reader import with assigned anchors and numbering |
+| `-00.txt` | Plain text |
+| `-00.pdf` | Paginated rendering |
 
-## Intellectual property answer
+The reader should distinguish a local edition by commit and checksum even when its Internet-Draft revision is unchanged. Regenerate its data and downloads together whenever the source, date or generated appendices change.
 
-The owner answered the submission-checklist question about known patents or patent applications held by the owner, Backbay Industries, or another party: **"None that I am aware of."** This records the answer supplied; it is not a patent search. The author completes the submission tool's declarations and any required disclosure at <https://datatracker.ietf.org/ipr/>.
+## Local verification
 
-## Deadline
-
-The internal posting target remains November 1. The [official IETF 127 deadline](https://datatracker.ietf.org/meeting/127/important-dates/) is **November 2, 2026 at 23:59 UTC**, for all Internet-Drafts, including `-00` (verified September 30, 2026). IETF 127 begins November 14 in San Francisco.
-
-## Regeneration and validation
-
-Use kramdown-rfc 1.7.43, xml2rfc 3.34.1, WeasyPrint 70.0, aasvg 0.5.7, idnits 3.1.0, Python 3, Fontconfig, and `pdftotext`. The workflow installs the matching tool versions and native dependencies. The unmodified OFL font files in `tools/fonts` are pinned by immutable upstream URL and digest; `FONTCONFIG_FILE` isolates PDF rendering from host font versions and fallback glyphs. Place the Ruby gem's executable directory on PATH; `KRAMDOWN=/path/to/kramdown-rfc` is also supported.
+Use kramdown-rfc 1.7.43, xml2rfc 3.34.1 with PDF support, WeasyPrint 70.0, idnits 3.1.0, Python 3, ripgrep, Fontconfig and Poppler. Keep the bundled fonts and the repository's legacy binding fixtures available for regression tests. See [vector instructions](vectors/README.md) for the additional cryptographic checks.
 
 ```sh
 make -C spec/ietf
 make -C spec/ietf check
 make -C spec/ietf submission-check
+python3 -B spec/ietf/vectors/verify.py
+node spec/ietf/vectors/check-appendix.mjs
 ```
 
-The check verifies the bundled fonts and licenses against `tools/fonts/sources.json`, regenerates all renderings, checks the vector corpus and folded bytes, compares XML/prepped XML/text, extracted PDF text, and PDF pages rasterized at 50 dpi, which may differ only by isolated antialiasing noise (so figure artwork is covered, including low-contrast changes), rejects writer diagnostics and incomplete validation runs, enforces 72-column text, and rejects all idnits errors or warnings. xml2rfc and idnits measure the document date against today's date, so `check`, which CI runs, reports a date that is no longer current without failing; `submission-check` makes that warning fatal. PDF layout comparison uses the bundled fonts; Linux CI is the independent cross-platform verification.
+Both make checks are local. They compare fresh expanded XML and text, prepped XML excluding prepTime, extracted PDF text and rasterized pages. They check font pins, writer diagnostics, column widths and idnits. Only submission-check treats a stale document date as fatal. The cryptographic checks are separate from document rendering.
+
+## Author review before any posting
+
+Resolve the [claim and compatibility review](CLAIMS.md), confirm the actual date and revision, and verify the author's contact information, intellectual property declarations and intended status. An earlier checklist recorded the owner's answer on known patents as “None that I am aware of.” That answer predates this edition. The author must review disclosure obligations for this text. Submission and release require separate authorization.

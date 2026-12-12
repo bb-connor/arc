@@ -16,7 +16,6 @@ REV     := 00
 SRC     := $(DRAFT).md
 OUT     := $(DRAFT)-$(REV)
 OUTDIR  ?= .
-VECTORS ?= ../../tests/bindings/vectors
 
 KRAMDOWN ?= kramdown-rfc
 XML2RFC  ?= xml2rfc
@@ -41,9 +40,9 @@ endif
 all: vectors $(OUTDIR)/$(OUT).xml $(OUTDIR)/$(OUT).prepped.xml $(OUTDIR)/$(OUT).txt $(OUTDIR)/$(OUT).pdf
 
 vectors:
-	$(PYTHON) tools/render_vectors.py --vectors $(VECTORS) --out generated
+	$(PYTHON) tools/render_pq_appendix.py
 
-$(OUTDIR)/$(OUT).raw.xml: $(SRC) Makefile tools/normalize_xml.py $(wildcard generated/*.md) | vectors
+$(OUTDIR)/$(OUT).raw.xml: $(SRC) Makefile tools/normalize_xml.py $(wildcard generated/*.md) vectors
 	$(KRAMDOWN) $(SRC) > $@.tmp || { draft_status=$$?; rm -f $@.tmp; exit $$draft_status; }
 	$(PYTHON) tools/normalize_xml.py $@.tmp $@
 	rm -f $@.tmp

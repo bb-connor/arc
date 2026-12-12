@@ -6,9 +6,7 @@ It uses only the standard library. The Ed25519 code below is the reference
 algorithm of RFC 8032 section 6, used only to check signatures in the corpus;
 it is slow and not constant-time.
 """
-import contextlib
 import hashlib
-import io
 import json
 import pathlib
 import random
@@ -26,7 +24,7 @@ import render_vectors as rv  # noqa: E402
 
 IETF = HERE.parent
 VECTORS = HERE.parents[2] / "tests" / "bindings" / "vectors"
-GENERATED = IETF / "generated"
+
 DRAFT = IETF / "draft-whelan-chio-protocol.md"
 SCRIPT = HERE / "render_vectors.py"
 
@@ -1258,12 +1256,15 @@ class FragmentFormTests(unittest.TestCase):
                 self.assertRegex(section["anchor"], r"^(example|vectors)-[a-z]+$")
 
     def test_cross_references_resolve_in_the_draft(self):
+        import render_pq_appendix as pq
+
+        current = pq.render(pq.VECTOR.read_bytes())
         anchors, references = draft_anchors_and_references()
         own = set()
-        for fragment in rendered().values():
+        for fragment in current.values():
             own.update(re.findall(r"\{#([a-z0-9-]+)\}", fragment.text))
         used = set()
-        for fragment in rendered().values():
+        for fragment in current.values():
             used.update(XREF.findall(fragment.text))
         self.assertTrue(used)
         for name in used:
@@ -1383,12 +1384,9 @@ class CommandLineTests(unittest.TestCase):
 
     def test_the_committed_fragments_are_current(self):
         """The same gate as tools/check.sh applies to the generated files."""
-        if not GENERATED.is_dir():
-            self.skipTest("no generated directory")
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            status = rv.main(["--vectors", str(VECTORS), "--out", str(GENERATED), "--check"])
-        self.assertEqual(status, 0, stderr.getvalue())
+        import render_pq_appendix as pq
+
+        self.assertEqual(pq.check(pq.render(pq.VECTOR.read_bytes()), IETF / "generated"), 0)
 
 
 if __name__ == "__main__":
