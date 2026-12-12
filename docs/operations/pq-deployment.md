@@ -571,7 +571,9 @@ not raised (card a8a, "Lifetime"; card a8a-2). The setting is
 - Registry entries from an unpinned signer stay readable and deletable but
   are never applied (card a8q; card a8o).
 - A set loads when empty. It then refuses every artifact of its kind
-  (card a8q, "optional must never mean unpinned").
+  (card a8q, "optional must never mean unpinned"). The trusted kernel set
+  is stricter: an empty set refuses start when receipt append or
+  replication is enabled (card a8ab).
 - Pending: the key text form after the body freeze. Cards a8o and a8q take
   hex keys. cutover-wave-items moves the sets to `KeyId` values.
 
@@ -588,6 +590,7 @@ not raised (card a8a, "Lifetime"; card a8a-2). The setting is
 | `--trusted-bedrock-iam-principals-key` (`trusted_iam_principals_keys`) | OperatorConfig, `chio.bedrock.iam-principals.v1` | The host binary of the Bedrock adapter | Refuses before any file is read | card a8s |
 | `--trusted-guard-module-key` (`trusted_guard_module_keys`) | GuardModule, `chio.wasm-module.v1` | The guard host | Refuses: `guard_module_trusted_signers_unconfigured`. A guard with no pinned signer does not load. | cutover-wave-items, Sigstore item (c) |
 | `--trusted-deployment-approval-key` | GovernanceAuthority, `chio.web3.deployment-promotion-approval.v1` | `chio web3 deployment-approval verify` | Refuses before the approval file is opened: `deployment_approval_trusted_signers_unconfigured` | cutover-wave-items, CR-8 |
+| `--trusted-kernel-key` (repeatable, with a config-file equivalent) | The kernel keys whose tool receipts the trust service accepts. The service's own authority key is in the set only if listed. | `chio trust serve`: receipt append (`POST /v1/receipts/tools`), cluster replication, and every receipt consumer (receipt analytics, shared evidence, the behavioral feed, underwriting input). `chio trust receipt checkpoint create` requires the flag too. | Consumers return `TrustedKernelSetEmpty`, never an empty report. Start is refused if append or replication is enabled (`EmptyTrustSet`). | card a8ab |
 | `--trusted-anchor-kernel-key` (`trusted_kernel_keys`) | The kernel key that signed the bundle's receipt and checkpoint | Pending: a host binary. Card a8u names the flag and adds none, because no binary calls the verifier. | The library refuses every bundle: `anchor_kernel_trusted_signers_unconfigured` | card a8u |
 | `trusted_verifier_keys` (runtime admission hook) | OperatorConfig, the four runtime configuration artifacts | The runtime admission hook. Pending: how a process host loads them (OWNER-QUESTIONS item 8) | Construction fails: `runtime_trusted_verifier_keys_unconfigured` | card a8r; CHIO-PQ-1 section 9.28 |
 
@@ -638,6 +641,9 @@ specified and not yet built unless its card says otherwise.
   settings with exit 64 (card a7i).
 - [ ] The admission webhook without `TLS_CERT_FILE` and `TLS_KEY_FILE`
   refuses to start: `webhook_tls_unconfigured` (card a8v).
+- [ ] `chio trust serve` with receipt append or cluster replication enabled
+  and no `--trusted-kernel-key` refuses to start: `EmptyTrustSet` (card
+  a8ab).
 - [ ] `chio api protect` with `--declared-replicas` above 1 refuses to
   start: `handle_store_single_replica_only` (card a8n).
 - [ ] A handle database that cannot be opened, or is of another schema,
@@ -672,3 +678,19 @@ These refuse at use, not at startup. A process starts with them in place:
   fails the handshake (cards a7b and a7d).
 - A key enrolled for one role never verifies an artifact of another role
   (CHIO-PQ-1 section 8).
+
+## Receipt trust on the trust service
+
+Card a8ab, on `main` once it merges. A stored tool receipt counts only when
+its kernel key is in the trust service's current `--trusted-kernel-key` set.
+
+- Receipt append and cluster replication refuse, before storage, a receipt
+  whose kernel key is not in the set. The signature is verified under the
+  enrolled key, not under the key the receipt embeds.
+- Every consumer filters by the current set at query time. A kernel
+  removed from the set drops out of every later report. Receipts stored
+  under keys outside the set, including those stored before this change,
+  are excluded with no migration.
+- Before the behavioral feed or a checkpoint is signed, each included
+  receipt's signature is verified again under its trusted key.
+- The SCIM deprovision path no longer writes a kernel receipt.
