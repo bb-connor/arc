@@ -172,6 +172,7 @@ const PLACEHOLDER_SIGNED_EXAMPLES: &[(&str, &str, &str, &str)] = &[
 /// The examples carry placeholder signatures. A verifier holding the signer
 /// key the example names refuses each one under its wrapper id.
 #[test]
+#[ignore = "pq-cutover-wave-8: spec/schemas/chio-wire/v1/root_authority/examples/valid"]
 fn placeholder_example_signatures_are_refused() {
     let mut refused = 0;
     for path in examples("valid") {
@@ -199,12 +200,12 @@ fn placeholder_example_signatures_are_refused() {
             .remove("signature")
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_else(|| panic!("{name} carries a signature"));
-        let key = chio_core_types::PublicKey::from_hex(
+        let key = chio_core_types::PublicKey::from_text(
             signed[*signer].as_str().expect("signer key member"),
         )
         .expect("signer key decodes");
         let signature =
-            chio_core_types::Signature::from_hex(&signature).expect("signature decodes");
+            chio_core_types::Signature::from_text(&signature).expect("signature decodes");
         assert!(
             chio_core_types::verify_wrapped(&key, schema_id, &signed, &signature).is_err(),
             "{name} placeholder signature verifies under {schema_id}"

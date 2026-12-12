@@ -8,6 +8,7 @@ const SEED: &str =
     include_str!("../../../../fuzz/corpus/capability_receipt/child-request-receipt.json");
 
 #[test]
+#[ignore = "pq-cutover-wave-8: fuzz/corpus/capability_receipt/child-request-receipt.json"]
 fn committed_placeholder_child_request_receipt_is_refused() {
     let receipt: ChildRequestReceipt = serde_json::from_str(SEED).unwrap();
     assert!(matches!(

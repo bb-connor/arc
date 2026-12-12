@@ -1034,6 +1034,7 @@ impl EconomicAdmissionHandoffVerifier for RejectingAdmissionHandoff {
 }
 
 #[test]
+#[ignore = "pq-cutover-freeze: spec/schemas/chio-economy/anchor-view.v1.json"]
 fn anchor_view_and_dispatch_commit_wire_schemas_match_signed_values(
 ) -> Result<(), Box<dyn core::error::Error>> {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

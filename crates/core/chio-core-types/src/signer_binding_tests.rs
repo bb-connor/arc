@@ -1,20 +1,20 @@
-//! Backend-signed artifacts stamp the identity that produced the signature.
+//! Signed artifacts stamp the identity that produced the signature.
 use crate::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
 };
-use crate::crypto::{sha256_hex, Ed25519Backend, Keypair, SigningAlgorithm};
+use crate::crypto::{sha256_hex, Keypair};
 use crate::error::Result;
 use crate::receipt::lineage::{ChildRequestReceipt, ChildRequestReceiptBody, SignedExportEnvelope};
 use crate::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
 
 #[test]
 fn governed_approval_token_stamps_the_signing_identity() -> Result<()> {
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[82; 32]));
-    let token = GovernedApprovalToken::sign_with_backend(
+    let signer_key = Keypair::from_seed(&[82; 32]);
+    let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-rotated".to_string(),
-            approver: backend.keypair().public_key(),
+            approver: signer_key.public_key(),
             subject: Keypair::from_seed(&[83; 32]).public_key(),
             governed_intent_hash: "a".repeat(64),
             request_id: "req-rotated".to_string(),
@@ -23,18 +23,17 @@ fn governed_approval_token_stamps_the_signing_identity() -> Result<()> {
             expires_at: 200,
             decision: GovernedApprovalDecision::Approved,
         },
-        &backend,
+        &signer_key,
     )?;
-    assert_eq!(token.approver, backend.keypair().public_key());
-    assert_eq!(token.signature.algorithm(), SigningAlgorithm::Ed25519);
+    assert_eq!(token.approver, signer_key.public_key());
     assert!(token.verify_integrity_embedded_key()?);
     Ok(())
 }
 
 #[test]
 fn threshold_approval_proposal_stamps_the_signing_identity() -> Result<()> {
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[82; 32]));
-    let proposal = ThresholdApprovalProposal::sign_with_backend(
+    let signer_key = Keypair::from_seed(&[82; 32]);
+    let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
             schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
             proposal_id: "proposal-rotated".to_string(),
@@ -47,19 +46,18 @@ fn threshold_approval_proposal_stamps_the_signing_identity() -> Result<()> {
             eligible_set_digest: "d".repeat(64),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: backend.keypair().public_key(),
+            policy_authority: signer_key.public_key(),
         },
-        &backend,
+        &signer_key,
     )?;
-    assert_eq!(proposal.signature.algorithm(), SigningAlgorithm::Ed25519);
     assert!(proposal.verify_integrity_embedded_key()?);
     Ok(())
 }
 
 #[test]
 fn child_request_receipt_stamps_the_signing_identity() -> Result<()> {
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[82; 32]));
-    let receipt = ChildRequestReceipt::sign_with_backend(
+    let signer_key = Keypair::from_seed(&[82; 32]);
+    let receipt = ChildRequestReceipt::sign(
         ChildRequestReceiptBody {
             id: "child-rotated".to_string(),
             timestamp: 1_710_000_001,
@@ -71,27 +69,25 @@ fn child_request_receipt_stamps_the_signing_identity() -> Result<()> {
             outcome_hash: sha256_hex(b"rotated"),
             policy_hash: "c".repeat(64),
             metadata: None,
-            kernel_key: backend.keypair().public_key(),
+            kernel_key: signer_key.public_key(),
         },
-        &backend,
+        &signer_key,
     )?;
-    assert_eq!(receipt.signature.algorithm(), SigningAlgorithm::Ed25519);
     assert!(receipt.verify_integrity_embedded_key()?);
     Ok(())
 }
 
 #[test]
 fn signed_export_envelope_stamps_the_signing_identity() -> Result<()> {
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[82; 32]));
+    let signer_key = Keypair::from_seed(&[82; 32]);
     #[derive(Clone, serde::Serialize)]
     struct RotatedExport(&'static str);
     impl crate::receipt::lineage::SignedExportPayload for RotatedExport {
         const SCHEMA_ID: &'static str = crate::CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA;
     }
-    let envelope =
-        SignedExportEnvelope::sign_with_backend(RotatedExport("export-rotated"), &backend)?;
-    assert_eq!(envelope.signer_key, backend.keypair().public_key());
-    assert!(envelope.verify_signature(&backend.keypair().public_key())?);
+    let envelope = SignedExportEnvelope::sign(RotatedExport("export-rotated"), &signer_key)?;
+    assert_eq!(envelope.signer_key, signer_key.public_key());
+    assert!(envelope.verify_signature(&signer_key.public_key())?);
     Ok(())
 }
 
@@ -101,9 +97,9 @@ fn other_key() -> crate::crypto::PublicKey {
 
 #[test]
 fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<()> {
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[82; 32]));
-    let signer = backend.keypair().public_key();
-    let token = GovernedApprovalToken::sign_with_backend(
+    let signer_key = Keypair::from_seed(&[82; 32]);
+    let signer = signer_key.public_key();
+    let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-pinned".to_string(),
             approver: signer.clone(),
@@ -115,7 +111,7 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
             expires_at: 200,
             decision: GovernedApprovalDecision::Approved,
         },
-        &backend,
+        &signer_key,
     )?;
     assert!(matches!(
         token.verify_signature(&other_key()),
@@ -127,7 +123,7 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
     ));
     assert!(token.verify_signature_at(&signer, 150)?);
 
-    let proposal = ThresholdApprovalProposal::sign_with_backend(
+    let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
             schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
             proposal_id: "proposal-pinned".to_string(),
@@ -142,7 +138,7 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
             proposal_deadline: 200,
             policy_authority: signer.clone(),
         },
-        &backend,
+        &signer_key,
     )?;
     assert!(matches!(
         proposal.verify_signature(&other_key()),
@@ -150,7 +146,7 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
     ));
     assert!(proposal.verify_signature(&signer)?);
 
-    let receipt = ChildRequestReceipt::sign_with_backend(
+    let receipt = ChildRequestReceipt::sign(
         ChildRequestReceiptBody {
             id: "child-pinned".to_string(),
             timestamp: 1_710_000_001,
@@ -164,7 +160,7 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
             metadata: None,
             kernel_key: signer.clone(),
         },
-        &backend,
+        &signer_key,
     )?;
     assert!(matches!(
         receipt.verify_signature(&other_key()),

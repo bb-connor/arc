@@ -14,7 +14,7 @@ use super::token::{
     CapabilityToken, CapabilityTokenBody, CapabilityTokenSigningBody, CHIO_CAPABILITY_SCHEMA,
 };
 use crate::canonical::canonical_json_bytes;
-use crate::crypto::{Ed25519Backend, Keypair, PublicKey, SigningBackend};
+use crate::crypto::{Keypair, PublicKey};
 use crate::delegation_receipt::ScopeAttenuation;
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -803,19 +803,19 @@ fn aggregate_invocation_nested_shapes_reject_unknown_fields() -> TestResult {
 }
 
 #[test]
-fn aggregate_invocation_backend_binding_survives_root_round_trip() -> TestResult {
-    let backend = Ed25519Backend::generate();
+fn aggregate_invocation_signer_binding_survives_root_round_trip() -> TestResult {
+    let signer = Keypair::generate();
     let root_subject = Keypair::generate();
     let delegatee = Keypair::generate();
-    let root = CapabilityToken::sign_aggregate_family_root_with_backend(
+    let root = CapabilityToken::sign_aggregate_family_root(
         token_body(
-            "cap-backend-root",
-            &backend.public_key()?,
+            "cap-signer-root",
+            &signer.public_key(),
             &root_subject.public_key(),
             tool_scope(true),
         ),
         8,
-        &backend,
+        &signer,
     )?;
     let round_trip_root: CapabilityToken = serde_json::from_slice(&canonical_json_bytes(&root)?)?;
     let budget = root
@@ -834,19 +834,19 @@ fn aggregate_invocation_backend_binding_survives_root_round_trip() -> TestResult
         Some(marker),
     )?;
     let mut child_body = token_body(
-        "cap-backend-child",
-        &backend.public_key()?,
+        "cap-signer-child",
+        &signer.public_key(),
         &delegatee.public_key(),
         tool_scope(false),
     );
     child_body.issued_at = link.timestamp;
     child_body.delegation_chain = vec![link];
     child_body.aggregate_invocation_budget = Some(budget);
-    let child = CapabilityToken::sign_with_backend(child_body, &backend)?;
+    let child = CapabilityToken::sign(child_body, &signer)?;
 
     assert!(verify_aggregate_invocation_budget(
         &child,
-        &[backend.public_key()?],
+        &[signer.public_key()],
         Some(&round_trip_root),
     )?
     .is_some());

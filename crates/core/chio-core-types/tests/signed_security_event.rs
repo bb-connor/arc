@@ -1,6 +1,5 @@
 use chio_core_types::{
-    CanonicalBytes, Ed25519Backend, Keypair, Signature, SignedSecurityEvent,
-    CHIO_SIGNED_SECURITY_EVENT_SCHEMA,
+    CanonicalBytes, Keypair, Signature, SignedSecurityEvent, CHIO_SIGNED_SECURITY_EVENT_SCHEMA,
 };
 use chio_security_types::ports::{
     EventId, LineageId, OpaqueReceiptRef, ProducerId, ProducerTrustClass, RecordId, SessionId,
@@ -95,7 +94,7 @@ fn alternate_body() -> SecurityEventBody {
 }
 
 fn signed_event(key: &Keypair) -> SignedSecurityEvent {
-    SignedSecurityEvent::sign_with_backend(body(), &Ed25519Backend::new(key.clone()))
+    SignedSecurityEvent::sign(body(), key)
         .unwrap_or_else(|error| panic!("sign security event: {error}"))
 }
 
@@ -124,10 +123,17 @@ fn trusted_producer_round_trip_uses_the_security_event_schema() {
     assert!(verifies_as_trusted(&signed, &key));
     assert_eq!(signed.body(), &body());
     assert_eq!(signed.producer_key(), &key.public_key());
-    assert_eq!(
-        signed.signature(),
-        &sign_body_as(&key, CHIO_SIGNED_SECURITY_EVENT_SCHEMA, signed.body())
-    );
+    // Signing is hedged, so compare verification results, not bytes.
+    let independent = sign_body_as(&key, CHIO_SIGNED_SECURITY_EVENT_SCHEMA, signed.body());
+    for signature in [signed.signature(), &independent] {
+        assert!(chio_core_types::verify_wrapped(
+            &key.public_key(),
+            CHIO_SIGNED_SECURITY_EVENT_SCHEMA,
+            signed.body(),
+            signature,
+        )
+        .is_ok());
+    }
 
     let encoded =
         serde_json::to_vec(&signed).unwrap_or_else(|error| panic!("serialize event: {error}"));
@@ -248,7 +254,7 @@ fn strict_wire_decode_rejects_unknown_or_unsigned_envelopes() {
 
     let mut algorithm_member =
         serde_json::to_value(&signed).unwrap_or_else(|error| panic!("serialize event: {error}"));
-    algorithm_member["algorithm"] = json!("ed25519");
+    algorithm_member["algorithm"] = json!("ml-dsa-87");
     assert!(serde_json::from_value::<SignedSecurityEvent>(algorithm_member).is_err());
 
     let mut unknown_body =

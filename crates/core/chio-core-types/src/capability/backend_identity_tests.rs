@@ -10,65 +10,65 @@ use super::cumulative_approval::{
 };
 use super::scope::{ChioScope, MonetaryAmount};
 use super::token::{CapabilityToken, CapabilityTokenBody};
-use crate::crypto::SigningMessage;
-use crate::crypto::{
-    Ed25519Backend, Keypair, PublicKey, Signature, SigningAlgorithm, SigningBackend, SigningOutcome,
-};
+use crate::crypto::{Keypair, PublicKey, Signer, SigningMessage, SigningOutcome};
 use crate::error::{Error, Result};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct IdentityBackend {
-    original: Ed25519Backend,
-    replacement: Ed25519Backend,
+/// A signer that reports `original` as its identity and then, per `fault`,
+/// returns a faithful outcome or one that names or uses another key.
+struct IdentitySigner {
+    original: Keypair,
+    replacement: Keypair,
     fault: u8,
-    bound_calls: AtomicUsize,
+    sign_calls: AtomicUsize,
 }
 
-impl IdentityBackend {
+impl IdentitySigner {
     fn new(fault: u8) -> Self {
         Self {
-            original: Ed25519Backend::new(Keypair::from_seed(&[71; 32])),
-            replacement: Ed25519Backend::new(Keypair::from_seed(&[72; 32])),
+            original: Keypair::from_seed(&[71; 32]),
+            replacement: Keypair::from_seed(&[72; 32]),
             fault,
-            bound_calls: AtomicUsize::new(0),
+            sign_calls: AtomicUsize::new(0),
         }
     }
 }
 
-impl SigningBackend for IdentityBackend {
-    fn public_key(&self) -> crate::Result<PublicKey> {
-        self.original.public_key()
+impl Signer for IdentitySigner {
+    fn public_key(&self) -> Result<PublicKey> {
+        Ok(self.original.public_key())
     }
 
-    fn sign_bytes(&self, message: SigningMessage<'_>) -> Result<Signature> {
-        self.replacement.sign_bytes(message)
-    }
-
-    fn sign_bytes_with_identity(&self, message: SigningMessage<'_>) -> Result<SigningOutcome> {
-        self.replacement.sign_bytes_with_identity(message)
-    }
-
-    fn sign_bytes_for_identity(
-        &self,
-        key: &PublicKey,
-        message: SigningMessage<'_>,
-    ) -> Result<SigningOutcome> {
-        self.bound_calls.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(key, &self.original.public_key()?);
-        let mut outcome = self.original.sign_bytes_for_identity(key, message)?;
+    fn sign(&self, message: SigningMessage<'_>) -> Result<SigningOutcome> {
+        self.sign_calls.fetch_add(1, Ordering::SeqCst);
+        let mut outcome = Signer::sign(&self.original, message)?;
         match self.fault {
             0 => {}
-            1 => outcome.public_key = self.replacement.public_key()?,
-            2 => outcome.algorithm = SigningAlgorithm::P256,
-            3 => outcome.signature = self.replacement.sign_bytes(message)?,
+            // Names another key over the original key's signature.
+            1 => outcome.public_key = self.replacement.public_key(),
+            // A consistent outcome from another key.
+            2 => outcome = Signer::sign(&self.replacement, message)?,
+            // Another key's signature under the original key.
+            3 => outcome.signature = Signer::sign(&self.replacement, message)?.signature,
             _ => return Err(Error::InvalidSignature("original signer retired".into())),
         }
         Ok(outcome)
     }
 }
 
-fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
-    let issuer = backend.public_key()?;
+/// JSON of a signed artifact with its top-level `signature` removed.
+/// Hedged signing gives a fresh signature each time.
+fn unsigned_json(bytes: &[u8]) -> Result<serde_json::Value> {
+    let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
+    let removed = value
+        .as_object_mut()
+        .and_then(|object| object.remove("signature"));
+    assert!(removed.is_some(), "signed artifact has no signature member");
+    Ok(value)
+}
+
+fn sign(artifact: u8, signer: &dyn Signer) -> Result<(Vec<u8>, bool)> {
+    let issuer = signer.public_key()?;
     let body = CapabilityTokenBody {
         id: "cap-atomic-identity".into(),
         issuer: issuer.clone(),
@@ -82,9 +82,9 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
     match artifact {
         0 | 1 => {
             let token = if artifact == 0 {
-                CapabilityToken::sign_with_backend(body, backend)?
+                CapabilityToken::sign(body, signer)?
             } else {
-                CapabilityToken::sign_with_security_binding_backend(
+                CapabilityToken::sign_with_security_binding(
                     body,
                     CapabilitySecurityBinding {
                         schema: CAPABILITY_SECURITY_BINDING_SCHEMA.into(),
@@ -96,9 +96,9 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
                         context_generation: 1,
                         workload_id: "workload".into(),
                         server_id: "server".into(),
-                        workload_signer_public_key: issuer.to_hex(),
+                        workload_signer_public_key: issuer.to_text(),
                     },
-                    backend,
+                    signer,
                 )?
             };
             Ok((
@@ -107,7 +107,7 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
             ))
         }
         2 => {
-            let root = AggregateBudgetRootBinding::sign_with_backend(
+            let root = AggregateBudgetRootBinding::sign(
                 AggregateBudgetRootBindingBody {
                     schema: AGGREGATE_BUDGET_ROOT_SCHEMA.into(),
                     root_capability_id: body.id,
@@ -118,7 +118,7 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
                     root_expires_at: body.expires_at,
                     root_scope_hash: scope_hash(&body.scope)?,
                 },
-                backend,
+                signer,
             )?;
             Ok((
                 crate::canonical_json_bytes(&root)?,
@@ -126,7 +126,7 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
             ))
         }
         _ => {
-            let root = CumulativeApprovalRootBinding::sign_with_backend(
+            let root = CumulativeApprovalRootBinding::sign(
                 CumulativeApprovalRootBindingBody {
                     schema: CUMULATIVE_APPROVAL_ROOT_SCHEMA.into(),
                     signer_key_epoch: 1,
@@ -144,7 +144,7 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
                     },
                     root_expires_at: body.expires_at,
                 },
-                backend,
+                signer,
             )?;
             Ok((
                 crate::canonical_json_bytes(&root)?,
@@ -157,15 +157,19 @@ fn sign(artifact: u8, backend: &dyn SigningBackend) -> Result<(Vec<u8>, bool)> {
 #[test]
 fn capability_and_budget_roots_use_the_original_atomic_identity() -> Result<()> {
     for artifact in 0..=3 {
-        let backend = IdentityBackend::new(0);
-        let expected = sign(artifact, &backend.original)?;
-        let actual = sign(artifact, &backend)?;
+        let signer = IdentitySigner::new(0);
+        let expected = sign(artifact, &signer.original)?;
+        let actual = sign(artifact, &signer)?;
         assert!(
             actual.1,
             "artifact {artifact} returned an invalid signature"
         );
-        assert_eq!(actual, expected, "artifact {artifact} changed signed bytes");
-        assert_eq!(backend.bound_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            unsigned_json(&actual.0)?,
+            unsigned_json(&expected.0)?,
+            "artifact {artifact} changed signed bytes"
+        );
+        assert_eq!(signer.sign_calls.load(Ordering::SeqCst), 1);
     }
     Ok(())
 }
@@ -174,12 +178,16 @@ fn capability_and_budget_roots_use_the_original_atomic_identity() -> Result<()> 
 fn capability_and_budget_roots_reject_mismatched_atomic_results() {
     for artifact in 0..=3 {
         for fault in 1..=3 {
-            let backend = IdentityBackend::new(fault);
+            let signer = IdentitySigner::new(fault);
             assert!(
-                sign(artifact, &backend).is_err(),
+                matches!(
+                    sign(artifact, &signer),
+                    Err(Error::InvalidSignature(ref reason))
+                        if reason == "signer returned an artifact from a different identity"
+                ),
                 "artifact {artifact}, fault {fault}"
             );
-            assert_eq!(backend.bound_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(signer.sign_calls.load(Ordering::SeqCst), 1);
         }
     }
 }
@@ -187,11 +195,11 @@ fn capability_and_budget_roots_reject_mismatched_atomic_results() {
 #[test]
 fn capability_and_budget_roots_refuse_a_retired_original_signer() {
     for artifact in 0..=3 {
-        let backend = IdentityBackend::new(4);
+        let signer = IdentitySigner::new(4);
         assert!(
-            sign(artifact, &backend).is_err(),
+            sign(artifact, &signer).is_err(),
             "artifact {artifact} accepted a replacement signer"
         );
-        assert_eq!(backend.bound_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(signer.sign_calls.load(Ordering::SeqCst), 1);
     }
 }

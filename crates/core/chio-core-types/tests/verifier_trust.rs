@@ -1,4 +1,5 @@
 use chio_core_types::root_authority::{ReportColumn, VerifierTrust, VerifierTrustError};
+use chio_core_types::Keypair;
 use chio_test_support::prelude::*;
 
 const EXAMPLES: &str = concat!(
@@ -6,11 +7,40 @@ const EXAMPLES: &str = concat!(
     "/../../../spec/schemas/chio-wire/v1/root_authority/examples"
 );
 
-const WEAK_KEY: &str = "0100000000000000000000000000000000000000000000000000000000000000";
-
 fn example(path: &str) -> serde_json::Value {
     let bytes = std::fs::read(format!("{EXAMPLES}/{path}")).test_unwrap();
-    serde_json::from_slice(&bytes).test_unwrap()
+    with_pq_keys(serde_json::from_slice(&bytes).test_unwrap())
+}
+
+/// The committed examples pin Ed25519 hex keys until the schema freeze
+/// regenerates them. Swap each pinned key for a distinct ML-DSA-87 key so the
+/// rest of each example is still exercised.
+fn with_pq_keys(mut value: serde_json::Value) -> serde_json::Value {
+    let mut seed = 0_u8;
+    let mut next_key = || {
+        seed += 1;
+        serde_json::Value::String(Keypair::from_seed(&[seed; 32]).public_key().to_text())
+    };
+    for role in [
+        "kernel_keys",
+        "exchange_keys",
+        "root_policy_keys",
+        "checkpoint_keys",
+    ] {
+        if let Some(keys) = value
+            .get_mut(role)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            keys.iter_mut().for_each(|key| *key = next_key());
+        }
+    }
+    if let Some(keys) = value
+        .get_mut("pep_keys")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        keys.values_mut().for_each(|key| *key = next_key());
+    }
+    value
 }
 
 fn load(value: &serde_json::Value) -> Result<VerifierTrust, VerifierTrustError> {
@@ -86,18 +116,6 @@ fn key_pinned_in_two_roles_refuses() {
     assert!(matches!(
         load(&value),
         Err(VerifierTrustError::KeyInTwoRoles)
-    ));
-}
-
-#[test]
-fn weak_ed25519_key_refuses() {
-    let mut value = example("valid/verifier-trust.json");
-    value["kernel_keys"] = serde_json::json!([WEAK_KEY]);
-    assert!(matches!(
-        load(&value),
-        Err(VerifierTrustError::WeakKey {
-            field: "kernel_keys"
-        })
     ));
 }
 

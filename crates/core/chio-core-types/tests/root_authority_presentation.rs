@@ -5,12 +5,17 @@ use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::root_authority::{chain_digest, CapabilityPresentation, Sha256Digest};
 use serde_json::{json, Value};
 
+#[path = "support/pq_example_keys.rs"]
+mod pq_example_keys;
+
 const VALID: &str = include_str!(
     "../../../../spec/schemas/chio-wire/v1/root_authority/examples/valid/presentation.json"
 );
 
 fn valid() -> Value {
-    serde_json::from_str(VALID).unwrap()
+    let mut value = serde_json::from_str(VALID).unwrap();
+    pq_example_keys::with_pq_keys(&mut value);
+    value
 }
 
 fn decode(value: Value) -> Result<CapabilityPresentation, String> {

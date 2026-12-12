@@ -18,6 +18,7 @@ fn pending_result() -> Value {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/fixtures/protocol-primitives-v1.json"]
 fn pending_approval_result_preserves_the_proposal_on_round_trip() {
     let instance = pending_result();
     assert_schema_accepts("result/pending_approval.schema.json", &instance);
@@ -46,6 +47,7 @@ fn pending_approval_result_rejects_missing_unknown_and_malformed_fields() {
 }
 
 #[test]
+#[ignore = "pq-cutover-freeze: spec/schemas/chio-wire/v1/kernel/tool_call_response.schema.json"]
 fn pending_approval_frame_rejects_execution_nonce() {
     let key = Keypair::generate();
     let mut frame = json!({

@@ -22,8 +22,8 @@ use chio_core_types::receipt::{
 };
 use chio_core_types::session::{SessionAnchor, SessionAnchorBody, SessionAnchorContext};
 use chio_core_types::{
-    sha256_hex, Ed25519Backend, Keypair, OperationKind, OperationTerminalState, RequestId,
-    SessionAuthContext, SessionId,
+    sha256_hex, Keypair, OperationKind, OperationTerminalState, RequestId, SessionAuthContext,
+    SessionId,
 };
 
 fn capability_body(
@@ -233,28 +233,6 @@ fn capability_sign_rejects_embedded_issuer_mismatch() -> chio_core_types::Result
 }
 
 #[test]
-fn capability_backend_sign_rejects_embedded_issuer_mismatch() -> chio_core_types::Result<()> {
-    let embedded_issuer = Keypair::generate();
-    let backend = Ed25519Backend::generate();
-    let subject = Keypair::generate();
-
-    assert_ne!(embedded_issuer.public_key(), backend.keypair().public_key());
-    assert_signer_mismatch(
-        CapabilityToken::sign_with_backend(
-            capability_body(embedded_issuer.public_key(), subject.public_key()),
-            &backend,
-        ),
-        "capability token",
-        "issuer",
-    );
-    CapabilityToken::sign_with_backend(
-        capability_body(backend.keypair().public_key(), subject.public_key()),
-        &backend,
-    )?;
-    Ok(())
-}
-
-#[test]
 fn delegated_artifact_signers_reject_embedded_key_mismatches() -> chio_core_types::Result<()> {
     let embedded_signer = Keypair::generate();
     let actual_signer = Keypair::generate();
@@ -292,7 +270,6 @@ fn delegated_artifact_signers_reject_embedded_key_mismatches() -> chio_core_type
 fn approval_signers_reject_embedded_approver_mismatches() -> chio_core_types::Result<()> {
     let embedded_approver = Keypair::generate();
     let actual_signer = Keypair::generate();
-    let backend = Ed25519Backend::generate();
     let subject = Keypair::generate();
 
     assert_signer_mismatch(
@@ -306,23 +283,6 @@ fn approval_signers_reject_embedded_approver_mismatches() -> chio_core_types::Re
     GovernedApprovalToken::sign(
         approval_token_body(embedded_approver.public_key(), subject.public_key()),
         &embedded_approver,
-    )?;
-
-    assert_ne!(
-        embedded_approver.public_key(),
-        backend.keypair().public_key()
-    );
-    assert_signer_mismatch(
-        GovernedApprovalToken::sign_with_backend(
-            approval_token_body(embedded_approver.public_key(), subject.public_key()),
-            &backend,
-        ),
-        "governed approval token",
-        "approver",
-    );
-    GovernedApprovalToken::sign_with_backend(
-        approval_token_body(backend.keypair().public_key(), subject.public_key()),
-        &backend,
     )?;
     Ok(())
 }
@@ -374,7 +334,6 @@ fn receipt_sign_rejects_embedded_kernel_key_mismatch() -> chio_core_types::Resul
 fn child_receipt_signers_reject_embedded_kernel_key_mismatches() -> chio_core_types::Result<()> {
     let embedded_kernel = Keypair::generate();
     let actual_signer = Keypair::generate();
-    let backend = Ed25519Backend::generate();
 
     assert_signer_mismatch(
         ChildRequestReceipt::sign(
@@ -387,20 +346,6 @@ fn child_receipt_signers_reject_embedded_kernel_key_mismatches() -> chio_core_ty
     ChildRequestReceipt::sign(
         child_request_receipt_body(embedded_kernel.public_key()),
         &embedded_kernel,
-    )?;
-
-    assert_ne!(embedded_kernel.public_key(), backend.keypair().public_key());
-    assert_signer_mismatch(
-        ChildRequestReceipt::sign_with_backend(
-            child_request_receipt_body(embedded_kernel.public_key()),
-            &backend,
-        ),
-        "child request receipt",
-        "kernel_key",
-    );
-    ChildRequestReceipt::sign_with_backend(
-        child_request_receipt_body(backend.keypair().public_key()),
-        &backend,
     )?;
     Ok(())
 }
@@ -446,17 +391,22 @@ fn session_anchor_sign_rejects_embedded_kernel_key_mismatch() -> chio_core_types
 }
 
 #[test]
-fn export_envelope_backend_path_matches_keypair_signing() -> chio_core_types::Result<()> {
+fn export_envelope_carries_the_signer_key_and_verifies() -> chio_core_types::Result<()> {
     let keypair = Keypair::from_seed(&[88_u8; 32]);
-    let backend = Ed25519Backend::new(keypair.clone());
     let body = ExportFixture { value: 9 };
 
-    let local = SignedExportEnvelope::sign(body.clone(), &keypair)?;
-    let external = SignedExportEnvelope::sign_with_backend(body, &backend)?;
+    // Signing is hedged: two envelopes over the same body carry different
+    // signatures, and both must verify under the same key.
+    let first = SignedExportEnvelope::sign(body.clone(), &keypair)?;
+    let second = SignedExportEnvelope::sign(body, &keypair)?;
 
-    assert_eq!(local, external);
-    assert!(external.verify_signature(&keypair.public_key())?);
-    assert!(!external.verify_signature(&Keypair::from_seed(&[89_u8; 32]).public_key())?);
+    assert_eq!(first.body, second.body);
+    assert_eq!(first.signer_key, keypair.public_key());
+    assert_eq!(second.signer_key, keypair.public_key());
+    for envelope in [&first, &second] {
+        assert!(envelope.verify_signature(&keypair.public_key())?);
+        assert!(!envelope.verify_signature(&Keypair::from_seed(&[89_u8; 32]).public_key())?);
+    }
     Ok(())
 }
 

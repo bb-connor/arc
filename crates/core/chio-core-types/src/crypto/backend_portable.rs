@@ -3,8 +3,7 @@
 //!
 //! Signing calls `sign_randomized`, which is FIPS 204 `ML-DSA.Sign` with
 //! fresh `rnd` from the operating system. A failed draw is an error. The
-//! `signature::Signer` trait of this crate signs deterministically and is not
-//! used here.
+//! crate's trait-based signer is deterministic and is not used here.
 
 use alloc::boxed::Box;
 

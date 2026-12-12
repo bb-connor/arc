@@ -12,12 +12,17 @@ use chio_core_types::root_authority::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+#[path = "support/pq_example_keys.rs"]
+mod pq_example_keys;
+
 fn example(kind: &str, name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../spec/schemas/chio-wire/v1/root_authority/examples")
         .join(kind)
         .join(name);
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    let mut value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    pq_example_keys::with_pq_keys(&mut value);
+    value
 }
 
 /// Decodes through the concrete path `Type::deserialize(value)`.
