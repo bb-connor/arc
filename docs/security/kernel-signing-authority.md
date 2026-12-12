@@ -126,6 +126,47 @@ physical process-crash recovery, real TEE evidence, native cage enforcement,
 hosted exact-head qualification or operational-pilot completion. These
 boundaries remain explicit launch gates.
 
+## Recovery grant coverage
+
+A recovery grant needs evidence from every required authority. Resolve
+each attestation under the configured FlowRecovery authority for its
+issuer. The AuthorityRecovery root used for issuer recovery cannot stand
+in for a flow approver. See [CHIO-PQ-1.md](../../spec/CHIO-PQ-1.md)
+section 9.12 and the [recovery protocol](../architecture/recoverable-agent-runtime/03-recovery-protocol.md).
+
+1. Derive the required obligations from the reviewed action and policy.
+   Verify each proof before counting it. Check the signature, principal,
+   issuer assignment, scope, challenge, action, source basis, validity
+   window and authority for each claimed obligation.
+2. Rebuild the exact set of typed references to canonical unsigned
+   attestation bodies, binding each signer's key ID. Reject a repeated
+   principal or issuer, duplicate reference, missing reference or extra
+   reference. Reject ambiguous ordering. Sort by principal, then issuer.
+3. Compute the coverage digest over the ordered references in the
+   `chio.recovery.authority-coverage.v2` domain. Refuse another domain or
+   a mismatch with the grant. This domain identifies the digest input.
+   It does not change the signed attestation schema.
+4. Retain the signed evidence for verification. A fresh valid signature
+   by the same signer over the same body must leave the digest unchanged.
+   A changed signer or body must not preserve the binding. A digest match
+   alone never grants authority.
+
+**Implementation gap.** At `4a714068aa0859de676565a196dd99f38ed5a63c`,
+`crates/security/chio-flow/src/recovery_authority.rs` and
+`xtask/src/recovery_authority_vectors.rs` both canonicalize signed
+attestations. That makes the digest depend on signature bytes. The flow
+verifier and vector generator must use the same body-reference helper.
+The tests in `crates/security/chio-flow/tests/recovery_authority.rs`
+include `recovery_multiple_owners_require_conjunctive_scoped_coverage`,
+`swapped_attestation_signature_refuses_after_every_binding_matches` and
+`matching_digest_or_signature_alone_cannot_substitute_for_verified_coverage`.
+Those source checks cover proof handling in that revision. They do not
+establish v2 identity.
+
+`TODO(pq-code)` After the reviewed freeze, cross-check the generator
+against the verifier with independently re-signed inputs, reordered
+proofs, substituted signers, changed bodies and each rejection above.
+
 ## Compliance and product-truth review (October 1, 2026)
 
 The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. The October 2 [issuer and approval execution record](../reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
