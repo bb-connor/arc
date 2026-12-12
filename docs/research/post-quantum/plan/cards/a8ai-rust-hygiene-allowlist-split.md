@@ -77,8 +77,25 @@ W4C matched all 25 reviewed heads to their remote PR refs. Their diffs against `
 
 | Draft | Independent static review | W4D runtime evidence still required |
 |---|---|---|
-| #2131 | Seven liability helpers moved unchanged. All five artifact constructions and three roster checks remain in the parent. The combined roster check passed. | Slot 44 requires all four `receipt_query_liability_market` cases to pass without loopback skips. |
-| #2132 | Eight report functions and both signature structs match after accounting for visibility and imports. The pinned nonce reader and all 11 wire identifiers remain in `artifacts.rs`. The combined self-key and wire checks passed. | Slot 45 requires all 38 `runtime_security_passport` cases, including rejection of failed attack simulation and chaos reports. |
+| #2131 | Seven liability helpers moved unchanged. All five artifact constructions and three roster checks remain in the parent. The combined roster check passed. | Require all four `receipt_query_liability_market` cases to pass without loopback skips. |
+| #2132 | Eight report functions and both signature structs match after accounting for visibility and imports. The pinned nonce reader and all 11 wire identifiers remain in `artifacts.rs`. The combined self-key and wire checks passed. | Require all 38 `runtime_security_passport` cases, including rejection of failed attack simulation and chaos reports. |
+
+### Review through #2138, 05:24 ET
+
+All 31 reviewed PR heads match the revisions in section 4. Compared with `2949907fc5`, they remove 34 distinct exceptions and preserve the other 54 caps and dates. The combined rehearsal still exits 1. Its **seven expired paths** match the five pending October entries and two pending November entries. Another 23 expire December 31, leaving **30 of 64 targets** outside the reviewed drafts.
+
+W4D's queue audit lists each of these six revisions once. Match results by commit and selector because queue positions change. The counts below are required runtime evidence. All six runs were pending at review time.
+
+| Draft | Independent static review | Required runtime coverage |
+|---|---|---|
+| #2133 | All 13 journal methods match. The combined trust inventory preserves six path substitutions and adds four existing reader calls. | 28 in `response_executor` |
+| #2134 | Both fragments match. The original clock fingerprint is pinned and the mutation check rejects a zero read. The two retired debt entries include one obsolete fixture allowance. | 15 in `security_admission_operation_store::tests::` on Linux |
+| #2135 | Search and all eight lifecycle helpers match. The shared admission view, query and nine decoder entries stay in the parent. | 40 in `finding_market_exit_tests::` |
+| #2136 | Seven public fee methods and one private method match. All 14 reader entries and the test-only escape hatch stay in the parent. | 28 in `finding_market_store::tests::` |
+| #2137 | Both tests and the transition helper match. The saved merge retains the 29-line addition from `fb7b6377cb` and leaves a 1,948-line parent. | 47 in `admission_operation::tests::` |
+| #2138 | All eight parser tests match both base and #1929. The two saved merges have identical 82 unmerged stage records across 29 paths. #1929 remains conflicted. | 8 in `dispatch_cli::finding_cmd::unit_tests::parsing::` |
+
+Of 80 changed paths, 77 belong to one draft each and match the rehearsal, including deletions. Integration must preserve the combined hygiene allowlist, formal coverage changes from #2104, #2105, #2108 and #2109, and trust inventory changes from #2105, #2107, #2118 and #2133. Recheck those three shared files on the integrated revision.
 
 ## 2. Change, per file
 
@@ -114,24 +131,24 @@ Static screen only, comparing `2949907fc5` with the cutover and local stack tips
 | `crates/kernel/chio-kernel/src/kernel/active_response_coordinator.rs` | 2046 / 1 | chio-kernel | 2026-10-31 | yes | pending |
 | `crates/economy/chio-web3/src/settlement_proof.rs` | 2053 / 0 | chio-web3 | 2026-11-30 | no | [Draft #2130](https://github.com/bb-connor/arc/pull/2130), removal verified at `7cc146324f` |
 | `crates/kernel/chio-runtime-core/tests/runtime_buyer_review.rs` | 2068 / 0 | chio-runtime-core | 2026-11-30 | no | [Draft #2125](https://github.com/bb-connor/arc/pull/2125), removal verified at `81a9891ac3` |
-| `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | pending |
+| `crates/kernel/chio-kernel/src/admission_operation_tests.rs` | 2090 / 0 | chio-kernel | 2026-11-30 | no | [Draft #2137](https://github.com/bb-connor/arc/pull/2137), removal verified at `de7f128bee` |
 | `crates/trust/chio-finding-verifier/src/verify.rs` | 2107 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2129](https://github.com/bb-connor/arc/pull/2129), removal verified at `f51d9fa88a` |
 | `crates/platform/chio-control-plane/src/trust_control/capital_and_liability/liability.rs` | 2131 / 0 | chio-control-plane | 2026-11-30 | no | [Draft #2131](https://github.com/bb-connor/arc/pull/2131), removal verified at `97b21ab8e5` |
 | `crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs` | 2143 / 1 | chio-agent-web-interop | 2026-11-30 | no | [Draft #2107](https://github.com/bb-connor/arc/pull/2107), removal verified at `25a59fb081` |
 | `crates/security/chio-keyring/src/sqlite.rs` | 2159 / 2 | chio-keyring | 2026-11-30 | yes | pending |
-| `crates/security/chio-quarantine/src/executor.rs` | 2168 / 1 | chio-quarantine | 2026-11-30 | no | pending |
-| `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | pending |
+| `crates/security/chio-quarantine/src/executor.rs` | 2168 / 1 | chio-quarantine | 2026-11-30 | no | [Draft #2133](https://github.com/bb-connor/arc/pull/2133), removal verified at `3033c48b90` |
+| `crates/products/chio-cli/src/cli/dispatch/finding/unit_tests.rs` | 2175 / 0 | chio-cli | 2026-11-30 | no | [Draft #2138](https://github.com/bb-connor/arc/pull/2138), removal verified at `4d079c7ac7` |
 | `crates/products/chio-cli/tests/proof_cli_contract/fixture.rs` | 2210 / 0 | chio-cli | 2026-11-30 | no | [Draft #2126](https://github.com/bb-connor/arc/pull/2126), removal verified at `d1c5c5f3c2` |
 | `crates/trust/chio-finding-verifier/tests/verifier.rs` | 2219 / 0 | chio-finding-verifier | 2026-11-30 | no | [Draft #2121](https://github.com/bb-connor/arc/pull/2121), removal verified at `b4f7ca0e95` |
 | `crates/products/chio-cli/tests/federated_issue.rs` | 2271 / 0 | chio-cli | 2026-11-30 | no | pending |
 | `crates/platform/chio-store-sqlite/src/serving_owner/tests.rs` | 2281 / 0 | chio-store-sqlite | 2026-11-30 | no | [Draft #2124](https://github.com/bb-connor/arc/pull/2124), removal verified at `7c4ee1ac19` |
-| `crates/platform/chio-store-sqlite/src/finding_market_store.rs` | 2287 / 0 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/src/finding_market_store.rs` | 2287 / 0 | chio-store-sqlite | 2026-11-30 | no | [Draft #2136](https://github.com/bb-connor/arc/pull/2136), removal verified at `bbfdd3d6c2` |
 | `crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs` | 2322 / 0 | chio-transaction-passport | 2026-11-30 | no | [Draft #2132](https://github.com/bb-connor/arc/pull/2132), removal verified at `7177188d5a` |
 | `crates/platform/chio-store-sqlite/tests/response_dispatch.rs` | 2332 / 1 | chio-store-sqlite | 2026-11-30 | no | [Draft #2118](https://github.com/bb-connor/arc/pull/2118), removal verified at `5e2bd4bdc8` |
-| `crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs` | 2372 / 2 | chio-store-sqlite | 2026-11-30 | no | pending |
+| `crates/platform/chio-store-sqlite/src/security_admission_operation_store.rs` | 2372 / 2 | chio-store-sqlite | 2026-11-30 | no | [Draft #2134](https://github.com/bb-connor/arc/pull/2134), removal verified at `dffeac7c6d` |
 | `crates/economy/chio-settle/src/evm/tests.rs` | 2380 / 0 | chio-settle | 2026-11-30 | no | [Draft #2122](https://github.com/bb-connor/arc/pull/2122), removal verified at `bb30cacb52` |
 | `crates/economy/chio-market/src/tests.rs` | 2387 / 0 | chio-market | 2026-11-30 | no | [Draft #2123](https://github.com/bb-connor/arc/pull/2123), removal verified at `bfa1e5f316` |
-| `crates/platform/chio-control-plane/src/trust_control/finding_handlers.rs` | 2412 / 0 | chio-control-plane | 2026-11-30 | no | pending |
+| `crates/platform/chio-control-plane/src/trust_control/finding_handlers.rs` | 2412 / 0 | chio-control-plane | 2026-11-30 | no | [Draft #2135](https://github.com/bb-connor/arc/pull/2135), removal verified at `d4e49d131b` |
 | `crates/platform/chio-control-plane/src/trust_control/cluster_and_reports.rs` | 2605 / 0 | chio-control-plane | 2026-12-31 | no | pending |
 | `crates/platform/chio-transaction-passport/tests/cognition_market.rs` | 2615 / 2 | chio-transaction-passport | 2026-12-31 | no | pending |
 | `crates/economy/chio-web3/src/tests.rs` | 2697 / 0 | chio-web3 | 2026-12-31 | no | pending |
