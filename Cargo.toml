@@ -28,6 +28,7 @@ members = [
     "crates/security/chio-security-kernel",
     "crates/security/chio-active-response-authority",
     "crates/security/chio-secure-ipc",
+    "crates/security/chio-tls",
     "crates/security/chio-secret-broker",
     #
     # Kernel variants
@@ -439,9 +440,11 @@ chacha20poly1305 = "0.10"
 ryu = "1"
 sha2 = "0.10"
 reqwest = { version = "0.13.2", default-features = false }
-rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
+webpki-root-certs = "1"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "aws_lc_rs_unstable", "pem"] }
 rusqlite = { version = "0.39", features = ["bundled"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
 rs_merkle = "1.5"
@@ -610,6 +613,7 @@ chio-security-kernel = { version = "=0.1.0", path = "crates/security/chio-securi
 chio-semantic-contracts = { version = "=0.1.0", path = "crates/security/chio-semantic-contracts" }
 chio-active-response-authority = { version = "=0.1.0", path = "crates/security/chio-active-response-authority" }
 chio-secure-ipc = { version = "=0.1.0", path = "crates/security/chio-secure-ipc" }
+chio-tls = { version = "=0.1.0", path = "crates/security/chio-tls" }
 chio-secret-broker = { version = "=0.1.0", path = "crates/security/chio-secret-broker" }
 chio-siem = { version = "=0.1.0", path = "crates/observability/chio-siem" }
 chio-sqlite-file-identity = { version = "=0.1.0", path = "crates/platform/chio-sqlite-file-identity" }
