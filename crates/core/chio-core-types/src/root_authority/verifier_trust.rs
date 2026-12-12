@@ -12,7 +12,7 @@ use super::jwk::Jwk;
 use super::wire::{Identifier, Uri};
 use super::RootAuthorityShapeError;
 use crate::canonical::{UntrustedJsonError, UntrustedJsonText};
-use crate::crypto::PublicKey;
+use crate::crypto::{KeyId, PublicKey};
 use crate::receipt::checkpoint::CheckpointPublicationTrustAnchorBinding;
 
 pub const CHIO_VERIFIER_TRUST_SCHEMA: &str = "chio.verifier-trust.v1";
@@ -83,8 +83,6 @@ pub enum VerifierTrustError {
     DroppedInput,
     /// A schema rule the typed form does not enforce.
     Shape(RootAuthorityShapeError),
-    /// A key that cannot be trusted.
-    WeakKey { field: &'static str },
     /// One key pinned in two roles.
     KeyInTwoRoles,
     /// The checkpoint trust anchor binding is incomplete.
@@ -99,12 +97,6 @@ impl fmt::Display for VerifierTrustError {
                 formatter.write_str("verifier trust file: decoded value drops input fields")
             }
             Self::Shape(error) => write!(formatter, "verifier trust file: {error}"),
-            Self::WeakKey { field } => {
-                write!(
-                    formatter,
-                    "verifier trust file: `{field}` pins a weak Ed25519 key"
-                )
-            }
             Self::KeyInTwoRoles => {
                 formatter.write_str("verifier trust file: a key is pinned in two roles")
             }
@@ -134,8 +126,8 @@ impl VerifierTrust {
     /// Strict decode (unknown members refuse at every level, including inside
     /// the checkpoint trust anchor) plus every schema rule the typed form
     /// does not enforce:
-    /// the `schema` const, per-role key bounds, uniqueness, no weak Ed25519
-    /// key and no key in two roles.
+    /// the `schema` const, per-role key bounds, uniqueness and no key in two
+    /// roles.
     pub fn load(bytes: &[u8]) -> Result<Self, VerifierTrustError> {
         let input = UntrustedJsonText::from_wire(bytes, MAX_VERIFIER_TRUST_BYTES)?;
         let value: serde_json::Value = input.decode_signed()?;
@@ -170,9 +162,6 @@ impl VerifierTrust {
             check_count("idp_keys", keys.len(), 0, MAX_KEYS_PER_ROLE)?;
         }
         check_count("pep_keys", self.pep_keys.len(), 0, MAX_PEP_KEYS)?;
-        if self.pep_keys.values().any(PublicKey::is_weak_ed25519) {
-            return Err(VerifierTrustError::WeakKey { field: "pep_keys" });
-        }
         check_count("required_columns", self.required_columns.len(), 0, 5)?;
         let columns: BTreeSet<_> = self.required_columns.iter().collect();
         if columns.len() != self.required_columns.len() {
@@ -190,7 +179,7 @@ impl VerifierTrust {
             &self.checkpoint_keys,
         ];
         for key in roles.into_iter().flatten().chain(self.pep_keys.values()) {
-            if !seen.insert(key.to_hex()) {
+            if !seen.insert(key.id()) {
                 return Err(VerifierTrustError::KeyInTwoRoles);
             }
         }
@@ -254,12 +243,9 @@ fn check_keys(
     min: usize,
 ) -> Result<(), VerifierTrustError> {
     check_count(field, keys.len(), min, MAX_KEYS_PER_ROLE)?;
-    let unique: BTreeSet<String> = keys.iter().map(PublicKey::to_hex).collect();
+    let unique: BTreeSet<KeyId> = keys.iter().map(PublicKey::id).collect();
     if unique.len() != keys.len() {
         return Err(RootAuthorityShapeError::Duplicate { field }.into());
-    }
-    if keys.iter().any(PublicKey::is_weak_ed25519) {
-        return Err(VerifierTrustError::WeakKey { field });
     }
     Ok(())
 }

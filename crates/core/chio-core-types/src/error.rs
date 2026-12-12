@@ -81,14 +81,17 @@ pub enum Error {
     #[cfg_attr(feature = "std", error("unregistered signed-artifact schema id: {0}"))]
     UnregisteredSchemaId(String),
 
-    #[cfg_attr(
-        feature = "std",
-        error("signature algorithm {signature:?} does not match the pinned key algorithm {key:?}")
-    )]
-    SignatureAlgorithmMismatch {
-        key: crate::crypto::SigningAlgorithm,
-        signature: crate::crypto::SigningAlgorithm,
-    },
+    #[cfg_attr(feature = "std", error("signing failed: {0}"))]
+    SigningFailed(String),
+
+    #[cfg_attr(feature = "std", error("entropy unavailable"))]
+    EntropyUnavailable,
+
+    #[cfg_attr(feature = "std", error("invalid key id: {0}"))]
+    InvalidKeyId(String),
+
+    #[cfg_attr(feature = "std", error("exempt format rejected: {0}"))]
+    ExemptFormatRejected(&'static str),
 
     #[cfg_attr(feature = "std", error("signature rejected"))]
     SignatureRejected,
@@ -147,10 +150,10 @@ impl core::fmt::Display for Error {
             Error::UnregisteredSchemaId(id) => {
                 write!(f, "unregistered signed-artifact schema id: {id}")
             }
-            Error::SignatureAlgorithmMismatch { key, signature } => write!(
-                f,
-                "signature algorithm {signature:?} does not match the pinned key algorithm {key:?}"
-            ),
+            Error::SigningFailed(m) => write!(f, "signing failed: {m}"),
+            Error::EntropyUnavailable => write!(f, "entropy unavailable"),
+            Error::InvalidKeyId(m) => write!(f, "invalid key id: {m}"),
+            Error::ExemptFormatRejected(m) => write!(f, "exempt format rejected: {m}"),
             Error::SignatureRejected => write!(f, "signature rejected"),
             Error::SignerKeyMismatch => write!(f, "signer key does not match the pinned key"),
         }

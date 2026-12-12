@@ -199,7 +199,7 @@ pub struct KernelCheckpointBody {
 pub struct KernelCheckpoint {
     /// The signed body.
     pub body: KernelCheckpointBody,
-    /// Ed25519 signature over canonical JSON of `body`.
+    /// ML-DSA-87 signature over the signing wrapper of `body`.
     pub signature: Signature,
 }
 

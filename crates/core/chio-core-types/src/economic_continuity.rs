@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
+use crate::crypto::{sha256_hex, sign_wrapped_bytes, verify_wrapped, PublicKey, Signature, Signer};
 use crate::StoreMutationFence;
 
 mod anchor;
@@ -906,13 +906,13 @@ struct NextHeadRootEntry<'a> {
 }
 
 impl EconomicStateBatchV1 {
-    pub fn seal(&mut self, keypair: &Keypair) -> Result<(), EconomicContinuityError> {
+    pub fn seal(&mut self, signer: &dyn Signer) -> Result<(), EconomicContinuityError> {
         self.validate_body(false)?;
         self.expected_heads_root = expected_heads_root(&self.transitions)?;
         self.next_heads_root = next_heads_root(&self.transitions)?;
         self.batch_id = self.recompute_batch_id()?;
-        self.anchor_signature = sign_wrapped_hex(
-            keypair,
+        self.anchor_signature = sign_wrapped_text(
+            signer,
             CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
             &self.signing_preimage(),
         )?;
@@ -924,7 +924,7 @@ impl EconomicStateBatchV1 {
         self.validate_body(true)?;
         validate_digest("batch_id", &self.batch_id)?;
         validate_digest("checkpoint_digest", &self.checkpoint_digest)?;
-        validate_fixed_hex("anchor_signature", &self.anchor_signature, 128)?;
+        validate_signature_text("anchor_signature", &self.anchor_signature)?;
         if expected_heads_root(&self.transitions)? != self.expected_heads_root {
             return Err(EconomicContinuityError::BindingMismatch(
                 "expected_heads_root",
@@ -954,7 +954,7 @@ impl EconomicStateBatchV1 {
 
     pub fn verify_signature(&self, public_key: &PublicKey) -> Result<(), EconomicContinuityError> {
         self.validate()?;
-        if verify_wrapped_hex(
+        if verify_wrapped_text(
             public_key,
             CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
             &self.signing_preimage(),
@@ -1420,23 +1420,13 @@ fn validate_digest(field: &'static str, value: &str) -> Result<(), EconomicConti
     }
 }
 
-fn validate_fixed_hex(
+fn validate_signature_text(
     field: &'static str,
     value: &str,
-    expected_len: usize,
 ) -> Result<(), EconomicContinuityError> {
-    if value.len() == expected_len
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        Ok(())
-    } else {
-        Err(invalid(
-            field,
-            format!("must be {expected_len} lowercase hex characters"),
-        ))
-    }
+    Signature::from_text(value)
+        .map(|_| ())
+        .map_err(|_| invalid(field, "must be a sig1. signature"))
 }
 
 fn validate_positive(field: &'static str, value: u64) -> Result<(), EconomicContinuityError> {
@@ -1476,26 +1466,25 @@ fn domain_digest<T: Serialize>(domain: &str, value: &T) -> Result<String, Econom
     Ok(sha256_hex(&prefixed_canonical(domain, value)?))
 }
 
-fn sign_wrapped_hex<T: Serialize>(
-    keypair: &Keypair,
+fn sign_wrapped_text<T: Serialize>(
+    signer: &dyn Signer,
     schema_id: &str,
     value: &T,
 ) -> Result<String, EconomicContinuityError> {
     let canonical = CanonicalBytes::from_serializable(value)
         .map_err(|error| EconomicContinuityError::Canonicalization(error.to_string()))?;
-    keypair
-        .sign_wrapped(schema_id, &canonical)
-        .map(|signature| signature.to_hex())
+    sign_wrapped_bytes(signer, schema_id, &canonical)
+        .map(|outcome| outcome.signature.to_text())
         .map_err(|error| EconomicContinuityError::Canonicalization(error.to_string()))
 }
 
-fn verify_wrapped_hex<T: Serialize>(
+fn verify_wrapped_text<T: Serialize>(
     public_key: &PublicKey,
     schema_id: &str,
     value: &T,
-    signature_hex: &str,
+    signature_text: &str,
 ) -> bool {
-    Signature::from_hex(signature_hex)
+    Signature::from_text(signature_text)
         .is_ok_and(|signature| verify_wrapped(public_key, schema_id, value, &signature).is_ok())
 }
 

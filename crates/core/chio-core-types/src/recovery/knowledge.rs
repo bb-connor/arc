@@ -1,7 +1,7 @@
 //! Persistent knowledge signatures use roles distinct from one-shot crossings.
 use super::authority::{invalid, signed_authority};
 use super::RecoveryDigestDomain;
-use crate::{canonical_json_bytes, Keypair, PublicKey, Result, Signature, SigningBackend};
+use crate::{canonical_json_bytes, PublicKey, Result, Signature};
 use alloc::vec::Vec;
 use chio_security_types::{knowledge::*, recovery::*};
 use serde::{Deserialize, Serialize};

@@ -6,13 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::canonical::CanonicalBytes;
 use crate::crypto::{
-    canonical_json_bytes, sha256_hex, verify_wrapped, verify_wrapped_bytes, wrapped_verdict,
-    Keypair, PublicKey, Signature, SigningBackend,
+    canonical_json_bytes, sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer,
 };
 use crate::error::{Error, Result};
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::decision::{Decision, ToolCallAction};
 use super::economics::{
@@ -282,45 +279,22 @@ impl ChioReceipt {
         }
     }
 
-    /// Sign a receipt body with the Kernel's Ed25519 keypair.
-    pub fn sign(body: ChioReceiptBody, keypair: &Keypair) -> Result<Self> {
-        validate_bbs_receipt_binding(&body, None)?;
-        ensure_keypair_matches_embedded_key(&body.kernel_key, keypair, "receipt", "kernel_key")?;
-        let body = prepare_receipt_body_for_signing(body)?;
-        let signing_body = ChioReceiptSigningBody::from(&body);
-        let signature = keypair.sign_wrapped(
-            CHIO_RECEIPT_SCHEMA,
-            &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
-        Ok(Self::from_signed_body(body, None, signature))
-    }
-
-    /// Sign a receipt body with an arbitrary [`SigningBackend`].
+    /// Sign a receipt body.
     ///
     /// The `body.kernel_key` must equal the atomic signing identity. The
-    /// returned identity, algorithm and signature are independently checked.
-    pub fn sign_with_backend(body: ChioReceiptBody, backend: &dyn SigningBackend) -> Result<Self> {
+    /// returned identity and signature are independently checked.
+    pub fn sign(body: ChioReceiptBody, signer: &dyn Signer) -> Result<Self> {
         validate_bbs_receipt_binding(&body, None)?;
-        ensure_backend_matches_embedded_key(&body.kernel_key, backend, "receipt", "kernel_key")?;
+        ensure_signer_matches_embedded_key(signer, &body.kernel_key, "receipt", "kernel_key")?;
         let body = prepare_receipt_body_for_signing(body)?;
         let signing_body = ChioReceiptSigningBody::from(&body);
         let canonical = CanonicalBytes::from_serializable(&signing_body)?;
-        let outcome =
-            backend.sign_wrapped_for_identity(&body.kernel_key, CHIO_RECEIPT_SCHEMA, &canonical)?;
-        if outcome.public_key != body.kernel_key
-            || outcome.algorithm != body.kernel_key.algorithm()
-            || verify_wrapped_bytes(
-                &body.kernel_key,
-                CHIO_RECEIPT_SCHEMA,
-                &canonical,
-                &outcome.signature,
-            )
-            .is_err()
-        {
-            return Err(Error::InvalidSignature(
-                "receipt backend returned a mismatched signing identity".to_string(),
-            ));
-        }
+        let outcome = sign_wrapped_for_embedded_key(
+            &body.kernel_key,
+            signer,
+            CHIO_RECEIPT_SCHEMA,
+            &canonical,
+        )?;
         Ok(Self::from_signed_body(body, None, outcome.signature))
     }
 
@@ -338,57 +312,38 @@ impl ChioReceipt {
     ///
     /// Returns an error (fail-closed) when the body's `content_hash` does not
     /// equal the hash recomputed over the handle's content, when the BBS
-    /// binding is invalid, when `body.kernel_key` does not match `keypair`, or
-    /// when canonical signing fails.
+    /// binding is invalid, when `body.kernel_key` does not match the signer's
+    /// key, or when canonical signing fails.
     pub fn sign_with_handle(
         body: ChioReceiptBody,
-        keypair: &Keypair,
+        signer: &dyn Signer,
         handle: ReceiptSigningHandle,
     ) -> Result<Self> {
         // Recompute-and-refuse FIRST, before any signing work, so a hash
         // mismatch can never produce a signature. `handle` is moved in and not
         // used afterwards, enforcing one-time consumption per signature.
         handle.ensure_body_matches(&body)?;
-        Self::sign(body, keypair)
-    }
-
-    /// WYSIWYS receipt signing via an arbitrary [`SigningBackend`].
-    ///
-    /// Behaves like [`ChioReceipt::sign_with_handle`] but routes the signing
-    /// step through a [`SigningBackend`] (the FIPS-capable / platform-keystore
-    /// path used by the WASM and mobile adapters). The `content_hash` recompute
-    /// + refuse-on-mismatch gate runs identically before any signing work.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error (fail-closed) when the body's `content_hash` does not
-    /// equal the hash recomputed over the handle's content, when the BBS
-    /// binding is invalid, when `body.kernel_key` does not match
-    /// `backend.public_key()`, or when canonical signing fails.
-    pub fn sign_with_backend_using_handle(
-        body: ChioReceiptBody,
-        backend: &dyn SigningBackend,
-        handle: ReceiptSigningHandle,
-    ) -> Result<Self> {
-        handle.ensure_body_matches(&body)?;
-        Self::sign_with_backend(body, backend)
+        Self::sign(body, signer)
     }
 
     /// Sign a receipt body while binding already-produced BBS material into
     /// the authoritative receipt signature.
     pub fn sign_with_bbs(
         body: ChioReceiptBody,
-        keypair: &Keypair,
+        signer: &dyn Signer,
         bbs_signature: BbsReceiptSignature,
     ) -> Result<Self> {
         validate_bbs_receipt_binding(&body, Some(&bbs_signature))?;
-        ensure_keypair_matches_embedded_key(&body.kernel_key, keypair, "receipt", "kernel_key")?;
+        ensure_signer_matches_embedded_key(signer, &body.kernel_key, "receipt", "kernel_key")?;
         let body = prepare_receipt_body_for_signing(body)?;
         let signing_body = ChioReceiptSigningBody::from_body_and_bbs(&body, Some(&bbs_signature));
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.kernel_key,
+            signer,
             CHIO_RECEIPT_SCHEMA,
             &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self::from_signed_body(body, Some(bbs_signature), signature))
     }
 
@@ -397,12 +352,12 @@ impl ChioReceipt {
     /// body before producing BBS material.
     pub fn sign_prepared_with_bbs(
         body: ChioReceiptBody,
-        keypair: &Keypair,
+        signer: &dyn Signer,
         bbs_signature: BbsReceiptSignature,
     ) -> Result<Self> {
         body.validate_signable_semantics()?;
         validate_bbs_receipt_binding(&body, Some(&bbs_signature))?;
-        ensure_keypair_matches_embedded_key(&body.kernel_key, keypair, "receipt", "kernel_key")?;
+        ensure_signer_matches_embedded_key(signer, &body.kernel_key, "receipt", "kernel_key")?;
         let expected_id = chio_receipt_id(&body)?;
         if body.id != expected_id {
             return Err(Error::CanonicalJson(
@@ -410,10 +365,13 @@ impl ChioReceipt {
             ));
         }
         let signing_body = ChioReceiptSigningBody::from_body_and_bbs(&body, Some(&bbs_signature));
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.kernel_key,
+            signer,
             CHIO_RECEIPT_SCHEMA,
             &CanonicalBytes::from_serializable(&signing_body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self::from_signed_body(body, Some(bbs_signature), signature))
     }
 
@@ -421,9 +379,9 @@ impl ChioReceipt {
     /// boundary and refuse to sign if the prepared body's claimed hash differs.
     ///
     /// This is the BBS/selective-disclosure analogue of
-    /// [`ChioReceipt::sign_with_handle`]. The classical and backend handle
-    /// signers recompute `content_hash` over a one-time
-    /// [`ReceiptSigningHandle`] and refuse on mismatch; the older
+    /// [`ChioReceipt::sign_with_handle`]. The handle signer recomputes
+    /// `content_hash` over a one-time [`ReceiptSigningHandle`] and refuses on
+    /// mismatch; the older
     /// [`ChioReceipt::sign_prepared_with_bbs`] entrypoint does not recompute
     /// `content_hash`. This entrypoint signs only after the recompute matches.
     ///
@@ -443,7 +401,7 @@ impl ChioReceipt {
     /// surfaced by [`ChioReceipt::sign_prepared_with_bbs`].
     pub fn sign_prepared_with_bbs_using_handle(
         body: ChioReceiptBody,
-        keypair: &Keypair,
+        signer: &dyn Signer,
         bbs_signature: BbsReceiptSignature,
         handle: ReceiptSigningHandle,
     ) -> Result<Self> {
@@ -451,7 +409,7 @@ impl ChioReceipt {
         // mismatch can never produce a BBS-bound signature. `handle` is moved
         // in and not used afterwards, enforcing one-time consumption.
         handle.ensure_body_matches(&body)?;
-        Self::sign_prepared_with_bbs(body, keypair, bbs_signature)
+        Self::sign_prepared_with_bbs(body, signer, bbs_signature)
     }
 
     /// Extract the body for re-verification.

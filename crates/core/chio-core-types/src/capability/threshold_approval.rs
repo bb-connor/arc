@@ -103,8 +103,8 @@ impl ThresholdApprovalRequirement {
             ));
         }
         eligible_approvers.sort_by(|left, right| {
-            (&left.identifier, left.public_key.to_hex())
-                .cmp(&(&right.identifier, right.public_key.to_hex()))
+            (&left.identifier, left.public_key.id())
+                .cmp(&(&right.identifier, right.public_key.id()))
         });
         if eligible_approvers.iter().any(|approver| {
             approver.identifier.is_empty()
@@ -128,7 +128,7 @@ impl ThresholdApprovalRequirement {
         }
         let mut key_fingerprints = eligible_approvers
             .iter()
-            .map(|approver| approver.public_key.to_hex())
+            .map(|approver| approver.public_key.id())
             .collect::<Vec<_>>();
         key_fingerprints.sort();
         if key_fingerprints

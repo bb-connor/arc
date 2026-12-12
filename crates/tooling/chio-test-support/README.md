@@ -35,6 +35,8 @@ passes `clock::clock()` as the explicit clock dependency.
   Their extraction methods use `#[track_caller]` for assertion locations.
 - `skip_when_loopback_bind_denied` permits a skip only for an operating-system
   `PermissionDenied` bind error; other probe errors panic.
+- `stack::on_big_stack` runs a closure on a thread with a 4 MiB stack and
+  returns its value. A panic in the closure is resumed on the caller.
 - `private_tempdir` creates directories with mode `0700` on Unix.
   Other platforms use the ordinary `tempfile` constructor.
 - `ClockScope` restores the selected fixture clock's previous seconds value

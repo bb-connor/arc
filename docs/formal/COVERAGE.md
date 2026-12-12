@@ -1310,6 +1310,7 @@ These drift-checked manual mirrors and contract twins are review navigation only
 - `ASSUME-FINDING-SELLER-TOOL-SERVER`: required
 - `ASSUME-FINDING-STATUS-OPERATOR-COMPLETENESS`: required
 - `ASSUME-GOSSIP-FAIRNESS-PARTITION-BOUND`: required
+- `ASSUME-KEYID-FROM-BYTES`: required
 - `ASSUME-NETWORK-TRANSPORT`: required
 - `ASSUME-OS-CLOCK`: required
 - `ASSUME-SHA256`: required

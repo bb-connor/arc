@@ -5,14 +5,9 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{
-    sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey, Signature, SigningBackend,
-};
+use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
 use crate::error::{Error, Result};
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::attenuation::{
     scope_hash, validate_delegable_attenuation, validate_delegation_chain, ScopeHash,
@@ -110,33 +105,16 @@ struct CumulativeApprovalDirectOwner<'a> {
 }
 
 impl CumulativeApprovalRootBinding {
-    pub fn sign(body: CumulativeApprovalRootBindingBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
+    pub fn sign(body: CumulativeApprovalRootBindingBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.root_issuer,
-            keypair,
-            "cumulative approval root binding",
-            "root_issuer",
-        )?;
-        let signature = keypair.sign_wrapped(
-            CUMULATIVE_APPROVAL_ROOT_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self { body, signature })
-    }
-
-    pub fn sign_with_backend(
-        body: CumulativeApprovalRootBindingBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(
-            &body.root_issuer,
-            backend,
             "cumulative approval root binding",
             "root_issuer",
         )?;
         let signature = sign_wrapped_for_embedded_key(
             &body.root_issuer,
-            backend,
+            signer,
             CUMULATIVE_APPROVAL_ROOT_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?
@@ -268,22 +246,11 @@ pub(crate) fn cumulative_approval_delegation_marker(
 pub(crate) fn bind_family_roots(
     body: &mut CapabilityTokenBody,
     signer_key_epoch: u64,
-    keypair: &Keypair,
+    signer: &dyn Signer,
 ) -> Result<()> {
-    ensure_keypair_matches_embedded_key(&body.issuer, keypair, "capability token", "issuer")?;
+    ensure_signer_matches_embedded_key(signer, &body.issuer, "capability token", "issuer")?;
     bind_family_roots_with(body, signer_key_epoch, |binding_body| {
-        CumulativeApprovalRootBinding::sign(binding_body, keypair)
-    })
-}
-
-pub(crate) fn bind_family_roots_with_backend(
-    body: &mut CapabilityTokenBody,
-    signer_key_epoch: u64,
-    backend: &dyn SigningBackend,
-) -> Result<()> {
-    ensure_backend_matches_embedded_key(&body.issuer, backend, "capability token", "issuer")?;
-    bind_family_roots_with(body, signer_key_epoch, |binding_body| {
-        CumulativeApprovalRootBinding::sign_with_backend(binding_body, backend)
+        CumulativeApprovalRootBinding::sign(binding_body, signer)
     })
 }
 

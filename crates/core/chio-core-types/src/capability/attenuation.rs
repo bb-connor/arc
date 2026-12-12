@@ -5,9 +5,9 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey, Signature};
+use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
 use crate::error::{Error, Result};
-use crate::signer_binding::ensure_keypair_matches_embedded_key;
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::aggregate_invocation::AggregateBudgetDelegationMarker;
 use super::caveat::GrantSubsetRelation;
@@ -86,8 +86,8 @@ pub struct DelegationLink {
     /// Authenticated preservation marker for cumulative approval root bindings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cumulative_approval: Option<CumulativeApprovalDelegationMarker>,
-    /// Ed25519 signature by the delegator over the canonical form of the
-    /// other fields in this link.
+    /// Signature by the delegator over the signing wrapper of the other
+    /// fields in this link.
     pub signature: Signature,
 }
 
@@ -115,10 +115,10 @@ pub const CHIO_DELEGATION_LINK_SCHEMA: &str = "chio.delegation-link.v1";
 
 impl DelegationLink {
     /// Sign a delegation link body.
-    pub fn sign(body: DelegationLinkBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
+    pub fn sign(body: DelegationLinkBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.delegator,
-            keypair,
             "delegation link",
             "delegator",
         )?;
@@ -128,10 +128,13 @@ impl DelegationLink {
         if let Some(marker) = body.cumulative_approval.as_ref() {
             marker.validate()?;
         }
-        let signature = keypair.sign_wrapped(
+        let signature = sign_wrapped_for_embedded_key(
+            &body.delegator,
+            signer,
             CHIO_DELEGATION_LINK_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self {
             capability_id: body.capability_id,
             delegator: body.delegator,
@@ -1024,7 +1027,7 @@ pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioSco
 ///   an omitted child share as a no-op.
 /// * The requested `child_expires_at` is greater than the parent's
 ///   `expires_at` (rejected as an [`Error::AttenuationViolation`]).
-/// * `delegator_keypair.public_key() != parent.subject` (the mint helper
+/// * `delegator.public_key()? != parent.subject` (the mint helper
 ///   is fail-closed: only the parent capability's bound subject may
 ///   delegate further).
 ///
@@ -1037,7 +1040,7 @@ pub(crate) fn validate_delegable_attenuation(parent: &ChioScope, child: &ChioSco
 pub fn delegate(
     parent: &CapabilityToken,
     child_scope: &ChioScope,
-    delegator_keypair: &Keypair,
+    delegator: &dyn Signer,
     delegatee: &PublicKey,
     attenuation: crate::delegation_receipt::ScopeAttenuation,
     signed_at: u64,
@@ -1051,12 +1054,13 @@ pub fn delegate(
             not_before: parent.issued_at,
         });
     }
-    if delegator_keypair.public_key() != parent.subject {
+    let delegator_key = delegator.public_key()?;
+    if delegator_key != parent.subject {
         return Err(Error::AttenuationViolation {
             reason: alloc::format!(
                 "delegator key {} does not match parent capability subject {}",
-                delegator_keypair.public_key().to_hex(),
-                parent.subject.to_hex()
+                delegator_key.id().to_hex(),
+                parent.subject.id().to_hex()
             ),
         });
     }
@@ -1157,7 +1161,7 @@ pub fn delegate(
         aggregate_budget: aggregate_budget.clone(),
         cumulative_approval: cumulative_approval.clone(),
     };
-    let link = DelegationLink::sign(body, delegator_keypair)?;
+    let link = DelegationLink::sign(body, delegator)?;
 
     Ok(crate::delegation_receipt::DelegationReceipt {
         parent_chain: parent.delegation_chain.clone(),

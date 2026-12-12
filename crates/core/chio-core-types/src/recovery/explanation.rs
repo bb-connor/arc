@@ -1,6 +1,6 @@
 //! Advisory signature domains cannot be substituted for recovery grant domains.
 use super::authority::{invalid, signed_authority};
-use crate::{Keypair, PublicKey, Result, Signature, SigningBackend};
+use crate::{PublicKey, Result, Signature};
 use chio_security_types::recovery::{RecoveryExplanationReportV1, RecoveryExplanationViewV1};
 use serde::{Deserialize, Serialize};
 

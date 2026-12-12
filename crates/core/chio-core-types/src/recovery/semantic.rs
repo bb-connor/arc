@@ -1,7 +1,7 @@
 //! Semantic signatures authenticate distinct roles and never replace admission.
 use super::authority::{invalid, signed_authority};
 use super::RecoveryDigestDomain;
-use crate::{CanonicalBytes, Keypair, PublicKey, Result, Signature, SigningBackend};
+use crate::{CanonicalBytes, PublicKey, Result, Signature};
 use chio_security_types::{recovery::*, semantic::*};
 use serde::{Deserialize, Serialize};
 

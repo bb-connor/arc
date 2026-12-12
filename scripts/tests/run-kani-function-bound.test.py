@@ -18,19 +18,16 @@ HARNESS = "kani_public_harnesses::proof_target"
 FUNCTION = "<chio_core_types::PublicKey as core::cmp::PartialEq>::eq"
 SYMBOL = "_RNvXs0_NtCsFresh_15chio_core_types6crypto9PublicKey9PartialEq2eq"
 LISTING = f"CBMC 6.11.0\n\n{FUNCTION} /* {SYMBOL} */\n"
-HEX_FUNCTION = "chio_core_types::PublicKey::to_hex"
-HEX_SYMBOL = "_RNvMs1_NtCsFresh_15chio_core_types6crypto9PublicKey6to_hex"
+HEX_FUNCTION = "chio_core_types::KeyId::to_hex"
+HEX_SYMBOL = "_RNvMs_NtNtCsFresh_15chio_core_types6crypto6key_id5KeyId6to_hex"
 HEX_LISTING = f"{HEX_FUNCTION} /* {HEX_SYMBOL} */\n"
-ENCODER_FUNCTION = "chio_core_types::crypto::encoding::fill_prefixed_hex"
-ENCODER_SYMBOL = "_RNvNtNtCsFresh_15chio_core_types6crypto8encoding17fill_prefixed_hex"
-ENCODER_LOOPS = f"""Loop {ENCODER_SYMBOL}.9:
-  file crates/core/chio-core-types/src/crypto/encoding.rs line 54 column 5 function {ENCODER_FUNCTION}
-
-Loop {ENCODER_SYMBOL}.2:
-  file crates/core/chio-core-types/src/crypto/encoding.rs line 53 column 5 function {ENCODER_FUNCTION}
+ENCODER_FUNCTION = "chio_core_types::crypto::encoding::lower_hex"
+ENCODER_SYMBOL = "_RNvNtNtCsFresh_15chio_core_types6crypto8encoding9lower_hex"
+ENCODER_LOOPS = f"""Loop {ENCODER_SYMBOL}.2:
+  file crates/core/chio-core-types/src/crypto/encoding.rs line 8 column 5 function {ENCODER_FUNCTION}
 
 """
-ENCODER_BOUNDS = f"{ENCODER_SYMBOL}.2:6,{ENCODER_SYMBOL}.9:66"
+ENCODER_BOUNDS = f"{ENCODER_SYMBOL}.2:33"
 SHA_FUNCTION = "sha2::sha256::soft::compress"
 SHA_SYMBOL = "_RNvNtNtCsFresh_4sha26sha2564soft8compress"
 SHA_SOURCE = "/portable/registry/src/sha2-0.10.9/src/sha256/soft.rs"
@@ -315,20 +312,20 @@ sys.exit(int(os.environ['KANI_TEST_PROOF_EXIT']))
             "",
             ENCODER_LOOPS.split("Loop " + ENCODER_SYMBOL + ".2:")[0],
             ENCODER_LOOPS + ENCODER_LOOPS,
-            ENCODER_LOOPS.replace("line 53", "line 55"),
+            ENCODER_LOOPS.replace("line 8", "line 9"),
             ENCODER_LOOPS.replace(
                 "crates/core/chio-core-types", "crates/trust/chio-core-types"
             ),
-            ENCODER_LOOPS.replace(ENCODER_FUNCTION, "other::fill_prefixed_hex"),
-            ENCODER_LOOPS.replace(".2:", ".9:"),
+            ENCODER_LOOPS.replace(ENCODER_FUNCTION, "other::lower_hex"),
+            ENCODER_LOOPS + ENCODER_LOOPS.replace(".2:", ".9:"),
             ENCODER_LOOPS.replace(".2:", ".02:"),
             ENCODER_LOOPS.replace(".2:", ".4294967296:"),
             ENCODER_LOOPS.replace(".2:", ".2,memcmp.0:0:"),
-            ENCODER_LOOPS.replace("line 53 column 5", "line unknown column 5"),
-            ENCODER_LOOPS.replace(".2:", "OtherEncoder.2:"),
+            ENCODER_LOOPS.replace("line 8 column 5", "line unknown column 5"),
+            ENCODER_LOOPS.replace(ENCODER_SYMBOL, SHA_SYMBOL),
             ENCODER_LOOPS.replace(
-                f"line 53 column 5 function {ENCODER_FUNCTION}",
-                f"line 53 column 5 function {ENCODER_FUNCTION}\n  file other.rs line unknown function {ENCODER_FUNCTION}",
+                f"line 8 column 5 function {ENCODER_FUNCTION}",
+                f"line 8 column 5 function {ENCODER_FUNCTION}\n  file other.rs line unknown function {ENCODER_FUNCTION}",
             ),
             ENCODER_LOOPS
             + f"Loop {ENCODER_SYMBOL}.3:\n  file crates/core/chio-core-types/src/crypto/encoding.rs line 60 function {ENCODER_FUNCTION}\n",

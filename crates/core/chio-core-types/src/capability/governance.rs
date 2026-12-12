@@ -5,17 +5,12 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{canonical_json_bytes, CanonicalBytes};
-use crate::crypto::{
-    sha256_hex, verify_wrapped, wrapped_verdict, Keypair, PublicKey, Signature, SigningBackend,
-};
+use crate::crypto::{sha256_hex, verify_wrapped, wrapped_verdict, PublicKey, Signature, Signer};
 use crate::error::{Error, Result};
 use crate::hashing::Hash;
 use crate::schema_binding::ensure_schema_matches;
 use crate::session::SessionAnchorReference;
-use crate::signer_binding::{
-    ensure_backend_matches_embedded_key, ensure_keypair_matches_embedded_key,
-    sign_wrapped_for_embedded_key,
-};
+use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence};
 use super::scope::MonetaryAmount;
@@ -270,12 +265,15 @@ impl GovernedUpstreamCallChainProof {
         }
     }
 
-    pub fn sign(body: GovernedUpstreamCallChainProofBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(&body.signer, keypair, "call-chain proof", "signer")?;
-        let signature = keypair.sign_wrapped(
+    pub fn sign(body: GovernedUpstreamCallChainProofBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(signer, &body.signer, "call-chain proof", "signer")?;
+        let signature = sign_wrapped_for_embedded_key(
+            &body.signer,
+            signer,
             GOVERNED_UPSTREAM_CALL_CHAIN_PROOF_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self {
             signer: body.signer,
             subject: body.subject,
@@ -471,17 +469,20 @@ impl CallChainContinuationToken {
         }
     }
 
-    pub fn sign(body: CallChainContinuationTokenBody, keypair: &Keypair) -> Result<Self> {
+    pub fn sign(body: CallChainContinuationTokenBody, signer: &dyn Signer) -> Result<Self> {
         ensure_schema_matches(
             &body.schema,
             CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
             "call-chain continuation token",
         )?;
-        ensure_keypair_matches_embedded_key(&body.signer, keypair, "continuation token", "signer")?;
-        let signature = keypair.sign_wrapped(
+        ensure_signer_matches_embedded_key(signer, &body.signer, "continuation token", "signer")?;
+        let signature = sign_wrapped_for_embedded_key(
+            &body.signer,
+            signer,
             CHIO_CALL_CHAIN_CONTINUATION_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        )?
+        .signature;
         Ok(Self {
             schema: body.schema,
             token_id: body.token_id,
@@ -1471,48 +1472,19 @@ impl GovernedApprovalToken {
         }
     }
 
-    /// Sign a governed approval token body with the given Ed25519 keypair.
-    pub fn sign(body: GovernedApprovalTokenBody, keypair: &Keypair) -> Result<Self> {
-        ensure_keypair_matches_embedded_key(
-            &body.approver,
-            keypair,
-            "governed approval token",
-            "approver",
-        )?;
-        let signature = keypair.sign_wrapped(
-            GOVERNED_APPROVAL_TOKEN_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self {
-            id: body.id,
-            approver: body.approver,
-            subject: body.subject,
-            governed_intent_hash: body.governed_intent_hash,
-            request_id: body.request_id,
-            threshold_proposal_hash: body.threshold_proposal_hash,
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            decision: body.decision,
-            signature,
-        })
-    }
-
-    /// Sign a governed approval token body with an arbitrary [`SigningBackend`].
+    /// Sign a governed approval token body.
     ///
-    /// `body.approver` must equal the backend's current signing identity.
-    pub fn sign_with_backend(
-        body: GovernedApprovalTokenBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        ensure_backend_matches_embedded_key(
+    /// `body.approver` must equal the signer's current signing identity.
+    pub fn sign(body: GovernedApprovalTokenBody, signer: &dyn Signer) -> Result<Self> {
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.approver,
-            backend,
             "governed approval token",
             "approver",
         )?;
         let outcome = sign_wrapped_for_embedded_key(
             &body.approver,
-            backend,
+            signer,
             GOVERNED_APPROVAL_TOKEN_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?;
@@ -1791,35 +1763,17 @@ impl ThresholdApprovalProposal {
         self.artifact_digest()
     }
 
-    pub fn sign(body: ThresholdApprovalProposalBody, keypair: &Keypair) -> Result<Self> {
+    pub fn sign(body: ThresholdApprovalProposalBody, signer: &dyn Signer) -> Result<Self> {
         body.validate()?;
-        ensure_keypair_matches_embedded_key(
+        ensure_signer_matches_embedded_key(
+            signer,
             &body.policy_authority,
-            keypair,
-            "threshold approval proposal",
-            "policy_authority",
-        )?;
-        let signature = keypair.sign_wrapped(
-            THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
-        Ok(Self { body, signature })
-    }
-
-    pub fn sign_with_backend(
-        body: ThresholdApprovalProposalBody,
-        backend: &dyn SigningBackend,
-    ) -> Result<Self> {
-        body.validate()?;
-        ensure_backend_matches_embedded_key(
-            &body.policy_authority,
-            backend,
             "threshold approval proposal",
             "policy_authority",
         )?;
         let outcome = sign_wrapped_for_embedded_key(
             &body.policy_authority,
-            backend,
+            signer,
             THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
             &CanonicalBytes::from_serializable(&body)?,
         )?;
