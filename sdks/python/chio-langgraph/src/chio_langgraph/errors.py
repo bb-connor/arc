@@ -10,9 +10,8 @@ from chio_sdk.errors import ChioError
 class ChioLangGraphError(ChioError):
     """A Chio-governed LangGraph node invocation was denied or rejected.
 
-    Raised when the Chio kernel denies a node's sidecar evaluation or
-    when an :func:`chio_approval_node` receives a denial from the human
-    approver. Carries the sidecar verdict so callers (and LangGraph's
+    Raised when the Chio kernel denies a node's sidecar evaluation.
+    Carries the sidecar verdict so callers (and LangGraph's
     error surface) can inspect which guard denied, the reason, and any
     structured hint the kernel emitted.
     """
@@ -64,9 +63,8 @@ class ChioLangGraphConfigError(ChioError):
     """The Chio LangGraph configuration is invalid.
 
     Raised when graph / node scope wiring cannot be satisfied before
-    any node is dispatched. Typical causes: empty capability scope,
-    a subgraph scope broader than its parent ceiling, or an
-    ``chio_approval_node`` missing an approval policy.
+    any node is dispatched. Typical causes: empty capability scope
+    or a subgraph scope broader than its parent ceiling.
     """
 
     def __init__(self, message: str) -> None:

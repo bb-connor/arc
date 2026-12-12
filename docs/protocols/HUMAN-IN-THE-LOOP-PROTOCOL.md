@@ -895,22 +895,6 @@ async def tool_node(state, config):
     return {"result": result.output}
 ```
 
-The `chio_langgraph` SDK handles this automatically in `chio_approval_node`:
-
-```python
-@chio_approval_node(
-    scope="tools:payment",
-    approval_config={
-        "approvers": ["finance-lead"],
-        "timeout_seconds": 3600,
-        "timeout_action": "deny",
-    },
-)
-async def charge_customer(state, config):
-    # If we reach here, approval was granted (or not required).
-    return await execute_charge(state["amount"])
-```
-
 ### 12.2 Temporal
 
 Temporal's Signal mechanism delivers the approval token to a waiting workflow:
@@ -1304,10 +1288,9 @@ timeout_seconds = 3600
 
 ### Phase 4: Framework Integration
 
-1. Update `chio-langgraph` with `chio_approval_node` wrapper.
-2. Update `chio-temporal` with Signal-based approval flow.
-3. Update `chio-prefect` with `pause_flow_run` integration.
-4. Publish SDK updates with approval-aware `call_tool` methods.
+1. Update `chio-temporal` with Signal-based approval flow.
+2. Update `chio-prefect` with `pause_flow_run` integration.
+3. Publish SDK updates with approval-aware `call_tool` methods.
 
 ---
 

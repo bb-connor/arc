@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "chio-langgraph"
 version = "0.1.1"
-description = "LangGraph integration for the Chio protocol -- per-node capability scoping, delegation attenuation, HITL approval nodes"
+description = "LangGraph integration for the Chio protocol -- per-node capability scoping, delegation attenuation"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 authors = [

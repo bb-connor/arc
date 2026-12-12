@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Security: removed `chio_approval_node`, `ApprovalRequestPayload`,
+  `ApprovalResolution`, `ApprovalDispatcher`, `ApprovalPolicy` and
+  `ApprovalPolicyDecision`. The node was documented as a human approval gate
+  but ran its body on any resume value of `True` or `"approved"`, without
+  asking the sidecar whether an approval existed. Use the sidecar approval
+  flow (`POST /approvals/submit`, then redeem the returned `approval_id` in
+  the `POST /v1/evaluate` body).
 - Add `ChioProcessToolNode`, `ProcessTool`, `ChioProcessToolError` and stable
   operation keys for kernel-mediated LangGraph tools. Original receipt JSON
   stays in tool-message artifacts; noncompletion stops graph execution.
