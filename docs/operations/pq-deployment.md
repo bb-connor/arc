@@ -69,8 +69,12 @@ PROTOCOL section 4.6):
 | `Suspend` | Recovery quorum only | No | The active key becomes `Suspended`. |
 | `Recover` | Recovery quorum, a new-key proof of possession and a witnessed activation commit | Yes | A new key becomes `Active`. The replaced key becomes `Revoked`. |
 
-- A leaf key is enrolled and rotated on the operator key's signature alone,
-  with no seal (CHIO-PQ-1 section 7.2).
+- A leaf key is enrolled by the operator key (`Genesis`, bootstrap slot). It
+  is rotated with old-key and new-key key authorizations and no seal. There
+  is no operator co-signature on a rotation (CHIO-PQ-1 section 7.2; card
+  w2a).
+- A lost key never goes through `Rotate`, because `Rotate` needs the old
+  key. Replace it with `Recover` under the recovery quorum (card w2a).
 - `Revoke` and `Retire` never name the active key. They are provisional
   until a sealed head at or after their position covers them (PROTOCOL
   section 4.6).
@@ -78,6 +82,20 @@ PROTOCOL section 4.6):
   `Recover` lifts it (CHIO-PQ-1 section 11, Suspend and Recover).
 - No event returns a `Revoked`, `Retired` or `Suspended` key to `Active`. A
   key id is never re-used (CHIO-PQ-1 section 11).
+
+**Incident: a stolen leaf key.** Whoever holds a leaf key can rotate it to a
+key of their own, because a rotation needs only the old and new keys. The
+operator key cannot stop this. The response belongs to the recovery quorum
+(card w2a; MASTER-PLAN section 5.1):
+
+1. If the attacker's rotation is still pending, end it with
+   `AbortRotation` under the recovery quorum.
+2. Otherwise `Suspend` the active key. Only the recovery quorum can
+   suspend, and `Revoke` never names the active key.
+3. Issue a sealed `Recover` that activates a new key held by the operator.
+   The replaced key becomes `Revoked`.
+4. Artifacts anchored before the attacker's first event keep their status.
+   Review artifacts anchored after it.
 - Pending: the command or API an operator uses to append each event. No card
   names one.
 - A seal key is revoked by the cold root. A verifier refuses its seals made
