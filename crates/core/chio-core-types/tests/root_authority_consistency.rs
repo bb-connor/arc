@@ -932,13 +932,43 @@ fn key_snapshot_digest_is_domain_separated_and_covers_the_signature() {
     assert_ne!(resigned.digest().unwrap(), snapshot.digest().unwrap());
 }
 
+/// Signing is hedged, so a vector over a fresh signing cannot hold. The
+/// vector pins fixed bytes: a fixed exchange key and the fixed placeholder
+/// signature.
 #[test]
 fn key_snapshot_digest_vector() {
-    let snapshot = snapshot_signed_by(&exchange_keypair().public_key(), &exchange_keypair());
+    let snapshot: IdpKeySnapshot = serde_json::from_value(json!({
+        "schema": "chio.idp-key-snapshot.v1",
+        "issuer": "https://acme.okta.com",
+        "source": "https://acme.okta.com/oauth2/v1/keys",
+        "keys": [{ "kid": "k-okta-1", "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }],
+        "observed_at": NOW,
+        "exchange_key": format!("pk1.{}", "B".repeat(3456)),
+        "signature": placeholder_signature()
+    }))
+    .unwrap();
     assert_eq!(
         snapshot.digest().unwrap().to_string(),
-        "sha256:fe4fc1265211059e32abf470f70a577e5550f19624a0c2b2d6ce6ae5960a0c64"
+        "sha256:274ce04fc464ee8c32bb4ed6da804d27e0754f6f50967df33623da727e860585"
     );
+}
+
+/// The snapshot digest pins one exact signed artifact, signature included.
+/// Hedged signing makes two signings of one body differ, so their digests
+/// differ too, by design.
+#[test]
+fn key_snapshot_signed_twice_has_two_digests_by_design() {
+    let pinned = exchange_keypair().public_key();
+    let first = snapshot_signed_by(&pinned, &exchange_keypair());
+    let second = snapshot_signed_by(&pinned, &exchange_keypair());
+    assert_eq!(
+        canonical_json_bytes(&first.signing_body()).unwrap(),
+        canonical_json_bytes(&second.signing_body()).unwrap()
+    );
+    assert_ne!(first.signature, second.signature);
+    assert_eq!(first.verify_signature(&pinned), Ok(()));
+    assert_eq!(second.verify_signature(&pinned), Ok(()));
+    assert_ne!(first.digest().unwrap(), second.digest().unwrap());
 }
 
 #[test]

@@ -280,6 +280,28 @@ fn reload_with_a_tampered_stored_requirement_is_refused() {
 }
 
 #[test]
+fn requirement_with_a_lower_threshold_than_the_signed_proposal_is_refused() {
+    let fixture = fixture(2, 2);
+    let alice = &fixture.approvers[0];
+    let lowered = requirement(&fixture.approvers, 1);
+    assert_eq!(
+        lowered.eligible_set_digest(),
+        fixture.proposal.body.eligible_set_digest
+    );
+
+    // One approval would satisfy the lowered requirement; the signed
+    // proposal asks for two.
+    assert_refused(
+        verify_approvals(
+            &[sign(&fixture, alice, "approval-a")],
+            &fixture.proposal,
+            &lowered,
+        ),
+        ThresholdApprovalRefusal::RequirementMismatch,
+    );
+}
+
+#[test]
 fn reload_after_the_live_policy_rotated_verifies_against_the_stored_requirement() {
     let fixture = fixture(2, 2);
     let tokens = [
