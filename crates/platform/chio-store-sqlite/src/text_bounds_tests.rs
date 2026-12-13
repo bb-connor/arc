@@ -200,6 +200,9 @@ fn catalog(schema: &str) -> rusqlite::Result<Connection> {
 #[test]
 fn caller_execution_ledger_refuses_nul_padding() -> TestResult {
     let catalog = catalog(include_str!("caller_execution_ledger.sql"))?;
+    for table in ["caller_executor_claims", "caller_executor_reports"] {
+        assert_column_refuses_nul_padding(&catalog, table, "kernel_key", Bound::ExactText(HEX64))?;
+    }
     assert_column_refuses_nul_padding(
         &catalog,
         "caller_executor_configuration",
@@ -297,11 +300,14 @@ fn finding_purchase_refuses_nul_padding() -> TestResult {
 #[test]
 fn finding_recovery_refuses_nul_padding() -> TestResult {
     let catalog = catalog(include_str!("finding_recovery_store.sql"))?;
+    let subject = chio_core::crypto::Keypair::from_seed(&[0x41; 32])
+        .public_key()
+        .to_text();
     assert_column_refuses_nul_padding(
         &catalog,
         "finding_recovery_issuances",
         "original_subject_key_hex",
-        Bound::ExactText(HEX64),
+        Bound::ExactText(&subject),
     )
 }
 

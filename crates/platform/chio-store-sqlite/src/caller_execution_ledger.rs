@@ -11,14 +11,14 @@ use std::sync::Arc;
 
 use chio_security_types::clock::{Clock, SystemClock};
 
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_kernel::admission_operation::AdmissionIdentifier;
 use chio_kernel::caller_delivery::{
     CallerDeliveryError, CallerDeliveryReportBodyV1, CallerExecutorIdentityV1,
     CallerInvocationBindingV1, SignedCallerDeliveryReportV1, SignedCallerDispatchAuthorizationV1,
     CALLER_DELIVERY_REPORT_SCHEMA,
 };
-use chio_kernel::{CallerExecutionReport, KernelError};
+use chio_kernel::{CallerExecutionReport, KernelAuthoritySnapshot, KernelError};
 use chio_sqlite_file_identity::{main_database_file_identity, SqliteFileIdentity};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
@@ -29,7 +29,9 @@ use clock::LedgerClock;
 
 const SCHEMA: &str = include_str!("caller_execution_ledger.sql");
 const APPLICATION_ID: i64 = 0x43484345;
-const SCHEMA_VERSION: i64 = 1;
+// V2 indexes the original Dispatch KeyId. A v1 public-key string has
+// the same width and must never be interpreted as this new identifier.
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CallerExecutionLedgerError {
@@ -219,23 +221,32 @@ impl SqliteCallerExecutionLedger {
     /// delivery returns the persisted signed report or OutcomeUnknown, never a
     /// second callback. An error or panic after claim leaves permanent custody.
     /// The configured key signs executor observations, not provider attestation.
+    ///
+    /// The host supplies the original operation's authenticated snapshot and
+    /// invocation independently of the delivered authorization. For a fresh
+    /// claim it must establish the Dispatch selection is still active. A
+    /// retained key from a verify-only list cannot establish a fresh claim.
     pub fn execute_once(
         &self,
         authorization: &SignedCallerDispatchAuthorizationV1,
-        trusted_kernel: &PublicKey,
+        original: &KernelAuthoritySnapshot,
         expected_invocation: &CallerInvocationBindingV1,
-        executor_key: &Keypair,
+        executor_key: &RoleSigner,
         effect: impl FnOnce() -> std::result::Result<CallerExecutionReport, KernelError>,
     ) -> Result<SignedCallerDeliveryReportV1> {
-        if executor_key.public_key() != self.executor.public_key {
-            return Err(invalid(
-                "executor signing key differs from its configured identity",
-            ));
+        if executor_key.role() != AuthorityRole::Subject
+            || executor_key
+                .public_key()
+                .map_err(|_| CallerDeliveryError::Signature)?
+                != self.executor.public_key
+            || original.dispatch_id() == self.executor.public_key.id()
+        {
+            return Err(CallerDeliveryError::Binding.into());
         }
         let digest =
-            authorization.verify_historical(trusted_kernel, &self.executor, expected_invocation)?;
+            authorization.verify_historical(original, &self.executor, expected_invocation)?;
         let encoded = authorization.canonical_bytes()?;
-        let kernel_key = trusted_kernel.to_hex();
+        let kernel_key = original.dispatch_id().to_hex();
         let operation_id = expected_invocation.operation_id.as_str();
         let claim_id = uuid::Uuid::new_v4().to_string();
         let claimed_at;
@@ -249,15 +260,16 @@ impl SqliteCallerExecutionLedger {
                 .map_err(storage)?;
             self.validate_live(&tx)?;
             let now = advance_clock(&tx, &self.clock)?;
-            let existing: Option<(Vec<u8>, String)> = tx.query_row(
+            let existing: Option<(Vec<u8>, String, bool)> = tx.query_row(
                 "SELECT
                     CASE WHEN typeof(authorization) = 'blob' AND length(authorization) BETWEEN 1 AND 32768 THEN authorization END,
-                    CASE WHEN typeof(claim_id) = 'text' AND length(claim_id) = 36 AND instr(claim_id, char(0)) = 0 AND octet_length(claim_id) <= 144 THEN claim_id END
+                    CASE WHEN typeof(claim_id) = 'text' AND length(claim_id) = 36 AND instr(claim_id, char(0)) = 0 AND octet_length(claim_id) <= 144 THEN claim_id END,
+                    kernel_key = ?2 AND authorization_digest = ?3
                  FROM caller_executor_claims WHERE operation_id = ?1",
-                params![operation_id], |row| Ok((row.get(0)?, row.get(1)?)),
+                params![operation_id, kernel_key, digest.as_str()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             ).optional().map_err(storage)?;
-            if let Some((original, original_claim)) = existing {
-                if original != encoded {
+            if let Some((original_bytes, original_claim, indexes_match)) = existing {
+                if !indexes_match || original_bytes != encoded {
                     return Err(invalid("redelivery changed the original authorization"));
                 }
                 let report: Option<Vec<u8>> = tx.query_row(
@@ -266,12 +278,7 @@ impl SqliteCallerExecutionLedger {
                 ).optional().map_err(storage)?;
                 let report = report.ok_or(CallerExecutionLedgerError::OutcomeUnknown)?;
                 let report = SignedCallerDeliveryReportV1::from_canonical_bytes(&report)?;
-                report.verify(
-                    authorization,
-                    trusted_kernel,
-                    &self.executor,
-                    expected_invocation,
-                )?;
+                report.verify(authorization, original, &self.executor, expected_invocation)?;
                 if report.report.claim_id.as_str() != original_claim {
                     return Err(invalid("report changed its original executor claim"));
                 }
@@ -279,7 +286,7 @@ impl SqliteCallerExecutionLedger {
                 return Ok(report);
             }
             let verified = authorization.verify_for_claim(
-                trusted_kernel,
+                original,
                 &self.executor,
                 expected_invocation,
                 u64::try_from(now).map_err(storage)?,
@@ -309,10 +316,15 @@ impl SqliteCallerExecutionLedger {
             tx.commit().map_err(storage)?;
             // Commit failure is unresolved, never permission to invoke. Exact
             // readback confirms the particular claim that this call created.
-            let retained: (Vec<u8>, String) = connection.query_row(
-                "SELECT authorization, claim_id FROM caller_executor_claims WHERE kernel_key = ?1 AND operation_id = ?2",
-                params![kernel_key, operation_id], |row| Ok((row.get(0)?, row.get(1)?)),
-            ).map_err(storage)?;
+            let retained: (Vec<u8>, String) = connection
+                .query_row(
+                    "SELECT authorization, claim_id FROM caller_executor_claims
+                 WHERE kernel_key = ?1 AND operation_id = ?2 AND authorization_digest = ?3
+                   AND claimed_at_unix_ms = ?4",
+                    params![kernel_key, operation_id, digest.as_str(), now],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(storage)?;
             if retained != (encoded, claim_id.clone()) {
                 return Err(invalid("executor claim acknowledgement changed"));
             }
@@ -321,12 +333,7 @@ impl SqliteCallerExecutionLedger {
         if started < claimed_at {
             return Err(invalid("executor clock regressed after claim"));
         }
-        authorization.verify_for_claim(
-            trusted_kernel,
-            &self.executor,
-            expected_invocation,
-            started,
-        )?;
+        authorization.verify_for_claim(original, &self.executor, expected_invocation, started)?;
         // No database lock or transaction spans the external callback.
         let observed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(effect))
             .map_err(|_| CallerExecutionLedgerError::OutcomeUnknown)?
@@ -351,12 +358,7 @@ impl SqliteCallerExecutionLedger {
             },
             executor_key,
         )?;
-        report.verify(
-            authorization,
-            trusted_kernel,
-            &self.executor,
-            expected_invocation,
-        )?;
+        report.verify(authorization, original, &self.executor, expected_invocation)?;
         let bytes = report.canonical_bytes()?;
         let mut connection = self
             .connection
@@ -504,10 +506,7 @@ fn file_identity(connection: &Connection, path: &Path) -> Result<SqliteFileIdent
 }
 
 fn validate_executor(executor: &CallerExecutorIdentityV1) -> Result<()> {
-    if executor.key_epoch == 0
-        || executor.key_epoch >= (1_u64 << 53)
-        || executor.public_key.is_weak_ed25519()
-    {
+    if executor.key_epoch == 0 || executor.key_epoch >= (1_u64 << 53) {
         return Err(invalid("executor key selection is invalid"));
     }
     Ok(())

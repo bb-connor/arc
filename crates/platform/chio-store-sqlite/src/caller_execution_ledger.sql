@@ -10,7 +10,7 @@ CREATE TABLE caller_executor_clock (
     high_water_unix_ms INTEGER NOT NULL CHECK (high_water_unix_ms BETWEEN 1 AND 9007199254740991)
 );
 CREATE TABLE caller_executor_claims (
-    kernel_key TEXT NOT NULL CHECK (typeof(kernel_key) = 'text' AND length(kernel_key) = 64 AND instr(kernel_key, char(0)) = 0 AND octet_length(kernel_key) <= 256),
+    kernel_key TEXT NOT NULL CHECK (typeof(kernel_key) = 'text' AND length(kernel_key) = 64 AND instr(kernel_key, char(0)) = 0 AND octet_length(kernel_key) = 64 * octet_length('0') AND kernel_key NOT GLOB '*[^0-9a-f]*'),
     operation_id TEXT PRIMARY KEY NOT NULL CHECK (length(operation_id) = 64 AND instr(operation_id, char(0)) = 0 AND octet_length(operation_id) <= 256),
     authorization_digest TEXT NOT NULL UNIQUE CHECK (typeof(authorization_digest) = 'text' AND length(authorization_digest) = 64 AND instr(authorization_digest, char(0)) = 0 AND octet_length(authorization_digest) <= 256),
     authorization BLOB NOT NULL CHECK (typeof(authorization) = 'blob' AND length(authorization) BETWEEN 1 AND 32768),
@@ -19,7 +19,7 @@ CREATE TABLE caller_executor_claims (
     UNIQUE (kernel_key, operation_id)
 );
 CREATE TABLE caller_executor_reports (
-    kernel_key TEXT NOT NULL,
+    kernel_key TEXT NOT NULL CHECK (typeof(kernel_key) = 'text' AND length(kernel_key) = 64 AND instr(kernel_key, char(0)) = 0 AND octet_length(kernel_key) = 64 * octet_length('0') AND kernel_key NOT GLOB '*[^0-9a-f]*'),
     operation_id TEXT NOT NULL,
     report BLOB NOT NULL CHECK (typeof(report) = 'blob' AND length(report) BETWEEN 1 AND 1048576),
     PRIMARY KEY (kernel_key, operation_id),

@@ -3,57 +3,148 @@
 
 #![cfg(unix)]
 
+use chio_core::crypto::{AuthorityRole, KeySet, RoleKeyResolver, RoleSigner, Signer};
 use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_kernel::admission_operation::{
+    AdmissionDigest, AdmissionDispatchCommitBindingV1, AdmissionIdentifier, AdmissionOperationId,
+    ProviderAttemptBindingV1, StoreMutationFence,
+};
 use chio_kernel::caller_delivery::*;
-use chio_kernel::{CallerExecutionReport, KernelError};
+use chio_kernel::{
+    AuthorityProfile, CallerExecutionReport, KernelAuthorities, KernelAuthoritiesSpec,
+    KernelAuthoritySnapshot, KernelError,
+};
 use chio_store_sqlite::caller_execution_ledger::{
     CallerExecutionLedgerError, SqliteCallerExecutionLedger,
 };
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 struct Fixture {
     directory: tempfile::TempDir,
-    kernel: Keypair,
-    executor: Keypair,
+    kernel: KernelAuthoritySnapshot,
+    executor: RoleSigner,
+    expected_executor: CallerExecutorIdentityV1,
+    expected_invocation: CallerInvocationBindingV1,
     authorization: SignedCallerDispatchAuthorizationV1,
+}
+
+fn kernel_slots(dispatch_seed: u8) -> TestResult<Arc<KernelAuthorities>> {
+    let slot = |role, seed| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+    Ok(Arc::new(KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: slot(AuthorityRole::Receipt, 74),
+            dispatch: slot(AuthorityRole::Dispatch, dispatch_seed),
+            capability: slot(AuthorityRole::Capability, 75),
+            checkpoint: Some(slot(AuthorityRole::Checkpoint, 76)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )?))
+}
+
+fn original_kernel() -> TestResult<KernelAuthoritySnapshot> {
+    Ok(KernelAuthoritySnapshot::new(
+        kernel_slots(71)?,
+        &BTreeMap::new(),
+        &KeySet::default(),
+    )?)
+}
+
+fn executor_key() -> Arc<Keypair> {
+    Arc::new(Keypair::from_seed(&[72; 32]))
+}
+
+fn configured_executor() -> TestResult<(CallerExecutorIdentityV1, RoleSigner)> {
+    let key = executor_key();
+    let identity = CallerExecutorIdentityV1 {
+        executor_id: AdmissionIdentifier::try_new("executor_id", "executor")?,
+        public_key: key.public_key(),
+        key_epoch: 7,
+    };
+    Ok((identity, RoleSigner::new(AuthorityRole::Subject, key)))
+}
+
+fn original_invocation() -> TestResult<CallerInvocationBindingV1> {
+    Ok(CallerInvocationBindingV1 {
+        operation_id: AdmissionOperationId::from_persisted(sha256_hex(
+            b"executor-original-operation",
+        ))?,
+        request_id: AdmissionIdentifier::try_new("request_id", "request")?,
+        request_binding_hash: AdmissionDigest::try_new(
+            "request_binding_hash",
+            sha256_hex(b"request"),
+        )?,
+        capability_id: AdmissionIdentifier::try_new("capability_id", "capability")?,
+        capability_digest: AdmissionDigest::try_new(
+            "capability_digest",
+            sha256_hex(b"capability"),
+        )?,
+        server_id: AdmissionIdentifier::try_new("server_id", "server")?,
+        tool_name: AdmissionIdentifier::try_new("tool_name", "mutate")?,
+        parameters_digest: AdmissionDigest::try_new(
+            "parameters_digest",
+            sha256_hex(b"parameters"),
+        )?,
+    })
 }
 
 fn fixture() -> TestResult<Fixture> {
     let directory = tempfile::tempdir()?;
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
-    let kernel = Keypair::from_seed(&[71; 32]);
-    let executor = Keypair::from_seed(&[72; 32]);
+    let kernel = original_kernel()?;
+    let (expected_executor, executor) = configured_executor()?;
+    let expected_invocation = original_invocation()?;
     let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
-    let operation = sha256_hex(b"executor-original-operation");
-    let body = serde_json::from_value(serde_json::json!({
-        "schema": CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
-        "kernel_public_key": kernel.public_key(),
-        "executor": {"executor_id": "executor", "public_key": executor.public_key(), "key_epoch": 7},
-        "invocation": {
-            "operation_id": operation, "request_id": "request", "request_binding_hash": sha256_hex(b"request"),
-            "capability_id": "capability", "capability_digest": sha256_hex(b"capability"),
-            "server_id": "server", "tool_name": "mutate", "parameters_digest": sha256_hex(b"parameters"),
-        },
-        "committed": {
-            "execution_nonce_id": "nonce", "budget_hold_id": "hold", "frozen_context_digest": sha256_hex(b"context"),
-            "dispatch_commit": {
-                "committed_version": 9, "coordinator_lease_id": "coordinator", "coordinator_lease_epoch": 3,
-                "store_fence": {"store_uuid": "authority", "lease_id": "owner", "owner_epoch": 3},
-                "provider_attempt": {"operation_id": operation, "attempt_id": "attempt", "transport_id": "caller-report:server", "transport_key_epoch": 7},
-                "dispatch_launch": {"native_launch": null, "worker_profile": null},
+    let body = CallerDispatchAuthorizationBodyV1 {
+        schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
+        signer: kernel.dispatch_id(),
+        executor: expected_executor.clone(),
+        invocation: expected_invocation.clone(),
+        committed: CallerCommittedDispatchV1 {
+            execution_nonce_id: AdmissionIdentifier::try_new("execution_nonce_id", "nonce")?,
+            budget_hold_id: AdmissionIdentifier::try_new("budget_hold_id", "hold")?,
+            frozen_context_digest: AdmissionDigest::try_new(
+                "frozen_context_digest",
+                sha256_hex(b"context"),
+            )?,
+            dispatch_commit: AdmissionDispatchCommitBindingV1 {
+                committed_version: 9,
+                coordinator_lease_id: AdmissionIdentifier::try_new(
+                    "coordinator_lease_id",
+                    "coordinator",
+                )?,
+                coordinator_lease_epoch: 3,
+                store_fence: StoreMutationFence {
+                    store_uuid: "authority".into(),
+                    lease_id: "owner".into(),
+                    owner_epoch: 3,
+                },
+                provider_attempt: Some(ProviderAttemptBindingV1 {
+                    operation_id: expected_invocation.operation_id.as_str().into(),
+                    attempt_id: "attempt".into(),
+                    transport_id: "caller-report:server".into(),
+                    transport_key_epoch: expected_executor.key_epoch,
+                }),
+                dispatch_launch: Default::default(),
             },
         },
-        "not_before_unix_ms": now - 1_000, "expires_at_unix_ms": now + 30_000,
-    }))?;
+        not_before_unix_ms: now - 1_000,
+        expires_at_unix_ms: now + 30_000,
+    };
     Ok(Fixture {
         directory,
         authorization: SignedCallerDispatchAuthorizationV1::sign(body, &kernel)?,
         kernel,
         executor,
+        expected_executor,
+        expected_invocation,
     })
 }
 
@@ -64,16 +155,67 @@ impl Fixture {
     fn provision(&self, capacity: u32) -> TestResult<SqliteCallerExecutionLedger> {
         Ok(SqliteCallerExecutionLedger::provision(
             &self.path(),
-            self.authorization.authorization.executor.clone(),
+            self.expected_executor.clone(),
             capacity,
         )?)
     }
     fn open(&self) -> TestResult<SqliteCallerExecutionLedger> {
         Ok(SqliteCallerExecutionLedger::open(
             &self.path(),
-            self.authorization.authorization.executor.clone(),
+            self.expected_executor.clone(),
         )?)
     }
+    fn rotated_kernel(&self) -> TestResult<KernelAuthoritySnapshot> {
+        let history = BTreeMap::from([(
+            AuthorityRole::Dispatch,
+            KeySet::from_untrusted_keys([self.kernel.dispatch_key().clone()])?,
+        )]);
+        Ok(self
+            .kernel
+            .next(kernel_slots(73)?, &history, &KeySet::default())?)
+    }
+
+    fn assert_unclaimed(&self) -> TestResult {
+        let connection = rusqlite::Connection::open(self.path())?;
+        let counts: (i64, i64) = connection.query_row(
+            "SELECT (SELECT count(*) FROM caller_executor_claims),
+                    (SELECT count(*) FROM caller_executor_reports)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(counts, (0, 0));
+        Ok(())
+    }
+
+    fn assert_binding_refused_before_claim(
+        &self,
+        original: &KernelAuthoritySnapshot,
+        invocation: &CallerInvocationBindingV1,
+        executor: &RoleSigner,
+    ) -> TestResult {
+        let ledger = self.provision(1)?;
+        let effects = AtomicUsize::new(0);
+        let result =
+            ledger.execute_once(&self.authorization, original, invocation, executor, || {
+                effects.fetch_add(1, Ordering::SeqCst);
+                returned()
+            });
+        assert!(matches!(
+            result,
+            Err(CallerExecutionLedgerError::Authentication(
+                CallerDeliveryError::Binding
+            ))
+        ));
+        assert_eq!(effects.load(Ordering::SeqCst), 0);
+        self.assert_unclaimed()?;
+        self.execute(&ledger, || {
+            effects.fetch_add(1, Ordering::SeqCst);
+            returned()
+        })?;
+        assert_eq!(effects.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
     fn execute(
         &self,
         ledger: &SqliteCallerExecutionLedger,
@@ -81,8 +223,8 @@ impl Fixture {
     ) -> Result<SignedCallerDeliveryReportV1, CallerExecutionLedgerError> {
         ledger.execute_once(
             &self.authorization,
-            &self.kernel.public_key(),
-            &self.authorization.authorization.invocation,
+            &self.kernel,
+            &self.expected_invocation,
             &self.executor,
             effect,
         )
@@ -115,10 +257,32 @@ fn completed_delivery_replays_the_exact_report_after_reopen_without_another_effe
         effects.fetch_add(1, Ordering::SeqCst);
         returned()
     })?;
+    replay.verify(
+        &fixture.authorization,
+        &fixture.kernel,
+        &fixture.expected_executor,
+        &fixture.expected_invocation,
+    )?;
     assert_eq!(
         canonical_json_bytes(&first)?,
         canonical_json_bytes(&replay)?
     );
+    let connection = rusqlite::Connection::open(fixture.path())?;
+    let (claim_key, report_key): (String, String) = connection.query_row(
+        "SELECT c.kernel_key, r.kernel_key FROM caller_executor_claims c
+         JOIN caller_executor_reports r ON r.operation_id = c.operation_id
+         WHERE c.operation_id = ?1",
+        [fixture.expected_invocation.operation_id.as_str()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let dispatch_id = fixture.kernel.dispatch_key().id().to_hex();
+    for stored in [claim_key, report_key] {
+        assert_eq!(stored.len(), 64);
+        assert!(stored
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+        assert_eq!(stored, dispatch_id);
+    }
     assert_eq!(effects.load(Ordering::SeqCst), 1);
     assert!(
         fixture.provision(2).is_err(),
@@ -150,9 +314,9 @@ fn expired_permission_can_replay_a_retained_report_but_cannot_execute() -> TestR
     let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
     assert!(matches!(
         fixture.authorization.verify_for_claim(
-            &fixture.kernel.public_key(),
-            &fixture.authorization.authorization.executor,
-            &fixture.authorization.authorization.invocation,
+            &fixture.kernel,
+            &fixture.expected_executor,
+            &fixture.expected_invocation,
             now,
         ),
         Err(CallerDeliveryError::Expired)
@@ -173,9 +337,9 @@ fn substituted_key_epoch_or_physical_ledger_fails_closed() -> TestResult {
     let ledger = fixture.provision(2)?;
     fixture.execute(&ledger, returned)?;
     for change_key in [false, true] {
-        let mut identity = fixture.authorization.authorization.executor.clone();
+        let mut identity = fixture.expected_executor.clone();
         if change_key {
-            identity.public_key = fixture.kernel.public_key();
+            identity.public_key = fixture.kernel.dispatch_key().clone();
         } else {
             identity.key_epoch += 1;
         }
@@ -193,7 +357,7 @@ fn substituted_key_epoch_or_physical_ledger_fails_closed() -> TestResult {
     assert!(
         matches!(SqliteCallerExecutionLedger::open(
             &copy,
-            fixture.authorization.authorization.executor.clone(),
+            fixture.expected_executor.clone(),
         ), Err(CallerExecutionLedgerError::Storage(message)) if message.contains("physical ledger")),
         "a copied ledger cannot acquire the original physical identity"
     );
@@ -290,15 +454,11 @@ fn another_attempt_or_kernel_signing_key_cannot_create_a_second_execution() -> T
     let ledger = fixture.provision(2)?;
     fixture.execute(&ledger, returned)?;
     let effects = AtomicUsize::new(0);
-    for rotate_kernel in [false, true] {
+    let rotated = fixture.rotated_kernel()?;
+    for original in [&fixture.kernel, &rotated] {
         let mut body = fixture.authorization.authorization.clone();
-        let key = if rotate_kernel {
-            Keypair::from_seed(&[73; 32])
-        } else {
-            fixture.kernel.clone()
-        };
-        body.kernel_public_key = key.public_key();
-        if !rotate_kernel {
+        body.signer = original.dispatch_id();
+        if original.dispatch_id() == fixture.kernel.dispatch_id() {
             body.committed
                 .dispatch_commit
                 .provider_attempt
@@ -306,18 +466,27 @@ fn another_attempt_or_kernel_signing_key_cannot_create_a_second_execution() -> T
                 .ok_or("attempt")?
                 .attempt_id = "replacement-attempt".into();
         }
-        let changed = SignedCallerDispatchAuthorizationV1::sign(body, &key)?;
+        let changed = SignedCallerDispatchAuthorizationV1::sign(body, original)?;
+        // Both alternatives authenticate. The existing operation owns its one claim.
+        changed.verify_historical(
+            original,
+            &fixture.expected_executor,
+            &fixture.expected_invocation,
+        )?;
         let denied = ledger.execute_once(
             &changed,
-            &key.public_key(),
-            &changed.authorization.invocation,
+            original,
+            &fixture.expected_invocation,
             &fixture.executor,
             || {
                 effects.fetch_add(1, Ordering::SeqCst);
                 returned()
             },
         );
-        assert!(denied.is_err());
+        assert!(matches!(
+            denied,
+            Err(CallerExecutionLedgerError::Storage(_))
+        ));
     }
     assert_eq!(effects.load(Ordering::SeqCst), 0);
     Ok(())
@@ -330,27 +499,90 @@ fn expired_or_untrusted_authorization_never_claims_or_invokes() -> TestResult {
     let mut body = fixture.authorization.authorization.clone();
     body.expires_at_unix_ms = body.not_before_unix_ms + 1;
     let expired = SignedCallerDispatchAuthorizationV1::sign(body, &fixture.kernel)?;
+    let rotated = fixture.rotated_kernel()?;
+    let mut body = fixture.authorization.authorization.clone();
+    body.signer = rotated.dispatch_id();
+    let untrusted = SignedCallerDispatchAuthorizationV1::sign(body, &rotated)?;
     let effects = AtomicUsize::new(0);
-    for (authorization, trusted) in [
-        (&expired, fixture.kernel.public_key()),
-        (&fixture.authorization, fixture.executor.public_key()),
+    for (authorization, expected_error) in [
+        (&expired, CallerDeliveryError::Expired),
+        (&untrusted, CallerDeliveryError::Binding),
     ] {
-        assert!(ledger
-            .execute_once(
-                authorization,
-                &trusted,
-                &fixture.authorization.authorization.invocation,
-                &fixture.executor,
-                || {
-                    effects.fetch_add(1, Ordering::SeqCst);
-                    returned()
-                }
-            )
-            .is_err());
+        let result = ledger.execute_once(
+            authorization,
+            &fixture.kernel,
+            &fixture.expected_invocation,
+            &fixture.executor,
+            || {
+                effects.fetch_add(1, Ordering::SeqCst);
+                returned()
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(CallerExecutionLedgerError::Authentication(error)) if error == expected_error
+        ));
+        fixture.assert_unclaimed()?;
     }
     assert_eq!(effects.load(Ordering::SeqCst), 0);
     fixture.execute(&ledger, returned)?;
     Ok(())
+}
+
+#[test]
+fn wrong_executor_role_with_the_same_key_is_refused_before_claim_and_effect() -> TestResult {
+    let fixture = fixture()?;
+    let wrong_role = RoleSigner::new(AuthorityRole::Dispatch, executor_key());
+    assert_eq!(
+        wrong_role.public_key()?,
+        fixture.expected_executor.public_key
+    );
+    fixture.assert_binding_refused_before_claim(
+        &fixture.kernel,
+        &fixture.expected_invocation,
+        &wrong_role,
+    )
+}
+
+#[test]
+fn substituted_subject_key_is_refused_before_claim_and_effect() -> TestResult {
+    let fixture = fixture()?;
+    let other = RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[77; 32])),
+    );
+    assert_ne!(other.public_key()?, fixture.expected_executor.public_key);
+    fixture.assert_binding_refused_before_claim(
+        &fixture.kernel,
+        &fixture.expected_invocation,
+        &other,
+    )
+}
+
+#[test]
+fn verify_only_dispatch_history_cannot_replace_the_original_before_claim_and_effect() -> TestResult
+{
+    let fixture = fixture()?;
+    let rotated = fixture.rotated_kernel()?;
+    assert_ne!(rotated.dispatch_id(), fixture.kernel.dispatch_id());
+    assert_eq!(
+        rotated.resolve(AuthorityRole::Dispatch, &fixture.kernel.dispatch_id()),
+        Some(fixture.kernel.dispatch_key().clone())
+    );
+    fixture.assert_binding_refused_before_claim(
+        &rotated,
+        &fixture.expected_invocation,
+        &fixture.executor,
+    )
+}
+
+#[test]
+fn substituted_invocation_is_refused_before_claim_and_effect() -> TestResult {
+    let fixture = fixture()?;
+    let mut invocation = fixture.expected_invocation.clone();
+    invocation.parameters_digest =
+        AdmissionDigest::try_new("parameters_digest", sha256_hex(b"other"))?;
+    fixture.assert_binding_refused_before_claim(&fixture.kernel, &invocation, &fixture.executor)
 }
 
 #[test]
@@ -360,8 +592,9 @@ fn full_ledger_and_changed_schema_do_not_reset_retained_claims() -> TestResult {
     fixture.execute(&ledger, returned)?;
     let mut body = fixture.authorization.authorization.clone();
     let operation = sha256_hex(b"second-operation");
-    body.invocation.operation_id =
-        chio_kernel::admission_operation::AdmissionOperationId::from_persisted(&operation)?;
+    let mut second_invocation = fixture.expected_invocation.clone();
+    second_invocation.operation_id = AdmissionOperationId::from_persisted(&operation)?;
+    body.invocation = second_invocation.clone();
     body.committed
         .dispatch_commit
         .provider_attempt
@@ -372,8 +605,8 @@ fn full_ledger_and_changed_schema_do_not_reset_retained_claims() -> TestResult {
     assert!(matches!(
         ledger.execute_once(
             &second,
-            &fixture.kernel.public_key(),
-            &second.authorization.invocation,
+            &fixture.kernel,
+            &second_invocation,
             &fixture.executor,
             returned
         ),
@@ -415,16 +648,18 @@ fn claimed_attempt_survives_process_death_without_redispatch() -> TestResult {
         let authorization = SignedCallerDispatchAuthorizationV1::from_canonical_bytes(
             &std::fs::read(root.join("authorization.json"))?,
         )?;
-        let ledger = SqliteCallerExecutionLedger::open(
-            &root.join("executor.sqlite3"),
-            authorization.authorization.executor.clone(),
-        )?;
+        // Restore the host selections independently of the recovered wire bytes.
+        let kernel = original_kernel()?;
+        let (expected_executor, executor) = configured_executor()?;
+        let expected_invocation = original_invocation()?;
+        let ledger =
+            SqliteCallerExecutionLedger::open(&root.join("executor.sqlite3"), expected_executor)?;
         let cut = std::env::var(CHILD_CUT)?;
         ledger.execute_once(
             &authorization,
-            &Keypair::from_seed(&[71; 32]).public_key(),
-            &authorization.authorization.invocation,
-            &Keypair::from_seed(&[72; 32]),
+            &kernel,
+            &expected_invocation,
+            &executor,
             || {
                 if cut != "before-effect" {
                     let mut file = std::fs::OpenOptions::new()
@@ -512,9 +747,9 @@ fn claimed_attempt_survives_process_death_without_redispatch() -> TestResult {
             let report = replay?;
             report.verify(
                 &fixture.authorization,
-                &fixture.kernel.public_key(),
-                &fixture.authorization.authorization.executor,
-                &fixture.authorization.authorization.invocation,
+                &fixture.kernel,
+                &fixture.expected_executor,
+                &fixture.expected_invocation,
             )?;
             assert_eq!(report.report.output, returned()?.output);
             let connection = rusqlite::Connection::open(fixture.path())?;
