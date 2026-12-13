@@ -843,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn chain_config_refuses_legacy_keys_and_unknown_authority_fields() {
+    fn kernel_authority_config_with_public_key_is_refused() {
         let key = Keypair::from_seed(&[7; 32]).public_key();
         for authority in [
             serde_json::json!({"trusted_keys": [key]}),

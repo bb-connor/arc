@@ -2,6 +2,8 @@
 //!
 //! `chio-settle` turns approved Chio capital instructions into real contract
 //! calls and projects on-chain state back into the frozen web3 receipt family.
+//! The cutover targets ML-DSA-87 Chio signatures and an LM-OTS release on
+//! chain. Chain account signatures stay with the RPC node.
 
 #![forbid(unsafe_code)]
 #![cfg(feature = "web3")]
@@ -25,7 +27,7 @@ use chio_core::capability::scope::MonetaryAmount;
 use serde::{Deserialize, Serialize};
 
 pub use approval_witness::{
-    verify_governed_approval, ApprovalReplayOutcome, ApprovalReplayStore,
+    verify_governed_approval, ApprovalReplayOutcome, ApprovalReplayStore, ApprovalWitnessPins,
     InMemoryApprovalReplayStore, VerifiedApproval,
 };
 
