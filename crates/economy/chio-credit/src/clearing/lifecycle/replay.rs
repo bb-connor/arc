@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
-use chio_federation::frost::{
-    verify_burned_frost_authorization_slot, verify_historical_completed_authorization,
-    FrostAnchoredAuthorizationSlot, FrostArtifactTrustStore, FrostAuthorizationSlotCheckpointV1,
-    FrostAuthorizationV1, FrostHistoricalRosterResolver, FrostRosterResolutionError, FrostRosterV1,
+use chio_core_types::MerkleProof;
+use chio_federation::quorum_cert::{
+    quorum_registration, verify_burned_quorum_authorization_slot,
+    verify_historical_completed_authorization, verify_roster_chain, QuorumAnchoredSlot,
+    QuorumAuthorizationBodyV1, QuorumAuthorizationV1, QuorumHistoryContext, QuorumLogInclusion,
+    QuorumLogLeafKind, QuorumRosterLinkResolver, QuorumSlotCheckpointV1, QuorumTrustStore,
+    SealedLogRoots, VerifiedRosterCache,
 };
 
 use super::*;
@@ -16,8 +19,9 @@ pub const CLEARING_LIFECYCLE_REPLAY_DESCRIPTOR_KIND: &str = "chio.clearing.lifec
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClearingFinalizationBurnReplayV1 {
     pub finalization: SignedClearingRoundFinalizationV1,
-    pub bound_slot: FrostAuthorizationSlotCheckpointV1,
-    pub burned_slot: FrostAnchoredAuthorizationSlot,
+    pub bound_slot: QuorumSlotCheckpointV1,
+    pub authorization_body: QuorumAuthorizationBodyV1,
+    pub burned_slot: QuorumSlotCheckpointV1,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,10 +52,11 @@ pub struct ClearingFinalizationReplayV1 {
     pub begin_finalization_proof: ClearingRoundTransitionProofV1,
     pub acceptances: ClearingAcceptancesReplayV1,
     pub signed_finalization: SignedClearingRoundFinalizationV1,
-    pub frost_authorization: FrostAuthorizationV1,
-    pub historical_roster: FrostRosterV1,
-    pub bound_slot: FrostAuthorizationSlotCheckpointV1,
-    pub completed_slot: FrostAnchoredAuthorizationSlot,
+    pub quorum_authorization: QuorumAuthorizationV1,
+    pub bound_slot: QuorumSlotCheckpointV1,
+    pub completed_slot: QuorumSlotCheckpointV1,
+    pub completed_authorization_blob: Vec<u8>,
+    pub completed_slot_inclusion: MerkleProof,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +78,7 @@ impl ClearingDispatchReplayV1 {
             .validate()
             .map_err(|_| ClearingError::InvalidField("dispatch_effect_slot"))?;
         let intent = self.signed_intent()?;
-        if self.effect_slot.action_digest != intent.digest()?
+        if self.effect_slot.action_digest != statement_ref_hex(intent)?
             || self.effect_slot.parameters_digest != intent.body.digest()?
             || self.effect_slot.idempotency_key != intent.body.dispatch_idempotency_key
         {
@@ -257,9 +262,9 @@ impl ClearingLifecycleReplayV1 {
         self.proof.digest()
     }
 
-    #[must_use]
-    pub fn authorized_at_unix_ms(&self) -> u64 {
-        match &self.evidence {
+    /// Untrusted claims for comparison with separately retained evidence.
+    pub fn claimed_authorized_at_unix_ms(&self) -> Result<u64, ClearingError> {
+        let claimed = match &self.evidence {
             ClearingLifecycleReplayEvidenceV1::Proposal { request, .. } => {
                 request.generated_at_unix_ms
             }
@@ -267,7 +272,7 @@ impl ClearingLifecycleReplayV1 {
                 acceptances.verified_at_unix_ms
             }
             ClearingLifecycleReplayEvidenceV1::Finalize { finalization } => {
-                finalization.completed_slot.checkpoint.clock_high_water
+                quorum_millis(finalization.completed_slot.body.clock_high_water)?
             }
             ClearingLifecycleReplayEvidenceV1::BeginDispatch { dispatch } => {
                 dispatch.request.generated_at_unix_ms
@@ -291,11 +296,14 @@ impl ClearingLifecycleReplayV1 {
             | ClearingLifecycleReplayEvidenceV1::Abort { abort, .. } => {
                 abort.abort.body.authorized_at_unix_ms
             }
-        }
+        };
+        validate_positive("claimed_authorized_at_unix_ms", claimed)?;
+        Ok(claimed)
     }
 
+    /// A checkpoint claim in the submitted proof, never a trust input.
     #[must_use]
-    pub fn admission_checkpoint(&self) -> Option<(&str, u64, &str)> {
+    pub fn claimed_admission_checkpoint(&self) -> Option<(&str, u64, &str)> {
         let abort = match &self.evidence {
             ClearingLifecycleReplayEvidenceV1::BeginAbort { abort } => abort,
             ClearingLifecycleReplayEvidenceV1::Proposal { .. }
@@ -317,6 +325,20 @@ impl ClearingLifecycleReplayV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearingLifecycleAuthorityPinsV1 {
+    pub governance_scope_id: String,
+    pub participant_keys: KeySet,
+    /// Original trusted admission time, retained by the host.
+    pub admission_time_unix_ms: u64,
+    /// Trusted high-water mark for this transition.
+    pub trusted_time_unix_ms: u64,
+    /// Required for acceptance and finalization replay.
+    pub acceptance_time_unix_ms: Option<u64>,
+    /// Original slot completion time, independent of the later economic write.
+    pub quorum_completion_time_unix_ms: Option<u64>,
+    /// Original abort authorization instant, including for the later Abort step.
+    pub abort_time_unix_ms: Option<u64>,
+    /// Independently retained admission commit sequence and digest for abort.
+    pub admission_checkpoint: Option<(u64, String)>,
     pub clearing_authority_id: String,
     pub clearing_authority_key: PublicKey,
     pub clearing_authority_key_epoch: u64,
@@ -334,7 +356,34 @@ pub struct ClearingLifecycleAuthorityPinsV1 {
 
 impl ClearingLifecycleAuthorityPinsV1 {
     pub fn validate(&self) -> Result<(), ClearingError> {
-        self.clearing_trust(1)?.validate()?;
+        self.clearing_trust()?;
+        for time in [
+            self.acceptance_time_unix_ms,
+            self.quorum_completion_time_unix_ms,
+            self.abort_time_unix_ms,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if time < self.admission_time_unix_ms || time > self.trusted_time_unix_ms {
+                return Err(ClearingError::AuthorityVerification);
+            }
+        }
+        if let Some(completion) = self.quorum_completion_time_unix_ms {
+            if completion != quorum_millis(quorum_seconds(completion)?)?
+                || self
+                    .acceptance_time_unix_ms
+                    .is_some_and(|accepted| completion < accepted)
+            {
+                return Err(ClearingError::AuthorityVerification);
+            }
+        }
+        if let Some((sequence, digest)) = &self.admission_checkpoint {
+            if *sequence > I_JSON_MAX_SAFE_INTEGER {
+                return Err(ClearingError::InvalidField("admission_commit_sequence"));
+            }
+            validate_digest("admission_commit_digest", digest)?;
+        }
         validate_text(
             "zero_dispatch_authority_id",
             &self.zero_dispatch_authority_id,
@@ -346,11 +395,11 @@ impl ClearingLifecycleAuthorityPinsV1 {
         validate_text("admission_store_id", &self.admission_store_id)
     }
 
-    fn clearing_trust(
-        &self,
-        trusted_time_unix_ms: u64,
-    ) -> Result<ClearingAuthorityTrustV1, ClearingError> {
+    fn clearing_trust(&self) -> Result<ClearingAuthorityTrustV1, ClearingError> {
         let trust = ClearingAuthorityTrustV1 {
+            governance_scope_id: self.governance_scope_id.clone(),
+            participant_keys: self.participant_keys.clone(),
+            admission_time_unix_ms: self.admission_time_unix_ms,
             clearing_authority_id: self.clearing_authority_id.clone(),
             clearing_authority_key: self.clearing_authority_key.clone(),
             clearing_authority_key_epoch: self.clearing_authority_key_epoch,
@@ -360,24 +409,27 @@ impl ClearingLifecycleAuthorityPinsV1 {
             obligation_authority_id: self.obligation_authority_id.clone(),
             obligation_authority_key: self.obligation_authority_key.clone(),
             obligation_key_epoch: self.obligation_key_epoch,
-            trusted_time_unix_ms,
+            trusted_time_unix_ms: self.trusted_time_unix_ms,
         };
         trust.validate()?;
         Ok(trust)
     }
 
-    fn zero_dispatch_trust(
-        &self,
-        proof: &SignedClearingZeroDispatchProofV1,
-        trusted_time_unix_ms: u64,
-    ) -> Result<ClearingZeroDispatchTrustV1, ClearingError> {
+    fn zero_dispatch_trust(&self) -> Result<ClearingZeroDispatchTrustV1, ClearingError> {
+        let (sequence, digest) = self
+            .admission_checkpoint
+            .as_ref()
+            .ok_or(ClearingError::AuthorityVerification)?;
+        let trusted_time_unix_ms = self
+            .abort_time_unix_ms
+            .ok_or(ClearingError::AuthorityVerification)?;
         let trust = ClearingZeroDispatchTrustV1 {
             authority_id: self.zero_dispatch_authority_id.clone(),
             authority_key: self.zero_dispatch_authority_key.clone(),
             authority_key_epoch: self.zero_dispatch_authority_key_epoch,
             admission_store_id: self.admission_store_id.clone(),
-            admission_commit_sequence: proof.body.admission_commit_sequence,
-            admission_commit_digest: proof.body.admission_commit_digest.clone(),
+            admission_commit_sequence: *sequence,
+            admission_commit_digest: digest.clone(),
             trusted_time_unix_ms,
         };
         trust.validate()?;
@@ -390,7 +442,7 @@ pub fn verify_clearing_lifecycle_replay(
     batch: &EconomicStateBatchV1,
     replay: &ClearingLifecycleReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
 ) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
     verify_clearing_lifecycle_replay_with_outcome(
@@ -398,7 +450,7 @@ pub fn verify_clearing_lifecycle_replay(
         batch,
         replay,
         pins,
-        frost_trust,
+        quorum_history,
         dispute_resolver,
         None,
     )
@@ -409,7 +461,7 @@ pub fn verify_clearing_lifecycle_replay_with_outcome(
     batch: &EconomicStateBatchV1,
     replay: &ClearingLifecycleReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<&dyn ClearingSettlementOutcomeVerifier>,
 ) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
@@ -417,7 +469,7 @@ pub fn verify_clearing_lifecycle_replay_with_outcome(
     pins.validate()?;
     let round_key = EconomicResourceKeyV1 {
         resource_family: CLEARING_ROUND_RESOURCE_FAMILY.to_owned(),
-        scope_id: replay.proof.governance_scope_id.clone(),
+        scope_id: pins.governance_scope_id.clone(),
         resource_id: replay.proof.round_id.clone(),
     };
     let source_round_head = current
@@ -428,7 +480,7 @@ pub fn verify_clearing_lifecycle_replay_with_outcome(
         source_round_head,
         replay,
         pins,
-        frost_trust,
+        quorum_history,
         dispute_resolver,
         settlement_outcome_verifier,
     )?;
@@ -446,14 +498,14 @@ pub fn verify_clearing_lifecycle_replay_authority(
     source_round_head: &EconomicResourceHeadV1,
     replay: &ClearingLifecycleReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
 ) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
     verify_clearing_lifecycle_replay_authority_with_outcome(
         source_round_head,
         replay,
         pins,
-        frost_trust,
+        quorum_history,
         dispute_resolver,
         None,
     )
@@ -463,7 +515,7 @@ pub fn verify_clearing_lifecycle_replay_authority_with_outcome(
     source_round_head: &EconomicResourceHeadV1,
     replay: &ClearingLifecycleReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<&dyn ClearingSettlementOutcomeVerifier>,
 ) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
@@ -472,7 +524,7 @@ pub fn verify_clearing_lifecycle_replay_authority_with_outcome(
             source_round_head,
             replay,
             pins,
-            frost_trust,
+            quorum_history,
             dispute_resolver,
             settlement_outcome_verifier,
         )?
@@ -485,7 +537,7 @@ pub fn verify_clearing_lifecycle_replay_authority_verification_with_outcome(
     source_round_head: &EconomicResourceHeadV1,
     replay: &ClearingLifecycleReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<&dyn ClearingSettlementOutcomeVerifier>,
 ) -> Result<ClearingLifecycleAuthorityVerificationV1, ClearingError> {
@@ -493,7 +545,7 @@ pub fn verify_clearing_lifecycle_replay_authority_verification_with_outcome(
         source_round_head,
         replay,
         pins,
-        frost_trust,
+        quorum_history,
         dispute_resolver,
         settlement_outcome_verifier,
     )
@@ -503,12 +555,19 @@ fn verify_replay_authority(
     source_round_head: &EconomicResourceHeadV1,
     replay: &ClearingLifecycleReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
     settlement_outcome_verifier: Option<&dyn ClearingSettlementOutcomeVerifier>,
 ) -> Result<ClearingLifecycleAuthorityVerificationV1, ClearingError> {
     replay.validate()?;
     pins.validate()?;
+    if replay.proof.governance_scope_id != pins.governance_scope_id
+        || source_round_head.resource_key.scope_id != pins.governance_scope_id
+        || replay.proof.trusted_clock_high_water != pins.trusted_time_unix_ms
+        || source_round_head.trusted_clock_high_water > pins.trusted_time_unix_ms
+    {
+        return Err(ClearingError::AuthorityVerification);
+    }
     if source_round_head
         .digest()
         .map_err(|_| ClearingError::InvalidField("current_round_head"))?
@@ -536,7 +595,7 @@ fn verify_replay_authority(
             &replay.proof,
             finalization,
             pins,
-            frost_trust,
+            quorum_history,
             dispute_resolver,
         )?,
         ClearingLifecycleReplayEvidenceV1::BeginDispatch { dispatch } => {
@@ -567,7 +626,7 @@ fn verify_replay_authority(
             EconomicTransitionAuthorizationV1::Direct
         }
         ClearingLifecycleReplayEvidenceV1::BeginAbort { abort } => {
-            let verified = verify_abort_replay(source_round_head, abort, pins, frost_trust)?;
+            let verified = verify_abort_replay(source_round_head, abort, pins, quorum_history)?;
             if replay.proof.transition != verified.begin_abort_transition() {
                 return Err(ClearingError::AuthorityVerification);
             }
@@ -578,7 +637,7 @@ fn verify_replay_authority(
             begin_abort_proof,
             abort,
         } => {
-            let verified = verify_abort_replay(preabort_round_head, abort, pins, frost_trust)?;
+            let verified = verify_abort_replay(preabort_round_head, abort, pins, quorum_history)?;
             if replay.proof.transition
                 != verified.abort_transition(source_round_head, begin_abort_proof)?
             {
@@ -587,21 +646,39 @@ fn verify_replay_authority(
             EconomicTransitionAuthorizationV1::Direct
         }
     };
-    Ok(match (&replay.evidence, reconciliation_slot) {
-        (ClearingLifecycleReplayEvidenceV1::ZeroIntentReconciliation { .. }, None) => {
-            ClearingLifecycleAuthorityVerificationV1::zero_intent(authorization)
-        }
-        (_, Some(slot)) => {
-            ClearingLifecycleAuthorityVerificationV1::reconciled(authorization, slot)
-        }
-        (_, None) => ClearingLifecycleAuthorityVerificationV1::direct(authorization),
+    Ok(ClearingLifecycleAuthorityVerificationV1 {
+        proof_digest: replay.proof.digest()?,
+        authorization,
+        expected_reconciliation_slot: reconciliation_slot,
+        verified_zero_intent: matches!(
+            &replay.evidence,
+            ClearingLifecycleReplayEvidenceV1::ZeroIntentReconciliation { .. }
+        ),
     })
+}
+
+/// Immutable host inputs for a batch verifier. No part is read from replay data.
+pub struct ClearingQuorumHistory {
+    pub resolver: Arc<dyn QuorumRosterLinkResolver + Send + Sync>,
+    pub log: Arc<dyn SealedLogRoots + Send + Sync>,
+    pub trust: Arc<QuorumTrustStore>,
+}
+
+impl ClearingQuorumHistory {
+    #[must_use]
+    pub fn context(&self) -> QuorumHistoryContext<'_> {
+        QuorumHistoryContext {
+            resolver: self.resolver.as_ref(),
+            log: self.log.as_ref(),
+            trust: self.trust.as_ref(),
+        }
+    }
 }
 
 pub struct ClearingLifecycleReplayBatchVerifier {
     replay: ClearingLifecycleReplayV1,
     pins: ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<Arc<FrostArtifactTrustStore>>,
+    quorum_history: Option<Arc<ClearingQuorumHistory>>,
     dispute_resolver: Option<Arc<dyn ClearingDisputeWindowResolver>>,
     settlement_outcome_verifier: Option<Arc<dyn ClearingSettlementOutcomeVerifier>>,
 }
@@ -610,7 +687,7 @@ impl ClearingLifecycleReplayBatchVerifier {
     pub fn new(
         replay: ClearingLifecycleReplayV1,
         pins: ClearingLifecycleAuthorityPinsV1,
-        frost_trust: Option<Arc<FrostArtifactTrustStore>>,
+        quorum_history: Option<Arc<ClearingQuorumHistory>>,
         dispute_resolver: Option<Arc<dyn ClearingDisputeWindowResolver>>,
     ) -> Result<Self, ClearingError> {
         replay.validate()?;
@@ -618,7 +695,7 @@ impl ClearingLifecycleReplayBatchVerifier {
         Ok(Self {
             replay,
             pins,
-            frost_trust,
+            quorum_history,
             dispute_resolver,
             settlement_outcome_verifier: None,
         })
@@ -650,12 +727,16 @@ impl EconomicTransitionProofVerifier for ClearingLifecycleReplayBatchVerifier {
         current: &VerifiedEconomicStateView,
         batch: &EconomicStateBatchV1,
     ) -> Result<Vec<EconomicTransitionAuthorizationV1>, EconomicStateAnchorError> {
+        let history = self
+            .quorum_history
+            .as_deref()
+            .map(ClearingQuorumHistory::context);
         let authorization = verify_clearing_lifecycle_replay_with_outcome(
             current,
             batch,
             &self.replay,
             &self.pins,
-            self.frost_trust.as_deref(),
+            history.as_ref(),
             self.dispute_resolver.as_deref(),
             self.settlement_outcome_verifier.as_deref(),
         )
@@ -670,10 +751,10 @@ fn verify_proposal(
     signed_output: &SignedClearingRoundOutputV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
 ) -> Result<(), ClearingError> {
-    let trust = pins.clearing_trust(request.generated_at_unix_ms)?;
+    let trust = pins.clearing_trust()?.at_admission()?;
     let output = verify_signed_netting_round(request, &trust, signed_output)?;
     let output_manifest_digest = output.output_manifest.digest()?;
-    let authority_digest = signed_output.output_manifest.digest()?;
+    let authority_digest = statement_ref_hex(&signed_output.output_manifest)?;
     let ClearingRoundTransitionV1::Propose {
         output_manifest_digest: expected_output,
         authority_digest: expected_authority,
@@ -705,7 +786,7 @@ fn verify_dispatch_replay(
     let record: ClearingRoundLifecycleRecordV1 = decode_inline(source_round_head)?;
     record.validate()?;
     validate_round_head(source_round_head, &record)?;
-    let trust = pins.clearing_trust(replay.request.generated_at_unix_ms)?;
+    let trust = pins.clearing_trust()?.at_admission()?;
     let output = verify_signed_netting_round(&replay.request, &trust, &replay.signed_output)?;
     let signed_intent = replay.signed_intent()?;
     let intent = output
@@ -715,7 +796,7 @@ fn verify_dispatch_replay(
         .ok_or(ClearingError::AuthorityVerification)?;
     let round_core_digest = output.core.digest()?;
     let output_manifest_digest = output.output_manifest.digest()?;
-    let authority_digest = signed_intent.digest()?;
+    let authority_digest = statement_ref_hex(signed_intent)?;
     super::dispatch::verify_dispatch_slot_binding(
         source_round_head,
         signed_intent,
@@ -763,10 +844,10 @@ fn verify_reconciliation_replay(
 ) -> Result<EconomicEffectSlotV1, ClearingError> {
     replay.validate()?;
     let body = &replay.signed_reconciliation.body;
-    let output_trust = pins.clearing_trust(replay.request.generated_at_unix_ms)?;
+    let output_trust = pins.clearing_trust()?.at_admission()?;
     let output =
         verify_signed_netting_round(&replay.request, &output_trust, &replay.signed_output)?;
-    let reconciliation_trust = pins.clearing_trust(body.observed_at_unix_ms)?;
+    let reconciliation_trust = pins.clearing_trust()?;
     let signed_intent = replay.signed_intent()?;
     let intent = output
         .intents
@@ -784,7 +865,7 @@ fn verify_reconciliation_replay(
         &reconciliation_trust,
         outcome_verifier,
     )?;
-    let reconciliation_digest = replay.signed_reconciliation.digest()?;
+    let reconciliation_digest = statement_ref_hex(&replay.signed_reconciliation)?;
     let expected_transition = match body.observed_status {
         ClearingSettlementObservedStatusV1::Settled
         | ClearingSettlementObservedStatusV1::PermanentNoEffect => {
@@ -828,23 +909,24 @@ fn verify_satisfaction_replay(
 ) -> Result<(), ClearingError> {
     let body = &replay.signed_satisfaction.body;
     body.validate()?;
-    let output_trust = pins.clearing_trust(replay.request.generated_at_unix_ms)?;
+    let output_trust = pins.clearing_trust()?.at_admission()?;
     let output =
         verify_signed_netting_round(&replay.request, &output_trust, &replay.signed_output)?;
-    let trust = pins.clearing_trust(body.satisfied_at_unix_ms)?;
+    let trust = pins.clearing_trust()?;
     let record: ClearingRoundLifecycleRecordV1 = decode_inline(source_round_head)?;
     record.validate()?;
     validate_round_head(source_round_head, &record)?;
     satisfaction::validate_completed_intents(&record, &output)?;
-    let satisfaction_digest = replay.signed_satisfaction.digest()?;
+    let satisfaction_digest =
+        verified_subject(&replay.signed_satisfaction, &trust.obligation_authority_key)?
+            .body_ref()
+            .to_hex();
     let expected_transition = ClearingRoundTransitionV1::Satisfy {
         satisfaction_digest,
         authority_digest: body.authority_digest.clone(),
     };
-    if replay.signed_satisfaction.signer_key != trust.obligation_authority_key
-        || body.disposition_authority_id != trust.obligation_authority_id
+    if body.disposition_authority_id != trust.obligation_authority_id
         || body.disposition_authority_key_epoch != trust.obligation_key_epoch
-        || !replay.signed_satisfaction.verify_integrity_embedded_key()?
         || body.satisfied_at_unix_ms < source_round_head.trusted_clock_high_water
         || body.round_id != record.round_id
         || body.round_core_digest != record.round_core_digest
@@ -879,10 +961,10 @@ fn verify_zero_intent_reconciliation_replay(
 ) -> Result<(), ClearingError> {
     let body = &replay.signed_reconciliation.body;
     body.validate()?;
-    let output_trust = pins.clearing_trust(replay.request.generated_at_unix_ms)?;
+    let output_trust = pins.clearing_trust()?.at_admission()?;
     let output =
         verify_signed_netting_round(&replay.request, &output_trust, &replay.signed_output)?;
-    let trust = pins.clearing_trust(body.reconciled_at_unix_ms)?;
+    let trust = pins.clearing_trust()?;
     let record: ClearingRoundLifecycleRecordV1 = decode_inline(source_round_head)?;
     record.validate()?;
     validate_round_head(source_round_head, &record)?;
@@ -897,17 +979,18 @@ fn verify_zero_intent_reconciliation_replay(
             expected_lifecycle_fence: reservation.expected_lifecycle_fence,
         })
         .collect::<Vec<_>>();
-    let reconciliation_digest = replay.signed_reconciliation.digest()?;
+    let reconciliation_digest = verified_subject(
+        &replay.signed_reconciliation,
+        &trust.obligation_authority_key,
+    )?
+    .body_ref()
+    .to_hex();
     let expected_transition = ClearingRoundTransitionV1::Satisfy {
         satisfaction_digest: reconciliation_digest,
         authority_digest: body.authority_digest.clone(),
     };
-    if replay.signed_reconciliation.signer_key != trust.obligation_authority_key
-        || body.disposition_authority_id != trust.obligation_authority_id
+    if body.disposition_authority_id != trust.obligation_authority_id
         || body.disposition_authority_key_epoch != trust.obligation_key_epoch
-        || !replay
-            .signed_reconciliation
-            .verify_integrity_embedded_key()?
         || body.reconciled_at_unix_ms < source_round_head.trusted_clock_high_water
         || record.state != ClearingRoundLifecycleStateV1::Finalized
         || !record.intent_progress.is_empty()
@@ -970,7 +1053,13 @@ fn verify_acceptances_replay(
     pins: &ClearingLifecycleAuthorityPinsV1,
     resolver: &dyn ClearingDisputeWindowResolver,
 ) -> Result<VerifiedClearingParticipantAcceptancesV1, ClearingError> {
-    let trust = pins.clearing_trust(replay.verified_at_unix_ms)?;
+    let mut trust = pins.clearing_trust()?;
+    trust.trusted_time_unix_ms = pins
+        .acceptance_time_unix_ms
+        .ok_or(ClearingError::AuthorityVerification)?;
+    if replay.verified_at_unix_ms != trust.trusted_time_unix_ms {
+        return Err(ClearingError::AuthorityVerification);
+    }
     verify_clearing_participant_acceptances(
         &replay.request,
         &replay.signed_output,
@@ -992,6 +1081,8 @@ fn verify_begin_finalization(
     record.validate()?;
     validate_round_head(source_round_head, &record)?;
     if record.state() != ClearingRoundLifecycleStateV1::Proposed
+        || source_round_head.trusted_clock_high_water > acceptances.verified_at_unix_ms()
+        || proof.trusted_clock_high_water < acceptances.verified_at_unix_ms()
         || record.round_id() != acceptances.round_id()
         || record.round_core_digest() != acceptances.round_core_digest()
         || record.output_manifest_digest() != Some(acceptances.output_manifest_digest())
@@ -1007,30 +1098,12 @@ fn verify_begin_finalization(
     Ok(())
 }
 
-struct ReplayHistoricalRosterResolver<'a> {
-    roster: &'a FrostRosterV1,
-}
-
-impl FrostHistoricalRosterResolver for ReplayHistoricalRosterResolver<'_> {
-    fn resolve_historical_roster(
-        &self,
-        roster_digest: &str,
-        key_epoch: u64,
-        _issued_at: u64,
-    ) -> Result<Option<FrostRosterV1>, FrostRosterResolutionError> {
-        Ok(
-            (self.roster.roster_digest == roster_digest && self.roster.key_epoch == key_epoch)
-                .then(|| self.roster.clone()),
-        )
-    }
-}
-
 fn verify_finalization_replay(
     source_round_head: &EconomicResourceHeadV1,
     proof: &ClearingRoundTransitionProofV1,
     replay: &ClearingFinalizationReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
     dispute_resolver: Option<&dyn ClearingDisputeWindowResolver>,
 ) -> Result<EconomicTransitionAuthorizationV1, ClearingError> {
     let dispute_resolver = dispute_resolver.ok_or(ClearingError::AuthorityVerification)?;
@@ -1041,32 +1114,50 @@ fn verify_finalization_replay(
         &replay.begin_finalization_proof,
         &acceptances,
     )?;
-    let frost_trust = frost_trust.ok_or(ClearingError::AuthorityVerification)?;
-    let frost = verify_historical_completed_authorization(
-        &replay.frost_authorization,
+    let history = quorum_history.ok_or(ClearingError::AuthorityVerification)?;
+    let clearing_trust = pins.clearing_trust()?;
+    let completed_at_unix_ms = pins
+        .quorum_completion_time_unix_ms
+        .ok_or(ClearingError::AuthorityVerification)?;
+    if quorum_millis(replay.completed_slot.body.clock_high_water)? != completed_at_unix_ms
+        || replay.completed_authorization_blob.is_empty()
+        || replay.completed_authorization_blob.len() > 4 * 1024 * 1024
+        || replay.completed_slot_inclusion.audit_path.len() > usize::BITS as usize
+    {
+        return Err(ClearingError::AuthorityVerification);
+    }
+    // These are untrusted inputs. The federation verifier checks both signed
+    // checkpoints, the exact stored certificate and the sealed log position.
+    let completed = QuorumAnchoredSlot {
+        checkpoint: replay.completed_slot.clone(),
+        bound: Some(replay.bound_slot.clone()),
+        authorization_blob: Some(replay.completed_authorization_blob.clone()),
+        inclusion: Some(QuorumLogInclusion {
+            proof: replay.completed_slot_inclusion.clone(),
+            leaf_kind: QuorumLogLeafKind::CompletedSlot,
+        }),
+    };
+    let quorum = verify_historical_completed_authorization(
+        &replay.quorum_authorization,
         &replay.bound_slot,
-        &replay.completed_slot,
-        &ReplayHistoricalRosterResolver {
-            roster: &replay.historical_roster,
-        },
-        frost_trust,
+        &completed,
+        history,
     )
     .map_err(|_| ClearingError::AuthorityVerification)?;
-    let clearing_trust = pins.clearing_trust(frost.completed_at())?;
-    let finalization = verify_historical_clearing_round_finalization(
+    let transition = verify_historical_clearing_round_finalization(
         source_round_head,
         &acceptances,
         &replay.signed_finalization,
-        &frost,
+        &quorum,
+        completed_at_unix_ms,
         &clearing_trust,
     )?;
-    let transition = finalization.finalize_transition();
     if proof.transition != transition {
         return Err(ClearingError::AuthorityVerification);
     }
     match transition {
-        ClearingRoundTransitionV1::Finalize { frost, .. } => {
-            Ok(EconomicTransitionAuthorizationV1::NOfM { frost })
+        ClearingRoundTransitionV1::Finalize { quorum, .. } => {
+            Ok(EconomicTransitionAuthorizationV1::NOfM { quorum })
         }
         _ => Err(ClearingError::IllegalLifecycleTransition),
     }
@@ -1083,6 +1174,9 @@ fn verify_begin_finalization_lineage(
     record.validate()?;
     validate_round_head(source_round_head, &record)?;
     if record.state() != ClearingRoundLifecycleStateV1::Finalizing
+        || begin_finalization_proof.trusted_clock_high_water
+            != source_round_head.trusted_clock_high_water
+        || begin_finalization_proof.trusted_clock_high_water < acceptances.verified_at_unix_ms()
         || record.round_id() != acceptances.round_id()
         || record.round_core_digest() != acceptances.round_core_digest()
         || record.output_manifest_digest() != Some(acceptances.output_manifest_digest())
@@ -1114,12 +1208,14 @@ fn verify_abort_replay(
     preabort_round_head: &EconomicResourceHeadV1,
     replay: &ClearingAbortReplayV1,
     pins: &ClearingLifecycleAuthorityPinsV1,
-    frost_trust: Option<&FrostArtifactTrustStore>,
+    quorum_history: Option<&QuorumHistoryContext<'_>>,
 ) -> Result<VerifiedClearingRoundAbortV1, ClearingError> {
-    let authorized_at = replay.abort.body.authorized_at_unix_ms;
-    let clearing_trust = pins.clearing_trust(authorized_at)?;
-    let zero_dispatch_trust =
-        pins.zero_dispatch_trust(&replay.zero_dispatch_proof, authorized_at)?;
+    let mut clearing_trust = pins.clearing_trust()?;
+    let zero_dispatch_trust = pins.zero_dispatch_trust()?;
+    clearing_trust.trusted_time_unix_ms = zero_dispatch_trust.trusted_time_unix_ms;
+    if replay.abort.body.authorized_at_unix_ms != clearing_trust.trusted_time_unix_ms {
+        return Err(ClearingError::AuthorityVerification);
+    }
     let zero_dispatch = verify_clearing_zero_dispatch_proof(
         preabort_round_head,
         &replay.request,
@@ -1130,12 +1226,50 @@ fn verify_abort_replay(
     )?;
     match &replay.finalization_burn {
         Some(burn) => {
-            let trust = frost_trust.ok_or(ClearingError::AuthorityVerification)?;
-            let burned = verify_burned_frost_authorization_slot(
+            let history = quorum_history.ok_or(ClearingError::AuthorityVerification)?;
+            let body = &burn.authorization_body;
+            body.validate_action_preimage(&burn.finalization.body.quorum_action_preimage()?)
+                .map_err(|_| ClearingError::AuthorityVerification)?;
+            if body.scope_id != pins.governance_scope_id
+                || quorum_millis(body.issued_at)? < burn.finalization.body.finalized_at_unix_ms
+            {
+                return Err(ClearingError::AuthorityVerification);
+            }
+            // Burned slots have no completed leaf. Verify the independently
+            // resolved roster against sealed history before its bound slot.
+            let roster = verify_roster_chain(
+                &body.roster_digest,
+                history.resolver,
+                history.log,
+                history.trust,
+                &mut VerifiedRosterCache::new(),
+            )
+            .map_err(|_| ClearingError::AuthorityVerification)?;
+            let roster = roster.roster();
+            let size = quorum_registration(body.domain).size;
+            if roster.roster_digest != body.roster_digest
+                || roster.key_epoch != body.key_epoch
+                || roster.scope_id != body.scope_id
+                || roster.authority_scope != body.quorum_scope
+                || !roster.allowed_domains.contains(&body.domain)
+                || roster.threshold != size.threshold()
+                || roster.members.len() != usize::from(size.members())
+                || !roster.is_current_at(body.issued_at)
+            {
+                return Err(ClearingError::AuthorityVerification);
+            }
+            let terminal = QuorumAnchoredSlot {
+                checkpoint: burn.burned_slot.clone(),
+                bound: Some(burn.bound_slot.clone()),
+                authorization_blob: None,
+                inclusion: None,
+            };
+            let burned = verify_burned_quorum_authorization_slot(
+                body,
                 &burn.bound_slot,
-                &burn.burned_slot,
-                trust,
-                authorized_at,
+                &terminal,
+                history.trust,
+                quorum_seconds(clearing_trust.trusted_time_unix_ms)?,
             )
             .map_err(|_| ClearingError::AuthorityVerification)?;
             verify_clearing_round_abort(
@@ -1156,5 +1290,90 @@ fn verify_abort_replay(
             None,
             &clearing_trust,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core_types::crypto::Keypair;
+
+    fn pins() -> Result<ClearingLifecycleAuthorityPinsV1, Box<dyn std::error::Error>> {
+        Ok(ClearingLifecycleAuthorityPinsV1 {
+            governance_scope_id: "governance-A".into(),
+            participant_keys: KeySet::from_untrusted_keys([Keypair::generate().public_key()])?,
+            admission_time_unix_ms: 1_000,
+            trusted_time_unix_ms: 12_345,
+            acceptance_time_unix_ms: None,
+            quorum_completion_time_unix_ms: None,
+            abort_time_unix_ms: None,
+            admission_checkpoint: None,
+            clearing_authority_id: "clearing-A".into(),
+            clearing_authority_key: Keypair::generate().public_key(),
+            clearing_authority_key_epoch: 1,
+            participant_authority_id: "participants-A".into(),
+            participant_authority_key: Keypair::generate().public_key(),
+            participant_key_epoch: 1,
+            obligation_authority_id: "obligations-A".into(),
+            obligation_authority_key: Keypair::generate().public_key(),
+            obligation_key_epoch: 1,
+            zero_dispatch_authority_id: "no-dispatch-A".into(),
+            zero_dispatch_authority_key: Keypair::generate().public_key(),
+            zero_dispatch_authority_key_epoch: 1,
+            admission_store_id: "store-A".into(),
+        })
+    }
+
+    #[test]
+    fn clearing_replay_requires_pinned_abort_time_and_admission_commit(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut pins = pins()?;
+        pins.validate()?;
+        assert!(pins.zero_dispatch_trust().is_err());
+        pins.abort_time_unix_ms = Some(2_000);
+        assert!(pins.zero_dispatch_trust().is_err());
+        pins.admission_checkpoint = Some((7, "ab".repeat(32)));
+        let trust = pins.zero_dispatch_trust()?;
+        assert_eq!(trust.admission_commit_sequence, 7);
+        assert_eq!(trust.admission_commit_digest, "ab".repeat(32));
+        assert_eq!(trust.trusted_time_unix_ms, 2_000);
+        pins.abort_time_unix_ms = None;
+        assert!(pins.zero_dispatch_trust().is_err());
+        pins.admission_checkpoint = Some((7, "AB".repeat(32)));
+        assert!(pins.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_replay_pins_reject_reversed_clocks_empty_keys_and_wrong_scope(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut pins = pins()?;
+        pins.acceptance_time_unix_ms = Some(8_500);
+        pins.quorum_completion_time_unix_ms = Some(12_000);
+        pins.validate()?;
+        let trust = pins.clearing_trust()?;
+        assert_eq!(trust.at_admission()?.trusted_time_unix_ms, 1_000);
+        assert_eq!(trust.trusted_time_unix_ms, 12_345);
+        let mut later = trust.clone();
+        later.trusted_time_unix_ms += 1;
+        assert_eq!(later.at_admission()?, trust.at_admission()?);
+        later.obligation_authority_key = Keypair::generate().public_key();
+        assert_ne!(later.at_admission()?, trust.at_admission()?);
+        later = trust.clone();
+        later.participant_keys = KeySet::from_untrusted_keys([Keypair::generate().public_key()])?;
+        assert_ne!(later.at_admission()?, trust.at_admission()?);
+        trust.require_scope("governance-A")?;
+        assert!(trust.require_scope("governance-B").is_err());
+        for time in [0, 999, 8_000, 12_001, 13_000] {
+            pins.quorum_completion_time_unix_ms = Some(time);
+            assert!(pins.validate().is_err());
+        }
+        pins.quorum_completion_time_unix_ms = None;
+        pins.acceptance_time_unix_ms = Some(999);
+        assert!(pins.validate().is_err());
+        pins.acceptance_time_unix_ms = None;
+        pins.participant_keys = KeySet::default();
+        assert!(pins.validate().is_err());
+        Ok(())
     }
 }

@@ -186,8 +186,7 @@ pub fn prepare_clearing_zero_intent_reconciliation(
     {
         return Err(ClearingError::IllegalLifecycleTransition);
     }
-    let mut output_trust = trust.clone();
-    output_trust.trusted_time_unix_ms = request.generated_at_unix_ms;
+    let output_trust = trust.at_admission()?;
     let output = verify_signed_netting_round(request, &output_trust, signed_output)?;
     let output_manifest_digest = output.output_manifest.digest()?;
     if !output.intents.is_empty()
@@ -266,17 +265,19 @@ pub fn compose_clearing_zero_intent_reconciliation_transition(
         body.authority_digest.clone(),
         body.reconciled_at_unix_ms,
     )?;
-    if expected != *body
-        || signed_reconciliation.signer_key != trust.obligation_authority_key
-        || !signed_reconciliation.verify_integrity_embedded_key()?
-    {
+    if expected != *body {
         return Err(ClearingError::AuthorityVerification);
     }
     compose_zero_intent_lifecycle_transition(
         current_round_head,
         reservations,
         ClearingRoundTransitionV1::Satisfy {
-            satisfaction_digest: signed_reconciliation.digest()?,
+            satisfaction_digest: verified_subject(
+                signed_reconciliation,
+                &trust.obligation_authority_key,
+            )?
+            .body_ref()
+            .to_hex(),
             authority_digest: body.authority_digest.clone(),
         },
         body.reconciled_at_unix_ms,

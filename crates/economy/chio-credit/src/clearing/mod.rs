@@ -1,6 +1,12 @@
-use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes};
+use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
+use chio_core_types::crypto::{
+    ensure_schema_role, sha256_hex, AuthorityRole, KeyId, KeySet, PublicKey, RoleKeyResolver,
+    RoleSigner, Signer,
+};
+use chio_core_types::receipt::lineage::{
+    SignedExportEnvelope, SignedExportPayload, VerifiedExport,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::obligation::{
@@ -55,110 +61,137 @@ pub(super) const INTENT_ROOT_DOMAIN: &[u8] = b"chio.clearing.intent-root.v1\0";
 pub(super) const TRANSFORMATION_ROOT_DOMAIN: &[u8] = b"chio.clearing.transformation-root.v1\0";
 pub(super) const INTENT_ID_DOMAIN: &[u8] = b"chio.clearing.intent.id.v1\0";
 pub(super) const DISPATCH_KEY_DOMAIN: &[u8] = b"chio.clearing.dispatch-key.v1\0";
-pub(super) const SIGNED_ENVELOPE_DIGEST_DOMAIN: &[u8] =
-    b"chio.clearing.signed-envelope.digest.v1\0";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SignedClearingEnvelopeV1<T> {
-    pub body: T,
-    pub signer_key: PublicKey,
-    pub signature: Signature,
-}
+pub type SignedClearingEnvelopeV1<T> = SignedExportEnvelope<T>;
 
-/// A clearing body a [`SignedClearingEnvelopeV1`] signs, with its
-/// signing-wrapper schema id.
-pub trait ClearingPayload: Serialize {
-    const SCHEMA_ID: &'static str;
-}
+// Restrict resolution to the operator pin selected for this exact statement.
+// Other Subject keys enrolled for this round cannot substitute for it.
+struct SubjectPin<'a>(&'a PublicKey);
 
-impl<T> SignedClearingEnvelopeV1<T>
-where
-    T: ClearingPayload + Clone,
-{
-    pub fn sign(body: T, keypair: &Keypair) -> Result<Self, ClearingError> {
-        let signature = CanonicalBytes::from_serializable(&body)
-            .and_then(|canonical| keypair.sign_wrapped(T::SCHEMA_ID, &canonical))
-            .map_err(|error| ClearingError::Canonicalization(error.to_string()))?;
-        Ok(Self {
-            body,
-            signer_key: keypair.public_key(),
-            signature,
-        })
-    }
-
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool, ClearingError> {
-        match verify_wrapped(&self.signer_key, T::SCHEMA_ID, &self.body, &self.signature) {
-            Ok(()) => Ok(true),
-            Err(chio_core_types::Error::SignatureRejected) => Ok(false),
-            Err(_) => Err(ClearingError::AuthorityVerification),
-        }
-    }
-
-    pub fn digest(&self) -> Result<String, ClearingError> {
-        domain_digest(SIGNED_ENVELOPE_DIGEST_DOMAIN, self)
+impl RoleKeyResolver for SubjectPin<'_> {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        (role == AuthorityRole::Subject && *id == self.0.id()).then(|| self.0.clone())
     }
 }
 
-impl ClearingPayload for ClearingParticipantSnapshotBodyV1 {
+fn sign_subject<T: SignedExportPayload + Clone>(
+    body: T,
+    signer: &RoleSigner,
+    pinned: &PublicKey,
+) -> Result<SignedClearingEnvelopeV1<T>, ClearingError> {
+    ensure_schema_role(T::SCHEMA_ID, AuthorityRole::Subject)
+        .map_err(|_| ClearingError::AuthorityVerification)?;
+    if signer.role() != AuthorityRole::Subject
+        || signer
+            .public_key()
+            .map_err(|_| ClearingError::AuthorityVerification)?
+            .as_bytes()
+            != pinned.as_bytes()
+    {
+        return Err(ClearingError::AuthorityVerification);
+    }
+    let signed = SignedExportEnvelope::sign(body, signer)
+        .map_err(|_| ClearingError::AuthorityVerification)?;
+    if signed.signer != pinned.id() {
+        return Err(ClearingError::AuthorityVerification);
+    }
+    Ok(signed)
+}
+
+fn verified_subject<T: SignedExportPayload + Clone>(
+    envelope: &SignedClearingEnvelopeV1<T>,
+    pinned: &PublicKey,
+) -> Result<VerifiedExport<T>, ClearingError> {
+    ensure_schema_role(T::SCHEMA_ID, AuthorityRole::Subject)
+        .map_err(|_| ClearingError::AuthorityVerification)?;
+    envelope
+        .clone()
+        .verify(&SubjectPin(pinned))
+        .map_err(|_| ClearingError::AuthorityVerification)
+}
+
+// Only called after authenticating the snapshot that names the participant ID.
+fn verified_participant<T: SignedExportPayload + Clone>(
+    envelope: &SignedClearingEnvelopeV1<T>,
+    participant: &ClearingParticipantBindingV1,
+    keys: &KeySet,
+) -> Result<VerifiedExport<T>, ClearingError> {
+    ensure_schema_role(T::SCHEMA_ID, AuthorityRole::Subject)
+        .map_err(|_| ClearingError::AuthorityVerification)?;
+    envelope
+        .clone()
+        .verify_as(&participant.acknowledgement_key, keys)
+        .map_err(|_| ClearingError::AuthorityVerification)
+}
+
+// A structural projection, including the schema and signer but excluding the
+// hedged signature. Authorization always requires a separately verified export.
+fn statement_ref_hex<T: SignedExportPayload + Clone>(
+    envelope: &SignedClearingEnvelopeV1<T>,
+) -> Result<String, ClearingError> {
+    envelope
+        .body_ref()
+        .map(|reference| reference.to_hex())
+        .map_err(|error| ClearingError::Canonicalization(error.to_string()))
+}
+
+impl SignedExportPayload for ClearingParticipantSnapshotBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_PARTICIPANT_SNAPSHOT_SCHEMA;
 }
 
-impl ClearingPayload for ClearingParticipantSnapshotAcknowledgementBodyV1 {
+impl SignedExportPayload for ClearingParticipantSnapshotAcknowledgementBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_PARTICIPANT_SNAPSHOT_ACKNOWLEDGEMENT_SCHEMA;
 }
 
-impl ClearingPayload for ClearingInputManifestBodyV1 {
+impl SignedExportPayload for ClearingInputManifestBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_INPUT_MANIFEST_SCHEMA;
 }
 
-impl ClearingPayload for NettingRoundCoreV1 {
+impl SignedExportPayload for NettingRoundCoreV1 {
     const SCHEMA_ID: &'static str = CLEARING_ROUND_CORE_SCHEMA;
 }
 
-impl ClearingPayload for ClearingParticipantStatementV1 {
+impl SignedExportPayload for ClearingParticipantStatementV1 {
     const SCHEMA_ID: &'static str = CLEARING_PARTICIPANT_STATEMENT_SCHEMA;
 }
 
-impl ClearingPayload for ClearingSettlementIntentV1 {
+impl SignedExportPayload for ClearingSettlementIntentV1 {
     const SCHEMA_ID: &'static str = CLEARING_SETTLEMENT_INTENT_SCHEMA;
 }
 
-impl ClearingPayload for ClearingAtomTransformationV1 {
+impl SignedExportPayload for ClearingAtomTransformationV1 {
     const SCHEMA_ID: &'static str = CLEARING_TRANSFORMATION_SCHEMA;
 }
 
-impl ClearingPayload for ClearingOutputManifestV1 {
+impl SignedExportPayload for ClearingOutputManifestV1 {
     const SCHEMA_ID: &'static str = CLEARING_OUTPUT_MANIFEST_SCHEMA;
 }
 
-impl ClearingPayload for ClearingParticipantAcceptanceBodyV1 {
+impl SignedExportPayload for ClearingParticipantAcceptanceBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_PARTICIPANT_ACCEPTANCE_SCHEMA;
 }
 
-impl ClearingPayload for ClearingRoundFinalizationBodyV1 {
+impl SignedExportPayload for ClearingRoundFinalizationBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_ROUND_FINALIZATION_SCHEMA;
 }
 
-impl ClearingPayload for ClearingZeroDispatchProofBodyV1 {
+impl SignedExportPayload for ClearingZeroDispatchProofBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_ZERO_DISPATCH_PROOF_SCHEMA;
 }
 
-impl ClearingPayload for ClearingRoundAbortBodyV1 {
+impl SignedExportPayload for ClearingRoundAbortBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_ROUND_ABORT_SCHEMA;
 }
 
-impl ClearingPayload for ClearingRoundSatisfactionBodyV1 {
+impl SignedExportPayload for ClearingRoundSatisfactionBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_ROUND_SATISFACTION_SCHEMA;
 }
 
-impl ClearingPayload for ClearingSettlementReconciliationBodyV1 {
+impl SignedExportPayload for ClearingSettlementReconciliationBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA;
 }
 
-impl ClearingPayload for ClearingZeroIntentReconciliationBodyV1 {
+impl SignedExportPayload for ClearingZeroIntentReconciliationBodyV1 {
     const SCHEMA_ID: &'static str = CLEARING_ZERO_INTENT_RECONCILIATION_SCHEMA;
 }
 
@@ -190,6 +223,10 @@ pub enum ClearingError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearingAuthorityTrustV1 {
+    pub governance_scope_id: String,
+    pub participant_keys: KeySet,
+    /// The independent original admission clock, preserved across later phases.
+    pub admission_time_unix_ms: u64,
     pub clearing_authority_id: String,
     pub clearing_authority_key: PublicKey,
     pub clearing_authority_key_epoch: u64,
@@ -203,7 +240,29 @@ pub struct ClearingAuthorityTrustV1 {
 }
 
 impl ClearingAuthorityTrustV1 {
+    fn at_admission(&self) -> Result<Self, ClearingError> {
+        self.validate()?;
+        Ok(Self {
+            trusted_time_unix_ms: self.admission_time_unix_ms,
+            ..self.clone()
+        })
+    }
+
+    fn require_scope(&self, scope: &str) -> Result<(), ClearingError> {
+        if scope != self.governance_scope_id {
+            return Err(ClearingError::AuthorityVerification);
+        }
+        Ok(())
+    }
+
     pub(super) fn validate(&self) -> Result<(), ClearingError> {
+        validate_text("governance_scope_id", &self.governance_scope_id)?;
+        validate_positive("admission_time_unix_ms", self.admission_time_unix_ms)?;
+        if self.admission_time_unix_ms > self.trusted_time_unix_ms
+            || self.participant_keys.is_empty()
+        {
+            return Err(ClearingError::AuthorityVerification);
+        }
         validate_text("clearing_authority_id", &self.clearing_authority_id)?;
         validate_positive(
             "clearing_authority_key_epoch",
@@ -223,7 +282,7 @@ pub struct ClearingParticipantBindingV1 {
     pub participant_id: String,
     pub identities: Vec<String>,
     pub settlement_destination: String,
-    pub acknowledgement_key: PublicKey,
+    pub acknowledgement_key: KeyId,
     pub acknowledgement_key_epoch: u64,
 }
 
@@ -521,6 +580,23 @@ pub(super) fn validate_digest(field: &'static str, value: &str) -> Result<(), Cl
     }
 }
 
+// Quorum slots use whole seconds. Truncation is only valid for checking a
+// trusted instant against a half-open interval with whole-second endpoints.
+fn quorum_seconds(unix_ms: u64) -> Result<u64, ClearingError> {
+    validate_positive("trusted_time_unix_ms", unix_ms)?;
+    let seconds = unix_ms / 1000;
+    validate_positive("quorum_time", seconds)?;
+    Ok(seconds)
+}
+
+fn quorum_millis(seconds: u64) -> Result<u64, ClearingError> {
+    let unix_ms = seconds
+        .checked_mul(1000)
+        .ok_or(ClearingError::ArithmeticOverflow)?;
+    validate_positive("quorum_time_unix_ms", unix_ms)?;
+    Ok(unix_ms)
+}
+
 pub(super) fn validate_positive(field: &'static str, value: u64) -> Result<(), ClearingError> {
     if value == 0 || value > I_JSON_MAX_SAFE_INTEGER {
         Err(ClearingError::InvalidField(field))
@@ -552,5 +628,134 @@ pub(super) fn checked_count(value: usize) -> Result<u64, ClearingError> {
         Err(ClearingError::ArithmeticOverflow)
     } else {
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core_types::crypto::Keypair;
+    use std::sync::Arc;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn acceptance() -> ClearingParticipantAcceptanceBodyV1 {
+        ClearingParticipantAcceptanceBodyV1 {
+            schema: CLEARING_PARTICIPANT_ACCEPTANCE_SCHEMA.into(),
+            round_id: "round-A".into(),
+            round_core_digest: "01".repeat(32),
+            output_manifest_digest: "02".repeat(32),
+            participant_statement_digest: "03".repeat(32),
+            participant_id: "participant-A".into(),
+            key_epoch: 1,
+            accepted_at_unix_ms: 10_000,
+            expires_at_unix_ms: 20_000,
+        }
+    }
+
+    #[test]
+    fn clearing_statement_ref_is_stable_for_one_signer_and_rejects_substitution() -> TestResult {
+        let owner = Arc::new(Keypair::generate());
+        let other = Arc::new(Keypair::generate());
+        let key = owner.public_key();
+        let foreign = other.public_key();
+        let signer = RoleSigner::new(AuthorityRole::Subject, owner.clone());
+        let first = sign_subject(acceptance(), &signer, &key)?;
+        let second = sign_subject(acceptance(), &signer, &key)?;
+        let expected = verified_subject(&first, &key)?.body_ref();
+        assert_eq!(expected, verified_subject(&second, &key)?.body_ref());
+        assert_eq!(expected.to_hex(), statement_ref_hex(&first)?);
+        assert!(verified_subject(&first, &foreign).is_err());
+        assert!(sign_subject(acceptance(), &signer, &foreign).is_err());
+        let wrong_role = RoleSigner::new(AuthorityRole::Capability, owner);
+        assert!(sign_subject(acceptance(), &wrong_role, &key).is_err());
+        let alternate = RoleSigner::new(AuthorityRole::Subject, other);
+        let mut substituted = sign_subject(acceptance(), &alternate, &foreign)?;
+        assert_ne!(
+            expected,
+            verified_subject(&substituted, &foreign)?.body_ref()
+        );
+        substituted.signer = key.id();
+        // A structural reference alone does not authenticate the export.
+        assert_eq!(statement_ref_hex(&substituted)?, expected.to_hex());
+        assert!(verified_subject(&substituted, &key).is_err());
+        let mut legacy = serde_json::to_value(&first)?;
+        legacy
+            .as_object_mut()
+            .ok_or("export must be an object")?
+            .insert("signerKey".into(), serde_json::Value::Null);
+        assert!(serde_json::from_value::<SignedClearingParticipantAcceptanceV1>(legacy).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_participant_requires_both_authenticated_id_and_matching_key() -> TestResult {
+        let issuer = Arc::new(Keypair::generate());
+        let participant = Arc::new(Keypair::generate());
+        let alternate = Arc::new(Keypair::generate());
+        let issuing_key = issuer.public_key();
+        let principal = participant.public_key();
+        let alternate_key = alternate.public_key();
+        let snapshot = ClearingParticipantSnapshotBodyV1 {
+            schema: CLEARING_PARTICIPANT_SNAPSHOT_SCHEMA.into(),
+            authority_id: "registry".into(),
+            key_epoch: 1,
+            algorithm_version: CLEARING_ALGORITHM_V1.into(),
+            valid_from_unix_ms: 1_000,
+            expires_at_unix_ms: 30_000,
+            participants: vec![ClearingParticipantBindingV1 {
+                participant_id: acceptance().participant_id,
+                identities: vec!["account-A".into()],
+                settlement_destination: "destination-A".into(),
+                acknowledgement_key: principal.id(),
+                acknowledgement_key_epoch: 1,
+            }],
+        };
+        let snapshot = sign_subject(
+            snapshot,
+            &RoleSigner::new(AuthorityRole::Subject, issuer),
+            &issuing_key,
+        )?;
+        let authenticated = verified_subject(&snapshot, &issuing_key)?.into_body();
+        let binding = authenticated
+            .participants
+            .first()
+            .ok_or("missing participant")?;
+        let keys = KeySet::from_untrusted_keys([principal.clone(), alternate_key.clone()])?;
+        let signed = sign_subject(
+            acceptance(),
+            &RoleSigner::new(AuthorityRole::Subject, participant),
+            &principal,
+        )?;
+        let other = sign_subject(
+            acceptance(),
+            &RoleSigner::new(AuthorityRole::Subject, alternate),
+            &alternate_key,
+        )?;
+        assert_eq!(
+            verified_participant(&signed, binding, &keys)?.signer(),
+            &principal.id()
+        );
+        assert!(verified_participant(&signed, binding, &KeySet::default()).is_err());
+        assert!(verified_participant(&other, binding, &keys).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_quorum_clock_checks_overflow_and_half_open_seconds() -> TestResult {
+        assert_eq!(quorum_millis(10)?, 10_000);
+        assert_eq!(quorum_seconds(9_999)?, 9);
+        assert_eq!(quorum_seconds(10_000)?, 10);
+        assert_eq!(quorum_seconds(10_999)?, 10);
+        assert_eq!(quorum_seconds(11_000)?, 11);
+        assert!(quorum_seconds(0).is_err());
+        assert!(quorum_seconds(I_JSON_MAX_SAFE_INTEGER + 1).is_err());
+        assert!(quorum_millis(0).is_err());
+        assert!(quorum_millis(I_JSON_MAX_SAFE_INTEGER / 1000 + 1).is_err());
+        assert!(matches!(
+            quorum_millis(u64::MAX),
+            Err(ClearingError::ArithmeticOverflow)
+        ));
+        Ok(())
     }
 }

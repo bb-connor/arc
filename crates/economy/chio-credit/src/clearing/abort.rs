@@ -1,8 +1,8 @@
 use super::*;
 use chio_core_types::economic_continuity::EconomicResourceHeadV1;
-use chio_federation::frost::{
-    frost_action_registration, FrostAuthorizationDomain, FrostAuthorizationSlotState,
-    VerifiedBurnedFrostAuthorizationSlot,
+use chio_federation::quorum_cert::{
+    quorum_registration, QuorumAuthorizationDomain, QuorumSlotState,
+    VerifiedBurnedQuorumAuthorizationSlot,
 };
 
 const ZERO_DISPATCH_STATUS_ROOT_DOMAIN: &[u8] = b"chio.clearing.zero-dispatch-status-root.v1\0";
@@ -193,6 +193,7 @@ pub type SignedClearingZeroDispatchProofV1 =
 
 #[derive(Debug, Clone)]
 pub struct VerifiedClearingZeroDispatchProofV1 {
+    admission_trust: ClearingAuthorityTrustV1,
     proof_digest: String,
     round_id: String,
     round_core_digest: String,
@@ -241,7 +242,7 @@ pub struct ClearingRoundAbortBodyV1 {
     pub zero_dispatch_proof_digest: String,
     pub authority_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frost_burn_checkpoint_digest: Option<String>,
+    pub quorum_burn_checkpoint_digest: Option<String>,
     pub disposition_authority_id: String,
     pub disposition_authority_key_epoch: u64,
     pub authorized_at_unix_ms: u64,
@@ -280,8 +281,8 @@ impl ClearingRoundAbortBodyV1 {
         )?;
         validate_digest("abort_authority_digest", &self.authority_digest)?;
         validate_optional_digest(
-            "frost_burn_checkpoint_digest",
-            self.frost_burn_checkpoint_digest.as_deref(),
+            "quorum_burn_checkpoint_digest",
+            self.quorum_burn_checkpoint_digest.as_deref(),
         )?;
         validate_text("disposition_authority_id", &self.disposition_authority_id)?;
         validate_positive(
@@ -309,14 +310,14 @@ pub type SignedClearingRoundAbortV1 = SignedClearingEnvelopeV1<ClearingRoundAbor
 #[derive(Clone, Copy)]
 pub struct ClearingFinalizationBurnEvidenceV1<'a> {
     finalization: &'a SignedClearingRoundFinalizationV1,
-    burned_slot: &'a VerifiedBurnedFrostAuthorizationSlot,
+    burned_slot: &'a VerifiedBurnedQuorumAuthorizationSlot,
 }
 
 impl<'a> ClearingFinalizationBurnEvidenceV1<'a> {
     #[must_use]
     pub const fn new(
         finalization: &'a SignedClearingRoundFinalizationV1,
-        burned_slot: &'a VerifiedBurnedFrostAuthorizationSlot,
+        burned_slot: &'a VerifiedBurnedQuorumAuthorizationSlot,
     ) -> Self {
         Self {
             finalization,
@@ -330,7 +331,7 @@ pub struct VerifiedClearingRoundAbortV1 {
     abort_digest: String,
     zero_dispatch_proof_digest: String,
     authority_digest: String,
-    frost_burn_checkpoint_digest: Option<String>,
+    quorum_burn_checkpoint_digest: Option<String>,
     source_lifecycle_head_digest: String,
     source_lifecycle_version: u64,
     source_lifecycle_fence: u64,
@@ -349,7 +350,7 @@ impl VerifiedClearingRoundAbortV1 {
             abort_digest: self.abort_digest.clone(),
             zero_dispatch_proof_digest: self.zero_dispatch_proof_digest.clone(),
             authority_digest: self.authority_digest.clone(),
-            frost_burn_checkpoint_digest: self.frost_burn_checkpoint_digest.clone(),
+            quorum_burn_checkpoint_digest: self.quorum_burn_checkpoint_digest.clone(),
         }
     }
 
@@ -383,6 +384,7 @@ impl VerifiedClearingRoundAbortV1 {
             || aborting_head.predecessor_digest.as_deref()
                 != Some(self.source_lifecycle_head_digest.as_str())
             || aborting_head.trusted_clock_high_water < self.authorized_at_unix_ms
+            || begin_abort_proof.trusted_clock_high_water != aborting_head.trusted_clock_high_water
             || begin_abort_proof.source_round_head_digest != self.source_lifecycle_head_digest
             || begin_abort_proof.source_round_version != self.source_lifecycle_version
             || begin_abort_proof.source_round_fence != self.source_lifecycle_fence
@@ -447,7 +449,7 @@ pub fn prepare_clearing_zero_dispatch_proof(
 pub fn sign_clearing_zero_dispatch_proof(
     body: ClearingZeroDispatchProofBodyV1,
     trust: &ClearingZeroDispatchTrustV1,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedClearingZeroDispatchProofV1, ClearingError> {
     trust.validate()?;
     body.validate()?;
@@ -458,11 +460,10 @@ pub fn sign_clearing_zero_dispatch_proof(
         || body.admission_commit_digest != trust.admission_commit_digest
         || body.issued_at_unix_ms > trust.trusted_time_unix_ms
         || trust.trusted_time_unix_ms >= body.expires_at_unix_ms
-        || signer.public_key() != trust.authority_key
     {
         return Err(ClearingError::AuthorityVerification);
     }
-    SignedClearingZeroDispatchProofV1::sign(body, signer)
+    sign_subject(body, signer, &trust.authority_key)
 }
 
 pub fn verify_clearing_zero_dispatch_proof(
@@ -493,16 +494,17 @@ pub fn verify_clearing_zero_dispatch_proof(
         || body.admission_store_id != proof_trust.admission_store_id
         || body.admission_commit_sequence != proof_trust.admission_commit_sequence
         || body.admission_commit_digest != proof_trust.admission_commit_digest
-        || signed_proof.signer_key != proof_trust.authority_key
         || body.issued_at_unix_ms < current_round_head.trusted_clock_high_water
         || body.issued_at_unix_ms > proof_trust.trusted_time_unix_ms
         || proof_trust.trusted_time_unix_ms >= body.expires_at_unix_ms
-        || !signed_proof.verify_integrity_embedded_key()?
     {
         return Err(ClearingError::AuthorityVerification);
     }
     Ok(VerifiedClearingZeroDispatchProofV1 {
-        proof_digest: signed_proof.digest()?,
+        admission_trust: clearing_trust.at_admission()?,
+        proof_digest: verified_subject(signed_proof, &proof_trust.authority_key)?
+            .body_ref()
+            .to_hex(),
         round_id: body.round_id.clone(),
         round_core_digest: body.round_core_digest.clone(),
         output_manifest_digest: body.output_manifest_digest.clone(),
@@ -535,7 +537,8 @@ pub fn prepare_clearing_round_abort(
         &authority_digest,
         trust,
     )?;
-    let frost_burn_checkpoint_digest = verify_abort_burn(current_round_head, &record, burn, trust)?;
+    let quorum_burn_checkpoint_digest =
+        verify_abort_burn(current_round_head, &record, burn, trust)?;
     let next_version = current_round_head
         .resource_version
         .checked_add(1)
@@ -557,7 +560,7 @@ pub fn prepare_clearing_round_abort(
         next_lifecycle_fence: next_version,
         zero_dispatch_proof_digest: zero_dispatch.proof_digest.clone(),
         authority_digest,
-        frost_burn_checkpoint_digest,
+        quorum_burn_checkpoint_digest,
         disposition_authority_id: trust.obligation_authority_id.clone(),
         disposition_authority_key_epoch: trust.obligation_key_epoch,
         authorized_at_unix_ms: trust.trusted_time_unix_ms,
@@ -569,18 +572,18 @@ pub fn prepare_clearing_round_abort(
 pub fn sign_clearing_round_abort(
     body: ClearingRoundAbortBodyV1,
     trust: &ClearingAuthorityTrustV1,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<SignedClearingRoundAbortV1, ClearingError> {
     trust.validate()?;
     body.validate()?;
     if body.disposition_authority_id != trust.obligation_authority_id
         || body.disposition_authority_key_epoch != trust.obligation_key_epoch
         || body.authorized_at_unix_ms > trust.trusted_time_unix_ms
-        || signer.public_key() != trust.obligation_authority_key
     {
         return Err(ClearingError::AuthorityVerification);
     }
-    SignedClearingRoundAbortV1::sign(body, signer)
+    trust.require_scope(&body.governance_scope_id)?;
+    sign_subject(body, signer, &trust.obligation_authority_key)
 }
 
 pub fn verify_clearing_round_abort(
@@ -605,7 +608,8 @@ pub fn verify_clearing_round_abort(
         &body.authority_digest,
         trust,
     )?;
-    let frost_burn_checkpoint_digest = verify_abort_burn(current_round_head, &record, burn, trust)?;
+    let quorum_burn_checkpoint_digest =
+        verify_abort_burn(current_round_head, &record, burn, trust)?;
     if body.round_id != record.round_id()
         || body.governance_scope_id != record.governance_scope_id()
         || body.round_core_digest != record.round_core_digest()
@@ -616,22 +620,22 @@ pub fn verify_clearing_round_abort(
         || body.source_lifecycle_version != current_round_head.resource_version
         || body.source_lifecycle_fence != current_round_head.lifecycle_fence
         || body.zero_dispatch_proof_digest != zero_dispatch.proof_digest
-        || body.frost_burn_checkpoint_digest != frost_burn_checkpoint_digest
+        || body.quorum_burn_checkpoint_digest != quorum_burn_checkpoint_digest
         || body.disposition_authority_id != trust.obligation_authority_id
         || body.disposition_authority_key_epoch != trust.obligation_key_epoch
-        || signed_abort.signer_key != trust.obligation_authority_key
         || body.authorized_at_unix_ms < zero_dispatch.verified_at_unix_ms
         || body.authorized_at_unix_ms < current_round_head.trusted_clock_high_water
         || body.authorized_at_unix_ms > trust.trusted_time_unix_ms
-        || !signed_abort.verify_integrity_embedded_key()?
     {
         return Err(ClearingError::AuthorityVerification);
     }
     Ok(VerifiedClearingRoundAbortV1 {
-        abort_digest: signed_abort.digest()?,
+        abort_digest: verified_subject(signed_abort, &trust.obligation_authority_key)?
+            .body_ref()
+            .to_hex(),
         zero_dispatch_proof_digest: zero_dispatch.proof_digest.clone(),
         authority_digest: body.authority_digest.clone(),
-        frost_burn_checkpoint_digest,
+        quorum_burn_checkpoint_digest,
         source_lifecycle_head_digest: source_head_digest,
         source_lifecycle_version: current_round_head.resource_version,
         source_lifecycle_fence: current_round_head.lifecycle_fence,
@@ -641,36 +645,36 @@ pub fn verify_clearing_round_abort(
 
 pub fn verify_clearing_round_finalization_burn(
     finalization: &ClearingRoundFinalizationBodyV1,
-    burned_slot: &VerifiedBurnedFrostAuthorizationSlot,
+    burned_slot: &VerifiedBurnedQuorumAuthorizationSlot,
     trusted_time_unix_ms: u64,
 ) -> Result<String, ClearingError> {
     finalization.validate()?;
     validate_positive("trusted_time_unix_ms", trusted_time_unix_ms)?;
-    let checkpoint = burned_slot.checkpoint();
-    let registration = frost_action_registration(FrostAuthorizationDomain::ClearingRoundFinalize)
-        .ok_or(ClearingError::AuthorityVerification)?;
-    let action = finalization.frost_action_preimage()?;
+    let checkpoint = &burned_slot.checkpoint().body;
+    let burned_at_unix_ms = quorum_millis(checkpoint.clock_high_water)?;
+    let registration = quorum_registration(QuorumAuthorizationDomain::ClearingRoundFinalize);
+    let action = finalization.quorum_action_preimage()?;
     let action_digest = action
         .action_digest()
         .map_err(|_| ClearingError::AuthorityVerification)?;
-    if checkpoint.state != FrostAuthorizationSlotState::Burned
-        || checkpoint.domain != FrostAuthorizationDomain::ClearingRoundFinalize
+    if checkpoint.state != QuorumSlotState::Burned
+        || checkpoint.domain != QuorumAuthorizationDomain::ClearingRoundFinalize
         || checkpoint.ladder_action_class != registration.ladder_action_class
         || checkpoint.scope_id != finalization.governance_scope_id
         || checkpoint.resource_id != finalization.round_id
         || checkpoint.resource_version != finalization.source_lifecycle_version
         || checkpoint.resource_fence != finalization.source_lifecycle_fence
         || checkpoint.action_digest != action_digest
-        || checkpoint.clock_high_water < finalization.finalized_at_unix_ms
-        || checkpoint.clock_high_water > trusted_time_unix_ms
+        || burned_at_unix_ms < finalization.finalized_at_unix_ms
+        || burned_at_unix_ms > trusted_time_unix_ms
     {
         return Err(ClearingError::AuthorityVerification);
     }
-    validate_digest(
-        "frost_burn_checkpoint_digest",
-        &checkpoint.checkpoint_digest,
-    )?;
-    Ok(checkpoint.checkpoint_digest.clone())
+    burned_slot
+        .checkpoint()
+        .checkpoint_id()
+        .map(|id| id.to_hex())
+        .map_err(|_| ClearingError::AuthorityVerification)
 }
 
 struct ZeroDispatchContext {
@@ -687,8 +691,8 @@ fn zero_dispatch_context(
     trust: &ClearingAuthorityTrustV1,
 ) -> Result<ZeroDispatchContext, ClearingError> {
     let record = preabort_record(current_round_head)?;
-    let mut admission_trust = trust.clone();
-    admission_trust.trusted_time_unix_ms = request.generated_at_unix_ms;
+    trust.require_scope(record.governance_scope_id())?;
+    let admission_trust = trust.at_admission()?;
     let output = if let Some(signed_output) = signed_output {
         verify_signed_netting_round(request, &admission_trust, signed_output)?
     } else {
@@ -752,8 +756,10 @@ fn validate_abort_inputs(
     authority_digest: &str,
     trust: &ClearingAuthorityTrustV1,
 ) -> Result<(), ClearingError> {
+    trust.require_scope(record.governance_scope_id())?;
     validate_digest("abort_authority_digest", authority_digest)?;
-    if zero_dispatch.round_id != record.round_id()
+    if trust.at_admission()? != zero_dispatch.admission_trust
+        || zero_dispatch.round_id != record.round_id()
         || zero_dispatch.round_core_digest != record.round_core_digest()
         || zero_dispatch.output_manifest_digest.as_deref() != record.output_manifest_digest()
         || zero_dispatch.source_lifecycle_head_digest != source_head_digest
@@ -799,12 +805,11 @@ fn verify_abort_burn(
                 || body.source_lifecycle_fence != current_round_head.lifecycle_fence
                 || body.clearing_authority_id != trust.clearing_authority_id
                 || body.clearing_authority_key_epoch != trust.clearing_authority_key_epoch
-                || finalization.signer_key != trust.clearing_authority_key
                 || body.finalized_at_unix_ms > trust.trusted_time_unix_ms
-                || !finalization.verify_integrity_embedded_key()?
             {
                 return Err(ClearingError::AuthorityVerification);
             }
+            verified_subject(finalization, &trust.clearing_authority_key)?;
             verify_clearing_round_finalization_burn(body, burned_slot, trust.trusted_time_unix_ms)
                 .map(Some)
         }

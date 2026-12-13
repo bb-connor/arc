@@ -163,7 +163,7 @@ pub fn compose_clearing_reconciliation_transition(
         outcome_verifier,
     )?;
     let body = &signed_reconciliation.body;
-    let reconciliation_digest = signed_reconciliation.digest()?;
+    let reconciliation_digest = statement_ref_hex(signed_reconciliation)?;
     let transition = match body.observed_status {
         ClearingSettlementObservedStatusV1::Settled
         | ClearingSettlementObservedStatusV1::PermanentNoEffect => {
@@ -225,11 +225,10 @@ pub(super) fn verify_reconciliation(
     trust.validate()?;
     let body = &signed_reconciliation.body;
     body.validate()?;
-    if signed_reconciliation.signer_key != trust.obligation_authority_key
-        || body.disposition_authority_id != trust.obligation_authority_id
+    verified_subject(signed_reconciliation, &trust.obligation_authority_key)?;
+    if body.disposition_authority_id != trust.obligation_authority_id
         || body.disposition_authority_key_epoch != trust.obligation_key_epoch
         || body.observed_at_unix_ms > trust.trusted_time_unix_ms
-        || !signed_reconciliation.verify_integrity_embedded_key()?
     {
         return Err(ClearingError::AuthorityVerification);
     }
@@ -239,10 +238,11 @@ pub(super) fn verify_reconciliation(
     let current_slot = economic_effect_slot_from_head(current_effect_slot_head)
         .map_err(|_| ClearingError::AuthorityVerification)?;
     let intent_digest = signed_intent.body.digest()?;
-    let signed_intent_digest = signed_intent.digest()?;
-    if signed_intent.signer_key != trust.clearing_authority_key
-        || !signed_intent.verify_integrity_embedded_key()?
-        || body.round_id != record.round_id
+    trust.require_scope(record.governance_scope_id())?;
+    let signed_intent_digest = verified_subject(signed_intent, &trust.clearing_authority_key)?
+        .body_ref()
+        .to_hex();
+    if body.round_id != record.round_id
         || body.round_core_digest != record.round_core_digest
         || record.output_manifest_digest.as_deref() != Some(body.output_manifest_digest.as_str())
         || body.intent_id != signed_intent.body.intent_id
@@ -358,7 +358,7 @@ fn next_effect_slot_head(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result: None,
         trusted_clock_high_water,
         predecessor_digest: Some(
