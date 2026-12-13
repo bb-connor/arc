@@ -1,5 +1,9 @@
 //! EVM settlement call preparation and on-chain read/submit helpers.
 
+use chio_core::credit::{
+    TrustedCapitalAuthority, CREDIT_BOND_ARTIFACT_SCHEMA, CREDIT_BOND_REPORT_SCHEMA,
+};
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, RoleKeyResolver};
 use secrecy::ExposeSecret;
 
 use super::*;
@@ -151,12 +155,16 @@ pub async fn prepare_web3_escrow_dispatch(
     config: &SettlementChainConfig,
     request: &EscrowDispatchRequest,
     binding: &SignedWeb3IdentityBinding,
+    keys: &(dyn RoleKeyResolver + Sync),
+    authority: &TrustedCapitalAuthority,
 ) -> Result<PreparedEscrowCreate, SettlementError> {
     config.validate()?;
-    ensure_instruction_ready(
+    let instruction = ensure_instruction_ready(
         config,
         &request.capital_instruction,
         &request.beneficiary_address,
+        keys,
+        authority,
     )?;
     ensure_settlement_binding(config, binding, Web3KeyBindingPurpose::Settle)?;
 
@@ -171,15 +179,10 @@ pub async fn prepare_web3_escrow_dispatch(
         ));
     }
 
-    let settlement_amount = request
-        .capital_instruction
-        .body
-        .amount
-        .clone()
-        .ok_or_else(|| {
-            SettlementError::InvalidDispatch("capital instruction amount is required".to_string())
-        })?;
-    let amount_minor_units = scale_chio_amount_to_token_minor_units(&settlement_amount, config)?;
+    let settlement_amount = instruction.body().amount.as_ref().ok_or_else(|| {
+        SettlementError::InvalidDispatch("capital instruction amount is required".to_string())
+    })?;
+    let amount_minor_units = scale_chio_amount_to_token_minor_units(settlement_amount, config)?;
     let operator_key_hash = settlement_operator_key_hash(binding)?;
     let terms = IChioEscrow::EscrowTerms {
         capabilityId: hash_string_id(&request.capability_id),
@@ -187,7 +190,7 @@ pub async fn prepare_web3_escrow_dispatch(
         beneficiary: parse_address(&request.beneficiary_address, "beneficiary_address")?,
         token: parse_address(&config.settlement_token_address, "settlement_token_address")?,
         maxAmount: U256::from(amount_minor_units),
-        deadline: U256::from(request.capital_instruction.body.execution_window.not_after),
+        deadline: U256::from(instruction.body().execution_window.not_after),
         operator: parse_address(&config.operator_address, "operator_address")?,
         operatorKeyHash: operator_key_hash,
     };
@@ -239,7 +242,7 @@ pub async fn prepare_web3_escrow_dispatch(
         },
         note: request.note.clone(),
     };
-    validate_web3_settlement_dispatch(&dispatch)
+    validate_web3_settlement_dispatch(&dispatch, keys, authority)
         .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
 
     Ok(PreparedEscrowCreate {
@@ -1319,25 +1322,35 @@ pub async fn prepare_bond_lock(
     config: &SettlementChainConfig,
     request: &BondLockRequest,
     binding: &SignedWeb3IdentityBinding,
+    keys: &(dyn RoleKeyResolver + Sync),
 ) -> Result<PreparedBondLock, SettlementError> {
     config.validate()?;
-    ensure_settlement_binding(config, binding, Web3KeyBindingPurpose::Settle)?;
-    let operator_key_hash = settlement_operator_key_hash(binding)?;
-    let verified = request
-        .bond
-        .verify_signature(&request.bond.signer_key)
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
-    if !verified {
+    if !config.trusted_bond_issuers.contains(&request.bond.signer) {
         return Err(SettlementError::Verification(
-            "credit bond signature verification failed".to_string(),
+            "credit bond issuer is not trusted for this chain".to_string(),
         ));
     }
-    if request.bond.body.lifecycle_state != CreditBondLifecycleState::Active {
+    let verified = ensure_schema_role(
+        CREDIT_BOND_ARTIFACT_SCHEMA,
+        AuthorityRole::TrustServiceAttestation,
+    )
+    .and_then(|()| request.bond.clone().verify(keys))
+    .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    let bond = verified.body();
+    if bond.schema != CREDIT_BOND_ARTIFACT_SCHEMA || bond.report.schema != CREDIT_BOND_REPORT_SCHEMA
+    {
+        return Err(SettlementError::InvalidDispatch(
+            "unexpected credit bond or bond report schema".to_string(),
+        ));
+    }
+    ensure_settlement_binding(config, binding, Web3KeyBindingPurpose::Settle)?;
+    let operator_key_hash = settlement_operator_key_hash(binding)?;
+    if bond.lifecycle_state != CreditBondLifecycleState::Active {
         return Err(SettlementError::InvalidDispatch(
             "bond lifecycle must be active before on-chain lock".to_string(),
         ));
     }
-    let terms = request.bond.body.report.terms.clone().ok_or_else(|| {
+    let terms = bond.report.terms.as_ref().ok_or_else(|| {
         SettlementError::InvalidDispatch("credit bond terms are required".to_string())
     })?;
     let collateral_minor_units =
@@ -1345,13 +1358,13 @@ pub async fn prepare_bond_lock(
     let reserve_requirement_minor_units =
         scale_chio_amount_to_token_minor_units(&terms.reserve_requirement_amount, config)?;
     let bond_terms = IChioBondVault::BondTerms {
-        bondId: hash_string_id(&request.bond.body.bond_id),
+        bondId: hash_string_id(&bond.bond_id),
         facilityId: hash_string_id(&terms.facility_id),
         principal: parse_address(&request.principal_address, "principal_address")?,
         token: parse_address(&config.settlement_token_address, "settlement_token_address")?,
         collateralAmount: U256::from(collateral_minor_units),
         reserveRequirementAmount: U256::from(reserve_requirement_minor_units),
-        expiresAt: U256::from(request.bond.body.expires_at),
+        expiresAt: U256::from(bond.expires_at),
         reserveRequirementRatioBps: terms.reserve_ratio_bps,
         operator: parse_address(&config.operator_address, "operator_address")?,
         operatorKeyHash: operator_key_hash,
@@ -1378,7 +1391,7 @@ pub async fn prepare_bond_lock(
 
     Ok(PreparedBondLock {
         vault_id: format_b256(vault_id),
-        bond_id_hash: format_b256(hash_string_id(&request.bond.body.bond_id)),
+        bond_id_hash: format_b256(hash_string_id(&bond.bond_id)),
         facility_id_hash: format_b256(hash_string_id(&terms.facility_id)),
         operator_key_hash: format_b256(operator_key_hash),
         collateral_minor_units,

@@ -1,77 +1,95 @@
 //! EVM settlement instruction readiness, binding checks, and digest signing.
 
+use chio_core::credit::{
+    CapitalExecutionInstructionArtifact, TrustedCapitalAuthority,
+    CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+};
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, RoleKeyResolver};
+use chio_core::receipt::lineage::VerifiedExport;
+
 use super::*;
 
 pub(super) fn ensure_instruction_ready(
     config: &SettlementChainConfig,
     instruction: &SignedCapitalExecutionInstruction,
     beneficiary_address: &str,
-) -> Result<(), SettlementError> {
-    let verified = instruction
-        .verify_signature(&instruction.signer_key)
-        .map_err(|error| SettlementError::Verification(error.to_string()))?;
-    if !verified {
+    keys: &dyn RoleKeyResolver,
+    authority: &TrustedCapitalAuthority,
+) -> Result<VerifiedExport<CapitalExecutionInstructionArtifact>, SettlementError> {
+    if !config.trusted_capital_issuers.contains(&instruction.signer) {
         return Err(SettlementError::Verification(
-            "capital execution instruction signature verification failed".to_string(),
+            "capital instruction issuer is not trusted for this chain".to_string(),
         ));
     }
-    if instruction.body.action != CapitalExecutionInstructionAction::TransferFunds {
+    if authority
+        .keys()
+        .iter()
+        .any(|key| key.id() == instruction.signer)
+    {
+        return Err(SettlementError::Verification(
+            "capital instruction issuer must be distinct from capital authority principals"
+                .to_string(),
+        ));
+    }
+    let verified = ensure_schema_role(
+        CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+        AuthorityRole::Capability,
+    )
+    .and_then(|()| instruction.clone().verify(keys))
+    .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    let body = verified.body();
+    if body.schema != CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA {
+        return Err(SettlementError::InvalidDispatch(
+            "unexpected capital instruction schema".to_string(),
+        ));
+    }
+    authority
+        .verify_chain(&body.authority_chain)
+        .map_err(|error| SettlementError::Verification(error.to_string()))?;
+    if body.action != CapitalExecutionInstructionAction::TransferFunds {
         return Err(SettlementError::InvalidDispatch(
             "only transfer_funds is supported by the official settlement runtime".to_string(),
         ));
     }
-    if instruction.body.rail.kind != CapitalExecutionRailKind::Web3 {
+    if body.rail.kind != CapitalExecutionRailKind::Web3 {
         return Err(SettlementError::InvalidDispatch(
             "capital instruction rail.kind must be web3".to_string(),
         ));
     }
-    if instruction.body.rail.jurisdiction.as_deref() != Some(config.chain_id.as_str()) {
+    if body.rail.jurisdiction.as_deref() != Some(config.chain_id.as_str()) {
         return Err(SettlementError::InvalidDispatch(format!(
             "capital instruction jurisdiction {:?} does not match {}",
-            instruction.body.rail.jurisdiction, config.chain_id
+            body.rail.jurisdiction, config.chain_id
         )));
     }
-    if instruction.body.amount.is_none() {
+    if body.amount.is_none() {
         return Err(SettlementError::InvalidDispatch(
             "capital instruction amount is required".to_string(),
         ));
     }
-    let governed_receipt_id = instruction
-        .body
-        .governed_receipt_id
-        .as_deref()
-        .ok_or_else(|| {
-            SettlementError::InvalidDispatch(
-                "capital instruction governed_receipt_id is required".to_string(),
-            )
-        })?;
+    let governed_receipt_id = body.governed_receipt_id.as_deref().ok_or_else(|| {
+        SettlementError::InvalidDispatch(
+            "capital instruction governed_receipt_id is required".to_string(),
+        )
+    })?;
     if governed_receipt_id.trim().is_empty() {
         return Err(SettlementError::InvalidDispatch(
             "capital instruction governed_receipt_id cannot be empty".to_string(),
         ));
     }
-    let completion_flow_row_id = instruction
-        .body
-        .completion_flow_row_id
-        .as_deref()
-        .ok_or_else(|| {
-            SettlementError::InvalidDispatch(
-                "capital instruction completion_flow_row_id is required".to_string(),
-            )
-        })?;
+    let completion_flow_row_id = body.completion_flow_row_id.as_deref().ok_or_else(|| {
+        SettlementError::InvalidDispatch(
+            "capital instruction completion_flow_row_id is required".to_string(),
+        )
+    })?;
     ensure_settlement_completion_flow_binding(completion_flow_row_id, governed_receipt_id)
         .map_err(|error| SettlementError::InvalidDispatch(error.to_string()))?;
-    if !instruction
-        .body
-        .support_boundary
-        .automatic_dispatch_supported
-    {
+    if !body.support_boundary.automatic_dispatch_supported {
         return Err(SettlementError::InvalidDispatch(
             "capital instruction must explicitly enable automatic dispatch".to_string(),
         ));
     }
-    let destination = instruction
-        .body
+    let destination = body
         .rail
         .destination_account_ref
         .as_deref()
@@ -89,7 +107,7 @@ pub(super) fn ensure_instruction_ready(
                 .to_string(),
         ));
     }
-    Ok(())
+    Ok(verified)
 }
 
 pub(super) fn ensure_settlement_binding(
