@@ -6,14 +6,22 @@ use crate::{
 };
 use FinancialCredentialFamilyV1::{CreditScorecard, ExposureHistory};
 use FinancialCredentialProjectionError::{
-    InvalidSourceAttestationBinding, InvalidSourceSignature, InvalidSourceSubject,
+    InvalidSourceAttestationBinding, InvalidSourceAuthority, InvalidSourceSignature,
+    InvalidSourceSubject,
 };
 
 fn did(seed: u8) -> String {
     chio_did::DidChio::for_public_key(&Keypair::from_seed(&[seed; 32]).public_key()).to_string()
 }
 
-fn decision(id: &str, subject: Option<&str>) -> ExposureLedgerDecisionEntry {
+fn report_authorities() -> TestResult<(RoleSigner, RoleSigner, FinancialSourceTrustV1)> {
+    let source = role_signer(AuthorityRole::TrustServiceAttestation);
+    let member = role_signer(AuthorityRole::Subject);
+    let trust = FinancialSourceTrustV1::new(source.public_key()?, Some(member.public_key()?))?;
+    Ok((source, member, trust))
+}
+
+pub(super) fn decision(id: &str, subject: Option<&str>) -> ExposureLedgerDecisionEntry {
     ExposureLedgerDecisionEntry {
         decision_id: id.into(),
         issued_at: 150,
@@ -36,7 +44,7 @@ fn submitted_member(
     query_key: FinancialSourceQueryKeyV1,
     schema: &str,
     row: &impl serde::Serialize,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> TestResult<SignedFinancialSourceMemberV1> {
     Ok(SignedFinancialSourceMemberV1::sign(
         FinancialSourceMemberBodyV1 {
@@ -51,22 +59,27 @@ fn submitted_member(
 
 #[test]
 fn credential_subjects_require_exact_did_text() -> TestResult {
-    let signer = Keypair::from_seed(&[21; 32]);
+    let (_, signer, trust) = report_authorities()?;
     let subject = did(22);
     assert_eq!(financial::source_subject_did(Some(&subject))?, subject);
+    let mut truncated = subject.clone();
+    truncated.pop().ok_or("empty DID")?;
     for invalid in [
         String::new(),
         "subject-credit-1".into(),
         "ab".repeat(32),
-        subject[9..].to_owned(),
-        signer.public_key().to_text(),
+        subject
+            .strip_prefix("did:chio:")
+            .ok_or("missing DID prefix")?
+            .to_owned(),
+        signer.public_key()?.to_text(),
         format!("did:chio:{}", "AB".repeat(32)),
         format!(" {subject}"),
         format!("{subject}\n"),
         format!("{subject}#key-1"),
         format!("{subject}?x"),
         format!("{subject}0"),
-        subject[..72].to_owned(),
+        truncated,
     ]
     .iter()
     .map(|text| Some(text.as_str()))
@@ -97,7 +110,7 @@ fn credential_subjects_require_exact_did_text() -> TestResult {
             &signer,
         )?;
         assert_eq!(
-            inspect_financial_source_member(&member, ExposureHistory, &signer.public_key()),
+            inspect_financial_source_member(&member, ExposureHistory, &trust),
             Err(InvalidSourceSubject)
         );
     }
@@ -106,7 +119,7 @@ fn credential_subjects_require_exact_did_text() -> TestResult {
 
 #[test]
 fn signed_flattened_receipt_cannot_exclude_lineage_fallback() -> TestResult {
-    let signer = Keypair::from_seed(&[21; 32]);
+    let (_, signer, trust) = report_authorities()?;
     let subject = did(22);
     for family in [CreditScorecard, ExposureHistory] {
         for subject_key in [Some(subject.clone()), None] {
@@ -146,7 +159,7 @@ fn signed_flattened_receipt_cannot_exclude_lineage_fallback() -> TestResult {
                 &signer,
             )?;
             assert_eq!(
-                inspect_financial_source_member(&member, family, &signer.public_key()),
+                inspect_financial_source_member(&member, family, &trust),
                 Err(InvalidSourceSubject)
             );
         }
@@ -156,7 +169,7 @@ fn signed_flattened_receipt_cannot_exclude_lineage_fallback() -> TestResult {
 
 #[test]
 fn query_substitution_is_distinct_from_bad_signature() -> TestResult {
-    let signer = Keypair::from_seed(&[21; 32]);
+    let (_, signer, trust) = report_authorities()?;
     let mut member = financial::sign_exposure_decision_financial_source_member(
         ExposureHistory,
         &decision("d", Some(&did(22))),
@@ -165,7 +178,7 @@ fn query_substitution_is_distinct_from_bad_signature() -> TestResult {
     let original = member.body.clone();
     member.body.query_key.subject = did(23);
     assert_eq!(
-        inspect_financial_source_member(&member, ExposureHistory, &signer.public_key()),
+        inspect_financial_source_member(&member, ExposureHistory, &trust),
         Err(InvalidSourceSignature)
     );
     let mut wrong_time = original.clone();
@@ -175,7 +188,7 @@ fn query_substitution_is_distinct_from_bad_signature() -> TestResult {
     for body in [member.body, wrong_time, wrong_id] {
         let forged = SignedFinancialSourceMemberV1::sign(body, &signer)?;
         assert_eq!(
-            inspect_financial_source_member(&forged, ExposureHistory, &signer.public_key()),
+            inspect_financial_source_member(&forged, ExposureHistory, &trust),
             Err(InvalidSourceAttestationBinding)
         );
     }
@@ -184,7 +197,8 @@ fn query_substitution_is_distinct_from_bad_signature() -> TestResult {
 
 #[test]
 fn premium_and_loss_reject_different_signed_subjects() -> TestResult {
-    let signer = Keypair::from_seed(&[26; 32]);
+    let signer = role_signer(AuthorityRole::Capability);
+    let trust = FinancialSourceTrustV1::new(signer.public_key()?, None)?;
     let window = FinancialCredentialWindowV1 {
         starts_at: 100,
         ends_at: 200,
@@ -194,10 +208,11 @@ fn premium_and_loss_reject_different_signed_subjects() -> TestResult {
         signed_underwriting_decision_fixture(&did(23), &signer, 160)?,
     ];
     assert_eq!(
-        financial::prepare_premium_history_financial_source(&decisions, window.clone()),
+        financial::prepare_premium_history_financial_source(&decisions, window.clone(), &trust),
         Err(InvalidSourceSubject)
     );
-    let signer = Keypair::from_seed(&[27; 32]);
+    let signer = role_signer(AuthorityRole::Capability);
+    let trust = FinancialSourceTrustV1::new(signer.public_key()?, None)?;
     let first = signed_loss_event_fixture(&did(22), &signer, 150)?;
     let mut next = signed_loss_event_fixture(&did(23), &signer, 160)?.body;
     next.event_id = "loss-2".into();
@@ -205,19 +220,19 @@ fn premium_and_loss_reject_different_signed_subjects() -> TestResult {
     wrong_bond.report.summary.bond_id = "other".into();
     let event = SignedCreditLossLifecycle::sign(wrong_bond, &signer)?;
     assert!(matches!(
-        financial::prepare_loss_history_financial_source(&[event], window.clone()),
+        financial::prepare_loss_history_financial_source(&[event], window.clone(), &trust),
         Err(FinancialCredentialProjectionError::InvalidSource(_))
     ));
     let second = SignedCreditLossLifecycle::sign(next, &signer)?;
     assert_eq!(
-        financial::prepare_loss_history_financial_source(&[first, second], window),
+        financial::prepare_loss_history_financial_source(&[first, second], window, &trust),
         Err(InvalidSourceSubject)
     );
     Ok(())
 }
 
 fn reports(
-    signer: &Keypair,
+    signer: &RoleSigner,
     subject: &str,
 ) -> TestResult<(SignedExposureLedgerReport, SignedCreditScorecardReport)> {
     let filters = ExposureLedgerQuery {
@@ -311,70 +326,10 @@ fn reports(
     Ok((report, scorecard))
 }
 
-fn signed_proof(
-    request: &FinancialSourceCompletenessAttestationRequestV1,
-) -> TestResult<(
-    SignedFinancialSourceCompletenessAttestationV1,
-    QualifiedFinancialSourceCheckpointV1,
-)> {
-    let authority = Keypair::from_seed(&[24; 32]);
-    let leaves = request
-        .expected_members
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            Ok(FinancialSourceCommittedLeafV1 {
-                index: u64::try_from(index)?,
-                query_key: item.query_key.clone(),
-                source_artifact_digest: item.source_artifact_digest.clone(),
-            })
-        })
-        .collect::<TestResult<Vec<_>>>()?;
-    let (tree, committed_leaves) = index_fixture(&leaves)?;
-    let mut body = checkpoint_body(&authority, 1, 1);
-    body.index_size = u64::try_from(leaves.len())?;
-    body.index_root = tree.root().to_hex();
-    body.range_root = body.index_root.clone();
-    let checkpoint = financial::qualify_financial_source_checkpoint(
-        &SignedFinancialSourceCheckpointV1::sign(body.clone(), &authority)?,
-        &exact_checkpoint_pin(&body)?,
-        210,
-    )?;
-    let proof = SignedFinancialSourceCompletenessAttestationV1::sign(
-        FinancialSourceCompletenessAttestationBodyV1 {
-            schema: FINANCIAL_SOURCE_COMPLETENESS_ATTESTATION_SCHEMA_V1.into(),
-            source_id: body.source_id,
-            source_family: request.source_family,
-            subject: request.subject.clone(),
-            source_signer_key: request.source_signer_key.clone(),
-            checkpoint_authority_epoch: body.checkpoint_authority_epoch,
-            checkpoint_authority_key: body.checkpoint_authority_key,
-            store_generation: body.store_generation,
-            checkpoint_sequence: body.checkpoint_sequence,
-            checkpoint_digest: checkpoint.checkpoint_digest().into(),
-            cutoff: body.cutoff,
-            window: body.window,
-            committed_leaves,
-            range_root: body.range_root,
-            index_root: body.index_root,
-            lower_boundary: body.lower_boundary,
-            upper_boundary: body.upper_boundary,
-            source_artifact_digests: request.source_artifact_digests.clone(),
-            disclosure_digest: request.disclosure_digest.clone(),
-            attestation_reference: "proof".into(),
-            issued_at: body.issued_at,
-            expires_at: body.expires_at,
-            source_evidence_class: ProvenanceEvidenceClass::Asserted,
-        },
-        &authority,
-    )?;
-    Ok((proof, checkpoint))
-}
-
 fn members(
     report: &SignedExposureLedgerReport,
     family: FinancialCredentialFamilyV1,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> TestResult<Vec<SignedFinancialSourceMemberV1>> {
     report
         .body
@@ -389,34 +344,112 @@ fn members(
 }
 
 #[test]
+fn report_and_member_authorities_are_independently_pinned() -> TestResult {
+    let (source, member, trust) = report_authorities()?;
+    let subject = did(22);
+    let (report, _) = reports(&source, &subject)?;
+    let rows = members(&report, ExposureHistory, &member)?;
+    let request = financial::prepare_exposure_history_financial_source(&report, &rows, &trust)?;
+    let inspect = |pins: &FinancialSourceTrustV1| {
+        validate_financial_source_disclosure(ExposureHistory, &subject, pins, &request.disclosure)
+    };
+    assert_eq!(
+        inspect(&trust)?.expected_members(),
+        request.expected_members.as_slice()
+    );
+    assert!(matches!(
+        FinancialSourceTrustV1::new(source.public_key()?, Some(source.public_key()?)),
+        Err(InvalidSourceAuthority)
+    ));
+    let other_source = role_signer(AuthorityRole::TrustServiceAttestation);
+    let other_member = role_signer(AuthorityRole::Subject);
+    for pins in [
+        FinancialSourceTrustV1::new(other_source.public_key()?, Some(member.public_key()?))?,
+        FinancialSourceTrustV1::new(source.public_key()?, Some(other_member.public_key()?))?,
+    ] {
+        assert_eq!(inspect(&pins), Err(InvalidSourceAuthority));
+    }
+    let native = FinancialSourceTrustV1::new(source.public_key()?, None)?;
+    let first = rows.first().ok_or("missing member")?;
+    assert_eq!(
+        inspect_financial_source_member(first, ExposureHistory, &native),
+        Err(InvalidSourceAuthority)
+    );
+    Ok(())
+}
+
+#[test]
+fn renewed_member_signatures_keep_body_refs_and_require_verification() -> TestResult {
+    let (source, member, trust) = report_authorities()?;
+    let (report, _) = reports(&source, &did(22))?;
+    let prepare = |rows: &[SignedFinancialSourceMemberV1]| {
+        financial::prepare_exposure_history_financial_source(&report, rows, &trust)
+    };
+    let request = prepare(&members(&report, ExposureHistory, &member)?)?;
+    let (proof, checkpoint) = signed_proof(&request)?;
+    let mut renewed = members(&report, ExposureHistory, &member)?;
+    let rebound = prepare(&renewed)?;
+    assert_eq!(
+        rebound.source_artifact_digests,
+        request.source_artifact_digests
+    );
+    assert_eq!(rebound.disclosure_digest, request.disclosure_digest);
+    let issue = |rows: &[SignedFinancialSourceMemberV1]| {
+        financial::verify_exposure_history_financial_credential_input(
+            &report,
+            rows,
+            &proof,
+            &checkpoint,
+            210,
+            &trust,
+        )
+    };
+    assert_eq!(
+        issue(&renewed)?.into_validated_parts().2,
+        ProvenanceEvidenceClass::Asserted
+    );
+    let [first, second] = renewed.as_mut_slice() else {
+        return Err("expected two decision members".into());
+    };
+    let original = first.body_ref()?;
+    first.signature.clone_from(&second.signature);
+    assert_eq!(first.body_ref()?, original);
+    assert!(matches!(issue(&renewed), Err(InvalidSourceSignature)));
+    Ok(())
+}
+
+#[test]
 fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -> TestResult {
-    let signer = Keypair::from_seed(&[21; 32]);
+    let (signer, member_signer, trust) = report_authorities()?;
     let subject = did(22);
     let (report, card) = reports(&signer, &subject)?;
     for family in [CreditScorecard, ExposureHistory] {
         let prepare = |ledger: &SignedExposureLedgerReport,
                        rows: &[SignedFinancialSourceMemberV1]| {
             if family == CreditScorecard {
-                financial::prepare_credit_scorecard_financial_source(&card, ledger, rows)
+                financial::prepare_credit_scorecard_financial_source(&card, ledger, rows, &trust)
             } else {
-                financial::prepare_exposure_history_financial_source(ledger, rows)
+                financial::prepare_exposure_history_financial_source(ledger, rows, &trust)
             }
         };
-        let valid = members(&report, family, &signer)?;
+        let valid = members(&report, family, &member_signer)?;
         let request = prepare(&report, &valid)?;
         assert_eq!(request.subject, subject);
-        let validated = validate_financial_source_disclosure(
-            family,
-            &subject,
-            &signer.public_key(),
-            &request.disclosure,
-        )?;
+        assert_eq!(request.source_signer_key, signer.public_key()?.id());
+        assert_eq!(
+            request.disclosure_digest,
+            financial::source_disclosure_digest(&request.disclosure)?
+        );
+        let validated =
+            validate_financial_source_disclosure(family, &subject, &trust, &request.disclosure)?;
         assert_eq!(validated.expected_members().len(), 2);
-        for (item, row) in validated
+        for ((item, row), signed_member) in validated
             .expected_members()
             .iter()
             .zip(&report.body.decisions)
+            .zip(&valid)
         {
+            assert_eq!(item.source_artifact_digest, signed_member.body_ref()?);
             assert_eq!(item.query_key.subject, subject);
             assert_eq!(item.query_key.artifact_id, row.decision_id);
             assert_eq!(item.query_key.occurred_at, row.issued_at);
@@ -433,6 +466,7 @@ fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -
                     &proof,
                     &checkpoint,
                     210,
+                    &trust,
                 )
             } else {
                 financial::verify_exposure_history_financial_credential_input(
@@ -441,6 +475,7 @@ fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -
                     &proof,
                     &checkpoint,
                     210,
+                    &trust,
                 )
             }
         };
@@ -448,18 +483,18 @@ fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -
             issue(&report, &valid)?.into_validated_parts().2,
             ProvenanceEvidenceClass::Asserted
         );
-        let foreign = members(&report, family, &Keypair::from_seed(&[25; 32]))?;
-        assert_eq!(
-            prepare(&report, &foreign),
-            Err(FinancialCredentialProjectionError::InvalidSourceSchema)
-        );
-        for index in 0..2 {
+        let foreign = members(&report, family, &role_signer(AuthorityRole::Subject))?;
+        assert_eq!(prepare(&report, &foreign), Err(InvalidSourceAuthority));
+        for index in 0..report.body.decisions.len() {
             let mut body = report.body.clone();
-            body.decisions[index].agent_subject = Some(did(23));
+            body.decisions
+                .get_mut(index)
+                .ok_or("missing decision")?
+                .agent_subject = Some(did(23));
             let mixed = SignedExposureLedgerReport::sign(body, &signer)?;
-            let rows = members(&mixed, family, &signer)?;
+            let rows = members(&mixed, family, &member_signer)?;
             for row in &rows {
-                inspect_financial_source_member(row, family, &signer.public_key())?;
+                inspect_financial_source_member(row, family, &trust)?;
             }
             assert_eq!(prepare(&mixed, &rows), Err(InvalidSourceSubject));
             assert!(matches!(issue(&mixed, &rows), Err(InvalidSourceSubject)));
@@ -487,7 +522,7 @@ fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -
                 validate_financial_source_disclosure(
                     family,
                     &subject,
-                    &signer.public_key(),
+                    &trust,
                     &FinancialSourceDisclosureV1::Bundled { artifacts }
                 ),
                 Err(InvalidSourceSubject)
@@ -499,7 +534,7 @@ fn decision_reports_bind_every_member_at_preparation_disclosure_and_issuance() -
 
 #[test]
 fn scorecard_requires_identical_exposure_subject_and_filters() -> TestResult {
-    let signer = Keypair::from_seed(&[21; 32]);
+    let (signer, _, trust) = report_authorities()?;
     let subject = did(22);
     let (report, card) = reports(&signer, &subject)?;
     for value in [None, Some(did(23))] {
@@ -507,7 +542,7 @@ fn scorecard_requires_identical_exposure_subject_and_filters() -> TestResult {
         body.filters.agent_subject = value;
         let changed = SignedExposureLedgerReport::sign(body, &signer)?;
         assert_eq!(
-            financial::validate_scorecard_exposure_binding(&card, &changed),
+            financial::validate_scorecard_exposure_binding(&card, &changed, &trust),
             Err(InvalidSourceSubject)
         );
     }
@@ -515,7 +550,7 @@ fn scorecard_requires_identical_exposure_subject_and_filters() -> TestResult {
     body.filters.since = Some(101);
     let changed = SignedExposureLedgerReport::sign(body, &signer)?;
     assert_eq!(
-        financial::validate_scorecard_exposure_binding(&card, &changed),
+        financial::validate_scorecard_exposure_binding(&card, &changed, &trust),
         Err(FinancialCredentialProjectionError::IncompleteSource)
     );
     Ok(())
