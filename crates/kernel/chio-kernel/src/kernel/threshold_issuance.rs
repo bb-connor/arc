@@ -2,10 +2,9 @@
 
 use super::authorities::KernelAuthoritySnapshot;
 use super::*;
-use chio_core::capability::governance::{
-    ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-};
-use chio_core_types::crypto::{sign_wrapped_for_identity, AuthorityRole, PublicKey};
+use chio_core::capability::governance::{ThresholdApprovalProposal, ThresholdApprovalProposalBody};
+use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
+use chio_core_types::crypto::{AuthorityRole, PublicKey};
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +24,7 @@ fn active_proposal_key(snapshot: &KernelAuthoritySnapshot) -> Result<PublicKey, 
 }
 
 fn matches_authority(body: &ThresholdApprovalProposalBody, active: &PublicKey) -> bool {
-    body.policy_authority.id() == active.id() && &body.policy_authority == active
+    body.policy_authority == active.id()
 }
 
 fn sign_local_proposal(
@@ -40,17 +39,8 @@ fn sign_local_proposal(
             "threshold proposal does not name the active Capability signer".into(),
         ));
     }
-    let (outcome, _) = sign_wrapped_for_identity(
-        snapshot.authorities().capability(),
-        &active,
-        THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-        &body,
-    )
-    .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
-    Ok(ThresholdApprovalProposal {
-        body,
-        signature: outcome.signature,
-    })
+    ThresholdApprovalProposal::sign(body, snapshot.authorities().capability())
+        .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))
 }
 
 /// Necessary local signature check only. The signed body cannot supply a
@@ -67,7 +57,7 @@ fn check_retained_signer(
         });
     }
     if !proposal
-        .verify_signature(&active)
+        .verify_signature(&active.id(), snapshot)
         .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?
     {
         return Err(KernelError::GovernedTransactionDenied(
@@ -77,7 +67,38 @@ fn check_retained_signer(
     Ok(())
 }
 
+// Live policy can veto a pending operation, never supply its missing evidence.
+fn retained_requirement(
+    retained: Option<&ThresholdApprovalRequirement>,
+    resolve_current: impl FnOnce() -> Result<ThresholdApprovalRequirement, KernelError>,
+) -> Result<&ThresholdApprovalRequirement, KernelError> {
+    let original = retained.ok_or_else(|| {
+        KernelError::DurableAdmission(
+            "approval-required operation omitted its threshold approval requirement".into(),
+        )
+    })?;
+    original.validate().map_err(KernelError::DurableAdmission)?;
+    if original != &resolve_current()? {
+        return Err(KernelError::GovernedTransactionDenied(
+            "retained threshold approval requirement no longer matches active policy".into(),
+        ));
+    }
+    Ok(original)
+}
+
 impl ChioKernel {
+    /// Recheck live eligibility only. Historical verification uses the original directly.
+    pub(super) fn revalidated_threshold_requirement<'a>(
+        &self,
+        request: &ToolCallRequest,
+        operation: &'a crate::admission_operation::AdmissionOperationV1,
+        now: u64,
+    ) -> Result<&'a ThresholdApprovalRequirement, KernelError> {
+        retained_requirement(operation.threshold_approval_requirement(), || {
+            self.threshold_approval_requirement(request, now)
+        })
+    }
+
     pub fn set_threshold_approval_requirement_resolver(
         &mut self,
         resolver: Arc<dyn crate::threshold_approval::ThresholdApprovalRequirementResolver>,
@@ -116,8 +137,8 @@ impl ChioKernel {
             proposal,
             operation.binding().operation_id().as_str(),
         )?;
-        let requirement = self.threshold_approval_requirement(request, now)?;
-        self.validate_cumulative_threshold_proposal(snapshot, request, proposal, &requirement, now)
+        let requirement = self.revalidated_threshold_requirement(request, operation, now)?;
+        self.validate_cumulative_threshold_proposal(snapshot, request, proposal, requirement, now)
     }
 
     pub(super) fn ensure_threshold_proposal_signer_ready(

@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, HashSet};
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::{
     governance::{
-        ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken, ThresholdApprovalProposal,
+        verify_approvals, ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
+        ThresholdApprovalProposal, VerifiedApprovals,
     },
     threshold_approval::{
         ThresholdApprovalRequest, ThresholdApprovalRequirement, MAX_THRESHOLD_APPROVAL_TOKENS,
     },
 };
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -202,7 +203,13 @@ pub struct ThresholdApprovalProposalRegistration {
     proposal: ThresholdApprovalProposal,
     server_id: String,
     tool_name: String,
+    requirement: ThresholdApprovalRequirement,
+    // Rebuild the index from the complete requirement. Resolve the policy
+    // authority independently at creation and every reload.
+    #[serde(skip)]
     eligible_approvers: BTreeMap<String, PublicKey>,
+    #[serde(skip)]
+    policy_authority: PublicKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     submitter_fingerprint: Option<String>,
     separation_of_duties: bool,
@@ -212,7 +219,8 @@ impl ThresholdApprovalProposalRegistration {
     pub fn new(
         proposal: ThresholdApprovalProposal,
         context: &ThresholdApprovalProposalCreationContext,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
         now: u64,
     ) -> Result<Self, ApprovalStoreError> {
         let registration = Self {
@@ -220,31 +228,74 @@ impl ThresholdApprovalProposalRegistration {
             server_id: context.matched_request.server_id().to_string(),
             tool_name: context.matched_request.tool_name().to_string(),
             eligible_approvers: threshold_eligible_map(&context.requirement)?,
+            requirement: context.requirement.clone(),
+            policy_authority: Self::resolve_policy(expected_policy_authority, keys, false)?,
             submitter_fingerprint: context.submitter.as_ref().map(|key| key.id().to_hex()),
             separation_of_duties: context.separation_of_duties,
         };
-        registration.validate_for_creation(context, trusted_policy_authorities, now)?;
+        registration.validate_registered_context(context, false)?;
+        registration.validate_creation_time(now)?;
         Ok(registration)
     }
 
+    /// Authenticate a stored registration before restoring replay state.
+    /// The original requirement must be retained in full, including its
+    /// directory version and timeout. The operator supplies the Capability
+    /// pin independently of the registration and the signed proposal.
     pub fn from_persisted_parts(
         proposal: ThresholdApprovalProposal,
-        server_id: String,
-        tool_name: String,
-        eligible_approvers: BTreeMap<String, PublicKey>,
-        submitter_fingerprint: Option<String>,
-        separation_of_duties: bool,
+        route: &ThresholdApprovalRequest,
+        requirement: &ThresholdApprovalRequirement,
+        (submitter_fingerprint, separation_of_duties): (Option<String>, bool),
+        context: &ThresholdApprovalProposalCreationContext,
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Self, ApprovalStoreError> {
+        if requirement.eligible_approvers.len() > MAX_THRESHOLD_APPROVAL_TOKENS {
+            return Err(ApprovalStoreError::Serialization(
+                "threshold approval eligible set exceeds the protocol ceiling".into(),
+            ));
+        }
+        requirement
+            .validate()
+            .map_err(ApprovalStoreError::Serialization)?;
         let registration = Self {
             proposal,
-            server_id,
-            tool_name,
-            eligible_approvers,
+            server_id: route.server_id().to_owned(),
+            tool_name: route.tool_name().to_owned(),
+            eligible_approvers: threshold_eligible_map(requirement)?,
+            requirement: requirement.clone(),
+            policy_authority: Self::resolve_policy(expected_policy_authority, keys, true)?,
             submitter_fingerprint,
             separation_of_duties,
         };
-        registration.validate(true)?;
+        registration.validate_registered_context(context, true)?;
+        if route != context.matched_request() {
+            return Err(ApprovalStoreError::Conflict(
+                "threshold proposal route does not match authenticated context".into(),
+            ));
+        }
         Ok(registration)
+    }
+
+    fn resolve_policy(
+        expected: &KeyId,
+        keys: &dyn RoleKeyResolver,
+        persisted: bool,
+    ) -> Result<PublicKey, ApprovalStoreError> {
+        keys.resolve(AuthorityRole::Capability, expected)
+            .filter(|pin| pin.id() == *expected)
+            .ok_or_else(|| {
+                collector_validation_error(
+                    persisted,
+                    "threshold proposal signer is not a trusted policy authority".into(),
+                )
+            })
+    }
+
+    fn policy_keys(&self, persisted: bool) -> Result<DisjointRoleKeys, ApprovalStoreError> {
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, self.policy_authority.clone())])
+            .map_err(|error| collector_validation_error(persisted, error.to_string()))
     }
 
     fn validate(&self, persisted: bool) -> Result<(), ApprovalStoreError> {
@@ -261,14 +312,14 @@ impl ThresholdApprovalProposalRegistration {
         }
         if !self
             .proposal
-            .verify_integrity_embedded_key()
+            .verify_signature(&self.policy_authority.id(), &self.policy_keys(persisted)?)
             .map_err(|error| invalid(format!("threshold proposal signature failed: {error}")))?
         {
             return Err(invalid(
                 "threshold proposal signature did not verify".to_string(),
             ));
         }
-        let eligible_bytes = canonical_json_bytes(&self.eligible_approvers).map_err(|error| {
+        let eligible_bytes = canonical_json_bytes(&self.requirement).map_err(|error| {
             invalid(format!(
                 "threshold eligible approvers canonicalization failed: {error}"
             ))
@@ -281,27 +332,28 @@ impl ThresholdApprovalProposalRegistration {
         let body = self.proposal.body();
         validate_collector_identifier(&self.server_id, "server_id", persisted)?;
         validate_collector_identifier(&self.tool_name, "tool_name", persisted)?;
-        let lifetime = body
-            .proposal_deadline
-            .checked_sub(body.proposal_created_at())
-            .ok_or_else(|| invalid("threshold proposal deadline precedes creation".to_string()))?;
-        let requirement = ThresholdApprovalRequirement::new(
-            body.policy_hash().to_string(),
-            body.required(),
-            self.eligible_approvers
-                .iter()
-                .map(|(identifier, public_key)| {
-                    chio_core::capability::threshold_approval::ThresholdApproverIdentity {
-                        identifier: identifier.clone(),
-                        public_key: public_key.clone(),
-                    }
-                })
-                .collect(),
-            "durable-collector".to_string(),
-            lifetime,
-        )
-        .map_err(|error| invalid(format!("threshold eligible set is invalid: {error}")))?;
-        if requirement.eligible_set_digest != body.eligible_set_digest() {
+        let requirement = &self.requirement;
+        requirement.validate().map_err(invalid)?;
+        if requirement
+            .eligible_approvers
+            .iter()
+            .any(|approver| approver.public_key.id() == self.policy_authority.id())
+        {
+            return Err(invalid("threshold policy and approver keys overlap".into()));
+        }
+        if self.eligible_approvers.len() != requirement.eligible_approvers.len()
+            || requirement.eligible_approvers.iter().any(|approver| {
+                self.eligible_approvers
+                    .get(&approver.identifier)
+                    .is_none_or(|key| {
+                        key.id() != approver.public_key.id()
+                            || key.as_bytes() != approver.public_key.as_bytes()
+                    })
+            })
+            || requirement.policy_hash() != body.policy_hash()
+            || requirement.required() != body.required()
+            || requirement.eligible_set_digest() != body.eligible_set_digest()
+        {
             return Err(invalid(
                 "threshold proposal eligible-set digest does not match its approvers".to_string(),
             ));
@@ -315,12 +367,8 @@ impl ThresholdApprovalProposalRegistration {
             // This is the submitter's `KeyId` hex, the same form as each
             // vote's approver fingerprint. Current authority validation
             // compares it with the authenticated typed submitter.
-            validate_collector_text(
-                fingerprint,
-                "submitter_fingerprint",
-                MAX_THRESHOLD_COLLECTOR_ARTIFACT_BYTES,
-                persisted,
-            )?;
+            validate_reservation_digest(fingerprint, "submitter_fingerprint")
+                .map_err(|error| invalid(error.to_string()))?;
         }
         Ok(())
     }
@@ -328,17 +376,31 @@ impl ThresholdApprovalProposalRegistration {
     pub fn validate_current_authority(
         &self,
         current_policy_hash: &str,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), ApprovalStoreError> {
+        self.validate_policy_pin(expected_policy_authority, keys)?;
+        self.validate(false)?;
         validate_reservation_digest(current_policy_hash, "current_policy_hash")?;
         if self.proposal.body().policy_hash() != current_policy_hash {
             return Err(ApprovalStoreError::Conflict(
                 "threshold proposal carries a stale policy hash".to_string(),
             ));
         }
-        if !trusted_policy_authorities.contains(self.proposal.policy_authority()) {
+        Ok(())
+    }
+
+    fn validate_policy_pin(
+        &self,
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), ApprovalStoreError> {
+        let current = Self::resolve_policy(expected_policy_authority, keys, false)?;
+        if current.id() != self.policy_authority.id()
+            || current.as_bytes() != self.policy_authority.as_bytes()
+        {
             return Err(ApprovalStoreError::Invalid(
-                "threshold proposal signer is not a trusted policy authority".to_string(),
+                "threshold proposal signer is not a trusted policy authority".into(),
             ));
         }
         Ok(())
@@ -347,10 +409,15 @@ impl ThresholdApprovalProposalRegistration {
     pub fn validate_for_creation(
         &self,
         context: &ThresholdApprovalProposalCreationContext,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
         now: u64,
     ) -> Result<(), ApprovalStoreError> {
-        self.validate_current_context(context, trusted_policy_authorities)?;
+        self.validate_current_context(context, expected_policy_authority, keys)?;
+        self.validate_creation_time(now)
+    }
+
+    fn validate_creation_time(&self, now: u64) -> Result<(), ApprovalStoreError> {
         let body = self.proposal.body();
         if now < body.proposal_created_at() {
             return Err(ApprovalStoreError::Invalid(
@@ -368,11 +435,25 @@ impl ThresholdApprovalProposalRegistration {
     pub fn validate_current_context(
         &self,
         context: &ThresholdApprovalProposalCreationContext,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), ApprovalStoreError> {
-        self.validate(false)?;
-        let requirement = &context.requirement;
-        self.validate_current_authority(&requirement.policy_hash, trusted_policy_authorities)?;
+        self.validate_policy_pin(expected_policy_authority, keys)?;
+        self.validate_registered_context(context, false)
+    }
+
+    fn validate_registered_context(
+        &self,
+        context: &ThresholdApprovalProposalCreationContext,
+        persisted: bool,
+    ) -> Result<(), ApprovalStoreError> {
+        self.validate(persisted)?;
+        let requirement = context.requirement();
+        if self.proposal.body().policy_hash() != requirement.policy_hash() {
+            return Err(ApprovalStoreError::Conflict(
+                "threshold proposal carries a stale policy hash".to_string(),
+            ));
+        }
         let body = self.proposal.body();
         if body.request_id() != context.matched_request.request_id()
             || self.server_id != context.matched_request.server_id()
@@ -382,8 +463,7 @@ impl ThresholdApprovalProposalRegistration {
                 "threshold proposal does not match the authenticated request route".to_string(),
             ));
         }
-        if body.required() != requirement.threshold
-            || body.eligible_set_digest() != requirement.eligible_set_digest
+        if &self.requirement != requirement
             || self.eligible_approvers != threshold_eligible_map(requirement)?
         {
             return Err(ApprovalStoreError::Conflict(
@@ -401,7 +481,7 @@ impl ThresholdApprovalProposalRegistration {
                 "threshold proposal authenticated submitter changed".to_string(),
             ));
         }
-        if body.subject() != &context.subject
+        if *body.subject() != context.subject.id()
             || body.governed_intent_hash() != context.governed_intent_hash
             || body.authorization_capability_hash() != context.authorization_capability_hash
         {
@@ -431,6 +511,11 @@ impl ThresholdApprovalProposalRegistration {
     #[must_use]
     pub fn proposal(&self) -> &ThresholdApprovalProposal {
         &self.proposal
+    }
+
+    #[must_use]
+    pub fn requirement(&self) -> &ThresholdApprovalRequirement {
+        &self.requirement
     }
 
     #[must_use]
@@ -512,6 +597,11 @@ impl ThresholdApprovalVoteRecord {
             ));
         }
         validate_collector_identifier(&token.id, "approval_token_id", persisted)?;
+        if token.id.chars().any(char::is_control) {
+            return Err(invalid(
+                "approval_token_id contains a control character".into(),
+            ));
+        }
         if token.issued_at < body.proposal_created_at()
             || token.issued_at >= body.proposal_deadline
             || received_at < token.issued_at
@@ -528,18 +618,18 @@ impl ThresholdApprovalVoteRecord {
                 "approval token expiry is outside the proposal window".to_string(),
             ));
         }
-        let approver_fingerprint = token.approver.id().to_hex();
-        if !registration
+        let approver_fingerprint = token.approver.to_hex();
+        let eligible = registration
+            .requirement
             .eligible_approvers
-            .values()
-            .any(|eligible| eligible == &token.approver)
-        {
-            return Err(invalid(
-                "approval token signer is not policy-eligible".to_string(),
-            ));
-        }
+            .iter()
+            .map(|entry| &entry.public_key)
+            .find(|key| key.id() == token.approver)
+            .ok_or_else(|| invalid("approval token signer is not policy-eligible".to_string()))?;
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, eligible.clone())])
+            .map_err(|error| invalid(error.to_string()))?;
         if !token
-            .verify_integrity_embedded_key()
+            .verify_signature(&eligible.id(), &keys)
             .map_err(|error| invalid(format!("approval token signature failed: {error}")))?
         {
             return Err(invalid(
@@ -706,17 +796,23 @@ impl ThresholdApprovalProposalRecord {
                 }
             }
         }
+        if threshold_met {
+            // Authenticate the retained quorum even for historical expiry.
+            // A partial collection has already had each vote checked above.
+            self.verified_approvals()?;
+        }
         // All votes above have valid signatures and distinct signers. A stored
         // satisfaction time must also be causally supported by a received quorum,
         // not merely fall inside the proposal's signed validity window. Later
         // surplus votes do not move the time at which the quorum was first met.
-        if self.satisfied_at.is_some_and(|satisfied_at| {
+        let has_quorum_at = |at: u64| {
             self.votes
                 .iter()
-                .filter(|vote| vote.received_at <= satisfied_at)
+                .filter(|vote| vote.received_at <= at && vote.token.is_valid_at(at))
                 .count()
-                < required
-        }) {
+                >= required
+        };
+        if self.satisfied_at.is_some_and(|at| !has_quorum_at(at)) {
             return Err(ApprovalStoreError::Serialization(
                 "persisted threshold satisfaction precedes receipt of a quorum".to_string(),
             ));
@@ -734,36 +830,65 @@ impl ThresholdApprovalProposalRecord {
                 "threshold proposal transition timestamp is outside its signed window".to_string(),
             ));
         }
+        // Delivery closes collection. A later vote can replace a lapsed
+        // vote in the quorum only if it had arrived by the delivery time.
+        if let Some(delivered_at) = self.delivered_at {
+            if self
+                .votes
+                .iter()
+                .any(|vote| vote.received_at > delivered_at)
+            {
+                return Err(ApprovalStoreError::Serialization(
+                    "persisted threshold vote was received after delivery".to_string(),
+                ));
+            }
+            if !has_quorum_at(delivered_at) {
+                return Err(ApprovalStoreError::Serialization(
+                    "persisted threshold delivery lacks a valid quorum".to_string(),
+                ));
+            }
+        }
         Ok(())
     }
 
     pub fn validate_current_bindings(
         &self,
         current_context: &ThresholdApprovalProposalCreationContext,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), ApprovalStoreError> {
         self.registration
-            .validate_current_context(current_context, trusted_policy_authorities)
+            .validate_current_context(current_context, expected_policy_authority, keys)
     }
 
     pub fn existing_vote_for(
         &self,
         token: &GovernedApprovalToken,
     ) -> Result<Option<&ThresholdApprovalVoteRecord>, ApprovalStoreError> {
+        self.registration.validate(true)?;
         let digest = token
             .artifact_digest()
             .map_err(|error| ApprovalStoreError::Invalid(error.to_string()))?;
-        let fingerprint = token.approver.id().to_hex();
+        let fingerprint = token.approver.to_hex();
 
         for vote in &self.votes {
             if vote.token.id == token.id
                 || vote.token_digest == digest
                 || vote.approver_fingerprint == fingerprint
             {
-                if vote.token == *token
+                if vote.token.body() == token.body()
                     && vote.token_digest == digest
                     && vote.approver_fingerprint == fingerprint
                 {
+                    // A second signing may acknowledge the retained vote, but
+                    // its signature must verify at the original receipt time.
+                    // No retry replaces evidence or extends the vote's life.
+                    ThresholdApprovalVoteRecord::validate_new(
+                        &self.registration,
+                        token.clone(),
+                        vote.received_at,
+                        false,
+                    )?;
                     return Ok(Some(vote));
                 }
                 return Err(ApprovalStoreError::Replay(
@@ -809,6 +934,24 @@ impl ThresholdApprovalProposalRecord {
         self.delivered_at
     }
 
+    fn verified_approvals(&self) -> Result<VerifiedApprovals, ApprovalStoreError> {
+        let registration = &self.registration;
+        verify_approvals(
+            &self.approval_tokens(),
+            registration.proposal(),
+            registration.requirement(),
+            &registration.policy_authority.id(),
+            &registration.policy_keys(true)?,
+        )
+        .map_err(|error| {
+            ApprovalStoreError::Serialization(format!(
+                "threshold collector approval verification failed: {error}"
+            ))
+        })
+    }
+
+    /// Reverify the original signed set for replay identity only. A new
+    /// admission must still check the current policy and live validity.
     pub fn reservation_input(&self) -> Result<ApprovalSetReservationInput, ApprovalStoreError> {
         if !matches!(
             self.status,
@@ -819,14 +962,8 @@ impl ThresholdApprovalProposalRecord {
                 "threshold proposal is not ready for replay reservation".to_string(),
             ));
         }
-        let body = ApprovalSetBody::new(
-            self.votes
-                .iter()
-                .map(|vote| vote.token_digest.clone())
-                .collect(),
-            self.proposal(),
-        )
-        .map_err(|error| {
+        let verified = self.verified_approvals()?;
+        let body = ApprovalSetBody::new(&verified, self.proposal()).map_err(|error| {
             ApprovalStoreError::Invalid(format!(
                 "threshold collector set projection failed: {error}"
             ))
@@ -835,13 +972,17 @@ impl ThresholdApprovalProposalRecord {
             body.approval_set_hash().map_err(|error| {
                 ApprovalStoreError::Invalid(format!("threshold collector set hash failed: {error}"))
             })?,
-            self.votes
+            verified
+                .approvals()
                 .iter()
                 .map(|vote| {
-                    ApprovalReservationMember::new(vote.token.id.clone(), vote.token_digest.clone())
+                    ApprovalReservationMember::new(
+                        vote.token().id.clone(),
+                        vote.token_digest().to_owned(),
+                    )
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-            self.proposal().body().proposal_deadline,
+            body.proposal_deadline(),
         )
     }
 }
@@ -878,5 +1019,144 @@ fn collector_validation_error(persisted: bool, message: String) -> ApprovalStore
         ApprovalStoreError::Serialization(message)
     } else {
         ApprovalStoreError::Invalid(message)
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+    use chio_core::capability::governance::{
+        GovernedApprovalTokenBody, ThresholdApprovalProposalBody,
+        THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+    };
+    use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
+    use chio_core::crypto::{Keypair, RoleSigner};
+    use std::sync::Arc;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn delivered_record_requires_a_received_live_quorum_at_delivery() -> TestResult {
+        let policy = Keypair::generate();
+        let policy_id = policy.public_key().id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, policy.public_key())])?;
+        let subject = Keypair::generate().public_key();
+        let voters = [
+            Keypair::generate(),
+            Keypair::generate(),
+            Keypair::generate(),
+        ];
+        let requirement = ThresholdApprovalRequirement::new(
+            "a".repeat(64),
+            2,
+            voters
+                .iter()
+                .enumerate()
+                .map(|(index, voter)| ThresholdApproverIdentity {
+                    identifier: format!("approver-{index}"),
+                    public_key: voter.public_key(),
+                })
+                .collect(),
+            "v1".into(),
+            60,
+        )?;
+        let context = ThresholdApprovalProposalCreationContext::new(
+            ThresholdApprovalProposalCreationParameters {
+                matched_request: ThresholdApprovalRequest::new("request", "server", "tool")?,
+                requirement: requirement.clone(),
+                subject: subject.clone(),
+                governed_intent_hash: "b".repeat(64),
+                authorization_capability_hash: "c".repeat(64),
+                authorizing_capability_expires_at: 70,
+                governed_operation_expires_at: 70,
+                submitter: None,
+                separation_of_duties: false,
+            },
+        )?;
+        let proposal = ThresholdApprovalProposal::sign(
+            ThresholdApprovalProposalBody {
+                schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
+                proposal_id: "proposal".into(),
+                request_id: "request".into(),
+                governed_intent_hash: "b".repeat(64),
+                subject: subject.id(),
+                authorizing_capability_digest: "c".repeat(64),
+                policy_hash: requirement.policy_hash,
+                threshold: 2,
+                eligible_set_digest: requirement.eligible_set_digest,
+                proposal_created_at: 10,
+                proposal_deadline: 70,
+                policy_authority: policy_id,
+            },
+            &RoleSigner::new(AuthorityRole::Capability, Arc::new(policy)),
+        )?;
+        let proposal_hash = proposal.proposal_hash()?;
+        let registration =
+            ThresholdApprovalProposalRegistration::new(proposal, &context, &policy_id, &keys, 10)?;
+        let vote =
+            |index: usize, received_at, expires_at| -> TestResult<ThresholdApprovalVoteRecord> {
+                let token = GovernedApprovalToken::sign(
+                    GovernedApprovalTokenBody {
+                        id: format!("vote-{index}"),
+                        approver: voters[index].public_key().id(),
+                        subject: subject.id(),
+                        governed_intent_hash: "b".repeat(64),
+                        request_id: "request".into(),
+                        threshold_proposal_hash: Some(proposal_hash.clone()),
+                        issued_at: 11,
+                        expires_at,
+                        decision: GovernedApprovalDecision::Approved,
+                    },
+                    &RoleSigner::new(AuthorityRole::Subject, Arc::new(voters[index].clone())),
+                )?;
+                Ok(ThresholdApprovalVoteRecord::validate_new(
+                    &registration,
+                    token,
+                    received_at,
+                    false,
+                )?)
+            };
+        let deliver = |votes: &[ThresholdApprovalVoteRecord], at| {
+            ThresholdApprovalProposalRecord::from_persisted_parts(
+                registration.clone(),
+                ThresholdApprovalCollectorStatus::Delivered,
+                votes.to_vec(),
+                Some(12),
+                Some(at),
+            )
+        };
+        let mut votes = vec![vote(0, 11, 60)?, vote(1, 12, 70)?];
+        assert_eq!(deliver(&votes, 59)?.delivered_at(), Some(59));
+        for at in [60, 65] {
+            assert!(matches!(
+                deliver(&votes, at),
+                Err(ApprovalStoreError::Serialization(reason))
+                    if reason == "persisted threshold delivery lacks a valid quorum"
+            ));
+        }
+
+        // A third signature is valid from 11, but only received at 61.
+        votes.push(vote(2, 61, 65)?);
+        for at in [59, 60] {
+            assert!(matches!(
+                deliver(&votes, at),
+                Err(ApprovalStoreError::Serialization(reason))
+                    if reason == "persisted threshold vote was received after delivery"
+            ));
+        }
+        let delivered = deliver(&votes, 61)?;
+        assert_eq!(delivered.satisfied_at(), Some(12));
+        assert_eq!(delivered.votes(), votes.as_slice());
+        // The original lapsed vote still authenticates its historical retry.
+        assert_eq!(
+            delivered.existing_vote_for(vote(0, 11, 60)?.token())?,
+            Some(&votes[0])
+        );
+        assert!(matches!(
+            deliver(&votes, 65),
+            Err(ApprovalStoreError::Serialization(reason))
+                if reason == "persisted threshold delivery lacks a valid quorum"
+        ));
+        Ok(())
     }
 }

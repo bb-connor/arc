@@ -148,7 +148,7 @@ impl ChioKernel {
             snapshot,
             request,
             proposal,
-            &self.threshold_approval_requirement(request, now / 1000)?,
+            self.revalidated_threshold_requirement(request, operation, now / 1000)?,
             now / 1000,
         )?;
         let bound_at = proposal

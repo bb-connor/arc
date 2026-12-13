@@ -123,7 +123,6 @@ impl ChioKernel {
     ) -> Result<chio_core::capability::governance::ThresholdApprovalProposal, KernelError> {
         let trusted_now_unix_ms = self.refresh_admission_trusted_time(trusted_now_unix_ms)?;
         let now = trusted_now_unix_ms / 1_000;
-        let requirement = self.threshold_approval_requirement(request, now)?;
         if admission.operation.state() == AdmissionOperationState::ApprovalRequired {
             if admission
                 .operation
@@ -148,15 +147,30 @@ impl ChioKernel {
                     "retained threshold proposal changed its admission operation".into(),
                 ));
             }
+            let requirement =
+                self.revalidated_threshold_requirement(request, &admission.operation, now)?;
             self.validate_cumulative_threshold_proposal(
                 snapshot,
                 request,
                 &proposal,
-                &requirement,
+                requirement,
                 now,
             )?;
+            let digest = proposal
+                .artifact_digest()
+                .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
+            if admission
+                .operation
+                .threshold_proposal_hash()
+                .is_none_or(|expected| expected.as_str() != digest)
+            {
+                return Err(KernelError::DurableAdmission(
+                    "retained threshold proposal digest mismatch".into(),
+                ));
+            }
             return Ok(proposal);
         }
+        let requirement = self.threshold_approval_requirement(request, now)?;
         let intent = request.governed_intent.as_ref().ok_or_else(|| {
             KernelError::GovernedTransactionDenied(
                 "cumulative approval requires a governed transaction intent".to_owned(),
@@ -202,14 +216,14 @@ impl ChioKernel {
                 proposal_id: admission.operation_id().to_owned(),
                 request_id: request.request_id.clone(),
                 governed_intent_hash: intent_hash,
-                subject: request.capability.subject.clone(),
+                subject: request.capability.subject,
                 authorizing_capability_digest: capability_digest,
                 policy_hash: requirement.policy_hash.clone(),
                 threshold: requirement.threshold,
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at,
                 proposal_deadline,
-                policy_authority: self.threshold_proposal_signing_key(snapshot)?,
+                policy_authority: self.threshold_proposal_signing_key(snapshot)?.id(),
             },
         )?;
         self.validate_cumulative_threshold_proposal(
@@ -234,6 +248,7 @@ impl ChioKernel {
                     required.hold_id.clone(),
                 )?),
                 AdmissionAttachment::ThresholdProposal(Box::new(proposal.clone())),
+                AdmissionAttachment::ThresholdApprovalRequirement(Box::new(requirement)),
             ],
             AdmissionOperationState::ApprovalRequired,
             trusted_now_unix_ms,
@@ -280,8 +295,8 @@ impl ChioKernel {
                     .unwrap_or(u64::MAX),
                 policy_hash: &self.config.policy_hash,
                 proposal,
-                trusted_policy_authorities: &self
-                    .trusted_threshold_proposal_authorities(snapshot)?,
+                expected_policy_authority: &self.threshold_proposal_signing_key(snapshot)?.id(),
+                keys: snapshot,
                 now,
             },
             requirement,
@@ -307,11 +322,6 @@ impl ChioKernel {
             trusted_now_unix_ms,
         )?;
         let trusted_now_unix_ms = self.refresh_admission_trusted_time(trusted_now_unix_ms)?;
-        if request.threshold_approval_proposal.as_ref() != Some(&proposal) {
-            return Err(KernelError::GovernedTransactionDenied(
-                "threshold approval request does not carry the stored proposal".to_owned(),
-            ));
-        }
         let intent_hash = request
             .governed_intent
             .as_ref()
@@ -322,13 +332,33 @@ impl ChioKernel {
             })?
             .binding_hash()
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
-        let verified = self.validate_threshold_approval_set(
+        let original = admission
+            .operation
+            .threshold_approval_requirement()
+            .ok_or_else(|| {
+                KernelError::DurableAdmission(
+                    "threshold proposal lacks its original requirement".into(),
+                )
+            })?;
+        let verified = self.validate_governed_threshold_set(
             snapshot,
             request,
             &request.capability,
             &intent_hash,
             trusted_now_unix_ms / 1_000,
+            crate::kernel::governed_validation::ThresholdRequirementSource::Pending(
+                &admission.operation,
+            ),
         )?;
+        // Both signatures have been authenticated against the same stored
+        // requirement. Re-signing the same body preserves proposal identity.
+        if verified.replay.proposal().body() != proposal.body()
+            || verified.replay.requirement() != original
+        {
+            return Err(KernelError::GovernedTransactionDenied(
+                "threshold approval request does not carry the stored proposal".to_owned(),
+            ));
+        }
         let approval_set_digest = verified
             .body
             .approval_set_hash()

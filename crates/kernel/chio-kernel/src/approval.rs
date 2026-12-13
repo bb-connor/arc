@@ -158,14 +158,22 @@ impl ApprovalToken {
         }
     }
 
-    /// Verify the token's cryptographic signature and binding against
-    /// the original approval request. Returns `Err(KernelError::ApprovalRejected)`
-    /// when any check fails.
+    /// Verify a standalone decision against the original pending request.
+    /// The caller supplies trusted Unix time and a request whose approver
+    /// roster and subject key were pinned independently of the decision.
+    /// Returns `KernelError::ApprovalRejected` when any check fails.
     pub fn verify_against(
         &self,
         request: &ApprovalRequest,
         now: u64,
     ) -> Result<GovernedApprovalDecision, KernelError> {
+        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver};
+
+        if now < request.created_at {
+            return Err(KernelError::ApprovalRejected(
+                "decision precedes approval request".into(),
+            ));
+        }
         if now >= request.expires_at || self.governed_token.expires_at > request.expires_at {
             return Err(KernelError::ApprovalRejected(
                 "approval request expired or token exceeds its deadline".into(),
@@ -184,7 +192,12 @@ impl ApprovalToken {
                 "approval token bound to a different parameter set".into(),
             ));
         }
-        if self.governed_token.approver != self.approver {
+        if self.governed_token.threshold_proposal_hash.is_some() {
+            return Err(KernelError::ApprovalRejected(
+                "threshold vote cannot satisfy a standalone approval request".into(),
+            ));
+        }
+        if self.governed_token.approver != self.approver.id() {
             return Err(KernelError::ApprovalRejected(
                 "approval token approver mismatch".into(),
             ));
@@ -194,28 +207,26 @@ impl ApprovalToken {
                 "approval request does not declare any trusted approvers".into(),
             ));
         }
-        let pinned_approver = request
-            .trusted_approvers
-            .iter()
-            .find(|candidate| *candidate == &self.approver)
+        let roster = request.trusted_approvers.iter().cloned();
+        let pins = roster.map(|key| (AuthorityRole::Subject, key));
+        let approvers = DisjointRoleKeys::from_pins(pins).map_err(|_| {
+            KernelError::ApprovalRejected("duplicate key in trusted approver roster".into())
+        })?;
+        let pinned_approver = approvers
+            .resolve(AuthorityRole::Subject, &self.governed_token.approver)
+            .filter(|key| key == &self.approver)
             .ok_or_else(|| {
                 KernelError::ApprovalRejected(
                     "approval token approver is not trusted for this request".into(),
                 )
             })?;
-        match request.subject_public_key.as_ref() {
-            Some(expected_subject) if &self.governed_token.subject != expected_subject => {
-                return Err(KernelError::ApprovalRejected(
-                    "approval token subject does not match the request subject".into(),
-                ));
-            }
-            Some(_) => {}
-            None if self.governed_token.subject.id().to_hex() != request.subject_id => {
-                return Err(KernelError::ApprovalRejected(
-                    "approval request is missing a subject binding".into(),
-                ));
-            }
-            None => {}
+        let expected_subject = request.subject_public_key.as_ref().ok_or_else(|| {
+            KernelError::ApprovalRejected("approval request is missing a subject binding".into())
+        })?;
+        if self.governed_token.subject != expected_subject.id() {
+            return Err(KernelError::ApprovalRejected(
+                "approval token subject does not match the request subject".into(),
+            ));
         }
 
         // Lifetime cap: a token whose lifetime exceeds MAX_APPROVAL_TTL_SECS
@@ -248,7 +259,7 @@ impl ApprovalToken {
 
         let ok = self
             .governed_token
-            .verify_signature(pinned_approver)
+            .verify_signature_at(&pinned_approver.id(), now, &approvers)
             .map_err(|e| {
                 KernelError::ApprovalRejected(format!(
                     "approval token signature verification failed: {e}"

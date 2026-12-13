@@ -1,11 +1,13 @@
 //! Both threshold verifier entrypoints agree on every threshold artifact.
 
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::receipt_store::ThresholdApprovalReplayReservationV1;
 use crate::threshold_approval::{
     verify_threshold_approval_set, ThresholdApprovalVerificationError,
     ThresholdApprovalVerificationInput,
 };
-use chio_core::crypto::Signer;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, KeySet, RoleSigner, Signer};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -37,11 +39,11 @@ pub(super) struct Fixture {
     requirement: ThresholdApprovalRequirement,
     intent_hash: String,
     now: u64,
-    approver: Box<dyn Signer>,
-}
-
-fn backend(seed: u8) -> Box<dyn Signer> {
-    Box::new(Keypair::from_seed(&[seed; 32]))
+    snapshot: StdArc<KernelAuthoritySnapshot>,
+    policy_authority: KeyId,
+    subject: KeyId,
+    issuer: RoleSigner,
+    approver: RoleSigner,
 }
 
 impl Fixture {
@@ -50,19 +52,29 @@ impl Fixture {
     }
 
     pub(super) fn with_grant(grant: ToolGrant) -> TestResult<Self> {
-        let authority = backend(10);
-        let approver = backend(20);
-        let issuer = backend(30);
-        let subject = Keypair::from_seed(&[40; 32]);
+        let approver = RoleSigner::new(AuthorityRole::Subject, StdArc::new(make_keypair()));
+        let issuer = RoleSigner::new(AuthorityRole::Capability, StdArc::new(make_keypair()));
+        let issuer_pin = issuer.public_key()?;
+        let subject = make_keypair().public_key().id();
+        let scope = make_scope(vec![grant]);
         let now = current_unix_timestamp();
         let policy_hash = sha256_hex(b"threshold-verifiers-policy");
         let mut config = make_config();
         config.policy_hash = policy_hash.clone();
-        config.ca_public_keys.extend([
-            authority.public_key().unwrap(),
-            issuer.public_key().unwrap(),
-        ]);
+        // The external Capability issuer may authorize this grant. Only the
+        // separate local Capability slot may sign the threshold proposal.
+        let policy_authority = config
+            .authorities
+            .key_id(AuthorityRole::Capability)
+            .ok_or("missing configured policy authority")?;
+        assert_ne!(policy_authority, issuer_pin.id());
+        config.capability_issuers = KeySet::from_untrusted_keys([issuer_pin.clone()])?;
+        assert!(config
+            .capability_trust_roots
+            .insert(issuer_pin.id(), scope_hash(&scope)?)
+            .is_none());
         let mut kernel = make_kernel(config);
+        let snapshot = kernel.authority_snapshot();
         let requirement = ThresholdApprovalRequirement::new(
             policy_hash.clone(),
             1,
@@ -79,16 +91,21 @@ impl Fixture {
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "threshold-verifier-capability".into(),
-                issuer: issuer.public_key()?,
-                subject: subject.public_key(),
-                scope: make_scope(vec![grant]),
+                issuer: issuer_pin.id(),
+                subject,
+                scope,
                 issued_at: now - 1,
                 expires_at: now + 120,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            issuer.as_ref(),
+            &issuer,
         )?;
+        let verified =
+            kernel.verify_capability_full_pre_admit(&snapshot, &capability, None, now)?;
+        assert!(verified.matches_verified_token_body(&capability));
+        assert_eq!(verified.subject(), subject);
+        assert_eq!(verified.issuer(), issuer_pin.id());
         let mut request = make_request(
             "threshold-verifier-request",
             &capability,
@@ -118,28 +135,28 @@ impl Fixture {
             "threshold-verifiers-test",
         )?;
         let intent_hash = intent.binding_hash()?;
-        let proposal = ThresholdApprovalProposal::sign(
+        let proposal = kernel.sign_threshold_proposal(
+            &snapshot,
             ThresholdApprovalProposalBody {
                 schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
                 proposal_id: "threshold-verifier-proposal".into(),
                 request_id: "threshold-verifier-request".into(),
                 governed_intent_hash: intent_hash.clone(),
-                subject: subject.public_key(),
+                subject,
                 authorizing_capability_digest: sha256_hex(&canonical_json_bytes(&capability)?),
                 policy_hash,
                 threshold: 1,
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at: now,
                 proposal_deadline: now + 90,
-                policy_authority: authority.public_key()?,
+                policy_authority,
             },
-            authority.as_ref(),
         )?;
         let token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "threshold-verifier-vote".into(),
-                approver: approver.public_key()?,
-                subject: subject.public_key(),
+                approver: approver.public_key()?.id(),
+                subject,
                 governed_intent_hash: intent_hash.clone(),
                 request_id: "threshold-verifier-request".into(),
                 threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -147,7 +164,7 @@ impl Fixture {
                 expires_at: now + 90,
                 decision: GovernedApprovalDecision::Approved,
             },
-            approver.as_ref(),
+            &approver,
         )?;
         request.governed_intent = Some(intent);
         request.threshold_approval_proposal = Some(proposal);
@@ -158,6 +175,10 @@ impl Fixture {
             requirement,
             intent_hash,
             now,
+            snapshot,
+            policy_authority,
+            subject,
+            issuer,
             approver,
         })
     }
@@ -171,13 +192,14 @@ impl Fixture {
         for token in &mut self.request.approval_tokens {
             let mut body = token.body();
             body.threshold_proposal_hash = Some(proposal.artifact_digest()?);
-            *token = GovernedApprovalToken::sign(body, self.approver.as_ref())?;
+            *token = GovernedApprovalToken::sign(body, &self.approver)?;
         }
         Ok(())
     }
 
     fn verify_tool(&self) -> Result<super::super::VerifiedThresholdApprovalSet, KernelError> {
         self.kernel.validate_threshold_approval_set(
+            &self.snapshot,
             &self.request,
             &self.request.capability,
             &self.intent_hash,
@@ -204,7 +226,7 @@ impl Fixture {
                 server_id: &self.request.server_id,
                 tool_name: &self.request.tool_name,
                 governed_intent_hash: &self.intent_hash,
-                subject: &self.request.capability.subject,
+                subject: &self.subject,
                 authorization_capability_hash: &sha256_hex(&canonical_json_bytes(
                     &self.request.capability,
                 )?),
@@ -213,7 +235,8 @@ impl Fixture {
                 policy_hash: &self.requirement.policy_hash,
                 proposal,
                 approval_tokens: &self.request.approval_tokens,
-                trusted_policy_authorities: &self.kernel.config.ca_public_keys,
+                expected_policy_authority: &self.policy_authority,
+                keys: self.snapshot.as_ref(),
                 now: self.now,
             },
             resolver,
@@ -334,9 +357,146 @@ fn threshold_verifiers_enforce_replay_member_id_bounds() -> TestResult {
     ] {
         fixture.request.approval_tokens[0].id = id;
         fixture.rebind_vote_to_proposal()?;
-        assert!(fixture.request.approval_tokens[0].verify_integrity_embedded_key()?);
+        let eligible = &fixture.requirement.eligible_approvers[0].public_key;
+        let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, eligible.clone())])?;
+        assert!(fixture.request.approval_tokens[0].verify_signature(&eligible.id(), &pins)?);
         assert_eq!(fixture.verify_tool().is_ok(), permitted);
         assert_eq!(fixture.verify_shared().is_ok(), permitted);
     }
+    Ok(())
+}
+
+#[test]
+fn capable_issuer_cannot_replace_the_policy_selected_proposal_signer() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let issuer = fixture.issuer.public_key()?.id();
+    let mut body = fixture
+        .request
+        .threshold_approval_proposal
+        .as_ref()
+        .ok_or("missing original proposal")?
+        .body
+        .clone();
+    body.policy_authority = issuer;
+    let proposal = ThresholdApprovalProposal::sign(body, &fixture.issuer)?;
+    assert!(proposal.verify_signature(&issuer, fixture.snapshot.as_ref())?);
+    fixture.request.threshold_approval_proposal = Some(proposal);
+    fixture.rebind_vote_to_proposal()?;
+    assert_shared_denied(
+        fixture.verify_shared(),
+        "threshold proposal signer is not trusted",
+    );
+    assert_tool_denied(
+        fixture.verify_tool(),
+        "threshold approval verification denied: threshold proposal signer is not trusted",
+    );
+    Ok(())
+}
+
+#[test]
+fn historical_votes_require_the_original_roster_and_do_not_grant_live_eligibility() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let original = fixture.verify_tool()?.replay;
+    assert_eq!(original.requirement(), &fixture.requirement);
+    assert_eq!(original.verified_set(), fixture.verify_shared()?.body());
+    let replacement = ThresholdApprovalRequirement::new(
+        fixture.requirement.policy_hash.clone(),
+        1,
+        vec![ThresholdApproverIdentity {
+            identifier: "reviewer".into(),
+            public_key: make_keypair().public_key(),
+        }],
+        "directory-v2".into(),
+        90,
+    )?;
+    fixture
+        .kernel
+        .set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
+            replacement.clone(),
+        )));
+    let reason = "threshold proposal does not match the request, capability, or active policy";
+    assert_tool_denied(
+        fixture.verify_tool(),
+        &format!("threshold approval verification denied: {reason}"),
+    );
+    assert_shared_denied(
+        fixture.verify_shared_with_resolver(&FixedThresholdRequirement(replacement.clone())),
+        reason,
+    );
+
+    let reload = |requirement: &ThresholdApprovalRequirement, policy_id: &KeyId| {
+        ThresholdApprovalReplayReservationV1::new(
+            original.proposal().clone(),
+            original.tokens().to_vec(),
+            original.verified_set().clone(),
+            requirement,
+            policy_id,
+            fixture.snapshot.as_ref(),
+        )
+    };
+    assert!(reload(&replacement, &fixture.policy_authority).is_err());
+    assert!(reload(original.requirement(), &fixture.issuer.public_key()?.id()).is_err());
+    assert_eq!(
+        reload(original.requirement(), &fixture.policy_authority)?,
+        original
+    );
+
+    // Restoring eligibility cannot revive a set at its exclusive deadline.
+    fixture
+        .kernel
+        .set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
+            fixture.requirement.clone(),
+        )));
+    fixture.now += 89;
+    assert!(fixture.verify_tool()?.replay.same_verified_set(&original));
+    fixture.now += 1;
+    assert_tool_denied(fixture.verify_tool(), "threshold approval verification denied: threshold proposal window is invalid for the active policy");
+    assert_shared_denied(
+        fixture.verify_shared(),
+        "threshold proposal window is invalid for the active policy",
+    );
+    assert_eq!(
+        ThresholdApprovalReplayReservationV1::new(
+            original.proposal().clone(),
+            original.tokens().to_vec(),
+            original.verified_set().clone(),
+            original.requirement(),
+            &fixture.policy_authority,
+            fixture.snapshot.as_ref(),
+        )?,
+        original
+    );
+    Ok(())
+}
+
+#[test]
+fn a_matching_vote_digest_does_not_authenticate_changed_physical_evidence() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let original = fixture.verify_tool()?.replay;
+    let mut different_body = original.tokens()[0].body();
+    different_body.id = "other-vote".into();
+    let different = GovernedApprovalToken::sign(different_body, &fixture.approver)?;
+    fixture.request.approval_tokens[0].signature = different.signature;
+    assert_eq!(
+        fixture.request.approval_tokens[0].artifact_digest()?,
+        original.tokens()[0].artifact_digest()?
+    );
+    assert_shared_denied(
+        fixture.verify_shared(),
+        "approval token signer is not valid",
+    );
+    assert_tool_denied(
+        fixture.verify_tool(),
+        "threshold approval verification denied: approval token signer is not valid",
+    );
+    assert!(ThresholdApprovalReplayReservationV1::new(
+        original.proposal().clone(),
+        fixture.request.approval_tokens.clone(),
+        original.verified_set().clone(),
+        original.requirement(),
+        &fixture.policy_authority,
+        fixture.snapshot.as_ref(),
+    )
+    .is_err());
     Ok(())
 }

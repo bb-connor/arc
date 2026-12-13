@@ -51,6 +51,7 @@ pub(super) struct CallerReservation<'a, 'c> {
     pub(super) authority: super::EvaluationAuthority<'a>,
     pub(super) request: &'a ToolCallRequest,
     pub(super) durable_admission: Option<&'a mut DurableToolAdmission>,
+    pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(super) budget_mutation: &'a PreExecutionBudgetMutation,
     pub(super) credential_reservation: &'a mut DispatchCredentialReservation<'c>,
     pub(super) extra_metadata: Option<serde_json::Value>,
@@ -93,6 +94,7 @@ impl ChioKernel {
         admission: Option<&DurableToolAdmission>,
         grant_index: usize,
         metadata: Option<serde_json::Value>,
+        validated_governed_admission: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         let nonce = admission
             .filter(|admission| admission.operation().dispatch_commit().is_some())
@@ -108,6 +110,7 @@ impl ChioKernel {
             "caller dispatch committed; authenticated executor claim required",
             None,
             PreflightNonceSource::Durable(Box::new(nonce.clone())),
+            validated_governed_admission,
         )
     }
 
@@ -284,6 +287,7 @@ impl ChioKernel {
             authority,
             request,
             mut durable_admission,
+            validated_governed_admission,
             budget_mutation,
             credential_reservation,
             extra_metadata,
@@ -338,7 +342,7 @@ impl ChioKernel {
 
                 let denial = Denial::from_error(&error);
                 warn!(request_id = %request.request_id, reason = %redacted!(denial.detail()), "caller execution reservation could not be confirmed");
-                return self.build_deny_response_with_metadata(
+                return self.build_deny_response_with_metadata_and_payee_binding(
                     request,
                     &denial,
                     now,
@@ -347,6 +351,7 @@ impl ChioKernel {
                         self.retained_admission_receipt_metadata(budget_mutation, extra_metadata),
                         IdentityDisposition::Retained,
                     ),
+                    validated_governed_admission,
                 );
             }
         };
@@ -355,6 +360,7 @@ impl ChioKernel {
             self.build_execution_nonce_authorization_reserving_response(
                 ExecutionNonceReservingResponse {
                     durable_admission: durable_admission.as_deref(),
+                    validated_governed_admission,
                     request,
                     timestamp: now,
                     matched_grant_index,

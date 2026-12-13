@@ -128,7 +128,13 @@ fn pending_session_using(
         return Err("pending proposal missing".into());
     };
     assert_pending_session(fixture, &context)?;
-    Ok((context, serde_json::from_value(value)?))
+    let proposal = serde_json::from_value(value)?;
+    fixture.verify_proposal(&proposal)?;
+    assert_eq!(
+        fixture.store.operation().threshold_approval_requirement(),
+        Some(&fixture.requirement)
+    );
+    Ok((context, proposal))
 }
 
 fn assert_pending_session(fixture: &Fixture, context: &OperationContext) -> TestResult {
@@ -245,8 +251,10 @@ fn replacement_signed_proposal_cannot_take_over_session_wait() -> TestResult {
     let (context, proposal) = pending_session(&fixture)?;
     let mut body = proposal.body.clone();
     body.proposal_id.push_str("-replacement");
-    let replacement = ThresholdApprovalProposal::sign(body, &fixture.kernel.config.keypair)?;
-    assert!(replacement.verify_integrity_embedded_key()?);
+    let replacement = fixture
+        .kernel
+        .sign_threshold_proposal(&fixture.snapshot, body)?;
+    fixture.verify_proposal(&replacement)?;
     fixture.approve(replacement)?;
     assert!(matches!(
         fixture

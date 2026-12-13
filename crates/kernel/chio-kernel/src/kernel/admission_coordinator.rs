@@ -1663,8 +1663,40 @@ impl ChioKernel {
         )?;
         let approval_set_hash =
             AdmissionDigest::try_new("approval_set_hash", verified.approval_set_hash.clone())?;
+        let operation = &admission.operation;
+        // A direct reservation installs its original evidence atomically.
+        // A parked operation must already have both authenticated objects.
+        // Never repair a partial or hash-only reservation on a retry.
+        let retained = match (
+            operation.threshold_proposal(),
+            operation.threshold_approval_requirement(),
+        ) {
+            (Some(stored), Some(requirement))
+                if operation.threshold_proposal_hash() == Some(&proposal_hash) =>
+            {
+                verified.require_parked_approval(stored, requirement)?;
+                true
+            }
+            (None, None)
+                if verified.threshold_replay.is_none() && proposal_hash == approval_set_hash =>
+            {
+                false
+            }
+            (None, None)
+                if verified.threshold_replay.is_some()
+                    && operation.threshold_proposal_hash().is_none()
+                    && operation.approval_set_hash().is_none() =>
+            {
+                false
+            }
+            _ => {
+                return Err(KernelError::DurableAdmission(
+                    "retained approval evidence does not match the verified reservation".into(),
+                ))
+            }
+        };
         if matches!(
-            admission.operation.state(),
+            operation.state(),
             AdmissionOperationState::ApprovalReserved
                 | AdmissionOperationState::ReadyToDispatch
                 | AdmissionOperationState::CapturePending
@@ -1672,8 +1704,7 @@ impl ChioKernel {
                 | AdmissionOperationState::Finalizing
                 | AdmissionOperationState::Completed
         ) {
-            let proposal_matches =
-                admission.operation.threshold_proposal_hash() == Some(&proposal_hash);
+            let proposal_matches = operation.threshold_proposal_hash() == Some(&proposal_hash);
             let set_matches = admission.operation.approval_set_hash() == Some(&approval_set_hash);
             if proposal_matches && set_matches {
                 return Ok(());
@@ -1698,13 +1729,28 @@ impl ChioKernel {
                 admission.operation.state()
             )));
         }
-        let runtime = self.durable_runtime()?;
-        let _mutation_guard = runtime.lock_mutations()?;
-        let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
-        let attachments = vec![
+        if operation.approval_set_hash().is_some()
+            || (!retained && operation.threshold_proposal_hash().is_some())
+        {
+            return Err(KernelError::DurableAdmission(
+                "approval reservation cannot overwrite an existing commitment".into(),
+            ));
+        }
+        let mut attachments = vec![
             AdmissionAttachment::ThresholdProposalHash(proposal_hash),
             AdmissionAttachment::ApprovalSetHash(approval_set_hash),
         ];
+        if let Some(replay) = verified.threshold_replay.as_ref().filter(|_| !retained) {
+            attachments.push(AdmissionAttachment::ThresholdProposal(Box::new(
+                replay.proposal().clone(),
+            )));
+            attachments.push(AdmissionAttachment::ThresholdApprovalRequirement(Box::new(
+                replay.requirement().clone(),
+            )));
+        }
+        let runtime = self.durable_runtime()?;
+        let _mutation_guard = runtime.lock_mutations()?;
+        let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
         admission.operation = if let Some(replay) = verified.threshold_replay.as_ref() {
             let lease = self.claim_admission_recovery(&admission.operation, trusted_now_unix_ms)?;
             let command = AdmissionOperationCommand::new(

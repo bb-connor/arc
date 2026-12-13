@@ -23,6 +23,7 @@ pub(crate) use receipt_metadata::{
     bind_decision_model_witness, checked_receipt_count, merge_metadata_objects,
     receipt_attribution_metadata, request_receipt_metadata,
     request_receipt_metadata_with_payee_binding, verify_governed_runtime_attestation_record,
+    ReceiptApprovalEvidence,
 };
 pub(crate) use receipt_scopes::{
     current_post_invocation_guard_evidence, current_pre_invocation_guard_output,

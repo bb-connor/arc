@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::admission_operation::dpop_claim::DpopReplayCredentialV1;
+use crate::admission_operation::governed_approval_claim::GovernedApprovalCredentialV1;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 pub(super) struct CredentialPreparationInput<'request> {
@@ -26,6 +27,7 @@ pub(crate) struct PreparedDispatchCredentials<'kernel, 'request> {
     pub(super) execution_nonce: Option<crate::execution_nonce::ValidatedExecutionNonce<'request>>,
     pub(super) durable_nonce_presented: bool,
     pub(super) approval_intent_hash: Option<String>,
+    verified_approval: Option<GovernedApprovalCredentialV1>,
 }
 
 impl<'kernel> PreparedDispatchCredentials<'kernel, '_> {
@@ -78,16 +80,19 @@ impl<'kernel> PreparedDispatchCredentials<'kernel, '_> {
 
     pub(crate) fn approval_credential(
         &self,
-    ) -> Result<
-        Option<crate::admission_operation::governed_approval_claim::GovernedApprovalCredentialV1>,
-        KernelError,
-    > {
-        if self.approval_intent_hash.is_none() {
-            return Ok(None);
+    ) -> Result<Option<GovernedApprovalCredentialV1>, KernelError> {
+        if self
+            .verified_approval
+            .as_ref()
+            .map(|credential| credential.intent_hash.as_str())
+            != self.approval_intent_hash.as_deref()
+            || self.verified_approval.is_some() != self.input.request.approval_token.is_some()
+        {
+            return Err(KernelError::DurableAdmission(
+                "prepared approval credential mismatch".into(),
+            ));
         }
-        self.input.request.approval_token.as_ref().map(
-            crate::admission_operation::governed_approval_claim::GovernedApprovalCredentialV1::from_token,
-        ).transpose().map_err(|error| KernelError::DurableAdmission(error.to_string()))
+        Ok(self.verified_approval.clone())
     }
 
     pub(crate) fn dpop_credential(&self) -> Option<&DpopReplayCredentialV1> {
@@ -221,8 +226,25 @@ impl ChioKernel {
         let durable_nonce_presented = execution_nonce_credential
             == ExecutionNonceCredential::DurableParticipant
             && request.execution_nonce.is_some();
-        let approval_intent_hash =
-            self.validate_governed_approval_for_dispatch_non_consuming(request, cap, now)?;
+        let validated = self
+            .validate_governed_approval_for_dispatch_non_consuming(snapshot, request, cap, now)?;
+        let (approval_intent_hash, verified_approval) =
+            match (validated, request.approval_token.as_ref()) {
+                (Some((intent_hash, approver, keys)), Some(token)) => {
+                    // Preserve the credential checked under this exact roster and
+                    // snapshot. Later custody checks must not select a new key.
+                    let credential =
+                        GovernedApprovalCredentialV1::from_token(token, &approver, &keys)
+                            .map_err(|error| KernelError::DurableAdmission(error.to_string()))?;
+                    (Some(intent_hash), Some(credential))
+                }
+                (None, None) => (None, None),
+                _ => {
+                    return Err(KernelError::DurableAdmission(
+                        "approval validation did not match the submitted token".into(),
+                    ))
+                }
+            };
         if require_governed_approval && approval_intent_hash.is_none() {
             return Err(KernelError::GovernedTransactionDenied(
                 "strict reserve-for-caller payment authorization requires a governed approval token"
@@ -244,6 +266,7 @@ impl ChioKernel {
             execution_nonce,
             durable_nonce_presented,
             approval_intent_hash,
+            verified_approval,
         })
     }
 }

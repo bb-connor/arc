@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub(super) struct FrozenDispatchParticipants {
     threshold_proposal_hash: Option<AdmissionDigest>,
     threshold_proposal_body_digest: Option<AdmissionDigest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    threshold_requirement_digest: Option<AdmissionDigest>,
     supplemental_authorization_digest: Option<AdmissionDigest>,
     provider_attempt: Option<ProviderAttemptBindingV1>,
     budget_hold_id: Option<AdmissionIdentifier>,
@@ -42,6 +44,12 @@ impl FrozenDispatchParticipants {
                     // Retain a reference, not the signed proposal or its input.
                     snapshot.threshold_proposal_body_digest =
                         Some(admission_digest("frozen_threshold_proposal_digest", value)?);
+                }
+                AdmissionAttachment::ThresholdApprovalRequirement(value) => {
+                    snapshot.threshold_requirement_digest = Some(admission_digest(
+                        "frozen_threshold_approval_requirement_digest",
+                        value,
+                    )?);
                 }
                 AdmissionAttachment::SupplementalAuthorizationDigest(value) => {
                     snapshot.supplemental_authorization_digest = Some(value.clone());

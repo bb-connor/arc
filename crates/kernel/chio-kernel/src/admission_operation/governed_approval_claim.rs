@@ -6,6 +6,7 @@ use super::{
     AdmissionOperationStoreError as Error,
 };
 use chio_core::capability::governance::{GovernedApprovalDecision, GovernedApprovalToken};
+use chio_core::crypto::{KeyId, RoleKeyResolver};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_GOVERNED_APPROVAL_CLAIM_EPISODES: usize = 128;
@@ -113,21 +114,24 @@ pub struct GovernedApprovalCredentialV1 {
     pub expires_at_unix_secs: u64,
 }
 impl GovernedApprovalCredentialV1 {
-    /// Check the artifact itself, not whether its signer is a trusted authority.
-    /// The originating kernel must perform its configured trust checks first.
-    pub fn from_token(token: &GovernedApprovalToken) -> Result<Self, Error> {
+    /// Authenticate with the Subject pin selected by the caller's approval policy.
+    /// The caller must also validate request, intent, capability and clock bindings.
+    pub fn from_token(
+        token: &GovernedApprovalToken,
+        pinned_approver: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<Self, Error> {
         if token.decision != GovernedApprovalDecision::Approved
-            || !token.verify_integrity_embedded_key().map_err(invalid)?
+            || !token
+                .verify_signature(pinned_approver, keys)
+                .map_err(invalid)?
         {
             return Err(invalid(
                 "approval artifact does not carry a valid approved signature",
             ));
         }
         let value = Self {
-            subject_id: AdmissionIdentifier::try_new(
-                "approval_subject",
-                token.subject.id().to_hex(),
-            )?,
+            subject_id: AdmissionIdentifier::try_new("approval_subject", token.subject.to_hex())?,
             request_id: AdmissionIdentifier::try_new("approval_request", &token.request_id)?,
             intent_hash: AdmissionDigest::try_new("approval_intent", &token.governed_intent_hash)?,
             token_digest: AdmissionDigest::try_new(
@@ -136,7 +140,7 @@ impl GovernedApprovalCredentialV1 {
             )?,
             approver_id: AdmissionIdentifier::try_new(
                 "approval_approver",
-                token.approver.id().to_hex(),
+                token.approver.to_hex(),
             )?,
             issued_at_unix_secs: token.issued_at,
             expires_at_unix_secs: token.expires_at,
@@ -287,4 +291,48 @@ pub struct GovernedApprovalClaimHistoryV1 {
 }
 fn invalid(detail: impl std::fmt::Display) -> Error {
     Error::Invariant(format!("governed approval claim: {detail}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core::capability::governance::GovernedApprovalTokenBody;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use std::sync::Arc;
+
+    #[test]
+    fn approval_claim_requires_the_selected_subject_signer_and_intact_body(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let signer = Keypair::from_seed(&[71; 32]);
+        let other = Keypair::from_seed(&[72; 32]).public_key();
+        let subject = Keypair::from_seed(&[73; 32]).public_key().id();
+        let approver = signer.public_key().id();
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, signer.public_key()),
+            (AuthorityRole::Subject, other.clone()),
+        ])?;
+        let token = GovernedApprovalToken::sign(
+            GovernedApprovalTokenBody {
+                id: "claim-token".into(),
+                approver,
+                subject,
+                governed_intent_hash: "a".repeat(64),
+                request_id: "claim-request".into(),
+                threshold_proposal_hash: None,
+                issued_at: 100,
+                expires_at: 160,
+                decision: GovernedApprovalDecision::Approved,
+            },
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(signer)),
+        )?;
+        let credential = GovernedApprovalCredentialV1::from_token(&token, &approver, &keys)?;
+        assert_eq!(credential.subject_id.as_str(), subject.to_hex());
+        assert_eq!(credential.approver_id.as_str(), approver.to_hex());
+        assert_eq!(credential.token_digest.as_str(), token.artifact_digest()?);
+        assert!(GovernedApprovalCredentialV1::from_token(&token, &other.id(), &keys).is_err());
+        let mut altered = token;
+        altered.request_id.push_str("-changed");
+        assert!(GovernedApprovalCredentialV1::from_token(&altered, &approver, &keys).is_err());
+        Ok(())
+    }
 }

@@ -12,7 +12,7 @@ use chio_core::capability::governance::{
     verify_approvals, ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
 };
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sha256_hex, PublicKey};
+use chio_core::crypto::{sha256_hex, KeyId, RoleKeyResolver};
 
 /// Pure threshold verification inputs assembled after ordinary capability admission.
 pub struct ThresholdApprovalVerificationInput<'a> {
@@ -20,15 +20,18 @@ pub struct ThresholdApprovalVerificationInput<'a> {
     pub server_id: &'a str,
     pub tool_name: &'a str,
     pub governed_intent_hash: &'a str,
-    /// Independently resolved Subject key matching the verified capability's subject ID.
-    pub subject: &'a PublicKey,
+    /// Subject ID from the authenticated capability admission.
+    pub subject: &'a KeyId,
     pub authorization_capability_hash: &'a str,
     pub authorizing_capability_expires_at: u64,
     pub governed_operation_expires_at: u64,
     pub policy_hash: &'a str,
     pub proposal: &'a ThresholdApprovalProposal,
     pub approval_tokens: &'a [GovernedApprovalToken],
-    pub trusted_policy_authorities: &'a [PublicKey],
+    /// Exact Capability signer authorized independently by the active policy.
+    pub expected_policy_authority: &'a KeyId,
+    /// Role resolution captured with that policy selection.
+    pub keys: &'a dyn RoleKeyResolver,
     pub now: u64,
 }
 
@@ -37,14 +40,17 @@ pub struct ThresholdApprovalVerificationInput<'a> {
 pub(crate) struct ThresholdApprovalProposalVerificationInput<'a> {
     pub request_id: &'a str,
     pub governed_intent_hash: &'a str,
-    /// Independently resolved Subject key matching the verified capability's subject ID.
-    pub subject: &'a PublicKey,
+    /// Subject ID from the authenticated capability admission.
+    pub subject: &'a KeyId,
     pub authorization_capability_hash: &'a str,
     pub authorizing_capability_expires_at: u64,
     pub governed_operation_expires_at: u64,
     pub policy_hash: &'a str,
     pub proposal: &'a ThresholdApprovalProposal,
-    pub trusted_policy_authorities: &'a [PublicKey],
+    /// Exact Capability signer authorized independently by the active policy.
+    pub expected_policy_authority: &'a KeyId,
+    /// Role resolution captured with that policy selection.
+    pub keys: &'a dyn RoleKeyResolver,
     pub now: u64,
 }
 
@@ -59,7 +65,8 @@ impl ThresholdApprovalVerificationInput<'_> {
             governed_operation_expires_at: self.governed_operation_expires_at,
             policy_hash: self.policy_hash,
             proposal: self.proposal,
-            trusted_policy_authorities: self.trusted_policy_authorities,
+            expected_policy_authority: self.expected_policy_authority,
+            keys: self.keys,
             now: self.now,
         }
     }
@@ -168,7 +175,9 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
         ));
     }
 
-    let proposal_hash = verify_threshold_approval_proposal(&input.proposal_input(), requirement)?;
+    // The core quorum verifier authenticates this proposal before validating
+    // votes. Do not look up the policy signer twice in the execution path.
+    let proposal_hash = check_proposal_context(&input.proposal_input(), requirement)?;
     let proposal = input.proposal;
     let body = proposal.body();
     // Bind every vote to the independently supplied request and current time.
@@ -196,8 +205,14 @@ pub(crate) fn verify_threshold_approval_set_with_requirement(
 
     // The same resolved policy supplies every eligible signing key. Only
     // core verification can establish quorum or contribute replay members.
-    let verified = verify_approvals(input.approval_tokens, proposal, requirement)
-        .map_err(approval_verification_error)?;
+    let verified = verify_approvals(
+        input.approval_tokens,
+        proposal,
+        requirement,
+        input.expected_policy_authority,
+        input.keys,
+    )
+    .map_err(approval_verification_error)?;
     let body = ApprovalSetBody::new(&verified, proposal)
         .map_err(|error| threshold_denied(&format!("verified approval set failed: {error}")))?;
     // Core orders the verified votes by body digest. Retain the independent
@@ -268,6 +283,25 @@ pub(crate) fn verify_threshold_approval_proposal(
     input: &ThresholdApprovalProposalVerificationInput<'_>,
     requirement: &ThresholdApprovalRequirement,
 ) -> Result<String, ThresholdApprovalVerificationError> {
+    let hash = check_proposal_context(input, requirement)?;
+    if !input
+        .proposal
+        .verify_signature(input.expected_policy_authority, input.keys)
+        .map_err(|error| {
+            threshold_denied(&format!("threshold proposal signature failed: {error}"))
+        })?
+    {
+        return Err(threshold_denied("threshold proposal signer is not trusted"));
+    }
+    Ok(hash)
+}
+
+// Structural and live policy checks only. Both callers must still authenticate
+// the signed proposal before returning an identity or replay members.
+fn check_proposal_context(
+    input: &ThresholdApprovalProposalVerificationInput<'_>,
+    requirement: &ThresholdApprovalRequirement,
+) -> Result<String, ThresholdApprovalVerificationError> {
     requirement
         .validate()
         .map_err(|error| threshold_denied(&error))?;
@@ -276,14 +310,12 @@ pub(crate) fn verify_threshold_approval_proposal(
     }
     let proposal = input.proposal;
     let body = proposal.body();
-    let authority = input
-        .trusted_policy_authorities
-        .iter()
-        .find(|pin| *pin == proposal.policy_authority())
-        .ok_or_else(|| threshold_denied("threshold proposal signer is not trusted"))?;
-    if !proposal.verify_signature(authority).map_err(|error| {
-        threshold_denied(&format!("threshold proposal signature failed: {error}"))
-    })? {
+    if proposal.policy_authority() != input.expected_policy_authority
+        || requirement
+            .eligible_approvers
+            .iter()
+            .any(|eligible| eligible.public_key.id() == *input.expected_policy_authority)
+    {
         return Err(threshold_denied("threshold proposal signer is not trusted"));
     }
     if body.request_id != input.request_id
@@ -314,6 +346,6 @@ pub(crate) fn verify_threshold_approval_proposal(
     }
 
     proposal
-        .artifact_digest()
+        .proposal_hash()
         .map_err(|error| threshold_denied(&format!("threshold proposal hash failed: {error}")))
 }

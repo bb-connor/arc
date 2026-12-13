@@ -8,6 +8,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: usize,
         extra_metadata: Option<serde_json::Value>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         let output = ToolCallOutput::Value(
             serde_json::to_value(proposal)
@@ -18,11 +19,13 @@ impl ChioKernel {
             ToolCallAction::from_parameters(request.arguments.clone()).map_err(|error| {
                 KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {error}"))
             })?;
+        let approval = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
         let request_metadata = request_receipt_metadata(
             request,
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra_metadata.as_ref(),
+            ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
         let proposal_hash = proposal
             .artifact_digest()

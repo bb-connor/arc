@@ -1,6 +1,8 @@
 //! Proposal issuance through the real cumulative-budget admission path.
 
 use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, RoleSigner};
 
 #[path = "threshold_issuance/retained_request.rs"]
 mod retained_request;
@@ -14,28 +16,19 @@ struct Fixture {
     request: ToolCallRequest,
     store: StdArc<TestAdmissionOperationStore>,
     invocations: StdArc<AtomicU64>,
-    approver: CoreKeypair,
+    snapshot: StdArc<KernelAuthoritySnapshot>,
+    issuer: KeyId,
+    subject: KeyId,
+    receipt_pin: PublicKey,
+    requirement: ThresholdApprovalRequirement,
+    approver: RoleSigner,
+    vote_keys: DisjointRoleKeys,
 }
 
 impl Fixture {
     fn new() -> TestResult<Self> {
-        let (mut kernel, mut request, store, invocations) =
-            durable_admission_fixture("threshold-issuance-request");
-        let approver = CoreKeypair::from_seed(&[71; 32]);
-        kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
-            ThresholdApprovalRequirement::new(
-                kernel.config.policy_hash.clone(),
-                1,
-                vec![ThresholdApproverIdentity {
-                    identifier: "threshold-reviewer".into(),
-                    public_key: approver.public_key(),
-                }],
-                "threshold-issuance-directory-v1".into(),
-                120,
-            )?,
-        )));
-        let mut body = request.capability.body();
-        body.scope.grants[0]
+        let mut grant = make_grant("durable-server", "mutate");
+        grant
             .constraints
             .push(Constraint::RequireCumulativeApprovalAbove {
                 threshold: MonetaryAmount {
@@ -46,7 +39,75 @@ impl Fixture {
                 approval_budget_epoch: 1,
                 cumulative_approval_root_binding: None,
             });
-        request.capability = CapabilityToken::sign(body, &kernel.config.keypair)?;
+        let policy = make_scope(vec![grant]);
+        let mut config = make_config();
+        config.policy_hash = sha256_hex(b"durable-admission-test-policy");
+        let issuer = config
+            .authorities
+            .freeze(AuthorityRole::Capability)?
+            .key_id();
+        let receipt_pin = config
+            .authorities
+            .slot_keys()
+            .find(|(role, _)| *role == AuthorityRole::Receipt)
+            .map(|(_, key)| key.clone())
+            .ok_or("missing Receipt slot")?;
+        assert!(config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(&policy)?)
+            .is_none());
+
+        let subject = make_keypair().public_key();
+        let reviewer = CoreKeypair::from_seed(&[71; 32]);
+        let requirement = ThresholdApprovalRequirement::new(
+            config.policy_hash.clone(),
+            1,
+            vec![ThresholdApproverIdentity {
+                identifier: "threshold-reviewer".into(),
+                public_key: reviewer.public_key(),
+            }],
+            "threshold-issuance-directory-v1".into(),
+            120,
+        )?;
+        let vote_keys = DisjointRoleKeys::from_pins(
+            config
+                .authorities
+                .slot_keys()
+                .map(|(role, key)| (role, key.clone()))
+                .chain([
+                    (AuthorityRole::Subject, subject.clone()),
+                    (AuthorityRole::Subject, reviewer.public_key()),
+                ]),
+        )?;
+        let approver = RoleSigner::new(AuthorityRole::Subject, StdArc::new(reviewer));
+        let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
+        let snapshot = kernel.authority_snapshot();
+        assert_eq!(
+            kernel.threshold_proposal_signing_key(&snapshot)?.id(),
+            issuer
+        );
+        kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
+        let (store, invocations) = install_threshold_store(&mut kernel)?;
+        kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
+            requirement.clone(),
+        )));
+        let capability = kernel.issue_capability(&subject, policy, 300)?;
+        let verified = kernel.verify_capability_full_pre_admit(
+            &snapshot,
+            &capability,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )?;
+        assert_eq!(verified.issuer(), issuer);
+        assert_eq!(verified.subject(), subject.id());
+        assert!(verified.matches_verified_token_body(&capability));
+        let mut request = make_request_with_arguments(
+            "threshold-issuance-request",
+            &capability,
+            "mutate",
+            "durable-server",
+            serde_json::json!({"record":"ledger-7","value":"settled"}),
+        );
         let mut intent = GovernedTransactionIntent {
             id: "threshold-issuance-intent".into(),
             server_id: request.server_id.clone(),
@@ -78,8 +139,21 @@ impl Fixture {
             request,
             store,
             invocations,
+            snapshot,
+            issuer,
+            subject: subject.id(),
+            receipt_pin,
+            requirement,
             approver,
+            vote_keys,
         })
+    }
+
+    fn verify_proposal(&self, proposal: &ThresholdApprovalProposal) -> TestResult {
+        assert_eq!(proposal.body.subject, self.subject);
+        assert_eq!(proposal.body.policy_authority, self.issuer);
+        assert!(proposal.verify_signature(&self.issuer, self.snapshot.as_ref())?);
+        Ok(())
     }
 
     fn pending(&mut self) -> TestResult<ThresholdApprovalProposal> {
@@ -100,7 +174,11 @@ impl Fixture {
             AdmissionOperationState::ApprovalRequired
         );
         assert_eq!(self.store.operation().threshold_proposal(), Some(&proposal));
-        assert!(proposal.verify_integrity_embedded_key()?);
+        assert_eq!(
+            self.store.operation().threshold_approval_requirement(),
+            Some(&self.requirement)
+        );
+        self.verify_proposal(&proposal)?;
         Ok(proposal)
     }
 }
@@ -108,15 +186,18 @@ impl Fixture {
 #[test]
 fn classical_boot_preserves_canonical_proposal() -> TestResult {
     let mut fixture = Fixture::new()?;
-    let key = fixture.kernel.receipt_signing_public_key()?;
     let proposal = fixture.pending()?;
-    assert_eq!(proposal.body.policy_authority, key);
-    let legacy =
-        ThresholdApprovalProposal::sign(proposal.body.clone(), &fixture.kernel.config.keypair)?;
+    assert_ne!(proposal.body.policy_authority, fixture.receipt_pin.id());
+    let resigned = fixture
+        .kernel
+        .sign_threshold_proposal(&fixture.snapshot, proposal.body.clone())?;
+    fixture.verify_proposal(&resigned)?;
+    assert_ne!(proposal.signature, resigned.signature);
     assert_eq!(
-        canonical_json_bytes(&proposal)?,
-        canonical_json_bytes(&legacy)?
+        canonical_json_bytes(proposal.body())?,
+        canonical_json_bytes(resigned.body())?
     );
+    assert_eq!(proposal.artifact_digest()?, resigned.artifact_digest()?);
     Ok(())
 }
 
@@ -124,13 +205,18 @@ fn classical_boot_preserves_canonical_proposal() -> TestResult {
 fn cumulative_proposal_clock_refreshes_stale_admission_time() -> TestResult {
     let mut fixture = Fixture::new()?;
     let proposal = fixture.pending()?;
-    let requirement = fixture
-        .kernel
-        .threshold_approval_requirement(&fixture.request, current_unix_timestamp())?;
+    let operation = fixture.store.operation();
+    let requirement = fixture.kernel.revalidated_threshold_requirement(
+        &fixture.request,
+        &operation,
+        current_unix_timestamp(),
+    )?;
+    assert_eq!(requirement, &fixture.requirement);
     fixture.kernel.validate_cumulative_threshold_proposal(
+        &fixture.snapshot,
         &fixture.request,
         &proposal,
-        &requirement,
+        requirement,
         proposal.body.proposal_created_at - 1,
     )?;
     Ok(())
@@ -140,17 +226,22 @@ fn cumulative_proposal_clock_refreshes_stale_admission_time() -> TestResult {
 fn cumulative_proposal_clock_rechecks_expiry_after_policy_lookup() -> TestResult {
     let mut fixture = Fixture::new()?;
     let proposal = fixture.pending()?;
-    let requirement = fixture
-        .kernel
-        .threshold_approval_requirement(&fixture.request, current_unix_timestamp())?;
+    let operation = fixture.store.operation();
+    let requirement = fixture.kernel.revalidated_threshold_requirement(
+        &fixture.request,
+        &operation,
+        current_unix_timestamp(),
+    )?;
+    assert_eq!(requirement, &fixture.requirement);
     let _clock = chio_test_support::clock::scope_unix_secs(proposal.body.proposal_deadline);
     assert!(
         fixture
             .kernel
             .validate_cumulative_threshold_proposal(
+                &fixture.snapshot,
                 &fixture.request,
                 &proposal,
-                &requirement,
+                requirement,
                 proposal.body.proposal_created_at,
             )
             .is_err(),
@@ -179,7 +270,9 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
     );
     assert!(initial.output.is_none());
     assert!(initial.execution_nonce.is_none());
-    assert!(initial.receipt.verify_integrity_embedded_key()?);
+    assert!(initial
+        .receipt
+        .verify_signature_for_subject(&fixture.receipt_pin, &fixture.subject)?);
     let terminal = fixture.store.operation();
     assert_eq!(
         terminal.state(),
@@ -256,9 +349,13 @@ fn expired_parked_approval_replays_one_canonical_terminal_refusal() -> TestResul
 fn cumulative_proposal_clock_does_not_trust_future_artifact_time() -> TestResult {
     let mut fixture = Fixture::new()?;
     let proposal = fixture.pending()?;
-    let requirement = fixture
-        .kernel
-        .threshold_approval_requirement(&fixture.request, current_unix_timestamp())?;
+    let operation = fixture.store.operation();
+    let requirement = fixture.kernel.revalidated_threshold_requirement(
+        &fixture.request,
+        &operation,
+        current_unix_timestamp(),
+    )?;
+    assert_eq!(requirement, &fixture.requirement);
     let now = proposal.body.proposal_created_at;
     let _clock = chio_test_support::clock::scope_unix_secs(now);
     let mut body = proposal.body;
@@ -269,11 +366,20 @@ fn cumulative_proposal_clock_does_not_trust_future_artifact_time() -> TestResult
         fixture.request.capability.expires_at,
         None,
     )?;
-    let future = ThresholdApprovalProposal::sign(body, &fixture.kernel.config.keypair)?;
+    let future = fixture
+        .kernel
+        .sign_threshold_proposal(&fixture.snapshot, body)?;
+    fixture.verify_proposal(&future)?;
     assert!(
         fixture
             .kernel
-            .validate_cumulative_threshold_proposal(&fixture.request, &future, &requirement, now,)
+            .validate_cumulative_threshold_proposal(
+                &fixture.snapshot,
+                &fixture.request,
+                &future,
+                requirement,
+                now,
+            )
             .is_err(),
         "artifact time advanced the trusted validation clock"
     );
@@ -282,11 +388,19 @@ fn cumulative_proposal_clock_does_not_trust_future_artifact_time() -> TestResult
 
 impl Fixture {
     fn approve(&mut self, proposal: ThresholdApprovalProposal) -> TestResult {
-        self.request.approval_tokens = vec![GovernedApprovalToken::sign(
+        self.verify_proposal(&proposal)?;
+        let reviewer = self
+            .requirement
+            .eligible_approvers
+            .first()
+            .ok_or("missing enrolled reviewer")?
+            .public_key
+            .id();
+        let vote = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "threshold-issuance-vote".into(),
-                approver: self.approver.public_key(),
-                subject: self.request.capability.subject.clone(),
+                approver: reviewer,
+                subject: self.subject,
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: self.request.request_id.clone(),
                 threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -295,7 +409,9 @@ impl Fixture {
                 decision: GovernedApprovalDecision::Approved,
             },
             &self.approver,
-        )?];
+        )?;
+        assert!(vote.verify_signature(&reviewer, &self.vote_keys)?);
+        self.request.approval_tokens = vec![vote];
         self.request.threshold_approval_proposal = Some(proposal);
         Ok(())
     }
@@ -379,7 +495,7 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
         .expect_err("changed policy cannot terminalize the pending approval");
     assert!(
         matches!(error, KernelError::GovernedTransactionDenied(ref reason)
-        if reason.contains("threshold proposal does not match")),
+        if reason == "retained threshold approval requirement no longer matches active policy"),
         "{error:?}"
     );
     assert_eq!(fixture.kernel.receipt_log().len(), receipts);

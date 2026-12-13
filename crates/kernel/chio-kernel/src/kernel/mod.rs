@@ -645,7 +645,7 @@ pub(crate) struct ReceiptContent {
     pub(crate) canonical_content: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct ValidatedGovernedAdmission {
     verified_runtime_attestation: Option<VerifiedRuntimeAttestationRecord>,
     verified_payee_binding: Option<VerifiedGovernedPayeeBinding>,
@@ -657,12 +657,14 @@ pub(crate) struct VerifiedApprovalReservation {
     pub(crate) threshold_proposal_hash: String,
     pub(crate) approval_set_hash: String,
     pub(crate) threshold_replay: Option<ThresholdApprovalReplayReservationV1>,
+    proof: governed_validation::AdmittedApprovalProof,
 }
 
 #[derive(Debug)]
 pub(crate) struct VerifiedThresholdApprovalSet {
     pub(crate) body: chio_core::capability::governance::ApprovalSetBody,
     pub(crate) replay: ThresholdApprovalReplayReservationV1,
+    authority: governed_validation::VerifiedApprovalAuthority,
 }
 
 pub(crate) fn run_payment_adapter_operation<T>(

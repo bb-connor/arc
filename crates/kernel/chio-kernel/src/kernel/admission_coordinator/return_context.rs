@@ -57,7 +57,7 @@ pub(crate) struct DurableToolReturnContextInput<'a> {
     pub(crate) matched_grant_index: usize,
     pub(crate) extra_receipt_metadata: Option<serde_json::Value>,
     pub(crate) pre_invocation_guard_output: &'a crate::kernel::PreInvocationGuardOutput,
-    pub(crate) verified_payee_binding: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub(crate) governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(crate) verified_purchase: Option<&'a crate::finding_purchase::VerifiedFindingPurchase>,
     pub(crate) verified_recovery: Option<&'a delivery_contract::VerifiedFindingRecoveryAdmission>,
     pub(crate) trusted_now_unix_ms: u64,
@@ -261,11 +261,16 @@ impl ChioKernel {
         // The retained identity is evidence only after the operation-bound
         // provider and the original request selection agree on both roles.
         self.require_fresh_return_authority(snapshot, admitted, admission, input.request)?;
-        let receipt_signing_identity = admission
+        let original = admission
             .original_retained_request()
-            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?
-            .frozen_receipt_signing_identity()
-            .clone();
+            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+        let approval = super::refusal::durable_approval_evidence(
+            admission.operation(),
+            original,
+            input.request,
+            input.governed_admission,
+        )?;
+        let receipt_signing_identity = original.frozen_receipt_signing_identity().clone();
         if input.security_release_required {
             self.durable_runtime()?
                 .outcome_store
@@ -277,7 +282,7 @@ impl ChioKernel {
             matched_grant_index,
             extra_receipt_metadata,
             pre_invocation_guard_output,
-            verified_payee_binding,
+            governed_admission,
             verified_purchase,
             verified_recovery,
             trusted_now_unix_ms,
@@ -316,7 +321,8 @@ impl ChioKernel {
             self.attestation_trust_policy.as_ref(),
             trusted_now_unix_ms / 1_000,
             extra_receipt_metadata.as_ref(),
-            verified_payee_binding,
+            governed_admission.and_then(|value| value.verified_payee_binding.as_ref()),
+            crate::receipt_support::ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
         let admitted_metadata = merge_metadata_objects(
             merge_metadata_objects(request_metadata, extra_receipt_metadata),

@@ -94,7 +94,8 @@ pub(super) fn attachment_supported(
 ) -> bool {
     match attachment {
         AdmissionAttachment::ThresholdProposalHash(_)
-        | AdmissionAttachment::ThresholdProposal(_) => requirements.approval,
+        | AdmissionAttachment::ThresholdProposal(_)
+        | AdmissionAttachment::ThresholdApprovalRequirement(_) => requirements.approval,
         AdmissionAttachment::SupplementalAuthorizationDigest(_) => match kind {
             AdmissionOperationKind::ToolDispatch => true,
             AdmissionOperationKind::GovernedEconomicMutation => {
@@ -183,6 +184,15 @@ pub(super) fn attachment_allowed(
         AdmissionAttachment::NativeDispatchLedgerDigest(_) => {
             state == AdmissionOperationState::CapturePending
         }
+        // A hash-only reservation cannot acquire policy evidence retroactively.
+        // Exact retries were already matched against the immutable attachments.
+        AdmissionAttachment::ThresholdProposal(_)
+        | AdmissionAttachment::ThresholdApprovalRequirement(_) => matches!(
+            state,
+            AdmissionOperationState::Prepared
+                | AdmissionOperationState::BrokerAttemptRegistered
+                | AdmissionOperationState::BudgetAuthorized
+        ),
         AdmissionAttachment::DispatchLaunch(_) => state == AdmissionOperationState::ReadyToDispatch,
         _ => matches!(
             state,
@@ -424,6 +434,10 @@ pub(super) fn validate_state_attachments(
             (0, "threshold_proposal_hash"),
             (3, "budget_hold_id"),
             (12, "threshold_proposal"),
+            (
+                AdmissionAttachmentKind::ThresholdApprovalRequirement.slot(),
+                "threshold_approval_requirement",
+            ),
         ] {
             if !attachments.has_slot(slot) {
                 return Err(AdmissionOperationError::MissingParticipantAttachment { field });
@@ -451,6 +465,59 @@ pub(super) fn validate_state_attachments(
         if bound != Some(digest.as_str()) {
             return Err(AdmissionOperationError::ThresholdProposalMismatch);
         }
+    }
+    Ok(())
+}
+
+/// Bind the stored policy to the exact proposal and immutable request. The
+/// caller still authenticates the Capability signer, subject, intent and
+/// expiry against independent evidence before authorizing any action.
+pub(super) fn validate_threshold_binding(
+    operation: &AdmissionOperationV1,
+) -> Result<(), AdmissionOperationError> {
+    use chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS;
+
+    let (proposal, requirement) = match (
+        operation.threshold_proposal(),
+        operation.threshold_approval_requirement(),
+    ) {
+        // Other approval families retain just their identity digests.
+        (None, None) => return Ok(()),
+        (Some(_), None) => {
+            return Err(AdmissionOperationError::MissingParticipantAttachment {
+                field: "threshold_approval_requirement",
+            })
+        }
+        (None, Some(_)) => {
+            return Err(AdmissionOperationError::MissingParticipantAttachment {
+                field: "threshold_proposal",
+            })
+        }
+        (Some(proposal), Some(requirement)) => (proposal, requirement),
+    };
+    let body = proposal.body();
+    let binding = operation.binding();
+    // validate() reconstructs the sorted unique eligible set and its digest.
+    // The deadline may have been clipped by capability or intent expiry.
+    if requirement.eligible_approvers.len() > MAX_THRESHOLD_APPROVAL_TOKENS
+        || requirement.validate().is_err()
+        || body.validate().is_err()
+        || body.request_id != binding.request_id().as_str()
+        || body.authorizing_capability_digest != binding.authorization_capability_hash().as_str()
+        || body.policy_hash != binding.policy_hash().as_str()
+        || body.policy_hash != requirement.policy_hash()
+        || body.threshold != requirement.required()
+        || body.eligible_set_digest != requirement.eligible_set_digest()
+        || body
+            .proposal_created_at
+            .checked_add(requirement.proposal_timeout_seconds())
+            .is_none_or(|limit| body.proposal_deadline > limit)
+        || requirement
+            .eligible_approvers
+            .iter()
+            .any(|approver| approver.public_key.id() == *proposal.policy_authority())
+    {
+        return Err(AdmissionOperationError::ThresholdApprovalRequirementMismatch);
     }
     Ok(())
 }

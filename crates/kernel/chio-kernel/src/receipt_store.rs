@@ -1,7 +1,11 @@
 use chio_core::canonical::CanonicalBytes;
+use chio_core::capability::governance::{
+    verify_approvals, ApprovalSetBody, GovernedApprovalToken, ThresholdApprovalProposal,
+};
+use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::capability::token::CapabilityToken;
 use chio_core::credit::CreditBondRow;
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{KeyId, Keypair, PublicKey, RoleKeyResolver};
 use chio_core::receipt::{
     body::ChioReceipt,
     lineage::{ChildRequestReceipt, ReceiptLineageStatement},
@@ -1141,139 +1145,90 @@ pub enum AdmissionPaymentJournalError {
 pub const ADMISSION_TERMINAL_PROJECTION_DESCRIPTOR_KIND: &str =
     "chio.admission.terminal-projection.v1";
 
+/// A verified replay reservation plus its original signed evidence and approver roster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThresholdApprovalReplayReservationV1 {
-    proposal: chio_core::capability::governance::ThresholdApprovalProposal,
-    tokens: Vec<chio_core::capability::governance::GovernedApprovalToken>,
-    verified_set: chio_core::capability::governance::ApprovalSetBody,
+    proposal: ThresholdApprovalProposal,
+    tokens: Vec<GovernedApprovalToken>,
+    verified_set: ApprovalSetBody,
+    requirement: ThresholdApprovalRequirement,
 }
 
 impl ThresholdApprovalReplayReservationV1 {
+    /// Reverify the signed evidence for both admission and reload. The caller
+    /// supplies the original policy's Capability pin and resolver independently
+    /// of the proposal. Reload uses the retained requirement, even after rotation.
+    /// Live authorization and current-time checks remain with the admitting caller.
     pub fn new(
-        proposal: chio_core::capability::governance::ThresholdApprovalProposal,
-        mut tokens: Vec<chio_core::capability::governance::GovernedApprovalToken>,
-        verified_set: chio_core::capability::governance::ApprovalSetBody,
+        proposal: ThresholdApprovalProposal,
+        tokens: Vec<GovernedApprovalToken>,
+        verified_set: ApprovalSetBody,
+        requirement: &ThresholdApprovalRequirement,
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Self, crate::admission_operation::AdmissionOperationStoreError> {
-        use std::collections::HashSet;
+        use crate::admission_operation::AdmissionOperationStoreError::Invariant;
 
-        if tokens.is_empty()
-            || tokens.len()
-                > chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS
-        {
-            return Err(
-                crate::admission_operation::AdmissionOperationStoreError::Invariant(format!(
-                    "threshold approval replay reservation must contain between 1 and {} tokens",
-                    chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS
-                )),
-            );
-        }
-        if !proposal.verify_integrity_embedded_key().map_err(|error| {
-            crate::admission_operation::AdmissionOperationStoreError::Invariant(error.to_string())
-        })? {
-            return Err(
-                crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                    "threshold approval replay proposal signature is invalid".to_owned(),
-                ),
-            );
-        }
-        let proposal_hash = proposal.artifact_digest().map_err(|error| {
-            crate::admission_operation::AdmissionOperationStoreError::Invariant(error.to_string())
-        })?;
-        let mut token_ids = HashSet::new();
-        let mut approvers = HashSet::new();
-        let mut tokens_with_digests = Vec::with_capacity(tokens.len());
-        for token in tokens.drain(..) {
-            if token.id.is_empty()
-                || token.id.trim() != token.id
-                || token.threshold_proposal_hash.as_deref() != Some(proposal_hash.as_str())
-                || token.request_id != proposal.body.request_id
-                || token.governed_intent_hash != proposal.body.governed_intent_hash
-                || token.subject != proposal.body.subject
-                || token.decision
-                    != chio_core::capability::governance::GovernedApprovalDecision::Approved
-                || token.issued_at < proposal.body.proposal_created_at
-                || token.issued_at >= proposal.body.proposal_deadline
-                || token.expires_at > proposal.body.proposal_deadline
-                || !token_ids.insert(token.id.clone())
-                || !approvers.insert(token.approver.id().to_hex())
-            {
-                return Err(
-                    crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                        "threshold approval replay tokens do not form a distinct proposal set"
-                            .to_owned(),
-                    ),
-                );
-            }
-            if !token.verify_integrity_embedded_key().map_err(|error| {
-                crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                    error.to_string(),
-                )
-            })? {
-                return Err(
-                    crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                        "threshold approval replay token signature is invalid".to_owned(),
-                    ),
-                );
-            }
-            let digest = token.artifact_digest().map_err(|error| {
-                crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                    error.to_string(),
-                )
-            })?;
-            tokens_with_digests.push((digest, token));
-        }
-        tokens_with_digests.sort_by(|left, right| left.0.cmp(&right.0));
-        if tokens_with_digests
-            .array_windows::<2>()
-            .any(|pair| pair[0].0 == pair[1].0)
-            || tokens_with_digests
-                .iter()
-                .map(|(digest, _)| digest)
-                .ne(verified_set.token_digests.iter())
-        {
-            return Err(
-                crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                    "threshold approval replay token digests do not match the verified set"
-                        .to_owned(),
-                ),
-            );
-        }
-        let reconstructed = chio_core::capability::governance::ApprovalSetBody::new(
-            verified_set.token_digests.clone(),
+        let verified = verify_approvals(
+            &tokens,
             &proposal,
+            requirement,
+            expected_policy_authority,
+            keys,
         )
-        .map_err(|error| {
-            crate::admission_operation::AdmissionOperationStoreError::Invariant(error.to_string())
-        })?;
-        if reconstructed != verified_set {
-            return Err(
-                crate::admission_operation::AdmissionOperationStoreError::Invariant(
-                    "threshold approval replay set does not match its signed proposal".to_owned(),
-                ),
-            );
+        .map_err(|error| Invariant(error.to_string()))?;
+        // The verifier derived eligibility from the roster. Also require its
+        // retained representation to be canonical before persisting it again.
+        requirement.validate().map_err(Invariant)?;
+        let reconstructed = ApprovalSetBody::new(&verified, &proposal)
+            .map_err(|error| Invariant(error.to_string()))?;
+        if reconstructed != verified_set
+            || reconstructed
+                .token_digests()
+                .array_windows::<2>()
+                .any(|[left, right]| left >= right)
+        {
+            return Err(Invariant(
+                "threshold approval replay set does not match its signed proposal and distinct tokens"
+                    .to_owned(),
+            ));
         }
         Ok(Self {
             proposal,
-            tokens: tokens_with_digests
-                .into_iter()
-                .map(|(_, token)| token)
+            tokens: verified
+                .approvals()
+                .iter()
+                .map(|approval| approval.token().clone())
                 .collect(),
             verified_set,
+            requirement: requirement.clone(),
         })
     }
 
+    /// Compare authenticated replay identities independently of signature randomization.
+    /// Structural equality on the reservation still includes the signed evidence.
     #[must_use]
-    pub const fn proposal(&self) -> &chio_core::capability::governance::ThresholdApprovalProposal {
+    pub fn same_verified_set(&self, other: &Self) -> bool {
+        self.verified_set == other.verified_set
+    }
+
+    #[must_use]
+    pub const fn requirement(&self) -> &ThresholdApprovalRequirement {
+        &self.requirement
+    }
+
+    #[must_use]
+    pub const fn proposal(&self) -> &ThresholdApprovalProposal {
         &self.proposal
     }
 
     #[must_use]
-    pub fn tokens(&self) -> &[chio_core::capability::governance::GovernedApprovalToken] {
+    pub fn tokens(&self) -> &[GovernedApprovalToken] {
         &self.tokens
     }
 
     #[must_use]
-    pub const fn verified_set(&self) -> &chio_core::capability::governance::ApprovalSetBody {
+    pub const fn verified_set(&self) -> &ApprovalSetBody {
         &self.verified_set
     }
 }
@@ -1713,5 +1668,220 @@ pub struct FederatedEvidenceShareSummary {
 impl From<chio_core::canonical::UntrustedJsonError> for ReceiptStoreError {
     fn from(error: chio_core::canonical::UntrustedJsonError) -> Self {
         Self::UntrustedInput(std::sync::Arc::new(error))
+    }
+}
+
+#[cfg(test)]
+mod threshold_replay_tests {
+    use super::*;
+    use chio_core::capability::governance::{
+        GovernedApprovalDecision, GovernedApprovalTokenBody, ThresholdApprovalProposalBody,
+        THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+    };
+    use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner, Signer};
+    use std::sync::Arc;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    struct Fixture {
+        policy: RoleSigner,
+        approver: RoleSigner,
+        original_keys: DisjointRoleKeys,
+        retained: ThresholdApprovalReplayReservationV1,
+    }
+
+    fn fixture() -> TestResult<Fixture> {
+        let policy = RoleSigner::new(
+            AuthorityRole::Capability,
+            Arc::new(Keypair::from_seed(&[51; 32])),
+        );
+        let approver = RoleSigner::new(
+            AuthorityRole::Subject,
+            Arc::new(Keypair::from_seed(&[52; 32])),
+        );
+        let subject = Keypair::from_seed(&[53; 32]).public_key().id();
+        let policy_id = policy.public_key()?.id();
+        let original_keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, policy.public_key()?),
+            (AuthorityRole::Subject, approver.public_key()?),
+        ])?;
+        let requirement = ThresholdApprovalRequirement::new(
+            "a".repeat(64),
+            1,
+            vec![ThresholdApproverIdentity {
+                identifier: "reviewer".into(),
+                public_key: approver.public_key()?,
+            }],
+            "v1".into(),
+            60,
+        )?;
+        let proposal = ThresholdApprovalProposal::sign(
+            ThresholdApprovalProposalBody {
+                schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
+                proposal_id: "proposal-1".into(),
+                request_id: "request-1".into(),
+                governed_intent_hash: "b".repeat(64),
+                subject,
+                authorizing_capability_digest: "c".repeat(64),
+                policy_hash: requirement.policy_hash.clone(),
+                threshold: requirement.threshold,
+                eligible_set_digest: requirement.eligible_set_digest.clone(),
+                proposal_created_at: 10,
+                proposal_deadline: 70,
+                policy_authority: policy_id,
+            },
+            &policy,
+        )?;
+        let tokens = vec![GovernedApprovalToken::sign(
+            GovernedApprovalTokenBody {
+                id: "token-1".into(),
+                approver: approver.public_key()?.id(),
+                subject,
+                governed_intent_hash: proposal.body().governed_intent_hash.clone(),
+                request_id: proposal.body().request_id.clone(),
+                threshold_proposal_hash: Some(proposal.proposal_hash()?),
+                issued_at: 12,
+                expires_at: 60,
+                decision: GovernedApprovalDecision::Approved,
+            },
+            &approver,
+        )?];
+        let approvals =
+            verify_approvals(&tokens, &proposal, &requirement, &policy_id, &original_keys)?;
+        let set = ApprovalSetBody::new(&approvals, &proposal)?;
+        let retained = ThresholdApprovalReplayReservationV1::new(
+            proposal,
+            tokens,
+            set,
+            &requirement,
+            &policy_id,
+            &original_keys,
+        )?;
+        Ok(Fixture {
+            policy,
+            approver,
+            original_keys,
+            retained,
+        })
+    }
+
+    #[test]
+    fn threshold_replay_rejects_tampered_roster_and_noncanonical_requirement() -> TestResult {
+        let f = fixture()?;
+        let retained = &f.retained;
+        let policy_id = f.policy.public_key()?.id();
+        let reload = |requirement: &ThresholdApprovalRequirement| {
+            ThresholdApprovalReplayReservationV1::new(
+                retained.proposal().clone(),
+                retained.tokens().to_vec(),
+                retained.verified_set().clone(),
+                requirement,
+                &policy_id,
+                &f.original_keys,
+            )
+        };
+        let mut stale = retained.requirement().clone();
+        stale.eligible_set_digest = "0".repeat(64);
+        assert!(reload(&stale).is_err());
+
+        // Keep the signing key eligible but alter its identity and recompute the digest.
+        let mut roster = retained.requirement().eligible_approvers.clone();
+        roster[0].identifier = "substitute".into();
+        let changed = ThresholdApprovalRequirement::new(
+            retained.requirement().policy_hash.clone(),
+            retained.requirement().threshold,
+            roster,
+            retained.requirement().directory_version.clone(),
+            retained.requirement().timeout_seconds,
+        )?;
+        assert!(reload(&changed).is_err());
+        assert_eq!(reload(retained.requirement())?, *retained);
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_replay_after_rotation_requires_original_capability_pin_and_keys() -> TestResult {
+        let f = fixture()?;
+        let retained = &f.retained;
+        let original = f.policy.public_key()?;
+        let rotated = Keypair::from_seed(&[54; 32]).public_key();
+        let mut live =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, original.clone())])?;
+        let reload = |pin: &KeyId, keys: &dyn RoleKeyResolver| {
+            ThresholdApprovalReplayReservationV1::new(
+                retained.proposal().clone(),
+                retained.tokens().to_vec(),
+                retained.verified_set().clone(),
+                retained.requirement(),
+                pin,
+                keys,
+            )
+        };
+        assert_eq!(reload(&original.id(), &live)?, *retained);
+        live.reload([(AuthorityRole::Capability, rotated.clone())])?;
+        assert!(reload(&original.id(), &live).is_err());
+        assert!(reload(&rotated.id(), &f.original_keys).is_err());
+        let wrong_role = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, original.clone())])?;
+        assert!(reload(&original.id(), &wrong_role).is_err());
+        assert_eq!(reload(&original.id(), &f.original_keys)?, *retained);
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_replay_rechecks_resigned_proposal_and_tokens_before_set_comparison() -> TestResult
+    {
+        let f = fixture()?;
+        let retained = &f.retained;
+        let policy_id = f.policy.public_key()?.id();
+        let reload = |proposal, token| {
+            ThresholdApprovalReplayReservationV1::new(
+                proposal,
+                vec![token],
+                retained.verified_set().clone(),
+                retained.requirement(),
+                &policy_id,
+                &f.original_keys,
+            )
+        };
+        let proposal =
+            ThresholdApprovalProposal::sign(retained.proposal().body().clone(), &f.policy)?;
+        let token = GovernedApprovalToken::sign(retained.tokens()[0].body(), &f.approver)?;
+        assert_ne!(proposal.signature, retained.proposal().signature);
+        assert_ne!(token.signature, retained.tokens()[0].signature);
+        let resigned = reload(proposal.clone(), token.clone())?;
+        assert_ne!(resigned, *retained);
+        assert!(resigned.same_verified_set(retained));
+
+        let mut bad_proposal = proposal.clone();
+        bad_proposal.signature = token.signature.clone();
+        assert!(reload(bad_proposal, token.clone()).is_err());
+        let mut bad_token = token.clone();
+        bad_token.signature = proposal.signature.clone();
+        assert!(reload(proposal.clone(), bad_token).is_err());
+
+        // This signature and proposal are valid, but the stored set commits to token-1.
+        let mut other_body = token.body();
+        other_body.id = "token-2".into();
+        let other = GovernedApprovalToken::sign(other_body, &f.approver)?;
+        assert!(reload(proposal.clone(), other.clone()).is_err());
+        let verified = verify_approvals(
+            std::slice::from_ref(&other),
+            &proposal,
+            retained.requirement(),
+            &policy_id,
+            &f.original_keys,
+        )?;
+        let changed_set = ApprovalSetBody::new(&verified, &proposal)?;
+        let changed = ThresholdApprovalReplayReservationV1::new(
+            proposal,
+            vec![other],
+            changed_set,
+            retained.requirement(),
+            &policy_id,
+            &f.original_keys,
+        )?;
+        assert!(!changed.same_verified_set(retained));
+        Ok(())
     }
 }

@@ -15,7 +15,129 @@ pub(crate) struct DurableRefusalResponse<'a> {
     pub(crate) cancelled: bool,
     pub(crate) matched_grant_index: Option<usize>,
     pub(crate) metadata: Option<serde_json::Value>,
-    pub(crate) verified_payee_binding: Option<&'a VerifiedGovernedPayeeBinding>,
+    /// Original attempt before one-shot credentials were stripped for retention.
+    pub(crate) original_request: &'a ToolCallRequest,
+    pub(crate) governed_admission: Option<&'a ValidatedGovernedAdmission>,
+}
+
+pub(super) struct RefusalSigning<'a> {
+    identity: FrozenSignerIdentityV1,
+    approval: Option<crate::runtime::ApprovalArtifactEvidence<'a>>,
+}
+
+/// Retained participants constrain the original proof but cannot supply it.
+pub(super) fn durable_approval_evidence<'a>(
+    operation: &AdmissionOperationV1,
+    original: &RetainedToolAdmissionRequestV1,
+    request: &'a ToolCallRequest,
+    governed: Option<&'a ValidatedGovernedAdmission>,
+) -> Result<Option<crate::runtime::ApprovalArtifactEvidence<'a>>, KernelError> {
+    use crate::runtime::ApprovalArtifactEvidence;
+    let mismatch = || {
+        KernelError::DurableAdmission(
+            "terminal refusal approval evidence differs from the retained operation".into(),
+        )
+    };
+    // Check proposal, requirement and digest completeness without renewing policy.
+    operation.validate().map_err(|_| mismatch())?;
+    let evidence = match governed {
+        Some(admission) => admission.approval_evidence(request)?,
+        None => {
+            if request
+                .approval_artifact_digest(None)
+                .map_err(|_| mismatch())?
+                .is_some()
+            {
+                return Err(mismatch());
+            }
+            None
+        }
+    };
+    let proposal = operation.threshold_proposal_hash();
+    let set = operation.approval_set_hash();
+    let parked = operation.threshold_proposal();
+    let required = operation.binding().participant_requirements().approval;
+    if !required && (evidence.is_some() || proposal.is_some() || set.is_some()) {
+        return Err(mismatch());
+    }
+    let awaiting = operation.state() == AdmissionOperationState::ApprovalRequired && set.is_none();
+    if let Some(pending) = parked {
+        if pending.body().proposal_id != operation.binding().operation_id().as_str() {
+            return Err(mismatch());
+        }
+        match &evidence {
+            Some(ApprovalArtifactEvidence::Threshold {
+                retained,
+                expected_policy_authority,
+                keys,
+            }) => {
+                if pending.body() != retained.proposal().body()
+                    || operation.threshold_approval_requirement() != Some(retained.requirement())
+                    || !pending
+                        .verify_signature(expected_policy_authority, *keys)
+                        .map_err(|_| mismatch())?
+                {
+                    return Err(mismatch());
+                }
+            }
+            // A pre-budget denial may describe this attempt's singular
+            // approval. It never projects the parked challenge as a grant.
+            _ if awaiting => {}
+            _ => return Err(mismatch()),
+        }
+    }
+    if operation.governed_approval_ledger_digest().is_some()
+        && !matches!(&evidence, Some(ApprovalArtifactEvidence::Singular { .. }))
+    {
+        return Err(mismatch());
+    }
+    if matches!(&evidence, Some(ApprovalArtifactEvidence::Threshold { .. }))
+        && set.is_none()
+        && matches!(
+            operation.state(),
+            AdmissionOperationState::CapturePending
+                | AdmissionOperationState::DispatchCommitted
+                | AdmissionOperationState::ApprovalReserved
+                | AdmissionOperationState::ReadyToDispatch
+        )
+    {
+        return Err(mismatch());
+    }
+    let reservation = governed.and_then(|value| value.approval_reservation.as_ref());
+    match (proposal, set, reservation) {
+        (Some(proposal), Some(set), Some(verified))
+            if proposal.as_str() == verified.threshold_proposal_hash
+                && set.as_str() == verified.approval_set_hash => {}
+        (Some(_), None, _) if parked.is_some() && awaiting => {}
+        (Some(proposal), None, Some(verified))
+            if parked.is_some()
+                && operation.state() == AdmissionOperationState::BudgetAuthorized
+                && proposal.as_str() == verified.threshold_proposal_hash => {}
+        (None, None, None) if required => {
+            // Cumulative grants also mark the participant below threshold.
+            if !request
+                .capability
+                .scope
+                .grants
+                .iter()
+                .enumerate()
+                .any(|(index, grant)| {
+                    original.retained_matching_grant(index).is_some()
+                        && grant.constraints.iter().any(|constraint| {
+                            matches!(
+                                constraint,
+                                Constraint::RequireCumulativeApprovalAbove { .. }
+                            )
+                        })
+                })
+            {
+                return Err(mismatch());
+            }
+        }
+        (None, None, _) => {}
+        _ => return Err(mismatch()),
+    }
+    Ok(evidence)
 }
 
 impl ChioKernel {
@@ -163,13 +285,13 @@ impl ChioKernel {
 
     /// Check before claiming a lease or releasing a participant and again
     /// when signing outside the mutation lock.
-    pub(super) fn require_refusal_signing(
+    pub(super) fn require_refusal_signing<'a>(
         &self,
         operation: &AdmissionOperationV1,
         original: &RetainedToolAdmissionRequestV1,
-        response: &DurableRefusalResponse<'_>,
+        response: &DurableRefusalResponse<'a>,
         authority: &OriginalAdmissionAuthority,
-    ) -> Result<FrozenSignerIdentityV1, KernelError> {
+    ) -> Result<RefusalSigning<'a>, KernelError> {
         authority
             .require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)
             .map_err(durable_store_error)?;
@@ -198,7 +320,19 @@ impl ChioKernel {
         if !admitted.matches_verified_token_body(&request.capability) {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
-        Ok(frozen)
+        original
+            .validate_request_material(response.original_request)
+            .map_err(durable_store_error)?;
+        let approval = durable_approval_evidence(
+            operation,
+            original,
+            response.original_request,
+            response.governed_admission,
+        )?;
+        Ok(RefusalSigning {
+            identity: frozen,
+            approval,
+        })
     }
 
     pub(super) fn prepare_durable_refusal(
@@ -210,7 +344,7 @@ impl ChioKernel {
         mut response: DurableRefusalResponse<'_>,
         original_authority: &OriginalAdmissionAuthority,
     ) -> Result<(ToolCallResponse, VerifiedAdmissionReceipt), KernelError> {
-        let identity =
+        let RefusalSigning { identity, approval } =
             self.require_refusal_signing(operation, original, &response, original_authority)?;
         let (snapshot, admitted) = response.original_signing;
         let request = original.request_for_revalidation();
@@ -304,11 +438,14 @@ impl ChioKernel {
             ),
         );
         let request_metadata = request_receipt_metadata_with_payee_binding(
-            request,
+            response.original_request,
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra.as_ref(),
-            response.verified_payee_binding,
+            response
+                .governed_admission
+                .and_then(|admission| admission.verified_payee_binding.as_ref()),
+            crate::receipt_support::ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
         let metadata = RefusalReceiptMetadata::new(
             merge_metadata_objects(

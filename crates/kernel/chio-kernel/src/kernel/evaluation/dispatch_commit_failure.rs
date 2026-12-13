@@ -66,7 +66,7 @@ impl ChioKernel {
                             ),
                             IdentityDisposition::Retained,
                         ),
-                        cleanup.verified_payee_binding,
+                        cleanup.validated_governed_admission,
                     )
                 }
             }

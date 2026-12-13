@@ -217,9 +217,14 @@ fn governed_request_metadata_preserves_asserted_call_chain_and_diagnostics() {
         declassification_grant: None,
     };
 
-    let metadata = governed_request_metadata(&request, None, 0)
-        .expect("metadata should build")
-        .expect("governed metadata should exist");
+    let metadata = governed_request_metadata(
+        &request,
+        None,
+        0,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -304,9 +309,14 @@ fn governed_request_metadata_marks_matching_local_call_chain_evidence_as_observe
             capability_origin_subject: Some("subject-origin".to_string()),
         }));
 
-    let metadata = governed_request_metadata(&request, None, 0)
-        .expect("metadata should build")
-        .expect("governed metadata should exist");
+    let metadata = governed_request_metadata(
+        &request,
+        None,
+        0,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -384,9 +394,14 @@ fn governed_request_metadata_keeps_mismatched_local_evidence_asserted() {
             capability_origin_subject: Some("different-origin".to_string()),
         }));
 
-    let metadata = governed_request_metadata(&request, None, 0)
-        .expect("metadata should build")
-        .expect("governed metadata should exist");
+    let metadata = governed_request_metadata(
+        &request,
+        None,
+        0,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -442,9 +457,14 @@ fn governed_request_metadata_omits_unverified_runtime_assurance() {
         declassification_grant: None,
     };
 
-    let metadata = governed_request_metadata(&request, None, 150)
-        .expect("metadata should build")
-        .expect("governed metadata should exist");
+    let metadata = governed_request_metadata(
+        &request,
+        None,
+        150,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -489,10 +509,14 @@ fn governed_request_metadata_requires_authenticated_scoped_runtime_assurance() {
         declassification_grant: None,
     };
 
-    let unsigned_metadata =
-        governed_request_metadata(&request, Some(&trusted_attestation_trust_policy()), 150)
-            .expect("metadata should build")
-            .expect("governed metadata should exist");
+    let unsigned_metadata = governed_request_metadata(
+        &request,
+        Some(&trusted_attestation_trust_policy()),
+        150,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let unsigned: GovernedTransactionReceiptMetadata =
         serde_json::from_value(unsigned_metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -508,9 +532,14 @@ fn governed_request_metadata_requires_authenticated_scoped_runtime_assurance() {
         &trusted_attestation_trust_policy(),
     );
     let _scope = scope_governed_runtime_attestation_receipt_record(Some(record));
-    let metadata = governed_request_metadata(&request, None, 150)
-        .expect("metadata should build")
-        .expect("governed metadata should exist");
+    let metadata = governed_request_metadata(
+        &request,
+        None,
+        150,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -574,9 +603,14 @@ fn governed_request_metadata_prefers_scoped_nitro_verified_record() {
     let _scope =
         scope_governed_runtime_attestation_receipt_record(Some(verified_runtime_attestation));
 
-    let metadata = governed_request_metadata(&request, None, 150)
-        .expect("metadata should build")
-        .expect("governed metadata should exist");
+    let metadata = governed_request_metadata(
+        &request,
+        None,
+        150,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("governed metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("receipt metadata should deserialize");
@@ -639,8 +673,13 @@ fn governed_request_metadata_rejects_mismatched_scoped_runtime_attestation_recor
     let _scope =
         scope_governed_runtime_attestation_receipt_record(Some(verified_runtime_attestation));
 
-    let error = governed_request_metadata(&request, None, 150)
-        .expect_err("mismatched scoped runtime attestation should fail closed");
+    let error = governed_request_metadata(
+        &request,
+        None,
+        150,
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect_err("mismatched scoped runtime attestation should fail closed");
     assert!(
             error.to_string().contains(
                 "governed request runtime attestation does not match the scoped verified runtime attestation record"
@@ -649,8 +688,7 @@ fn governed_request_metadata_rejects_mismatched_scoped_runtime_attestation_recor
         );
 }
 
-#[test]
-fn request_receipt_metadata_omits_economic_authorization_without_verified_payee_binding() {
+fn economic_request_fixture() -> (ToolCallRequest, serde_json::Value) {
     let request = ToolCallRequest {
         request_id: "req-economic-1".to_string(),
         capability: test_capability(),
@@ -723,9 +761,21 @@ fn request_receipt_metadata_omits_economic_authorization_without_verified_payee_
         }
     });
 
-    let metadata = request_receipt_metadata(&request, None, 150, Some(&extra_metadata))
-        .expect("metadata should build")
-        .expect("receipt metadata should exist");
+    (request, extra_metadata)
+}
+
+#[test]
+fn request_receipt_metadata_omits_economic_authorization_without_verified_payee_binding() {
+    let (request, extra_metadata) = economic_request_fixture();
+    let metadata = request_receipt_metadata(
+        &request,
+        None,
+        150,
+        Some(&extra_metadata),
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("metadata should build")
+    .expect("receipt metadata should exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("governed metadata should deserialize");
@@ -772,9 +822,15 @@ fn request_receipt_metadata_treats_untyped_financial_extra_metadata_as_pass_thro
         }
     });
 
-    let metadata = request_receipt_metadata(&request, None, 150, Some(&extra_metadata))
-        .expect("legacy financial metadata should not fail receipt metadata")
-        .expect("governed metadata should still exist");
+    let metadata = request_receipt_metadata(
+        &request,
+        None,
+        150,
+        Some(&extra_metadata),
+        ReceiptApprovalEvidence::Authenticated(None),
+    )
+    .expect("legacy financial metadata should not fail receipt metadata")
+    .expect("governed metadata should still exist");
     let governed: GovernedTransactionReceiptMetadata =
         serde_json::from_value(metadata["governed_transaction"].clone())
             .expect("governed metadata should deserialize");
@@ -850,4 +906,359 @@ fn bind_decision_model_witness_without_a_witness_leaves_other_metadata_unchanged
         bind_decision_model_witness(None, None).expect("no metadata and no witness"),
         None
     );
+}
+
+mod receipt_approvals {
+    use super::*;
+    use crate::kernel::VerifiedGovernedPayeeBinding;
+    use crate::runtime::ApprovalArtifactEvidence;
+    use chio_core::capability::governance::{
+        verify_approvals, ApprovalSetBody, GovernedApprovalTokenBody,
+        GovernedTransactionIntentBody, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
+        THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+    };
+    use chio_core::capability::threshold_approval::{
+        ThresholdApprovalRequirement, ThresholdApproverIdentity,
+    };
+    use chio_core::crypto::{DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver, Signer};
+    use serde_json::{json, Value};
+    use std::cell::Cell;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    struct CountedPins {
+        keys: DisjointRoleKeys,
+        reads: Cell<usize>,
+    }
+
+    impl RoleKeyResolver for CountedPins {
+        fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+            self.reads.set(self.reads.get() + 1);
+            self.keys.resolve(role, id)
+        }
+    }
+
+    struct SignedRequest {
+        request: ToolCallRequest,
+        extra: Value,
+        signer: RoleSigner,
+        expected: KeyId,
+        keys: CountedPins,
+    }
+
+    impl SignedRequest {
+        fn new() -> TestResult<Self> {
+            let (mut request, mut extra) = economic_request_fixture();
+            request.capability = test_capability_with_scope(ChioScope {
+                grants: vec![ToolGrant {
+                    server_id: request.server_id.clone(),
+                    tool_name: request.tool_name.clone(),
+                    operations: vec![Operation::Invoke],
+                    constraints: vec![],
+                    max_invocations: None,
+                    max_cost_per_invocation: None,
+                    max_total_cost: None,
+                    dpop_required: None,
+                }],
+                ..ChioScope::default()
+            });
+            request.agent_id = request.capability.subject.to_hex();
+            extra["financial"]["grant_index"] = json!(0);
+            extra["financial"]["root_budget_holder"] = json!(request.capability.issuer.to_hex());
+            let intent = request
+                .governed_intent
+                .as_mut()
+                .ok_or("missing governed intent")?;
+            intent.body = GovernedTransactionIntentBody::BoundToolInvocation {
+                capability_id: request.capability.id.clone(),
+                parameters_hash: chio_core::sha256(&canonical_json_bytes(&request.arguments)?),
+            };
+            let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+            let expected = signer.public_key()?.id();
+            let keys = CountedPins {
+                keys: DisjointRoleKeys::from_pins([(
+                    AuthorityRole::Subject,
+                    signer.public_key()?,
+                )])?,
+                reads: Cell::new(0),
+            };
+            request.approval_token = Some(GovernedApprovalToken::sign(
+                GovernedApprovalTokenBody {
+                    id: "vote-1".into(),
+                    approver: expected,
+                    subject: request.capability.subject,
+                    governed_intent_hash: intent.binding_hash()?,
+                    request_id: request.request_id.clone(),
+                    threshold_proposal_hash: None,
+                    issued_at: 100,
+                    expires_at: 180,
+                    decision: GovernedApprovalDecision::Approved,
+                },
+                &signer,
+            )?);
+            Ok(Self {
+                request,
+                extra,
+                signer,
+                expected,
+                keys,
+            })
+        }
+
+        fn proof(&self) -> ApprovalArtifactEvidence<'_> {
+            ApprovalArtifactEvidence::Singular {
+                expected_approver: &self.expected,
+                keys: &self.keys,
+            }
+        }
+
+        fn payee(&self, digest: &str) -> TestResult<VerifiedGovernedPayeeBinding> {
+            Ok(VerifiedGovernedPayeeBinding::for_test(
+                "seller-1",
+                "acct:seller-1",
+                &self
+                    .request
+                    .governed_intent
+                    .as_ref()
+                    .ok_or("missing intent")?
+                    .binding_hash()?,
+                digest,
+            )?)
+        }
+    }
+
+    #[test]
+    fn refusal_never_projects_unverified_approvals_or_copied_payee_evidence() -> TestResult {
+        let f = SignedRequest::new()?;
+        let refusal = ReceiptApprovalEvidence::UnauthenticatedRefusal;
+        let projection = request_receipt_metadata(&f.request, None, 150, Some(&f.extra), refusal)?
+            .ok_or("missing refusal intent")?;
+        let governed = &projection["governed_transaction"];
+        assert_eq!(governed["intent_id"], "intent-economic-1");
+        assert!(governed.get("approval").is_none());
+        assert!(governed.get("economic_authorization").is_none());
+        assert_eq!(f.keys.reads.get(), 0);
+        let digest = f
+            .request
+            .approval_token
+            .as_ref()
+            .ok_or("missing vote")?
+            .artifact_digest()?;
+        let payee = f.payee(&digest)?;
+        assert!(request_receipt_metadata_with_payee_binding(
+            &f.request,
+            None,
+            150,
+            Some(&f.extra),
+            Some(&payee),
+            refusal,
+        )
+        .is_err());
+        for forged in [
+            json!({"governed_transaction":{"approval":{"approved":true}}}),
+            json!({"governed_transaction":{"economic_authorization":{"pre_action_authority_digest": digest}}}),
+        ] {
+            assert!(
+                request_receipt_metadata(&f.request, None, 150, Some(&forged), refusal).is_err()
+            );
+        }
+        assert!(request_receipt_metadata(
+            &f.request,
+            None,
+            150,
+            None,
+            ReceiptApprovalEvidence::Authenticated(None),
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn receipt_approval_and_payee_use_one_verified_singular_digest() -> TestResult {
+        let f = SignedRequest::new()?;
+        let proof = f.proof();
+        let selection = ReceiptApprovalEvidence::Authenticated(Some(&proof));
+        let digest = f
+            .request
+            .approval_token
+            .as_ref()
+            .ok_or("missing vote")?
+            .artifact_digest()?;
+        let payee = f.payee(&digest)?;
+        let metadata = request_receipt_metadata_with_payee_binding(
+            &f.request,
+            None,
+            150,
+            Some(&f.extra),
+            Some(&payee),
+            selection,
+        )?
+        .ok_or("missing verified projection")?;
+        assert_eq!(f.keys.reads.get(), 1);
+        let governed: GovernedTransactionReceiptMetadata =
+            serde_json::from_value(metadata["governed_transaction"].clone())?;
+        let approval = governed.approval.ok_or("missing approval")?;
+        assert!(approval.approved);
+        assert_eq!(approval.approver_key, f.expected.to_hex());
+        assert_eq!(
+            approval.approval_artifact_digest.as_deref(),
+            Some(digest.as_str())
+        );
+        let economic = governed
+            .economic_authorization
+            .ok_or("missing economic authorization")?;
+        assert_eq!(
+            economic.pre_action_authority_digest.as_deref(),
+            Some(digest.as_str())
+        );
+        let malformed = json!({"financial": {"unverified": true}});
+        assert!(matches!(
+            request_receipt_metadata_with_payee_binding(
+                &f.request,
+                None,
+                150,
+                Some(&malformed),
+                Some(&payee),
+                selection,
+            ),
+            Err(KernelError::ReceiptSigningFailed(_))
+        ));
+        let wrong = f.payee(&"f".repeat(64))?;
+        assert!(request_receipt_metadata_with_payee_binding(
+            &f.request,
+            None,
+            150,
+            None,
+            Some(&wrong),
+            selection,
+        )
+        .is_err());
+        let mut changed = f.request.clone();
+        changed.arguments = json!({"invoice_id": "replacement"});
+        assert!(request_receipt_metadata(&changed, None, 150, None, selection).is_err());
+        changed.governed_intent = None;
+        assert!(request_receipt_metadata(&changed, None, 150, None, selection).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn signed_denial_is_visible_but_cannot_support_payee_authority() -> TestResult {
+        let f = SignedRequest::new()?;
+        let mut request = f.request.clone();
+        let mut body = request.approval_token.take().ok_or("missing vote")?.body();
+        body.decision = GovernedApprovalDecision::Denied;
+        let denied = GovernedApprovalToken::sign(body, &f.signer)?;
+        let digest = denied.artifact_digest()?;
+        request.approval_token = Some(denied);
+        let proof = f.proof();
+        let selection = ReceiptApprovalEvidence::Authenticated(Some(&proof));
+        let projected = request_receipt_metadata(&request, None, 150, Some(&f.extra), selection)?
+            .ok_or("missing signed denial")?;
+        let approval = &projected["governed_transaction"]["approval"];
+        assert_eq!(approval["approved"].as_bool(), Some(false));
+        assert_eq!(approval["approval_artifact_digest"], digest);
+        let payee = f.payee(&digest)?;
+        assert!(matches!(
+            request_receipt_metadata_with_payee_binding(
+                &request,
+                None,
+                150,
+                Some(&f.extra),
+                Some(&payee),
+                selection,
+            ),
+            Err(KernelError::ReceiptSigningFailed(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_receipt_rechecks_the_signed_attempt_against_the_retained_set() -> TestResult {
+        let mut f = SignedRequest::new()?;
+        let policy = RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate()));
+        let pin = policy.public_key()?.id();
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, policy.public_key()?),
+            (AuthorityRole::Subject, f.signer.public_key()?),
+        ])?;
+        let requirement = ThresholdApprovalRequirement::new(
+            "c".repeat(64),
+            1,
+            vec![ThresholdApproverIdentity {
+                identifier: "reviewer".into(),
+                public_key: f.signer.public_key()?,
+            }],
+            "v1".into(),
+            90,
+        )?;
+        let request = &mut f.request;
+        let singular = request.approval_token.take().ok_or("missing vote")?;
+        let proposal = ThresholdApprovalProposal::sign(
+            ThresholdApprovalProposalBody {
+                schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
+                proposal_id: "proposal-1".into(),
+                request_id: request.request_id.clone(),
+                governed_intent_hash: request
+                    .governed_intent
+                    .as_ref()
+                    .ok_or("missing intent")?
+                    .binding_hash()?,
+                subject: request.capability.subject,
+                authorizing_capability_digest:
+                    crate::threshold_approval::authorization_capability_hash(&request.capability)?,
+                policy_hash: requirement.policy_hash.clone(),
+                eligible_set_digest: requirement.eligible_set_digest.clone(),
+                threshold: requirement.threshold,
+                proposal_created_at: 100,
+                proposal_deadline: 190,
+                policy_authority: pin,
+            },
+            &policy,
+        )?;
+        let vote = GovernedApprovalToken::sign(
+            GovernedApprovalTokenBody {
+                threshold_proposal_hash: Some(proposal.proposal_hash()?),
+                ..singular.body()
+            },
+            &f.signer,
+        )?;
+        let verified = verify_approvals(
+            std::slice::from_ref(&vote),
+            &proposal,
+            &requirement,
+            &pin,
+            &keys,
+        )?;
+        let set = ApprovalSetBody::new(&verified, &proposal)?;
+        let digest = set.approval_set_hash()?;
+        request.approval_tokens = vec![GovernedApprovalToken::sign(vote.body(), &f.signer)?];
+        request.threshold_approval_proposal = Some(ThresholdApprovalProposal::sign(
+            proposal.body().clone(),
+            &policy,
+        )?);
+        let retained = crate::ThresholdApprovalReplayReservationV1::new(
+            proposal,
+            vec![vote],
+            set,
+            &requirement,
+            &pin,
+            &keys,
+        )?;
+        let proof = ApprovalArtifactEvidence::Threshold {
+            retained: &retained,
+            expected_policy_authority: &pin,
+            keys: &keys,
+        };
+        let selection = ReceiptApprovalEvidence::Authenticated(Some(&proof));
+        let projected = request_receipt_metadata(request, None, 150, None, selection)?
+            .ok_or("missing threshold projection")?;
+        let approval = &projected["governed_transaction"]["approval"];
+        assert_eq!(approval["approved"].as_bool(), Some(true));
+        assert_eq!(approval["approver_key"], pin.to_hex());
+        assert_eq!(approval["token_id"], "proposal-1");
+        assert_eq!(approval["approval_artifact_digest"], digest);
+        request.approval_tokens[0].signature = singular.signature;
+        assert!(request_receipt_metadata(request, None, 150, None, selection).is_err());
+        Ok(())
+    }
 }

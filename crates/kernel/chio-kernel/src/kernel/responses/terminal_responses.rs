@@ -12,7 +12,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         let prepared = self.prepare_cancelled_response_with_metadata_and_payee_binding(
             request,
@@ -20,7 +20,7 @@ impl ChioKernel {
             timestamp,
             matched_grant_index,
             extra_metadata,
-            verified_payee_binding,
+            validated,
         )?;
         self.publish_prepared_response(request, prepared)
     }
@@ -36,7 +36,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
         let extra_metadata =
             self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
@@ -46,12 +46,14 @@ impl ChioKernel {
         let action = ToolCallAction::from_parameters(request.arguments.clone()).map_err(|e| {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
+        let approval = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             request,
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra_metadata.as_ref(),
-            verified_payee_binding,
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+            ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
 
         let receipt = self.build_and_sign_receipt(ReceiptParams {
@@ -106,7 +108,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
         let extra_metadata =
             self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
@@ -116,12 +118,14 @@ impl ChioKernel {
         let action = ToolCallAction::from_parameters(request.arguments.clone()).map_err(|e| {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
+        let approval = ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             request,
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra_metadata.as_ref(),
-            verified_payee_binding,
+            validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+            ReceiptApprovalEvidence::Authenticated(approval.as_ref()),
         )?;
 
         let receipt = self.build_and_sign_receipt(ReceiptParams {

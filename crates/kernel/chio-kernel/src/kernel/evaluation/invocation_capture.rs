@@ -12,7 +12,7 @@ pub(super) struct NonDurableInvocationCapture<'a> {
     pub(super) matched_grant_index: usize,
     pub(super) extra_metadata: &'a Option<serde_json::Value>,
     pub(super) budget_lease_acquired: bool,
-    pub(super) verified_payee_binding: Option<&'a VerifiedGovernedPayeeBinding>,
+    pub(super) validated_governed_admission: Option<&'a ValidatedGovernedAdmission>,
     pub(super) pre_invocation_guard_output: &'a crate::kernel::PreInvocationGuardOutput,
 }
 
@@ -32,7 +32,7 @@ impl ChioKernel {
             matched_grant_index,
             extra_metadata,
             budget_lease_acquired,
-            verified_payee_binding,
+            validated_governed_admission,
             pre_invocation_guard_output,
         } = capture;
         match self.capture_invocation(cap, budget_mutation) {
@@ -52,7 +52,7 @@ impl ChioKernel {
                         budget_mutation,
                         extra_metadata.clone(),
                         budget_lease_acquired,
-                        verified_payee_binding,
+                        validated_governed_admission,
                     )
                 })
                 .map(Some)
@@ -69,7 +69,7 @@ impl ChioKernel {
                     "budget invocation capture could not be confirmed",
                 );
                 self.with_pre_invocation_guard_output(pre_invocation_guard_output, || {
-                    self.build_deny_response_with_metadata(
+                    self.build_deny_response_with_metadata_and_payee_binding(
                         request,
                         &denial,
                         now,
@@ -81,6 +81,7 @@ impl ChioKernel {
                             ),
                             IdentityDisposition::Retained,
                         ),
+                        validated_governed_admission,
                     )
                 })
                 .map(Some)

@@ -8,6 +8,181 @@
 use chio_appraisal::VerifiedRuntimeAttestationRecord;
 
 use super::*;
+use crate::kernel::key_resolver::KernelKeyResolver;
+use crate::runtime::ApprovalArtifactEvidence;
+use chio_core::canonical::CanonicalBytes;
+use chio_core_types::crypto::{AuthorityRole, KeyId, RoleKeyResolver};
+
+type VerifiedDispatchApproval = (String, KeyId, KernelKeyResolver);
+
+// Retain only the selected verification key and its role. Neither a signer
+// nor the rest of the snapshot is needed to authenticate this evidence.
+#[derive(Debug, Clone)]
+pub(super) struct VerifiedApprovalAuthority {
+    pin: KeyId,
+    keys: KernelKeyResolver,
+}
+
+#[derive(Clone)]
+pub(super) struct AdmittedApprovalProof {
+    authority: VerifiedApprovalAuthority,
+    // The threshold variant retains its signed evidence in the reservation.
+    singular: Option<Arc<GovernedApprovalToken>>,
+    original_call: Arc<CanonicalBytes>,
+}
+
+impl std::fmt::Debug for AdmittedApprovalProof {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AdmittedApprovalProof")
+            .field("pin", &self.authority.pin)
+            .finish_non_exhaustive()
+    }
+}
+
+fn has_approval_artifacts(request: &ToolCallRequest) -> bool {
+    request.approval_token.is_some()
+        || !request.approval_tokens.is_empty()
+        || request.threshold_approval_proposal.is_some()
+}
+
+fn approval_mismatch() -> KernelError {
+    KernelError::GovernedTransactionDenied(
+        "approval evidence does not match the admitted tool request".into(),
+    )
+}
+
+// An equality guard within this admission. Preserve the existing separation
+// between the call and its per-attempt credentials without adding a wire ID.
+fn original_call(request: &ToolCallRequest) -> Result<CanonicalBytes, KernelError> {
+    CanonicalBytes::from_serializable(&request.attempt_identity())
+        .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))
+}
+
+impl VerifiedApprovalReservation {
+    /// The durable row is not a signing authority. Authenticate its physical
+    /// proposal with the pin from the same admission before comparing bodies.
+    pub(super) fn require_parked_approval(
+        &self,
+        stored: &chio_core::capability::governance::ThresholdApprovalProposal,
+        requirement: &chio_core::capability::threshold_approval::ThresholdApprovalRequirement,
+    ) -> Result<(), KernelError> {
+        let replay = self
+            .threshold_replay
+            .as_ref()
+            .ok_or_else(approval_mismatch)?;
+        let VerifiedApprovalAuthority { pin, keys } = &self.proof.authority;
+        if self.proof.singular.is_some()
+            || !stored
+                .verify_signature(pin, keys)
+                .map_err(|_| approval_mismatch())?
+            || stored.body() != replay.proposal().body()
+            || requirement != replay.requirement()
+        {
+            return Err(approval_mismatch());
+        }
+        Ok(())
+    }
+}
+
+impl ValidatedGovernedAdmission {
+    /// Every governed call must carry its original validation through receipt
+    /// creation. Only an ungoverned request can lack that validation entirely.
+    pub(crate) fn receipt_approval_evidence<'a>(
+        validated: Option<&'a Self>,
+        request: &'a ToolCallRequest,
+    ) -> Result<Option<ApprovalArtifactEvidence<'a>>, KernelError> {
+        match validated {
+            Some(original) if request.governed_intent.is_some() => {
+                original.approval_evidence(request)
+            }
+            None if request.governed_intent.is_none() && !has_approval_artifacts(request) => {
+                Ok(None)
+            }
+            _ => Err(approval_mismatch()),
+        }
+    }
+
+    /// Borrow verification material only for the call that earned it. This
+    /// checks identity without renewing approval or authorizing another use.
+    pub(crate) fn approval_evidence<'a>(
+        &'a self,
+        request: &'a ToolCallRequest,
+    ) -> Result<Option<ApprovalArtifactEvidence<'a>>, KernelError> {
+        let Some(reservation) = &self.approval_reservation else {
+            if self.verified_payee_binding.is_some() || has_approval_artifacts(request) {
+                return Err(approval_mismatch());
+            }
+            return Ok(None);
+        };
+        let proof = &reservation.proof;
+        if proof.original_call.as_ref() != &original_call(request)? {
+            return Err(approval_mismatch());
+        }
+        let VerifiedApprovalAuthority { pin, keys } = &proof.authority;
+        let evidence = match (&proof.singular, &reservation.threshold_replay) {
+            (Some(_), None) => ApprovalArtifactEvidence::Singular {
+                expected_approver: pin,
+                keys,
+            },
+            (None, Some(retained)) => ApprovalArtifactEvidence::Threshold {
+                retained,
+                expected_policy_authority: pin,
+                keys,
+            },
+            _ => return Err(approval_mismatch()),
+        };
+        let digest = request
+            .approval_artifact_digest(Some(&evidence))
+            .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?
+            .ok_or_else(approval_mismatch)?;
+        if digest != reservation.approval_set_hash {
+            return Err(approval_mismatch());
+        }
+        // The retained token was authenticated at admission. Compare its body
+        // only after checking the submitted signature under that exact pin.
+        if let Some(original) = &proof.singular {
+            let submitted = request
+                .approval_token
+                .as_ref()
+                .ok_or_else(approval_mismatch)?;
+            if original.body() != submitted.body() || digest != reservation.threshold_proposal_hash
+            {
+                return Err(approval_mismatch());
+            }
+        } else if let Some(replay) = &reservation.threshold_replay {
+            if replay.verified_set().threshold_proposal_hash()
+                != reservation.threshold_proposal_hash
+            {
+                return Err(approval_mismatch());
+            }
+        }
+        if let Some(payee) = &self.verified_payee_binding {
+            let intent = request
+                .governed_intent
+                .as_ref()
+                .ok_or_else(approval_mismatch)?;
+            let commerce = intent.commerce.as_ref().ok_or_else(approval_mismatch)?;
+            if payee.pre_action_authority_digest() != digest
+                || payee.beneficiary_id() != commerce.seller
+                || Some(payee.settlement_destination_ref())
+                    != commerce.settlement_destination_ref.as_deref()
+                || payee.economic_intent_digest()
+                    != intent.binding_hash().map_err(|error| {
+                        KernelError::GovernedTransactionDenied(error.to_string())
+                    })?
+            {
+                return Err(approval_mismatch());
+            }
+        }
+        Ok(Some(evidence))
+    }
+}
+
+pub(super) enum ThresholdRequirementSource<'a> {
+    Live,
+    Pending(&'a crate::admission_operation::AdmissionOperationV1),
+}
 
 #[path = "governed_validation/tool_approval.rs"]
 mod tool_approval;
@@ -158,7 +333,7 @@ impl ChioKernel {
             || plan.operator_capability_id != cap.id
             || plan.operator_capability_hash != capability_hash
             || plan.operator_capability_expires_at != cap.expires_at
-            || plan.executor_subject != cap.subject
+            || plan.executor_subject.id() != cap.subject
             || now >= plan.expires_at
         {
             return Err(KernelError::GovernedTransactionDenied(
@@ -297,29 +472,35 @@ impl ChioKernel {
 
     fn verify_governed_approval_signature(
         &self,
-        approval_token: &GovernedApprovalToken,
-    ) -> Result<(), String> {
-        // The approver is pinned by membership in governed_approvers before the integrity check.
-        for pk in &self.governed_approvers {
-            if *pk == approval_token.approver {
-                return match approval_token.verify_integrity_embedded_key() {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err("signature did not verify".to_string()),
-                    Err(error) => Err(error.to_string()),
-                };
-            }
-        }
-
-        Err("approval signer is not in configured roster".to_string())
-    }
-
-    /// Local proposals are issued by the active Capability slot. Neither a
-    /// Receipt signer nor a general verification pin authorizes a proposal.
-    pub(super) fn trusted_threshold_proposal_authorities(
-        &self,
         snapshot: &authorities::KernelAuthoritySnapshot,
-    ) -> Result<Vec<chio_core::PublicKey>, KernelError> {
-        Ok(vec![self.threshold_proposal_signing_key(snapshot)?])
+        approval_token: &GovernedApprovalToken,
+    ) -> Result<(KeyId, KernelKeyResolver), String> {
+        // Only the operator's tenant roster authorizes an ordinary vote.
+        // The request snapshot can veto a conflicting pin, never add one.
+        let key = self
+            .governed_approvers
+            .iter()
+            .find(|key| key.id() == approval_token.approver)
+            .ok_or_else(|| "approval signer is not in configured roster".to_owned())?;
+        let pin = key.id();
+        if AuthorityRole::ALL.into_iter().any(|role| {
+            snapshot.resolve(role, &pin).is_some_and(|existing| {
+                role != AuthorityRole::Subject
+                    || existing.id() != pin
+                    || existing.as_bytes() != key.as_bytes()
+            })
+        }) {
+            return Err("approval signer conflicts with the original role selection".to_owned());
+        }
+        let keys = KernelKeyResolver::pinned([(AuthorityRole::Subject, key.clone())])
+            .map_err(|error| error.to_string())?;
+        if !approval_token
+            .verify_signature(&pin, &keys)
+            .map_err(|error| error.to_string())?
+        {
+            return Err("signature did not verify".to_owned());
+        }
+        Ok((pin, keys))
     }
 
     fn verify_governed_runtime_attestation(
@@ -383,12 +564,13 @@ impl ChioKernel {
 
     fn validate_governed_approval_token_pure(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         intent_hash: &str,
         approval_token: &GovernedApprovalToken,
         now: u64,
-    ) -> Result<(), KernelError> {
+    ) -> Result<(KeyId, KernelKeyResolver), KernelError> {
         Self::validate_bound_tool_invocation(request, cap)?;
         self.validate_tool_approval_context(request, cap)?;
         let token_lifetime = approval_token
@@ -427,7 +609,8 @@ impl ChioKernel {
             ));
         }
 
-        self.verify_governed_approval_signature(approval_token)
+        let pin = self
+            .verify_governed_approval_signature(snapshot, approval_token)
             .map_err(|reason| {
                 KernelError::GovernedTransactionDenied(format!(
                     "approval token verification failed: {reason}"
@@ -442,15 +625,16 @@ impl ChioKernel {
             return Err(KernelError::GovernedApprovalLifetimeExceeded);
         }
 
-        Ok(())
+        Ok(pin)
     }
 
     pub(crate) fn validate_governed_approval_for_dispatch_non_consuming(
         &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
         request: &ToolCallRequest,
         cap: &CapabilityToken,
         now: u64,
-    ) -> Result<Option<String>, KernelError> {
+    ) -> Result<Option<VerifiedDispatchApproval>, KernelError> {
         reject_retired_call_chain_proofs(request)?;
         let Some(approval_token) = request.approval_token.as_ref() else {
             return Ok(None);
@@ -465,14 +649,15 @@ impl ChioKernel {
                 "failed to hash governed transaction intent: {error}"
             ))
         })?;
-        self.validate_governed_approval_token_pure(
+        let (pin, keys) = self.validate_governed_approval_token_pure(
+            snapshot,
             request,
             cap,
             &intent_hash,
             approval_token,
             now,
         )?;
-        Ok(Some(intent_hash))
+        Ok(Some((intent_hash, pin, keys)))
     }
 
     #[cfg(test)]
@@ -480,8 +665,10 @@ impl ChioKernel {
         &self,
         request: &ToolCallRequest,
     ) -> Result<(), KernelError> {
-        let intent_hash = self
+        let snapshot = self.authority_snapshot();
+        let (intent_hash, _, _) = self
             .validate_governed_approval_for_dispatch_non_consuming(
+                &snapshot,
                 request,
                 &request.capability,
                 current_unix_timestamp(),
@@ -501,7 +688,7 @@ impl ChioKernel {
                 "approval replay store not configured; denying as fail-closed".to_string(),
             )
         })?;
-        let subject_id = approval_token.subject.id().to_hex();
+        let subject_id = approval_token.subject.to_hex();
         let reservation_id = uuid::Uuid::now_v7().as_hyphenated().to_string();
         if !store.reserve_for_dispatch(
             &subject_id,
@@ -530,6 +717,25 @@ impl ChioKernel {
         intent_hash: &str,
         now: u64,
     ) -> Result<VerifiedThresholdApprovalSet, KernelError> {
+        self.validate_governed_threshold_set(
+            snapshot,
+            request,
+            cap,
+            intent_hash,
+            now,
+            ThresholdRequirementSource::Live,
+        )
+    }
+
+    pub(super) fn validate_governed_threshold_set(
+        &self,
+        snapshot: &authorities::KernelAuthoritySnapshot,
+        request: &ToolCallRequest,
+        cap: &CapabilityToken,
+        intent_hash: &str,
+        now: u64,
+        source: ThresholdRequirementSource<'_>,
+    ) -> Result<VerifiedThresholdApprovalSet, KernelError> {
         use crate::threshold_approval::{
             authorization_capability_hash, verify_threshold_approval_set_with_requirement,
             ThresholdApprovalVerificationInput,
@@ -552,7 +758,16 @@ impl ChioKernel {
         }
         // This resolves negotiated, policy-owned authority exactly once. The
         // shared verifier must consume that resolution, not query it again.
-        let requirement = self.threshold_approval_requirement(request, now)?;
+        let live;
+        let requirement = match source {
+            ThresholdRequirementSource::Live => {
+                live = self.threshold_approval_requirement(request, now)?;
+                &live
+            }
+            ThresholdRequirementSource::Pending(operation) => {
+                self.revalidated_threshold_requirement(request, operation, now)?
+            }
+        };
         let proposal = request
             .threshold_approval_proposal
             .as_ref()
@@ -562,6 +777,10 @@ impl ChioKernel {
                 )
             })?;
         let capability_digest = authorization_capability_hash(cap)
+            .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
+        let selected = self.threshold_proposal_signing_key(snapshot)?;
+        let expected_policy_authority = selected.id();
+        let keys = KernelKeyResolver::pinned([(AuthorityRole::Capability, selected)])
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let verified = verify_threshold_approval_set_with_requirement(
             &ThresholdApprovalVerificationInput {
@@ -580,11 +799,11 @@ impl ChioKernel {
                 policy_hash: &self.config.policy_hash,
                 proposal,
                 approval_tokens: &request.approval_tokens,
-                trusted_policy_authorities: &self
-                    .trusted_threshold_proposal_authorities(snapshot)?,
+                expected_policy_authority: &expected_policy_authority,
+                keys: &keys,
                 now,
             },
-            &requirement,
+            requirement,
         )
         .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let body = verified.body().clone();
@@ -592,9 +811,19 @@ impl ChioKernel {
             proposal.clone(),
             request.approval_tokens.clone(),
             body.clone(),
+            requirement,
+            &expected_policy_authority,
+            &keys,
         )
         .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
-        Ok(VerifiedThresholdApprovalSet { body, replay })
+        Ok(VerifiedThresholdApprovalSet {
+            body,
+            replay,
+            authority: VerifiedApprovalAuthority {
+                pin: expected_policy_authority,
+                keys,
+            },
+        })
     }
 
     fn validate_metered_billing_context(
@@ -861,7 +1090,7 @@ impl ChioKernel {
             }
         }
 
-        let subject_key = cap.subject.id().to_hex();
+        let subject_key = cap.subject.to_hex();
 
         let mut bound_to_subject_or_capability = false;
         if let Some(bound_subject) = report.filters.agent_subject.as_deref() {
@@ -997,10 +1226,8 @@ impl ChioKernel {
             minimum_runtime_assurance,
             minimum_autonomy_tier,
         ) = Self::governed_requirements(grant);
-        let governed_request_present = request.governed_intent.is_some()
-            || request.approval_token.is_some()
-            || !request.approval_tokens.is_empty()
-            || request.threshold_approval_proposal.is_some();
+        let governed_request_present =
+            request.governed_intent.is_some() || has_approval_artifacts(request);
 
         if !intent_required
             && approval_threshold_units.is_none()
@@ -1214,7 +1441,8 @@ impl ChioKernel {
         let (approval_artifact_digest, approval_reservation) = if let Some(approval_token) =
             request.approval_token.as_ref()
         {
-            self.validate_governed_approval_token_pure(
+            let (pin, keys) = self.validate_governed_approval_token_pure(
+                snapshot,
                 request,
                 cap,
                 &intent_hash,
@@ -1230,6 +1458,11 @@ impl ChioKernel {
                     threshold_proposal_hash: digest.clone(),
                     approval_set_hash: digest,
                     threshold_replay: None,
+                    proof: AdmittedApprovalProof {
+                        authority: VerifiedApprovalAuthority { pin, keys },
+                        singular: Some(Arc::new(approval_token.clone())),
+                        original_call: Arc::new(original_call(request)?),
+                    },
                 }),
             )
         } else if !request.approval_tokens.is_empty() {
@@ -1242,9 +1475,14 @@ impl ChioKernel {
             (
                 Some(digest.clone()),
                 Some(VerifiedApprovalReservation {
-                    threshold_proposal_hash: verified.body.threshold_proposal_hash.clone(),
+                    threshold_proposal_hash: verified.body.threshold_proposal_hash().to_owned(),
                     approval_set_hash: digest,
                     threshold_replay: Some(verified.replay),
+                    proof: AdmittedApprovalProof {
+                        authority: verified.authority,
+                        singular: None,
+                        original_call: Arc::new(original_call(request)?),
+                    },
                 }),
             )
         } else {
@@ -1299,9 +1537,6 @@ impl ChioKernel {
         durable_admission: Option<&mut DurableToolAdmission>,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
-        let Some(validated) = validated else {
-            return Ok(());
-        };
         // A strict nonce preflight authorizes without dispatching. The approval
         // set is reserved by the execution request that presents the nonce,
         // after its executable budget hold, so the Prepared operation keeps
@@ -1313,12 +1548,24 @@ impl ChioKernel {
         {
             return Ok(());
         }
-        let Some(reservation) = validated.approval_reservation.as_ref() else {
+        let Some(validated) = validated else {
+            if has_approval_artifacts(request) {
+                return Err(approval_mismatch());
+            }
             return Ok(());
         };
-        if reservation.threshold_replay.is_none() {
+        // Recheck the call before the coordinator's idempotent return as
+        // well as before a new reservation. Singular approvals have their
+        // own dispatch replay path.
+        let Some(ApprovalArtifactEvidence::Threshold { .. }) =
+            validated.approval_evidence(request)?
+        else {
             return Ok(());
-        }
+        };
+        let reservation = validated
+            .approval_reservation
+            .as_ref()
+            .ok_or_else(approval_mismatch)?;
         let admission = durable_admission.ok_or_else(|| {
             KernelError::GovernedTransactionDenied(
                 "threshold approval requires a durable admission operation".to_string(),

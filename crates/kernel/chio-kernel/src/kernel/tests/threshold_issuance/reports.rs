@@ -27,11 +27,8 @@ fn conflict_preserves_wait(entry: EntryPoint) -> TestResult {
     assert!(metadata
         .pointer("/chio_runtime/identity_disposition")
         .is_none());
-    assert_eq!(
-        response.receipt.kernel_key,
-        fixture.kernel.receipt_signing_public_key()?
-    );
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert_eq!(response.receipt.signer, fixture.receipt_pin.id());
+    assert!(response.receipt.verify_signature(&fixture.receipt_pin)?);
     assert_pending_session(&fixture, &context)?;
     assert_eq!(
         fixture.store.operation().state(),
@@ -70,6 +67,7 @@ fn failure_observation_preserves_pending_operation_and_approval_authority() -> T
     let receipt = fixture
         .kernel
         .record_session_tool_failure(&context, &tool_call)?;
+    assert!(receipt.verify_signature(&fixture.receipt_pin)?);
     assert!(receipt.decision.is_none());
     assert!(receipt.financial_budget_authority_metadata().is_none());
     assert_pending_session(&fixture, &context)?;

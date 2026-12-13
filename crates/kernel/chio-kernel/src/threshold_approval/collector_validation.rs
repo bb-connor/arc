@@ -5,13 +5,14 @@
 //! replace current request/capability context or the kernel's execution admission.
 
 use super::{
-    GovernedApprovalDecision, GovernedApprovalToken, PublicKey, ThresholdApprovalCollectorProposal,
+    GovernedApprovalDecision, GovernedApprovalToken, ThresholdApprovalCollectorProposal,
     ThresholdApprovalCollectorState, ThresholdApprovalCollectorStoreError,
 };
 use crate::approval::{
     ApprovalStoreError, ThresholdApprovalProposalCreationContext,
     ThresholdApprovalProposalRegistration,
 };
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, RoleKeyResolver};
 use std::collections::BTreeSet;
 
 type CollectorResult<T = ()> = Result<T, ThresholdApprovalCollectorStoreError>;
@@ -33,12 +34,13 @@ pub(super) fn context_error(error: ApprovalStoreError) -> ThresholdApprovalColle
 }
 
 impl ThresholdApprovalCollectorProposal {
-    /// Compare immutable registration material by canonical representation.
-    /// This is an idempotency check for storage ports, not authorization.
+    /// Storage idempotency compares the unsigned body and registration.
+    /// The collector authenticates both signatures and requirements before
+    /// treating the result as an acknowledgement.
     pub fn registration_matches(&self, other: &Self) -> CollectorResult<bool> {
         let encode = |record: &Self| {
             chio_core::canonical_json_bytes(&(
-                &record.proposal,
+                record.proposal.body(),
                 &record.request_route,
                 &record.requirement,
                 &record.submitter,
@@ -52,43 +54,71 @@ impl ThresholdApprovalCollectorProposal {
     pub(super) fn validate_current_context(
         &self,
         context: &ThresholdApprovalProposalCreationContext,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> CollectorResult {
         let route = self.request_route.as_ref().ok_or_else(|| {
             conflict("threshold approval proposal requires authenticated context migration")
         })?;
-        if route != context.matched_request() || &self.requirement != context.requirement() {
-            return Err(conflict(
-                "threshold approval request route or policy requirement changed",
-            ));
-        }
-        let registration = ThresholdApprovalProposalRegistration::from_persisted_parts(
+        ThresholdApprovalProposalRegistration::from_persisted_parts(
             self.proposal.clone(),
-            route.server_id().to_string(),
-            route.tool_name().to_string(),
-            self.requirement
-                .eligible_approvers
-                .iter()
-                .map(|approver| (approver.identifier.clone(), approver.public_key.clone()))
-                .collect(),
-            self.submitter.as_ref().map(|key| key.id().to_hex()),
-            self.require_submitter_separation,
+            route,
+            &self.requirement,
+            (
+                self.submitter.as_ref().map(|key| key.id().to_hex()),
+                self.require_submitter_separation,
+            ),
+            context,
+            expected_policy_authority,
+            keys,
         )
-        .map_err(context_error)?;
-        registration
-            .validate_current_context(context, trusted_policy_authorities)
-            .map_err(context_error)
+        .map_err(|error| match error {
+            // Return the collector's original conflict only after rechecking
+            // the retained policy and signature against independent pins.
+            ApprovalStoreError::Conflict(_)
+                if route != context.matched_request()
+                    || &self.requirement != context.requirement() =>
+            {
+                conflict("threshold approval request route or policy requirement changed")
+            }
+            other => context_error(other),
+        })?;
+        Ok(())
     }
 
     pub(super) fn validate_restored(
         &self,
         proposal_id: &str,
         active_policy_hash: &str,
-        trusted_policy_authorities: &[PublicKey],
+        expected_policy_authority: &KeyId,
+        keys: &dyn RoleKeyResolver,
     ) -> CollectorResult {
         let proposal = &self.proposal;
-        let body = &proposal.body;
+        let body = proposal.body();
+        if self.requirement.eligible_approvers.len()
+            > chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS
+        {
+            return Err(conflict(
+                "threshold approval eligible set exceeds the protocol ceiling",
+            ));
+        }
         self.requirement.validate().map_err(conflict)?;
+        if !matches!(
+            proposal.verify_signature(expected_policy_authority, keys),
+            Ok(true)
+        ) {
+            return Err(conflict(
+                "threshold approval proposal signer or signature is not trusted",
+            ));
+        }
+        if self
+            .requirement
+            .eligible_approvers
+            .iter()
+            .any(|entry| entry.public_key.id() == *expected_policy_authority)
+        {
+            return Err(conflict("threshold policy and approver keys overlap"));
+        }
         if body.proposal_id != proposal_id {
             return Err(conflict(
                 "threshold approval proposal storage key does not match",
@@ -117,13 +147,6 @@ impl ThresholdApprovalCollectorProposal {
                 "threshold approval proposal exceeds its policy timeout",
             ));
         }
-        if !trusted_policy_authorities.contains(&body.policy_authority)
-            || !proposal.verify_integrity_embedded_key().map_err(conflict)?
-        {
-            return Err(conflict(
-                "threshold approval proposal signer or signature is not trusted",
-            ));
-        }
         if self.require_submitter_separation && self.submitter.is_none() {
             return Err(conflict(
                 "threshold approval separation requires an authenticated submitter",
@@ -145,7 +168,7 @@ impl ThresholdApprovalCollectorProposal {
         let mut ids = BTreeSet::new();
         let mut digests = BTreeSet::new();
         let mut signers = BTreeSet::new();
-        let proposal_hash = proposal.artifact_digest().map_err(conflict)?;
+        let proposal_hash = proposal.proposal_hash().map_err(conflict)?;
         for token in &self.tokens {
             self.validate_token_binding(token, &proposal_hash)?;
             if token.issued_at > self.updated_at {
@@ -155,7 +178,7 @@ impl ThresholdApprovalCollectorProposal {
             }
             if !ids.insert(&token.id)
                 || !digests.insert(token.artifact_digest().map_err(conflict)?)
-                || !signers.insert(token.approver.id().to_hex())
+                || !signers.insert(token.approver)
             {
                 return Err(conflict(
                     "threshold approval token id, digest, and signer must be unique",
@@ -195,10 +218,10 @@ impl ThresholdApprovalCollectorProposal {
         token: &GovernedApprovalToken,
         proposal_hash: &str,
     ) -> CollectorResult {
-        let body = &self.proposal.body;
+        let body = self.proposal.body();
         if token.id.is_empty()
             || token.id.len() > crate::approval::MAX_RESERVATION_IDENTIFIER_BYTES
-            || token.id.as_bytes().contains(&0)
+            || token.id.chars().any(char::is_control)
             || token.id.trim() != token.id
             || token.request_id != body.request_id
             || token.governed_intent_hash != body.governed_intent_hash
@@ -214,20 +237,26 @@ impl ThresholdApprovalCollectorProposal {
                 "threshold approval token does not match the signed proposal",
             ));
         }
-        if !self
+        let eligible = self
             .requirement
             .eligible_approvers
             .iter()
-            .any(|eligible| eligible.public_key == token.approver)
+            .map(|entry| &entry.public_key)
+            .find(|key| key.id() == token.approver)
+            .ok_or_else(|| conflict("threshold approval token signer is not eligible"))?;
+        if self.require_submitter_separation
+            && self
+                .submitter
+                .as_ref()
+                .is_none_or(|key| key.id() == token.approver)
         {
-            return Err(conflict("threshold approval token signer is not eligible"));
-        }
-        if self.require_submitter_separation && self.submitter.as_ref() == Some(&token.approver) {
             return Err(conflict(
                 "threshold approval submitter cannot approve their own proposal",
             ));
         }
-        if !token.verify_integrity_embedded_key().map_err(conflict)? {
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, eligible.clone())])
+            .map_err(conflict)?;
+        if !matches!(token.verify_signature(&eligible.id(), &keys), Ok(true)) {
             return Err(conflict(
                 "threshold approval token signature did not verify",
             ));
@@ -235,13 +264,19 @@ impl ThresholdApprovalCollectorProposal {
         Ok(())
     }
 
+    /// An acknowledgement of a prior vote must authenticate the presented
+    /// signature even if the original vote has since expired.
+    pub(super) fn validate_retained_token(&self, token: &GovernedApprovalToken) -> CollectorResult {
+        let proposal_hash = self.proposal.proposal_hash().map_err(conflict)?;
+        self.validate_token_binding(token, &proposal_hash)
+    }
+
     pub(super) fn validate_new_token(
         &self,
         token: &GovernedApprovalToken,
         now: u64,
     ) -> CollectorResult {
-        let proposal_hash = self.proposal.artifact_digest().map_err(conflict)?;
-        self.validate_token_binding(token, &proposal_hash)?;
+        self.validate_retained_token(token)?;
         token.validate_time(now).map_err(conflict)
     }
 

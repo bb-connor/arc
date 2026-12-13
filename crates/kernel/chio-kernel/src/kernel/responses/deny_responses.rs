@@ -1,4 +1,38 @@
 use super::*;
+use crate::receipt_support::ReceiptApprovalEvidence;
+
+/// Carry the outcome for the candidate whose denial was selected. A successful
+/// validation of an ungoverned call is distinct from a pre-validation refusal.
+#[derive(Clone, Copy)]
+pub(crate) enum DenialApproval<'a> {
+    Unverified,
+    Validated(Option<&'a ValidatedGovernedAdmission>),
+}
+
+impl DenialApproval<'_> {
+    /// Borrow both projections from one authenticated admission. Never turn
+    /// a failed comparison with the original call into a weaker refusal.
+    fn project<T>(
+        self,
+        request: &ToolCallRequest,
+        project: impl FnOnce(
+            ReceiptApprovalEvidence<'_>,
+            Option<&VerifiedGovernedPayeeBinding>,
+        ) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        match self {
+            Self::Unverified => project(ReceiptApprovalEvidence::UnauthenticatedRefusal, None),
+            Self::Validated(validated) => {
+                let proof =
+                    ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)?;
+                project(
+                    ReceiptApprovalEvidence::Authenticated(proof.as_ref()),
+                    validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
+                )
+            }
+        }
+    }
+}
 
 impl ChioKernel {
     pub(in crate::kernel) fn monetary_deny_metadata(
@@ -29,7 +63,7 @@ impl ChioKernel {
             cap.delegation_chain.len(),
             "delegation depth",
         )?;
-        let root_budget_holder = cap.issuer.id().to_hex();
+        let root_budget_holder = cap.issuer.to_hex();
         let (payment_reference, settlement_status) =
             ReceiptSettlement::not_applicable().into_receipt_parts();
 
@@ -65,9 +99,10 @@ impl ChioKernel {
         denial: &Denial,
         timestamp: u64,
         matching_grants: &[MatchingGrant<'_>],
-        cap: &CapabilityToken,
         extra_metadata: RefusalReceiptMetadata,
+        approval: DenialApproval<'_>,
     ) -> Result<ToolCallResponse, KernelError> {
+        let cap = &request.capability;
         let (matched_grant_index, financial_metadata) =
             self.monetary_deny_metadata(matching_grants, cap)?;
         if let Some(matched_grant_index) = matched_grant_index {
@@ -75,12 +110,17 @@ impl ChioKernel {
                 self.prepare_refusal_receipt_metadata(&request.request_id, extra_metadata)?;
             let deny_extra_metadata =
                 merge_metadata_objects(financial_metadata.clone(), extra_metadata.clone());
-            let request_metadata = request_receipt_metadata(
-                request,
-                self.attestation_trust_policy.as_ref(),
-                timestamp,
-                deny_extra_metadata.as_ref(),
-            )?;
+            // This estimate uses the first monetary grant, before any hold.
+            // It cannot establish a payee authorization for a selected charge.
+            let request_metadata = approval.project(request, |proof, _| {
+                request_receipt_metadata(
+                    request,
+                    self.attestation_trust_policy.as_ref(),
+                    timestamp,
+                    deny_extra_metadata.as_ref(),
+                    proof,
+                )
+            })?;
 
             let metadata = merge_metadata_objects(
                 merge_metadata_objects(
@@ -128,8 +168,16 @@ impl ChioKernel {
             });
         }
 
-        // No monetary grant -- standard deny.
-        self.build_deny_response_with_metadata(request, denial, timestamp, None, extra_metadata)
+        // A missing monetary grant does not change the validation outcome.
+        self.build_deny_response_with_recording(
+            request,
+            denial,
+            timestamp,
+            None,
+            extra_metadata,
+            approval,
+            ReceiptRecordMode::WithFederation,
+        )
     }
 
     #[allow(
@@ -145,7 +193,7 @@ impl ChioKernel {
         committed_cost_after_release: u64,
         cap: &CapabilityToken,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_pre_execution_monetary_deny_response_with_recording(
             request,
@@ -155,7 +203,7 @@ impl ChioKernel {
             committed_cost_after_release,
             cap,
             extra_metadata,
-            verified_payee_binding,
+            validated,
             ReceiptRecordMode::WithFederation,
         )
     }
@@ -171,7 +219,7 @@ impl ChioKernel {
             cap.delegation_chain.len(),
             "delegation depth",
         )?;
-        let root_budget_holder = cap.issuer.id().to_hex();
+        let root_budget_holder = cap.issuer.to_hex();
         let (payment_reference, settlement_status) =
             ReceiptSettlement::not_applicable().into_receipt_parts();
         let budget_remaining =
@@ -210,7 +258,7 @@ impl ChioKernel {
         committed_cost_after_release: u64,
         cap: &CapabilityToken,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
         record_mode: ReceiptRecordMode,
     ) -> Result<ToolCallResponse, KernelError> {
         let extra_metadata =
@@ -219,13 +267,17 @@ impl ChioKernel {
             Self::pre_execution_financial_metadata(charge, committed_cost_after_release, cap)?;
         let deny_extra_metadata =
             merge_metadata_objects(financial_metadata.clone(), extra_metadata.clone());
-        let request_metadata = request_receipt_metadata_with_payee_binding(
-            request,
-            self.attestation_trust_policy.as_ref(),
-            timestamp,
-            deny_extra_metadata.as_ref(),
-            verified_payee_binding,
-        )?;
+        let request_metadata =
+            DenialApproval::Validated(validated).project(request, |proof, payee| {
+                request_receipt_metadata_with_payee_binding(
+                    request,
+                    self.attestation_trust_policy.as_ref(),
+                    timestamp,
+                    deny_extra_metadata.as_ref(),
+                    payee,
+                    proof,
+                )
+            })?;
 
         let receipt_content = receipt_content_for_output(None, None)?;
         let action = ToolCallAction::from_parameters(request.arguments.clone()).map_err(|e| {
@@ -294,6 +346,7 @@ impl ChioKernel {
             self.attestation_trust_policy.as_ref(),
             timestamp,
             extra_metadata.as_ref(),
+            ReceiptApprovalEvidence::UnauthenticatedRefusal,
         )?;
 
         let receipt = self.build_and_sign_receipt(ReceiptParams {
@@ -460,6 +513,8 @@ impl ChioKernel {
         )
     }
 
+    /// Refusals before governed validation. After validation, pass the
+    /// original admission to the payee-binding variant even without a payee.
     pub(crate) fn build_deny_response_with_metadata(
         &self,
         request: &ToolCallRequest,
@@ -468,15 +523,14 @@ impl ChioKernel {
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
     ) -> Result<ToolCallResponse, KernelError> {
-        self.build_deny_response_with_recording(
+        let prepared = self.prepare_deny_response_with_metadata(
             request,
             denial,
             timestamp,
             matched_grant_index,
             extra_metadata,
-            None,
-            ReceiptRecordMode::WithFederation,
-        )
+        )?;
+        self.publish_prepared_response(request, prepared)
     }
 
     #[allow(
@@ -490,7 +544,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_deny_response_with_recording(
             request,
@@ -498,7 +552,7 @@ impl ChioKernel {
             timestamp,
             matched_grant_index,
             extra_metadata,
-            verified_payee_binding,
+            DenialApproval::Validated(validated),
             ReceiptRecordMode::WithFederation,
         )
     }
@@ -510,6 +564,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<ToolCallResponse, KernelError> {
         self.build_deny_response_with_recording(
             request,
@@ -517,7 +572,7 @@ impl ChioKernel {
             timestamp,
             matched_grant_index,
             extra_metadata,
-            None,
+            DenialApproval::Validated(validated),
             ReceiptRecordMode::LocalOnly,
         )
     }
@@ -533,7 +588,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        approval: DenialApproval<'_>,
         record_mode: ReceiptRecordMode,
     ) -> Result<ToolCallResponse, KernelError> {
         let prepared = self.prepare_deny_response_with_recording(
@@ -542,12 +597,13 @@ impl ChioKernel {
             timestamp,
             matched_grant_index,
             extra_metadata,
-            verified_payee_binding,
+            approval,
             record_mode,
         )?;
         self.publish_prepared_response(request, prepared)
     }
 
+    /// Prepare only a refusal that preceded governed validation.
     pub(in crate::kernel) fn prepare_deny_response_with_metadata(
         &self,
         request: &ToolCallRequest,
@@ -562,7 +618,7 @@ impl ChioKernel {
             timestamp,
             matched_grant_index,
             extra_metadata,
-            None,
+            DenialApproval::Unverified,
             ReceiptRecordMode::WithFederation,
         )
     }
@@ -578,7 +634,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        validated: Option<&ValidatedGovernedAdmission>,
     ) -> Result<PreparedResponse, KernelError> {
         self.prepare_deny_response_with_recording(
             request,
@@ -586,7 +642,7 @@ impl ChioKernel {
             timestamp,
             matched_grant_index,
             extra_metadata,
-            verified_payee_binding,
+            DenialApproval::Validated(validated),
             ReceiptRecordMode::WithFederation,
         )
     }
@@ -602,7 +658,7 @@ impl ChioKernel {
         timestamp: u64,
         matched_grant_index: Option<usize>,
         extra_metadata: RefusalReceiptMetadata,
-        verified_payee_binding: Option<&VerifiedGovernedPayeeBinding>,
+        approval: DenialApproval<'_>,
         record_mode: ReceiptRecordMode,
     ) -> Result<PreparedResponse, KernelError> {
         let extra_metadata =
@@ -613,13 +669,16 @@ impl ChioKernel {
         let action = ToolCallAction::from_parameters(request.arguments.clone()).map_err(|e| {
             KernelError::ReceiptSigningFailed(format!("failed to hash parameters: {e}"))
         })?;
-        let request_metadata = request_receipt_metadata_with_payee_binding(
-            request,
-            self.attestation_trust_policy.as_ref(),
-            timestamp,
-            extra_metadata.as_ref(),
-            verified_payee_binding,
-        )?;
+        let request_metadata = approval.project(request, |proof, payee| {
+            request_receipt_metadata_with_payee_binding(
+                request,
+                self.attestation_trust_policy.as_ref(),
+                timestamp,
+                extra_metadata.as_ref(),
+                payee,
+                proof,
+            )
+        })?;
 
         let receipt = self.build_and_sign_receipt(ReceiptParams {
             request_id: Some(&request.request_id),
