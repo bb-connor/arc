@@ -3,8 +3,8 @@
 //! Reads price feeds (Chainlink, Pyth) behind a pluggable backend, caches and
 //! monitors them, applies circuit-breaker thresholds, and converts amounts
 //! across currencies to back budget enforcement with conversion evidence.
-//! Evidence leaves this crate unsigned ([`ExchangeRate::to_conversion_evidence`]
-//! sets `oracle_public_key` and `signature` to `None`); signing happens downstream.
+//! [`ExchangeRate::to_conversion_evidence`] produces an unsigned conversion
+//! record. The record alone cannot authenticate a price feed.
 
 #![forbid(unsafe_code)]
 
@@ -187,8 +187,6 @@ impl ExchangeRate {
             original_cost_units,
             original_currency: original_currency.into(),
             grant_currency: grant_currency.into(),
-            oracle_public_key: None,
-            signature: None,
         })
     }
 }

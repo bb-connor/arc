@@ -345,10 +345,10 @@ pub use web3::anchors::{
     validate_anchor_inclusion_proof, validate_oracle_conversion_evidence,
     verify_anchor_inclusion_proof, verify_checkpoint_statement, AnchorInclusionProof,
     OracleConversionEvidence, Web3BitcoinAnchor, Web3ChainAnchorRecord, Web3CheckpointStatement,
-    Web3ReceiptInclusion, Web3SuperRootInclusion, CHIO_ANCHOR_CONTROL_STATE_SCHEMA,
-    CHIO_ANCHOR_CONTROL_TRACE_SCHEMA, CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA,
-    CHIO_CHECKPOINT_STATEMENT_SCHEMA, CHIO_LINK_ORACLE_AUTHORITY,
-    CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA,
+    Web3OperatorPins, Web3ReceiptInclusion, Web3SuperRootInclusion,
+    CHIO_ANCHOR_CONTROL_STATE_SCHEMA, CHIO_ANCHOR_CONTROL_TRACE_SCHEMA,
+    CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA, CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+    CHIO_LINK_ORACLE_AUTHORITY, CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA,
 };
 pub use web3::chain::{
     validate_web3_chain_configuration, Web3ChainConfiguration, Web3ChainDeployment,
@@ -369,7 +369,6 @@ pub use web3::qualification::{
 };
 pub use web3::settlement::{
     validate_web3_settlement_dispatch, validate_web3_settlement_execution_receipt,
-    SignedWeb3SettlementDispatch, SignedWeb3SettlementExecutionReceipt,
     Web3SettlementDispatchArtifact, Web3SettlementExecutionReceiptArtifact,
     Web3SettlementLifecycleState, Web3SettlementSupportBoundary, CHIO_LINK_CONTROL_STATE_SCHEMA,
     CHIO_LINK_CONTROL_TRACE_SCHEMA, CHIO_SETTLE_CONTROL_STATE_SCHEMA,
