@@ -44,8 +44,7 @@ pub(crate) struct DurableToolReturnContext {
         Option<Box<crate::tool_outcome::OriginalSecurityDispatchBindingV1>>,
     // Set only after authenticating a returned caller report. Never frozen as
     // pre-dispatch evidence or serialized into the caller admission snapshot.
-    pub(super) caller_delivery_evidence:
-        Option<Box<crate::caller_delivery::CallerDeliveryEvidenceV1>>,
+    pub(super) caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     pub(super) federation_context: Option<FrozenFederationContext>,
     pub(super) receipt_signing_identity: crate::tool_outcome::FrozenReceiptSigningIdentityV1,
     participants: Box<FrozenDispatchParticipants>,

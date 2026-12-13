@@ -2,7 +2,9 @@
 //! callback. Only the original finalization pipeline may release the output.
 use super::*;
 use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
-use crate::caller_delivery::{SignedCallerDeliveryReportV1, SignedCallerDispatchAuthorizationV1};
+use crate::caller_delivery::{
+    SignedCallerDeliveryReportV1, SignedCallerDispatchAuthorizationV1, VerifiedCallerDelivery,
+};
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::kernel_scopes::RECEIPT_EVALUATION_SCOPE_KEY;
 use crate::kernel::receipt_identity::ReceiptTenant;
@@ -134,7 +136,7 @@ impl ChioKernel {
             _live_owner: Some(live_owner),
         };
         drop(guard);
-        self.verify_original_caller_report(
+        let delivery = self.verify_original_caller_report(
             snapshot,
             tenant,
             &admission,
@@ -149,7 +151,7 @@ impl ChioKernel {
         }
         // The stored report can authenticate a past observation. Its
         // signatures alone cannot authorize recording or delivering a result.
-        runtime.fresh_terminal_authority(&admission, authority)?;
+        let _reconciliation_authority = runtime.fresh_terminal_authority(&admission, authority)?;
         // No evaluation scope, live operation owner, nonce, hold or dispatch
         // authority is reconstructed from the report's untrusted fields.
         let tenant = match tenant {
@@ -178,11 +180,7 @@ impl ChioKernel {
             }
             let mut context =
                 self.restore_caller_return_context(snapshot, &admission, &frame, now)?;
-            context.caller_delivery_evidence =
-                Some(Box::new(crate::caller_delivery::CallerDeliveryEvidenceV1 {
-                    authorization: authorization.clone(),
-                    report: report.clone(),
-                }));
+            context.caller_delivery_evidence = Some(delivery);
             context.admitted_metadata = merge_metadata_objects(
                 context.admitted_metadata,
                 Some(serde_json::json!({"caller_delivery": {
@@ -196,7 +194,7 @@ impl ChioKernel {
                 }})),
             );
             let output = ToolServerOutput::Value(report.report.output.clone());
-            runtime.fresh_terminal_authority(&admission, authority)?;
+            let _record_authority = runtime.fresh_terminal_authority(&admission, authority)?;
             let returned = self.record_durable_tool_return(
                 &mut admission,
                 DurableToolReturnInput {
@@ -242,7 +240,7 @@ impl ChioKernel {
         frame: &AdmissionCallerDispatchContextV1,
         authorization: &SignedCallerDispatchAuthorizationV1,
         report: &SignedCallerDeliveryReportV1,
-    ) -> Result<(), KernelError> {
+    ) -> Result<VerifiedCallerDelivery, KernelError> {
         let operation = admission.operation();
         let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
         if operation.binding().request_namespace_digest() != namespace.digest()
@@ -256,11 +254,11 @@ impl ChioKernel {
         let nonce = admission
             .issued_nonce()
             .ok_or_else(|| invalid("caller report original nonce is absent"))?;
-        let request = admission
+        let original = admission
             .retained_request
             .as_ref()
-            .ok_or_else(|| invalid("caller report original request is absent"))?
-            .request_for_revalidation();
+            .ok_or_else(|| invalid("caller report original request is absent"))?;
+        let request = original.request_for_revalidation();
         let expected = self
             .committed_caller_authorization_body(snapshot, tenant, nonce, &request.arguments)?
             .ok_or_else(|| invalid("caller report preceded dispatch commitment"))?;
@@ -278,13 +276,13 @@ impl ChioKernel {
         }
         // The report verifier checks the submitted authorization historically
         // under Dispatch, then checks the report under the original executor.
-        report
-            .verify(
-                authorization,
-                snapshot,
-                &expected.executor,
-                &expected.invocation,
-            )
-            .map_err(|error| invalid(error.to_string()))
+        VerifiedCallerDelivery::verify_committed(
+            snapshot,
+            original,
+            &expected,
+            authorization,
+            report,
+        )
+        .map_err(|error| invalid(error.to_string()))
     }
 }

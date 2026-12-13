@@ -24,6 +24,7 @@ pub const RAW_INVOCATION_OUTCOME_SCHEMA: &str = "chio.raw-invocation-outcome.v1"
 
 mod caller_delivery;
 mod original_security_dispatch;
+mod raw_decode;
 pub use original_security_dispatch::OriginalSecurityDispatchBindingV1;
 mod receipt_signing;
 mod record_binding;
@@ -378,7 +379,7 @@ pub struct RawInvocationOutcomeV1 {
     federation_context_json: Option<String>,
     security_release_required: bool,
     receipt_signing_identity: FrozenReceiptSigningIdentityV1,
-    caller_delivery_evidence: Option<Box<crate::caller_delivery::CallerDeliveryEvidenceV1>>,
+    caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     original_security_dispatch_binding: Option<Box<OriginalSecurityDispatchBindingV1>>,
 }
 
@@ -436,8 +437,7 @@ pub(crate) struct RawInvocationContext<'a> {
     pub(crate) federation_context_json: Option<String>,
     pub(crate) security_release_required: bool,
     pub(crate) receipt_signing_identity: FrozenReceiptSigningIdentityV1,
-    pub(crate) caller_delivery_evidence:
-        Option<Box<crate::caller_delivery::CallerDeliveryEvidenceV1>>,
+    pub(crate) caller_delivery_evidence: Option<crate::caller_delivery::VerifiedCallerDelivery>,
     pub(crate) original_security_dispatch_binding: Option<Box<OriginalSecurityDispatchBindingV1>>,
 }
 
@@ -547,39 +547,12 @@ impl RawInvocationOutcomeV1 {
             federation_context_json: self.federation_context_json.clone(),
             security_release_required: self.security_release_required,
             receipt_signing_identity: self.receipt_signing_identity.clone(),
-            caller_delivery_evidence: self.caller_delivery_evidence.clone(),
+            caller_delivery_evidence: self
+                .caller_delivery_evidence
+                .as_ref()
+                .map(|v| Box::new(v.evidence().clone())),
             original_security_dispatch_binding: self.original_security_dispatch_binding.clone(),
         }
-    }
-
-    pub fn from_persisted(
-        value: PersistedRawInvocationOutcomeV1,
-    ) -> Result<Self, ToolOutcomeError> {
-        let raw = Self::from_persisted_fields(value)?;
-        raw.canonical_blob()?;
-        Ok(raw)
-    }
-
-    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, ToolOutcomeError> {
-        if bytes.len() > MAX_RAW_INVOCATION_OUTCOME_BYTES {
-            return Err(ToolOutcomeError::TooLarge {
-                field: "raw_invocation_outcome",
-                actual: bytes.len(),
-                maximum: MAX_RAW_INVOCATION_OUTCOME_BYTES,
-            });
-        }
-        let persisted: PersistedRawInvocationOutcomeV1 =
-            chio_core::canonical::UntrustedJsonText::from_wire(
-                bytes,
-                MAX_RAW_INVOCATION_OUTCOME_BYTES,
-            )
-            .and_then(|input| input.decode_signed())
-            .map_err(ToolOutcomeError::from)?;
-        let raw = Self::from_persisted_fields(persisted)?;
-        if raw.canonical_blob()?.bytes() != bytes {
-            return Err(ToolOutcomeError::Invalid("raw.noncanonical_bytes"));
-        }
-        Ok(raw)
     }
 
     fn canonical_blob_bounded(
@@ -648,7 +621,7 @@ impl RawInvocationOutcomeV1 {
                 return Err(ToolOutcomeError::Invalid("raw.federation_context"));
             }
         }
-        CanonicalInvocationBlobV1::new(bounded("raw_invocation_outcome", self, maximum)?)
+        CanonicalInvocationBlobV1::from_checked(self, maximum)
     }
 
     pub(crate) fn output(&self) -> &InvocationOutputV1 {
@@ -714,11 +687,19 @@ impl RawInvocationOutcomeV1 {
 pub struct CanonicalInvocationBlobV1 {
     blob_ref: ContentAddressedBlobRefV1,
     bytes: Vec<u8>,
+    // Private in-memory verification survives the store handoff. Bytes alone
+    // never confer this evidence, and this field never enters the blob.
+    delivery: Option<crate::caller_delivery::VerifiedCallerDelivery>,
 }
 
 impl CanonicalInvocationBlobV1 {
-    fn new(bytes: Vec<u8>) -> Result<Self, ToolOutcomeError> {
+    fn from_checked(
+        raw: &RawInvocationOutcomeV1,
+        maximum: usize,
+    ) -> Result<Self, ToolOutcomeError> {
+        let bytes = bounded("raw_invocation_outcome", raw, maximum)?;
         Ok(Self {
+            delivery: raw.caller_delivery_evidence.clone(),
             blob_ref: ContentAddressedBlobRefV1::new(digest_bytes("blob_digest", &bytes)?),
             bytes,
         })

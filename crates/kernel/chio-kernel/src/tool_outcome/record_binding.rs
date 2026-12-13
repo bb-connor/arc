@@ -7,7 +7,8 @@ impl ToolOutcomeRecordV1 {
         operation: &AdmissionOperationV1,
         blob: &CanonicalInvocationBlobV1,
     ) -> Result<(), ToolOutcomeError> {
-        self.decode_canonical_bytes(operation, blob.bytes())?;
+        self.validate_against(operation)?;
+        self.check_raw(blob.bytes(), blob.decode()?)?;
         if blob.blob_ref() != &self.raw_output {
             return Err(ToolOutcomeError::Binding("outcome.raw_invocation_blob"));
         }
@@ -22,7 +23,30 @@ impl ToolOutcomeRecordV1 {
         bytes: &[u8],
     ) -> Result<RawInvocationOutcomeV1, ToolOutcomeError> {
         self.validate_against(operation)?;
-        let raw = RawInvocationOutcomeV1::from_canonical_bytes(bytes)?;
+        self.check_raw(bytes, RawInvocationOutcomeV1::from_canonical_bytes(bytes)?)
+    }
+
+    /// Check the record against one complete original caller history.
+    ///
+    /// # Errors
+    /// Reject any inconsistency between the operation, bytes or evidence.
+    pub fn decode_canonical_bytes_with_history(
+        &self,
+        history: &crate::caller_delivery::CallerDeliveryHistory<'_>,
+        bytes: &[u8],
+    ) -> Result<RawInvocationOutcomeV1, ToolOutcomeError> {
+        self.validate_against(history.operation)?;
+        self.check_raw(
+            bytes,
+            RawInvocationOutcomeV1::from_canonical_bytes_with_history(bytes, history)?,
+        )
+    }
+
+    fn check_raw(
+        &self,
+        bytes: &[u8],
+        raw: RawInvocationOutcomeV1,
+    ) -> Result<RawInvocationOutcomeV1, ToolOutcomeError> {
         let blob_ref = ContentAddressedBlobRefV1::new(digest_bytes("blob_digest", bytes)?);
         if raw.operation_id != self.operation_id
             || raw.request_id != self.request_id

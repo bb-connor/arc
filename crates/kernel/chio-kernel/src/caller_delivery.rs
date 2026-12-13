@@ -26,11 +26,14 @@ const MAX_REPORT_BYTES: usize = 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 mod retained;
+pub use retained::CallerDeliveryHistory;
+mod verified;
+pub(crate) use verified::VerifiedCallerDelivery;
 
 /// Private retained delivery evidence. This belongs in the authority's raw
 /// return record, never in public receipt metadata or agent-visible output.
 /// Decoding this value does not establish either key's independent trust pin.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallerDeliveryEvidenceV1 {
     pub authorization: SignedCallerDispatchAuthorizationV1,

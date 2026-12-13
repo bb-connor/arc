@@ -1,4 +1,4 @@
-//! Independent original-admission authentication for native output recovery.
+//! Historical caller authentication, with extra custody checks for native output.
 use super::*;
 use crate::admission_operation::{
     AdmissionCallerDispatchContextV1, AdmissionExecutionNonceReservationV1, AdmissionOperationV1,
@@ -6,6 +6,18 @@ use crate::admission_operation::{
     RetainedToolAdmissionRequestV1,
 };
 use chio_core::canonical::canonical_json_bytes;
+
+/// A single historical read. The owner must load the operation, request,
+/// nonce and frame together, and resolve the original keys independently.
+/// None of these references conveys permission to execute or release output.
+pub struct CallerDeliveryHistory<'a> {
+    pub authority: &'a OriginalAdmissionAuthority,
+    pub operation: &'a AdmissionOperationV1,
+    pub original: &'a RetainedToolAdmissionRequestV1,
+    pub nonce: &'a AdmissionExecutionNonceReservationV1,
+    pub frame: &'a AdmissionCallerDispatchContextV1,
+    pub authorities: &'a dyn OriginalAdmissionAuthorities,
+}
 
 impl CallerDeliveryEvidenceV1 {
     /// All arguments must be independently read from the original fenced
@@ -19,6 +31,41 @@ impl CallerDeliveryEvidenceV1 {
         frame: &AdmissionCallerDispatchContextV1,
         authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<NativeCallerReleaseCustodyV1, CallerDeliveryError> {
+        if !operation
+            .provider_attempt()
+            .is_some_and(|a| a.is_native_caller_report())
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
+        self.validate_original(&CallerDeliveryHistory {
+            authority,
+            operation,
+            original,
+            nonce,
+            frame,
+            authorities,
+        })?
+        .ok_or(CallerDeliveryError::Binding)
+    }
+
+    pub(super) fn validate_original(
+        &self,
+        history: &CallerDeliveryHistory<'_>,
+    ) -> Result<Option<NativeCallerReleaseCustodyV1>, CallerDeliveryError> {
+        let CallerDeliveryHistory {
+            authority,
+            operation,
+            original,
+            nonce,
+            frame,
+            authorities,
+        } = *history;
+        if !operation
+            .provider_attempt()
+            .is_some_and(|a| a.is_caller_report())
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
         let invalid = |_| CallerDeliveryError::Binding;
         authority
             .require_binding(operation.binding(), AdmissionAuthorityUse::Historical)
@@ -51,8 +98,14 @@ impl CallerDeliveryEvidenceV1 {
         .map_err(invalid)?;
         let custody = frame
             .native_release_custody(operation, original)
-            .map_err(invalid)?
-            .ok_or(CallerDeliveryError::Binding)?;
+            .map_err(invalid)?;
+        if custody.is_some()
+            != operation
+                .provider_attempt()
+                .is_some_and(|a| a.is_native_caller_report())
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
         let payload: serde_json::Value = chio_core::canonical::UntrustedJsonText::from_wire(
             frame.kernel_context_json(),
             crate::admission_operation::AdmissionCallerDispatchContextV1::MAX_KERNEL_CONTEXT_BYTES,
@@ -63,6 +116,21 @@ impl CallerDeliveryEvidenceV1 {
             .get("frozen_at_unix_ms")
             .and_then(serde_json::Value::as_u64)
             .ok_or(CallerDeliveryError::Binding)?;
+        // The original Dispatch signature covers the entire frame digest.
+        // Ordinary callers may have a shorter live credential deadline. Native
+        // callers must also match the independent custody deadline exactly.
+        let start_deadline = payload
+            .get("start_valid_until_unix_ms")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(CallerDeliveryError::Binding)?;
+        if start_deadline <= not_before_unix_ms
+            || start_deadline > MAX_SAFE_INTEGER
+            || custody
+                .as_ref()
+                .is_some_and(|c| c.valid_until_unix_ms() != start_deadline)
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
         let request = original.request_for_revalidation();
         let executor = original
             .authority_profile()
@@ -121,7 +189,7 @@ impl CallerDeliveryEvidenceV1 {
             .min(request.capability.expires_at)
             .checked_mul(1000)
             .ok_or(CallerDeliveryError::Binding)?
-            .min(custody.valid_until_unix_ms());
+            .min(start_deadline);
         let expected = CallerDispatchAuthorizationBodyV1 {
             schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
             signer: dispatch.id(),
