@@ -9,6 +9,7 @@ use crate::security_admission_operation::{
 };
 
 mod executor;
+mod governed;
 mod verification;
 use verification::terminal_action;
 
@@ -418,6 +419,16 @@ impl ChioKernel {
             AdmissionCleanupActionKind::TerminalReceipt,
             payload,
         )?;
+        self.swap_terminal_receipt_with_action(store, current, expected_terminal, action)
+    }
+
+    fn swap_terminal_receipt_with_action(
+        &self,
+        store: &dyn AdmissionOperationStore,
+        current: &AdmissionOperation,
+        expected_terminal: &AdmissionOperation,
+        action: AdmissionCleanupAction,
+    ) -> Result<AdmissionOperation, KernelError> {
         let request = AdmissionOperationCompareAndSwap {
             operation_id: current.operation_id(),
             expected_version: current.version(),
@@ -680,7 +691,17 @@ impl ChioKernel {
         operation: &AdmissionOperation,
         payload: &TerminalReceiptOutboxPayload,
     ) -> Result<(), KernelError> {
-        validate_terminal_receipt_payload(operation, payload, &self.public_key())?;
+        self.validate_anchored_terminal_payload(store, operation, payload, &self.public_key())
+    }
+
+    fn validate_anchored_terminal_payload(
+        &self,
+        store: &dyn AdmissionOperationStore,
+        operation: &AdmissionOperation,
+        payload: &TerminalReceiptOutboxPayload,
+        kernel_pin: &chio_core::crypto::PublicKey,
+    ) -> Result<(), KernelError> {
+        validate_terminal_receipt_payload(operation, payload, kernel_pin)?;
         if operation.kind() != AdmissionOperationKind::GovernedActiveResponse
             || operation.state() != AdmissionOperationState::Completed
         {

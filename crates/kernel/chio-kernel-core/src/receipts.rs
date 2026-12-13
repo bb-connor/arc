@@ -30,7 +30,8 @@ mod admission;
 #[cfg(test)]
 mod admission_terminal_tests;
 pub use admission::{
-    evaluate_for_receipt, DurableTerminalBinding, DurableTerminalSigner,
+    evaluate_for_receipt, validate_governed_terminal_operator, DurableTerminalBinding,
+    DurableTerminalSigner, GovernedTerminalBinding, GovernedTerminalSigner,
     NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationPayment,
     NativeCancellationReturn, NativeCancellationReturnSigner, NativeCancellationSigner,
     NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding, NativeReceiptSigner,

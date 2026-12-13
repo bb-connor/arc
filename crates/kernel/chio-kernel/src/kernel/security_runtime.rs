@@ -7,7 +7,7 @@ use crate::approval::{ApprovalStore, ApprovalStoreProfile};
 use crate::budget_store::{BudgetGuaranteeLevel, BudgetStore};
 use crate::post_invocation::PostInvocationPipeline;
 use crate::security_admission_operation::{
-    AdmissionOperationKind, AdmissionOperationStore, AdmissionOperationStoreProfile,
+    AdmissionOperationStore, AdmissionOperationStoreProfile,
 };
 use crate::threshold_approval::ThresholdApprovalRequirementResolver;
 use crate::{
@@ -136,35 +136,7 @@ impl ChioKernel {
                 ))
             })?;
         let executor_identity = publication.executor_authority.identity();
-        if executor_identity.generation() <= self.active_response_executor_generation_floor {
-            return Err(KernelError::Internal(
-                "active-response executor authority generation must increase on replacement"
-                    .to_string(),
-            ));
-        }
-        if let Some(installed) = self.active_response_executor.as_ref() {
-            let operation_store = self.admission_operation_store.as_ref().ok_or_else(|| {
-                KernelError::Internal(
-                    "active-response executor rotation requires the durable operation store"
-                        .to_string(),
-                )
-            })?;
-            let incomplete = operation_store
-                .count_unresolved_by_authority(
-                    AdmissionOperationKind::GovernedActiveResponse,
-                    installed.identity.authority_id(),
-                )
-                .map_err(|error| {
-                    KernelError::Internal(format!(
-                        "active-response executor rotation audit failed: {error}"
-                    ))
-                })?;
-            if incomplete != 0 {
-                return Err(KernelError::Internal(format!(
-                    "active-response executor rotation would strand {incomplete} incomplete admission operations"
-                )));
-            }
-        }
+        self.preflight_active_response_executor(&executor_identity, &threshold_policy_authorities)?;
 
         // A cold bootstrap may preinstall the exact candidate stores so every
         // kernel path is already fail-closed before atomic publication. Those

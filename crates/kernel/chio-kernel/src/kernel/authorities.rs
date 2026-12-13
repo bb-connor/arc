@@ -248,6 +248,23 @@ impl KernelAuthorities {
         NativeReceiptSigner::new(&self.receipt.signer, NativeAllowPermit::project)
     }
 
+    /// The original classified dispatch alone can supply this attempt.
+    pub(in crate::kernel) fn sign_governed_terminal(
+        &self,
+        attempt: super::active_response_coordinator::GovernedTerminalAttempt<'_>,
+    ) -> Result<chio_core_types::receipt::body::ChioReceipt, ReceiptSigningError> {
+        use super::active_response_coordinator::GovernedTerminalAttempt;
+
+        if !attempt.belongs_to(self) {
+            return Err(ReceiptSigningError::SignerKeyMismatch);
+        }
+        chio_kernel_core::receipts::GovernedTerminalSigner::new(
+            &self.receipt.signer,
+            GovernedTerminalAttempt::project,
+        )?
+        .sign(attempt)
+    }
+
     /// Only the original durable finalizer can consume this slot. Even
     /// another installation with the same public key is not its owner.
     pub(in crate::kernel) fn sign_durable_terminal(

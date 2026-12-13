@@ -9,6 +9,8 @@ use chio_core_types::crypto::{AuthorityRole, KeyId, KeySet};
 
 use super::{KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot};
 
+#[cfg(test)]
+mod executor_tests;
 mod original_use;
 pub(crate) use original_use::{OriginalUseFence, OriginalUsePermit};
 
@@ -40,6 +42,32 @@ pub(crate) fn select_request(
 /// Validate the complete candidate against the original selection and
 /// publish only if that exact allocation is still current. A losing writer
 /// discards its candidate without retrying against a newer policy.
+pub(in crate::kernel) fn publish_reload(
+    kernel: &crate::kernel::ChioKernel,
+    original: &Arc<KernelAuthoritySnapshot>,
+    authorities: Arc<KernelAuthorities>,
+    verify_only_keys: &BTreeMap<AuthorityRole, KeySet>,
+    capability_issuers: &KeySet,
+    roots: &BTreeMap<KeyId, ScopeHash>,
+) -> Result<Arc<KernelAuthoritySnapshot>, AuthorityPublicationError> {
+    let candidate = Arc::new(original.next_with_roots(
+        authorities,
+        verify_only_keys,
+        capability_issuers,
+        roots,
+    )?);
+    // The executor remains installed even while plan execution is disabled.
+    // Check the frozen identity against the exact allocation we will publish.
+    if let Some(installed) = kernel.active_response_executor.as_ref() {
+        kernel
+            .validate_active_response_executor_enrollment(&candidate, &installed.identity)
+            .map_err(|_| KernelAuthoritiesError::InvalidResolverKeys)?;
+    }
+    publish_candidate(&kernel.authorities, original, candidate)
+}
+
+/// Exercise standalone snapshot publication without an installed kernel.
+#[cfg(test)]
 pub(crate) fn publish_next(
     current: &ArcSwap<KernelAuthoritySnapshot>,
     original: &Arc<KernelAuthoritySnapshot>,
@@ -50,7 +78,7 @@ pub(crate) fn publish_next(
 ) -> Result<Arc<KernelAuthoritySnapshot>, AuthorityPublicationError> {
     let candidate =
         original.next_with_roots(authorities, verify_only_keys, capability_issuers, roots)?;
-    publish_candidate(current, original, candidate)
+    publish_candidate(current, original, Arc::new(candidate))
 }
 
 /// Replace the entire scope-root map against the selection that authorized
@@ -61,15 +89,14 @@ pub(crate) fn publish_roots(
     roots: &BTreeMap<KeyId, ScopeHash>,
 ) -> Result<Arc<KernelAuthoritySnapshot>, AuthorityPublicationError> {
     let candidate = original.replace_roots(roots)?;
-    publish_candidate(current, original, candidate)
+    publish_candidate(current, original, Arc::new(candidate))
 }
 
 fn publish_candidate(
     current: &ArcSwap<KernelAuthoritySnapshot>,
     original: &Arc<KernelAuthoritySnapshot>,
-    candidate: KernelAuthoritySnapshot,
+    candidate: Arc<KernelAuthoritySnapshot>,
 ) -> Result<Arc<KernelAuthoritySnapshot>, AuthorityPublicationError> {
-    let candidate = Arc::new(candidate);
     // Reject foreign selections before touching their fences. Every writer
     // must retire this exact allocation from zero readers before swapping.
     // A concurrent fresh use or another publisher wins immediately.

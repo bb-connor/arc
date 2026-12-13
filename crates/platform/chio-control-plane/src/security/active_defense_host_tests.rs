@@ -21,9 +21,10 @@ use crate::security::{
     ProductionActiveDefenseHost, ProductionActiveDefenseHostConfig,
     ProductionResponseSchedulerConfig, ProductionResponseWorkerLoopConfig,
     ProductionSecurityStateAuthority, ResponseWorkerLifecycle, SecurityDurability,
-    SqliteSiemOutbox, TrustedSecurityEventProducer,
+    SecurityReceiptAuthority, SqliteSiemOutbox, TrustedSecurityEventProducer,
 };
-use chio_core::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_core::Keypair;
 use chio_kernel::{ActiveResponseExecutorAuthorityIdentity, IndexedSecurityEvidenceStore};
 use chio_quarantine::{
     build_response_plan, decode_response_record, CorrelationPolicy, RuleLimits, SchedulerPolicy,
@@ -320,8 +321,18 @@ impl HostFixture {
             )
             .unwrap_or_else(|error| panic!("alert outbox: {error}")),
         );
-        let signer_keypair = Keypair::from_seed(&[91_u8; 32]);
-        let signer: Arc<dyn SigningBackend> = Arc::new(Ed25519Backend::new(signer_keypair.clone()));
+        // Event producer 91 is independent of the executor's Receipt authority.
+        let producer_key = Keypair::from_seed(&[91_u8; 32]).public_key();
+        const RECEIPT_SEED: &[u8; 32] = b"chio.cp7.service.receipt.test.v1";
+        let pinned = Keypair::from_seed(RECEIPT_SEED).public_key();
+        let receipt_backend = Arc::new(RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(RECEIPT_SEED)),
+        ));
+        let signer = Arc::new(
+            SecurityReceiptAuthority::new(receipt_backend, pinned)
+                .unwrap_or_else(|error| panic!("enroll service receipt signer: {error}")),
+        );
         let indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore> = receipt_store;
         let alert_health = Arc::clone(&alert_outbox);
         let tenant_id = TenantId::new("tenant-host-lifecycle")
@@ -383,7 +394,7 @@ impl HostFixture {
                         .unwrap_or_else(|error| panic!("producer key id: {error}")),
                     policy_version: RecordId::new("host-lifecycle-policy")
                         .unwrap_or_else(|error| panic!("event policy: {error}")),
-                    producer_key: signer_keypair.public_key(),
+                    producer_key,
                 }],
                 trusted_event_receipt_producers: Vec::new(),
                 max_event_age_ms: 60_000,
@@ -423,14 +434,9 @@ impl HostFixture {
             .unwrap_or_else(|error| panic!("tenant: {error}"));
         let session_id = SessionId::new("session-host-lifecycle")
             .unwrap_or_else(|error| panic!("session: {error}"));
-        let executor_identity = ActiveResponseExecutorAuthorityIdentity::new(
-            self.config
-                .signer
-                .public_key()
-                .unwrap_or_else(|error| panic!("signing identity: {error}")),
-            1,
-        )
-        .unwrap_or_else(|error| panic!("executor identity: {error}"));
+        let executor_identity =
+            ActiveResponseExecutorAuthorityIdentity::new(self.config.signer.pinned().clone(), 1)
+                .unwrap_or_else(|error| panic!("executor identity: {error}"));
         let target = session_containment_target(&tenant_id, &session_id)
             .unwrap_or_else(|error| panic!("containment target: {error}"));
         let observed_base_version_hash =
@@ -472,7 +478,7 @@ impl HostFixture {
                     .unwrap_or_else(|error| panic!("capability id: {error}")),
                 capability_digest: authorization_capability_hash,
                 expires_at_unix_ms: capability_expires_at_unix_ms,
-                executor_subject: RecordId::new(executor_identity.subject().to_hex())
+                executor_subject: RecordId::new(executor_identity.subject().id().to_hex())
                     .unwrap_or_else(|error| panic!("executor subject: {error}")),
             },
             approval_requirement: ResponseApprovalRequirement::Automatic,

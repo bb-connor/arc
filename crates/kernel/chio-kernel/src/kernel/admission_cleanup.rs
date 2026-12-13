@@ -15,6 +15,8 @@ use crate::security_admission_operation::{
     AdmissionOperationStore, ReplayReservationState,
 };
 
+mod terminal_claim;
+
 const CLEANUP_CLAIM_LEASE_MS: u64 = 30_000;
 const MAX_ACTIVE_RESPONSE_RECOVERY_OPERATIONS_PER_ACTIVATION: usize = 4_096;
 const APPROVAL_CLEANUP_SCHEMA: &str = "chio.admission-cleanup.approval.v1";

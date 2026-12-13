@@ -24,6 +24,13 @@ use super::{
     ScheduledWork, SchedulerWorkKey, SecurityAlertPort, SecurityReceiptSink,
 };
 use chio_core_types::crypto::KeyId;
+use chio_security_types::ports::ResponseDispatchCommitRequest;
+use fresh::DispatchMode;
+
+mod fresh;
+
+#[cfg(test)]
+mod fresh_tests;
 
 const DISPATCH_ID_PREFIX: &str = "active_response_dispatch_";
 
@@ -187,7 +194,19 @@ impl<
         &self,
         source: &Q,
     ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.execute_checked(source, DispatchMode::Ordinary)
+    }
+
+    fn execute_checked<Q: ActiveResponseRequestSource + ?Sized>(
+        &self,
+        source: &Q,
+        mode: DispatchMode,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
         let request = self.validate_execution_request(source.raw_request())?;
+        if mode == DispatchMode::FreshGoverned {
+            fresh::require_request(request.raw.origin, &request.approval)?;
+            readiness("receipt sink", self.receipts.ensure_receipts_ready())?;
+        }
         // Both direct execution and recovery can enter without a preceding
         // readiness call. Check the configured key before touching dispatch.
         self.receipts
@@ -197,7 +216,17 @@ impl<
             dispatch_id: request.raw.dispatch_id.clone(),
         };
 
-        match self.store.load_dispatch(&key) {
+        let lookup = self.store.load_dispatch(&key);
+        if mode == DispatchMode::FreshGoverned {
+            return fresh::dispatch(
+                lookup,
+                &request.approval,
+                || self.prepare_fresh_dispatch(&request, source),
+                |prepared| self.store.commit_dispatch(prepared),
+                |record| self.drive_fresh_governed(&request, record),
+            );
+        }
+        match lookup {
             Ok(ResponseDispatchLoadOutcome::Found(record)) => {
                 self.validate_existing_dispatch(&request, &record)?;
                 self.drive_loaded_dispatch(&request, &record, true)
@@ -332,11 +361,11 @@ impl<
         })
     }
 
-    fn commit_fresh_dispatch<Q: ActiveResponseRequestSource + ?Sized>(
+    fn prepare_fresh_dispatch<Q: ActiveResponseRequestSource + ?Sized>(
         &self,
-        request: ValidatedExecutionRequest,
+        request: &ValidatedExecutionRequest,
         source: &Q,
-    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+    ) -> Result<ResponseDispatchCommitRequest, ActiveResponseExecutorError> {
         let now_unix_ms = self.execution_time_before_commit()?;
         let resumed_after_expiry = now_unix_ms >= request.raw.response_plan.expires_at_unix_ms;
         if now_unix_ms < request.raw.response_plan.created_at_unix_ms
@@ -363,14 +392,21 @@ impl<
                     "active-response execution lease is invalid".to_string(),
                 )
             })?;
-        let prepared = source.prepare_dispatch(
+        source.prepare_dispatch(
             ResponseDispatchLease {
                 lease_owner_id: self.lease_owner_id.clone(),
                 lease_expires_at_unix_ms,
             },
             now_unix_ms,
-        )?;
+        )
+    }
 
+    fn commit_fresh_dispatch<Q: ActiveResponseRequestSource + ?Sized>(
+        &self,
+        request: ValidatedExecutionRequest,
+        source: &Q,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        let prepared = self.prepare_fresh_dispatch(&request, source)?;
         match self.store.commit_dispatch(&prepared) {
             Ok(ResponseDispatchCommitOutcome::Committed(record)) => {
                 self.drive_committed_dispatch(&request, &record, false)
@@ -481,13 +517,10 @@ impl<
         }
     }
 
-    fn drive_dispatch(
+    fn load_current_plan(
         &self,
         request: &ValidatedExecutionRequest,
-        dispatch: &ResponseDispatchRecord,
-        recovered: bool,
-    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
-        let now_unix_ms = self.execution_time_after_commit()?;
+    ) -> Result<ResponsePlanRecord, ActiveResponseExecutorError> {
         let key = ResponsePlanKey {
             tenant_id: request.raw.response_plan.tenant_id.clone(),
             action_id: request.raw.response_plan.action_id.clone(),
@@ -497,11 +530,42 @@ impl<
                 "active-response plan lookup failed after dispatch commitment: {error}"
             ))
         })?;
-        let current = current.ok_or_else(|| {
+        current.ok_or_else(|| {
             ActiveResponseExecutorError::OutcomeUnknown(
                 "active-response plan is missing after dispatch commitment".to_string(),
             )
-        })?;
+        })
+    }
+
+    fn drive_fresh_governed(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.validate_existing_dispatch(request, dispatch)?;
+        let current = self.load_current_plan(request)?;
+        let now_unix_ms = self.execution_time_after_commit()?;
+        // The ordinary driver can recover an expired lease or map a prior proof.
+        // Only the original, still-live Applying record can start fresh work.
+        fresh::require_current(dispatch, &current, now_unix_ms)?;
+        self.execute_work(
+            request,
+            dispatch,
+            &current,
+            &dispatch.initial_work,
+            now_unix_ms,
+            false,
+        )
+    }
+
+    fn drive_dispatch(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+        recovered: bool,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        let now_unix_ms = self.execution_time_after_commit()?;
+        let current = self.load_current_plan(request)?;
         let snapshot = decode_response_record(&current).map_err(|error| {
             ActiveResponseExecutorError::OutcomeUnknown(format!(
                 "active-response plan is invalid after dispatch commitment: {error}"
@@ -527,10 +591,22 @@ impl<
         } else {
             dispatch.initial_work.clone()
         };
-        self.validate_execution_work(&work)?;
+        self.execute_work(request, dispatch, &current, &work, now_unix_ms, recovered)
+    }
+
+    fn execute_work(
+        &self,
+        request: &ValidatedExecutionRequest,
+        dispatch: &ResponseDispatchRecord,
+        current: &ResponsePlanRecord,
+        work: &ScheduledWork,
+        now_unix_ms: u64,
+        recovered: bool,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.validate_execution_work(work)?;
         let completed = self
             .response_executor
-            .execute(&current, &work, now_unix_ms)
+            .execute(current, work, now_unix_ms)
             .map_err(|error| {
                 ActiveResponseExecutorError::OutcomeUnknown(format!(
                     "active-response execution did not produce a durable acknowledgement: {error}"
@@ -990,6 +1066,13 @@ impl<
                 }
             },
         }
+    }
+
+    fn execute_fresh_governed_active_response(
+        &self,
+        request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        self.execute_checked(request, DispatchMode::FreshGoverned)
     }
 
     fn execute_active_response(

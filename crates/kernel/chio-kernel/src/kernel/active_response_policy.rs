@@ -17,7 +17,10 @@ use super::active_response_executor::{
     ActiveResponseExecutorAuthority, ActiveResponseExecutorAuthorityIdentity,
     ActiveResponseExecutorError, InstalledActiveResponseExecutor,
 };
+use super::authorities::KernelAuthoritySnapshot;
 use super::{ChioKernel, KernelError};
+
+mod executor_enrollment;
 
 const ACTIVE_RESPONSE_POLICY_DECISION_SCHEMA: &str = "chio.active-response-policy-decision.v1";
 const ACTIVE_RESPONSE_POLICY_DECISION_DOMAIN: &[u8] = b"chio.active-response-policy-decision.v1\0";
@@ -283,41 +286,16 @@ impl ChioKernel {
     ) -> Result<(), KernelError> {
         self.require_no_atomic_security_runtime_publication()?;
         self.require_active_response_deactivated_for_authority_change()?;
-        if let Some(installed) = self.active_response_executor.as_ref() {
-            let operation_store = self.admission_operation_store.as_ref().ok_or_else(|| {
-                KernelError::Internal(
-                    "active-response executor rotation requires the durable operation store"
-                        .to_string(),
-                )
-            })?;
-            let incomplete = operation_store
-                .count_unresolved_by_authority(
-                    crate::security_admission_operation::AdmissionOperationKind::GovernedActiveResponse,
-                    installed.identity.authority_id(),
-                )
-                .map_err(|error| {
-                    KernelError::Internal(format!(
-                        "active-response executor rotation audit failed: {error}"
-                    ))
-                })?;
-            if incomplete != 0 {
-                return Err(KernelError::Internal(format!(
-                    "active-response executor rotation would strand {incomplete} incomplete admission operations"
-                )));
-            }
-        }
         authority.ensure_ready().map_err(|error| {
             KernelError::Internal(format!(
                 "active-response executor authority is not ready: {error}"
             ))
         })?;
         let identity = authority.identity();
-        if identity.generation() <= self.active_response_executor_generation_floor {
-            return Err(KernelError::Internal(
-                "active-response executor authority generation must increase on replacement"
-                    .to_string(),
-            ));
-        }
+        self.preflight_active_response_executor(
+            &identity,
+            &self.threshold_approval_policy_authorities,
+        )?;
         self.active_response_executor_generation_floor = identity.generation();
         self.active_response_executor = Some(InstalledActiveResponseExecutor {
             authority,
@@ -377,15 +355,33 @@ impl ChioKernel {
     pub(super) fn active_response_executor_identity(
         &self,
     ) -> Result<ActiveResponseExecutorAuthorityIdentity, KernelError> {
+        self.validate_installed_executor_roles()?;
+        self.active_response_executor_identity_in(&self.authority_snapshot())
+    }
+
+    fn validate_installed_executor_roles(&self) -> Result<(), KernelError> {
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             KernelError::Internal("active-response executor authority is not installed".to_string())
         })?;
+        self.validate_live_active_response_executor_roles(&installed.identity)
+    }
+
+    pub(super) fn active_response_executor_identity_in(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+    ) -> Result<ActiveResponseExecutorAuthorityIdentity, KernelError> {
+        let installed = self.active_response_executor.as_ref().ok_or_else(|| {
+            KernelError::Internal("active-response executor authority is not installed".to_string())
+        })?;
+        self.validate_active_response_executor_enrollment(snapshot, &installed.identity)?;
         installed
             .authority
             .ensure_ready()
             .map_err(map_active_response_executor_readiness_error)?;
         let live_identity = installed.authority.identity();
-        if live_identity != installed.identity {
+        if live_identity != installed.identity
+            || live_identity.subject().as_bytes() != installed.identity.subject().as_bytes()
+        {
             return Err(KernelError::Internal(
                 "active-response executor authority identity changed after installation"
                     .to_string(),
@@ -412,6 +408,16 @@ impl ChioKernel {
         bindings: &VerifiedActiveResponseBindings,
     ) -> Result<VerifiedActiveResponseRequirement, KernelError> {
         self.require_governed_active_response_plans_enabled()?;
+        self.validate_installed_executor_roles()?;
+        self.resolve_active_response_requirement_in(&self.authority_snapshot(), bindings)
+    }
+
+    pub(super) fn resolve_active_response_requirement_in(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        bindings: &VerifiedActiveResponseBindings,
+    ) -> Result<VerifiedActiveResponseRequirement, KernelError> {
+        self.require_governed_active_response_plans_enabled()?;
         let negotiated = self
             .capability_negotiation_for_remote(None, self.read_authority_time()?.as_secs())
             .map_err(active_response_policy_denied)?;
@@ -429,12 +435,12 @@ impl ChioKernel {
                     "active-response requirement resolver is not configured".to_string(),
                 )
             })?;
-        let executor_authority = self.active_response_executor_identity()?;
-        if executor_authority.subject() != bindings.executor_subject() {
-            return Err(active_response_policy_denied(
-                "operator capability subject does not match the configured active-response executor",
-            ));
-        }
+        let executor_authority = self.active_response_executor_identity_in(snapshot)?;
+        executor_enrollment::check_plan_keys(
+            executor_authority.subject(),
+            bindings.executor_subject(),
+            bindings.authenticated_submitter(),
+        )?;
         let request = ActiveResponsePolicyRequest::from_verified(bindings);
         let requirement = resolver
             .resolve_active_response_requirement(&request, &self.config.policy_hash)

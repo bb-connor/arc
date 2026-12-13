@@ -2,6 +2,9 @@
 //! dispatch bindings are comparison targets, never an issuance mechanism.
 use super::*;
 
+mod terminal;
+pub(in crate::kernel) use terminal::{GovernedTerminalAttempt, IssuedGovernedTerminal};
+
 /// Borrow of a successfully reserved or committed, authenticated live request.
 ///
 /// This evidence cannot be reconstructed from a plan, journal, executor

@@ -67,6 +67,7 @@ mod executor_error;
 mod fresh_tests;
 mod prepared_binding;
 pub use prepared_binding::OriginalActiveResponseAuthority;
+pub(in crate::kernel) use prepared_binding::{GovernedTerminalAttempt, IssuedGovernedTerminal};
 
 pub use admission_request::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit,
@@ -278,7 +279,7 @@ impl ChioKernel {
                 self.validate_active_response_coordinator_profiles()?;
                 let (mut operation, created_by_this_attempt) =
                     self.create_active_response_operation(&verified.operation)?;
-                let executor_authority = self.active_response_executor_identity()?;
+                let executor_authority = self.active_response_executor_identity_in(live)?;
                 if operation.coordinator_authority_id() != executor_authority.authority_id() {
                     return Err(active_response_denied(
                         "persisted active-response executor authority no longer matches",
@@ -566,7 +567,7 @@ impl ChioKernel {
                 operation = committed;
             }
         }
-        let executor_authority = self.active_response_executor_identity()?;
+        let executor_authority = self.active_response_executor_identity_in(historical.snapshot)?;
         let expected_anchor =
             build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
                 response_plan: request.response_plan(),
@@ -698,7 +699,7 @@ impl ChioKernel {
                         ));
                     }
                 };
-                let executor_authority = self.active_response_executor_identity()?;
+                let executor_authority = self.active_response_executor_identity_in(&live)?;
                 if &fresh != expected {
                     return Err(active_response_denied(
                         "automatic active-response permit is stale",
@@ -726,9 +727,11 @@ impl ChioKernel {
                 self.execute_active_response_with_authority(&execution)
             }
             PreparedActiveResponseAdmission::Governed(reservation) => {
+                let historical = original.require_prepared(self, request, prepared)?;
                 let permit =
                     self.commit_active_response_dispatch(original, request, reservation)?;
-                let executor_authority = self.active_response_executor_identity()?;
+                let executor_authority =
+                    self.active_response_executor_identity_in(historical.snapshot)?;
                 if permit.operation.coordinator_authority_id() != executor_authority.authority_id()
                 {
                     return Err(active_response_denied(
@@ -925,7 +928,8 @@ impl ChioKernel {
             super::active_response_artifact::active_response_admission_artifact_fingerprint(
                 request,
             )?;
-        let requirement = self.resolve_active_response_requirement(&bindings)?;
+        let requirement = self.resolve_active_response_requirement_in(live, &bindings)?;
+        self.validate_live_active_response_executor_roles(requirement.executor_authority())?;
         match requirement.approval_requirement() {
             ResponseApprovalRequirement::Automatic => {
                 if request.threshold_proposal().is_some() || !request.approval_tokens().is_empty() {
@@ -1086,6 +1090,11 @@ impl ChioKernel {
             }
         };
         super::governed_validation::check_threshold_roster_roles(snapshot, &roster)?;
+        // The executor is a separately installed Receipt key. A plan's
+        // subject ID cannot enroll it as an approver in the resolved roster.
+        let executor = requirement.executor_authority();
+        self.validate_active_response_executor_enrollment(snapshot, executor)?;
+        self.validate_active_response_executor_roster(executor, &roster)?;
         let subject = requirement.executor_authority().subject().id();
         let verified = verify_threshold_approval_set_with_requirement(
             &ThresholdApprovalVerificationInput {

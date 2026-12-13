@@ -3,7 +3,8 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chio_core::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_core::Keypair;
 use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::clock::FixedClock;
 use chio_security_types::ports::TenantId;
@@ -15,6 +16,7 @@ use super::{
     ProductionSecurityStateAuthority, ResponseWorkerPort, ResponseWorkerTick,
     ResponseWorkerTickError,
 };
+use crate::security::SecurityReceiptAuthority;
 
 const CONTROL_LOCK_BOUND: Duration = Duration::from_millis(500);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -111,8 +113,16 @@ async fn published_runtime() -> PublishedRuntime {
         SqliteReceiptStore::open(directory.path().join("receipts.sqlite"))
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[97_u8; 32])));
+    const RECEIPT_SEED: &[u8; 32] = b"chio.cp7.runtime.receipt.test.v1";
+    let pinned = Keypair::from_seed(RECEIPT_SEED).public_key();
+    let receipt_backend = Arc::new(RoleSigner::new(
+        AuthorityRole::Receipt,
+        Arc::new(Keypair::from_seed(RECEIPT_SEED)),
+    ));
+    let signer = Arc::new(
+        SecurityReceiptAuthority::new(receipt_backend, pinned)
+            .unwrap_or_else(|error| panic!("enroll runtime receipt signer: {error}")),
+    );
     let lifecycle =
         ProductionDeclassificationReceiptLifecycle::new(authority, receipts, signer, clock)
             .unwrap_or_else(|error| panic!("declassification lifecycle: {error}"));

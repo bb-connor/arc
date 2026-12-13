@@ -30,6 +30,11 @@ pub use cleanup::{NativeCleanupBinding, NativeCleanupSigner};
 mod durable;
 pub use durable::{DurableTerminalBinding, DurableTerminalSigner};
 
+mod governed;
+pub use governed::{
+    validate_governed_terminal_operator, GovernedTerminalBinding, GovernedTerminalSigner,
+};
+
 mod native;
 pub use native::{NativeReceiptBinding, NativeReceiptSigner};
 

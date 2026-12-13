@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 mod original;
 pub use original::OriginalActiveResponseAuthority;
+pub(in crate::kernel) use original::{GovernedTerminalAttempt, IssuedGovernedTerminal};
 
 #[cfg(test)]
 mod original_operator_tests;
@@ -153,7 +154,8 @@ impl ChioKernel {
             &bindings,
             binding.authorized_at_unix_ms,
         )?;
-        let requirement = self.resolve_active_response_requirement(&bindings)?;
+        let requirement =
+            self.resolve_active_response_requirement_in(original.snapshot, &bindings)?;
         if bindings.plan_body_hash() != digest_hex(&binding.plan_hash)
             || requirement.executor_authority().authority_id()
                 != binding.executor_authority_id.as_str()
@@ -378,7 +380,8 @@ impl FreshSelection<'_> {
             || approval.approval_set() != self.verified.approval_set.as_ref()
             || approval.state() != expected
             || kernel.load_active_response_operation(id)? != *operation
-            || kernel.active_response_executor_identity()? != *self.execution.executor_authority()
+            || kernel.active_response_executor_identity_in(&self.original)?
+                != *self.execution.executor_authority()
         {
             return Err(active_response_denied(
                 "fresh active-response operation or approval changed",
@@ -493,7 +496,8 @@ impl FreshSelection<'_> {
             || self.execution.admission_artifact_fingerprint()
                 != checked.admission_artifact_fingerprint
             || self.execution.policy_decision_hash() != checked.policy_decision_hash.as_str()
-            || kernel.active_response_executor_identity()? != *self.execution.executor_authority()
+            || kernel.active_response_executor_identity_in(&self.original)?
+                != *self.execution.executor_authority()
         {
             let error = active_response_denied("fresh active-response authorization changed");
             compensate(&error)?;
@@ -586,7 +590,7 @@ impl ChioKernel {
                 "automatic preparation lacks fresh creation evidence",
             ));
         };
-        let executor = self.active_response_executor_identity()?;
+        let executor = self.active_response_executor_identity_in(&original)?;
         let expected = &verified.operation;
         if expected.coordinator_authority_id() != executor.authority_id() {
             return Err(active_response_denied(
@@ -742,11 +746,6 @@ impl ChioKernel {
         fresh
             .original_authority()
             .require_binding(self, request, &fresh.selection.binding()?)?;
-        let FreshActiveResponseCommit {
-            selection,
-            committed,
-            applied,
-        } = fresh;
         self.require_governed_active_response_plans_enabled()?;
         self.validate_active_response_coordinator_profiles()?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
@@ -755,20 +754,6 @@ impl ChioKernel {
         let _gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
-        let permit = ActiveResponseDispatchPermit {
-            operation: committed,
-            recovery: false,
-        };
-        let evidence =
-            self.execute_active_response_after_readiness(&selection.execution, || {
-                selection.check_state(
-                    &permit.operation,
-                    &applied,
-                    ReplayReservationState::Committed,
-                )?;
-                selection.recheck_live(None)
-            })?;
-        self.complete_active_response_dispatch(&permit, &selection.execution, &evidence)?;
-        Ok(evidence)
+        fresh.execute_and_finalize(self, request)
     }
 }

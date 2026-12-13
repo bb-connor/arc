@@ -881,6 +881,18 @@ pub trait ActiveResponseExecutorAuthority: Send + Sync {
         ))
     }
 
+    /// Execute a fresh governed request only after this attempt receives an
+    /// exact new dispatch commitment. Never map, recover, or reconcile a
+    /// previous or uncertain commitment through this entry point.
+    fn execute_fresh_governed_active_response(
+        &self,
+        _request: &ActiveResponseExecutionRequest,
+    ) -> Result<ActiveResponseExecutionEvidence, ActiveResponseExecutorError> {
+        Err(ActiveResponseExecutorError::NotReady(
+            "fresh governed active-response execution is unsupported".to_string(),
+        ))
+    }
+
     /// Apply or recover the exact deterministic dispatch.
     ///
     /// Success means the response is durably activated, failed before any

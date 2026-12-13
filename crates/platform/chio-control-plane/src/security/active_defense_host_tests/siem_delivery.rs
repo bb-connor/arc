@@ -130,15 +130,9 @@ fn install_alert_outbox(
 fn apply_escalation_plan(fixture: &HostFixture, created_at_unix_ms: u64) {
     let tenant_id =
         TenantId::new("tenant-host-lifecycle").unwrap_or_else(|error| panic!("tenant: {error}"));
-    let executor_identity = ActiveResponseExecutorAuthorityIdentity::new(
-        fixture
-            .config
-            .signer
-            .public_key()
-            .unwrap_or_else(|error| panic!("signer key: {error}")),
-        1,
-    )
-    .unwrap_or_else(|error| panic!("executor identity: {error}"));
+    let executor_identity =
+        ActiveResponseExecutorAuthorityIdentity::new(fixture.config.signer.pinned().clone(), 1)
+            .unwrap_or_else(|error| panic!("executor identity: {error}"));
     let canonical_contribution = CanonicalBody::new(b"{\"channel\":\"security\"}".to_vec())
         .unwrap_or_else(|error| panic!("escalation contribution: {error}"));
     let contribution_hash =
@@ -174,7 +168,7 @@ fn apply_escalation_plan(fixture: &HostFixture, created_at_unix_ms: u64) {
                 .unwrap_or_else(|error| panic!("capability id: {error}")),
             capability_digest: Digest32::new([15_u8; 32]),
             expires_at_unix_ms: created_at_unix_ms.saturating_add(1_200_000),
-            executor_subject: RecordId::new(executor_identity.subject().to_hex())
+            executor_subject: RecordId::new(executor_identity.subject().id().to_hex())
                 .unwrap_or_else(|error| panic!("executor subject: {error}")),
         },
         approval_requirement: ResponseApprovalRequirement::Automatic,

@@ -9,6 +9,7 @@ use chio_core_types::crypto::{AuthorityRole, KeyId};
 use chio_kernel_core::VerifiedCapability;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod outbox;
 #[cfg(test)]
 mod subject_tests;
 

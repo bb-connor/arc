@@ -12,7 +12,7 @@ use chio_log_redact::redacted;
 use dashmap::DashMap;
 
 use super::authorities::{
-    publication::{publish_next, publish_roots, select_request, AuthorityPublicationError},
+    publication::{publish_reload, publish_roots, select_request, AuthorityPublicationError},
     KernelAuthorities, KernelAuthoritiesError, KernelAuthoritySnapshot,
 };
 use super::*;
@@ -300,8 +300,8 @@ impl ChioKernel {
                 return Err(crate::SettlementRuntimeConfigError::MissingCurrentReceiptKey.into());
             }
         }
-        publish_next(
-            &self.authorities,
+        publish_reload(
+            self,
             original,
             authorities,
             verify_only_keys,
