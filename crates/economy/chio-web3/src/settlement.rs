@@ -1,22 +1,23 @@
 use serde::{Deserialize, Serialize};
 
 use crate::anchors::{
-    expected_operator_key_hash, validate_oracle_conversion_evidence, verify_anchor_inclusion_proof,
-    AnchorInclusionProof, OracleConversionEvidence,
+    validate_oracle_conversion_evidence, verify_anchor_inclusion_proof, AnchorInclusionProof,
+    OracleConversionEvidence, Web3OperatorPins,
 };
 use crate::canonical::canonical_json_bytes;
 use crate::capability::scope::MonetaryAmount;
 use crate::credit::{
-    CapitalExecutionInstructionAction, CapitalExecutionRailKind, CapitalExecutionReconciledState,
+    CapitalAuthorityTrustError, CapitalExecutionInstructionAction,
+    CapitalExecutionInstructionArtifact, CapitalExecutionRailKind, CapitalExecutionReconciledState,
     CreditBondLifecycleState, SignedCapitalExecutionInstruction, SignedCreditBond,
-    CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+    TrustedCapitalAuthority, CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+    CREDIT_BOND_ARTIFACT_SCHEMA, CREDIT_BOND_REPORT_SCHEMA,
 };
-use crate::crypto::sha256_hex;
+use crate::crypto::{ensure_schema_role, sha256_hex, AuthorityRole, KeyId, RoleKeyResolver};
 use crate::error::Web3ContractError;
 use crate::hashing::Hash;
 use crate::receipt::{
-    body::ChioReceipt, lineage::SignedExportEnvelope,
-    signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
+    body::ChioReceipt, lineage::VerifiedExport, signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY,
 };
 use crate::trust_profile::Web3SettlementPath;
 use crate::validation::{ensure_evm_address, ensure_money, ensure_non_empty, evm_addresses_match};
@@ -93,8 +94,6 @@ pub struct Web3SettlementDispatchArtifact {
     pub note: Option<String>,
 }
 
-pub type SignedWeb3SettlementDispatch = SignedExportEnvelope<Web3SettlementDispatchArtifact>;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Web3SettlementIdentityRegistryEvidence {
@@ -146,17 +145,67 @@ pub struct Web3SettlementExecutionReceiptArtifact {
     pub note: Option<String>,
 }
 
-pub type SignedWeb3SettlementExecutionReceipt =
-    SignedExportEnvelope<Web3SettlementExecutionReceiptArtifact>;
-
+/// Validate the unsigned dispatch and each signed statement it carries.
+/// Capital principal pins are scoped independently from general Subject keys.
 pub fn validate_web3_settlement_dispatch(
     dispatch: &Web3SettlementDispatchArtifact,
+    keys: &dyn RoleKeyResolver,
+    authority: &TrustedCapitalAuthority,
 ) -> Result<(), Web3ContractError> {
+    verified_dispatch(dispatch, dispatch_operator(dispatch)?, keys, authority).map(|_| ())
+}
+
+fn dispatch_operator(
+    dispatch: &Web3SettlementDispatchArtifact,
+) -> Result<KeyId, Web3ContractError> {
     if dispatch.schema != CHIO_WEB3_SETTLEMENT_DISPATCH_SCHEMA {
         return Err(Web3ContractError::UnsupportedSchema(
             dispatch.schema.clone(),
         ));
     }
+    ensure_non_empty(
+        &dispatch.operator_key_hash,
+        "web3_settlement_dispatch.operator_key_hash",
+    )?;
+    // The retained Web3 field uses a 0x prefix. Its payload is the Subject
+    // KeyId itself, with no additional hash or public key encoding.
+    let id = dispatch
+        .operator_key_hash
+        .strip_prefix("0x")
+        .and_then(|hex| KeyId::from_hex(hex).ok())
+        .ok_or_else(|| {
+            Web3ContractError::invalid_settlement(
+                "web3 settlement dispatch operator_key_hash must be 0x and 64 lowercase hex digits",
+            )
+        })?;
+    if id == KeyId::from_bytes([0; 32]) {
+        return Err(Web3ContractError::invalid_settlement(
+            "web3 settlement dispatch operator_key_hash must not be zero",
+        ));
+    }
+    Ok(id)
+}
+
+fn settlement_export_error(
+    error: chio_core_types::Error,
+    message: &'static str,
+) -> Web3ContractError {
+    use chio_core_types::Error;
+    match error {
+        Error::UnresolvedSigner { role } => Web3ContractError::UnresolvedSigner { role },
+        Error::SignerKeyMismatch => Web3ContractError::SignerKeyMismatch,
+        Error::RoleRefusedSchema { role } => Web3ContractError::RoleRefused { role },
+        Error::UnregisteredSchemaId(id) => Web3ContractError::UnsupportedSchema(id),
+        _ => Web3ContractError::settlement_signature_invalid(message),
+    }
+}
+
+fn verified_dispatch(
+    dispatch: &Web3SettlementDispatchArtifact,
+    operator: KeyId,
+    keys: &dyn RoleKeyResolver,
+    authority: &TrustedCapitalAuthority,
+) -> Result<VerifiedExport<CapitalExecutionInstructionArtifact>, Web3ContractError> {
     for field in [
         &dispatch.dispatch_id,
         &dispatch.trust_profile_id,
@@ -177,20 +226,6 @@ pub fn validate_web3_settlement_dispatch(
         &dispatch.settlement_token_address,
         "web3_settlement_dispatch.settlement_token_address",
     )?;
-    ensure_non_empty(
-        &dispatch.operator_key_hash,
-        "web3_settlement_dispatch.operator_key_hash",
-    )?;
-    let operator_key_hash = Hash::from_hex(&dispatch.operator_key_hash).map_err(|error| {
-        Web3ContractError::invalid_settlement(format!(
-            "web3 settlement dispatch operator_key_hash must be a 32-byte hex hash: {error}"
-        ))
-    })?;
-    if operator_key_hash == Hash::zero() {
-        return Err(Web3ContractError::invalid_settlement(
-            "web3 settlement dispatch operator_key_hash must not be zero",
-        ));
-    }
     ensure_money(
         &dispatch.settlement_amount,
         "web3_settlement_dispatch.settlement_amount",
@@ -217,38 +252,57 @@ pub fn validate_web3_settlement_dispatch(
             dispatch.capital_instruction.body.schema.clone(),
         ));
     }
-    let signature_valid = dispatch
-        .capital_instruction
-        .verify_signature(&dispatch.capital_instruction.signer_key)
-        .map_err(|error| {
-            Web3ContractError::settlement_signature_invalid(format!(
-                "capital instruction signature verification failed: {error}"
-            ))
-        })?;
-    if !signature_valid {
-        return Err(Web3ContractError::settlement_signature_invalid(
-            "capital instruction signature verification failed",
+    let signer = dispatch.capital_instruction.signer;
+    let bond_signer = dispatch.bond.as_ref().map(|bond| bond.signer);
+    if signer == operator
+        || bond_signer == Some(operator)
+        || bond_signer == Some(signer)
+        || authority
+            .keys()
+            .iter()
+            .any(|key| key.id() == signer || Some(key.id()) == bond_signer)
+    {
+        return Err(Web3ContractError::DuplicateValue(
+            "settlement signers must be distinct across authority roles".into(),
         ));
     }
-    if dispatch.capital_instruction.body.action
-        == CapitalExecutionInstructionAction::CancelInstruction
-    {
+    let verified = ensure_schema_role(
+        CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+        AuthorityRole::Capability,
+    )
+    .and_then(|()| dispatch.capital_instruction.clone().verify(keys))
+    .map_err(|error| {
+        settlement_export_error(error, "capital instruction signature verification failed")
+    })?;
+    let instruction = verified.body();
+    authority
+        .verify_chain(&instruction.authority_chain)
+        .map_err(|error| match error {
+            CapitalAuthorityTrustError::Unconfigured => {
+                Web3ContractError::EmptyTrustSet("capital authority")
+            }
+            CapitalAuthorityTrustError::UntrustedSigner { .. } => {
+                Web3ContractError::UnresolvedSigner {
+                    role: AuthorityRole::Subject,
+                }
+            }
+            CapitalAuthorityTrustError::InvalidProof(_) => {
+                Web3ContractError::settlement_signature_invalid(
+                    "capital authority step signature verification failed",
+                )
+            }
+        })?;
+    if instruction.action == CapitalExecutionInstructionAction::CancelInstruction {
         return Err(Web3ContractError::invalid_settlement(
             "web3 settlement dispatch cannot use cancel_instruction as the primary action",
         ));
     }
-    if dispatch.capital_instruction.body.rail.kind != CapitalExecutionRailKind::Web3 {
+    if instruction.rail.kind != CapitalExecutionRailKind::Web3 {
         return Err(Web3ContractError::invalid_settlement(
             "web3 settlement dispatch requires capital_instruction rail.kind = web3",
         ));
     }
-    let Some(destination_account_ref) = dispatch
-        .capital_instruction
-        .body
-        .rail
-        .destination_account_ref
-        .as_deref()
-    else {
+    let Some(destination_account_ref) = instruction.rail.destination_account_ref.as_deref() else {
         return Err(Web3ContractError::MissingField(
             "web3_settlement_dispatch.capital_instruction.rail.destination_account_ref",
         ));
@@ -262,7 +316,7 @@ pub fn validate_web3_settlement_dispatch(
             "web3 settlement dispatch beneficiary_address must match capital_instruction rail.destination_account_ref",
         ));
     }
-    let Some(amount) = dispatch.capital_instruction.body.amount.as_ref() else {
+    let Some(amount) = instruction.amount.as_ref() else {
         return Err(Web3ContractError::MissingField(
             "web3_settlement_dispatch.capital_instruction.amount",
         ));
@@ -272,45 +326,51 @@ pub fn validate_web3_settlement_dispatch(
             "web3 settlement dispatch settlement_amount must match capital_instruction amount",
         ));
     }
-    if dispatch.capital_instruction.body.reconciled_state
-        != CapitalExecutionReconciledState::NotObserved
-    {
+    if instruction.reconciled_state != CapitalExecutionReconciledState::NotObserved {
         return Err(Web3ContractError::invalid_settlement(
             "web3 settlement dispatch capital_instruction must remain unreconciled until execution receipt",
         ));
     }
-    validate_transfer_completion_flow_binding(&dispatch.capital_instruction.body)?;
-    dispatch
-        .capital_instruction
-        .body
-        .validate()
-        .map_err(|error| {
-            Web3ContractError::invalid_settlement(format!(
-                "capital instruction validation failed: {error}"
-            ))
-        })?;
+    validate_transfer_completion_flow_binding(instruction)?;
+    instruction.validate().map_err(|error| {
+        Web3ContractError::invalid_settlement(format!(
+            "capital instruction validation failed: {error}"
+        ))
+    })?;
     if let Some(bond) = dispatch.bond.as_ref() {
-        let signature_valid = bond.verify_signature(&bond.signer_key).map_err(|error| {
-            Web3ContractError::settlement_signature_invalid(format!(
-                "credit bond signature verification failed: {error}"
-            ))
+        let verified_bond = ensure_schema_role(
+            CREDIT_BOND_ARTIFACT_SCHEMA,
+            AuthorityRole::TrustServiceAttestation,
+        )
+        .and_then(|()| bond.clone().verify(keys))
+        .map_err(|error| {
+            settlement_export_error(error, "credit bond signature verification failed")
         })?;
-        if !signature_valid {
-            return Err(Web3ContractError::settlement_signature_invalid(
-                "credit bond signature verification failed",
+        let bond = verified_bond.body();
+        if bond.schema != CREDIT_BOND_ARTIFACT_SCHEMA {
+            return Err(Web3ContractError::UnsupportedSchema(bond.schema.clone()));
+        }
+        if bond.report.schema != CREDIT_BOND_REPORT_SCHEMA {
+            return Err(Web3ContractError::UnsupportedSchema(
+                bond.report.schema.clone(),
             ));
         }
-        if bond.body.lifecycle_state != CreditBondLifecycleState::Active {
+        if bond.lifecycle_state != CreditBondLifecycleState::Active {
             return Err(Web3ContractError::invalid_settlement(
                 "web3 settlement dispatch requires an active bond when bond backing is present",
             ));
         }
     }
-    Ok(())
+    Ok(verified)
 }
 
+/// Validate the unsigned execution record against the independently selected
+/// operator, signed dispatch evidence and principal policy.
 pub fn validate_web3_settlement_execution_receipt(
     receipt: &Web3SettlementExecutionReceiptArtifact,
+    expected_operator: &Web3OperatorPins,
+    keys: &dyn RoleKeyResolver,
+    authority: &TrustedCapitalAuthority,
 ) -> Result<(), Web3ContractError> {
     if receipt.schema != CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA {
         return Err(Web3ContractError::UnsupportedSchema(receipt.schema.clone()));
@@ -323,7 +383,43 @@ pub fn validate_web3_settlement_execution_receipt(
         &receipt.settlement_reference,
         "web3_settlement_receipt.settlement_reference",
     )?;
-    validate_web3_settlement_dispatch(&receipt.dispatch)?;
+    let operator = dispatch_operator(&receipt.dispatch)?;
+    if operator != expected_operator.subject {
+        return Err(Web3ContractError::invalid_settlement(
+            "dispatch operator_key_hash must match the pinned operator",
+        ));
+    }
+    // Refuse substitutions before resolving any signing key, including
+    // when a settlement path does not carry an anchor.
+    if let Some(proof) = receipt.reconciled_anchor_proof.as_ref() {
+        expected_operator.check_anchor(proof)?;
+    } else {
+        expected_operator.validate()?;
+    }
+    for id in [expected_operator.receipt, expected_operator.checkpoint] {
+        if receipt.dispatch.capital_instruction.signer == id
+            || receipt
+                .dispatch
+                .bond
+                .as_ref()
+                .is_some_and(|bond| bond.signer == id)
+            || authority.keys().iter().any(|key| key.id() == id)
+        {
+            return Err(Web3ContractError::DuplicateValue(
+                "operator receipt and checkpoint keys cannot authorize capital or bond evidence"
+                    .into(),
+            ));
+        }
+    }
+    if let Some(evidence) = receipt.identity_registry_evidence.as_ref() {
+        if evidence.operator_key_hash != receipt.dispatch.operator_key_hash {
+            return Err(Web3ContractError::invalid_settlement(
+                "identity registry evidence operator_key_hash must match dispatch operator_key_hash",
+            ));
+        }
+    }
+    let verified = verified_dispatch(&receipt.dispatch, operator, keys, authority)?;
+    let instruction = verified.body();
     let escrow_locked = receipt.lifecycle_state == Web3SettlementLifecycleState::EscrowLocked;
     ensure_receipt_money(
         &receipt.observed_execution.amount,
@@ -373,7 +469,7 @@ pub fn validate_web3_settlement_execution_receipt(
             &receipt.observed_execution.external_reference_id,
         )?;
     }
-    let execution_window = &receipt.dispatch.capital_instruction.body.execution_window;
+    let execution_window = &instruction.execution_window;
     let observed_before_window =
         receipt.observed_execution.observed_at < execution_window.not_before;
     let observed_after_window = receipt.observed_execution.observed_at > execution_window.not_after;
@@ -385,40 +481,12 @@ pub fn validate_web3_settlement_execution_receipt(
         ));
     }
     if let Some(anchor_proof) = receipt.reconciled_anchor_proof.as_ref() {
-        verify_anchor_inclusion_proof(anchor_proof)?;
-        validate_anchor_receipt_binding(receipt, &anchor_proof.receipt)?;
+        verify_anchor_inclusion_proof(anchor_proof, expected_operator, keys)?;
+        validate_anchor_receipt_binding(receipt, instruction, &anchor_proof.receipt)?;
         if let Some(chain_anchor) = anchor_proof.chain_anchor.as_ref() {
             if chain_anchor.chain_id != receipt.dispatch.chain_id {
                 return Err(Web3ContractError::invalid_settlement(
                     "anchor proof chain_id must match settlement dispatch chain_id",
-                ));
-            }
-            let dispatch_operator_key =
-                Hash::from_hex(&receipt.dispatch.operator_key_hash).map_err(|error| {
-                    Web3ContractError::invalid_settlement(format!(
-                        "web3 settlement dispatch operator_key_hash must be a 32-byte hex hash: {error}"
-                    ))
-                })?;
-            let anchor_operator_key =
-                Hash::from_hex(&chain_anchor.operator_key_hash).map_err(|error| {
-                    Web3ContractError::invalid_settlement(format!(
-                        "anchor proof operator_key_hash must be a 32-byte hex hash: {error}"
-                    ))
-                })?;
-            if dispatch_operator_key != anchor_operator_key {
-                return Err(Web3ContractError::invalid_settlement(
-                    "dispatch operator_key_hash must match anchor proof operator_key_hash",
-                ));
-            }
-            let binding_operator_key = expected_operator_key_hash(
-                &anchor_proof
-                    .key_binding_certificate
-                    .certificate
-                    .chio_public_key,
-            )?;
-            if dispatch_operator_key != binding_operator_key {
-                return Err(Web3ContractError::invalid_settlement(
-                    "dispatch operator_key_hash must match binding certificate public key",
                 ));
             }
         }
@@ -597,22 +665,6 @@ fn validate_identity_registry_evidence(
             "identity registry evidence block_hash must be non-zero",
         ));
     }
-    let evidence_operator_key = Hash::from_hex(&evidence.operator_key_hash).map_err(|error| {
-        Web3ContractError::invalid_settlement(format!(
-            "identity_registry_evidence.operator_key_hash must be a 32-byte hex hash: {error}"
-        ))
-    })?;
-    let dispatch_operator_key =
-        Hash::from_hex(&receipt.dispatch.operator_key_hash).map_err(|error| {
-            Web3ContractError::invalid_settlement(format!(
-                "web3 settlement dispatch operator_key_hash must be a 32-byte hex hash: {error}"
-            ))
-        })?;
-    if evidence_operator_key != dispatch_operator_key {
-        return Err(Web3ContractError::invalid_settlement(
-            "identity registry evidence operator_key_hash must match dispatch operator_key_hash",
-        ));
-    }
     Ok(())
 }
 
@@ -668,17 +720,16 @@ fn ensure_non_zero_evm_address(value: &str, field: &'static str) -> Result<(), W
 
 fn validate_anchor_receipt_binding(
     receipt: &Web3SettlementExecutionReceiptArtifact,
+    instruction: &CapitalExecutionInstructionArtifact,
     anchor_receipt: &ChioReceipt,
 ) -> Result<(), Web3ContractError> {
-    let governed_receipt_id = receipt
-        .dispatch
-        .capital_instruction
-        .body
-        .governed_receipt_id
-        .as_deref()
-        .ok_or(Web3ContractError::MissingField(
-            "web3_settlement_dispatch.capital_instruction.governed_receipt_id",
-        ))?;
+    let governed_receipt_id =
+        instruction
+            .governed_receipt_id
+            .as_deref()
+            .ok_or(Web3ContractError::MissingField(
+                "web3_settlement_dispatch.capital_instruction.governed_receipt_id",
+            ))?;
     let Some(receipt_nonce) = anchor_receipt
         .metadata
         .as_ref()
@@ -694,33 +745,18 @@ fn validate_anchor_receipt_binding(
             "anchor proof receipt must match governed receipt",
         ));
     }
-    let expected_content_hash = settlement_anchor_receipt_content_hash(receipt)?;
+    let expected_content_hash = settlement_anchor_receipt_content_hash_parts(
+        &receipt.execution_receipt_id,
+        &receipt.settlement_reference,
+        &receipt.dispatch.dispatch_id,
+        governed_receipt_id,
+    )?;
     if anchor_receipt.content_hash != expected_content_hash {
         return Err(Web3ContractError::invalid_settlement(
             "anchor proof receipt content hash must bind settlement execution",
         ));
     }
     Ok(())
-}
-
-pub(crate) fn settlement_anchor_receipt_content_hash(
-    receipt: &Web3SettlementExecutionReceiptArtifact,
-) -> Result<String, Web3ContractError> {
-    let governed_receipt_id = receipt
-        .dispatch
-        .capital_instruction
-        .body
-        .governed_receipt_id
-        .as_deref()
-        .ok_or(Web3ContractError::MissingField(
-            "web3_settlement_dispatch.capital_instruction.governed_receipt_id",
-        ))?;
-    settlement_anchor_receipt_content_hash_parts(
-        &receipt.execution_receipt_id,
-        &receipt.settlement_reference,
-        &receipt.dispatch.dispatch_id,
-        governed_receipt_id,
-    )
 }
 
 pub fn settlement_anchor_receipt_content_hash_parts(
@@ -800,7 +836,7 @@ fn ensure_receipt_money(
 }
 
 fn validate_transfer_completion_flow_binding(
-    instruction: &crate::credit::CapitalExecutionInstructionArtifact,
+    instruction: &CapitalExecutionInstructionArtifact,
 ) -> Result<(), Web3ContractError> {
     if instruction.action != CapitalExecutionInstructionAction::TransferFunds {
         return Ok(());
@@ -834,14 +870,4 @@ fn validate_transfer_completion_flow_binding(
         ));
     }
     Ok(())
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload for Web3SettlementDispatchArtifact {
-    const SCHEMA_ID: &'static str = CHIO_WEB3_SETTLEMENT_DISPATCH_SCHEMA;
-}
-
-impl chio_core_types::receipt::lineage::SignedExportPayload
-    for Web3SettlementExecutionReceiptArtifact
-{
-    const SCHEMA_ID: &'static str = CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA;
 }
