@@ -292,13 +292,13 @@ impl SqliteToolOutcomeStore {
                     }
                     page.inspected_payload_bytes =
                         page.inspected_payload_bytes.saturating_add(size);
-                    let raw = RawInvocationOutcomeV1::from_canonical_bytes(&bytes)
-                        .map_err(|error| invariant(error.to_string()))?;
-                    if !raw.supports_compacted_value_replay() {
+                    let Some(raw) = RawInvocationOutcomeV1::decode_compaction_candidate(&bytes)
+                        .map_err(|error| invariant(error.to_string()))?
+                    else {
                         page.retained_unsupported = page.retained_unsupported.saturating_add(1);
                         last_inspected = Some(digest);
                         continue;
-                    }
+                    };
                     match qualified_replay_owners(
                         &transaction,
                         &owner_reader,

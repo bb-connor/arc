@@ -129,7 +129,36 @@ impl RawInvocationOutcomeV1 {
         Ok(raw)
     }
 
+    /// Select a value for further retention checks. An unverified caller
+    /// envelope can only force retention. It cannot produce a checked return.
+    /// A candidate still needs all owners and sealed evidence independently
+    /// verified in the maintenance transaction before clearing any bytes.
+    ///
+    /// # Errors
+    /// Reject invalid framing, missing caller evidence or a noncanonical payload.
+    pub fn decode_compaction_candidate(bytes: &[u8]) -> Result<Option<Self>, ToolOutcomeError> {
+        let value = Self::decode_wire(bytes)?;
+        if value.provider_attempt.is_caller_report() {
+            if value.schema != RAW_INVOCATION_OUTCOME_SCHEMA {
+                return Err(ToolOutcomeError::Invalid("raw.schema"));
+            }
+            if value.caller_delivery_evidence.is_none() {
+                return Err(unverified());
+            }
+            if canonical(&value)? != bytes {
+                return Err(ToolOutcomeError::Invalid("raw.noncanonical_bytes"));
+            }
+            return Ok(None);
+        }
+        let raw = Self::check_wire(bytes, value, DeliverySource::Detached)?;
+        Ok(raw.supports_compacted_value_replay().then_some(raw))
+    }
+
     fn decode_return(bytes: &[u8], source: DeliverySource<'_>) -> Result<Self, ToolOutcomeError> {
+        Self::check_wire(bytes, Self::decode_wire(bytes)?, source)
+    }
+
+    fn decode_wire(bytes: &[u8]) -> Result<PersistedRawInvocationOutcomeV1, ToolOutcomeError> {
         if bytes.len() > MAX_RAW_INVOCATION_OUTCOME_BYTES {
             return Err(ToolOutcomeError::TooLarge {
                 field: "raw_invocation_outcome",
@@ -137,13 +166,16 @@ impl RawInvocationOutcomeV1 {
                 maximum: MAX_RAW_INVOCATION_OUTCOME_BYTES,
             });
         }
-        let persisted: PersistedRawInvocationOutcomeV1 =
-            chio_core::canonical::UntrustedJsonText::from_wire(
-                bytes,
-                MAX_RAW_INVOCATION_OUTCOME_BYTES,
-            )
+        chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_RAW_INVOCATION_OUTCOME_BYTES)
             .and_then(|input| input.decode_signed())
-            .map_err(ToolOutcomeError::from)?;
+            .map_err(ToolOutcomeError::from)
+    }
+
+    fn check_wire(
+        bytes: &[u8],
+        persisted: PersistedRawInvocationOutcomeV1,
+        source: DeliverySource<'_>,
+    ) -> Result<Self, ToolOutcomeError> {
         let raw = Self::from_persisted_fields(persisted, source)?;
         if raw.canonical_blob()?.bytes() != bytes {
             return Err(ToolOutcomeError::Invalid("raw.noncanonical_bytes"));

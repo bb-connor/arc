@@ -460,6 +460,18 @@ pub(super) fn resolve(
 }
 
 #[test]
+fn retention_candidate_keeps_the_exact_ordinary_outcome() -> Result<(), ToolOutcomeError> {
+    let operation = committed_operation("ordinary-maintenance-value");
+    let raw = raw_for(&operation, json!({"returned": true}));
+    let blob = raw.canonical_blob()?;
+    assert_eq!(
+        RawInvocationOutcomeV1::decode_compaction_candidate(blob.bytes())?,
+        Some(raw)
+    );
+    Ok(())
+}
+
+#[test]
 fn raw_outcome_has_one_canonical_bounded_encoding() {
     let mut reverse = Map::new();
     reverse.insert("z".to_owned(), json!(2));
@@ -775,6 +787,11 @@ fn raw_outcome_preserves_and_revalidates_authoritative_security_context() {
         let blob = frozen.canonical_blob().unwrap();
         let decoded = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes()).unwrap();
         assert_eq!(decoded.requires_security_release().unwrap(), required);
+        assert!(
+            RawInvocationOutcomeV1::decode_compaction_candidate(blob.bytes())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(decoded.federation_context_json(), None);
         assert_eq!(decoded.to_persisted().schema, RAW_INVOCATION_OUTCOME_SCHEMA);
     }
