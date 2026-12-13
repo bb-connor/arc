@@ -1,15 +1,14 @@
 {
-  "release_id": "chio.web3-contract-package.release.v0.1.0",
+  "release_id": "chio.web3-contract-package.release.v0.2.0",
   "package_name": "@chio/web3-contracts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "deployment_status": "EXTERNAL_ASSURANCE_REQUIRED",
   "non_testnet_guard": {
     "effective_at": "2026-07-04T01:48:54Z",
     "summary": "Mainnet deployment, non-testnet custody, and non-testnet promotion require external audit, testnet soak, artifact digest, runtime codehash, and minimum-bar gates with security-owner sign-off.",
     "historical_evidence": [
       "contracts/reports/local-devnet-qualification.json",
-      "contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md",
-      "contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md"
+      "contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md"
     ],
     "external_assurance_blockers": [
       "independent external audit with zero unresolved critical/high findings",
@@ -22,18 +21,18 @@
     ]
   },
   "source_roots": [
-    "contracts/src/ChioIdentityRegistry.sol",
-    "contracts/src/ChioRootRegistry.sol",
+    "contracts/src/ChioAnchorRegistry.sol",
     "contracts/src/ChioEscrow.sol",
     "contracts/src/ChioBondVault.sol",
-    "contracts/src/ChioPriceResolver.sol"
+    "contracts/src/ChioPriceResolver.sol",
+    "contracts/src/lib/ChioLmots.sol"
   ],
   "artifacts": [
-    "contracts/artifacts/ChioIdentityRegistry.json",
-    "contracts/artifacts/ChioRootRegistry.json",
+    "contracts/artifacts/ChioAnchorRegistry.json",
     "contracts/artifacts/ChioEscrow.json",
     "contracts/artifacts/ChioBondVault.json",
-    "contracts/artifacts/ChioPriceResolver.json"
+    "contracts/artifacts/ChioPriceResolver.json",
+    "contracts/artifacts/lib/ChioLmots.json"
   ],
   "bindings": [
     "crates/economy/chio-web3-bindings/src/interfaces.rs",
@@ -54,11 +53,6 @@
     {
       "path": "contracts/reports/CHIO_WEB3_CONTRACT_GAS_AND_STORAGE.md",
       "classification": "historical-budget-context",
-      "promotion_signal": false
-    },
-    {
-      "path": "contracts/reports/CHIO_WEB3_CONTRACT_SECURITY_REVIEW.md",
-      "classification": "historical-review-context",
       "promotion_signal": false
     }
   ],

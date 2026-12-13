@@ -1,17 +1,17 @@
 {
   "schema": "chio.web3-contract-package.v1",
   "package_id": "chio.official-web3-contracts",
-  "version": "0.1.0",
-  "chio_contract_version": "2.0",
+  "version": "0.2.0",
+  "chio_contract_version": "3.0",
   "contracts": [
     {
-      "contract_id": "chio.root-registry",
-      "kind": "root_registry",
-      "interface_name": "IChioRootRegistry",
-      "abi_reference": "contracts/artifacts/interfaces/IChioRootRegistry.json",
-      "implementation_reference": "contracts/src/ChioRootRegistry.sol",
-      "creation_bytecode_hash": "0x848341a08f308cc3080f205caf6d2a8ffd0f8bb92a6310fdfcd7d79a106f3b40",
-      "deployed_runtime_codehash": "0xfc5d76d87b02096c6ae32ce644a2b98ca0bdf3c56700ad16731fad2062e6bd7f",
+      "contract_id": "chio.anchor-registry",
+      "kind": "anchor_registry",
+      "interface_name": "IChioAnchorRegistry",
+      "abi_reference": "contracts/artifacts/interfaces/IChioAnchorRegistry.json",
+      "implementation_reference": "contracts/src/ChioAnchorRegistry.sol",
+      "creation_bytecode_hash": "0xbafe7247c976678f39fd62ccc57c98949205c2a40e5398606a7b5dac210195fe",
+      "deployed_runtime_codehash": "0x4e3bb876130a5cf83747b58cb17a87c3694ebe45f0a544c0fe9ba7b6cb87c390",
       "immutable": true
     },
     {
@@ -20,8 +20,8 @@
       "interface_name": "IChioEscrow",
       "abi_reference": "contracts/artifacts/interfaces/IChioEscrow.json",
       "implementation_reference": "contracts/src/ChioEscrow.sol",
-      "creation_bytecode_hash": "0x2e7aa86e065fe77801a7b45fd7bdfe1e2c86c32e18e33aeb6e870cfd1cd38c4b",
-      "deployed_runtime_codehash": "0x03d8f545c330922a33db6473430c50eafd527e04474f31abee2dc1f8c6ab2d36",
+      "creation_bytecode_hash": "0x247c6d8afeb7d16954628ff5c1fcbe897e4828e6a65db65acc43579c16a2ec5b",
+      "deployed_runtime_codehash": "0xb7795d0de260b08f407824f049e35857a89fefb9c338256d75818edfe4bc55d3",
       "immutable": true
     },
     {
@@ -30,19 +30,9 @@
       "interface_name": "IChioBondVault",
       "abi_reference": "contracts/artifacts/interfaces/IChioBondVault.json",
       "implementation_reference": "contracts/src/ChioBondVault.sol",
-      "creation_bytecode_hash": "0x81eb23fd105e9e72a90b1c53926d905580b7e7f9cc2ee94696c64c8b5d499ebd",
-      "deployed_runtime_codehash": "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09",
+      "creation_bytecode_hash": "0xf20df16ae032b01bd6388a4688b2f51de6904d7ce6e5192673fc7321c0531182",
+      "deployed_runtime_codehash": "0x5f4445aa5e4ae29e41149b73ad64000c190804fdd38e58b12e1182acaa028ceb",
       "immutable": true
-    },
-    {
-      "contract_id": "chio.identity-registry",
-      "kind": "identity_registry",
-      "interface_name": "IChioIdentityRegistry",
-      "abi_reference": "contracts/artifacts/interfaces/IChioIdentityRegistry.json",
-      "implementation_reference": "contracts/src/ChioIdentityRegistry.sol",
-      "creation_bytecode_hash": "0x781a8f132b76852226402d23385cfd2ee9cbeb4305945fa512f6111840225005",
-      "deployed_runtime_codehash": "0xd4f87cc63c00d0640c8f232c8fac5e5cb99bc6cf185ef912225e07fa438614cc",
-      "immutable": false
     },
     {
       "contract_id": "chio.price-resolver",
@@ -61,10 +51,9 @@
       "crate_path": "crates/economy/chio-web3-bindings/src/lib.rs",
       "module_name": "chio_web3_bindings",
       "contract_ids": [
-        "chio.root-registry",
+        "chio.anchor-registry",
         "chio.escrow",
         "chio.bond-vault",
-        "chio.identity-registry",
         "chio.price-resolver"
       ]
     }

@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dataSlice, getAddress, id } from "ethers";
 
 import { artifact, deploy, startDevnet } from "../test/support/devnet.mjs";
+import { anchorId } from "../test/support/registries.mjs";
 import {
   bondSettlementDigest, escrowId, escrowReleaseDigest, releaseKey, signDigest, vaultId,
 } from "../test/support/release.mjs";
@@ -64,6 +65,10 @@ async function measure(samples, pending, event, positionId, beneficiaries) {
       assert.deepEqual([...logs[i].args], [positionId, beneficiary, 1n]);
     });
   }
+  recordGas(samples, receipt);
+}
+
+function recordGas(samples, receipt) {
   const gas = Number(receipt.gasUsed);
   assert.ok(Number.isSafeInteger(gas) && gas > 0);
   samples.push(gas);
@@ -126,6 +131,29 @@ async function measureBond(gas, vault, token, owner, i, count) {
   }
 }
 
+async function measureAnchor(gas, registry, provider, i) {
+  const label = "chio/release-gas/anchor/" + i;
+  const args = [id(label + "/operator"), BigInt(i), id(label + "/root"), BigInt(i + 1)];
+  const key = anchorId(...args);
+  assert.equal(await registry.anchorId(...args), key);
+  assert.equal(await registry.anchoredAt(key), 0n);
+  const first = await mined(registry.anchor(...args, options));
+  const time = BigInt((await provider.getBlock(first.blockNumber)).timestamp);
+  assert.ok(time > 0n);
+  assert.equal(first.logs.length, 1);
+  const [log] = first.logs;
+  assert.equal(log.address, registry.target);
+  assert.equal(log.fragment.name, "Anchored");
+  assert.deepEqual([...log.args], [key, ...args, time]);
+  assert.equal(await registry.anchoredAt(key), time);
+  recordGas(gas.anchorFirst, first);
+
+  const repeat = await mined(registry.anchor(...args, options));
+  assert.equal(repeat.logs.length, 0);
+  assert.equal(await registry.anchoredAt(key), time);
+  recordGas(gas.anchorRepeat, repeat);
+}
+
 function stats(samples) {
   assert.equal(samples.length, runs);
   const mean = samples.reduce((sum, value) => sum + value, 0) / runs;
@@ -136,9 +164,11 @@ async function run() {
   const settings = compilerSettings("ChioEscrow");
   assert.deepEqual(settings, { compiler: "0.8.30", optimizer_runs: 200, evm_version: "paris" });
   assert.deepEqual(compilerSettings("ChioBondVault"), settings);
+  assert.deepEqual(compilerSettings("ChioAnchorRegistry"), settings);
   const gas = {
     createEscrow: [], release: [], escrowClaim: [], refund: [], lockBond: [],
     settleBond0: [], settleBond1: [], settleBond16: [], bondClaim: [], withdraw: [],
+    anchorFirst: [], anchorRepeat: [],
   };
   const { provider, wallets, stop } = await startDevnet();
   try {
@@ -165,6 +195,9 @@ async function run() {
     }
     // Both full pull cycles must return their remainders. The two extra locks stay funded.
     assert.equal(await token.balanceOf(owner), (2n * deposit - released - 1n) * BigInt(runs));
+
+    const registry = await deploy("ChioAnchorRegistry", wallet);
+    for (let i = 0; i < runs; i++) await measureAnchor(gas, registry, provider, i);
     const report = { schema: "chio.release-gas.v1", ...settings, runs };
     for (const [name, samples] of Object.entries(gas)) report[name] = stats(samples);
     return report;

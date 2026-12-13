@@ -1,65 +1,32 @@
 # chio-web3-bindings
 
-`chio-web3-bindings` packages Alloy call/event types and compiled artifacts for
-Chio's root registry, identity registry, escrow, bond vault, and price resolver.
-The bindings are generated from bundled interface JSON at compile time.
-Anchor and settlement runtimes use them to encode and decode contract data.
+The default `web3` feature exposes Alloy bindings for
+`ChioAnchorRegistry`, `ChioEscrow`, `ChioBondVault`, and `ChioPriceResolver`.
+Disabling it removes the public API.
 
-## Usage
+## Encode a timestamp lookup
 
-Encode a root-registry read locally with the default `web3` feature:
+This example encodes and decodes an `anchoredAt` call locally with a sample ID.
 
 ```rust
-use alloy::{primitives::Address, sol_types::SolCall};
-use chio_web3_bindings::IChioRootRegistry;
+use alloy::{primitives::B256, sol_types::SolCall};
+use chio_web3_bindings::IChioAnchorRegistry;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let call = IChioRootRegistry::getRootCall {
-        operator: Address::from([0x11; 20]),
-        checkpointSeq: 42,
-    };
-    let encoded = call.abi_encode();
-    let decoded = IChioRootRegistry::getRootCall::abi_decode(&encoded)?;
-    assert_eq!(decoded.checkpointSeq, 42);
-    assert_eq!(decoded.operator, call.operator);
+    let id = B256::from([0x11; 32]);
+    let encoded = IChioAnchorRegistry::anchoredAtCall { id }.abi_encode();
+    let decoded = IChioAnchorRegistry::anchoredAtCall::abi_decode(&encoded)?;
+    assert_eq!(decoded.id, id);
     Ok(())
 }
 ```
 
-This produces calldata; the application supplies a reviewed contract address,
-provider, and chain configuration for an actual call.
+Anyone can submit an anchor. Verify the signed checkpoint independently and
+derive the anchor ID from its fields with `anchorId`. Query `anchoredAt` at a
+finalized block using your own provider and verified contract address. Zero
+means the registry has no record of that ID. A positive value is the first
+recorded block timestamp.
 
-## Features
-
-| Feature | Default | Effect |
-| --- | --- | --- |
-| `default` | Yes | Enables `web3`. |
-| `web3` | Yes | Enables Alloy and `serde_json` and the whole crate API. Without it the crate exposes no public items. |
-
-## Guarantees
-
-`interfaces` derives function/event shapes from the five interface artifacts.
-`ChioMerkleProof` converts into each generated proof type for the root registry,
-escrow, and bond vault, preserving audit path and indexes. Conversion performs
-no Merkle verification.
-
-Artifact tests check nonempty implementation bytecode and recompute its hashes.
-Parity tests compare generated signatures/selectors with interface JSON and
-check that implementations cover the interface surface. Those tests do not
-query deployed contract code.
-
-## Status
-
-Compiled interface and implementation artifacts are embedded as string
-constants. Bundled local-devnet deployment and qualification JSON serve as test
-fixtures. Applications must collect current deployment/codehash evidence and
-verify trust before dispatch. This crate provides no signer, RPC transport,
-transaction submission, or runtime persistence.
-
-## Related
-
-- [Architecture](ARCHITECTURE.md)
-- [Protocol trust-control contract](../../../spec/PROTOCOL.md#9-trust-control-contract)
-- [Solidity contracts](../../../contracts/README.md)
-- [Anchor runtime](../chio-anchor/README.md)
-- [License](../../../LICENSE)
+[Architecture](ARCHITECTURE.md) · [Solidity contracts](../../../contracts/README.md) ·
+[Anchor runtime](../chio-anchor/README.md) · [Trust control](../../../spec/PROTOCOL.md#9-trust-control-contract) ·
+[License](../../../LICENSE)

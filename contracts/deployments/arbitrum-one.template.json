@@ -12,6 +12,7 @@
   },
   "oracle_configuration": {
     "note": "Arbitrum remains the bounded secondary chain. The contract set and CREATE2 salts stay identical; only price-resolver feed inventory changes per chain.",
+    "sequencer_uptime_feed": "<arbitrum_sequencer_uptime_feed>",
     "feeds": [
       {
         "pair": "ETH/USD",
@@ -29,30 +30,17 @@
   },
   "contracts": [
     {
-      "contract_id": "chio.identity-registry",
-      "artifact": "contracts/artifacts/ChioIdentityRegistry.json",
-      "source": "contracts/src/ChioIdentityRegistry.sol",
-      "constructor_args": [
-        "<registry_admin_address>"
-      ],
-      "create2_salt": "chio.identity-registry.base.v0.1.0"
-    },
-    {
-      "contract_id": "chio.root-registry",
-      "artifact": "contracts/artifacts/ChioRootRegistry.json",
-      "source": "contracts/src/ChioRootRegistry.sol",
-      "constructor_args": [
-        "<identity_registry_address>"
-      ],
-      "create2_salt": "chio.root-registry.base.v0.1.0"
+      "contract_id": "chio.anchor-registry",
+      "artifact": "contracts/artifacts/ChioAnchorRegistry.json",
+      "source": "contracts/src/ChioAnchorRegistry.sol",
+      "constructor_args": [],
+      "create2_salt": "chio.anchor-registry.base.v0.1.0"
     },
     {
       "contract_id": "chio.escrow",
       "artifact": "contracts/artifacts/ChioEscrow.json",
       "source": "contracts/src/ChioEscrow.sol",
       "constructor_args": [
-        "<root_registry_address>",
-        "<identity_registry_address>",
         "<registry_admin_address>"
       ],
       "create2_salt": "chio.escrow.base.v0.1.0"
@@ -62,8 +50,6 @@
       "artifact": "contracts/artifacts/ChioBondVault.json",
       "source": "contracts/src/ChioBondVault.sol",
       "constructor_args": [
-        "<root_registry_address>",
-        "<identity_registry_address>",
         "<registry_admin_address>"
       ],
       "create2_salt": "chio.bond-vault.base.v0.1.0"

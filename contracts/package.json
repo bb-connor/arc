@@ -9,6 +9,7 @@
     "compile": "node ./scripts/compile.mjs",
     "test": "pnpm compile && node --test test/*.test.mjs",
     "test:gas": "pnpm compile && node ./scripts/measure-lmots-gas.mjs && node ./scripts/measure-release-gas.mjs",
+    "parity": "node ./scripts/check-package-parity.mjs",
     "qualify:devnet": "node ./scripts/qualify-devnet.mjs",
     "qualify:review-prep": "node ./scripts/qualify-review-prep.mjs",
     "qualify:promotion": "node ./scripts/qualify-promotion.mjs",

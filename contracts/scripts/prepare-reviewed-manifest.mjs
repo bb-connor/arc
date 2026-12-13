@@ -134,14 +134,11 @@ function collectUnresolvedPlaceholders(value, currentPath = "$", findings = []) 
   return findings;
 }
 
-function allowedDeferredPlaceholders(manifest) {
-  const allowed = new Set();
-  for (const contract of manifest.contracts ?? []) {
-    const placeholderKey = contract.contract_id.replace("chio.", "").replaceAll("-", "_");
-    allowed.add(placeholderKey);
-    allowed.add(`${placeholderKey}_address`);
+function checkReviewInputs(values) {
+  const field = Object.keys(values).find((key) => /^(operator|delegate)(-|_|$)/.test(key));
+  if (field) {
+    throw new Error(`unsupported review input ${field}`);
   }
-  return allowed;
 }
 
 function validateAddress(label, value) {
@@ -150,47 +147,66 @@ function validateAddress(label, value) {
   }
 }
 
-function validateBytes32(label, value) {
-  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
-    throw new Error(`${label} must be a bytes32 hex string`);
+function validatePlaceholders(manifest, local) {
+  const unresolved = collectUnresolvedPlaceholders(manifest);
+  // Only the local runner deploys these three mocks. Their positions in
+  // the reviewed document must be fixed before the runner can supply them.
+  const allowed = new Map(local ? [
+    ["$.settlement_token.address", "local_mock_usdc_address"],
+    ["$.oracle_configuration.sequencer_uptime_feed", "local_sequencer_uptime_feed"],
+    ["$.oracle_configuration.feeds[0].address", "local_eth_usd_feed"],
+    ["$.contracts[3].constructor_args[1]", "local_sequencer_uptime_feed"]
+  ] : []);
+  for (const { placeholder, path } of unresolved) {
+    if (allowed.get(path) !== placeholder) {
+      throw new Error(`unresolved placeholder ${placeholder} at ${path}`);
+    }
+    allowed.delete(path);
+  }
+  if (allowed.size !== 0) {
+    throw new Error("local manifest must use the runner's mock token, sequencer and feed");
   }
 }
 
-function validateManifestAddresses(manifest) {
-  validateAddress(
-    "operator_configuration.registry_admin_address",
-    manifest.operator_configuration?.registry_admin_address
-  );
-  validateAddress(
-    "operator_configuration.price_admin_address",
-    manifest.operator_configuration?.price_admin_address
-  );
-  validateAddress("operator_configuration.operator_address", manifest.operator_configuration?.operator_address);
-  validateAddress("operator_configuration.delegate_address", manifest.operator_configuration?.delegate_address);
-  validateBytes32("operator_configuration.operator_key_hash", manifest.operator_configuration?.operator_key_hash);
-  if (typeof manifest.settlement_token?.address === "string" && manifest.settlement_token.address.startsWith("0x")) {
-    validateAddress("settlement_token.address", manifest.settlement_token.address);
+function validateManifestAddresses(manifest, local) {
+  const admins = manifest.operator_configuration;
+  for (const [role, address] of Object.entries(admins)) {
+    validateAddress(`operator_configuration.${role}`, address);
+    if (ethers.getAddress(address) === ethers.ZeroAddress) {
+      throw new Error(`operator_configuration.${role} cannot be zero`);
+    }
   }
-  if (
-    typeof manifest.oracle_configuration?.sequencer_uptime_feed === "string" &&
-    manifest.oracle_configuration.sequencer_uptime_feed.startsWith("0x")
-  ) {
-    validateAddress(
-      "oracle_configuration.sequencer_uptime_feed",
-      manifest.oracle_configuration.sequencer_uptime_feed
-    );
-  }
-  for (const [index, feed] of (manifest.oracle_configuration?.feeds ?? []).entries()) {
-    if (typeof feed.address === "string" && feed.address.startsWith("0x")) {
+  const sequencer = manifest.oracle_configuration?.sequencer_uptime_feed;
+  if (local) {
+    const feeds = manifest.oracle_configuration.feeds;
+    if (!Array.isArray(feeds) || feeds.length !== 1 || feeds[0].pair !== "ETH/USD") {
+      throw new Error("local manifest requires the ETH/USD mock feed");
+    }
+  } else {
+    validateAddress("oracle_configuration.sequencer_uptime_feed", sequencer);
+    validateAddress("settlement_token.address", manifest.settlement_token?.address);
+    for (const [index, feed] of (manifest.oracle_configuration?.feeds ?? []).entries()) {
       validateAddress(`oracle_configuration.feeds[${index}].address`, feed.address);
     }
   }
-  for (const [index, contract] of (manifest.contracts ?? []).entries()) {
-    for (const [argIndex, arg] of (contract.constructor_args ?? []).entries()) {
-      if (typeof arg === "string" && arg.startsWith("0x")) {
-        validateAddress(`contracts[${index}].constructor_args[${argIndex}]`, arg);
-      }
+
+  const constructors = new Map([
+    ["chio.anchor-registry", []],
+    ["chio.escrow", [admins.registry_admin_address]],
+    ["chio.bond-vault", [admins.registry_admin_address]],
+    ["chio.price-resolver", [admins.price_admin_address, sequencer]]
+  ]);
+  if (!Array.isArray(manifest.contracts) || manifest.contracts.length !== constructors.size ||
+      manifest.contracts[0]?.contract_id !== "chio.anchor-registry") {
+    throw new Error("review requires four contracts starting with the anchor registry");
+  }
+  for (const { contract_id: id, constructor_args: args } of manifest.contracts) {
+    const expected = constructors.get(id);
+    if (!expected || !Array.isArray(args) || args.length !== expected.length ||
+        args.some((arg, index) => arg !== expected[index])) {
+      throw new Error(`${id} constructor arguments do not match the reviewed configuration`);
     }
+    constructors.delete(id);
   }
 }
 
@@ -254,13 +270,15 @@ async function main() {
 
   if (!templatePath || !outputPath || !environment) {
     throw new Error(
-      "usage: node contracts/scripts/prepare-reviewed-manifest.mjs --template <path> --output <path> --environment <name> [--approval-output <path>] [--values-file <path>] [--role-address <address>] [--registry-admin-address <address>] [--price-admin-address <address>] [--operator-address <address>] [--delegate-address <address>] --operator-key-hash <bytes32> [--operator-ed-key-label <label>] [--delegate-expiry-seconds <seconds>] [--candidate-release-id <id>] [--deployment-policy-id <id>] [--create2-factory-mode <mode>] [--create2-factory-address <address>] [--manifest-id <id>] [--set <key=value> ...]"
+      "usage: node contracts/scripts/prepare-reviewed-manifest.mjs --template <path> --output <path> --environment <name> [--approval-output <path>] [--values-file <path>] [--role-address <address>] [--registry-admin-address <address>] [--price-admin-address <address>] [--candidate-release-id <id>] [--deployment-policy-id <id>] [--create2-factory-mode <mode>] [--create2-factory-address <address>] [--manifest-id <id>] [--set <key=value> ...]"
     );
   }
 
   const valuesFile = args["values-file"]
     ? readJson(path.resolve(repoRoot, args["values-file"]))
     : {};
+  checkReviewInputs(args);
+  checkReviewInputs(valuesFile);
   const contractRelease = readJson(path.join(contractsDir, "release", "CHIO_WEB3_CONTRACT_RELEASE.json"));
   const deploymentPolicy = readJson(
     path.join(repoRoot, "docs", "standards", "CHIO_WEB3_DEPLOYMENT_POLICY.json")
@@ -268,6 +286,13 @@ async function main() {
   const template = readJson(templatePath);
   if (template.deployment_mode !== "deterministic-template") {
     throw new Error("prepare-reviewed-manifest requires a deterministic-template manifest");
+  }
+
+  checkReviewInputs(template);
+  const local = environment === "local-devnet";
+  if (local !== (template.manifest_id === "chio.web3-deployment.local-devnet.template.v1") ||
+      local !== (template.chain_id === "eip155:31337")) {
+    throw new Error("local-devnet requires its own template and chain");
   }
 
   const candidateReleaseId =
@@ -293,44 +318,14 @@ async function main() {
     argName: "price-admin-address",
     label: "price-admin-address"
   });
-  const operatorAddress = resolveRoleAddress({
-    args,
-    valuesFile,
-    fieldName: "operator_address",
-    argName: "operator-address",
-    label: "operator-address"
-  });
-  const delegateAddress = resolveRoleAddress({
-    args,
-    valuesFile,
-    fieldName: "delegate_address",
-    argName: "delegate-address",
-    label: "delegate-address"
-  });
-  const operatorEdKeyLabel =
-    args["operator-ed-key-label"] ??
-    valuesFile.operator_ed_key_label ??
-    "chio-operator-ed25519-key";
-  const operatorKeyHash = requireValue(
-    "operator-key-hash",
-    args["operator-key-hash"] ?? valuesFile.operator_key_hash
-  );
-  validateBytes32("operator-key-hash", operatorKeyHash);
-  const delegateExpirySeconds = Number(
-    args["delegate-expiry-seconds"] ?? valuesFile.delegate_expiry_seconds ?? 3600
-  );
-  if (!Number.isFinite(delegateExpirySeconds) || delegateExpirySeconds <= 0) {
-    throw new Error("delegate-expiry-seconds must be a positive integer");
-  }
 
   const replacements = {
     ...(valuesFile.placeholders ?? {}),
     ...parseSetArgs(args.set ?? []),
     registry_admin_address: registryAdminAddress,
-    price_admin_address: priceAdminAddress,
-    operator_address: operatorAddress,
-    delegate_address: delegateAddress
+    price_admin_address: priceAdminAddress
   };
+  checkReviewInputs(replacements);
 
   let manifest = structuredClone(template);
   manifest.manifest_id = normalizeManifestId(template.manifest_id, args["manifest-id"]);
@@ -341,25 +336,12 @@ async function main() {
   };
   manifest.operator_configuration = {
     registry_admin_address: registryAdminAddress,
-    price_admin_address: priceAdminAddress,
-    operator_address: operatorAddress,
-    operator_ed_key_label: operatorEdKeyLabel,
-    operator_key_hash: operatorKeyHash,
-    delegate_address: delegateAddress,
-    delegate_expiry_seconds: delegateExpirySeconds
+    price_admin_address: priceAdminAddress
   };
   manifest = replaceExactPlaceholders(manifest, replacements);
 
-  const deferredPlaceholders = allowedDeferredPlaceholders(manifest);
-  const unresolved = collectUnresolvedPlaceholders(manifest).filter(
-    (finding) => !deferredPlaceholders.has(finding.placeholder)
-  );
-  if (unresolved.length > 0) {
-    const first = unresolved[0];
-    throw new Error(`unresolved placeholder ${first.placeholder} at ${first.path}`);
-  }
-
-  validateManifestAddresses(manifest);
+  validatePlaceholders(manifest, local);
+  validateManifestAddresses(manifest, local);
 
   writeJson(outputPath, manifest);
   const manifestHash = sha256File(outputPath);

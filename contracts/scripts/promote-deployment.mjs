@@ -24,14 +24,12 @@ const DEFAULT_ALLOWED_CHAIN_IDS = new Set([
   "80002"
 ]);
 const USDC_UNITS = 10n ** 6n;
-const DEFAULT_EXPIRY_SECONDS = 3600;
 const ERC8021_MARKER = "80218021802180218021802180218021";
 const REQUIRED_ARTIFACT_DIGEST_PATHS = [
   "docs/standards/CHIO_WEB3_CONTRACT_PACKAGE.json",
-  "contracts/artifacts/ChioRootRegistry.json",
+  "contracts/artifacts/ChioAnchorRegistry.json",
   "contracts/artifacts/ChioEscrow.json",
   "contracts/artifacts/ChioBondVault.json",
-  "contracts/artifacts/ChioIdentityRegistry.json",
   "contracts/artifacts/ChioPriceResolver.json"
 ];
 const ARTIFACT_DIGEST_EXCLUDED_PATHS = new Set([
@@ -40,10 +38,9 @@ const ARTIFACT_DIGEST_EXCLUDED_PATHS = new Set([
   "target/release-qualification/web3-runtime/artifact-manifest.json"
 ]);
 const OFFICIAL_CONTRACT_ARTIFACTS = {
-  "chio.root-registry": "contracts/artifacts/ChioRootRegistry.json",
+  "chio.anchor-registry": "contracts/artifacts/ChioAnchorRegistry.json",
   "chio.escrow": "contracts/artifacts/ChioEscrow.json",
   "chio.bond-vault": "contracts/artifacts/ChioBondVault.json",
-  "chio.identity-registry": "contracts/artifacts/ChioIdentityRegistry.json",
   "chio.price-resolver": "contracts/artifacts/ChioPriceResolver.json"
 };
 const PRE_DEPLOYMENT_ASSURANCE_COMPONENTS = [
@@ -59,14 +56,6 @@ const DEFAULT_ASSURANCE_COMPONENT_PATHS = {
   minimum_bar_checklist: "target/web3-external-assurance/minimum-bar-checklist.json",
   runtime_codehash_gate: "target/web3-external-assurance/deployed-runtime-codehash-gate.json"
 };
-const OPERATOR_BINDING_TYPES = {
-  ChioOperatorBinding: [
-    { name: "operatorAddress", type: "address" },
-    { name: "edKeyHash", type: "bytes32" },
-    { name: "settlementKey", type: "address" }
-  ]
-};
-
 const ACCOUNT_CONFIG = [
   { name: "admin", privateKey: "0x1000000000000000000000000000000000000000000000000000000000000001" },
   { name: "operator", privateKey: "0x1000000000000000000000000000000000000000000000000000000000000002" },
@@ -724,28 +713,6 @@ function labelHash(label) {
   return ethers.keccak256(ethers.toUtf8Bytes(label));
 }
 
-function reviewedOperatorKeyHash(operatorConfig) {
-  const keyHash = operatorConfig.operator_key_hash;
-  requireBytes32("manifest operator_configuration.operator_key_hash", keyHash);
-  if (keyHash.toLowerCase() === `0x${"00".repeat(32)}`) {
-    throw new Error("manifest operator_configuration.operator_key_hash must not be zero");
-  }
-  return keyHash;
-}
-
-async function operatorBindingSignature(chainId, identityRegistryAddress, adminPrivateKey, operatorAddress, edKeyHash, settlementKey) {
-  return new ethers.Wallet(adminPrivateKey).signTypedData(
-    {
-      name: "ChioIdentityRegistry",
-      version: "1",
-      chainId,
-      verifyingContract: identityRegistryAddress
-    },
-    OPERATOR_BINDING_TYPES,
-    { operatorAddress, edKeyHash, settlementKey }
-  );
-}
-
 function normalizeDeployedCodeForImmutableReferences(label, artifact, deployedCode) {
   const deployedHex = deployedCode.toLowerCase().replace(/^0x/, "");
   const templateHex = (artifact.deployedBytecode ?? "").toLowerCase().replace(/^0x/, "");
@@ -998,6 +965,122 @@ function resolveValue(token, state) {
   throw new Error(`unresolved placeholder ${token}`);
 }
 
+function reviewedAdmins(config) {
+  const fields = ["registry_admin_address", "price_admin_address"];
+  if (
+    !config || typeof config !== "object" || Array.isArray(config) ||
+    Object.keys(config).length !== fields.length ||
+    !fields.every((field) => Object.hasOwn(config, field))
+  ) {
+    throw new Error("operator_configuration must contain only registry_admin_address and price_admin_address");
+  }
+  for (const field of fields) {
+    requireAddress(field, config[field]);
+    if (ethers.getAddress(config[field]) === ethers.ZeroAddress) {
+      throw new Error(`${field} must not be zero`);
+    }
+  }
+  return config;
+}
+
+function verifiedContractArtifact(contract, entry) {
+  const id = contract.contract_id;
+  const officialPath = OFFICIAL_CONTRACT_ARTIFACTS[id];
+  const name = path.basename(officialPath, ".json");
+  const source = `src/${name}.sol`;
+  if (contract.artifact !== officialPath || contract.source !== `contracts/${source}`) {
+    throw new Error(`${id} artifact or source does not match the official contract`);
+  }
+  if (
+    entry.kind !== id.slice("chio.".length).replaceAll("-", "_") ||
+    entry.interface_name !== `I${name}` ||
+    entry.abi_reference !== `contracts/artifacts/interfaces/I${name}.json` ||
+    entry.implementation_reference !== contract.source
+  ) {
+    throw new Error(`${id} does not match the official contract package`);
+  }
+  const artifact = readArtifact(officialPath);
+  if (artifact.contractName !== name || artifact.sourceName !== source) {
+    throw new Error(`${id} artifact does not describe the reviewed source`);
+  }
+  for (const [field, artifactHash, packageHash] of [
+    ["bytecode", artifact.creationBytecodeHash, entry.creation_bytecode_hash],
+    ["deployedBytecode", artifact.deployedRuntimeCodehash, entry.deployed_runtime_codehash]
+  ]) {
+    const code = artifact[field];
+    if (typeof code !== "string" || !/^(?:[0-9a-fA-F]{2})+$/.test(code)) {
+      throw new Error(`${id} artifact has invalid ${field}`);
+    }
+    requireBytes32(`${id} artifact ${field} hash`, artifactHash);
+    requireBytes32(`${id} package ${field} hash`, packageHash);
+    const digest = ethers.keccak256(`0x${code}`);
+    if (digest !== artifactHash.toLowerCase() || digest !== packageHash.toLowerCase()) {
+      throw new Error(`${id} ${field} does not match its artifact and contract package hashes`);
+    }
+  }
+  return artifact;
+}
+
+function reviewedDeploymentInputs({ manifest, contractPackage, wallets, state, localDevnet }) {
+  const admins = manifest.operator_configuration;
+  for (const [field, signer] of [
+    ["registry_admin_address", wallets.admin],
+    ["price_admin_address", wallets.priceAdmin]
+  ]) {
+    if (ethers.getAddress(admins[field]) !== ethers.getAddress(signer.address)) {
+      throw new Error(`${field} does not match the reviewed admin signer`);
+    }
+  }
+  const feed = resolveValue(manifest.oracle_configuration?.sequencer_uptime_feed, state);
+  requireAddress("oracle_configuration.sequencer_uptime_feed", feed);
+  const sequencerFeed = ethers.getAddress(feed);
+  const expectedArgs = {
+    "chio.anchor-registry": [],
+    "chio.escrow": [admins.registry_admin_address],
+    "chio.bond-vault": [admins.registry_admin_address],
+    "chio.price-resolver": [admins.price_admin_address, sequencerFeed]
+  };
+
+  const ids = Object.keys(OFFICIAL_CONTRACT_ARTIFACTS);
+  const rows = manifest.contracts;
+  const entries = contractPackage.contracts;
+  if (!Array.isArray(entries) || entries.length !== ids.length || !Array.isArray(rows)) {
+    throw new Error("expected the full contract family in both manifest and package");
+  }
+  // The local resume rehearsal appends an exact copy of its first reviewed
+  // row. Only that repeat may reuse a plan, including its salt and arguments.
+  const localRepeat = localDevnet &&
+    rows.length === ids.length + 1 &&
+    rows[0]?.contract_id === "chio.anchor-registry" &&
+    JSON.stringify(rows.at(-1)) === JSON.stringify(rows[0]);
+  if (rows.length !== ids.length && !localRepeat) {
+    throw new Error("reviewed manifest has an unexpected contract count");
+  }
+
+  const byId = new Map();
+  for (const id of ids) {
+    const contract = rows.find((row) => row?.contract_id === id);
+    const entry = entries.find((row) => row?.contract_id === id);
+    if (!contract || !entry) {
+      throw new Error(`missing required contract ${id} in manifest or package`);
+    }
+    const expected = expectedArgs[id];
+    const args = contract.constructor_args;
+    if (!Array.isArray(args) || args.length !== expected.length) {
+      throw new Error(`${id} constructor arguments do not match the reviewed configuration`);
+    }
+    const constructorArgs = args.map((arg, index) => {
+      const value = resolveValue(arg, state);
+      if (!ethers.isAddress(value) || ethers.getAddress(value) !== ethers.getAddress(expected[index])) {
+        throw new Error(`${id} constructor arguments do not match the reviewed configuration`);
+      }
+      return value;
+    });
+    byId.set(id, { artifact: verifiedContractArtifact(contract, entry), constructorArgs });
+  }
+  return { byId, sequencerFeed };
+}
+
 function deploymentReportSkeleton({ manifest, manifestHash, approval, approvalHash, environment }) {
   return {
     report_id: `chio.web3-deployment-promotion.${environment}.v1`,
@@ -1074,7 +1157,7 @@ async function main() {
   const dataSuffix = resolveDataSuffix(args);
 
   if (!manifestPath || !approvalPath || !outputDir) {
-    throw new Error("usage: node contracts/scripts/promote-deployment.mjs --manifest <path> --approval <path> --output-dir <path> [--local-devnet] [--rollback-on-failure] [--rpc-url <url>] [--deployer-key <hex>] [--registry-admin-key <hex>] [--operator-key <hex>] [--price-admin-key <hex>] [--assurance-unlock <reviewed-json>] [--base-builder-code <code>] [--data-suffix <hex>]");
+    throw new Error("usage: node contracts/scripts/promote-deployment.mjs --manifest <path> --approval <path> --output-dir <path> [--local-devnet] [--rollback-on-failure] [--rpc-url <url>] [--deployer-key <hex>] [--registry-admin-key <hex>] [--price-admin-key <hex>] [--assurance-unlock <reviewed-json>] [--base-builder-code <code>] [--data-suffix <hex>]");
   }
 
   ensureDir(outputDir);
@@ -1112,6 +1195,7 @@ async function main() {
       outcome: "pass",
       note: "Reviewed manifest hash, release id, deployment policy, and create2 salt namespace matched the approved promotion artifact."
     });
+    const admins = reviewedAdmins(manifest.operator_configuration);
     const state = {
       placeholders: {},
       contractAddresses: {},
@@ -1133,21 +1217,14 @@ async function main() {
         deployer: deployerSigner,
         admin: requireRoleSigner(
           "registry-admin",
-          manifest.operator_configuration?.registry_admin_address,
-          args,
-          provider,
-          deployerSigner
-        ),
-        operator: requireRoleSigner(
-          "operator",
-          manifest.operator_configuration?.operator_address,
+          admins.registry_admin_address,
           args,
           provider,
           deployerSigner
         ),
         priceAdmin: requireRoleSigner(
           "price-admin",
-          manifest.operator_configuration?.price_admin_address,
+          admins.price_admin_address,
           args,
           provider,
           deployerSigner
@@ -1199,9 +1276,11 @@ async function main() {
       rollbackPlan.notes.push("Snapshot captured after local dependencies and CREATE2 factory bootstrap.");
     }
 
-    for (const contract of manifest.contracts ?? []) {
-      const artifact = readArtifact(contract.artifact);
-      const constructorArgs = (contract.constructor_args ?? []).map((arg) => resolveValue(arg, state));
+    const { byId, sequencerFeed } = reviewedDeploymentInputs({
+      manifest, contractPackage, wallets, state, localDevnet
+    });
+    for (const contract of manifest.contracts) {
+      const { artifact, constructorArgs } = byId.get(contract.contract_id);
       const deployFactory = new ethers.ContractFactory(
         artifact.abi,
         artifact.bytecode,
@@ -1257,19 +1336,8 @@ async function main() {
     for (const plan of state.deploymentPlan) {
       const existingCode = await provider.getCode(plan.planned_address);
       if (existingCode && existingCode !== "0x") {
-        // CREATE2 binds the planned_address to (factory, salt, keccak(initcode)).
-        // We just computed initcode from the reviewed artifact + reviewed
-        // constructor args, so any code that lives at planned_address must be
-        // the deterministic constructor output of our exact initcode (modulo
-        // SHA-3 collision, which is cryptographically infeasible). Stale or
-        // out-of-band code therefore cannot land at the planned address with
-        // bytecode that disagrees with the reviewed artifact.
-        //
-        // When the artifact happens to expose deployedBytecode (toolchains
-        // sometimes do, sometimes do not), we keep a defense-in-depth check
-        // that compares its hash to the on-chain runtime hash. The check is a
-        // best-effort cross-validation, not the primary safety guarantee, and
-        // a missing deployedBytecode does NOT block idempotent promotion.
+        // A resumed deployment must pass the same runtime codehash checks
+        // as a fresh one before the runner can configure it.
         const runtimeCodehash = await verifyDeployedRuntimeCodehash({ provider, plan, contractPackage });
         deployedRuntimeCodehashes[plan.contract_id] = runtimeCodehash;
         deploymentTransactions[plan.contract_id] = {
@@ -1328,113 +1396,38 @@ async function main() {
       state.deploymentPlan.map((plan) => [plan.contract_id, plan.planned_address])
     );
 
-    const identityRegistryArtifact = readArtifact("contracts/artifacts/ChioIdentityRegistry.json");
-    const rootRegistryArtifact = readArtifact("contracts/artifacts/ChioRootRegistry.json");
-    const priceResolverArtifact = readArtifact("contracts/artifacts/ChioPriceResolver.json");
-    const escrowArtifact = readArtifact("contracts/artifacts/ChioEscrow.json");
-    const bondVaultArtifact = readArtifact("contracts/artifacts/ChioBondVault.json");
-
-    const identityRegistry = new ethers.Contract(
-      deployedContracts["chio.identity-registry"],
-      identityRegistryArtifact.abi,
-      wallets.admin
-    );
-    const rootRegistry = new ethers.Contract(
-      deployedContracts["chio.root-registry"],
-      rootRegistryArtifact.abi,
-      wallets.operator
-    );
     const priceResolver = new ethers.Contract(
       deployedContracts["chio.price-resolver"],
-      priceResolverArtifact.abi,
+      byId.get("chio.price-resolver").artifact.abi,
       wallets.priceAdmin
     );
     const escrow = new ethers.Contract(
       deployedContracts["chio.escrow"],
-      escrowArtifact.abi,
+      byId.get("chio.escrow").artifact.abi,
       wallets.admin
     );
     const bondVault = new ethers.Contract(
       deployedContracts["chio.bond-vault"],
-      bondVaultArtifact.abi,
+      byId.get("chio.bond-vault").artifact.abi,
       wallets.admin
     );
-    const rootIdentityRegistry = ethers.getAddress(await rootRegistry.identityRegistry());
-    if (ethers.getAddress(await escrow.identityRegistry()) !== rootIdentityRegistry) {
-      throw new Error("escrow identity registry must match root registry identity registry");
+    for (const [name, instance, signer] of [
+      ["escrow", escrow, wallets.admin],
+      ["bond vault", bondVault, wallets.admin],
+      ["price resolver", priceResolver, wallets.priceAdmin]
+    ]) {
+      if (ethers.getAddress(await instance.admin()) !== ethers.getAddress(signer.address)) {
+        throw new Error(`${name} admin does not match its reviewed signer`);
+      }
     }
-    if (ethers.getAddress(await bondVault.identityRegistry()) !== rootIdentityRegistry) {
-      throw new Error("bond vault identity registry must match root registry identity registry");
+    if (ethers.getAddress(await priceResolver.sequencerFeed()) !== sequencerFeed) {
+      throw new Error("price resolver sequencer feed does not match the reviewed manifest");
     }
     const rawSettlementTokenAddress = resolveValue(manifest.settlement_token?.address, state);
     if (!rawSettlementTokenAddress) {
       throw new Error("manifest settlement_token.address is required");
     }
     const settlementTokenAddress = ethers.getAddress(rawSettlementTokenAddress);
-
-    const operatorConfig = manifest.operator_configuration ?? {};
-    const expectedEdKeyHash = reviewedOperatorKeyHash(operatorConfig);
-    const expectedSettlementKey = ethers.getAddress(operatorConfig.operator_address);
-    const existingOperator = await identityRegistry.getOperator(operatorConfig.operator_address);
-    let operatorTx = null;
-    if (existingOperator.active) {
-      // Active record on chain: verify the bound key material matches the
-      // reviewed manifest before treating registration as idempotent. If the
-      // edKeyHash or settlement key disagree, refuse rather than implicitly
-      // accept stale or unrelated identity bindings (which would later break
-      // root publication and other key-bound flows).
-      const onChainEdKeyHash = existingOperator.edKeyHash.toLowerCase();
-      const onChainSettlement = ethers.getAddress(existingOperator.settlementKey);
-      if (
-        onChainEdKeyHash !== expectedEdKeyHash.toLowerCase() ||
-        onChainSettlement !== expectedSettlementKey
-      ) {
-        throw new Error(
-          `operator ${operatorConfig.operator_address} is already registered with mismatched key material ` +
-            `(on-chain edKeyHash=${existingOperator.edKeyHash}, settlementKey=${onChainSettlement}; ` +
-            `manifest expects edKeyHash=${expectedEdKeyHash}, settlementKey=${expectedSettlementKey}). ` +
-            `Refusing to skip registerOperator.`
-        );
-      }
-    } else {
-      const bindingProof = await operatorBindingSignature(
-        network.chainId,
-        await identityRegistry.getAddress(),
-        wallets.admin.privateKey,
-        operatorConfig.operator_address,
-        expectedEdKeyHash,
-        operatorConfig.operator_address
-      );
-      operatorTx = await sendContractCall(
-        identityRegistry,
-        "registerOperator",
-        [
-          operatorConfig.operator_address,
-          expectedEdKeyHash,
-          operatorConfig.operator_address,
-          bindingProof
-        ],
-        null
-      );
-      await operatorTx.wait();
-    }
-
-    const latestBlock = await provider.getBlock("latest");
-    const delegateExpiry = BigInt(Number(latestBlock.timestamp) + (operatorConfig.delegate_expiry_seconds ?? DEFAULT_EXPIRY_SECONDS));
-    const delegateAlreadyRegistered = await rootRegistry.isAuthorizedPublisher(
-      operatorConfig.operator_address,
-      operatorConfig.delegate_address
-    );
-    let delegateTx = null;
-    if (!delegateAlreadyRegistered) {
-      delegateTx = await sendContractCall(
-        rootRegistry,
-        "registerDelegate",
-        [operatorConfig.delegate_address, delegateExpiry],
-        null
-      );
-      await delegateTx.wait();
-    }
 
     const feedTransactions = [];
     for (const feed of manifest.oracle_configuration?.feeds ?? []) {
@@ -1484,7 +1477,7 @@ async function main() {
     report.checks.push({
       id: "deployment.post_config",
       outcome: "pass",
-      note: "Operator binding, delegate registration, token allowlisting, and oracle feed configuration were applied from the reviewed manifest and chain config."
+      note: "Verified the three contract admins and sequencer feed before applying the reviewed token allowlist and oracle feed configuration."
     });
 
     const deploymentRecord = {
@@ -1509,12 +1502,6 @@ async function main() {
       deployed_runtime_codehashes: deployedRuntimeCodehashes,
       deployment_transactions: deploymentTransactions,
       configuration_transactions: {
-        operator_registration: operatorTx
-          ? { tx_hash: operatorTx.hash, status: "submitted" }
-          : { tx_hash: null, status: "already_registered" },
-        delegate_registration: delegateTx
-          ? { tx_hash: delegateTx.hash, status: "submitted" }
-          : { tx_hash: null, status: "already_registered" },
         feed_registrations: feedTransactions,
         token_allowlist: {
           settlement_token: settlementTokenAddress,
