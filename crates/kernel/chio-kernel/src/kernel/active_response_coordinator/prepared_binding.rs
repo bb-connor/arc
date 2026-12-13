@@ -2,6 +2,9 @@
 use super::*;
 use std::sync::Arc;
 
+mod original;
+pub use original::OriginalActiveResponseAuthority;
+
 impl ChioKernel {
     /// Authenticate the exact prepared request before using a live denial to
     /// mutate its durable operation or dispatch fence. Historical verification
@@ -123,7 +126,7 @@ impl ChioKernel {
                 }
                 let deadline_unix_ms = verified
                     .body()
-                    .proposal_deadline
+                    .proposal_deadline()
                     .checked_mul(1_000)
                     .ok_or_else(|| {
                         active_response_internal(
@@ -185,6 +188,35 @@ impl ChioKernel {
             return Ok(());
         }
         Err(denial)
+    }
+}
+
+#[cfg(test)]
+mod fresh_execution_tests;
+
+fn require_fresh_execution_window(
+    authorized_at_unix_ms: u64,
+    expires_at_unix_ms: u64,
+    now_unix_ms: u64,
+) -> Result<(), KernelError> {
+    if now_unix_ms < authorized_at_unix_ms || now_unix_ms >= expires_at_unix_ms {
+        return Err(active_response_denied(
+            "fresh active-response authorization is outside its execution window",
+        ));
+    }
+    Ok(())
+}
+
+impl ChioKernel {
+    fn fresh_execution_authority(
+        &self,
+        authorized_at_unix_ms: u64,
+        expires_at_unix_ms: u64,
+    ) -> Result<(Arc<KernelAuthoritySnapshot>, u64), KernelError> {
+        let live = self.authority_snapshot();
+        let now = self.read_authority_time()?.get();
+        require_fresh_execution_window(authorized_at_unix_ms, expires_at_unix_ms, now)?;
+        Ok((live, now))
     }
 }
 
@@ -264,6 +296,137 @@ impl FreshSelection<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// Both callers hold the installed executor gate and have checked the
+    /// exact durable state. The original selection authenticates history only.
+    fn recheck_live(
+        &self,
+        uncommitted: Option<&GovernedActiveResponseReservation>,
+    ) -> Result<(), KernelError> {
+        let kernel = self.kernel;
+        let binding = self.binding()?;
+        let authorized_at = self.verified.authorized_at_unix_ms;
+        let observed_at = kernel.read_authority_time()?.get();
+        let authenticated_expiry = kernel.verify_active_response_prepared_request_binding_at(
+            &self.original,
+            self.request,
+            &binding,
+            observed_at,
+        )?;
+        // Governed intent expires at the plan's whole-second projection.
+        // Include that cutoff even when the plan has fractional seconds.
+        let plan_expiry = self.request.response_plan().expires_at_unix_ms;
+        let expires_at = authenticated_expiry.min(plan_expiry - plan_expiry % 1_000);
+        let compensate = |error: &KernelError| -> Result<(), KernelError> {
+            if let Some(reservation) = uncommitted {
+                kernel
+                    .compensate_active_response_before_dispatch(reservation, &error.to_string())?;
+            }
+            Ok(())
+        };
+        let (live, now) = match kernel.fresh_execution_authority(authorized_at, expires_at) {
+            Ok(sample) => sample,
+            Err(error) => {
+                // Store failures and clock regressions are never definitive
+                // denials. Only an authenticated expired window is terminal.
+                if observed_at >= authenticated_expiry
+                    && matches!(&error, KernelError::GovernedTransactionDenied(_))
+                {
+                    compensate(&error)?;
+                }
+                return Err(error);
+            }
+        };
+        let checked = match kernel.verify_active_response_admission_with_authorized_at(
+            &live,
+            self.request,
+            now,
+            authorized_at,
+        ) {
+            Ok(VerifiedActiveResponseAdmission::Governed(checked)) => checked,
+            Ok(VerifiedActiveResponseAdmission::Automatic(_)) => {
+                let error = active_response_denied("fresh governed response changed approval mode");
+                compensate(&error)?;
+                return Err(error);
+            }
+            Err(error) => {
+                if matches!(
+                    &error,
+                    KernelError::CapabilityRevoked(_) | KernelError::DelegationChainRevoked(_)
+                ) {
+                    compensate(&error)?;
+                }
+                return Err(error);
+            }
+        };
+        let ActiveResponseExecutionApproval::Governed {
+            admission_operation_id,
+            admission_operation_version,
+            approval_set_hash,
+        } = self.execution.approval()
+        else {
+            return Err(active_response_denied(
+                "fresh governed execution lost its approval",
+            ));
+        };
+        // Live verification checks issuer lifecycle, revocation, principal,
+        // executor subject, grants, proposal and every token at the current time.
+        if checked.operation != self.verified.operation
+            || checked.authorized_at_unix_ms != authorized_at
+            || checked.approval_set != self.verified.approval_set
+            || checked.policy_decision_hash != self.verified.policy_decision_hash
+            || checked.admission_artifact_fingerprint
+                != self.verified.admission_artifact_fingerprint
+            || admission_operation_id.as_str() != checked.operation.operation_id()
+            || *admission_operation_version
+                != active_response_dispatch_operation_version(&checked.operation)?
+            || approval_set_hash.as_str() != checked.approval_set.approval_set_hash()
+            || self.execution.origin() != crate::ActiveResponseExecutionOrigin::Fresh
+            || self.execution.response_plan() != self.request.response_plan()
+            || self.execution.expires_at_unix_ms() != plan_expiry
+            || self.execution.authorized_at_unix_ms() != authorized_at
+            || self.execution.admission_artifact_fingerprint()
+                != checked.admission_artifact_fingerprint
+            || self.execution.policy_decision_hash() != checked.policy_decision_hash.as_str()
+            || kernel.active_response_executor_identity()? != *self.execution.executor_authority()
+        {
+            let error = active_response_denied("fresh active-response authorization changed");
+            compensate(&error)?;
+            return Err(error);
+        }
+        // Resolver and readiness callbacks can wait. Recheck the shortest
+        // authenticated deadline before handing off to commitment or execution.
+        require_fresh_execution_window(now, expires_at, kernel.read_authority_time()?.get())
+    }
+
+    /// Called only while the executor gate is held. Readback confirms the
+    /// classified results but can never stand in for a successful transition.
+    fn commit_reserved(
+        &self,
+        reserved: &AdmissionOperation,
+        created: &ApprovalReservation,
+        uncommitted: Option<&GovernedActiveResponseReservation>,
+    ) -> Result<(AdmissionOperation, ApprovalReservation), KernelError> {
+        self.check_state(reserved, created, ReplayReservationState::Reserved)?;
+        self.recheck_live(uncommitted)?;
+        let id = reserved.operation_id();
+        let set = &self.verified.approval_set;
+        let outcome = self
+            .approvals
+            .commit_approval_reservation(id, set)
+            .map_err(|error| {
+                active_response_internal(format!("fresh approval commit failed: {error}"))
+            })?;
+        let applied = require_fresh_approval_commit(outcome, id, set)?;
+        self.check_state(reserved, &applied, ReplayReservationState::Committed)?;
+        let committed = self.kernel.apply_fresh_transition(
+            reserved,
+            AdmissionOperationState::DispatchCommitted,
+            AdmissionDispatchState::Committed,
+        )?;
+        self.check_state(&committed, &applied, ReplayReservationState::Committed)?;
+        Ok((committed, applied))
     }
 
     fn binding(&self) -> Result<PreparedActiveResponseDispatchBinding, KernelError> {
@@ -442,12 +605,14 @@ impl ChioKernel {
         request: &ActiveResponseAdmissionRequest,
         fresh: FreshActiveResponsePreparation<'a>,
     ) -> Result<FreshActiveResponseCommit<'a>, KernelError> {
+        fresh
+            .original_authority()
+            .require_binding(self, request, &fresh.selection.binding()?)?;
         let FreshActiveResponsePreparation {
             selection,
             reserved,
             created,
         } = fresh;
-        selection.require_owner(self, request)?;
         self.require_governed_active_response_plans_enabled()?;
         self.validate_active_response_coordinator_profiles()?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
@@ -456,54 +621,7 @@ impl ChioKernel {
         let _gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
-        let now = self.read_authority_time()?.get();
-        let binding = selection.binding()?;
-        self.verify_active_response_prepared_request_binding_at(
-            &selection.original,
-            request,
-            &binding,
-            now,
-        )?;
-        let VerifiedActiveResponseAdmission::Governed(checked) = self
-            .verify_active_response_admission_with_authorized_at(
-                &selection.original,
-                request,
-                now,
-                selection.verified.authorized_at_unix_ms,
-            )?
-        else {
-            return Err(active_response_denied(
-                "fresh governed response changed approval mode",
-            ));
-        };
-        if checked.operation != selection.verified.operation
-            || checked.authorized_at_unix_ms != selection.verified.authorized_at_unix_ms
-            || checked.approval_set != selection.verified.approval_set
-            || checked.policy_decision_hash != selection.verified.policy_decision_hash
-            || checked.admission_artifact_fingerprint
-                != selection.verified.admission_artifact_fingerprint
-        {
-            return Err(active_response_denied(
-                "fresh active-response authorization changed",
-            ));
-        }
-        selection.check_state(&reserved, &created, ReplayReservationState::Reserved)?;
-        let id = reserved.operation_id();
-        let set = &selection.verified.approval_set;
-        let outcome = selection
-            .approvals
-            .commit_approval_reservation(id, set)
-            .map_err(|error| {
-                active_response_internal(format!("fresh approval commit failed: {error}"))
-            })?;
-        let applied = require_fresh_approval_commit(outcome, id, set)?;
-        selection.check_state(&reserved, &applied, ReplayReservationState::Committed)?;
-        let committed = self.apply_fresh_transition(
-            &reserved,
-            AdmissionOperationState::DispatchCommitted,
-            AdmissionDispatchState::Committed,
-        )?;
-        selection.check_state(&committed, &applied, ReplayReservationState::Committed)?;
+        let (committed, applied) = selection.commit_reserved(&reserved, &created, None)?;
         Ok(FreshActiveResponseCommit {
             selection,
             committed,
@@ -516,12 +634,14 @@ impl ChioKernel {
         request: &ActiveResponseAdmissionRequest,
         fresh: FreshActiveResponseCommit<'_>,
     ) -> Result<ActiveResponseExecutionEvidence, KernelError> {
+        fresh
+            .original_authority()
+            .require_binding(self, request, &fresh.selection.binding()?)?;
         let FreshActiveResponseCommit {
             selection,
             committed,
             applied,
         } = fresh;
-        selection.require_owner(self, request)?;
         self.require_governed_active_response_plans_enabled()?;
         self.validate_active_response_coordinator_profiles()?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
@@ -530,12 +650,19 @@ impl ChioKernel {
         let _gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
-        selection.check_state(&committed, &applied, ReplayReservationState::Committed)?;
         let permit = ActiveResponseDispatchPermit {
             operation: committed,
             recovery: false,
         };
-        let evidence = self.execute_active_response_with_authority(&selection.execution)?;
+        let evidence =
+            self.execute_active_response_after_readiness(&selection.execution, || {
+                selection.check_state(
+                    &permit.operation,
+                    &applied,
+                    ReplayReservationState::Committed,
+                )?;
+                selection.recheck_live(None)
+            })?;
         self.complete_active_response_dispatch(&permit, &selection.execution, &evidence)?;
         Ok(evidence)
     }

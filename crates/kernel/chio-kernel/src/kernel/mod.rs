@@ -73,7 +73,8 @@ pub use active_response_committed_recovery::{
 };
 pub use active_response_coordinator::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit,
-    GovernedActiveResponseReservation, PreparedActiveResponseAdmission,
+    GovernedActiveResponseReservation, OriginalActiveResponseAuthority,
+    PreparedActiveResponseAdmission,
 };
 pub(crate) use active_response_executor::ActiveResponseExecutionRequestParts;
 pub use active_response_executor::{
