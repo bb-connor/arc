@@ -246,6 +246,8 @@ impl FaultAdmission {
             snapshot: &self.snapshot,
             tenant,
             verified: &self.verified,
+            security_context: None,
+            session_id: None,
             parent: None,
             request,
             matched_grant_index: self.grant_index,

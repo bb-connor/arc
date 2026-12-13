@@ -156,6 +156,7 @@ impl PostEffectInputs<'_> {
 
 pub(in crate::kernel) struct PreparedPostEffect {
     ordinary: Option<OrdinarySelection>,
+    pub(super) cancellation: Option<super::cancellation::Reservation>,
     native_allow: NativeAllowCustody,
     pub(super) original: RecoveryBinding,
     pub(super) binding: DischargeBinding,
@@ -169,6 +170,8 @@ pub(in crate::kernel) struct PostEffectPreparation<'a> {
     pub tenant: ReceiptTenant<'a>,
     pub verified: &'a chio_kernel_core::VerifiedCapability,
     pub parent: Option<&'a OperationContext>,
+    pub security_context: Option<&'a SecurityInvocationContext>,
+    pub session_id: Option<&'a crate::SessionId>,
     pub request: &'a ToolCallRequest,
     pub matched_grant_index: usize,
     pub budget: &'a PreExecutionBudgetMutation,
@@ -237,6 +240,7 @@ impl ChioKernel {
         if input.admission.is_some() {
             return Ok(PreparedPostEffect {
                 ordinary: None,
+                cancellation: None,
                 original,
                 native_allow: NativeAllowCustody::Held { _original: None },
                 binding,
@@ -290,6 +294,14 @@ impl ChioKernel {
             validated.and_then(|admission| admission.verified_payee_binding.as_ref()),
             crate::receipt_support::ReceiptApprovalEvidence::Authenticated(proof.as_ref()),
         )?;
+        // Retain the projection made by validated request handling, before
+        // merging the independent runtime and envelope metadata.
+        let governed_request = request_metadata
+            .as_ref()
+            .and_then(|metadata| {
+                metadata.get(chio_core_types::receipt::metadata::GOVERNED_TRANSACTION_METADATA_KEY)
+            })
+            .cloned();
         let canonical_content = b"null".to_vec();
         let signer = original.key().id();
         let mut body = self.with_pre_invocation_guard_output(input.evidence, || {
@@ -327,6 +339,14 @@ impl ChioKernel {
             ));
         }
         body.evidence = input.evidence.evidence.clone();
+        let cancellation = super::cancellation::Reservation::prepare(
+            self,
+            &input,
+            &binding,
+            tenant_id.as_deref(),
+            governed_request.as_ref(),
+            &body,
+        )?;
         let bytes = chio_core::canonical::canonical_json_bytes(&body)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
             .len()
@@ -340,6 +360,7 @@ impl ChioKernel {
         let slot = self.acquire_post_effect_evidence_slot(bytes)?;
         Ok(PreparedPostEffect {
             ordinary: Some(selection),
+            cancellation: Some(cancellation),
             original,
             native_allow: NativeAllowCustody::Open,
             binding,

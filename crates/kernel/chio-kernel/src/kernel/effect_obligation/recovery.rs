@@ -57,6 +57,7 @@ pub(in crate::kernel) enum PendingChildReceipt {
 /// Immutable verification evidence from one evaluation. The queue retains
 /// the original public selection without signing or restart authority.
 pub(in crate::kernel) struct RecoveryBinding {
+    pub(super) cancellation: Option<super::cancellation::ArmedCancellation>,
     key: PublicKey,
     subject: KeyId,
     tenant_id: Option<String>,
@@ -106,6 +107,7 @@ impl RecoveryBinding {
             return Err(Self::mismatch());
         }
         Ok(Self {
+            cancellation: None,
             key,
             subject: verified.subject(),
             tenant_id,
@@ -376,6 +378,7 @@ impl Drop for WorkerExit {
 }
 
 pub(super) struct EvidenceRecoveryResources {
+    pub(super) cancellations: super::cancellation::CancellationAuthorities,
     pub clock: Arc<dyn Clock>,
     pub store: Option<Arc<dyn ReceiptStore>>,
     pub log: Arc<Mutex<ReceiptLog>>,
@@ -439,7 +442,10 @@ impl EvidenceRecovery {
                 _ => false,
             }
         }
-        Arc::ptr_eq(&self.resources.trace_sequence, &next.trace_sequence)
+        self.resources
+            .cancellations
+            .same_source(&next.cancellations)
+            && Arc::ptr_eq(&self.resources.trace_sequence, &next.trace_sequence)
             && same(&self.resources.store, &next.store)
             && same(&self.resources.trace_observer, &next.trace_observer)
             && self.resources.append_budget == next.append_budget
@@ -633,11 +639,15 @@ impl EvidenceRecoveryResources {
                 {
                     return Err(RecoveryBinding::mismatch());
                 }
-                // A verification binding cannot sign. Keep the reservation
-                // and original bytes with the existing bounded retry owner.
-                return Err(KernelError::ReceiptSigningFailed(
-                    "post-effect fault requires the original admission signing authority".into(),
-                ));
+                let now = self.clock.read()?.unix_millis().get();
+                let receipt = self.cancellations.sign(original, fault, now)?;
+                // Retain the exact signature before any further verification,
+                // clock, storage or projection can fail. A retry cannot issue
+                // another cancellation for this admission.
+                record.evidence = PendingPostEffectEvidence::Signed {
+                    receipt: receipt.clone(),
+                };
+                receipt
             }
         };
         original.verify_receipt(&receipt)?;
@@ -655,11 +665,8 @@ impl EvidenceRecoveryResources {
             sha256: sha256_hex(&canonical),
             key: original.key().clone(),
         };
-        // Keep the exact signed receipt across an ambiguous append. A retry may
-        // reuse it only after a completed barrier proves it absent.
-        record.evidence = PendingPostEffectEvidence::Signed {
-            receipt: receipt.clone(),
-        };
+        // The same signed bytes are reusable only after a completed barrier
+        // proves the previous submission absent.
         if let Some(store) = self.store.as_ref() {
             record.submitted = Some(identity);
             if let Some(observation) = observation {

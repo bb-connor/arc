@@ -351,8 +351,9 @@ fn fingerprint(
             !t.as_u64()
                 .is_some_and(|ms| ms >= started_at_ms && ms / 1_000 <= body.timestamp)
         })
-        || (step == "drop" && (code != "CHIO-KERNEL-POST-EFFECT-DROP" || !prior.is_null()))
-        || (preparing && (step != "drop" || fields.len() != 3))
+        || ((step == "drop") != (code == "CHIO-KERNEL-POST-EFFECT-DROP"))
+        || (step == "drop" && (!prior.is_null() || fields.len() != 3))
+        || (preparing && step != "drop")
     {
         return Err(refuse());
     }

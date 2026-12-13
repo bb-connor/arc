@@ -593,3 +593,37 @@ fn cancellation_retains_only_the_original_governed_projection() -> TestResult {
     assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[test]
+fn an_observed_append_failure_can_replace_the_reserved_drop_facts() -> TestResult {
+    let f = Fixture::new()?;
+    let mut body = f.template()?;
+    let admission = f.admit(&body)?;
+    let prior = sha256_hex(b"receipt originally submitted");
+    replace(
+        &mut body,
+        "/chio_runtime/post_effect_fault",
+        json!({
+            "step":"append","code":"CHIO-KERNEL-RECEIPT-APPEND",
+            "original_receipt_id":prior,
+        }),
+    )?;
+    // Only the dispatch owner can make this transition after preparation.
+    assert_eq!(
+        NativeCancellationAdmission::from_native_match(f.binding(), f.selected(TOOL)?, &body,)
+            .err(),
+        Some(AdmissionMismatch)
+    );
+    body.timestamp = START + 1;
+    let expected = prepare_receipt_body_for_signing(body.clone())?;
+    let signed = f
+        .sign(&admission, body, NULL)
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(signed.verify_signature_for_subject(&f.pin, &f.subject)?);
+    assert_eq!(
+        canonical_json_bytes(&signed.body())?,
+        canonical_json_bytes(&expected)?
+    );
+    assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}

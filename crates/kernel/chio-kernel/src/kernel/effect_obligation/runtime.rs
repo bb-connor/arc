@@ -78,8 +78,7 @@ impl ChioKernel {
     ) -> Result<EvidenceSlot, KernelError> {
         let resources = EvidenceRecoveryResources {
             clock: self.authority_clock(),
-            // Each retained record carries its own original verification
-            // binding. Recovery workers have no signing capability.
+            cancellations: super::cancellation::CancellationAuthorities::new(&self.authorities),
             store: self.receipt_store.clone(),
             log: Arc::clone(&self.receipt_log),
             child_log: Arc::clone(&self.child_receipt_log),

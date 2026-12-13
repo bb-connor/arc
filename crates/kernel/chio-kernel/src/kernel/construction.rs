@@ -388,7 +388,7 @@ impl ChioKernel {
         let mut kernel = Self {
             clock: clock.clone(),
             clock_fence: Arc::new(Mutex::new(chio_security_types::clock::ClockFence::default())),
-            authorities: ArcSwap::from_pointee(snapshot),
+            authorities: Arc::new(ArcSwap::from_pointee(snapshot)),
             config: kernel_struct::KernelRuntimeConfig {
                 max_delegation_depth: config.max_delegation_depth,
                 policy_hash: config.policy_hash,

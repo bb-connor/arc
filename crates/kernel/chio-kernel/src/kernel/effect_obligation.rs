@@ -7,6 +7,7 @@ use crate::kernel::admission_coordinator::{DurableToolReturn, DurableToolReturnC
 use crate::kernel::credential_reservation::DispatchCredentialReservation;
 use crate::kernel::responses::{PrepareToolOutputCostContext, PreparedResponse};
 
+pub(super) mod cancellation;
 pub(super) mod evidence;
 mod post_effect;
 mod preparation;
@@ -255,6 +256,7 @@ impl<'a> PostEffectObligation<'a> {
         kernel: &'a ChioKernel,
         mut inputs: PostEffectInputs<'a>,
     ) -> Self {
+        inputs.arm_cancellation(kernel);
         if let Some(outcome) = inputs.security_outcome.as_mut() {
             outcome.mark_dispatch_started();
         }
@@ -536,15 +538,24 @@ impl<'a> PostEffectObligation<'a> {
                     "original_receipt_id": original.as_ref().map(|identity| identity.id.as_str()) } }
             })),
         );
+        let mut observed_at = None;
         if original.is_none() && parts.children.is_empty() {
             if let Ok(now) = self.kernel.read_authority_time() {
                 fault.body.timestamp = now.as_secs();
                 fault.observe_fault_timestamp(now.get());
+                observed_at = Some(now.get());
             }
         }
-        // A verified cancellation cannot consume an Allow permit or use
-        // subjectless signing. Keep the fault and any uncertain append under
-        // their existing evidence reservation until recovery can resolve them.
+        if let Some(armed) = parts.inputs.prepared.original.cancellation.as_mut() {
+            armed.observe_failure(
+                step,
+                &code,
+                original.as_ref().map(|prior| prior.id.as_str()),
+                observed_at,
+            );
+        }
+        // Resolve any uncertain append under the existing reservation before
+        // attempting a cancellation. Drop itself never invokes the signer.
         self.buffer(original, source)
     }
 

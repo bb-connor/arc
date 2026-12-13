@@ -1658,6 +1658,8 @@ impl ChioKernel {
                 snapshot: authority.snapshot,
                 verified: &dispatch_verified,
                 tenant: authority.tenant,
+                security_context,
+                session_id: Some(&parent_context.session_id),
                 parent: Some(parent_context),
                 request,
                 matched_grant_index,

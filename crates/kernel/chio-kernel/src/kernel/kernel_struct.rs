@@ -515,7 +515,7 @@ pub struct ChioKernel {
     pub(super) clock: Arc<dyn chio_security_types::clock::Clock>,
     pub(super) clock_fence: Arc<Mutex<chio_security_types::clock::ClockFence>>,
     pub(super) config: KernelRuntimeConfig,
-    pub(super) authorities: ArcSwap<KernelAuthoritySnapshot>,
+    pub(super) authorities: Arc<ArcSwap<KernelAuthoritySnapshot>>,
     pub(super) durable_admission_mode: crate::admission_operation::DurableAdmissionMode,
     pub(super) durable_admission_runtime: Option<DurableAdmissionRuntime>,
     #[cfg(feature = "admission-test-support")]

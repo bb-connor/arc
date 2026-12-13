@@ -104,6 +104,8 @@ pub(super) fn drop_owned_post_effect(
         let prepared = kernel.prepare_post_effect(PostEffectPreparation {
             snapshot,
             verified: &verified,
+            security_context: None,
+            session_id: None,
             tenant: crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             parent: None,
             request,
