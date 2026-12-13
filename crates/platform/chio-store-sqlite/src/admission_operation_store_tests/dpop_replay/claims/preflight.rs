@@ -122,7 +122,10 @@ fn real_nonce_preflight_requires_fresh_claim_but_recovers_and_cleans_expired_his
             history[0].disposition,
             DpopReplayClaimDisposition::ReleasedBeforeDispatch
         );
-        verify_admission_operation_invariants(&*fixture.store.connection()?)?;
+        verify_admission_operation_invariants(
+            &*fixture.store.connection()?,
+            fixture.store.original_authorities(),
+        )?;
     }
     Ok(())
 }

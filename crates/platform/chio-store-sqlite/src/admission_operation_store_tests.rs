@@ -1,6 +1,8 @@
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::crypto::{sha256_hex, Keypair};
@@ -17,13 +19,14 @@ use chio_core::economic_continuity::{
     CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
 };
 use chio_kernel::admission_operation::{
-    qualified_lease, AdmissionAttachment, AdmissionBeginResult, AdmissionDigest,
-    AdmissionIdentifier, AdmissionIncident, AdmissionOperationBindingInputV1,
-    AdmissionOperationBindingV1, AdmissionOperationCommand, AdmissionOperationKind,
-    AdmissionOperationState, AdmissionOperationStore, AdmissionOperationStoreError,
-    AdmissionOperationV1, AdmissionParticipantRequirements, AdmissionProjectionContext,
-    AdmissionRecoveryLease, AdmissionRequestBindingV1, AdmissionTerminalProjection,
-    AdmissionTerminalReplay, AuthenticatedRequestNamespace, ClaimedTransition,
+    execution_nonce_coordinator_id, qualified_lease, AdmissionAttachment, AdmissionAuthorityUse,
+    AdmissionBeginResult, AdmissionDigest, AdmissionIdentifier, AdmissionIncident,
+    AdmissionOperationBindingInputV1, AdmissionOperationBindingV1, AdmissionOperationCommand,
+    AdmissionOperationKind, AdmissionOperationState, AdmissionOperationStore,
+    AdmissionOperationStoreError, AdmissionOperationV1, AdmissionParticipantRequirements,
+    AdmissionProjectionContext, AdmissionRecoveryLease, AdmissionRequestBindingV1,
+    AdmissionTerminalProjection, AdmissionTerminalReplay, AuthenticatedRequestNamespace,
+    ClaimedTransition, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
     ProviderAttemptBindingV1, QualifiedAdmissionOperationStoreExt, QualifiedAdmissionTransitionExt,
     RecoveryClaimRequest, SideEffectClass, SignedAdmissionTerminalProjectionV1,
     UntrustedAdmissionRecoveryClaim,
@@ -113,6 +116,142 @@ struct Fixture {
     store: SqliteAdmissionOperationStore,
     fence: StoreMutationFence,
     _clock: Option<ClockScope>,
+}
+
+/// Enrol only independently prepared operations, before begin. The provider
+/// cannot learn an original selection by loading a database row or envelope.
+struct AnchoredOriginals {
+    signer: Keypair,
+    dispatch: Arc<Keypair>,
+    snapshot: Arc<chio_kernel::KernelAuthoritySnapshot>,
+    bindings: Mutex<Vec<AdmissionOperationBindingV1>>,
+    fresh: AtomicBool,
+}
+
+impl OriginalAdmissionAuthorities for AnchoredOriginals {
+    fn resolve(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
+        if usage == AdmissionAuthorityUse::Fresh && !self.fresh.load(Ordering::SeqCst) {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        let bindings = self
+            .bindings
+            .lock()
+            .map_err(|_| AdmissionOperationStoreError::Fenced)?;
+        let original = bindings
+            .iter()
+            .find(|original| *original == binding)
+            .ok_or(AdmissionOperationStoreError::Fenced)?;
+        OriginalAdmissionAuthority::for_test(original, self.snapshot.clone(), usage)
+    }
+}
+
+impl AnchoredOriginals {
+    fn enroll(&self, prepared: &AdmissionOperationV1) -> AnchoredTestResult<()> {
+        let mut bindings = self
+            .bindings
+            .lock()
+            .map_err(|_| "test custody is unavailable")?;
+        if bindings
+            .iter()
+            .any(|binding| binding.operation_id() == prepared.binding().operation_id())
+        {
+            return Err("duplicate original operation".into());
+        }
+        bindings.push(prepared.binding().clone());
+        Ok(())
+    }
+
+    fn finalizing_operation(
+        &self,
+        fixture: &Fixture,
+        request_id: &str,
+        capability_id: &str,
+        begun_at: u64,
+    ) -> AnchoredTestResult<AdmissionOperationV1> {
+        let operation = prepared_operation(
+            &fixture.fence,
+            AdmissionOperationKind::ToolDispatch,
+            request_id,
+            capability_id,
+        );
+        self.enroll(&operation)?;
+        let claimant = execution_nonce_coordinator_id(self.snapshot.dispatch_key())?;
+        Ok(finalize_prepared_tool_operation(
+            fixture,
+            operation,
+            begun_at,
+            claimant.as_str(),
+        ))
+    }
+
+    fn unknown_projection(
+        &self,
+        fixture: &Fixture,
+        operation: &AdmissionOperationV1,
+        incident_id: &str,
+        incident_digest: char,
+        at: u64,
+    ) -> AnchoredTestResult<AdmissionTerminalProjection> {
+        let authority = self.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+        let claimant = execution_nonce_coordinator_id(authority.dispatch_key())?;
+        let lease = claim(fixture, operation, claimant.as_str(), at);
+        anchored_terminal::original_unknown_projection(
+            operation,
+            &lease,
+            incident_id,
+            incident_digest,
+            at,
+            &self.signer,
+            &authority,
+        )
+    }
+}
+
+fn anchored_fixture() -> AnchoredTestResult<(Fixture, Arc<AnchoredOriginals>)> {
+    let signer = Keypair::generate();
+    let dispatch = Arc::new(Keypair::generate());
+    let originals = Arc::new(AnchoredOriginals {
+        snapshot: terminal_receipts::original_snapshot(&signer, dispatch.clone())?,
+        signer,
+        dispatch,
+        bindings: Mutex::default(),
+        fresh: AtomicBool::new(true),
+    });
+    let clock = fixed_clock();
+    let temp = tempfile::tempdir()?;
+    secure_directory(temp.path());
+    let database = temp.path().join("authority.db");
+    let lock_root = temp.path().join("locks");
+    create_lock_root(&lock_root);
+    SqliteAuthorityStore::provision_with_original_authorities(
+        &database,
+        &lock_root,
+        originals.as_ref(),
+    )?;
+    let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals.clone(),
+    )?;
+    let fence = authority.mutation_fence();
+    let store = authority.admission_operation_store();
+    Ok((
+        Fixture {
+            _temp: temp,
+            database,
+            lock_root,
+            authority,
+            store,
+            fence,
+            _clock: Some(clock),
+        },
+        originals,
+    ))
 }
 
 fn fixture() -> Fixture {
@@ -322,18 +461,12 @@ fn command(
     .expect("command")
 }
 
-fn finalizing_tool_operation(
+fn finalize_prepared_tool_operation(
     fixture: &Fixture,
-    request_id: &str,
-    capability_id: &str,
+    mut operation: AdmissionOperationV1,
     begun_at: u64,
+    claimant: &str,
 ) -> AdmissionOperationV1 {
-    let mut operation = prepared_operation(
-        &fixture.fence,
-        AdmissionOperationKind::ToolDispatch,
-        request_id,
-        capability_id,
-    );
     fixture
         .store
         .begin(&operation, &fixture.fence, begun_at)
@@ -366,7 +499,7 @@ fn finalizing_tool_operation(
     ];
     for (index, (next_state, attachments)) in transitions.into_iter().enumerate() {
         let at = begun_at + 1 + u64::try_from(index).expect("transition index") * 2;
-        let recovery = claim(fixture, &operation, "projection-worker", at);
+        let recovery = claim(fixture, &operation, claimant, at);
         operation = fixture
             .store
             .compare_and_swap(
@@ -424,88 +557,6 @@ fn participant_replay_rejects_a_superseded_same_fence_recovery_lease() -> Anchor
     )?;
     transaction.rollback()?;
     Ok(())
-}
-
-fn unknown_projection(
-    fixture: &Fixture,
-    operation: &AdmissionOperationV1,
-    incident_id: &str,
-    incident_digest: char,
-    at: u64,
-) -> AdmissionTerminalProjection {
-    let recovery = claim(fixture, operation, "projection-worker", at);
-    let context = AdmissionProjectionContext {
-        operation_id: operation.binding().operation_id().clone(),
-        request_id: operation.replay_key().request_id,
-        expected_operation_version: operation.version(),
-        trusted_time_unix_ms: at + 1,
-        coordinator_lease_id: recovery.coordinator_lease_id().clone(),
-        coordinator_lease_epoch: recovery.coordinator_lease_epoch(),
-        store_fence: recovery.store_fence().clone(),
-    };
-    let incident = AdmissionIncident::from_verified(
-        operation,
-        &context,
-        AdmissionOperationState::OutcomeUnknownAfterDispatch,
-        identifier("incident_id", incident_id),
-        digest("incident_digest", incident_digest),
-    )
-    .expect("bind durable incident");
-    let receipt = refusal_receipt(
-        operation,
-        &context,
-        AdmissionOperationState::OutcomeUnknownAfterDispatch,
-        &Keypair::generate(),
-        &serde_json::json!({}),
-    )
-    .expect("bound refusal receipt");
-    AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
-        context,
-        incident: Box::new(incident),
-        receipt: Box::new(receipt),
-    }
-}
-
-fn unknown_projection_for_claimant(
-    fixture: &Fixture,
-    operation: &AdmissionOperationV1,
-    incident_id: &str,
-    incident_digest: char,
-    at: u64,
-    claimant: &str,
-    signer: &Keypair,
-) -> AdmissionTerminalProjection {
-    let recovery = claim(fixture, operation, claimant, at);
-    let context = AdmissionProjectionContext {
-        operation_id: operation.binding().operation_id().clone(),
-        request_id: operation.replay_key().request_id,
-        expected_operation_version: operation.version(),
-        trusted_time_unix_ms: at + 1,
-        coordinator_lease_id: recovery.coordinator_lease_id().clone(),
-        coordinator_lease_epoch: recovery.coordinator_lease_epoch(),
-        store_fence: recovery.store_fence().clone(),
-    };
-    let incident = AdmissionIncident::from_verified(
-        operation,
-        &context,
-        AdmissionOperationState::OutcomeUnknownAfterDispatch,
-        identifier("incident_id", incident_id),
-        digest("incident_digest", incident_digest),
-    )
-    .expect("bind durable incident");
-    let receipt = refusal_receipt(
-        operation,
-        &context,
-        AdmissionOperationState::OutcomeUnknownAfterDispatch,
-        signer,
-        &serde_json::json!({}),
-    )
-    .expect("bound refusal receipt");
-    AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
-        context,
-        incident: Box::new(incident),
-        receipt: Box::new(receipt),
-    }
 }
 
 fn economic_digest(label: &str) -> String {
@@ -691,26 +742,25 @@ fn legal_transitions_round_trip_through_versioned_cas() {
 }
 
 #[test]
-fn terminal_projection_is_atomic_replayable_and_retained() {
-    let fixture = fixture();
+fn terminal_projection_is_atomic_replayable_and_retained() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let first = finalizing_tool_operation(
+    let first = originals.finalizing_operation(
         &fixture,
         "request-projection-first",
         "capability-projection-first",
         begun_at,
-    );
-    let first_projection = unknown_projection(
+    )?;
+    let first_projection = originals.unknown_projection(
         &fixture,
         &first,
         "projection-shared-incident",
         'c',
         begun_at + 20,
-    );
+    )?;
     let committed = fixture
         .store
-        .commit_terminal_projection(&first_projection)
-        .expect("commit terminal projection");
+        .commit_terminal_projection(&first_projection)?;
     assert_eq!(
         committed.state,
         AdmissionOperationState::OutcomeUnknownAfterDispatch
@@ -730,23 +780,29 @@ fn terminal_projection_is_atomic_replayable_and_retained() {
         Some(committed.replay.clone())
     );
 
-    let second = finalizing_tool_operation(
+    let second = originals.finalizing_operation(
         &fixture,
         "request-projection-second",
         "capability-projection-second",
         begun_at + 30,
-    );
-    let conflicting = unknown_projection(
+    )?;
+    let conflicting = originals.unknown_projection(
         &fixture,
         &second,
         "projection-shared-incident",
         'd',
         begun_at + 50,
-    );
+    )?;
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
     assert!(fixture
         .store
         .commit_terminal_projection(&conflicting)
         .is_err());
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
+    drop(connection);
     assert_eq!(
         fixture
             .store
@@ -757,7 +813,7 @@ fn terminal_projection_is_atomic_replayable_and_retained() {
 
     let AdmissionTerminalProjection::OutcomeUnknownAfterDispatch { receipt, .. } = &conflicting
     else {
-        panic!("unknown terminal projection");
+        return Err("expected an unknown terminal projection".into());
     };
     let retry = AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
         receipt: receipt.clone(),
@@ -789,52 +845,186 @@ fn terminal_projection_is_atomic_replayable_and_retained() {
     } = fixture;
     drop(store);
     drop(authority);
-    let reopened =
-        crate::test_authority::open_serving(&database, &lock_root).expect("reopen authority");
-    assert!(reopened
-        .admission_operation_store()
-        .load_terminal_replay(&replay_key)
-        .expect("load retained replay")
-        .is_some());
+    originals.fresh.store(false, Ordering::SeqCst);
+    let reopened = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals,
+    )?;
+    assert_eq!(
+        reopened
+            .admission_operation_store()
+            .load_terminal_replay(&replay_key)?,
+        Some(committed.replay)
+    );
     drop(reopened);
     drop(_temp);
+    Ok(())
+}
+
+#[test]
+fn terminal_receipt_read_requires_exact_history_fence_and_retained_authority() -> AnchoredTestResult
+{
+    use chio_kernel::QualifiedAdmissionProjectionStore;
+
+    let (fixture, originals) = anchored_fixture()?;
+    let at = now_ms();
+    let source = originals.finalizing_operation(
+        &fixture,
+        "receipt-history-request",
+        "receipt-history-capability",
+        at,
+    )?;
+    let projection = originals.unknown_projection(
+        &fixture,
+        &source,
+        "receipt-history-incident",
+        'b',
+        at + 20,
+    )?;
+    let AdmissionTerminalProjection::OutcomeUnknownAfterDispatch { receipt, .. } = &projection
+    else {
+        return Err("expected receipt evidence".into());
+    };
+    let expected = receipt.receipt();
+    let committed = fixture.store.commit_terminal_projection(&projection)?;
+    let terminal = fixture
+        .store
+        .load_by_operation_id(source.binding().operation_id())?
+        .ok_or("missing terminal operation")?;
+    let connection = Connection::open(&fixture.database)?;
+    let snapshot = crate::tests::authority_snapshot(&connection)?;
+    let generation = fixture.authority.anchor_generation()?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    let load = |operation: &AdmissionOperationV1, fence: &StoreMutationFence| {
+        fixture.store.load_terminal_receipt_bytes(operation, fence)
+    };
+    assert!(matches!(
+        load(&source, &fixture.fence),
+        Err(ReceiptStoreError::Conflict(_))
+    ));
+    let mut stale = fixture.fence.clone();
+    stale.owner_epoch += 1;
+    assert!(matches!(
+        load(&terminal, &stale),
+        Err(ReceiptStoreError::Fenced)
+    ));
+    let expected_bytes = chio_core::canonical_json_bytes(expected)?;
+    assert_eq!(load(&terminal, &fixture.fence)?, expected_bytes);
+    let retained = fixture
+        .store
+        .load_chio_receipt(&expected.id)?
+        .ok_or("missing retained receipt")?;
+    assert_eq!(chio_core::canonical_json_bytes(&retained)?, expected_bytes);
+    assert_eq!(
+        fixture.store.commit_terminal_projection(&projection)?,
+        committed
+    );
+    originals
+        .bindings
+        .lock()
+        .map_err(|_| "custody lock")?
+        .clear();
+    assert!(matches!(
+        load(&terminal, &fixture.fence),
+        Err(ReceiptStoreError::Fenced)
+    ));
+    assert!(matches!(
+        fixture.store.load_chio_receipt(&expected.id),
+        Err(ReceiptStoreError::Fenced)
+    ));
+    assert!(matches!(
+        fixture.store.list_terminal_receipts_after(None, 1),
+        Err(ReceiptStoreError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, snapshot);
+    assert_eq!(fixture.authority.anchor_generation()?, generation);
+    Ok(())
+}
+
+#[test]
+fn signed_projection_replay_cannot_start_a_new_effect_with_historical_authority(
+) -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
+    let at = now_ms();
+    let source = originals.finalizing_operation(
+        &fixture,
+        "receipt-replay-request",
+        "receipt-replay-capability",
+        at,
+    )?;
+    let authority = originals.resolve(source.binding(), AdmissionAuthorityUse::Fresh)?;
+    let projection =
+        originals.unknown_projection(&fixture, &source, "receipt-replay-incident", 'd', at + 20)?;
+    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
+        &source,
+        &projection,
+        &fixture.store.admission_projection_capabilities(),
+        &originals.snapshot.authorities().receipt()?,
+        &authority,
+    )?;
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let initial = fixture.authority.anchor_generation()?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        fixture.store.commit_signed_terminal_projection(&envelope),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, initial);
+    originals.fresh.store(true, Ordering::SeqCst);
+    let terminal = fixture.store.commit_signed_terminal_projection(&envelope)?;
+    let retained = crate::tests::authority_snapshot(&connection)?;
+    let generation = fixture.authority.anchor_generation()?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert_eq!(
+        fixture.store.commit_signed_terminal_projection(&envelope)?,
+        terminal
+    );
+    originals
+        .bindings
+        .lock()
+        .map_err(|_| "custody lock")?
+        .clear();
+    assert!(matches!(
+        fixture.store.commit_signed_terminal_projection(&envelope),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, retained);
+    assert_eq!(fixture.authority.anchor_generation()?, generation);
+    Ok(())
 }
 
 #[test]
 fn signed_terminal_projection_is_bound_to_the_durable_kernel_claimant() -> Result<(), Box<dyn Error>>
 {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-signed-projection",
         "capability-signed-projection",
         begun_at,
-    );
-    let signer = Keypair::generate();
-    let claimant =
-        chio_kernel::admission_operation::execution_nonce_coordinator_id(&signer.public_key())?
-            .as_str()
-            .to_owned();
-    let projection = unknown_projection_for_claimant(
+    )?;
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let projection = originals.unknown_projection(
         &fixture,
         &operation,
         "signed-projection-incident",
         'e',
         begun_at + 20_000,
-        &claimant,
-        &signer,
-    );
+    )?;
     let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
         &operation,
         &projection,
         &fixture.store.admission_projection_capabilities(),
-        &signer,
-    )
-    .expect("projection envelope");
+        &originals.snapshot.authorities().receipt()?,
+        &authority,
+    )?;
     let signed_bytes = envelope
-        .verify_integrity_embedded_key()
-        .expect("verified envelope")
+        .verify(&authority, AdmissionAuthorityUse::Fresh)?
         .projection_json()
         .to_vec();
     let interleaved = prepared_operation(
@@ -872,40 +1062,63 @@ fn signed_terminal_projection_is_bound_to_the_durable_kernel_claimant() -> Resul
     );
 
     let second_begun_at = begun_at + 30_000;
-    let second = finalizing_tool_operation(
+    let second = originals.finalizing_operation(
         &fixture,
         "request-signer-substitution",
         "capability-signer-substitution",
         second_begun_at,
-    );
-    let authorized = Keypair::generate();
-    let authorized_claimant =
-        chio_kernel::admission_operation::execution_nonce_coordinator_id(&authorized.public_key())?
-            .as_str()
-            .to_owned();
+    )?;
+    let authorized = originals.resolve(second.binding(), AdmissionAuthorityUse::Fresh)?;
+    let authorized_claimant = execution_nonce_coordinator_id(authorized.dispatch_key())?;
     let attacker = Keypair::generate();
-    let second_projection = unknown_projection_for_claimant(
+    let foreign = terminal_receipts::original_snapshot(&attacker, originals.dispatch.clone())?;
+    let foreign_authority = OriginalAdmissionAuthority::for_test(
+        second.binding(),
+        foreign.clone(),
+        AdmissionAuthorityUse::Fresh,
+    )?;
+    let second_lease = claim(
         &fixture,
         &second,
+        authorized_claimant.as_str(),
+        second_begun_at + 20_000,
+    );
+    let second_projection = anchored_terminal::original_unknown_projection(
+        &second,
+        &second_lease,
         "signer-substitution-incident",
         'd',
         second_begun_at + 20_000,
-        &authorized_claimant,
         &attacker,
-    );
+        &foreign_authority,
+    )?;
     let substituted = SignedAdmissionTerminalProjectionV1::from_verified(
         &second,
         &second_projection,
         &fixture.store.admission_projection_capabilities(),
-        &attacker,
-    )
-    .expect("structurally valid substituted envelope");
+        &foreign.authorities().receipt()?,
+        &foreign_authority,
+    )?;
+    assert_eq!(foreign_authority.dispatch_key(), authorized.dispatch_key());
+    assert_ne!(foreign_authority.receipt_key(), authorized.receipt_key());
+    substituted.verify(&foreign_authority, AdmissionAuthorityUse::Fresh)?;
+    assert!(matches!(
+        substituted.verify(&authorized, AdmissionAuthorityUse::Fresh),
+        Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
+    ));
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
     assert!(matches!(
         fixture
             .store
             .commit_signed_terminal_projection(&substituted),
-        Err(AdmissionOperationStoreError::Fenced)
+        Err(AdmissionOperationStoreError::Operation(
+            AdmissionOperationError::TerminalProjectionBindingMismatch
+        ))
     ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
     assert_eq!(
         fixture
             .store

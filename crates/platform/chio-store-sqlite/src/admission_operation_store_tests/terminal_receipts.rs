@@ -1,13 +1,42 @@
 use super::*;
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
 };
+use chio_kernel::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use chio_kernel::admission_operation::{
     AdmissionCompensationStatus, AdmissionDispatchState, AdmissionReceiptMetadataV1,
     AdmissionReceiptSchema, VerifiedAdmissionReceipt, ADMISSION_RECEIPT_METADATA_KEY,
     LOCAL_SYSTEM_TENANT_ID,
 };
+use chio_kernel::{
+    AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub(super) fn original_snapshot(
+    signer: &Keypair,
+    dispatch: Arc<Keypair>,
+) -> AnchoredTestResult<Arc<KernelAuthoritySnapshot>> {
+    let slots = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer.clone())),
+            dispatch: RoleSigner::new(AuthorityRole::Dispatch, dispatch),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
+    Ok(Arc::new(KernelAuthoritySnapshot::new(
+        Arc::new(slots),
+        &BTreeMap::new(),
+        &KeySet::default(),
+    )?))
+}
 
 pub(crate) fn refusal_receipt(
     operation: &AdmissionOperationV1,
@@ -16,6 +45,25 @@ pub(crate) fn refusal_receipt(
     signer: &Keypair,
     parameters: &serde_json::Value,
 ) -> Result<VerifiedAdmissionReceipt, Box<dyn Error>> {
+    // Standalone fixture callers supply their own signing selection before
+    // constructing the receipt. This does not install authority in a store.
+    let authority = OriginalAdmissionAuthority::for_test(
+        operation.binding(),
+        original_snapshot(signer, Arc::new(Keypair::generate()))?,
+        AdmissionAuthorityUse::Fresh,
+    )?;
+    refusal_receipt_with_original(operation, context, state, signer, parameters, &authority)
+}
+
+pub(super) fn refusal_receipt_with_original(
+    operation: &AdmissionOperationV1,
+    context: &AdmissionProjectionContext,
+    state: AdmissionOperationState,
+    signer: &Keypair,
+    parameters: &serde_json::Value,
+    authority: &OriginalAdmissionAuthority,
+) -> Result<VerifiedAdmissionReceipt, Box<dyn Error>> {
+    authority.require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)?;
     let compensation = match state {
         AdmissionOperationState::CompensatedBeforeDispatch => {
             AdmissionCompensationStatus::CompensatedBeforeDispatch
@@ -51,7 +99,10 @@ pub(crate) fn refusal_receipt(
     let tenant = operation.to_persisted().binding.authenticated_tenant_id;
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
-            id: "terminal-refusal".to_owned(),
+            id: format!(
+                "terminal-refusal-{}",
+                operation.binding().operation_id().as_str()
+            ),
             timestamp: context.trusted_time_unix_ms / 1_000,
             capability_id: operation.binding().capability_id().as_str().to_owned(),
             tool_server: "server".to_owned(),
@@ -71,14 +122,14 @@ pub(crate) fn refusal_receipt(
             trust_level: Default::default(),
             tenant_id: (tenant.as_str() != LOCAL_SYSTEM_TENANT_ID)
                 .then(|| tenant.as_str().to_owned()),
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
         },
-        signer,
+        &RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer.clone())),
     )?;
     Ok(VerifiedAdmissionReceipt::from_kernel_verified_for_test(
         receipt,
-        &signer.public_key(),
+        authority,
         &decision,
         "server",
         "tool",

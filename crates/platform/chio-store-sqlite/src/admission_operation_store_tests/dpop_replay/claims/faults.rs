@@ -87,7 +87,7 @@ fn claim_history_is_immutable_even_without_recursive_triggers() -> AnchoredTestR
             assert!(connection.execute(&sql, []).is_err(), "{sql}");
         }
     }
-    verify_admission_operation_invariants(&connection)?;
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 

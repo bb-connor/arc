@@ -150,15 +150,18 @@ impl EconomicTransitionProofVerifier for DirectEconomicTransitionVerifier {
 fn economic_advance(
     operation: &AdmissionOperationV1,
     envelope: &SignedAdmissionTerminalProjectionV1,
+    authority: &OriginalAdmissionAuthority,
 ) -> AnchoredTestResult<(VerifiedEconomicStateBatchAdvance, VerifiedEconomicStateView)> {
-    let verified = envelope.verify_integrity_embedded_key()?;
+    let verified = envelope.verify(authority, AdmissionAuthorityUse::Historical)?;
     let dispatched_slot = dispatched_effect_slot(operation, &verified.context().store_fence)?;
     let dispatched_head = effect_head(&dispatched_slot, 1, None)?;
     let dispatched_digest = dispatched_head.digest()?;
     let resource_key = dispatched_slot.resource_head_key();
     let mut completed_slot = dispatched_slot;
     completed_slot.state = EconomicEffectStateV1::Completed;
-    completed_slot.terminal = Some(admission_terminal_projection_effect_result(envelope)?);
+    completed_slot.terminal = Some(admission_terminal_projection_effect_result(
+        envelope, authority,
+    )?);
     completed_slot.validate()?;
     let completed_head = effect_head(&completed_slot, 2, Some(dispatched_digest.clone()))?;
     let current = verify_economic_state_view(
@@ -217,28 +220,60 @@ fn economic_advance(
 fn signed_unknown_projection(
     fixture: &Fixture,
     operation: &AdmissionOperationV1,
-    signer: &Keypair,
+    originals: &AnchoredOriginals,
     incident_id: &str,
     at: u64,
 ) -> AnchoredTestResult<(AdmissionRecoveryLease, SignedAdmissionTerminalProjectionV1)> {
-    let claimant =
-        chio_kernel::admission_operation::execution_nonce_coordinator_id(&signer.public_key())?
-            .as_str()
-            .to_owned();
-    let lease = claim(fixture, operation, &claimant, at);
-    let envelope =
-        signed_unknown_projection_for_lease(fixture, operation, signer, &lease, incident_id, at)?;
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let claimant = execution_nonce_coordinator_id(authority.dispatch_key())?;
+    let lease = claim(fixture, operation, claimant.as_str(), at);
+    let envelope = signed_unknown_projection_for_lease(
+        fixture,
+        operation,
+        originals,
+        &lease,
+        incident_id,
+        at,
+    )?;
     Ok((lease, envelope))
 }
 
 fn signed_unknown_projection_for_lease(
     fixture: &Fixture,
     operation: &AdmissionOperationV1,
-    signer: &Keypair,
+    originals: &AnchoredOriginals,
     lease: &AdmissionRecoveryLease,
     incident_id: &str,
     at: u64,
 ) -> AnchoredTestResult<SignedAdmissionTerminalProjectionV1> {
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let projection = original_unknown_projection(
+        operation,
+        lease,
+        incident_id,
+        'e',
+        at,
+        &originals.signer,
+        &authority,
+    )?;
+    Ok(SignedAdmissionTerminalProjectionV1::from_verified(
+        operation,
+        &projection,
+        &fixture.store.admission_projection_capabilities(),
+        &originals.snapshot.authorities().receipt()?,
+        &authority,
+    )?)
+}
+
+pub(super) fn original_unknown_projection(
+    operation: &AdmissionOperationV1,
+    lease: &AdmissionRecoveryLease,
+    incident_id: &str,
+    incident_digest: char,
+    at: u64,
+    signer: &Keypair,
+    authority: &OriginalAdmissionAuthority,
+) -> AnchoredTestResult<AdmissionTerminalProjection> {
     let context = AdmissionProjectionContext {
         operation_id: operation.binding().operation_id().clone(),
         request_id: operation.replay_key().request_id,
@@ -253,26 +288,21 @@ fn signed_unknown_projection_for_lease(
         &context,
         AdmissionOperationState::OutcomeUnknownAfterDispatch,
         identifier("incident_id", incident_id),
-        digest("incident_digest", 'e'),
+        digest("incident_digest", incident_digest),
     )?;
-    let receipt = refusal_receipt(
+    let receipt = terminal_receipts::refusal_receipt_with_original(
         operation,
         &context,
         AdmissionOperationState::OutcomeUnknownAfterDispatch,
         signer,
         &serde_json::json!({}),
+        authority,
     )?;
-    let projection = AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
+    Ok(AdmissionTerminalProjection::OutcomeUnknownAfterDispatch {
         context,
         incident: Box::new(incident),
         receipt: Box::new(receipt),
-    };
-    Ok(SignedAdmissionTerminalProjectionV1::from_verified(
-        operation,
-        &projection,
-        &fixture.store.admission_projection_capabilities(),
-        signer,
-    )?)
+    })
 }
 
 fn stage_anchor_advanced_projection(
@@ -282,7 +312,11 @@ fn stage_anchor_advanced_projection(
     envelope: &SignedAdmissionTerminalProjectionV1,
     at: u64,
 ) -> AnchoredTestResult<String> {
-    let (advance, committed) = economic_advance(operation, envelope)?;
+    let authority = fixture
+        .store
+        .original_authorities()
+        .resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let (advance, committed) = economic_advance(operation, envelope, &authority)?;
     let cache = fixture.authority.economic_state_cache();
     let store: &dyn AnchoredAdmissionProjectionStore = &fixture.store;
     store.stage_anchored_terminal_projection(&advance, lease, envelope, &fixture.fence, at)?;
@@ -297,16 +331,234 @@ fn stage_anchor_advanced_projection(
 }
 
 #[test]
-fn reserved_terminal_stage_refuses_expired_active_claim_without_mutation() -> AnchoredTestResult {
-    let fixture = fixture();
+fn terminal_effect_requires_original_binding_and_historical_use() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
-    let operation =
-        finalizing_tool_operation(&fixture, "reserved-expiry", "reserved-expiry-cap", at);
-    let signer = Keypair::generate();
+    let operation = originals.finalizing_operation(&fixture, "effect-binding", "effect-cap", at)?;
+    let (_, envelope) = signed_unknown_projection(
+        &fixture,
+        &operation,
+        &originals,
+        "effect-binding-incident",
+        at + 20_000,
+    )?;
+    let historical = originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let fresh = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    admission_terminal_projection_effect_result(&envelope, &historical)?;
+    assert!(matches!(
+        admission_terminal_projection_effect_result(&envelope, &fresh),
+        Err(EconomicStateCacheError::Conflict)
+    ));
+    let other =
+        originals.finalizing_operation(&fixture, "other-binding", "effect-cap", at + 30_000)?;
+    let wrong = originals.resolve(other.binding(), AdmissionAuthorityUse::Historical)?;
+    assert_eq!(wrong.receipt_key(), historical.receipt_key());
+    assert_eq!(wrong.dispatch_key(), historical.dispatch_key());
+    assert!(matches!(
+        admission_terminal_projection_effect_result(&envelope, &wrong),
+        Err(EconomicStateCacheError::Conflict)
+    ));
+    Ok(())
+}
+
+#[test]
+fn terminal_stage_rejects_a_receipt_key_claimant_without_writing() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
+    let at = now_ms();
+    let operation = originals.finalizing_operation(&fixture, "wrong-claimant", "claim-cap", at)?;
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let wrong = execution_nonce_coordinator_id(authority.receipt_key())?;
+    assert_ne!(
+        wrong,
+        execution_nonce_coordinator_id(authority.dispatch_key())?
+    );
+    let lease = claim(&fixture, &operation, wrong.as_str(), at + 20_000);
+    let envelope = signed_unknown_projection_for_lease(
+        &fixture,
+        &operation,
+        &originals,
+        &lease,
+        "wrong-claimant-incident",
+        at + 20_000,
+    )?;
+    let (advance, _) = economic_advance(&operation, &envelope, &authority)?;
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
+    let cache = fixture.authority.economic_state_cache();
+    assert!(matches!(
+        cache.stage_admission_terminal_projection(
+            &advance,
+            crate::economic_state_cache::EconomicOperationStageContext::new(&operation, &lease),
+            &envelope,
+            &fixture.fence,
+            at + 20_002,
+            originals.as_ref(),
+        ),
+        Err(EconomicStateCacheError::Conflict)
+    ));
+    assert!(matches!(
+        fixture.store.stage_anchored_terminal_projection(
+            &advance,
+            &lease,
+            &envelope,
+            &fixture.fence,
+            at + 20_002,
+        ),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
+    Ok(())
+}
+
+#[test]
+fn terminal_stage_cannot_supply_its_own_missing_original() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
+    let at = now_ms();
+    let operation = originals.finalizing_operation(&fixture, "lost-custody", "lost-cap", at)?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
+        "lost-custody-incident",
+        at + 20_000,
+    )?;
+    let historical = originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let (advance, committed) = economic_advance(&operation, &envelope, &historical)?;
+    fixture.store.stage_anchored_terminal_projection(
+        &advance,
+        &lease,
+        &envelope,
+        &fixture.fence,
+        at + 20_002,
+    )?;
+    let cache = fixture.authority.economic_state_cache();
+    let batch_id = &advance.batch().batch_id;
+    let stage = cache
+        .load_stage(batch_id)?
+        .ok_or("missing staged projection")?;
+    assert_eq!(cache.list_pending(1)?, vec![stage]);
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
+    originals
+        .bindings
+        .lock()
+        .map_err(|_| "test custody is unavailable")?
+        .clear();
+    assert!(matches!(
+        cache.load_stage(batch_id),
+        Err(EconomicStateCacheError::Fenced)
+    ));
+    assert!(matches!(
+        cache.list_pending(1),
+        Err(EconomicStateCacheError::Fenced)
+    ));
+    assert!(matches!(
+        cache.record_anchor_advanced(
+            &advance,
+            &committed,
+            &economic_pins(),
+            &fixture.fence,
+            at + 20_003,
+        ),
+        Err(EconomicStateCacheError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
+    Ok(())
+}
+
+#[test]
+fn terminal_cache_rechecks_fresh_authority_at_each_write() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
+    let at = now_ms();
+    let operation = originals.finalizing_operation(&fixture, "fresh-terminal", "fresh-cap", at)?;
+    let (lease, envelope) = signed_unknown_projection(
+        &fixture,
+        &operation,
+        &originals,
+        "fresh-terminal-incident",
+        at + 20_000,
+    )?;
+    let history = originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let (advance, committed) = economic_advance(&operation, &envelope, &history)?;
+    let cache = fixture.authority.economic_state_cache();
+    let stage = || {
+        cache.stage_admission_terminal_projection(
+            &advance,
+            crate::economic_state_cache::EconomicOperationStageContext::new(&operation, &lease),
+            &envelope,
+            &fixture.fence,
+            at + 20_002,
+            originals.as_ref(),
+        )
+    };
+    let record = || {
+        cache.record_anchor_advanced(
+            &advance,
+            &committed,
+            &economic_pins(),
+            &fixture.fence,
+            at + 20_003,
+        )
+    };
+    let commit = || {
+        fixture.store.commit_anchored_terminal_projection(
+            &advance.batch().batch_id,
+            &fixture.fence,
+            at + 20_004,
+        )
+    };
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
+    // A previously verified envelope is insufficient at the staging boundary.
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert!(matches!(stage(), Err(EconomicStateCacheError::Fenced)));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
+    originals.fresh.store(true, Ordering::SeqCst);
+    let staged = stage()?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert_eq!(stage()?, staged);
+    assert!(matches!(record(), Err(EconomicStateCacheError::Fenced)));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
+    originals.fresh.store(true, Ordering::SeqCst);
+    let advanced = record()?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    let anchor = fixture.authority.anchor_generation()?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert_eq!(record()?, advanced);
+    assert!(matches!(
+        commit(),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    assert_eq!(fixture.authority.anchor_generation()?, anchor);
+    originals.fresh.store(true, Ordering::SeqCst);
+    let terminal = commit()?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert_eq!(commit()?, terminal);
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    Ok(())
+}
+
+#[test]
+fn reserved_terminal_stage_refuses_expired_active_claim_without_mutation() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
+    let at = now_ms();
+    let operation =
+        originals.finalizing_operation(&fixture, "reserved-expiry", "reserved-expiry-cap", at)?;
+    let (lease, envelope) = signed_unknown_projection(
+        &fixture,
+        &operation,
+        &originals,
         "reserved-expiry-incident",
         at + 20_000,
     )?;
@@ -334,19 +586,18 @@ fn reserved_terminal_stage_refuses_expired_active_claim_without_mutation() -> An
 
 #[test]
 fn anchored_terminal_projection_commits_both_local_projections_and_replays() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-projection",
         "capability-anchored-projection",
         begun_at,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-projection-incident",
         begun_at + 20_000,
     )?;
@@ -401,19 +652,18 @@ fn anchored_terminal_projection_commits_both_local_projections_and_replays() -> 
 #[test]
 fn anchored_terminal_projection_rolls_back_both_local_projections_on_failure() -> AnchoredTestResult
 {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-rollback",
         "capability-anchored-rollback",
         begun_at,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-rollback-incident",
         begun_at + 20_000,
     )?;
@@ -481,19 +731,18 @@ fn anchored_terminal_projection_rolls_back_both_local_projections_on_failure() -
 
 #[test]
 fn anchored_terminal_projection_reconciles_a_prematurely_finalized_stage() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-db-finalized",
         "capability-anchored-db-finalized",
         begun_at,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-db-finalized-incident",
         begun_at + 20_000,
     )?;
@@ -532,6 +781,19 @@ fn anchored_terminal_projection_reconciles_a_prematurely_finalized_stage() -> An
         .ok_or("premature finalization lost its retained stage")?;
     assert_eq!(retained.status(), EconomicStateStageStatus::DbFinalized);
 
+    let connection = Connection::open(&fixture.database)?;
+    let before = crate::tests::authority_snapshot(&connection)?;
+    originals.fresh.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        fixture.store.commit_anchored_terminal_projection(
+            &batch_id,
+            &fixture.fence,
+            begun_at + 20_005,
+        ),
+        Err(AdmissionOperationStoreError::Fenced)
+    ));
+    assert_eq!(crate::tests::authority_snapshot(&connection)?, before);
+    originals.fresh.store(true, Ordering::SeqCst);
     let terminal = AnchoredAdmissionProjectionStore::commit_anchored_terminal_projection(
         &fixture.store,
         &batch_id,
@@ -547,37 +809,39 @@ fn anchored_terminal_projection_reconciles_a_prematurely_finalized_stage() -> An
 
 #[test]
 fn anchored_terminal_projection_rejects_descriptor_substitution() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let substitute_operation = finalizing_tool_operation(
+    let substitute_operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-substitute",
         "capability-anchored-substitute",
         begun_at,
-    );
-    let substitute_signer = Keypair::generate();
+    )?;
     let (substitute_lease, substitute) = signed_unknown_projection(
         &fixture,
         &substitute_operation,
-        &substitute_signer,
+        &originals,
         "anchored-substitute-incident",
         begun_at + 20_000,
     )?;
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-original",
         "capability-anchored-original",
         begun_at + 30_000,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (_lease, _envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-original-incident",
         begun_at + 50_000,
     )?;
-    let (advance, _) = economic_advance(&operation, &substitute)?;
+    let authority = originals.resolve(
+        substitute_operation.binding(),
+        AdmissionAuthorityUse::Historical,
+    )?;
+    let (advance, _) = economic_advance(&operation, &substitute, &authority)?;
     assert!(matches!(
         AnchoredAdmissionProjectionStore::stage_anchored_terminal_projection(
             &fixture.store,
@@ -603,31 +867,31 @@ fn anchored_terminal_projection_rejects_descriptor_substitution() -> AnchoredTes
 #[test]
 fn anchored_terminal_projection_rejects_effect_record_substitution_at_staging() -> AnchoredTestResult
 {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-record-substitute",
         "capability-anchored-record-substitute",
         begun_at,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-record-original",
         begun_at + 20_000,
     )?;
     let substituted = signed_unknown_projection_for_lease(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         &lease,
         "anchored-record-substituted",
         begun_at + 20_000,
     )?;
-    let (advance, _) = economic_advance(&operation, &envelope)?;
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let (advance, _) = economic_advance(&operation, &envelope, &authority)?;
     assert!(matches!(
         AnchoredAdmissionProjectionStore::stage_anchored_terminal_projection(
             &fixture.store,
@@ -646,19 +910,18 @@ fn anchored_terminal_projection_rejects_effect_record_substitution_at_staging() 
 
 #[test]
 fn anchored_terminal_projection_rejects_a_stale_serving_fence() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-stale-fence",
         "capability-anchored-stale-fence",
         begun_at,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-stale-fence-incident",
         begun_at + 20_000,
     )?;
@@ -702,23 +965,23 @@ fn anchored_terminal_projection_rejects_a_stale_serving_fence() -> AnchoredTestR
 #[test]
 fn anchored_terminal_projection_survives_expiry_and_same_store_owner_takeover() -> AnchoredTestResult
 {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-anchored-owner-takeover",
         "capability-anchored-owner-takeover",
         begun_at,
-    );
-    let signer = Keypair::generate();
+    )?;
     let (lease, envelope) = signed_unknown_projection(
         &fixture,
         &operation,
-        &signer,
+        &originals,
         "anchored-owner-takeover-incident",
         begun_at + 20_000,
     )?;
-    let (advance, committed) = economic_advance(&operation, &envelope)?;
+    let authority = originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?;
+    let (advance, committed) = economic_advance(&operation, &envelope, &authority)?;
     AnchoredAdmissionProjectionStore::stage_anchored_terminal_projection(
         &fixture.store,
         &advance,
@@ -773,7 +1036,12 @@ fn anchored_terminal_projection_survives_expiry_and_same_store_owner_takeover() 
     drop(store);
     drop(authority);
 
-    let second = crate::test_authority::open_serving(&database, &lock_root)?;
+    let second = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals.clone(),
+    )?;
     let second_fence = second.mutation_fence();
     assert_eq!(second_fence.store_uuid, first_fence.store_uuid);
     assert!(second_fence.owner_epoch > first_fence.owner_epoch);
@@ -880,7 +1148,10 @@ fn anchored_terminal_projection_survives_expiry_and_same_store_owner_takeover() 
     assert_eq!(projection_owner_epoch, owner_epoch);
     let signed_decision_time = i64::try_from(
         envelope
-            .verify_integrity_embedded_key()?
+            .verify(
+                &originals.resolve(operation.binding(), AdmissionAuthorityUse::Historical)?,
+                AdmissionAuthorityUse::Historical,
+            )?
             .context()
             .trusted_time_unix_ms,
     )?;
@@ -889,26 +1160,23 @@ fn anchored_terminal_projection_survives_expiry_and_same_store_owner_takeover() 
 }
 
 #[test]
-fn receipt_lookup_rejects_records_outside_the_terminal_manifest() {
-    let fixture = fixture();
+fn receipt_lookup_rejects_records_outside_the_terminal_manifest() -> AnchoredTestResult {
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-forged-receipt",
         "capability-forged-receipt",
         begun_at,
-    );
-    fixture
-        .store
-        .commit_terminal_projection(&unknown_projection(
-            &fixture,
-            &operation,
-            "projection-forged-receipt-incident",
-            'e',
-            begun_at + 20,
-        ))
-        .expect("commit terminal projection");
-
+    )?;
+    let projection = originals.unknown_projection(
+        &fixture,
+        &operation,
+        "projection-forged-receipt-incident",
+        'e',
+        begun_at + 20,
+    )?;
+    fixture.store.commit_terminal_projection(&projection)?;
     let connection = fixture.store.connection().expect("connection");
     connection
         .execute(
@@ -927,25 +1195,26 @@ fn receipt_lookup_rejects_records_outside_the_terminal_manifest() {
         Err(ReceiptStoreError::Conflict(detail))
             if detail.contains("record count differs from its manifest")
     ));
+    Ok(())
 }
 
 #[test]
 fn receipt_lookup_rejects_an_unknown_terminal_with_a_missing_incident() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
-    let operation = finalizing_tool_operation(
+    let operation = originals.finalizing_operation(
         &fixture,
         "request-missing-incident",
         "capability-missing-incident",
         begun_at,
-    );
-    let projection = unknown_projection(
+    )?;
+    let projection = originals.unknown_projection(
         &fixture,
         &operation,
         "retained-unknown-incident",
         'e',
         begun_at + 20,
-    );
+    )?;
     let terminal = fixture.store.commit_terminal_projection(&projection)?;
     let AdmissionTerminalReplay::Receipt { receipt_id, .. } = terminal.replay else {
         return Err("terminal receipt reference missing".into());

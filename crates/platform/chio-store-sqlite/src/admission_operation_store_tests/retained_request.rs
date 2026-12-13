@@ -1,5 +1,6 @@
 use super::*;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, KeyId, RoleSigner};
 use chio_kernel::admission_operation::RetainedToolAdmissionRequestV1;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -57,35 +58,42 @@ pub(super) fn original_signer() -> TestResult<Keypair> {
     Ok(Keypair::from_seed_hex(&"5a".repeat(32))?)
 }
 
+pub(super) fn original_subject() -> Keypair {
+    Keypair::from_seed(&[0x5c; 32])
+}
+
 pub(super) fn original_with_intent_and_signer(
     fence: &StoreMutationFence,
     request_id: &str,
     requirements: AdmissionParticipantRequirements,
     governed_intent: Option<chio_core::capability::governance::GovernedTransactionIntent>,
-    key: &Keypair,
+    receipt: &Keypair,
 ) -> TestResult<(AdmissionOperationV1, RetainedToolAdmissionRequestV1)> {
+    let issuer = Keypair::from_seed(&[0x5b; 32]);
+    let subject = original_subject().public_key().id();
     let grant =
         serde_json::json!({"server_id": "server", "tool_name": "tool", "operations": ["invoke"]});
     let scope = serde_json::from_value(serde_json::json!({"grants": [grant.clone()]}))?;
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "original-capability".into(),
-            issuer: key.public_key(),
-            subject: key.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope,
             issued_at: now_ms() / 1000,
             expires_at: now_ms() / 1000 + 300,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        key,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )?;
     original_with_capability(
         fence,
         request_id,
         requirements,
         governed_intent,
-        key,
+        receipt,
+        &subject,
         capability,
     )
 }
@@ -95,12 +103,21 @@ pub(super) fn original_with_capability(
     request_id: &str,
     requirements: AdmissionParticipantRequirements,
     governed_intent: Option<chio_core::capability::governance::GovernedTransactionIntent>,
-    key: &Keypair,
+    receipt: &Keypair,
+    subject: &KeyId,
     capability: CapabilityToken,
 ) -> TestResult<(AdmissionOperationV1, RetainedToolAdmissionRequestV1)> {
+    let receipt_id = receipt.public_key().id();
+    if capability.subject != *subject
+        || capability.issuer == *subject
+        || receipt_id == *subject
+        || receipt_id == capability.issuer
+    {
+        return Err("retained fixture requires three distinct original identities".into());
+    }
     let request: chio_kernel::ToolCallRequest = serde_json::from_value(serde_json::json!({
         "request_id": request_id, "capability": capability,
-        "tool_name": "tool", "server_id": "server", "agent_id": key.public_key().to_hex(),
+        "tool_name": "tool", "server_id": "server", "agent_id": subject.to_hex(),
         "arguments": {"private_argument": "must-not-appear-in-debug"},
         "governed_intent": governed_intent,
     }))?;
@@ -108,7 +125,7 @@ pub(super) fn original_with_capability(
     let retained_wire = serde_json::json!({
         "schema": "chio.retained-tool-admission-request.v1", "request": request,
         "authority_profile": profile,
-        "frozen_receipt_signing_identity": { "public_key": key.public_key() },
+        "frozen_receipt_signing_identity": { "public_key": receipt.public_key() },
         "matching_grant_indices": [0], "post_return_steps": [],
     });
     let immutable = immutable_request_hash(&retained_wire)?;
@@ -381,7 +398,7 @@ fn retained_request_tampering_or_removal_fails_reads_and_restart() -> TestResult
         } else {
             let mut changed: serde_json::Value = serde_json::from_slice(request.canonical_bytes())?;
             changed["request"]["agent_id"] =
-                serde_json::json!(Keypair::generate().public_key().to_hex());
+                serde_json::json!(Keypair::generate().public_key().id().to_hex());
             connection.execute(
                 "UPDATE admission_operation_tool_requests SET request_json = ?1",
                 [canonical_json_bytes(&changed)?],

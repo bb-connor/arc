@@ -209,7 +209,10 @@ fn approval_claim_retry_release_and_successor_preserve_exact_ownership() -> Anch
         history[1].disposition,
         GovernedApprovalClaimDisposition::ReservedBeforeDispatch
     );
-    verify_admission_operation_invariants(&*fixture.store.connection()?)?;
+    verify_admission_operation_invariants(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 

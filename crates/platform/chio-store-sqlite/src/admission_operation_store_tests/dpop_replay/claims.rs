@@ -50,7 +50,8 @@ fn setup(
     AdmissionRecoveryLease,
     DpopReplayCredentialV1,
 )> {
-    let key = super::super::retained_request::original_signer()?;
+    let receipt = super::super::retained_request::original_signer()?;
+    let subject = super::super::retained_request::original_subject();
     let (operation, retained) = super::super::retained_request::original_with_intent_and_signer(
         &fixture.fence,
         name,
@@ -61,7 +62,7 @@ fn setup(
             ..AdmissionParticipantRequirements::NONE
         },
         None,
-        &key,
+        &receipt,
     )?;
     let profile = super::super::retained_request::authority_profile::selection(
         None,
@@ -84,9 +85,9 @@ fn setup(
             action_hash: action_hash.clone(),
             nonce: nonce.into(),
             issued_at: now_ms() / 1000,
-            agent_key: key.public_key(),
+            agent_key: subject.public_key(),
         },
-        &key,
+        &subject,
     )?;
     let credential = DpopReplayCredentialV1::from_verified(verify_dpop_proof_stateless(
         &proof,

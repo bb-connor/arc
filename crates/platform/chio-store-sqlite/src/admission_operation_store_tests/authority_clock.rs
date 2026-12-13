@@ -90,7 +90,7 @@ fn decision_order_is_local_but_observation_order_is_global() -> AnchoredTestResu
         load_admission_commit_head(&connection)?.trusted_time_high_water_unix_ms,
         now + 1_000
     );
-    verify_admission_operation_invariants(&connection)?;
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
     drop(statement);
     drop(connection);
     let Fixture {
