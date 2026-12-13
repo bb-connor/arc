@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -218,24 +218,25 @@ fn request_for(
     tool_name: &str,
 ) -> ToolCallRequest {
     let issuer = Keypair::from_seed(&[0x71; 32]);
+    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: operation.binding().capability_id().as_str().to_owned(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
     )
     .unwrap();
     serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": issuer.public_key().id().to_hex(),
+        "agent_id": subject.to_hex(),
         "arguments": {},
         "server_id": server_id,
         "tool_name": tool_name,
@@ -689,23 +690,24 @@ fn raw_outcome_omits_transient_credentials_without_changing_request_material() {
 fn raw_outcome_preserves_and_revalidates_authoritative_security_context() {
     let operation = committed_operation("request-security-context");
     let issuer = Keypair::generate();
+    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
     )
     .unwrap();
     let request = ToolCallRequest {
         request_id: "request-security-context".to_string(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: subject.to_hex(),
         capability,
         tool_name: "tool-1".to_string(),
         server_id: "server-1".to_string(),

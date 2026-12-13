@@ -204,6 +204,61 @@ fn dead_commit_writer_denies_before_the_capability_lineage_write() {
     );
 }
 
+/// These local echo fixtures select their pins after installing the single
+/// grant and before issuing the capability used by the store probes.
+struct LocalEchoSelection {
+    snapshot: Arc<KernelAuthoritySnapshot>,
+    tenant: crate::kernel::receipt_identity::ReceiptTenant<'static>,
+    subject: chio_core_types::crypto::KeyId,
+    receipt_key: PublicKey,
+}
+
+impl LocalEchoSelection {
+    fn capture(kernel: &ChioKernel, agent: &Keypair) -> Self {
+        let snapshot = kernel.authority_snapshot();
+        let subject = agent.public_key().id();
+        assert!(snapshot
+            .authorities()
+            .slot_keys()
+            .all(|(_, key)| key.id() != subject));
+        let receipt_key = selected_receipt_key(&snapshot);
+        Self {
+            snapshot,
+            tenant: crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+            subject,
+            receipt_key,
+        }
+    }
+
+    fn evaluate(&self, kernel: &ChioKernel, request: &ToolCallRequest) -> crate::ToolCallResponse {
+        assert_eq!(request.server_id, "srv-a");
+        assert_eq!(request.tool_name, "read_file");
+        assert_eq!(request.agent_id, self.subject.to_hex());
+        assert_eq!(request.capability.subject, self.subject);
+        let original = crate::OriginalEvaluationAuthority::for_test_evaluation(
+            kernel,
+            &self.snapshot,
+            request,
+            self.tenant,
+        )
+        .expect("verify the original local echo request");
+        let response = kernel
+            .evaluate_tool_call_blocking(original, request)
+            .unwrap();
+        assert!(response
+            .receipt
+            .verify_signature_for_subject(&self.receipt_key, &self.subject)
+            .unwrap());
+        assert_eq!(response.receipt.capability_id, request.capability.id);
+        assert_eq!(response.receipt.tool_server, request.server_id);
+        assert_eq!(response.receipt.tool_name, request.tool_name);
+        assert_eq!(response.receipt.action.parameters, request.arguments);
+        assert!(response.receipt.tenant_id.is_none());
+        assert!(response.receipt.is_allowed());
+        response
+    }
+}
+
 #[test]
 fn kernel_persists_tool_receipts_to_sqlite_store() {
     let path = unique_receipt_db_path("chio-kernel-tool-receipts");
@@ -216,10 +271,11 @@ fn kernel_persists_tool_receipts_to_sqlite_store() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-sqlite-1", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = selection.evaluate(&kernel, &request);
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -371,10 +427,11 @@ fn store_miss_falls_back_to_local_mirror() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-store-miss-mirror", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = selection.evaluate(&kernel, &request);
     assert_eq!(response.verdict, Verdict::Allow);
 
     // The receipt is in the local mirror; AppendOnlyReceiptStore's load_* miss.
@@ -408,10 +465,11 @@ fn store_read_error_propagates_and_is_not_mirror_served() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-store-read-error", &cap, "read_file", "srv-a");
 
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = selection.evaluate(&kernel, &request);
     assert_eq!(response.verdict, Verdict::Allow);
 
     let receipt_id = kernel.receipt_log().receipts()[0].id.clone();
@@ -443,30 +501,33 @@ fn point_load_store_resolves_parent_receipt_after_mirror_eviction() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
-    let first = kernel
-        .evaluate_tool_call_blocking(&make_request_with_arguments(
+    let first = selection.evaluate(
+        &kernel,
+        &make_request_with_arguments(
             "req-evict-1",
             &cap,
             "read_file",
             "srv-a",
             serde_json::json!({ "path": "/f-1" }),
-        ))
-        .unwrap();
+        ),
+    );
     let first_id = first.receipt.id.clone();
 
     // Push more receipts than the mirror cap so the first is evicted from it.
     for i in 2..=5 {
-        kernel
-            .evaluate_tool_call_blocking(&make_request_with_arguments(
+        selection.evaluate(
+            &kernel,
+            &make_request_with_arguments(
                 &format!("req-evict-{i}"),
                 &cap,
                 "read_file",
                 "srv-a",
                 serde_json::json!({ "path": format!("/f-{i}") }),
-            ))
-            .unwrap();
+            ),
+        );
     }
 
     assert!(
@@ -504,17 +565,19 @@ fn append_only_store_fails_closed_for_parent_receipt_after_mirror_eviction() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let selection = LocalEchoSelection::capture(&kernel, &agent_kp);
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
 
-    let first = kernel
-        .evaluate_tool_call_blocking(&make_request_with_arguments(
+    let first = selection.evaluate(
+        &kernel,
+        &make_request_with_arguments(
             "req-ao-1",
             &cap,
             "read_file",
             "srv-a",
             serde_json::json!({ "path": "/f-1" }),
-        ))
-        .unwrap();
+        ),
+    );
     let first_id = first.receipt.id.clone();
 
     // While still in the mirror, the receipt resolves via the mirror fallback.
@@ -525,15 +588,16 @@ fn append_only_store_fails_closed_for_parent_receipt_after_mirror_eviction() {
 
     // Push more receipts than the mirror cap so the first is evicted.
     for i in 2..=5 {
-        kernel
-            .evaluate_tool_call_blocking(&make_request_with_arguments(
+        selection.evaluate(
+            &kernel,
+            &make_request_with_arguments(
                 &format!("req-ao-{i}"),
                 &cap,
                 "read_file",
                 "srv-a",
                 serde_json::json!({ "path": format!("/f-{i}") }),
-            ))
-            .unwrap();
+            ),
+        );
     }
 
     assert!(

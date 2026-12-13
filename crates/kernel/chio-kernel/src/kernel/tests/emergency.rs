@@ -1,9 +1,7 @@
-use super::*;
-// Emergency kill-switch tests.
-//
-// Shared fixtures are imported from the parent test module.
+//! Emergency stop and resume tests.
 
-// already imported.
+use super::*;
+use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 fn kernel_with_echo() -> (ChioKernel, Keypair, ChioScope) {
     let mut kernel = make_kernel(make_config());
@@ -13,23 +11,53 @@ fn kernel_with_echo() -> (ChioKernel, Keypair, ChioScope) {
     (kernel, agent_kp, scope)
 }
 
+// The echo fixture owns the one-grant policy before local issuance. Keep
+// that same selection for each request, including workers crossing a stop.
+fn local_echo_capability(
+    kernel: &ChioKernel,
+    agent: &Keypair,
+    scope: ChioScope,
+) -> (Arc<KernelAuthoritySnapshot>, CapabilityToken) {
+    set_capability_trust_root_for_scope(kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let capability = make_capability(kernel, agent, scope, 300);
+    assert_eq!(capability.subject, agent.public_key().id());
+    (snapshot, capability)
+}
+
+fn local_echo_authority<'a>(
+    kernel: &'a ChioKernel,
+    snapshot: &'a Arc<KernelAuthoritySnapshot>,
+    request: &'a ToolCallRequest,
+) -> OriginalEvaluationAuthority<'a> {
+    OriginalEvaluationAuthority::for_test_evaluation(
+        kernel,
+        snapshot,
+        request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll the original local echo request")
+}
+
 #[test]
 fn emergency_stop_forces_deny_on_next_evaluate() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
-
-    // Baseline: with the kill switch disengaged, a valid capability + guard
-    // pipeline should allow.
+    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
     let request = make_request("req-allow", &cap, "read_file", "srv-a");
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let denied = make_request("req-deny", &cap, "read_file", "srv-a");
+    let first = local_echo_authority(&kernel, &snapshot, &request);
+    let next = local_echo_authority(&kernel, &snapshot, &denied);
+
+    // With the kill switch disengaged, a valid capability and guard
+    // pipeline should allow.
+    let response = kernel.evaluate_tool_call_blocking(first, &request).unwrap();
     assert_eq!(response.verdict, Verdict::Allow);
 
     // Engage the kill switch. Every subsequent evaluation must deny.
     kernel.emergency_stop("operator halted").unwrap();
     assert!(kernel.is_emergency_stopped());
 
-    let denied = make_request("req-deny", &cap, "read_file", "srv-a");
-    let response = kernel.evaluate_tool_call_blocking(&denied).unwrap();
+    let response = kernel.evaluate_tool_call_blocking(next, &denied).unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     let reason = response.reason.as_deref().unwrap_or("");
     assert_eq!(reason, EMERGENCY_STOP_DENY_REASON);
@@ -91,18 +119,19 @@ fn emergency_status_exposes_since_and_reason() {
 #[test]
 fn emergency_stop_then_resume_restores_allow_path() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let stopped = make_request("req-1", &cap, "read_file", "srv-a");
+    let resumed = make_request("req-2", &cap, "read_file", "srv-a");
+    let first = local_echo_authority(&kernel, &snapshot, &stopped);
+    let next = local_echo_authority(&kernel, &snapshot, &resumed);
 
     kernel.emergency_stop("drill").unwrap();
-    let denied =
-        kernel.evaluate_tool_call_blocking(&make_request("req-1", &cap, "read_file", "srv-a"));
+    let denied = kernel.evaluate_tool_call_blocking(first, &stopped);
     assert_eq!(denied.unwrap().verdict, Verdict::Deny);
 
     kernel.emergency_resume().unwrap();
 
-    let response = kernel
-        .evaluate_tool_call_blocking(&make_request("req-2", &cap, "read_file", "srv-a"))
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(next, &resumed).unwrap();
     assert_eq!(response.verdict, Verdict::Allow);
 }
 
@@ -113,7 +142,7 @@ fn concurrent_evaluate_and_emergency_stop_is_race_free() {
     // the kill switch engaged. All observed denials must use the stable
     // emergency deny reason.
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
     let shared = Arc::new(kernel);
 
     let deny_count = Arc::new(AtomicUsize::new(0));
@@ -122,6 +151,7 @@ fn concurrent_evaluate_and_emergency_stop_is_race_free() {
     let mut workers = Vec::new();
     for i in 0..16 {
         let kernel = Arc::clone(&shared);
+        let snapshot = Arc::clone(&snapshot);
         let cap = cap.clone();
         let deny = Arc::clone(&deny_count);
         let allow = Arc::clone(&allow_count);
@@ -134,7 +164,8 @@ fn concurrent_evaluate_and_emergency_stop_is_race_free() {
             for j in 0..8 {
                 let request_id = format!("race-{i}-{j}");
                 let request = make_request(&request_id, &cap, "read_file", "srv-a");
-                match kernel.evaluate_tool_call_blocking(&request) {
+                let original = local_echo_authority(&kernel, &snapshot, &request);
+                match kernel.evaluate_tool_call_blocking(original, &request) {
                     Ok(response) => match response.verdict {
                         Verdict::Allow => {
                             allow.fetch_add(1, AtomicOrdering::SeqCst);
@@ -179,15 +210,24 @@ fn emergency_stop_receipt_records_deny_decision() {
     // The early-return path must still produce a signed deny receipt so
     // auditors see the kill-switch denial alongside every other denial.
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let receipt_key = snapshot
+        .authorities()
+        .slot_keys()
+        .find_map(|(role, key)| (role == chio_core::crypto::AuthorityRole::Receipt).then_some(key))
+        .expect("original Receipt slot");
+    let request = make_request("req-receipt", &cap, "read_file", "srv-a");
+    let original = local_echo_authority(&kernel, &snapshot, &request);
 
     kernel.emergency_stop("audit trail").unwrap();
-    let request = make_request("req-receipt", &cap, "read_file", "srv-a");
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
+    assert_eq!(response.receipt.signer, receipt_key.id());
     assert!(
-        response.receipt.verify_integrity_embedded_key().unwrap(),
+        response.receipt.verify_signature(receipt_key).unwrap(),
         "emergency stop deny receipt must verify"
     );
     match response.receipt.decision.clone() {
@@ -211,14 +251,16 @@ fn operator_stop(reason: &str) -> crate::stop::StopCommand {
 #[test]
 fn operator_stop_denies_admission_until_resume() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let (snapshot, cap) = local_echo_capability(&kernel, &agent_kp, scope);
+    let stopped = make_request("op-deny", &cap, "read_file", "srv-a");
+    let resumed = make_request("op-allow", &cap, "read_file", "srv-a");
+    let first = local_echo_authority(&kernel, &snapshot, &stopped);
+    let next = local_echo_authority(&kernel, &snapshot, &resumed);
     kernel
         .stop_control()
         .stop(operator_stop("incident"))
         .unwrap();
-    let denied = kernel
-        .evaluate_tool_call_blocking(&make_request("op-deny", &cap, "read_file", "srv-a"))
-        .unwrap();
+    let denied = kernel.evaluate_tool_call_blocking(first, &stopped).unwrap();
     assert_eq!(denied.verdict, Verdict::Deny);
     assert_eq!(denied.reason.as_deref(), Some(EMERGENCY_STOP_DENY_REASON));
     kernel
@@ -229,9 +271,7 @@ fn operator_stop_denies_admission_until_resume() {
             requested_via: crate::stop::StopRequestPath::ControlSocket,
         })
         .unwrap();
-    let allowed = kernel
-        .evaluate_tool_call_blocking(&make_request("op-allow", &cap, "read_file", "srv-a"))
-        .unwrap();
+    let allowed = kernel.evaluate_tool_call_blocking(next, &resumed).unwrap();
     assert_eq!(allowed.verdict, Verdict::Allow);
 }
 
@@ -240,14 +280,16 @@ fn kernels_bound_to_one_stop_control_stop_together() {
     let (first, agent_kp, scope) = kernel_with_echo();
     let (mut second, _, _) = kernel_with_echo();
     second.set_stop_control(first.stop_control().clone());
-    let cap = make_capability(&second, &agent_kp, scope, 300);
+    let (snapshot, cap) = local_echo_capability(&second, &agent_kp, scope);
+    let request = make_request("shared-deny", &cap, "read_file", "srv-a");
+    let original = local_echo_authority(&second, &snapshot, &request);
 
     first
         .stop_control()
         .stop(operator_stop("incident"))
         .unwrap();
     let denied = second
-        .evaluate_tool_call_blocking(&make_request("shared-deny", &cap, "read_file", "srv-a"))
+        .evaluate_tool_call_blocking(original, &request)
         .unwrap();
     assert_eq!(denied.verdict, Verdict::Deny);
 

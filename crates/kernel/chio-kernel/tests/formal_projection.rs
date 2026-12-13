@@ -162,12 +162,15 @@ fn receipt_projection_couples_decision_to_evidence_body() {
         metadata: None,
         trust_level: TrustLevel::Mediated,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
 
     let receipt = ChioReceipt::sign(body, &keypair).test_unwrap();
-    assert!(receipt.verify_integrity_embedded_key().test_unwrap());
+    assert_eq!(receipt.subject, None);
+    assert!(receipt
+        .verify_signature(&keypair.public_key())
+        .test_unwrap());
 
     let projection = ReceiptProjection::from_receipt(&receipt);
     assert!(projection.couples(

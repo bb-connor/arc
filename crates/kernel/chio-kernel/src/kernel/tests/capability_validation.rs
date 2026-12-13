@@ -403,14 +403,25 @@ fn local_default_without_store_invokes_tool() {
     let subject = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let subject_id = subject.public_key().id();
     let capability = make_capability(&kernel, &subject, scope, 60);
+    let request = make_request("req-local-no-store", &capability, "read_file", "srv-a");
+    assert_eq!(
+        Some(request.capability.issuer),
+        snapshot.authorities().key_id(AuthorityRole::Capability)
+    );
+    assert_eq!(request.capability.subject, subject_id);
+    assert_eq!(request.agent_id, subject_id.to_hex());
+    let original = OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll original local evaluation");
     let response = kernel
-        .evaluate_tool_call_blocking(&make_request(
-            "req-local-no-store",
-            &capability,
-            "read_file",
-            "srv-a",
-        ))
+        .evaluate_tool_call_blocking(original, &request)
         .expect("local default without a receipt store should invoke the tool");
 
     assert_eq!(response.verdict, Verdict::Allow);
@@ -515,10 +526,24 @@ fn issue_and_use_capability() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let subject_id = agent_kp.public_key().id();
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "read_file", "srv-a");
+    assert_eq!(
+        Some(request.capability.issuer),
+        snapshot.authorities().key_id(AuthorityRole::Capability)
+    );
+    assert_eq!(request.capability.subject, subject_id);
+    assert_eq!(request.agent_id, subject_id.to_hex());
+    let original = OriginalEvaluationAuthority::for_test_evaluation(
+        &kernel,
+        &snapshot,
+        &request,
+        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
+    )
+    .expect("enroll original local evaluation");
 
-    let snapshot = kernel.authority_snapshot();
     let receipt_id = snapshot
         .authorities()
         .key_id(AuthorityRole::Receipt)
@@ -526,7 +551,9 @@ fn issue_and_use_capability() {
     let receipt_key = snapshot
         .resolve(AuthorityRole::Receipt, &receipt_id)
         .unwrap();
-    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let response = kernel
+        .evaluate_tool_call_blocking(original, &request)
+        .unwrap();
     assert_eq!(
         response.verdict,
         Verdict::Allow,

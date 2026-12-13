@@ -5,7 +5,7 @@
 
 use chio_core::capability::scope::{ChioScope, MonetaryAmount};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::sha256_hex;
 use serde_json::{json, Value};
 
@@ -36,24 +36,25 @@ pub fn returned_value(
         .cloned()
         .ok_or(ToolOutcomeError::Binding("test_support.provider_attempt"))?;
     let issuer = Keypair::from_seed(&[0x71; 32]);
+    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: operation.binding().capability_id().as_str().to_owned(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject,
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: 2,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
     )
     .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?;
     let request: ToolCallRequest = serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": issuer.public_key().id().to_hex(),
+        "agent_id": subject.to_hex(),
         "arguments": {},
         "server_id": "tool-outcome-test-server",
         "tool_name": "tool-outcome-test-tool",

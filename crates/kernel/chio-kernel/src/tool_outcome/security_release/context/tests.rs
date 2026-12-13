@@ -4,10 +4,11 @@ use crate::tool_outcome::{test_support, tests as fixtures};
 use crate::{ToolCallChunk, ToolCallOutput, ToolCallStream};
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_security_types::ports::{IsolationEpochId, LineageId, SessionId, TenantId};
 use chio_security_types::PrincipalId;
 use serde_json::json;
+use std::sync::Arc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -23,13 +24,22 @@ struct Fixture {
 
 impl Fixture {
     fn new(stream: bool) -> TestResult<Self> {
+        const CAPABILITY_ID: &str = "capability-1";
         let operation = fixtures::committed_operation("release-output-binding");
-        let signer = Keypair::from_seed(&[0x73; 32]);
+        // This request has its own issuer and shares the fixture's Subject and Receipt pins.
+        let issuer = Keypair::from_seed(&[0x73; 32]);
+        let issuer_pin = issuer.public_key();
+        let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
+        let receipt_pin = Keypair::from_seed(&[0x72; 32]).public_key();
+        assert_ne!(issuer_pin.id(), subject);
+        assert_ne!(issuer_pin.id(), receipt_pin.id());
+        assert_ne!(subject, receipt_pin.id());
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
-                id: "capability-1".into(),
-                issuer: signer.public_key(),
-                subject: signer.public_key(),
+                id: CAPABILITY_ID.into(),
+                issuer: issuer_pin.id(),
+                subject,
                 scope: ChioScope::default(),
                 issued_at: 1,
                 expires_at: 2,
@@ -40,9 +50,26 @@ impl Fixture {
         )?;
         let request: ToolCallRequest = serde_json::from_value(json!({
             "request_id": "release-output-binding", "capability": capability,
-            "agent_id": signer.public_key().id().to_hex(), "arguments": {},
+            "agent_id": subject.to_hex(), "arguments": {},
             "server_id": "tool-outcome-test-server", "tool_name": "tool-outcome-test-tool"
         }))?;
+        assert!(request.capability.verify_signature(&issuer_pin)?);
+        assert_eq!(request.capability.id, CAPABILITY_ID);
+        assert_eq!(request.capability.subject, subject);
+        assert_eq!(request.agent_id, subject.to_hex());
+        let context =
+            crate::SecurityInvocationContext::v1(crate::SecurityInvocationContextV1::new(
+                TenantId::new("tenant")?,
+                SessionId::new("session")?,
+                PrincipalId::new(subject.to_hex())?,
+                IsolationEpochId::new("epoch")?,
+                LineageId::new(CAPABILITY_ID)?,
+                1,
+            ));
+        let original =
+            crate::admission_operation::NativeSecurityDispatchRequestBindingV1::from_live_request(
+                &request, &context,
+            )?;
         let (raw, _) = test_support::returned_value(
             &operation,
             fixtures::fence(),
@@ -52,28 +79,18 @@ impl Fixture {
         )?;
         let mut raw = RawInvocationOutcomeV1::from_canonical_bytes(raw.bytes())?.to_persisted();
         raw.request_canonical_json = String::from_utf8(canonical(&request)?)?;
-        raw.security_invocation_context = Some(crate::SecurityInvocationContext::v1(
-            crate::SecurityInvocationContextV1::new(
-                TenantId::new("tenant")?,
-                SessionId::new("session")?,
-                PrincipalId::new(request.agent_id.clone())?,
-                IsolationEpochId::new("epoch")?,
-                LineageId::new(request.capability.id.clone())?,
-                1,
-            ),
-        ));
+        assert!(raw.receipt_signing_identity.public_key().as_bytes() == receipt_pin.as_bytes());
+        raw.security_invocation_context = Some(context.clone());
         raw.security_release_required = true;
-        let original =
-            crate::admission_operation::NativeSecurityDispatchRequestBindingV1::from_live_request(
-                &request,
-                raw.security_invocation_context
-                    .as_ref()
-                    .ok_or("security context")?,
-            )?;
-        raw.receipt_signing_identity = FrozenReceiptSigningIdentityV1::new(signer.public_key());
+        raw.receipt_signing_identity = FrozenReceiptSigningIdentityV1::new(receipt_pin);
         raw.original_security_dispatch_binding =
             Some(Box::new(OriginalSecurityDispatchBindingV1::new(&original)?));
         let raw = RawInvocationOutcomeV1::from_persisted(raw)?;
+        assert_eq!(
+            raw.security_invocation_context()
+                .ok_or("security context")?,
+            &context
+        );
         let outcome = ToolOutcomeRecordV1::record_tool_returned(
             &operation,
             &raw,
