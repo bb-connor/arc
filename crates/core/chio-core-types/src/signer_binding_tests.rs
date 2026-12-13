@@ -7,15 +7,19 @@ use crate::crypto::{sha256_hex, Keypair};
 use crate::error::Result;
 use crate::receipt::lineage::{ChildRequestReceipt, ChildRequestReceiptBody, SignedExportEnvelope};
 use crate::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
+use alloc::sync::Arc;
 
 #[test]
 fn governed_approval_token_stamps_the_signing_identity() -> Result<()> {
-    let signer_key = Keypair::from_seed(&[82; 32]);
+    use crate::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+
+    let signer_key = Keypair::from_seed(&[84; 32]);
+    let pin = signer_key.public_key();
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-rotated".to_string(),
-            approver: signer_key.public_key(),
-            subject: Keypair::from_seed(&[83; 32]).public_key(),
+            approver: pin.id(),
+            subject: Keypair::from_seed(&[83; 32]).public_key().id(),
             governed_intent_hash: "a".repeat(64),
             request_id: "req-rotated".to_string(),
             threshold_proposal_hash: None,
@@ -23,34 +27,40 @@ fn governed_approval_token_stamps_the_signing_identity() -> Result<()> {
             expires_at: 200,
             decision: GovernedApprovalDecision::Approved,
         },
-        &signer_key,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(signer_key)),
     )?;
-    assert_eq!(token.approver, signer_key.public_key());
-    assert!(token.verify_integrity_embedded_key()?);
+    assert_eq!(token.approver, pin.id());
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, pin.clone())])?;
+    assert!(token.verify_signature(&pin.id(), &keys)?);
     Ok(())
 }
 
 #[test]
 fn threshold_approval_proposal_stamps_the_signing_identity() -> Result<()> {
-    let signer_key = Keypair::from_seed(&[82; 32]);
+    use crate::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+
+    let signer_key = Keypair::from_seed(&[85; 32]);
+    let pin = signer_key.public_key();
     let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
             schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
             proposal_id: "proposal-rotated".to_string(),
             request_id: "req-rotated".to_string(),
             governed_intent_hash: "a".repeat(64),
-            subject: Keypair::from_seed(&[83; 32]).public_key(),
+            subject: Keypair::from_seed(&[83; 32]).public_key().id(),
             authorizing_capability_digest: "b".repeat(64),
             policy_hash: "c".repeat(64),
             threshold: 1,
             eligible_set_digest: "d".repeat(64),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: signer_key.public_key(),
+            policy_authority: pin.id(),
         },
-        &signer_key,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(signer_key)),
     )?;
-    assert!(proposal.verify_integrity_embedded_key()?);
+    assert_eq!(proposal.policy_authority(), &pin.id());
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pin.clone())])?;
+    assert!(proposal.verify_signature(&pin.id(), &keys)?);
     Ok(())
 }
 
@@ -101,13 +111,21 @@ fn other_key() -> crate::crypto::PublicKey {
 
 #[test]
 fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<()> {
-    let signer_key = Keypair::from_seed(&[82; 32]);
-    let signer = signer_key.public_key();
+    use crate::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+
+    let approver = Keypair::from_seed(&[84; 32]);
+    let policy = Keypair::from_seed(&[85; 32]);
+    let approver_pin = approver.public_key().id();
+    let policy_pin = policy.public_key().id();
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, approver.public_key()),
+        (AuthorityRole::Capability, policy.public_key()),
+    ])?;
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-pinned".to_string(),
-            approver: signer.clone(),
-            subject: Keypair::from_seed(&[83; 32]).public_key(),
+            approver: approver_pin,
+            subject: Keypair::from_seed(&[83; 32]).public_key().id(),
             governed_intent_hash: "a".repeat(64),
             request_id: "req-pinned".to_string(),
             threshold_proposal_hash: None,
@@ -115,17 +133,17 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
             expires_at: 200,
             decision: GovernedApprovalDecision::Approved,
         },
-        &signer_key,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
     )?;
     assert!(matches!(
-        token.verify_signature(&other_key()),
+        token.verify_signature(&other_key().id(), &keys),
         Err(crate::Error::SignerKeyMismatch)
     ));
     assert!(matches!(
-        token.verify_signature_at(&other_key(), 150),
+        token.verify_signature_at(&other_key().id(), 150, &keys),
         Err(crate::Error::SignerKeyMismatch)
     ));
-    assert!(token.verify_signature_at(&signer, 150)?);
+    assert!(token.verify_signature_at(&approver_pin, 150, &keys)?);
 
     let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
@@ -133,23 +151,25 @@ fn pinned_verify_refuses_a_foreign_approver_proposer_or_kernel_key() -> Result<(
             proposal_id: "proposal-pinned".to_string(),
             request_id: "req-pinned".to_string(),
             governed_intent_hash: "a".repeat(64),
-            subject: Keypair::from_seed(&[83; 32]).public_key(),
+            subject: Keypair::from_seed(&[83; 32]).public_key().id(),
             authorizing_capability_digest: "b".repeat(64),
             policy_hash: "c".repeat(64),
             threshold: 1,
             eligible_set_digest: "d".repeat(64),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: signer.clone(),
+            policy_authority: policy_pin,
         },
-        &signer_key,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(policy)),
     )?;
     assert!(matches!(
-        proposal.verify_signature(&other_key()),
+        proposal.verify_signature(&other_key().id(), &keys),
         Err(crate::Error::SignerKeyMismatch)
     ));
-    assert!(proposal.verify_signature(&signer)?);
+    assert!(proposal.verify_signature(&policy_pin, &keys)?);
 
+    let signer_key = Keypair::from_seed(&[82; 32]);
+    let signer = signer_key.public_key();
     let receipt = ChildRequestReceipt::sign(
         ChildRequestReceiptBody {
             id: "child-pinned".to_string(),

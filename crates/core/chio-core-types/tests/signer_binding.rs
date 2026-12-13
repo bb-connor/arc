@@ -134,10 +134,7 @@ fn receipt_lineage_statement_body(
     )
 }
 
-fn approval_token_body(
-    approver: chio_core_types::PublicKey,
-    subject: chio_core_types::PublicKey,
-) -> GovernedApprovalTokenBody {
+fn approval_token_body(approver: KeyId, subject: KeyId) -> GovernedApprovalTokenBody {
     GovernedApprovalTokenBody {
         id: "approval-mismatch".to_string(),
         approver,
@@ -212,22 +209,29 @@ fn retired_call_chain_artifacts_have_no_signing_role() {
 
 #[test]
 fn approval_signers_reject_embedded_approver_mismatches() -> chio_core_types::Result<()> {
-    let embedded_approver = Keypair::generate();
-    let actual_signer = Keypair::generate();
-    let subject = Keypair::generate();
-
-    assert_signer_mismatch(
-        GovernedApprovalToken::sign(
-            approval_token_body(embedded_approver.public_key(), subject.public_key()),
-            &actual_signer,
-        ),
-        "governed approval token",
-        "approver",
-    );
-    GovernedApprovalToken::sign(
-        approval_token_body(embedded_approver.public_key(), subject.public_key()),
-        &embedded_approver,
-    )?;
+    let pinned = Keypair::from_seed(&[49; 32]).public_key();
+    let subject = Keypair::generate().public_key().id();
+    let body = || approval_token_body(pinned.id(), subject);
+    assert!(matches!(
+        GovernedApprovalToken::sign(body(), &role_signer(AuthorityRole::Subject, 50)),
+        Err(Error::SignerKeyMismatch)
+    ));
+    assert!(matches!(
+        GovernedApprovalToken::sign(body(), &role_signer(AuthorityRole::Capability, 49)),
+        Err(Error::RoleRefusedSchema {
+            role: AuthorityRole::Capability
+        })
+    ));
+    let token = GovernedApprovalToken::sign(body(), &role_signer(AuthorityRole::Subject, 49))?;
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, pinned.clone())])?;
+    assert!(token.verify_signature(&pinned.id(), &keys)?);
+    let wrong_role = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, pinned.clone())])?;
+    assert!(matches!(
+        token.verify_signature(&pinned.id(), &wrong_role),
+        Err(Error::UnresolvedSigner {
+            role: AuthorityRole::Subject
+        })
+    ));
     Ok(())
 }
 

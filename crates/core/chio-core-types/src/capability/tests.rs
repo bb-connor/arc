@@ -1,7 +1,7 @@
 use alloc::collections::BTreeMap;
 
 use crate::canonical::canonical_json_bytes;
-use crate::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
+use crate::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner};
 use crate::error::{Error, Result};
 use crate::runtime_attestation::AttestationVerifierFamily;
 use alloc::sync::Arc;
@@ -965,12 +965,12 @@ fn metered_billing_quote_validity_window_respects_optional_expiry() {
 
 #[test]
 fn governed_approval_token_signature_roundtrip() {
-    let approver = Keypair::generate();
+    let approver = Arc::new(Keypair::generate());
     let subject = Keypair::generate();
     let body = GovernedApprovalTokenBody {
         id: "approval-1".to_string(),
-        approver: approver.public_key(),
-        subject: subject.public_key(),
+        approver: approver.public_key().id(),
+        subject: subject.public_key().id(),
         governed_intent_hash: "intent-hash".to_string(),
         request_id: "req-1".to_string(),
         threshold_proposal_hash: None,
@@ -979,15 +979,19 @@ fn governed_approval_token_signature_roundtrip() {
         decision: GovernedApprovalDecision::Approved,
     };
 
-    let token = GovernedApprovalToken::sign(body, &approver).unwrap();
+    let token = GovernedApprovalToken::sign(body, &subject_signer(&approver)).unwrap();
     let artifact_digest = token.artifact_digest().unwrap();
     let mut changed_token = token.clone();
     changed_token.request_id = "req-2".to_string();
 
-    assert!(token.verify_integrity_embedded_key().unwrap());
+    let pin = approver.public_key().id();
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.public_key())]).unwrap();
+    assert!(token.verify_signature(&pin, &keys).unwrap());
+    assert!(!changed_token.verify_signature(&pin, &keys).unwrap());
     assert!(token.is_valid_at(1500));
     assert!(!token.is_valid_at(2000));
-    assert_eq!(token.subject, subject.public_key());
+    assert_eq!(token.subject, subject.public_key().id());
     assert_ne!(artifact_digest, changed_token.artifact_digest().unwrap());
 }
 
@@ -2220,12 +2224,19 @@ fn bac573_capability_token_verify_at_bad_signature_fails_before_time_check() {
     assert!(!token.verify_signature_at(&kp.public_key(), 1500).unwrap());
 }
 
-fn bac573_approval_token(issued_at: u64, expires_at: u64) -> (Keypair, GovernedApprovalToken) {
-    let approver = Keypair::generate();
+fn bac573_approval_token(
+    issued_at: u64,
+    expires_at: u64,
+) -> (
+    crate::crypto::KeyId,
+    DisjointRoleKeys,
+    GovernedApprovalToken,
+) {
+    let approver = Arc::new(Keypair::generate());
     let body = GovernedApprovalTokenBody {
         id: "bac573-approval".to_string(),
-        approver: approver.public_key(),
-        subject: Keypair::generate().public_key(),
+        approver: approver.public_key().id(),
+        subject: Keypair::generate().public_key().id(),
         governed_intent_hash: "intent-hash".to_string(),
         request_id: "req-1".to_string(),
         threshold_proposal_hash: None,
@@ -2233,30 +2244,32 @@ fn bac573_approval_token(issued_at: u64, expires_at: u64) -> (Keypair, GovernedA
         expires_at,
         decision: GovernedApprovalDecision::Approved,
     };
-    let token = GovernedApprovalToken::sign(body, &approver).unwrap();
-    (approver, token)
+    let token = GovernedApprovalToken::sign(body, &subject_signer(&approver)).unwrap();
+    let keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, approver.public_key())]).unwrap();
+    (approver.public_key().id(), keys, token)
 }
 
 #[test]
 fn bac573_approval_token_verify_at_window_enforced() {
-    let (_approver, token) = bac573_approval_token(1000, 2000);
-    assert!(token.verify_integrity_embedded_key_at(1500).unwrap());
+    let (pin, keys, token) = bac573_approval_token(1000, 2000);
+    assert!(token.verify_signature_at(&pin, 1500, &keys).unwrap());
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(2000),
+        token.verify_signature_at(&pin, 2000, &keys),
         Err(Error::CapabilityExpired { expires_at: 2000 })
     ));
     assert!(matches!(
-        token.verify_integrity_embedded_key_at(999),
+        token.verify_signature_at(&pin, 999, &keys),
         Err(Error::CapabilityNotYetValid { not_before: 1000 })
     ));
 }
 
 #[test]
 fn bac573_approval_token_verify_at_bad_signature_fails_first() {
-    let (_approver, mut token) = bac573_approval_token(1000, 2000);
+    let (pin, keys, mut token) = bac573_approval_token(1000, 2000);
     // Break the signature; expired and forged -> signature failure first.
-    token.subject = Keypair::generate().public_key();
-    assert!(!token.verify_integrity_embedded_key_at(9999).unwrap());
+    token.subject = Keypair::generate().public_key().id();
+    assert!(!token.verify_signature_at(&pin, 9999, &keys).unwrap());
 }
 
 // ---------------------------------------------------------------------------

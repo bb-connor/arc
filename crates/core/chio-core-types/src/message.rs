@@ -393,11 +393,12 @@ mod tests {
     fn make_approval(kp: &Keypair) -> GovernedApprovalToken {
         use crate::capability::governance::{GovernedApprovalDecision, GovernedApprovalTokenBody};
 
+        let approver = Keypair::generate();
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "approval-msg-001".to_string(),
-                approver: kp.public_key(),
-                subject: kp.public_key(),
+                approver: approver.public_key().id(),
+                subject: kp.public_key().id(),
                 governed_intent_hash: crate::sha256_hex(b"intent"),
                 request_id: "req-001".to_string(),
                 threshold_proposal_hash: None,
@@ -405,7 +406,7 @@ mod tests {
                 expires_at: 2000,
                 decision: GovernedApprovalDecision::Approved,
             },
-            kp,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
         )
         .unwrap()
     }

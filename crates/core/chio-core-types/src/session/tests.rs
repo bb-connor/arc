@@ -4,14 +4,18 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::capability::{
     governance::{
-        GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
-        ThresholdApprovalProposal, ThresholdApprovalProposalBody,
+        verify_approvals, GovernedApprovalDecision, GovernedApprovalToken,
+        GovernedApprovalTokenBody, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
         THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
     },
     scope::{ChioScope, Operation, ToolGrant},
+    threshold_approval::{
+        ThresholdApprovalRequirement, ThresholdApproverIdentity,
+        DEFAULT_THRESHOLD_APPROVAL_TIMEOUT_SECONDS,
+    },
     token::CapabilityTokenBody,
 };
-use crate::crypto::{AuthorityRole, Keypair, RoleSigner};
+use crate::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 
 fn make_token(issuer: Keypair, subject: &Keypair) -> CapabilityToken {
     CapabilityToken::sign(
@@ -101,8 +105,26 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
     let kp = Keypair::generate();
     let issuer = Keypair::generate();
     let issuer_pin = issuer.public_key();
-    let approver_a = Keypair::generate();
-    let approver_b = Keypair::generate();
+    let policy = Keypair::generate();
+    let policy_pin = policy.public_key();
+    let policy_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, policy_pin.clone())]).unwrap();
+    let approvers = [Keypair::generate(), Keypair::generate()];
+    let requirement = ThresholdApprovalRequirement::new(
+        "c".repeat(64),
+        2,
+        approvers
+            .iter()
+            .enumerate()
+            .map(|(index, approver)| ThresholdApproverIdentity {
+                identifier: format!("approver-{index}"),
+                public_key: approver.public_key(),
+            })
+            .collect(),
+        "session-directory".to_string(),
+        DEFAULT_THRESHOLD_APPROVAL_TIMEOUT_SECONDS,
+    )
+    .unwrap();
     let intent_hash = "a".repeat(64);
     let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
@@ -110,28 +132,28 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
             proposal_id: "proposal-session-001".to_string(),
             request_id: "req-session-001".to_string(),
             governed_intent_hash: intent_hash.clone(),
-            subject: kp.public_key(),
+            subject: kp.public_key().id(),
             authorizing_capability_digest: "b".repeat(64),
-            policy_hash: "c".repeat(64),
-            threshold: 2,
-            eligible_set_digest: "d".repeat(64),
+            policy_hash: requirement.policy_hash().to_string(),
+            threshold: requirement.required(),
+            eligible_set_digest: requirement.eligible_set_digest().to_string(),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: kp.public_key(),
+            policy_authority: policy_pin.id(),
         },
-        &kp,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(policy)),
     )
     .unwrap();
     let proposal_hash = proposal.artifact_digest().unwrap();
-    let approval_tokens = [&approver_a, &approver_b]
+    let approval_tokens = approvers
         .into_iter()
         .enumerate()
         .map(|(index, approver)| {
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: format!("approval-session-{index}"),
-                    approver: approver.public_key(),
-                    subject: kp.public_key(),
+                    approver: approver.public_key().id(),
+                    subject: kp.public_key().id(),
                     governed_intent_hash: intent_hash.clone(),
                     request_id: "req-session-001".to_string(),
                     threshold_proposal_hash: Some(proposal_hash.clone()),
@@ -139,7 +161,7 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
                     expires_at: 200,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                approver,
+                &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
             )
             .unwrap()
         })
@@ -187,6 +209,15 @@ fn session_operation_roundtrip_preserves_tool_call_payload() {
             assert_eq!(payload.arguments["path"], "/app/src/lib.rs");
             assert_eq!(payload.approval_tokens, approval_tokens);
             assert_eq!(payload.threshold_approval_proposal, Some(proposal));
+            let verified = verify_approvals(
+                &payload.approval_tokens,
+                payload.threshold_approval_proposal.as_ref().unwrap(),
+                &requirement,
+                &policy_pin.id(),
+                &policy_keys,
+            )
+            .unwrap();
+            assert_eq!(verified.approver_count(), 2);
             assert_eq!(
                 payload
                     .model_metadata

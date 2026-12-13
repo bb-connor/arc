@@ -5,13 +5,13 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes};
+use crate::canonical::{canonical_json_bytes, JsonObject};
 use crate::crypto::{
-    sha256_hex, verify_wrapped, wrapped_verdict, KeyId, PublicKey, Signature, Signer,
+    ensure_schema_role, sha256_hex, sign_wrapped_for_identity, verify_wrapped, wrapped_verdict,
+    AuthorityRole, KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
 };
 use crate::error::{Error, Result};
 use crate::hashing::Hash;
-use crate::signer_binding::{ensure_signer_matches_embedded_key, sign_wrapped_for_embedded_key};
 
 use super::runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence};
 use super::scope::MonetaryAmount;
@@ -999,12 +999,56 @@ pub enum GovernedApprovalDecision {
     Denied,
 }
 
+// Select the key once and bind the outcome to that same identity even if
+// the underlying signing backend rotates during the call.
+fn sign_approval(
+    body: &impl Serialize,
+    named: &KeyId,
+    signer: &RoleSigner,
+    schema: &str,
+    role: AuthorityRole,
+) -> Result<Signature> {
+    ensure_schema_role(schema, role)?;
+    if signer.role() != role {
+        return Err(Error::RoleRefusedSchema {
+            role: signer.role(),
+        });
+    }
+    let selected = signer.public_key()?;
+    if selected.id() != *named {
+        return Err(Error::SignerKeyMismatch);
+    }
+    let (outcome, _) = sign_wrapped_for_identity(signer, &selected, schema, body)?;
+    Ok(outcome.signature)
+}
+
+fn resolve_approval_key(
+    named: &KeyId,
+    pinned: &KeyId,
+    schema: &str,
+    role: AuthorityRole,
+    keys: &dyn RoleKeyResolver,
+) -> Result<PublicKey> {
+    ensure_schema_role(schema, role)?;
+    if named != pinned {
+        return Err(Error::SignerKeyMismatch);
+    }
+    let key = keys
+        .resolve(role, pinned)
+        .ok_or(Error::UnresolvedSigner { role })?;
+    if key.id() != *pinned {
+        return Err(Error::SignerKeyMismatch);
+    }
+    Ok(key)
+}
+
 /// Signable body of a governed approval token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "JsonObject<ApprovalTokenWire>")]
 pub struct GovernedApprovalTokenBody {
     pub id: String,
-    pub approver: PublicKey,
-    pub subject: PublicKey,
+    pub approver: KeyId,
+    pub subject: KeyId,
     pub governed_intent_hash: String,
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1016,11 +1060,11 @@ pub struct GovernedApprovalTokenBody {
 
 /// Signed approval artifact bound to one governed intent and one request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "JsonObject<ApprovalTokenWire>")]
 pub struct GovernedApprovalToken {
     pub id: String,
-    pub approver: PublicKey,
-    pub subject: PublicKey,
+    pub approver: KeyId,
+    pub subject: KeyId,
     pub governed_intent_hash: String,
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1031,13 +1075,102 @@ pub struct GovernedApprovalToken {
     pub signature: Signature,
 }
 
+// Each signing body and its envelope share a closed JSON object. A
+// signature must be present on an envelope and absent from a signing body.
+// Explicit nulls cannot stand in for absent members.
+fn present_approval_field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> core::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalTokenWire {
+    id: String,
+    approver: KeyId,
+    subject: KeyId,
+    governed_intent_hash: String,
+    request_id: String,
+    #[serde(default, deserialize_with = "present_approval_field")]
+    threshold_proposal_hash: Option<String>,
+    issued_at: u64,
+    expires_at: u64,
+    #[serde(deserialize_with = "read_approval_decision")]
+    decision: GovernedApprovalDecision,
+    #[serde(default, deserialize_with = "present_approval_field")]
+    signature: Option<Signature>,
+}
+
+// A derived enum also accepts an object with a null payload for a unit
+// variant. Only a string is a valid decision in an approval signing body.
+fn read_approval_decision<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> core::result::Result<GovernedApprovalDecision, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    GovernedApprovalDecision::deserialize(serde::de::value::StringDeserializer::new(text))
+}
+
+impl GovernedApprovalTokenBody {
+    fn validate_proposal_hash(&self) -> Result<()> {
+        if self
+            .threshold_proposal_hash
+            .as_deref()
+            .is_some_and(|hash| !is_sha256_hex(hash))
+        {
+            return Err(Error::CanonicalJson(
+                "approval proposal hash must be lowercase SHA-256 hex".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<JsonObject<ApprovalTokenWire>> for GovernedApprovalTokenBody {
+    type Error = Error;
+
+    fn try_from(JsonObject(wire): JsonObject<ApprovalTokenWire>) -> Result<Self> {
+        if wire.signature.is_some() {
+            return Err(Error::InvalidSignature(
+                "approval token body includes a signature".into(),
+            ));
+        }
+        let body = Self {
+            id: wire.id,
+            approver: wire.approver,
+            subject: wire.subject,
+            governed_intent_hash: wire.governed_intent_hash,
+            request_id: wire.request_id,
+            threshold_proposal_hash: wire.threshold_proposal_hash,
+            issued_at: wire.issued_at,
+            expires_at: wire.expires_at,
+            decision: wire.decision,
+        };
+        body.validate_proposal_hash()?;
+        Ok(body)
+    }
+}
+
+impl TryFrom<JsonObject<ApprovalTokenWire>> for GovernedApprovalToken {
+    type Error = Error;
+
+    fn try_from(JsonObject(mut wire): JsonObject<ApprovalTokenWire>) -> Result<Self> {
+        let signature = wire
+            .signature
+            .take()
+            .ok_or_else(|| Error::InvalidSignature("approval token lacks a signature".into()))?;
+        let body = GovernedApprovalTokenBody::try_from(JsonObject(wire))?;
+        Ok(Self::from_parts(body, signature))
+    }
+}
+
 impl GovernedApprovalToken {
     #[must_use]
     pub fn body(&self) -> GovernedApprovalTokenBody {
         GovernedApprovalTokenBody {
             id: self.id.clone(),
-            approver: self.approver.clone(),
-            subject: self.subject.clone(),
+            approver: self.approver,
+            subject: self.subject,
             governed_intent_hash: self.governed_intent_hash.clone(),
             request_id: self.request_id.clone(),
             threshold_proposal_hash: self.threshold_proposal_hash.clone(),
@@ -1050,20 +1183,20 @@ impl GovernedApprovalToken {
     /// Sign a governed approval token body.
     ///
     /// `body.approver` must equal the signer's current signing identity.
-    pub fn sign(body: GovernedApprovalTokenBody, signer: &dyn Signer) -> Result<Self> {
-        ensure_signer_matches_embedded_key(
-            signer,
-            &body.approver,
-            "governed approval token",
-            "approver",
-        )?;
-        let outcome = sign_wrapped_for_embedded_key(
+    pub fn sign(body: GovernedApprovalTokenBody, signer: &RoleSigner) -> Result<Self> {
+        body.validate_proposal_hash()?;
+        let signature = sign_approval(
+            &body,
             &body.approver,
             signer,
             GOVERNED_APPROVAL_TOKEN_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
+            AuthorityRole::Subject,
         )?;
-        Ok(Self {
+        Ok(Self::from_parts(body, signature))
+    }
+
+    fn from_parts(body: GovernedApprovalTokenBody, signature: Signature) -> Self {
+        Self {
             id: body.id,
             approver: body.approver,
             subject: body.subject,
@@ -1073,67 +1206,58 @@ impl GovernedApprovalToken {
             issued_at: body.issued_at,
             expires_at: body.expires_at,
             decision: body.decision,
-            signature: outcome.signature,
-        })
+            signature,
+        }
     }
 
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
-    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.approver, pinned)?;
-        let body = self.body();
-        wrapped_verdict(verify_wrapped(
+    /// Verify against the caller's independently authorized Subject pin.
+    pub fn verify_signature(&self, pinned: &KeyId, keys: &dyn RoleKeyResolver) -> Result<bool> {
+        let key = resolve_approval_key(
+            &self.approver,
             pinned,
+            GOVERNED_APPROVAL_TOKEN_SCHEMA,
+            AuthorityRole::Subject,
+            keys,
+        )?;
+        self.verify_under(&key)
+    }
+
+    // Quorum verification supplies the exact Subject key from the stored
+    // requirement. A current directory lookup cannot replace that key.
+    fn verify_under(&self, key: &PublicKey) -> Result<bool> {
+        ensure_schema_role(GOVERNED_APPROVAL_TOKEN_SCHEMA, AuthorityRole::Subject)?;
+        if key.id() != self.approver {
+            return Err(Error::SignerKeyMismatch);
+        }
+        let body = self.body();
+        body.validate_proposal_hash()?;
+        wrapped_verdict(verify_wrapped(
+            key,
             GOVERNED_APPROVAL_TOKEN_SCHEMA,
             &body,
             &self.signature,
         ))
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.approver)
-    }
-
-    /// Identity of the signed body only. It names the approval, so two
-    /// signings of one body share it; it never proves the signature.
+    /// Two signatures over the same token body share this identity. The
+    /// digest alone provides no evidence of signature validity.
     pub fn artifact_digest(&self) -> Result<String> {
-        let canonical = canonical_json_bytes(&self.body())?;
-        let mut preimage =
-            Vec::with_capacity(GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN.len() + canonical.len());
-        preimage.extend_from_slice(GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN);
-        preimage.extend_from_slice(&canonical);
-        Ok(sha256_hex(&preimage))
+        domain_separated_digest(GOVERNED_APPROVAL_TOKEN_DIGEST_DOMAIN, &self.body())
     }
 
-    /// Verify the signature under `pinned` and enforce the validity window.
-    pub fn verify_signature_at(&self, pinned: &PublicKey, now: u64) -> Result<bool> {
-        if !self.verify_signature(pinned)? {
+    /// Authenticate first, then enforce the half-open approval window
+    /// [issued_at, expires_at) at the caller-supplied Unix time.
+    pub fn verify_signature_at(
+        &self,
+        pinned: &KeyId,
+        now: u64,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<bool> {
+        if !self.verify_signature(pinned, keys)? {
             return Ok(false);
         }
         self.validate_time(now)?;
         Ok(true)
-    }
-
-    /// Verify the signature AND enforce the approval-token validity window in
-    /// one pass.
-    ///
-    /// Sanctioned entry point when freshness matters (settlement lanes that
-    /// must assert approval expiry): fails closed
-    /// on expiry / not-yet-valid approvals, which the bare
-    /// [`GovernedApprovalToken::verify_integrity_embedded_key`] does not check. A clock is
-    /// threaded explicitly via `now` (unix seconds).
-    ///
-    /// Fail-closed ordering: the signature is checked FIRST. An approval with an
-    /// invalid signature is rejected before the time window is consulted.
-    /// Returns `Ok(true)` only when the signature verifies and `now` is within
-    /// `[issued_at, expires_at)`.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key_at(&self, now: u64) -> Result<bool> {
-        self.verify_signature_at(&self.approver, now)
     }
 
     #[must_use]
@@ -1158,20 +1282,20 @@ impl GovernedApprovalToken {
 
 /// Canonical policy-authority statement that opens one threshold approval window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "JsonObject<ThresholdApprovalProposalWire>")]
 pub struct ThresholdApprovalProposalBody {
     pub schema: String,
     pub proposal_id: String,
     pub request_id: String,
     pub governed_intent_hash: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub authorizing_capability_digest: String,
     pub policy_hash: String,
     pub threshold: u32,
     pub eligible_set_digest: String,
     pub proposal_created_at: u64,
     pub proposal_deadline: u64,
-    pub policy_authority: PublicKey,
+    pub policy_authority: KeyId,
 }
 
 impl ThresholdApprovalProposalBody {
@@ -1186,7 +1310,7 @@ impl ThresholdApprovalProposalBody {
     }
 
     #[must_use]
-    pub fn subject(&self) -> &PublicKey {
+    pub fn subject(&self) -> &KeyId {
         &self.subject
     }
 
@@ -1259,9 +1383,9 @@ impl ThresholdApprovalProposalBody {
                 )));
             }
         }
-        if self.threshold == 0 {
+        if !valid_approval_threshold(self.threshold) {
             return Err(Error::CanonicalJson(
-                "threshold proposal quorum must be non-zero".into(),
+                "threshold proposal quorum must be between 1 and 32".into(),
             ));
         }
         if self.proposal_created_at >= self.proposal_deadline {
@@ -1274,7 +1398,8 @@ impl ThresholdApprovalProposalBody {
 }
 
 /// Signed threshold proposal issued by the active policy authority.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "JsonObject<ThresholdApprovalProposalWire>")]
 pub struct ThresholdApprovalProposal {
     #[serde(flatten)]
     pub body: ThresholdApprovalProposalBody,
@@ -1288,40 +1413,55 @@ struct ThresholdApprovalProposalWire {
     proposal_id: String,
     request_id: String,
     governed_intent_hash: String,
-    subject: PublicKey,
+    subject: KeyId,
     authorizing_capability_digest: String,
     policy_hash: String,
     threshold: u32,
     eligible_set_digest: String,
     proposal_created_at: u64,
     proposal_deadline: u64,
-    policy_authority: PublicKey,
-    signature: Signature,
+    policy_authority: KeyId,
+    #[serde(default, deserialize_with = "present_approval_field")]
+    signature: Option<Signature>,
 }
 
-impl<'de> Deserialize<'de> for ThresholdApprovalProposal {
-    fn deserialize<D>(deserializer: D) -> core::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = ThresholdApprovalProposalWire::deserialize(deserializer)?;
-        Ok(Self {
-            body: ThresholdApprovalProposalBody {
-                schema: wire.schema,
-                proposal_id: wire.proposal_id,
-                request_id: wire.request_id,
-                governed_intent_hash: wire.governed_intent_hash,
-                subject: wire.subject,
-                authorizing_capability_digest: wire.authorizing_capability_digest,
-                policy_hash: wire.policy_hash,
-                threshold: wire.threshold,
-                eligible_set_digest: wire.eligible_set_digest,
-                proposal_created_at: wire.proposal_created_at,
-                proposal_deadline: wire.proposal_deadline,
-                policy_authority: wire.policy_authority,
-            },
-            signature: wire.signature,
-        })
+impl TryFrom<JsonObject<ThresholdApprovalProposalWire>> for ThresholdApprovalProposalBody {
+    type Error = Error;
+
+    fn try_from(JsonObject(wire): JsonObject<ThresholdApprovalProposalWire>) -> Result<Self> {
+        if wire.signature.is_some() {
+            return Err(Error::InvalidSignature(
+                "proposal body includes a signature".into(),
+            ));
+        }
+        let body = Self {
+            schema: wire.schema,
+            proposal_id: wire.proposal_id,
+            request_id: wire.request_id,
+            governed_intent_hash: wire.governed_intent_hash,
+            subject: wire.subject,
+            authorizing_capability_digest: wire.authorizing_capability_digest,
+            policy_hash: wire.policy_hash,
+            threshold: wire.threshold,
+            eligible_set_digest: wire.eligible_set_digest,
+            proposal_created_at: wire.proposal_created_at,
+            proposal_deadline: wire.proposal_deadline,
+            policy_authority: wire.policy_authority,
+        };
+        body.validate()?;
+        Ok(body)
+    }
+}
+
+impl TryFrom<JsonObject<ThresholdApprovalProposalWire>> for ThresholdApprovalProposal {
+    type Error = Error;
+
+    fn try_from(JsonObject(mut wire): JsonObject<ThresholdApprovalProposalWire>) -> Result<Self> {
+        let signature = wire.signature.take().ok_or_else(|| {
+            Error::InvalidSignature("threshold approval proposal lacks a signature".into())
+        })?;
+        let body = ThresholdApprovalProposalBody::try_from(JsonObject(wire))?;
+        Ok(Self { body, signature })
     }
 }
 
@@ -1332,7 +1472,7 @@ impl ThresholdApprovalProposal {
     }
 
     #[must_use]
-    pub fn policy_authority(&self) -> &PublicKey {
+    pub fn policy_authority(&self) -> &KeyId {
         &self.body.policy_authority
     }
 
@@ -1340,43 +1480,53 @@ impl ThresholdApprovalProposal {
         self.artifact_digest()
     }
 
-    pub fn sign(body: ThresholdApprovalProposalBody, signer: &dyn Signer) -> Result<Self> {
+    pub fn sign(body: ThresholdApprovalProposalBody, signer: &RoleSigner) -> Result<Self> {
         body.validate()?;
-        ensure_signer_matches_embedded_key(
-            signer,
-            &body.policy_authority,
-            "threshold approval proposal",
-            "policy_authority",
-        )?;
-        let outcome = sign_wrapped_for_embedded_key(
+        let signature = sign_approval(
+            &body,
             &body.policy_authority,
             signer,
             THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
+            AuthorityRole::Capability,
         )?;
-        Ok(Self {
-            body,
-            signature: outcome.signature,
-        })
+        Ok(Self { body, signature })
     }
 
-    /// Verify the signature under `pinned`, a key the caller trusts. A carried
-    /// signer key that differs from `pinned` is refused before the signature check.
-    pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
-        crate::crypto::ensure_pinned_signer(&self.body.policy_authority, pinned)?;
-        self.body.validate()?;
-        wrapped_verdict(verify_wrapped(
+    /// Resolve only the exact Capability authority authorized by stored policy.
+    pub fn verify_signature(&self, pinned: &KeyId, keys: &dyn RoleKeyResolver) -> Result<bool> {
+        let key = self.resolve_policy_authority(pinned, keys)?;
+        self.verify_under(&key)
+    }
+
+    fn resolve_policy_authority(
+        &self,
+        pinned: &KeyId,
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<PublicKey> {
+        resolve_approval_key(
+            self.policy_authority(),
             pinned,
             THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-            &self.body,
-            &self.signature,
-        ))
+            AuthorityRole::Capability,
+            keys,
+        )
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.body.policy_authority)
+    fn verify_under(&self, key: &PublicKey) -> Result<bool> {
+        ensure_schema_role(
+            THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+            AuthorityRole::Capability,
+        )?;
+        if key.id() != self.body.policy_authority {
+            return Err(Error::SignerKeyMismatch);
+        }
+        self.body.validate()?;
+        wrapped_verdict(verify_wrapped(
+            key,
+            THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+            self.body(),
+            &self.signature,
+        ))
     }
 
     pub fn validate_at(&self, now: u64) -> Result<()> {
@@ -1394,8 +1544,10 @@ impl ThresholdApprovalProposal {
         Ok(())
     }
 
+    /// Replay identity includes the policy authority id and every other
+    /// unsigned field. A fresh signature cannot create a new proposal.
     pub fn artifact_digest(&self) -> Result<String> {
-        domain_separated_digest(THRESHOLD_APPROVAL_PROPOSAL_DIGEST_DOMAIN, self)
+        domain_separated_digest(THRESHOLD_APPROVAL_PROPOSAL_DIGEST_DOMAIN, self.body())
     }
 }
 
@@ -1432,6 +1584,9 @@ impl VerifiedApproval {
 pub struct VerifiedApprovals {
     approvals: Vec<VerifiedApproval>,
     proposal_hash: String,
+    // Retain the verified policy key so set construction can authenticate
+    // a different signature over the same proposal without a second lookup.
+    policy_authority: PublicKey,
 }
 
 impl VerifiedApprovals {
@@ -1452,6 +1607,10 @@ impl VerifiedApprovals {
 /// requirement the proposal was issued under. Used both when admitting a set
 /// and when reloading a stored one.
 ///
+/// The caller supplies the exact Capability pin authorized by the stored
+/// policy, independently of the proposal. Authenticate the proposal before
+/// processing any token, including during historical replay.
+///
 /// The requirement's eligible-set digest is recomputed from its content and
 /// compared with the signed proposal; a digest the requirement carries is
 /// never read. Its threshold and policy hash must equal the proposal's. Each
@@ -1464,6 +1623,8 @@ pub fn verify_approvals(
     tokens: &[GovernedApprovalToken],
     proposal: &ThresholdApprovalProposal,
     requirement: &ThresholdApprovalRequirement,
+    expected_policy_authority: &KeyId,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<VerifiedApprovals> {
     if tokens.is_empty() {
         return Err(refused(ThresholdApprovalRefusal::EmptySet));
@@ -1471,7 +1632,24 @@ pub fn verify_approvals(
     if tokens.len() > MAX_THRESHOLD_APPROVAL_TOKENS {
         return Err(refused(ThresholdApprovalRefusal::TooManyApprovals));
     }
-    let body = &proposal.body;
+    if proposal.policy_authority() != expected_policy_authority {
+        return Err(refused(ThresholdApprovalRefusal::ProposalMismatch));
+    }
+    let policy_authority = proposal.resolve_policy_authority(expected_policy_authority, keys)?;
+    if !proposal.verify_under(&policy_authority)? {
+        return Err(refused(ThresholdApprovalRefusal::SignatureInvalid));
+    }
+    // The stored requirement authorizes the Subject keys. Check the role
+    // boundary across these independent sources before counting any vote.
+    if requirement.eligible_approvers.len() > MAX_THRESHOLD_APPROVAL_TOKENS
+        || requirement
+            .eligible_approvers
+            .iter()
+            .any(|entry| entry.public_key.id() == *expected_policy_authority)
+    {
+        return Err(refused(ThresholdApprovalRefusal::RequirementInvalid));
+    }
+    let body = proposal.body();
     let computed = ThresholdApprovalRequirement::new(
         requirement.policy_hash.clone(),
         requirement.threshold,
@@ -1486,7 +1664,7 @@ pub fn verify_approvals(
     {
         return Err(refused(ThresholdApprovalRefusal::RequirementMismatch));
     }
-    let proposal_hash = proposal.artifact_digest()?;
+    let proposal_hash = proposal.proposal_hash()?;
     let mut approvers = BTreeSet::new();
     let mut token_ids = BTreeSet::new();
     let mut approvals = Vec::with_capacity(tokens.len());
@@ -1514,14 +1692,14 @@ pub fn verify_approvals(
         {
             return Err(refused(ThresholdApprovalRefusal::OutsideProposalWindow));
         }
-        let approver = token.approver.id();
+        let approver = token.approver;
         let key = computed
             .eligible_approvers
             .iter()
             .map(|eligible| &eligible.public_key)
             .find(|key| key.id() == approver)
             .ok_or_else(|| refused(ThresholdApprovalRefusal::IneligibleApprover))?;
-        if !token.verify_signature(key)? {
+        if !token.verify_under(key)? {
             return Err(refused(ThresholdApprovalRefusal::SignatureInvalid));
         }
         if !approvers.insert(approver) {
@@ -1543,6 +1721,7 @@ pub fn verify_approvals(
     Ok(VerifiedApprovals {
         approvals,
         proposal_hash,
+        policy_authority,
     })
 }
 
@@ -1590,7 +1769,7 @@ pub struct ApprovalSetBody {
     eligible_set_digest: String,
     request_id: String,
     governed_intent_hash: String,
-    subject: PublicKey,
+    subject: KeyId,
     authorizing_capability_digest: String,
     threshold_proposal_hash: String,
     proposal_id: String,
@@ -1603,7 +1782,7 @@ pub struct ApprovalSetBody {
 /// with [`verify_approvals`], build the set with [`ApprovalSetBody::new`],
 /// and compare that set's [`ApprovalSetBody::to_wire`] with this value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "JsonObject<ApprovalSetFields>")]
 pub struct ApprovalSetBodyWire {
     pub token_digests: Vec<String>,
     pub policy_hash: String,
@@ -1611,7 +1790,7 @@ pub struct ApprovalSetBodyWire {
     pub eligible_set_digest: String,
     pub request_id: String,
     pub governed_intent_hash: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub authorizing_capability_digest: String,
     pub threshold_proposal_hash: String,
     pub proposal_id: String,
@@ -1619,15 +1798,112 @@ pub struct ApprovalSetBodyWire {
     pub proposal_deadline: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalSetFields {
+    #[serde(deserialize_with = "read_token_digests")]
+    token_digests: Vec<String>,
+    policy_hash: String,
+    threshold: u32,
+    eligible_set_digest: String,
+    request_id: String,
+    governed_intent_hash: String,
+    subject: KeyId,
+    authorizing_capability_digest: String,
+    threshold_proposal_hash: String,
+    proposal_id: String,
+    proposal_created_at: u64,
+    proposal_deadline: u64,
+}
+
+// Bound allocation during decoding. Preserve the received order for exact
+// comparison with the digest-sorted verified set.
+fn read_token_digests<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> core::result::Result<Vec<String>, D::Error> {
+    struct Digests;
+    impl<'de> serde::de::Visitor<'de> for Digests {
+        type Value = Vec<String>;
+
+        fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("1 to 32 distinct approval token digests")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> core::result::Result<Self::Value, A::Error> {
+            let mut values = Vec::new();
+            while let Some(value) = seq.next_element::<String>()? {
+                if values.len() == MAX_THRESHOLD_APPROVAL_TOKENS
+                    || !is_sha256_hex(&value)
+                    || values.contains(&value)
+                {
+                    return Err(serde::de::Error::custom("invalid approval token digests"));
+                }
+                values.push(value);
+            }
+            if values.is_empty() {
+                return Err(serde::de::Error::custom(
+                    "approval set has no token digests",
+                ));
+            }
+            Ok(values)
+        }
+    }
+    deserializer.deserialize_seq(Digests)
+}
+
+impl TryFrom<JsonObject<ApprovalSetFields>> for ApprovalSetBodyWire {
+    type Error = Error;
+
+    fn try_from(JsonObject(fields): JsonObject<ApprovalSetFields>) -> Result<Self> {
+        if !valid_approval_threshold(fields.threshold) {
+            return Err(Error::CanonicalJson(
+                "approval set threshold must be between 1 and 32".into(),
+            ));
+        }
+        for digest in [
+            &fields.policy_hash,
+            &fields.eligible_set_digest,
+            &fields.authorizing_capability_digest,
+            &fields.threshold_proposal_hash,
+        ] {
+            if !is_sha256_hex(digest) {
+                return Err(Error::CanonicalJson(
+                    "approval set digest must be lowercase SHA-256 hex".into(),
+                ));
+            }
+        }
+        Ok(Self {
+            token_digests: fields.token_digests,
+            policy_hash: fields.policy_hash,
+            threshold: fields.threshold,
+            eligible_set_digest: fields.eligible_set_digest,
+            request_id: fields.request_id,
+            governed_intent_hash: fields.governed_intent_hash,
+            subject: fields.subject,
+            authorizing_capability_digest: fields.authorizing_capability_digest,
+            threshold_proposal_hash: fields.threshold_proposal_hash,
+            proposal_id: fields.proposal_id,
+            proposal_created_at: fields.proposal_created_at,
+            proposal_deadline: fields.proposal_deadline,
+        })
+    }
+}
+
 impl ApprovalSetBody {
     /// Builds the set from approvals [`verify_approvals`] accepted for this
     /// proposal. There is no constructor from raw digests.
     pub fn new(verified: &VerifiedApprovals, proposal: &ThresholdApprovalProposal) -> Result<Self> {
-        let proposal_hash = proposal.artifact_digest()?;
+        let proposal_hash = proposal.proposal_hash()?;
         if verified.proposal_hash != proposal_hash {
             return Err(refused(ThresholdApprovalRefusal::ProposalMismatch));
         }
-        let body = &proposal.body;
+        if !proposal.verify_under(&verified.policy_authority)? {
+            return Err(refused(ThresholdApprovalRefusal::SignatureInvalid));
+        }
+        let body = proposal.body();
         Ok(Self {
             token_digests: verified
                 .approvals
@@ -1639,7 +1915,7 @@ impl ApprovalSetBody {
             eligible_set_digest: body.eligible_set_digest.clone(),
             request_id: body.request_id.clone(),
             governed_intent_hash: body.governed_intent_hash.clone(),
-            subject: body.subject.clone(),
+            subject: body.subject,
             authorizing_capability_digest: body.authorizing_capability_digest.clone(),
             threshold_proposal_hash: proposal_hash,
             proposal_id: body.proposal_id.clone(),
@@ -1683,7 +1959,7 @@ impl ApprovalSetBody {
     }
 
     #[must_use]
-    pub fn subject(&self) -> &PublicKey {
+    pub fn subject(&self) -> &KeyId {
         &self.subject
     }
 
@@ -1723,7 +1999,7 @@ impl ApprovalSetBody {
             eligible_set_digest: self.eligible_set_digest.clone(),
             request_id: self.request_id.clone(),
             governed_intent_hash: self.governed_intent_hash.clone(),
-            subject: self.subject.clone(),
+            subject: self.subject,
             authorizing_capability_digest: self.authorizing_capability_digest.clone(),
             threshold_proposal_hash: self.threshold_proposal_hash.clone(),
             proposal_id: self.proposal_id.clone(),
@@ -1741,9 +2017,557 @@ fn domain_separated_digest(domain: &[u8], value: &impl Serialize) -> Result<Stri
     Ok(sha256_hex(&preimage))
 }
 
+fn valid_approval_threshold(threshold: u32) -> bool {
+    usize::try_from(threshold)
+        .is_ok_and(|value| (1..=MAX_THRESHOLD_APPROVAL_TOKENS).contains(&value))
+}
+
 fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[cfg(test)]
+mod approval_identity_tests {
+    use super::*;
+    use crate::capability::threshold_approval::ThresholdApproverIdentity;
+    use crate::crypto::{DisjointRoleKeys, Keypair};
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+    use std::sync::Arc;
+
+    struct Fixture {
+        policy: RoleSigner,
+        approver: RoleSigner,
+        pins: DisjointRoleKeys,
+        requirement: ThresholdApprovalRequirement,
+        proposal: ThresholdApprovalProposal,
+        token: GovernedApprovalToken,
+    }
+
+    fn signer(role: AuthorityRole, seed: u8) -> RoleSigner {
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
+    }
+
+    impl Fixture {
+        fn new() -> Result<Self> {
+            let policy = signer(AuthorityRole::Capability, 81);
+            let approver = signer(AuthorityRole::Subject, 82);
+            let policy_key = policy.public_key()?;
+            let approver_key = approver.public_key()?;
+            let subject = KeyId::from_bytes([0xab; 32]);
+            let pins = DisjointRoleKeys::from_pins([
+                (AuthorityRole::Capability, policy_key.clone()),
+                (AuthorityRole::Subject, approver_key.clone()),
+            ])?;
+            let requirement = ThresholdApprovalRequirement::new(
+                "1".repeat(64),
+                1,
+                vec![ThresholdApproverIdentity {
+                    identifier: "alice".into(),
+                    public_key: approver_key.clone(),
+                }],
+                "directory".into(),
+                60,
+            )
+            .map_err(Error::CanonicalJson)?;
+            let proposal = ThresholdApprovalProposal::sign(
+                ThresholdApprovalProposalBody {
+                    schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
+                    proposal_id: "p".into(),
+                    request_id: "r".into(),
+                    governed_intent_hash: "2".repeat(64),
+                    subject,
+                    authorizing_capability_digest: "3".repeat(64),
+                    policy_hash: requirement.policy_hash.clone(),
+                    threshold: 1,
+                    eligible_set_digest: requirement.eligible_set_digest.clone(),
+                    proposal_created_at: 10,
+                    proposal_deadline: 70,
+                    policy_authority: policy_key.id(),
+                },
+                &policy,
+            )?;
+            let token = GovernedApprovalToken::sign(
+                GovernedApprovalTokenBody {
+                    id: "t".into(),
+                    approver: approver_key.id(),
+                    subject,
+                    governed_intent_hash: "2".repeat(64),
+                    request_id: "r".into(),
+                    threshold_proposal_hash: Some(proposal.proposal_hash()?),
+                    issued_at: 12,
+                    expires_at: 60,
+                    decision: GovernedApprovalDecision::Approved,
+                },
+                &approver,
+            )?;
+            Ok(Self {
+                policy,
+                approver,
+                pins,
+                requirement,
+                proposal,
+                token,
+            })
+        }
+
+        fn verify(
+            &self,
+            proposal: &ThresholdApprovalProposal,
+            token: &GovernedApprovalToken,
+        ) -> Result<VerifiedApprovals> {
+            verify_approvals(
+                core::slice::from_ref(token),
+                proposal,
+                &self.requirement,
+                &self.policy.public_key()?.id(),
+                &self.pins,
+            )
+        }
+    }
+
+    fn expected_digest(domain: &str, canonical: &[u8]) -> String {
+        hex::encode(
+            Sha256::new()
+                .chain_update(domain.as_bytes())
+                .chain_update([0])
+                .chain_update(canonical)
+                .finalize(),
+        )
+    }
+
+    #[test]
+    fn approval_preimages_match_independently_spelled_canonical_bodies() -> Result<()> {
+        let f = Fixture::new()?;
+        // Fixed seeds, fixed member order and literal domains, independent of
+        // each production serializer and the domain-separated digest helper.
+        let eligible = format!(
+            r#"[{{"identifier":"alice","public_key":"{}"}}]"#,
+            f.approver.public_key()?.to_text()
+        );
+        let eligible_hash = expected_digest("chio.approver-set.v1", eligible.as_bytes());
+        assert_eq!(eligible_hash, f.requirement.eligible_set_digest);
+        let common = format!(
+            r#""authorizing_capability_digest":"{}","eligible_set_digest":"{}","governed_intent_hash":"{}""#,
+            "3".repeat(64),
+            eligible_hash,
+            "2".repeat(64)
+        );
+        let policy_hash = "1".repeat(64);
+        let times = format!(
+            r#""policy_hash":"{policy_hash}","proposal_created_at":10,"proposal_deadline":70,"proposal_id":"p","request_id":"r""#,
+        );
+        let subject = "ab".repeat(32);
+        let policy_id = f.policy.public_key()?.id();
+        let proposal = format!(
+            r#"{{{common},"policy_authority":"{policy_id}",{times},"schema":"chio.threshold-approval-proposal.v1","subject":"{subject}","threshold":1}}"#,
+        );
+        assert_eq!(
+            canonical_json_bytes(f.proposal.body())?,
+            proposal.as_bytes()
+        );
+        let proposal_hash =
+            expected_digest("chio.threshold-approval-proposal.v1", proposal.as_bytes());
+        assert_eq!(proposal_hash, f.proposal.proposal_hash()?);
+        let approver = f.approver.public_key()?.id();
+        let intent = "2".repeat(64);
+        let token = format!(
+            r#"{{"approver":"{approver}","decision":"approved","expires_at":60,"governed_intent_hash":"{intent}","id":"t","issued_at":12,"request_id":"r","subject":"{subject}","threshold_proposal_hash":"{proposal_hash}"}}"#,
+        );
+        assert_eq!(canonical_json_bytes(&f.token.body())?, token.as_bytes());
+        let token_hash =
+            expected_digest("chio.governed-approval-token-digest.v2", token.as_bytes());
+        assert_eq!(token_hash, f.token.artifact_digest()?);
+        let set = format!(
+            r#"{{{common},{times},"subject":"{subject}","threshold":1,"threshold_proposal_hash":"{proposal_hash}","token_digests":["{token_hash}"]}}"#,
+        );
+        let body = ApprovalSetBody::new(&f.verify(&f.proposal, &f.token)?, &f.proposal)?;
+        assert_eq!(canonical_json_bytes(&body)?, set.as_bytes());
+        assert_eq!(
+            expected_digest("chio.verified-approval-set.v1", set.as_bytes()),
+            body.approval_set_hash()?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_proposal_and_token_signatures_keep_one_approval_set_identity() -> Result<()> {
+        let f = Fixture::new()?;
+        let proposal = ThresholdApprovalProposal::sign(f.proposal.body.clone(), &f.policy)?;
+        let token = GovernedApprovalToken::sign(f.token.body(), &f.approver)?;
+        assert_ne!(proposal.signature, f.proposal.signature);
+        assert_ne!(token.signature, f.token.signature);
+        assert_eq!(proposal.proposal_hash()?, f.proposal.artifact_digest()?);
+        assert_eq!(token.artifact_digest()?, f.token.artifact_digest()?);
+        let verified = f.verify(&f.proposal, &f.token)?;
+        let first = ApprovalSetBody::new(&verified, &f.proposal)?;
+        let second = ApprovalSetBody::new(&f.verify(&proposal, &token)?, &proposal)?;
+        assert_eq!(first, ApprovalSetBody::new(&verified, &proposal)?);
+        assert_eq!(first.to_wire(), second.to_wire());
+        assert_eq!(first.approval_set_hash()?, second.approval_set_hash()?);
+        let mut changed = proposal.clone();
+        changed.body.policy_authority = KeyId::from_bytes([1; 32]);
+        assert_ne!(changed.proposal_hash()?, proposal.proposal_hash()?);
+        changed = proposal.clone();
+        changed.body.threshold = 2;
+        assert_ne!(changed.proposal_hash()?, proposal.proposal_hash()?);
+        changed = proposal.clone();
+        changed.body.eligible_set_digest = "4".repeat(64);
+        assert_ne!(changed.proposal_hash()?, proposal.proposal_hash()?);
+        Ok(())
+    }
+
+    #[test]
+    fn valid_approval_over_the_old_signed_envelope_hash_is_refused() -> Result<()> {
+        let f = Fixture::new()?;
+        let legacy = expected_digest(
+            "chio.threshold-approval-proposal.v1",
+            &canonical_json_bytes(&f.proposal)?,
+        );
+        assert_ne!(legacy, f.proposal.proposal_hash()?);
+        let mut body = f.token.body();
+        body.threshold_proposal_hash = Some(legacy);
+        let token = GovernedApprovalToken::sign(body, &f.approver)?;
+        assert!(token.verify_signature(&f.approver.public_key()?.id(), &f.pins)?);
+        assert!(matches!(
+            f.verify(&f.proposal, &token),
+            Err(Error::ThresholdApprovalRefused(
+                ThresholdApprovalRefusal::ProposalMismatch
+            ))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn unchanged_proposal_identity_cannot_hide_an_invalid_signature() -> Result<()> {
+        let f = Fixture::new()?;
+        let verified = f.verify(&f.proposal, &f.token)?;
+        let mut other = f.proposal.body.clone();
+        other.proposal_id = "another".into();
+        let mut forged = f.proposal.clone();
+        forged.signature = ThresholdApprovalProposal::sign(other, &f.policy)?.signature;
+        assert_eq!(forged.proposal_hash()?, f.proposal.proposal_hash()?);
+        assert!(!forged.verify_signature(&f.policy.public_key()?.id(), &f.pins)?);
+        assert!(matches!(
+            f.verify(&forged, &f.token),
+            Err(Error::ThresholdApprovalRefused(
+                ThresholdApprovalRefusal::SignatureInvalid
+            ))
+        ));
+        assert!(matches!(
+            ApprovalSetBody::new(&verified, &forged),
+            Err(Error::ThresholdApprovalRefused(
+                ThresholdApprovalRefusal::SignatureInvalid
+            ))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn an_enrolled_capability_signer_cannot_replace_the_policy_pin() -> Result<()> {
+        let f = Fixture::new()?;
+        let other = signer(AuthorityRole::Capability, 83);
+        let expected = f.policy.public_key()?;
+        let alternate = other.public_key()?;
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, expected.clone()),
+            (AuthorityRole::Capability, alternate.clone()),
+        ])?;
+        let mut body = f.proposal.body.clone();
+        body.policy_authority = alternate.id();
+        let proposal = ThresholdApprovalProposal::sign(body, &other)?;
+        let mut token_body = f.token.body();
+        token_body.threshold_proposal_hash = Some(proposal.proposal_hash()?);
+        let tokens = [GovernedApprovalToken::sign(token_body, &f.approver)?];
+        // Exact alternate pin and stored Subject key work, even without a
+        // redundant live-directory entry for the eligible approver.
+        verify_approvals(&tokens, &proposal, &f.requirement, &alternate.id(), &pins)?;
+        assert!(matches!(
+            verify_approvals(&tokens, &proposal, &f.requirement, &expected.id(), &pins),
+            Err(Error::ThresholdApprovalRefused(
+                ThresholdApprovalRefusal::ProposalMismatch
+            ))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_policy_authority_cannot_also_supply_its_own_subject_vote() -> Result<()> {
+        let f = Fixture::new()?;
+        let policy = f.policy.public_key()?;
+        let requirement = ThresholdApprovalRequirement::new(
+            f.requirement.policy_hash.clone(),
+            1,
+            vec![ThresholdApproverIdentity {
+                identifier: "alice".into(),
+                public_key: policy.clone(),
+            }],
+            f.requirement.directory_version.clone(),
+            f.requirement.timeout_seconds,
+        )
+        .map_err(Error::CanonicalJson)?;
+        let mut proposal_body = f.proposal.body.clone();
+        proposal_body.eligible_set_digest = requirement.eligible_set_digest.clone();
+        let proposal = ThresholdApprovalProposal::sign(proposal_body, &f.policy)?;
+        let mut token_body = f.token.body();
+        token_body.approver = policy.id();
+        token_body.threshold_proposal_hash = Some(proposal.proposal_hash()?);
+        let token = GovernedApprovalToken::sign(token_body, &signer(AuthorityRole::Subject, 81))?;
+        let subject_only = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, policy.clone())])?;
+        assert!(token.verify_signature(&policy.id(), &subject_only)?);
+        assert!(proposal.verify_signature(&policy.id(), &f.pins)?);
+        assert!(matches!(
+            verify_approvals(&[token], &proposal, &requirement, &policy.id(), &f.pins),
+            Err(Error::ThresholdApprovalRefused(
+                ThresholdApprovalRefusal::RequirementInvalid
+            ))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn approval_resolution_checks_key_identity_role_and_time_independently() -> Result<()> {
+        struct Mismatched(PublicKey);
+        impl RoleKeyResolver for Mismatched {
+            fn resolve(&self, _: AuthorityRole, _: &KeyId) -> Option<PublicKey> {
+                Some(self.0.clone())
+            }
+        }
+        let f = Fixture::new()?;
+        let policy = f.policy.public_key()?;
+        let approver = f.approver.public_key()?;
+        let other = Mismatched(signer(AuthorityRole::Subject, 84).public_key()?);
+        assert!(matches!(
+            f.token.verify_signature(&approver.id(), &other),
+            Err(Error::SignerKeyMismatch)
+        ));
+        assert!(matches!(
+            f.proposal.verify_signature(&policy.id(), &other),
+            Err(Error::SignerKeyMismatch)
+        ));
+        let wrong = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Subject, policy.clone()),
+            (AuthorityRole::Capability, approver.clone()),
+        ])?;
+        assert!(matches!(
+            f.token.verify_signature(&approver.id(), &wrong),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::Subject
+            })
+        ));
+        assert!(matches!(
+            f.proposal.verify_signature(&policy.id(), &wrong),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::Capability
+            })
+        ));
+        assert!(matches!(
+            GovernedApprovalToken::sign(f.token.body(), &signer(AuthorityRole::Capability, 82)),
+            Err(Error::RoleRefusedSchema {
+                role: AuthorityRole::Capability
+            })
+        ));
+        assert!(matches!(
+            ThresholdApprovalProposal::sign(
+                f.proposal.body.clone(),
+                &signer(AuthorityRole::Subject, 81)
+            ),
+            Err(Error::RoleRefusedSchema {
+                role: AuthorityRole::Subject
+            })
+        ));
+
+        let pin = approver.id();
+        assert!(matches!(
+            f.token.verify_signature_at(&pin, 11, &f.pins),
+            Err(Error::CapabilityNotYetValid { not_before: 12 })
+        ));
+        assert!(f.token.verify_signature_at(&pin, 12, &f.pins)?);
+        assert!(f.token.verify_signature_at(&pin, 59, &f.pins)?);
+        assert!(matches!(
+            f.token.verify_signature_at(&pin, 60, &f.pins),
+            Err(Error::CapabilityExpired { expires_at: 60 })
+        ));
+        let mut tampered = f.token;
+        tampered.id = "substituted".into();
+        assert!(!tampered.verify_signature_at(&pin, 60, &f.pins)?);
+        Ok(())
+    }
+
+    fn rejects_member<T: serde::de::DeserializeOwned>(original: &Value, field: &str, value: Value) {
+        let mut altered = original.clone();
+        altered[field] = value;
+        assert!(
+            serde_json::from_value::<T>(altered).is_err(),
+            "accepted {field}"
+        );
+    }
+
+    #[test]
+    fn approval_wire_rejects_embedded_keys_extra_members_nulls_and_invalid_digests() -> Result<()> {
+        let f = Fixture::new()?;
+        let token = serde_json::to_value(&f.token)?;
+        let proposal = serde_json::to_value(&f.proposal)?;
+        let public_key = json!(f.policy.public_key()?);
+        assert_eq!(
+            serde_json::from_value::<GovernedApprovalToken>(token.clone())?,
+            f.token
+        );
+        assert_eq!(
+            serde_json::from_value::<ThresholdApprovalProposal>(proposal.clone())?,
+            f.proposal
+        );
+        for field in ["approver", "subject"] {
+            rejects_member::<GovernedApprovalToken>(&token, field, public_key.clone());
+        }
+        for field in ["policy_authority", "subject"] {
+            rejects_member::<ThresholdApprovalProposal>(&proposal, field, public_key.clone());
+        }
+        rejects_member::<GovernedApprovalToken>(
+            &token,
+            "subject",
+            json!(format!("0x{}", "a".repeat(64))),
+        );
+        rejects_member::<GovernedApprovalToken>(&token, "algorithm", json!("other"));
+        rejects_member::<GovernedApprovalToken>(&token, "decision", json!({"approved": null}));
+        rejects_member::<GovernedApprovalToken>(&token, "threshold_proposal_hash", Value::Null);
+        rejects_member::<GovernedApprovalToken>(
+            &token,
+            "threshold_proposal_hash",
+            json!("A".repeat(64)),
+        );
+        rejects_member::<GovernedApprovalToken>(&token, "signature", json!("sig1.invalid"));
+        rejects_member::<ThresholdApprovalProposal>(&proposal, "eligible_approvers", json!([]));
+        rejects_member::<ThresholdApprovalProposal>(&proposal, "keys", json!({}));
+        for threshold in [0, 33] {
+            rejects_member::<ThresholdApprovalProposal>(&proposal, "threshold", json!(threshold));
+        }
+        assert!(serde_json::from_value::<GovernedApprovalTokenBody>(token).is_err());
+        assert!(serde_json::from_value::<ThresholdApprovalProposalBody>(proposal).is_err());
+        assert!(
+            serde_json::from_value::<ThresholdApprovalProposal>(serde_json::to_value(
+                f.proposal.body()
+            )?)
+            .is_err()
+        );
+        let mut denied = f.token.body();
+        denied.threshold_proposal_hash = None;
+        denied.decision = GovernedApprovalDecision::Denied;
+        let denied_json = serde_json::to_value(&denied)?;
+        assert!(denied_json.get("threshold_proposal_hash").is_none());
+        assert_eq!(
+            serde_json::from_value::<GovernedApprovalTokenBody>(denied_json.clone())?,
+            denied
+        );
+        assert!(serde_json::from_value::<GovernedApprovalToken>(denied_json).is_err());
+        let denied = GovernedApprovalToken::sign(denied, &f.approver)?;
+        assert_eq!(
+            serde_json::from_value::<GovernedApprovalToken>(serde_json::to_value(&denied)?)?,
+            denied
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn approval_set_wire_bounds_count_and_requires_unique_canonical_digests() -> Result<()> {
+        let f = Fixture::new()?;
+        let body = ApprovalSetBody::new(&f.verify(&f.proposal, &f.token)?, &f.proposal)?;
+        let mut wire = serde_json::to_value(&body)?;
+        let digest = f.token.artifact_digest()?;
+        for invalid in [
+            json!([]),
+            json!([digest, digest]),
+            json!(["x"]),
+            json!(["A".repeat(64)]),
+        ] {
+            rejects_member::<ApprovalSetBodyWire>(&wire, "token_digests", invalid);
+        }
+        rejects_member::<ApprovalSetBodyWire>(&wire, "subject", json!(f.policy.public_key()?));
+        for name in [
+            "eligible_set_digest",
+            "authorizing_capability_digest",
+            "threshold_proposal_hash",
+            "policy_hash",
+        ] {
+            rejects_member::<ApprovalSetBodyWire>(&wire, name, json!("A".repeat(64)));
+        }
+        for threshold in [0, 33] {
+            rejects_member::<ApprovalSetBodyWire>(&wire, "threshold", json!(threshold));
+        }
+        let mut digests: Vec<_> = (0..32).map(|i| format!("{i:064x}")).collect();
+        wire["threshold"] = json!(32);
+        wire["token_digests"] = json!(digests);
+        assert_eq!(
+            serde_json::from_value::<ApprovalSetBodyWire>(wire.clone())?.token_digests,
+            digests
+        );
+        digests.push("f".repeat(64));
+        rejects_member::<ApprovalSetBodyWire>(&wire, "token_digests", json!(digests));
+        Ok(())
+    }
+
+    #[test]
+    fn approval_wire_requires_named_objects_for_all_five_records() -> Result<()> {
+        let f = Fixture::new()?;
+        let mut token = json!([
+            f.token.id,
+            f.token.approver,
+            f.token.subject,
+            f.token.governed_intent_hash,
+            f.token.request_id,
+            f.token.threshold_proposal_hash,
+            f.token.issued_at,
+            f.token.expires_at,
+            f.token.decision,
+            f.token.signature
+        ]);
+        assert!(serde_json::from_value::<GovernedApprovalToken>(token.clone()).is_err());
+        token
+            .as_array_mut()
+            .and_then(Vec::pop)
+            .ok_or_else(|| Error::CanonicalJson("missing test signature".into()))?;
+        assert!(serde_json::from_value::<GovernedApprovalTokenBody>(token).is_err());
+
+        let p = f.proposal.body();
+        let mut proposal = json!([
+            p.schema,
+            p.proposal_id,
+            p.request_id,
+            p.governed_intent_hash,
+            p.subject,
+            p.authorizing_capability_digest,
+            p.policy_hash,
+            p.threshold,
+            p.eligible_set_digest,
+            p.proposal_created_at,
+            p.proposal_deadline,
+            p.policy_authority,
+            f.proposal.signature
+        ]);
+        assert!(serde_json::from_value::<ThresholdApprovalProposal>(proposal.clone()).is_err());
+        proposal
+            .as_array_mut()
+            .and_then(Vec::pop)
+            .ok_or_else(|| Error::CanonicalJson("missing test signature".into()))?;
+        assert!(serde_json::from_value::<ThresholdApprovalProposalBody>(proposal).is_err());
+        let set = json!([
+            [f.token.artifact_digest()?],
+            p.policy_hash,
+            p.threshold,
+            p.eligible_set_digest,
+            p.request_id,
+            p.governed_intent_hash,
+            p.subject,
+            p.authorizing_capability_digest,
+            f.proposal.proposal_hash()?,
+            p.proposal_id,
+            p.proposal_created_at,
+            p.proposal_deadline
+        ]);
+        assert!(serde_json::from_value::<ApprovalSetBodyWire>(set).is_err());
+        Ok(())
+    }
 }
