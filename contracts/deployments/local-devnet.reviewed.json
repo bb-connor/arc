@@ -6,19 +6,6 @@
   "deployment_mode": "reviewed-manifest",
   "deployer_strategy": "create2",
   "salt_namespace": "chio.web3.v0.1.0",
-  "review_context": {
-    "candidate_release_id": "chio.web3-contract-package.release.v0.1.0",
-    "deployment_policy_id": "chio.web3-deployment-promotion.v1"
-  },
-  "operator_configuration": {
-    "registry_admin_address": "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B",
-    "price_admin_address": "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B",
-    "operator_address": "0x8d6d63c22D114C18C2a0dA6Db0A8972Ed9C40343",
-    "operator_ed_key_label": "chio-operator-ed25519-key",
-    "operator_key_hash": "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975",
-    "delegate_address": "0x9567397B445998E7E405D5Fc3d239391bf5d0200",
-    "delegate_expiry_seconds": 3600
-  },
   "settlement_token": {
     "symbol": "mUSDC",
     "address": "<local_mock_usdc_address>"
@@ -35,30 +22,17 @@
   },
   "contracts": [
     {
-      "contract_id": "chio.identity-registry",
-      "artifact": "contracts/artifacts/ChioIdentityRegistry.json",
-      "source": "contracts/src/ChioIdentityRegistry.sol",
-      "constructor_args": [
-        "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B"
-      ],
-      "create2_salt": "chio.identity-registry.base.v0.1.0"
-    },
-    {
-      "contract_id": "chio.root-registry",
-      "artifact": "contracts/artifacts/ChioRootRegistry.json",
-      "source": "contracts/src/ChioRootRegistry.sol",
-      "constructor_args": [
-        "<identity_registry_address>"
-      ],
-      "create2_salt": "chio.root-registry.base.v0.1.0"
+      "contract_id": "chio.anchor-registry",
+      "artifact": "contracts/artifacts/ChioAnchorRegistry.json",
+      "source": "contracts/src/ChioAnchorRegistry.sol",
+      "constructor_args": [],
+      "create2_salt": "chio.anchor-registry.base.v0.1.0"
     },
     {
       "contract_id": "chio.escrow",
       "artifact": "contracts/artifacts/ChioEscrow.json",
       "source": "contracts/src/ChioEscrow.sol",
       "constructor_args": [
-        "<root_registry_address>",
-        "<identity_registry_address>",
         "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B"
       ],
       "create2_salt": "chio.escrow.base.v0.1.0"
@@ -68,8 +42,6 @@
       "artifact": "contracts/artifacts/ChioBondVault.json",
       "source": "contracts/src/ChioBondVault.sol",
       "constructor_args": [
-        "<root_registry_address>",
-        "<identity_registry_address>",
         "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B"
       ],
       "create2_salt": "chio.bond-vault.base.v0.1.0"
@@ -84,5 +56,13 @@
       ],
       "create2_salt": "chio.price-resolver.base.v0.1.0"
     }
-  ]
+  ],
+  "review_context": {
+    "candidate_release_id": "chio.web3-contract-package.release.v0.2.0",
+    "deployment_policy_id": "chio.web3-deployment-promotion.v1"
+  },
+  "operator_configuration": {
+    "registry_admin_address": "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B",
+    "price_admin_address": "0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B"
+  }
 }
