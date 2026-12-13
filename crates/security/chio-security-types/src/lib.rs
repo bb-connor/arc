@@ -27,6 +27,8 @@ pub mod knowledge;
 pub mod migration;
 pub mod ports;
 pub mod recovery;
+#[cfg(feature = "std")]
+pub mod replay_store;
 pub mod response;
 pub mod response_dispatch;
 mod response_domains;

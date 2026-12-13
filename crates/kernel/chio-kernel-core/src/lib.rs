@@ -98,10 +98,12 @@ pub mod formal_core;
 pub mod fuzz;
 pub mod guard;
 pub mod normalized;
+pub mod portable_config;
 pub mod receipts;
 #[cfg(feature = "revocation-view")]
 pub mod revocation_view;
 pub mod scope;
+pub mod subject_proof;
 #[cfg(test)]
 mod test_keys;
 
@@ -166,6 +168,9 @@ pub use revocation_view::{
     RevocationViewSubject,
 };
 pub use scope::{MatchedGrant, ScopeMatchError};
+pub use subject_proof::{
+    verify_subject_proof, PortableNonceStore, ProvenSubject, SubjectProofError, SubjectProofPolicy,
+};
 
 #[cfg(kani)]
 mod kani_harnesses;

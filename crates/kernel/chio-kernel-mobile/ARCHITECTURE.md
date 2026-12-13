@@ -4,7 +4,7 @@
 
 The crate owns JSON-oriented synchronous Rust APIs and generated UniFFI
 scaffolding for app embedding. `evaluate`, signing functions, capability
-verification, passport verification, attestation challenge/verification functions,
+verification, attestation challenge and verification functions,
 and receipt-envelope inspection are public. Metadata records and
 `ChioMobileError` cross the language boundary through the UDL definitions.
 
@@ -25,18 +25,47 @@ Swift and Kotlin integration instructions.
 
 ## Data and control flow
 
-`evaluate` parses JSON and rejects unsupported authorization extensions before
-building the portable request. Positive `now_secs` values select a checked fixed
-clock when representable; other inputs use `MobileClock`. It decodes trusted
-issuers, creates a scope-hash resolver, seeds a fresh registry, and calls
-`evaluate_full_with_root` with no guards.
-The adapter also denies matched grants requiring mediated authorization.
-Ordinary denial becomes a JSON response; malformed inputs become FFI errors.
+`PortableKernel` owns disjoint role keys, the platform clock, a proof policy
+and a mutex-protected nonce store. Its constructor reserves the destination
+store UUID until the last handle drops. The native browser, C++ and mobile
+bindings use one registry when linked together. A second live instance with
+the same destination fails even if the other authority fields differ.
+Independent library images and processes need distinct replay authorities.
+Replay state lives in memory. On reconstruction provision a fresh authority
+and obtain new proofs. The start time alone cannot exclude a proof accepted
+with positive clock skew by the previous instance.
 
-`sign_receipt` parses a body, decodes a nonzero 32-byte seed and content hex,
-and calls core content-bound signing. The relay function omits the preimage
-check and requires upstream body trust. Capability verification returns a
-snapshot; passport verification returns metadata and encoded payload bytes.
+1. Decode the bounded request, checking signed members on their original
+   bytes. Reject unsupported approval extensions, missing proofs and
+   malformed public keys.
+2. Verify the capability against the configured issuer keys and the
+   host's independent scope pins. Verify any negotiated family context.
+   Preflight uses a no-op registry so only evaluation admits budget shares.
+3. Check the subject signature, request binding and time window, then
+   consume the subject and nonce together. A full store refuses a new
+   proof. A rejected capability consumes no nonce.
+4. Evaluate with the proven subject ID, host budget snapshots and no
+   additional guards. Compare the signed body with the preflight result.
+   Return JSON denials for capability failures and mediated grants.
+   Proof failures and malformed inputs surface as binding errors.
+
+UniFFI wraps a Rust panic during unwinding as an unexpected error. Poisoned
+replay state causes each later method call to return `Internal`. The host
+must discard the handle and recover its trust and replay context before
+issuing another call.
+
+Signing functions consume a nonzero 32-byte seed. The UDL input-only
+`SigningSeed` uses the native bytes representation. `signing_seed.rs`
+wraps the incoming UniFFI buffer on entry, checks its signed big-endian
+length against the complete payload and borrows that payload in place.
+The guard wipes the entire allocation, including its framing, before
+returning the Receipt-role signer. It also covers earlier argument errors
+and unwinding. No nested or borrowed frame can enter this conversion.
+The host owns Swift `Data`, Kotlin `ByteArray` and serialization buffers
+before entry. The Rust guard cannot wipe those copies.
+The content-bound signer checks a canonical preimage. The relay requires
+an upstream trusted body. Both refuse a mismatched signer or a supplied
+subject, which requires a separate kernel admission.
 
 ## Trust and platform invariants
 
@@ -44,7 +73,7 @@ Portable admission inherits core refusal of authenticated security context,
 aggregate invocation enforcement, and cumulative approval enforcement.
 Per-call parent snapshots can constrain delegated share admission but do not
 persist usage across calls. The host must preserve trusted time and admission
-context; exposed clock overrides support deterministic testing.
+context. No public entry point takes a clock.
 
 `attest_app_attest` and `attest_play_integrity` emit challenge envelopes with
 `requires_platform_evidence` status. They do not call the device APIs.
@@ -66,16 +95,17 @@ seeds. `MobileClock` retains the shared clock's fallible reading contract.
 `chio-kernel-core` supplies admission and signing; `chio-core-types` supplies
 artifacts and crypto. `chio-custody-hw` supplies platform evidence verifiers.
 Serde, serde_json, hex, and sha2 handle wire conversion and challenge hashes.
-UniFFI generates scaffolding and bindings; getrandom supplies native entropy.
+UniFFI generates scaffolding and bindings. getrandom supplies native entropy.
+zeroize protects the signing seed on return and unwind.
 The crate uses hosted shared types and emits staticlib, cdylib, and rlib artifacts.
 
 ## Verification
 
 `ffi_roundtrip` tests verdict conversion, malformed input, delegated budgets,
-content/key/seed signing refusal, passport checks, and attestation envelopes.
+proof replay, signing refusal, issuer isolation and attestation envelopes.
 `cross_ffi_parity` compares the Rust-facing mobile API with the C ABI adapter.
 `oracle_round_trip` signs mobile receipt fixtures and checks export records with
-a local fixture oracle; it does not contact a hosted service.
+a local fixture oracle. The independent trust input comes from each fixture.
 
 ```bash
 cargo test -p chio-kernel-mobile

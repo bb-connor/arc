@@ -3424,11 +3424,14 @@ dependencies = [
 name = "chio-cpp-kernel-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "chio-core-types",
  "chio-kernel-core",
+ "chio-security-types",
  "hex",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -4318,8 +4321,10 @@ dependencies = [
 name = "chio-kernel-browser"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "chio-core-types",
  "chio-kernel-core",
+ "chio-security-types",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
@@ -4327,6 +4332,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -4335,6 +4341,7 @@ version = "0.1.0"
 dependencies = [
  "arbitrary",
  "arc-swap",
+ "base64ct",
  "chio-adversarial-suite",
  "chio-core-types",
  "chio-security-types",
@@ -4348,15 +4355,20 @@ dependencies = [
 name = "chio-kernel-mobile"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "chio-core-types",
+ "chio-cpp-kernel-ffi",
  "chio-custody-hw",
+ "chio-kernel-browser",
  "chio-kernel-core",
+ "chio-security-types",
  "getrandom 0.2.17",
  "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "uniffi",
+ "zeroize",
 ]
 
 [[package]]

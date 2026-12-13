@@ -2351,6 +2351,7 @@ version = "0.1.0"
 dependencies = [
  "arbitrary",
  "arc-swap",
+ "base64ct",
  "chio-core-types",
  "chio-security-types",
  "serde",

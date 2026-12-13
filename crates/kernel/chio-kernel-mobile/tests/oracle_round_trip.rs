@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{Error as IoError, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{Keypair, PublicKey};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
@@ -42,11 +42,20 @@ fn ios_and_android_signed_receipts_round_trip_to_hosted_oracle() -> Result<(), B
     for fixture_name in ["ios-signed-receipt.json", "android-signed-receipt.json"] {
         let fixture: ReceiptFixture =
             serde_json::from_value(load_json(&fixture_dir.join(fixture_name))?)?;
-        let receipt = sign_fixture_receipt(&fixture)?;
+        // The fixture is the trust input. No key is learned from the signed receipt.
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        hex::decode_to_slice(&fixture.kernel_seed_hex, seed.as_mut_slice())?;
+        let keypair = Keypair::from_seed(&seed);
+        let receipt = sign_fixture_receipt(&fixture, &keypair)?;
         let export_record = export_record_from_receipt(&fixture, &receipt);
 
         validate_export_schema_acceptance(&schema, &export_record)?;
-        if !hosted_oracle_accepts(&oracle_endpoint, &receipt, &export_record)? {
+        if !hosted_oracle_accepts(
+            &oracle_endpoint,
+            &receipt,
+            &keypair.public_key(),
+            &export_record,
+        )? {
             return Err(invalid_data("hosted oracle rejected mobile receipt").into());
         }
         accepted_platforms.insert(fixture.platform);
@@ -57,8 +66,10 @@ fn ios_and_android_signed_receipts_round_trip_to_hosted_oracle() -> Result<(), B
     Ok(())
 }
 
-fn sign_fixture_receipt(fixture: &ReceiptFixture) -> Result<ChioReceipt, Box<dyn Error>> {
-    let keypair = Keypair::from_seed_hex(&fixture.kernel_seed_hex)?;
+fn sign_fixture_receipt(
+    fixture: &ReceiptFixture,
+    keypair: &Keypair,
+) -> Result<ChioReceipt, Box<dyn Error>> {
     let action = ToolCallAction::from_parameters(json!({
         "actor_subject": fixture.actor_subject,
         "mobile_platform": fixture.platform,
@@ -87,8 +98,8 @@ fn sign_fixture_receipt(fixture: &ReceiptFixture) -> Result<ChioReceipt, Box<dyn
         })),
         trust_level: TrustLevel::Mediated,
         tenant_id: Some(fixture.tenant_id.clone()),
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
 
     // The oracle fixtures carry only `content_hash`, not the content preimage,
@@ -96,14 +107,14 @@ fn sign_fixture_receipt(fixture: &ReceiptFixture) -> Result<ChioReceipt, Box<dyn
     // through the explicit relay signer rather than the public WYSIWYS signer.
     let signed_json = sign_receipt_relaying_trusted_body(
         serde_json::to_string(&body)?,
-        fixture.kernel_seed_hex.clone(),
+        keypair.seed_bytes().to_vec(),
     )?;
     let receipt: ChioReceipt = serde_json::from_str(&signed_json)?;
-    if !receipt.verify_integrity_embedded_key()? {
+    if !receipt.verify_signature(&keypair.public_key())? {
         return Err(invalid_data("mobile receipt signature did not verify").into());
     }
-    if receipt.kernel_key != keypair.public_key() {
-        return Err(invalid_data("receipt kernel key does not match attested key").into());
+    if receipt.signer != keypair.public_key().id() {
+        return Err(invalid_data("receipt signer does not match the fixture's pinned key").into());
     }
     Ok(receipt)
 }
@@ -160,12 +171,13 @@ fn export_record_from_receipt(fixture: &ReceiptFixture, receipt: &ChioReceipt) -
 fn hosted_oracle_accepts(
     endpoint: &str,
     receipt: &ChioReceipt,
+    receipt_key: &PublicKey,
     export_record: &Value,
 ) -> Result<bool, Box<dyn Error>> {
     if endpoint != "https://hosted-oracle.fixture.chio.local/audit-log/v1/receipts" {
         return Err(invalid_data("unexpected hosted oracle endpoint").into());
     }
-    if !receipt.verify_integrity_embedded_key()? {
+    if !receipt.verify_signature(receipt_key)? {
         return Ok(false);
     }
     Ok(

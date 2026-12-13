@@ -10,8 +10,9 @@ header = """
  * Chio C++ kernel FFI ABI.
  *
  * This header is generated from crates/sdk/chio-cpp-kernel-ffi with cbindgen.
- * The ABI is intentionally narrow: JSON strings in, JSON strings out, and
- * explicit Rust-owned buffer release.
+ * ABI 2 uses opaque kernels, NUL-terminated inputs and Rust-owned results.
+ * Release every result data buffer with chio_kernel_buffer_free.
+ * Supply signing seeds in exclusive mutable buffers that are wiped on return.
  */
 """
 
@@ -29,18 +30,26 @@ include = [
   "CHIO_KERNEL_FFI_ERROR_INVALID_JSON",
   "CHIO_KERNEL_FFI_ERROR_INVALID_HEX",
   "CHIO_KERNEL_FFI_ERROR_INVALID_CAPABILITY",
-  "CHIO_KERNEL_FFI_ERROR_INVALID_PASSPORT",
-  "CHIO_KERNEL_FFI_ERROR_KEY_MISMATCH",
+  "CHIO_KERNEL_FFI_ERROR_SIGNER_KEY_MISMATCH",
   "CHIO_KERNEL_FFI_ERROR_SIGNING_FAILED",
+  "CHIO_KERNEL_FFI_ERROR_INVALID_KEY",
+  "CHIO_KERNEL_FFI_ERROR_SUBJECT_PROOF_REFUSED",
+  "CHIO_KERNEL_FFI_ERROR_PROOF_STORE_UNAVAILABLE",
+  "CHIO_KERNEL_FFI_ERROR_INVALID_CONFIG",
+  "CHIO_KERNEL_FFI_ERROR_WEAK_ENTROPY",
+  "CHIO_KERNEL_FFI_ERROR_INVALID_SEED",
   "CHIO_KERNEL_FFI_ERROR_INTERNAL",
+  "ChioKernel",
   "ChioKernelFfiBuffer",
   "ChioKernelFfiResult",
   "chio_kernel_ffi_abi_version",
   "chio_kernel_build_info",
   "chio_kernel_buffer_free",
+  "chio_kernel_new",
+  "chio_kernel_free",
   "chio_kernel_evaluate_json",
   "chio_kernel_sign_receipt_json",
   "chio_kernel_sign_receipt_relaying_trusted_body_json",
   "chio_kernel_verify_capability_json",
-  "chio_kernel_verify_passport_json",
+  "chio_kernel_verify_capability_with_context_json",
 ]

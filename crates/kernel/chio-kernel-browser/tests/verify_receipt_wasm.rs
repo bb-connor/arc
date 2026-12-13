@@ -1,169 +1,109 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Wasm-bindgen tests for `verify_receipt`.
-//!
-//! Driven by the receipt-binding vector corpus
-//! (`tests/bindings/vectors/receipt/v1.json`). The corpus is embedded
-//! into the wasm artifact at compile time via `include_str!` because
-//! `wasm-bindgen-test` runs in browser / Node sandboxes with limited
-//! filesystem access.
-//!
-//! This file deliberately omits
-//! `wasm_bindgen_test_configure!(run_in_browser)` so the gate check
-//! `wasm-pack test --node crates/chio-kernel-browser` exercises the
-//! verifier path. `verify_receipt` does not require Web Crypto, so
-//! Node is a sufficient host.
-
 #![cfg(target_arch = "wasm32")]
-
-use chio_core_types::crypto::Keypair;
-use chio_kernel_browser::wasm::verify_receipt;
-use serde_wasm_bindgen::from_value;
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Node-compatible wasm coverage of pinned receipt verification.
+use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_kernel_browser::wasm::{sign_receipt, PortableKernel};
+use serde_json::{json, Value};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::wasm_bindgen_test;
 
-/// Receipt-binding vector corpus, embedded at compile time. The
-/// path is relative to this source file. The corpus is owned by the
-/// canonical-bindings track so this dependency is one-way: this
-/// test consumes it, never mutates it.
-const RECEIPT_BINDING_VECTORS: &str =
-    include_str!("../../../../tests/bindings/vectors/receipt/v1.json");
+#[path = "support/receipt.rs"]
+mod receipt;
 
-/// Find the receipt vector with `id == case_id` and return the embedded
-/// receipt object as canonical-JSON text suitable for `verify_receipt`.
-fn fixture_envelope_for(case_id: &str) -> String {
-    let corpus: serde_json::Value = serde_json::from_str(RECEIPT_BINDING_VECTORS).unwrap();
-    let cases = corpus["cases"].as_array().unwrap();
-    let case = cases
-        .iter()
-        .find(|case| case["id"] == case_id)
-        .unwrap_or_else(|| panic!("case {case_id} not in receipt corpus"));
-    serde_json::to_string(&case["receipt"]).unwrap()
-}
+const VECTORS: &str = include_str!("../../../../tests/bindings/vectors/receipt/v1.json");
 
-fn fixture_case(case_id: &str) -> serde_json::Value {
-    let corpus: serde_json::Value = serde_json::from_str(RECEIPT_BINDING_VECTORS).unwrap();
-    corpus["cases"]
+fn fixture_envelope_for(id: &str) -> String {
+    let corpus: Value = serde_json::from_str(VECTORS).unwrap();
+    let case = corpus["cases"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|case| case["id"] == case_id)
-        .unwrap_or_else(|| panic!("case {case_id} not in receipt corpus"))
-        .clone()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    case["receipt"].to_string()
 }
 
-fn fixture_cases() -> Vec<serde_json::Value> {
-    let corpus: serde_json::Value = serde_json::from_str(RECEIPT_BINDING_VECTORS).unwrap();
-    corpus["cases"].as_array().unwrap().clone()
+// Independent test pin used by the chio-binding-helpers receipt generator.
+fn fixture_pin() -> PublicKey {
+    Keypair::from_seed(&[7; 32]).public_key()
 }
 
-#[wasm_bindgen_test]
-fn verify_receipt_vector_corpus_matches_expected_without_pinning() {
-    for case in fixture_cases() {
-        let envelope = serde_json::to_string(&case["receipt"]).unwrap();
-        let result_js = verify_receipt(&envelope, &JsValue::UNDEFINED)
-            .expect("verify_receipt should not error");
-        let result: serde_json::Value = from_value(result_js).unwrap();
-        let expected = &case["expected"];
-
-        for field in [
-            "ok",
-            "signature_valid",
-            "parameter_hash_valid",
-            "receipt_id_valid",
-            "decision",
-            "receipt_kind",
-            "boundary_class",
-            "result",
-            "authorized",
-            "signer_key_hex",
-            "signer_trusted",
-        ] {
-            assert_eq!(
-                result[field], expected[field],
-                "case {} field {field}",
-                case["id"]
-            );
+fn kernel(signer: &PublicKey) -> PortableKernel {
+    let config = json!({
+        "capability_issuers": [Keypair::from_seed(&[20;32]).public_key().to_text()],
+        "receipt_signers": [signer.to_text()],
+        "proof_replay_authority": {
+            "destination_store_uuid": "12a40249-af54-4264-af69-b3dcb16ef244",
+            "dpop_authority_id": "receipt-tests", "expectation_id": "node",
+            "proof_ttl_secs": 300, "max_clock_skew_secs": 30
         }
-        assert_eq!(
-            result["receipt_id"], case["receipt"]["id"],
-            "case {} receipt_id",
-            case["id"]
-        );
-    }
+    });
+    PortableKernel::new(&config.to_string()).unwrap()
 }
 
-#[wasm_bindgen_test]
-fn verify_receipt_allow_fixture_is_signature_only_without_pinning() {
-    // Case: known-good signed allow receipt with valid parameter hash.
-    let envelope = fixture_envelope_for("allow_receipt");
-
-    let result_js = verify_receipt(&envelope, &JsValue::UNDEFINED).expect("verify_receipt Ok");
-    let result: serde_json::Value = from_value(result_js).unwrap();
-
-    assert_eq!(result["ok"], false);
-    assert_eq!(result["signature_valid"], true);
-    assert_eq!(result["parameter_hash_valid"], true);
-    assert_eq!(result["signer_trusted"], false);
-    assert_eq!(result["decision"], "allow");
-    let case = fixture_case("allow_receipt");
-    assert_eq!(result["receipt_id"], case["receipt"]["id"]);
-    assert_eq!(result["receipt_id_valid"], true);
-    assert_eq!(result["receipt_kind"], "mediated_decision");
-    assert_eq!(result["boundary_class"], "prevent");
-    assert_eq!(result["result"], "Authorized");
-    assert_eq!(result["authorized"], false);
-    assert_eq!(
-        result["signer_key_hex"],
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
-    );
+fn value(js: JsValue) -> Value {
+    serde_wasm_bindgen::from_value(js).unwrap()
 }
 
 #[wasm_bindgen_test]
 fn verify_receipt_allow_fixture_passes_with_pinned_signer() {
-    let envelope = fixture_envelope_for("allow_receipt");
-    let trusted_array = serde_wasm_bindgen::to_value(&vec![
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c".to_string(),
-    ])
-    .unwrap();
-
-    let result_js =
-        verify_receipt(&envelope, &trusted_array).expect("verify_receipt with pinned signer");
-    let result: serde_json::Value = from_value(result_js).unwrap();
-    assert_eq!(result["ok"], true);
-    assert_eq!(result["signer_trusted"], true);
+    let signer = fixture_pin();
+    let result = value(
+        kernel(&signer)
+            .verify_receipt(&fixture_envelope_for("allow_receipt"))
+            .unwrap(),
+    );
+    assert_eq!(result["verification"], "signature_verified");
+    assert_eq!(result["signer_key_id"], signer.id().to_hex());
     assert_eq!(result["authorized"], true);
 }
 
 #[wasm_bindgen_test]
 fn verify_receipt_rejects_untrusted_signer_when_pinned() {
-    let envelope = fixture_envelope_for("allow_receipt");
-    let other_key = Keypair::generate().public_key().to_hex();
-    let trusted = JsValue::from_str(&other_key);
-
-    let result_js =
-        verify_receipt(&envelope, &trusted).expect("verify_receipt should not error on bad pin");
-    let result: serde_json::Value = from_value(result_js).unwrap();
-    assert_eq!(result["ok"], false);
-    assert_eq!(result["signature_valid"], true);
-    assert_eq!(result["signer_trusted"], false);
+    let other = Keypair::from_seed(&[18; 32]).public_key();
+    let error = kernel(&other)
+        .verify_receipt(&fixture_envelope_for("allow_receipt"))
+        .unwrap_err();
+    assert_eq!(value(error)["code"], "receipt_signer_untrusted");
 }
 
 #[wasm_bindgen_test]
 fn verify_receipt_tampered_signature_fixture_marks_invalid() {
-    // Case: signature tampered, expected `signature_valid: false`.
-    let envelope = fixture_envelope_for("tampered_receipt_signature");
-
-    let result_js =
-        verify_receipt(&envelope, &JsValue::UNDEFINED).expect("verify_receipt should not error");
-    let result: serde_json::Value = from_value(result_js).unwrap();
-    assert_eq!(result["ok"], false);
-    assert_eq!(result["signature_valid"], false);
+    let text = fixture_envelope_for("tampered_receipt_signature");
+    assert_eq!(
+        value(kernel(&fixture_pin()).verify_receipt(&text).unwrap_err())["code"],
+        "receipt_signature_invalid"
+    );
 }
 
 #[wasm_bindgen_test]
 fn verify_receipt_rejects_malformed_envelope() {
-    let result = verify_receipt("not a receipt", &JsValue::UNDEFINED);
-    assert!(result.is_err(), "malformed envelope must surface as Err");
-    let error: serde_json::Value = from_value(result.unwrap_err()).unwrap();
-    assert_eq!(error["code"], "invalid_receipt_envelope");
+    let error = kernel(&fixture_pin())
+        .verify_receipt("not a receipt")
+        .unwrap_err();
+    assert_eq!(value(error)["code"], "invalid_receipt_envelope");
+}
+
+#[wasm_bindgen_test]
+fn freshly_signed_receipt_requires_the_configured_role_pin() {
+    let input =
+        json!({"body": receipt::signable_body().unwrap(), "canonical_content": receipt::CONTENT});
+    let result = value(sign_receipt(&input.to_string(), &mut [7; 32]).unwrap());
+    let text = result["receipt_json"].as_str().unwrap();
+    let trusted = kernel(&fixture_pin());
+    let checked = value(trusted.verify_receipt(text).unwrap());
+    assert_eq!(checked["verification"], "signature_verified");
+    assert_eq!(checked["authorized"], true);
+    let altered = text.replacen("\"tool_name\":\"echo\"", "\"tool_name\":\"ech0\"", 1);
+    assert_ne!(text, altered);
+    assert_eq!(
+        value(trusted.verify_receipt(&altered).unwrap_err())["code"],
+        "receipt_signature_invalid"
+    );
+    drop(trusted);
+    let other = kernel(&Keypair::from_seed(&[18; 32]).public_key());
+    assert_eq!(
+        value(other.verify_receipt(text).unwrap_err())["code"],
+        "receipt_signer_untrusted"
+    );
 }

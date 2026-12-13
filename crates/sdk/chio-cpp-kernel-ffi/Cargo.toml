@@ -15,9 +15,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [dependencies]
 chio-core-types = { workspace = true }
 chio-kernel-core = { workspace = true }
+chio-security-types = { workspace = true, features = ["std"] }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true

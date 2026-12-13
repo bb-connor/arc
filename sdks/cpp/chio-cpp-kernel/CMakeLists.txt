@@ -66,6 +66,17 @@ if(CHIO_CPP_KERNEL_BUILD_TESTS)
   add_executable(chio_cpp_kernel_tests tests/kernel_tests.cpp)
   target_link_libraries(chio_cpp_kernel_tests PRIVATE chio_cpp_kernel)
   add_test(NAME chio_cpp_kernel_tests COMMAND chio_cpp_kernel_tests)
+  if(CHIO_CPP_KERNEL_ENABLE_FFI)
+    target_compile_definitions(chio_cpp_kernel_tests PRIVATE CHIO_CPP_KERNEL_ENABLE_FFI=1)
+    # This target deliberately links only the instrumented test ABI. Keep
+    # production linkage and the live proof test on the real library.
+    add_executable(chio_cpp_kernel_ownership_tests
+      tests/ownership_tests.cpp src/kernel.cpp)
+    target_compile_definitions(chio_cpp_kernel_ownership_tests PRIVATE CHIO_CPP_KERNEL_ENABLE_FFI=1)
+    target_include_directories(chio_cpp_kernel_ownership_tests PRIVATE
+      include "${CHIO_CPP_KERNEL_FFI_INCLUDE_DIR}")
+    add_test(NAME chio_cpp_kernel_ownership_tests COMMAND chio_cpp_kernel_ownership_tests)
+  endif()
 endif()
 
 if(CHIO_CPP_KERNEL_BUILD_EXAMPLES)

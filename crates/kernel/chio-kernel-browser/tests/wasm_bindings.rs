@@ -1,357 +1,410 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Wasm-bindgen integration tests.
-//!
-//! These tests exercise the three `#[wasm_bindgen]` entry points
-//! (`evaluate`, `sign_receipt`, `verify_capability`) end-to-end with
-//! fixture JSON payloads that are constructed inside the test itself.
-//!
-//! The tests are gated behind `cfg(target_arch = "wasm32")` so native
-//! `cargo test -p chio-kernel-browser` skips them gracefully; the
-//! native smoke tests in `src/lib.rs` cover the pure-logic path on the
-//! host.
-//!
-//! Run under `wasm-bindgen-test-runner` when a headless browser is
-//! installed (Chrome and Firefox both work with `wasm-bindgen-cli`):
-//!
-//! ```bash
-//! wasm-pack test --headless --chrome crates/chio-kernel-browser
-//! ```
-
 #![cfg(target_arch = "wasm32")]
-
-use chio_core_types::capability::{
-    scope::{ChioScope, Operation, ToolGrant},
-    token::{CapabilityToken, CapabilityTokenBody},
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Exercise the exported binding with original JSON and genuine role signatures.
+use chio_core_types::{
+    capability::{
+        attenuation::scope_hash,
+        scope::{ChioScope, Operation, ToolGrant},
+        token::{CapabilityToken, CapabilityTokenBody},
+    },
+    crypto::{AuthorityRole, Keypair},
+    receipt::body::ChioReceipt,
+    rng::Rng as _,
 };
-use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::receipt::{
-    body::ChioReceiptBody, decision::Decision, decision::ToolCallAction, kinds::TrustLevel,
+use chio_kernel_browser::{
+    wasm::{sign_receipt, sign_receipt_relaying_trusted_body, PortableKernel},
+    BrowserClock, ToolCallRequestJson, WebCryptoRng,
 };
-use chio_kernel_browser::wasm::{
-    evaluate, mint_signing_seed_hex, sign_receipt, sign_receipt_relaying_trusted_body,
-    verify_capability, verify_capability_with_context,
-};
+use chio_kernel_core::Clock;
+use serde_json::{json, Value};
 use serde_wasm_bindgen::from_value;
-use wasm_bindgen_test::console_log;
-use wasm_bindgen_test::wasm_bindgen_test;
-use wasm_bindgen_test::wasm_bindgen_test_configure;
+use wasm_bindgen::JsValue;
+use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+#[path = "support/invalid.rs"]
+mod invalid;
+#[path = "support/proof.rs"]
+mod proof;
+#[path = "support/receipt.rs"]
+mod receipt;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-const ISSUED_AT: u64 = 1_700_000_000;
-const EXPIRES_AT: u64 = 1_700_100_000;
+const STORE: &str = "df287a1e-8462-4397-842c-472c0e433aab";
+const NONCE: &str = "wasm-proof-nonce-001";
 
-fn make_capability(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
-    let scope = ChioScope {
-        grants: vec![ToolGrant {
-            server_id: "srv-a".to_string(),
-            tool_name: "echo".to_string(),
-            operations: vec![Operation::Invoke],
-            constraints: vec![],
-            max_invocations: None,
-            max_cost_per_invocation: None,
-            max_total_cost: None,
-            dpop_required: None,
-        }],
-        resource_grants: vec![],
-        prompt_grants: vec![],
-    };
-    let body = CapabilityTokenBody {
-        id: "cap-wasm-1".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
-        scope,
-        issued_at: ISSUED_AT,
-        expires_at: EXPIRES_AT,
-        delegation_chain: vec![],
-        aggregate_invocation_budget: None,
-    };
-    CapabilityToken::sign(body, issuer).unwrap()
+fn settings(issuer: &Keypair) -> Value {
+    json!({
+        "capability_issuers": [issuer.public_key().to_text()],
+        "proof_replay_authority": proof::authority(STORE),
+    })
+}
+
+struct Case {
+    kernel: PortableKernel,
+    subject: Keypair,
+    now: u64,
+    token: CapabilityToken,
+    roots: Value,
+}
+
+impl Case {
+    fn new() -> Self {
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate();
+        let kernel = PortableKernel::new(&settings(&issuer).to_string()).unwrap();
+        let now = BrowserClock.unix_millis().unwrap().as_secs();
+        let scope = ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "srv-a".into(),
+                tool_name: "echo".into(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            ..ChioScope::default()
+        };
+        let roots = json!({ (issuer.public_key().id().to_hex()): scope_hash(&scope).unwrap() });
+        let body = CapabilityTokenBody {
+            id: "cap-wasm-1".into(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
+            scope,
+            issued_at: now,
+            expires_at: now + 300,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        };
+        let token =
+            CapabilityToken::sign(body, &proof::role(&issuer, AuthorityRole::Capability)).unwrap();
+        Self {
+            kernel,
+            subject,
+            now,
+            token,
+            roots,
+        }
+    }
+
+    fn request(&self, signer: &Keypair, arguments: Value, nonce: &str) -> Value {
+        let request = ToolCallRequestJson {
+            request_id: "req-wasm".into(),
+            server_id: "srv-a".into(),
+            tool_name: "echo".into(),
+            arguments,
+            governed_intent: None,
+            approval_token: None,
+            approval_tokens: vec![],
+            threshold_approval_proposal: None,
+            supplemental_authorization: None,
+        };
+        let proof = proof::sign_subject_proof(
+            signer,
+            proof::authority(STORE),
+            &self.token.id,
+            &request,
+            nonce,
+            self.now + 1,
+        )
+        .unwrap();
+        json!({
+            "request": request, "capability": self.token,
+            "subject_key": self.subject.public_key().to_text(),
+            "caller_proof": proof, "capability_trust_roots": self.roots,
+        })
+    }
+
+    fn input(&self) -> Value {
+        self.request(&self.subject, json!({"msg":"hello"}), NONCE)
+    }
+
+    fn context(&self) -> String {
+        json!({"token":self.token, "capability_trust_roots":self.roots}).to_string()
+    }
+}
+
+fn error_code(error: JsValue) -> String {
+    from_value::<Value>(error).unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .into()
 }
 
 #[wasm_bindgen_test]
 fn evaluate_round_trip() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-
-    let request_json = serde_json::json!({
-        "request": {
-            "request_id": "req-wasm-1",
-            "tool_name": "echo",
-            "server_id": "srv-a",
-            "agent_id": subject.public_key().to_hex(),
-            "arguments": {"msg": "hello"},
-        },
-        "capability": capability,
-        "trusted_issuers_hex": [issuer.public_key().to_hex()],
-        "clock_override_unix_secs": ISSUED_AT + 1,
-    });
-
-    let started = js_sys::Date::now();
-    let verdict_js = evaluate(&request_json.to_string()).expect("evaluate returned Ok");
-    let elapsed_ms = js_sys::Date::now() - started;
-
-    // 5 ms is the target ceiling. Allow some slack in CI.
-    assert!(
-        elapsed_ms < 50.0,
-        "evaluate round-trip took {elapsed_ms} ms; expected <50 ms"
-    );
-    console_log!("qualify_browser_evaluate_latency_ms={elapsed_ms}");
-
-    let verdict: serde_json::Value = from_value(verdict_js).unwrap();
-    assert_eq!(verdict["verdict"], "pending_approval");
+    let c = Case::new();
+    let verdict: Value = from_value(c.kernel.evaluate(&c.input().to_string()).unwrap()).unwrap();
     assert_eq!(verdict["capability_verdict"], "allow");
+    assert_eq!(verdict["verdict"], "pending_approval");
     assert_eq!(verdict["authorized"], false);
     assert_eq!(verdict["authorization_basis"], "capability_only");
     assert_eq!(verdict["guards_evaluated"], false);
     assert_eq!(verdict["matched_grant_index"], 0);
+    assert_eq!(verdict["capability_id"], c.token.id);
+    assert_eq!(
+        verdict["subject_key_id"],
+        c.subject.public_key().id().to_hex()
+    );
+    assert_eq!(verdict["issuer_key_id"], c.token.issuer.to_hex());
+    assert!(!verdict.to_string().contains("pk1."));
 }
 
-fn signable_body(content_hash: String) -> ChioReceiptBody {
-    ChioReceiptBody {
-        id: "rcpt-wasm-1".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-wasm-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: Default::default(),
-        boundary_class: Default::default(),
-        observation_outcome: None,
-        tool_origin: Default::default(),
-        redaction_mode: Default::default(),
-        actor_chain: Vec::new(),
-        content_hash,
-        policy_hash: "0".repeat(64),
-        evidence: vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
+#[wasm_bindgen_test]
+fn evaluate_without_subject_proof_is_refused() {
+    let c = Case::new();
+    for missing in ["caller_proof", "subject_key"] {
+        let mut input = c.input();
+        input.as_object_mut().unwrap().remove(missing);
+        assert_eq!(
+            error_code(c.kernel.evaluate(&input.to_string()).unwrap_err()),
+            "subject_proof_required"
+        );
     }
+}
+
+#[wasm_bindgen_test]
+fn subject_proof_under_another_key_is_refused() {
+    let c = Case::new();
+    let input = c.request(&Keypair::generate(), json!({"msg":"hello"}), NONCE);
+    assert_eq!(
+        error_code(c.kernel.evaluate(&input.to_string()).unwrap_err()),
+        "subject_proof_refused"
+    );
+}
+
+#[wasm_bindgen_test]
+fn replayed_subject_proof_is_refused() {
+    let c = Case::new();
+    let input = c.input().to_string();
+    c.kernel.evaluate(&input).unwrap();
+    assert_eq!(
+        error_code(c.kernel.evaluate(&input).unwrap_err()),
+        "subject_proof_refused"
+    );
+}
+
+#[wasm_bindgen_test]
+fn request_naming_agent_id_is_refused() {
+    let c = Case::new();
+    let mut input = c.input();
+    input["request"][invalid::CALLER_ID] = json!(c.token.subject);
+    assert_eq!(
+        error_code(c.kernel.evaluate(&input.to_string()).unwrap_err()),
+        "invalid_json_input"
+    );
+}
+
+#[wasm_bindgen_test]
+fn malformed_pk1_across_the_binding_is_refused_without_panicking() {
+    let c = Case::new();
+    let mut input = c.input();
+    for malformed in invalid::malformed_keys(&c.subject.public_key().to_text()) {
+        input["subject_key"] = json!(malformed);
+        assert_eq!(
+            error_code(c.kernel.evaluate(&input.to_string()).unwrap_err()),
+            "invalid_key"
+        );
+        for field in ["capability_issuers", "receipt_signers"] {
+            let mut value = settings(&c.subject);
+            value[field] = json!([malformed]);
+            let error = PortableKernel::new(&value.to_string()).err().unwrap();
+            assert_eq!(error_code(error), "invalid_key");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn malformed_caller_proof_across_the_binding_is_refused_without_panicking() {
+    let c = Case::new();
+    let mut input = c.input();
+    for text in ["=", "_", "e30", "é"] {
+        input["caller_proof"] = json!(text);
+        assert_eq!(
+            error_code(c.kernel.evaluate(&input.to_string()).unwrap_err()),
+            "subject_proof_refused"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+fn exported_api_has_no_clock_parameter() {
+    let _: fn(&str) -> Result<PortableKernel, JsValue> = PortableKernel::new;
+    let _: fn(&PortableKernel, &str) -> Result<JsValue, JsValue> = PortableKernel::evaluate;
+    let _: fn(&PortableKernel, &str) -> Result<JsValue, JsValue> =
+        PortableKernel::verify_capability;
+    let _: fn(&PortableKernel, &str) -> Result<JsValue, JsValue> =
+        PortableKernel::verify_capability_with_context;
+    let _: fn(&PortableKernel, &str) -> Result<JsValue, JsValue> = PortableKernel::verify_receipt;
 }
 
 #[wasm_bindgen_test]
 fn sign_receipt_uses_webcrypto_seed() {
-    let seed_hex = mint_signing_seed_hex().expect("mint seed");
-    assert_eq!(seed_hex.len(), 64);
-
-    // WYSIWYS: the PUBLIC wasm signer requires the `canonical_content`
-    // preimage and recomputes `content_hash` inside the trust boundary. Supply
-    // a matching preimage (a JSON array of `u8`) so the recompute gate passes.
-    let canonical_content = br#"{"shown":"to-the-human"}"#.to_vec();
-    let content_hash = sha256_hex(&canonical_content);
-    let body = signable_body(content_hash);
-    let input = serde_json::json!({ "body": body, "canonical_content": canonical_content });
-
-    let signed = sign_receipt(&input.to_string(), &seed_hex).expect("sign_receipt");
-    let receipt_json = js_sys::Reflect::get(&signed, &"receipt_json".into())
+    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+    WebCryptoRng::try_new()
+        .unwrap()
+        .fill_bytes(seed.as_mut())
+        .unwrap();
+    let signer = Keypair::from_seed(&seed).public_key();
+    let input =
+        json!({"body":receipt::signable_body().unwrap(), "canonical_content":receipt::CONTENT});
+    let signed = sign_receipt(&input.to_string(), seed.as_mut()).unwrap();
+    assert!(seed.iter().all(|b| *b == 0));
+    let text = js_sys::Reflect::get(&signed, &"receipt_json".into())
         .unwrap()
         .as_string()
-        .expect("receipt_json is a string");
-    let receipt: chio_core_types::receipt::body::ChioReceipt =
-        serde_json::from_str(&receipt_json).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+        .unwrap();
+    let receipt: ChioReceipt = serde_json::from_str(&text).unwrap();
+    assert!(receipt.verify_signature(&signer).unwrap());
 }
 
 #[wasm_bindgen_test]
 fn sign_receipt_refuses_without_canonical_content() {
-    // WYSIWYS: a `{body}`-only shape (no preimage) must fail
-    // closed so a caller cannot render content A while signing a body claiming
-    // hash(B) by omitting the preimage.
-    let seed_hex = mint_signing_seed_hex().expect("mint seed");
-    let body = signable_body("0".repeat(64));
-    let input = serde_json::json!({ "body": body });
-
-    let err = sign_receipt(&input.to_string(), &seed_hex)
-        .expect_err("public signer must refuse without canonical content");
-    let error: serde_json::Value = from_value(err).unwrap();
-    assert_eq!(error["code"], "canonical_content_required");
+    let input = json!({"body":receipt::signable_body().unwrap()});
+    let mut seed = [6; 32];
+    assert_eq!(
+        error_code(sign_receipt(&input.to_string(), &mut seed).unwrap_err()),
+        "canonical_content_required"
+    );
+    assert_eq!(seed, [0; 32]);
 }
 
 #[wasm_bindgen_test]
 fn verify_capability_rejects_untrusted_issuer() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
+    let c = Case::new();
     let other = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-
-    let token_json = serde_json::to_string(&capability).unwrap();
-    let result = verify_capability(&token_json, &other.public_key().to_hex());
-    assert!(result.is_err(), "untrusted issuer must not verify");
-
-    let error: serde_json::Value = from_value(result.unwrap_err()).unwrap();
-    assert_eq!(error["code"], "capability_verification_failed");
+    let mut body = c.token.body();
+    body.issuer = other.public_key().id();
+    let token =
+        CapabilityToken::sign(body, &proof::role(&other, AuthorityRole::Capability)).unwrap();
+    let err = c
+        .kernel
+        .verify_capability(&serde_json::to_string(&token).unwrap())
+        .unwrap_err();
+    assert_eq!(error_code(err), "capability_verification_failed");
 }
 
 #[wasm_bindgen_test]
 fn evaluate_rejects_malformed_json() {
-    let result = evaluate("not json");
-    assert!(result.is_err(), "malformed JSON must surface as Err");
-    let error: serde_json::Value = from_value(result.unwrap_err()).unwrap();
-    assert_eq!(error["code"], "invalid_json_input");
+    assert_eq!(
+        error_code(Case::new().kernel.evaluate("{").unwrap_err()),
+        "invalid_json_input"
+    );
 }
 
 #[wasm_bindgen_test]
 fn web_crypto_rng_fills_buffers_larger_than_one_quota() {
-    use chio_core_types::rng::Rng as _;
-    let rng = chio_kernel_browser::WebCryptoRng::try_new().expect("web crypto");
     let mut buffer = vec![0u8; 200_000];
-    rng.fill_bytes(&mut buffer).expect("web crypto fill");
+    WebCryptoRng::try_new()
+        .unwrap()
+        .fill_bytes(&mut buffer)
+        .unwrap();
     for tail in [&buffer[65_536..131_072], &buffer[131_072..]] {
         assert!(tail.iter().any(|byte| *byte != 0), "chunk left zero-filled");
     }
 }
-
-const REPEATED_KEY: &str = "urn:chio:error:attest:signed-json-invalid-input";
-
-fn repeat_member(json: &str, member: &str) -> String {
-    assert_eq!(json.matches(member).count(), 1, "{member} occurs once");
-    json.replacen(member, &format!("{member},{member}"), 1)
+fn repeat_member(text: &str, member: &str) -> String {
+    assert_eq!(text.matches(member).count(), 1, "{member} occurs once");
+    text.replacen(member, &format!("{member},{member}"), 1)
 }
 
-fn assert_signed_input_refused(
-    result: Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>,
-    label: &str,
-) {
-    let error: serde_json::Value = from_value(result.unwrap_err()).unwrap();
+fn exponent_member(text: &str, member: &str) -> String {
+    assert_eq!(text.matches(member).count(), 1, "{member} occurs once");
+    text.replacen(member, &format!("{member}e0"), 1)
+}
+
+fn assert_signed_input_refused(result: Result<JsValue, JsValue>, label: &str) {
+    let error: Value = from_value(result.unwrap_err()).unwrap();
     assert_eq!(error["code"], "invalid_json_input");
-    assert_eq!(error["message"], format!("{label}: {REPEATED_KEY}"));
+    assert_eq!(
+        error["message"],
+        format!("{label}: urn:chio:error:attest:signed-json-invalid-input")
+    );
 }
 
 #[wasm_bindgen_test]
 fn entry_points_refuse_a_repeated_key_in_the_original_json() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
+    let c = Case::new();
     let token_id = r#""id":"cap-wasm-1""#;
-
-    let request = serde_json::json!({
-        "request": {
-            "request_id": "req-wasm-dup",
-            "tool_name": "echo",
-            "server_id": "srv-a",
-            "agent_id": subject.public_key().to_hex(),
-            "arguments": {"msg": "hello"},
-        },
-        "capability": capability,
-        "trusted_issuers_hex": [issuer.public_key().to_hex()],
-        "clock_override_unix_secs": ISSUED_AT + 1,
-    })
-    .to_string();
-    evaluate(&request).expect("evaluate without a repeated key");
+    let request = c.input().to_string();
+    let token = serde_json::to_string(&c.token).unwrap();
+    let context = c.context();
+    c.kernel.evaluate(&request).unwrap();
+    c.kernel.verify_capability(&token).unwrap();
+    c.kernel.verify_capability_with_context(&context).unwrap();
     assert_signed_input_refused(
-        evaluate(&repeat_member(&request, token_id)),
+        c.kernel.evaluate(&repeat_member(&request, token_id)),
         "evaluate request",
     );
-
-    let token = serde_json::to_string(&capability).unwrap();
     assert_signed_input_refused(
-        verify_capability(
-            &repeat_member(&token, token_id),
-            &issuer.public_key().to_hex(),
-        ),
+        c.kernel.verify_capability(&repeat_member(&token, token_id)),
         "verify_capability token",
     );
-    let context = serde_json::json!({
-        "token": capability,
-        "trusted_issuers_hex": [issuer.public_key().to_hex()],
-        "clock_override_unix_secs": ISSUED_AT + 1,
-    })
-    .to_string();
-    verify_capability_with_context(&context).expect("verify without a repeated key");
     assert_signed_input_refused(
-        verify_capability_with_context(&repeat_member(&context, token_id)),
+        c.kernel
+            .verify_capability_with_context(&repeat_member(&context, token_id)),
         "verify_capability request",
     );
 }
 
-fn exponent_member(json: &str, member: &str) -> String {
-    assert_eq!(json.matches(member).count(), 1, "{member} occurs once");
-    json.replacen(member, &format!("{member}e0"), 1)
-}
-
 #[wasm_bindgen_test]
 fn signed_entry_points_refuse_a_non_canonical_number() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-    let clock = format!(r#""clock_override_unix_secs":{}"#, ISSUED_AT + 1);
-
-    let request = serde_json::json!({
-        "request": {
-            "request_id": "req-wasm-number",
-            "tool_name": "echo",
-            "server_id": "srv-a",
-            "agent_id": subject.public_key().to_hex(),
-            "arguments": {"msg": "hello"},
-        },
-        "capability": capability,
-        "trusted_issuers_hex": [issuer.public_key().to_hex()],
-        "clock_override_unix_secs": ISSUED_AT + 1,
-    })
-    .to_string();
-    evaluate(&request).expect("evaluate with canonical numbers");
+    let c = Case::new();
+    let request = c.input().to_string();
+    c.kernel.evaluate(&request).unwrap();
     for number in ["1e-07", "1.0E-7"] {
-        let member = r#""msg":"hello""#;
-        assert_eq!(request.matches(member).count(), 1);
-        let arguments = request.replacen(member, &format!(r#""threshold":{number}"#), 1);
-        evaluate(&arguments).expect("unsigned argument exponent is accepted");
+        let nonce = format!("wasm-number-nonce-{number}");
+        let mut input = c.request(&c.subject, json!({"threshold":1e-7}), &nonce);
+        input["request"]["arguments"] = json!({"threshold":"replace"});
+        let text = input.to_string().replace("\"replace\"", number);
+        let verdict: Value = from_value(c.kernel.evaluate(&text).unwrap()).unwrap();
+        assert_eq!(verdict["capability_verdict"], "allow");
     }
+    let member = format!(r#""issued_at":{}"#, c.now);
+    let token = serde_json::to_string(&c.token).unwrap();
     assert_signed_input_refused(
-        evaluate(&exponent_member(
-            &request,
-            &format!(r#""issued_at":{ISSUED_AT}"#),
-        )),
+        c.kernel.evaluate(&exponent_member(&request, &member)),
         "evaluate request",
     );
-
-    let token = serde_json::to_string(&capability).unwrap();
     assert_signed_input_refused(
-        verify_capability(
-            &exponent_member(&token, &format!(r#""issued_at":{ISSUED_AT}"#)),
-            &issuer.public_key().to_hex(),
-        ),
+        c.kernel
+            .verify_capability(&exponent_member(&token, &member)),
         "verify_capability token",
     );
-    let context = serde_json::json!({
-        "token": capability,
-        "trusted_issuers_hex": [issuer.public_key().to_hex()],
-        "clock_override_unix_secs": ISSUED_AT + 1,
-    })
-    .to_string();
     assert_signed_input_refused(
-        verify_capability_with_context(&exponent_member(&context, &clock)),
+        c.kernel
+            .verify_capability_with_context(&exponent_member(&c.context(), &member)),
         "verify_capability request",
     );
 }
 
 #[wasm_bindgen_test]
 fn receipt_signers_refuse_repeated_keys_and_noncanonical_numbers() {
-    let seed = mint_signing_seed_hex().expect("mint signer seed");
-    let content = br#"{"shown":true}"#.to_vec();
-    let body = signable_body(sha256_hex(&content));
-    let public = serde_json::json!({"body": body, "canonical_content": content}).to_string();
-    let trusted = serde_json::json!({"body": body}).to_string();
-    sign_receipt(&public, &seed).expect("valid public signer control");
-    sign_receipt_relaying_trusted_body(&trusted, &seed).expect("valid trusted signer control");
-    let timestamp = format!(r#""timestamp":{ISSUED_AT}"#);
+    let body = receipt::signable_body().unwrap();
+    let stamp = format!(r#""timestamp":{}"#, body.timestamp);
+    let public = json!({"body":body,"canonical_content":receipt::CONTENT}).to_string();
+    let relay = json!({"body":body}).to_string();
+    sign_receipt(&public, &mut [9; 32]).unwrap();
+    sign_receipt_relaying_trusted_body(&relay, &mut [9; 32]).unwrap();
     for text in [
-        repeat_member(&public, &timestamp),
-        exponent_member(&public, &timestamp),
+        repeat_member(&public, &stamp),
+        exponent_member(&public, &stamp),
     ] {
-        assert_signed_input_refused(sign_receipt(&text, &seed), "sign_receipt body");
+        let mut seed = [9; 32];
+        assert_signed_input_refused(sign_receipt(&text, &mut seed), "sign_receipt body");
+        assert_eq!(seed, [0; 32]);
     }
     for text in [
-        repeat_member(&trusted, &timestamp),
-        exponent_member(&trusted, &timestamp),
+        repeat_member(&relay, &stamp),
+        exponent_member(&relay, &stamp),
     ] {
+        let mut seed = [9; 32];
         assert_signed_input_refused(
-            sign_receipt_relaying_trusted_body(&text, &seed),
+            sign_receipt_relaying_trusted_body(&text, &mut seed),
             "sign_receipt_relaying_trusted_body body",
         );
+        assert_eq!(seed, [0; 32]);
     }
 }

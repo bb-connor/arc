@@ -1410,12 +1410,14 @@ version = "0.1.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel-core",
+ "chio-security-types",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -1423,6 +1425,7 @@ name = "chio-kernel-core"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "base64ct",
  "chio-core-types",
  "chio-security-types",
  "serde",

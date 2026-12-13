@@ -1,304 +1,228 @@
 use super::*;
-use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
-use alloc::string::{String, ToString};
-use chio_core_types::capability::{
-    attenuation::{
-        compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
-        DelegationLinkBody, ScopeHash,
-    },
-    features::{CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET},
-    scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
-    token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
+use alloc::{
+    boxed::Box,
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    sync::Arc,
+    vec,
+    vec::Vec,
 };
-use chio_core_types::crypto::{Keypair, PublicKey};
-use chio_core_types::delegation_receipt::ScopeAttenuation;
-use chio_core_types::receipt::{
-    body::ChioReceiptBody, decision::Decision, decision::ToolCallAction, kinds::BoundaryClass,
-    kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin, kinds::TrustLevel,
+use chio_core_types::{
+    capability::{
+        attenuation::{
+            compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
+            DelegationLinkBody, DelegationParent, ScopeHash,
+        },
+        features::{
+            CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET,
+        },
+        scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
+        token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
+    },
+    crypto::{sha256_hex, AuthorityRole, KeyId, KeySet, Keypair, PublicKey},
+    delegation_receipt::ScopeAttenuation,
+    receipt::{body::ChioReceipt, decision::ToolCallAction},
 };
 use chio_kernel_core::FixedClock;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use serde_json::{json, Value};
+
+#[path = "../tests/support/proof.rs"]
+mod proof;
+use proof::{authority, role, sign_subject_proof};
 
 const ISSUED_AT: u64 = 1_700_000_000;
-const EXPIRES_AT: u64 = 1_700_100_000;
-
+const EXPIRES_AT: u64 = ISSUED_AT + 100_000;
+const NOW: u64 = ISSUED_AT + 2;
+const NONCE: &str = "browser-test-nonce-001";
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn make_capability(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
-    CapabilityToken::sign(make_capability_body("cap-1", subject, issuer), issuer).unwrap()
-}
-
-fn make_delegated_capability(
-    id: &str,
-    parent_id: &str,
-    subject: &Keypair,
-    issuer: &Keypair,
-) -> CapabilityToken {
-    let body = make_capability_body(id, subject, issuer);
-    let parent_scope_hash = scope_hash(&body.scope).unwrap();
-    let parent_link = DelegationLink::sign(
-        DelegationLinkBody {
-            capability_id: parent_id.to_string(),
-            delegator: issuer.public_key(),
-            delegatee: subject.public_key(),
-            attenuations: std::vec![],
-            timestamp: ISSUED_AT,
-            scope_hash: Some(parent_scope_hash.clone()),
-            aggregate_budget: None,
-            cumulative_approval: None,
-        },
-        issuer,
+fn store_id() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    format!(
+        "a83b7806-2326-42b0-947f-{:012x}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
     )
-    .unwrap();
-    let proof = AttenuationProof {
-        parent_scope_hash,
-        child_scope_hash: scope_hash(&body.scope).unwrap(),
-        normalized_subset_proof: compute_attenuation_witness(&body.scope, &body.scope).unwrap(),
-    };
-    let mut body = body;
-    body.delegation_chain = std::vec![parent_link];
-    CapabilityToken::sign_attenuated(
-        CapabilityTokenAttenuationBody {
-            body,
-            caveats: std::vec![],
-            scope_attenuations: std::vec![],
-            attenuation_proof: proof,
-            budget_share_bps: None,
-        },
-        issuer,
-    )
-    .unwrap()
 }
 
-fn trust_roots_for_scope(issuer: &Keypair, scope: &ChioScope) -> BTreeMap<String, ScopeHash> {
-    let mut roots = BTreeMap::new();
-    roots.insert(issuer.public_key().to_hex(), scope_hash(scope).unwrap());
-    roots
+fn config(issuer: &Keypair, store: &str) -> Value {
+    json!({
+        "capability_issuers": [issuer.public_key().to_text()],
+        "proof_replay_authority": authority(store)
+    })
 }
 
-fn parent_budget_snapshot(parent_id: &str) -> ParentBudgetSnapshotJson {
-    ParentBudgetSnapshotJson {
-        parent_token_id: parent_id.to_string(),
-        parent_share_bps: 10_000,
-        admitted_children: std::vec![],
-    }
+fn configured(config: &Value) -> Result<PortableKernelCore, BindingError> {
+    let settings = KernelConfigJson::decode(&config.to_string()).map_err(kernel::config_error)?;
+    PortableKernelCore::with_clock(settings, Arc::new(FixedClock::new(NOW)))
 }
 
-fn oversubscribed_budget_snapshot(parent_id: &str) -> ParentBudgetSnapshotJson {
-    ParentBudgetSnapshotJson {
-        parent_token_id: parent_id.to_string(),
-        parent_share_bps: 10_000,
-        admitted_children: std::vec![AdmittedChildBudgetJson {
-            child_token_id: "cap-sibling".to_string(),
-            share_bps: 1,
-        }],
-    }
-}
-
-fn make_capability_body(id: &str, subject: &Keypair, issuer: &Keypair) -> CapabilityTokenBody {
-    let scope = ChioScope {
-        grants: std::vec![ToolGrant {
-            server_id: "srv-a".to_string(),
-            tool_name: "echo".to_string(),
-            operations: std::vec![Operation::Invoke],
-            constraints: std::vec![],
-            max_invocations: None,
-            max_cost_per_invocation: None,
-            max_total_cost: None,
-            dpop_required: None,
-        }],
-        resource_grants: std::vec![],
-        prompt_grants: std::vec![],
-    };
-    CapabilityTokenBody {
-        id: id.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
-        scope,
-        issued_at: ISSUED_AT,
-        expires_at: EXPIRES_AT,
-        delegation_chain: std::vec![],
-        aggregate_invocation_budget: None,
-    }
-}
-
-fn aggregate_peer() -> CapabilityNegotiation {
-    let mut peer = CapabilityNegotiation::v1_default();
-    peer.features
-        .insert(AGGREGATE_INVOCATION_BUDGET.to_string(), true);
-    peer
-}
-
-fn cumulative_peer() -> CapabilityNegotiation {
-    let mut peer = CapabilityNegotiation::v1_default();
-    peer.features
-        .insert(CUMULATIVE_APPROVAL_BUDGET.to_string(), true);
-    peer
-}
-
-fn aggregate_family_fixture() -> TestResult<(
-    Keypair,
-    Keypair,
-    CapabilityToken,
-    CapabilityToken,
-    CapabilityToken,
-)> {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
-    let mut root_body = make_capability_body("cap-aggregate-root", &root_subject, &issuer);
-    root_body
-        .scope
-        .grants
-        .first_mut()
-        .ok_or_else(|| std::io::Error::other("aggregate root grant missing"))?
-        .operations
-        .push(Operation::Delegate);
-    let root = CapabilityToken::sign_aggregate_family_root(root_body.clone(), 4, &issuer)?;
-    let child_body = make_capability_body("cap-aggregate-child", &delegatee, &issuer);
-    let receipt = delegate(
-        &root,
-        &child_body.scope,
-        &root_subject,
-        &delegatee.public_key(),
-        ScopeAttenuation::empty(),
-        ISSUED_AT + 1,
-        [7_u8; 16],
-    )?;
-    let mut child_body = child_body;
-    child_body.issued_at = ISSUED_AT + 1;
-    child_body.delegation_chain = receipt.complete_chain();
-    child_body.aggregate_invocation_budget = root.aggregate_invocation_budget.clone();
-    let child = CapabilityToken::sign(child_body, &issuer)?;
-
-    root_body.id = "cap-aggregate-wrong-root".to_string();
-    root_body.subject = Keypair::generate().public_key();
-    let wrong_root = CapabilityToken::sign_aggregate_family_root(root_body, 4, &issuer)?;
-    Ok((issuer, delegatee, root, child, wrong_root))
-}
-
-fn cumulative_family_fixture(
-) -> TestResult<(Keypair, CapabilityToken, CapabilityToken, CapabilityToken)> {
-    let issuer = Keypair::generate();
-    let root_subject = Keypair::generate();
-    let delegatee = Keypair::generate();
-    let mut root_body = make_capability_body("cap-cumulative-root", &root_subject, &issuer);
-    let root_grant = root_body
-        .scope
-        .grants
-        .first_mut()
-        .ok_or_else(|| std::io::Error::other("cumulative root grant missing"))?;
-    root_grant.operations.push(Operation::Delegate);
-    root_grant
-        .constraints
-        .push(cumulative_constraint(100, None));
-    let root = CapabilityToken::sign_cumulative_approval_family_root(root_body.clone(), &issuer)?;
-    let binding = root
-        .scope
-        .grants
-        .first()
-        .and_then(|grant| grant.constraints.first())
-        .and_then(Constraint::cumulative_approval_root_binding)
-        .cloned()
-        .ok_or_else(|| std::io::Error::other("cumulative root binding missing"))?;
-
-    let mut child_body = make_capability_body("cap-cumulative-child", &delegatee, &issuer);
-    child_body.scope.grants[0]
-        .constraints
-        .push(cumulative_constraint(80, Some(binding)));
-    let receipt = delegate(
-        &root,
-        &child_body.scope,
-        &root_subject,
-        &delegatee.public_key(),
-        ScopeAttenuation::empty(),
-        ISSUED_AT + 1,
-        [8_u8; 16],
-    )?;
-    child_body.issued_at = ISSUED_AT + 1;
-    child_body.delegation_chain = receipt.complete_chain();
-    let child = CapabilityToken::sign(child_body, &issuer)?;
-
-    root_body.id = "cap-cumulative-wrong-root".to_string();
-    root_body.subject = Keypair::generate().public_key();
-    let wrong_root = CapabilityToken::sign_cumulative_approval_family_root(root_body, &issuer)?;
-    Ok((issuer, root, child, wrong_root))
-}
-
-fn cumulative_constraint(
-    threshold_units: u64,
-    root_binding: Option<
-        chio_core_types::capability::cumulative_approval::CumulativeApprovalRootBinding,
-    >,
-) -> Constraint {
-    Constraint::RequireCumulativeApprovalAbove {
-        threshold: MonetaryAmount {
-            units: threshold_units,
-            currency: "USD".to_string(),
-        },
-        approval_budget_id: "budget-1".to_string(),
-        approval_budget_epoch: 1,
-        cumulative_approval_root_binding: root_binding.map(Box::new),
-    }
-}
-
-fn make_v2_capability(subject: &Keypair, issuer: &Keypair) -> CapabilityToken {
-    let body = make_capability_body("cap-v2", subject, issuer);
-    let proof = AttenuationProof {
-        parent_scope_hash: scope_hash(&body.scope).expect("parent scope hash"),
-        child_scope_hash: scope_hash(&body.scope).expect("child scope hash"),
-        normalized_subset_proof: compute_attenuation_witness(&body.scope, &body.scope)
-            .expect("attenuation witness"),
-    };
-    CapabilityToken::sign_attenuated(
-        CapabilityTokenAttenuationBody {
-            body,
-            caveats: std::vec![],
-            scope_attenuations: std::vec![],
-            attenuation_proof: proof,
-            budget_share_bps: None,
-        },
-        issuer,
-    )
-    .unwrap()
-}
-
-fn make_request_json(subject: &Keypair) -> ToolCallRequestJson {
+fn request() -> ToolCallRequestJson {
     ToolCallRequestJson {
-        request_id: "req-1".to_string(),
-        tool_name: "echo".to_string(),
-        server_id: "srv-a".to_string(),
-        agent_id: subject.public_key().to_hex(),
-        arguments: serde_json::json!({"msg": "hello"}),
+        request_id: "req-1".into(),
+        tool_name: "echo".into(),
+        server_id: "srv-a".into(),
+        arguments: json!({"msg":"hello"}),
         governed_intent: None,
         approval_token: None,
-        approval_tokens: std::vec::Vec::new(),
+        approval_tokens: Vec::new(),
         threshold_approval_proposal: None,
         supplemental_authorization: None,
     }
 }
 
-#[test]
-fn evaluate_pure_allow_path() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-    let request = make_request_json(&subject);
+fn policy(delegable: bool) -> ChioScope {
+    let mut operations = vec![Operation::Invoke];
+    if delegable {
+        operations.push(Operation::Delegate);
+    }
+    ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "srv-a".into(),
+            tool_name: "echo".into(),
+            operations,
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    }
+}
 
-    let input = EvaluateRequestJson {
-        request,
-        capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
+fn body(id: &str, subject: &Keypair, issuer: &Keypair) -> CapabilityTokenBody {
+    CapabilityTokenBody {
+        id: id.into(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
+        scope: policy(false),
+        issued_at: ISSUED_AT,
+        expires_at: EXPIRES_AT,
+        delegation_chain: vec![],
+        aggregate_invocation_budget: None,
+    }
+}
 
-    let verdict = evaluate_pure(input, &clock).expect("evaluate_pure");
+struct Case {
+    issuer: Keypair,
+    subject: Keypair,
+    store: String,
+    kernel: PortableKernelCore,
+}
+
+impl Case {
+    fn new() -> Self {
+        Self::with_capacity(64)
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        let issuer = Keypair::generate();
+        let store = store_id();
+        let mut settings = config(&issuer, &store);
+        settings["proof_nonce_capacity"] = json!(capacity);
+        Self {
+            issuer,
+            subject: Keypair::generate(),
+            store,
+            kernel: configured(&settings).unwrap(),
+        }
+    }
+
+    fn issue(&self, issuer: &Keypair) -> CapabilityToken {
+        CapabilityToken::sign(
+            body("cap-1", &self.subject, issuer),
+            &role(issuer, AuthorityRole::Capability),
+        )
+        .unwrap()
+    }
+
+    fn proof(&self, token: &CapabilityToken, key: &Keypair, store: &str, nonce: &str) -> String {
+        // The proof must postdate the instance start, within the policy's clock skew.
+        sign_subject_proof(key, authority(store), &token.id, &request(), nonce, NOW + 1).unwrap()
+    }
+
+    fn evaluation(&self, token: CapabilityToken, pin: &ChioScope) -> EvaluateRequestJson {
+        EvaluateRequestJson {
+            request: request(),
+            subject_key: Some(self.subject.public_key().to_text()),
+            caller_proof: Some(self.proof(&token, &self.subject, &self.store, NONCE)),
+            capability: token,
+            session_filesystem_roots: None,
+            peer_capabilities: None,
+            direct_root_capability: None,
+            capability_trust_roots: self.roots(pin),
+            parent_budget_snapshots: vec![],
+        }
+    }
+
+    fn roots(&self, pin: &ChioScope) -> BTreeMap<KeyId, ScopeHash> {
+        BTreeMap::from([(self.issuer.public_key().id(), scope_hash(pin).unwrap())])
+    }
+
+    fn input(&self) -> EvaluateRequestJson {
+        self.evaluation(self.issue(&self.issuer), &policy(false))
+    }
+
+    fn delegated(&self, oversubscribed: bool) -> EvaluateRequestJson {
+        let parent = Keypair::generate();
+        let mut child = body("cap-child", &self.subject, &self.issuer);
+        child.scope = policy(true);
+        child.delegation_chain.push(
+            DelegationLink::sign(
+                DelegationLinkBody {
+                    capability_id: "cap-parent".into(),
+                    delegator: parent.public_key().id(),
+                    delegatee: child.subject,
+                    attenuations: vec![],
+                    timestamp: ISSUED_AT,
+                    scope_hash: scope_hash(&policy(true)).unwrap(),
+                    aggregate_budget: None,
+                    cumulative_approval: None,
+                },
+                &role(&parent, AuthorityRole::Subject),
+            )
+            .unwrap(),
+        );
+        let token = CapabilityToken::sign_with_keys(
+            child,
+            KeySet::from_untrusted_keys([parent.public_key()]).unwrap(),
+            &role(&self.issuer, AuthorityRole::Capability),
+        )
+        .unwrap();
+        let mut input = self.evaluation(token, &policy(true));
+        let mut snapshot = parent_budget_snapshot("cap-parent");
+        if oversubscribed {
+            snapshot.admitted_children.push(AdmittedChildBudgetJson {
+                child_token_id: "sibling".into(),
+                share_bps: 1,
+            });
+        }
+        input.parent_budget_snapshots.push(snapshot);
+        input
+    }
+}
+
+fn parent_budget_snapshot(id: &str) -> ParentBudgetSnapshotJson {
+    ParentBudgetSnapshotJson {
+        parent_token_id: id.into(),
+        parent_share_bps: 10_000,
+        admitted_children: vec![],
+    }
+}
+
+fn context(input: &EvaluateRequestJson) -> VerifyCapabilityRequestJson {
+    VerifyCapabilityRequestJson {
+        token: input.capability.clone(),
+        peer_capabilities: input.peer_capabilities.clone(),
+        direct_root_capability: input.direct_root_capability.clone(),
+        capability_trust_roots: input.capability_trust_roots.clone(),
+        parent_budget_snapshots: input.parent_budget_snapshots.clone(),
+    }
+}
+
+fn assert_pending(verdict: &EvaluationVerdictJson) {
     assert_eq!(verdict.verdict, "pending_approval");
     assert_eq!(verdict.capability_verdict, "allow");
     assert!(!verdict.authorized);
@@ -307,59 +231,44 @@ fn evaluate_pure_allow_path() {
     assert!(verdict
         .reason
         .as_deref()
-        .unwrap_or_default()
+        .unwrap()
         .contains("mediated prevent receipt"));
     assert_eq!(verdict.matched_grant_index, Some(0));
-    assert!(verdict.subject_hex.is_some());
-    assert!(verdict.issuer_hex.is_some());
+}
+
+#[test]
+fn evaluate_pure_allow_path() {
+    let c = Case::new();
+    let verdict = c.kernel.evaluate(c.input()).unwrap();
+    assert_pending(&verdict);
+    assert_eq!(
+        verdict.subject_key_id,
+        Some(c.subject.public_key().id().to_hex())
+    );
+    assert_eq!(
+        verdict.issuer_key_id,
+        Some(c.issuer.public_key().id().to_hex())
+    );
     assert_eq!(verdict.capability_id.as_deref(), Some("cap-1"));
 }
 
 #[test]
 fn evaluate_pure_rejects_unsupported_authorization_extensions() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-    let mut request = make_request_json(&subject);
-    request.supplemental_authorization = Some(serde_json::json!({
-        "signed_extension": "b3BhcXVl"
-    }));
-    let input = EvaluateRequestJson {
-        request,
-        capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![],
-    };
-
-    let error = evaluate_pure(input, &FixedClock::new(ISSUED_AT + 1))
-        .expect_err("unsupported authorization extension must fail closed");
-
-    assert_eq!(error.code, "unsupported_authorization_extension");
+    let c = Case::new();
+    let mut input = c.input();
+    input.caller_proof = None;
+    input.request.supplemental_authorization = Some(json!({"signed_extension":"opaque"}));
+    assert_eq!(
+        c.kernel.evaluate(input).unwrap_err().code,
+        "unsupported_authorization_extension"
+    );
 }
 
 #[test]
 fn browser_rejects_unnegotiated_approval_set_proposal_and_governed_intent() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let input = EvaluateRequestJson {
-        request: make_request_json(&subject),
-        capability: make_capability(&subject, &issuer),
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![],
-    };
-    let positive = evaluate_pure(input.clone(), &FixedClock::new(ISSUED_AT + 1)).unwrap();
-    assert_eq!(positive.capability_verdict, "allow");
-    assert!(!positive.authorized);
+    let c = Case::new();
+    let input = c.input();
+    assert_pending(&c.kernel.evaluate(input.clone()).unwrap());
     for field in [
         "approval_tokens",
         "threshold_approval_proposal",
@@ -367,769 +276,787 @@ fn browser_rejects_unnegotiated_approval_set_proposal_and_governed_intent() {
         "approval_token",
         "supplemental_authorization",
     ] {
-        let mut value = serde_json::to_value(&input).unwrap();
+        let mut value = json!(input);
         value["request"][field] = if field == "approval_tokens" {
-            serde_json::json!([{"artifact":"one"}, {"artifact":"two"}])
+            json!([{"artifact":"one"}, {"artifact":"two"}])
         } else {
-            serde_json::json!({"artifact":field})
+            json!({"artifact":field})
         };
-        let changed: EvaluateRequestJson = serde_json::from_value(value).unwrap();
-        let error = evaluate_pure(changed, &FixedClock::new(ISSUED_AT + 1)).unwrap_err();
-        assert_eq!(error.code, "unsupported_authorization_extension", "{field}");
+        let changed = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            c.kernel.evaluate(changed).unwrap_err().code,
+            "unsupported_authorization_extension",
+            "{field}"
+        );
     }
 }
 
 #[test]
 fn evaluate_pure_deny_on_expired_capability() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-    let request = make_request_json(&subject);
-
-    let input = EvaluateRequestJson {
-        request,
-        capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(EXPIRES_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![],
-    };
-    let clock = FixedClock::new(EXPIRES_AT + 1);
-
-    let verdict = evaluate_pure(input, &clock).expect("evaluate_pure");
+    let c = Case::new();
+    let mut expired = body("cap-1", &c.subject, &c.issuer);
+    expired.expires_at = NOW;
+    let mut input = c.input();
+    input.capability =
+        CapabilityToken::sign(expired, &role(&c.issuer, AuthorityRole::Capability)).unwrap();
+    let verdict = c.kernel.evaluate(input).unwrap();
     assert_eq!(verdict.verdict, "deny");
-    assert!(verdict
-        .reason
-        .as_deref()
-        .unwrap_or_default()
-        .contains("expired"));
+    assert!(verdict.reason.unwrap().contains("expired"));
+    assert!(verdict.capability_id.is_none());
 }
 
 #[test]
 fn evaluate_pure_v2_without_trust_root_fails_closed() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_v2_capability(&subject, &issuer);
-    let request = make_request_json(&subject);
-
-    let input = EvaluateRequestJson {
-        request,
-        capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
-
-    let verdict = evaluate_pure(input, &clock).expect("evaluate_pure");
+    let c = Case::new();
+    let token = CapabilityToken::sign_attenuated(
+        CapabilityTokenAttenuationBody {
+            body: body("cap-v2", &c.subject, &c.issuer),
+            caveats: vec![],
+            scope_attenuations: vec![],
+            attenuation_proof: witness(&policy(false), &policy(false)),
+            budget_share_bps: None,
+        },
+        &role(&c.issuer, AuthorityRole::Capability),
+    )
+    .unwrap();
+    let mut input = c.evaluation(token, &policy(false));
+    input.capability_trust_roots.clear();
+    let verdict = c.kernel.evaluate(input).unwrap();
     assert_eq!(verdict.verdict, "deny");
-    assert!(verdict
-        .reason
-        .as_deref()
-        .unwrap_or_default()
-        .contains("no trust-root scope hash"));
+    assert!(verdict.reason.unwrap().contains("trust-root"));
 }
 
 #[test]
 fn evaluate_pure_allows_delegated_token_with_parent_budget_snapshot() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_delegated_capability("cap-child", "cap-parent", &subject, &issuer);
-    let capability_trust_roots = trust_roots_for_scope(&issuer, &capability.scope);
-    let request = make_request_json(&subject);
-
-    let input = EvaluateRequestJson {
-        request,
-        capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots,
-        parent_budget_snapshots: std::vec![parent_budget_snapshot("cap-parent")],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
-
-    let verdict = evaluate_pure(input, &clock).expect("evaluate_pure");
-
-    assert_eq!(verdict.verdict, "pending_approval");
-    assert_eq!(verdict.capability_verdict, "allow");
-    assert!(!verdict.authorized);
+    let c = Case::new();
+    let verdict = c.kernel.evaluate(c.delegated(false)).unwrap();
+    assert_pending(&verdict);
     assert_eq!(verdict.capability_id.as_deref(), Some("cap-child"));
 }
 
 #[test]
 fn evaluate_pure_rejects_oversubscribed_delegated_sibling() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_delegated_capability("cap-child", "cap-parent", &subject, &issuer);
-    let capability_trust_roots = trust_roots_for_scope(&issuer, &capability.scope);
-    let request = make_request_json(&subject);
-
-    let input = EvaluateRequestJson {
-        request,
-        capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        session_filesystem_roots: None,
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots,
-        parent_budget_snapshots: std::vec![oversubscribed_budget_snapshot("cap-parent")],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
-
-    let verdict = evaluate_pure(input, &clock).expect("evaluate_pure");
-
+    let c = Case::new();
+    let verdict = c.kernel.evaluate(c.delegated(true)).unwrap();
     assert_eq!(verdict.verdict, "deny");
-    assert!(verdict
-        .reason
-        .as_deref()
-        .unwrap_or_default()
-        .contains("budget split rejected"));
+    assert!(verdict.reason.unwrap().contains("budget split rejected"));
 }
 
 #[test]
 fn verify_capability_pure_untrusted() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let other = Keypair::generate();
-    let capability = make_capability(&subject, &issuer);
-
-    let input = VerifyCapabilityRequestJson {
-        token: capability,
-        trusted_issuers_hex: std::vec![other.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
-
-    let err = verify_capability_pure(input, &clock).expect_err("must reject untrusted issuer");
+    let c = Case::new();
+    let err = c
+        .kernel
+        .verify_capability(&c.issue(&Keypair::generate()))
+        .unwrap_err();
     assert_eq!(err.code, "capability_verification_failed");
     assert!(err.message.contains("not in the trusted set"));
 }
 
 #[test]
 fn verify_capability_pure_allows_delegated_token_with_parent_budget_snapshot() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_delegated_capability("cap-child", "cap-parent", &subject, &issuer);
-    let capability_trust_roots = trust_roots_for_scope(&issuer, &capability.scope);
-
-    let input = VerifyCapabilityRequestJson {
-        token: capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots,
-        parent_budget_snapshots: std::vec![parent_budget_snapshot("cap-parent")],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
-
-    let verified = verify_capability_pure(input, &clock).expect("verify delegated token");
-
+    let c = Case::new();
+    let verified = c
+        .kernel
+        .verify_capability_with_context(context(&c.delegated(false)))
+        .unwrap();
     assert_eq!(verified.id, "cap-child");
 }
 
 #[test]
 fn verify_capability_pure_rejects_oversubscribed_delegated_sibling() {
-    let subject = Keypair::generate();
-    let issuer = Keypair::generate();
-    let capability = make_delegated_capability("cap-child", "cap-parent", &subject, &issuer);
-    let capability_trust_roots = trust_roots_for_scope(&issuer, &capability.scope);
-
-    let input = VerifyCapabilityRequestJson {
-        token: capability,
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 1),
-        peer_capabilities: None,
-        direct_root_capability: None,
-        capability_trust_roots,
-        parent_budget_snapshots: std::vec![oversubscribed_budget_snapshot("cap-parent")],
-    };
-    let clock = FixedClock::new(ISSUED_AT + 1);
-
-    let err =
-        verify_capability_pure(input, &clock).expect_err("oversubscribed sibling must be rejected");
-
+    let c = Case::new();
+    let err = c
+        .kernel
+        .verify_capability_with_context(context(&c.delegated(true)))
+        .unwrap_err();
     assert_eq!(err.code, "capability_verification_failed");
     assert!(err.message.contains("sibling-sum budget split"));
 }
 
+fn witness(parent: &ChioScope, child: &ChioScope) -> AttenuationProof {
+    AttenuationProof {
+        parent_scope_hash: scope_hash(parent).unwrap(),
+        child_scope_hash: scope_hash(child).unwrap(),
+        normalized_subset_proof: compute_attenuation_witness(parent, child).unwrap(),
+    }
+}
+
+fn cumulative_constraint(
+    units: u64,
+    binding: Option<
+        chio_core_types::capability::cumulative_approval::CumulativeApprovalRootBinding,
+    >,
+) -> Constraint {
+    Constraint::RequireCumulativeApprovalAbove {
+        threshold: MonetaryAmount {
+            units,
+            currency: "USD".into(),
+        },
+        approval_budget_id: "budget-1".into(),
+        approval_budget_epoch: 1,
+        cumulative_approval_root_binding: binding.map(Box::new),
+    }
+}
+
+/// Construct both families under the same issuer and explicit root policy.
+fn exercise_family(cumulative: bool) -> TestResult {
+    let c = Case::new();
+    let delegator = Keypair::generate();
+    let signer = role(&c.issuer, AuthorityRole::Capability);
+    let mut authorized = policy(true);
+    let mut parent_body = body("root", &delegator, &c.issuer);
+    parent_body.scope = authorized.clone();
+    if cumulative {
+        parent_body.scope.grants[0]
+            .constraints
+            .push(cumulative_constraint(100, None));
+    }
+    let issue_root = |input| {
+        if cumulative {
+            CapabilityToken::sign_cumulative_approval_family_root(input, &signer)
+        } else {
+            CapabilityToken::sign_aggregate_family_root(input, 4, &signer)
+        }
+    };
+    let root = issue_root(parent_body.clone())?;
+    parent_body.id = "wrong-root".into();
+    parent_body.subject = Keypair::generate().public_key().id();
+    let wrong = issue_root(parent_body)?;
+    let mut child = body("child", &c.subject, &c.issuer);
+    child.issued_at = ISSUED_AT + 1;
+    if cumulative {
+        // The local issuer produces the signed binding before the parent is presented.
+        let binding = root.scope.grants[0].constraints[0]
+            .cumulative_approval_root_binding()
+            .cloned()
+            .unwrap();
+        authorized.grants[0]
+            .constraints
+            .push(cumulative_constraint(100, Some(binding.clone())));
+        child.scope.grants[0]
+            .constraints
+            .push(cumulative_constraint(80, Some(binding)));
+    } else {
+        child.aggregate_invocation_budget = root.aggregate_invocation_budget.clone();
+    }
+    let issuer_key = c.issuer.public_key();
+    let trusted_scope_hash = scope_hash(&authorized)?;
+    let parent = DelegationParent {
+        token: &root,
+        issuer_key: &issuer_key,
+        trusted_scope_hash: &trusted_scope_hash,
+    };
+    let receipt = delegate(
+        parent,
+        &child.scope,
+        &role(&delegator, AuthorityRole::Subject),
+        &c.subject.public_key(),
+        ScopeAttenuation::empty(),
+        child.issued_at,
+        [7; 16],
+    )?;
+    child.delegation_chain = receipt.complete_chain();
+    let keys = KeySet::from_untrusted_keys([delegator.public_key()])?;
+    let token = if cumulative {
+        CapabilityToken::sign_cumulative_descendant(child, keys, parent, &signer)?
+    } else {
+        let attenuation_proof = witness(&authorized, &child.scope);
+        CapabilityToken::sign_attenuated_with_keys(
+            CapabilityTokenAttenuationBody {
+                body: child,
+                caveats: vec![],
+                scope_attenuations: vec![],
+                attenuation_proof,
+                budget_share_bps: None,
+            },
+            keys,
+            &signer,
+        )?
+    };
+    let mut input = c.evaluation(token, &authorized);
+    let mut peer = CapabilityNegotiation::v1_default();
+    let (feature, unsupported) = if cumulative {
+        (
+            CUMULATIVE_APPROVAL_BUDGET,
+            "cumulative approval enforcement",
+        )
+    } else {
+        (
+            AGGREGATE_INVOCATION_BUDGET,
+            "aggregate invocation enforcement",
+        )
+    };
+    peer.features.insert(feature.into(), true);
+    input.peer_capabilities = Some(peer);
+    input
+        .parent_budget_snapshots
+        .push(parent_budget_snapshot(&root.id));
+    for (evidence, expected) in [
+        (None, "direct-root"),
+        (
+            Some(wrong),
+            "does not originate from the authenticated root",
+        ),
+    ] {
+        input.direct_root_capability = evidence;
+        let error = c
+            .kernel
+            .verify_capability_with_context(context(&input))
+            .unwrap_err();
+        assert_eq!(error.code, "capability_verification_failed");
+        assert!(error.message.contains(expected), "{}", error.message);
+        let verdict = c.kernel.evaluate(input.clone()).unwrap();
+        assert_eq!(verdict.verdict, "deny");
+        assert!(verdict.reason.unwrap().contains(expected));
+    }
+    input.direct_root_capability = Some(root);
+    let verified = c
+        .kernel
+        .verify_capability_with_context(context(&input))
+        .unwrap();
+    assert_eq!(verified.id, "child");
+    let verdict = c.kernel.evaluate(input).unwrap();
+    assert_eq!(verdict.verdict, "deny");
+    assert!(verdict.reason.unwrap().contains(unsupported));
+    Ok(())
+}
+
 #[test]
 fn negotiated_aggregate_family_requires_matching_root_and_evaluation_denies() -> TestResult {
-    let (issuer, subject, root, child, wrong_root) = aggregate_family_fixture()?;
-    let clock = FixedClock::new(ISSUED_AT + 2);
-    let verify_input = |direct_root_capability| VerifyCapabilityRequestJson {
-        token: child.clone(),
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 2),
-        peer_capabilities: Some(aggregate_peer()),
-        direct_root_capability,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![parent_budget_snapshot(&root.id)],
-    };
-
-    let verified = verify_capability_pure(verify_input(Some(root.clone())), &clock)
-        .map_err(|error| std::io::Error::other(error.message))?;
-    assert_eq!(verified.id, child.id);
-
-    let missing = match verify_capability_pure(verify_input(None), &clock) {
-        Err(error) => error,
-        Ok(_) => {
-            return Err(std::io::Error::other(
-                "delegated aggregate budget accepted without its direct root",
-            )
-            .into());
-        }
-    };
-    assert!(missing.message.contains("direct-root"));
-
-    let mismatch = match verify_capability_pure(verify_input(Some(wrong_root)), &clock) {
-        Err(error) => error,
-        Ok(_) => {
-            return Err(std::io::Error::other(
-                "delegated aggregate budget accepted the wrong root",
-            )
-            .into());
-        }
-    };
-    assert!(mismatch
-        .message
-        .contains("does not originate from the authenticated root"));
-
-    let verdict = evaluate_pure(
-        EvaluateRequestJson {
-            request: make_request_json(&subject),
-            capability: child,
-            trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-            clock_override_unix_secs: Some(ISSUED_AT + 2),
-            session_filesystem_roots: None,
-            peer_capabilities: Some(aggregate_peer()),
-            direct_root_capability: Some(root.clone()),
-            capability_trust_roots: BTreeMap::new(),
-            parent_budget_snapshots: std::vec![parent_budget_snapshot(&root.id)],
-        },
-        &clock,
-    )
-    .map_err(|error| std::io::Error::other(error.message))?;
-    assert_eq!(verdict.verdict, "deny");
-    assert!(
-        verdict
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains(
-                "capability feature unsupported on this runtime: aggregate invocation enforcement"
-            )),
-        "unexpected aggregate denial: {:?}",
-        verdict.reason
-    );
-    Ok(())
+    exercise_family(false)
 }
 
 #[test]
 fn negotiated_cumulative_family_requires_matching_root_in_verify_and_evaluate() -> TestResult {
-    let (issuer, root, child, wrong_root) = cumulative_family_fixture()?;
-    let clock = FixedClock::new(ISSUED_AT + 2);
-    let verify_input = |direct_root_capability| VerifyCapabilityRequestJson {
-        token: child.clone(),
-        trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-        clock_override_unix_secs: Some(ISSUED_AT + 2),
-        peer_capabilities: Some(cumulative_peer()),
-        direct_root_capability,
-        capability_trust_roots: BTreeMap::new(),
-        parent_budget_snapshots: std::vec![parent_budget_snapshot(&root.id)],
-    };
+    exercise_family(true)
+}
+#[path = "../tests/support/invalid.rs"]
+mod invalid;
 
-    let verified = verify_capability_pure(verify_input(Some(root.clone())), &clock)
-        .map_err(|error| std::io::Error::other(error.message))?;
-    assert_eq!(verified.id, child.id);
+fn decode(
+    value: &Value,
+) -> Result<EvaluateRequestJson, chio_core_types::canonical::UntrustedJsonError> {
+    evaluate_input::decode_evaluate_request(&value.to_string(), MAX_JSON_INPUT_BYTES)
+}
 
-    for (supplied_root, expected) in [
-        (None, "direct-root"),
-        (
-            Some(wrong_root.clone()),
-            "does not originate from the authenticated root",
-        ),
-    ] {
-        let error = match verify_capability_pure(verify_input(supplied_root), &clock) {
-            Err(error) => error,
-            Ok(_) => {
-                return Err(std::io::Error::other(
-                    "delegated cumulative approval accepted invalid root evidence",
-                )
-                .into());
-            }
-        };
-        assert!(error.message.contains(expected), "{}", error.message);
+#[test]
+fn evaluate_without_subject_proof_is_refused() {
+    let c = Case::new();
+    let input = c.input();
+    for missing in ["subject_key", "caller_proof"] {
+        let mut value = json!(input);
+        value.as_object_mut().unwrap().remove(missing);
+        assert_eq!(
+            c.kernel.evaluate(decode(&value).unwrap()).unwrap_err().code,
+            "subject_proof_required"
+        );
     }
+    assert_pending(&c.kernel.evaluate(input).unwrap());
+}
 
-    for (name, supplied_root, expected) in [
-        (
-            "valid",
-            Some(root.clone()),
-            "capability feature unsupported on this runtime: cumulative approval enforcement",
-        ),
-        ("missing", None, "direct-root"),
-        (
-            "mismatched",
-            Some(wrong_root),
-            "does not originate from the authenticated root",
-        ),
-    ] {
-        let verdict = evaluate_pure(
-            EvaluateRequestJson {
-                request: ToolCallRequestJson {
-                    request_id: std::format!("req-cumulative-{name}"),
-                    tool_name: "echo".to_string(),
-                    server_id: "srv-a".to_string(),
-                    agent_id: child.subject.to_hex(),
-                    arguments: serde_json::json!({"msg": "hello"}),
-                    governed_intent: None,
-                    approval_token: None,
-                    approval_tokens: std::vec::Vec::new(),
-                    threshold_approval_proposal: None,
-                    supplemental_authorization: None,
-                },
-                capability: child.clone(),
-                trusted_issuers_hex: std::vec![issuer.public_key().to_hex()],
-                clock_override_unix_secs: Some(ISSUED_AT + 2),
-                session_filesystem_roots: None,
-                peer_capabilities: Some(cumulative_peer()),
-                direct_root_capability: supplied_root,
-                capability_trust_roots: BTreeMap::new(),
-                parent_budget_snapshots: std::vec![parent_budget_snapshot(&root.id)],
-            },
-            &clock,
+#[test]
+fn subject_proof_under_another_key_is_refused() {
+    let c = Case::new();
+    let input = c.input();
+    let other = Keypair::generate();
+    let mut wrong_id = input.clone();
+    wrong_id.caller_proof = Some(c.proof(&input.capability, &other, &c.store, NONCE));
+    let error = c.kernel.evaluate(wrong_id).unwrap_err();
+    assert_eq!(error.code, "subject_proof_refused");
+    assert!(error.message.contains("SignerNotSubject"));
+
+    let mut wrong_signer = input.clone();
+    wrong_signer.caller_proof = Some(
+        proof::sign_for_subject(
+            &other,
+            c.subject.public_key().id(),
+            authority(&c.store),
+            &input.capability.id,
+            &input.request,
+            NONCE,
+            NOW + 1,
         )
-        .map_err(|error| std::io::Error::other(error.message))?;
-        assert_eq!(verdict.verdict, "deny", "{name}");
-        let reason = verdict.reason.as_deref().unwrap_or_default();
-        assert!(reason.contains(expected), "{name}: {reason}");
+        .unwrap(),
+    );
+    let error = c.kernel.evaluate(wrong_signer).unwrap_err();
+    assert_eq!(error.code, "subject_proof_refused");
+    assert!(error.message.contains("Signature"));
+    assert_pending(&c.kernel.evaluate(input).unwrap());
+}
+
+#[test]
+fn replayed_subject_proof_is_refused() {
+    let c = Case::new();
+    let input = c.input();
+    assert_pending(&c.kernel.evaluate(input.clone()).unwrap());
+    let error = c.kernel.evaluate(input).unwrap_err();
+    assert_eq!(error.code, "subject_proof_refused");
+    assert!(error.message.contains("Replayed"));
+}
+
+#[test]
+fn subject_proof_for_another_request_is_refused() {
+    let c = Case::new();
+    let input = c.input();
+    for field in ["tool_name", "server_id", "arguments"] {
+        let mut value = json!(input);
+        value["request"][field] = json!("different");
+        let error = c.kernel.evaluate(decode(&value).unwrap()).unwrap_err();
+        assert_eq!(error.code, "subject_proof_refused");
+        assert!(error.message.contains("Binding"));
     }
-    Ok(())
+    assert_pending(&c.kernel.evaluate(input).unwrap());
 }
 
 #[test]
-fn sign_receipt_pure_round_trip() {
-    // The PUBLIC signer is fail-closed and requires the canonical content
-    // preimage; supply one whose hash matches `content_hash` so the recompute
-    // gate passes and the receipt round-trips.
-    let seed = [1u8; 32];
-    let canonical_content = br#"{"shown":"round-trip"}"#.to_vec();
-    let content_hash = chio_core_types::crypto::sha256_hex(&canonical_content);
-    let body = ChioReceiptBody {
-        id: "rcpt-1".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash,
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        // Placeholder; sign_receipt_pure replaces this with the seed's public key.
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
-
-    let receipt = sign_receipt_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: Some(canonical_content),
-        },
-        &seed,
-    )
-    .expect("sign_receipt_pure");
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
-
-    let seed_pubkey = Keypair::from_seed(&seed).public_key();
-    assert_eq!(receipt.kernel_key, seed_pubkey);
+fn subject_proof_for_another_replay_authority_is_refused() {
+    let c = Case::new();
+    let mut input = c.input();
+    input.caller_proof = Some(c.proof(&input.capability, &c.subject, &store_id(), NONCE));
+    let error = c.kernel.evaluate(input).unwrap_err();
+    assert_eq!(error.code, "subject_proof_refused");
+    assert!(error.message.contains("Binding"));
 }
 
 #[test]
-fn sign_receipt_pure_refuses_without_canonical_content() {
-    // WYSIWYS (): the PUBLIC browser signer must NOT silently
-    // relay a trusted body. With no canonical content preimage it fails closed
-    // so a caller cannot render content A while signing a body claiming hash(B)
-    // and slip past the recompute gate by omitting the preimage.
-    let seed = [9u8; 32];
-    let body = ChioReceiptBody {
-        id: "rcpt-no-preimage".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash: "0".repeat(64),
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
-
-    let err = sign_receipt_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: None,
-        },
-        &seed,
-    )
-    .expect_err("public signer must refuse without canonical content");
-    assert_eq!(err.code, "canonical_content_required");
+fn subject_proof_for_an_untrusted_capability_burns_no_nonce() {
+    let c = Case::new();
+    let input = c.input();
+    let mut untrusted = input.clone();
+    untrusted.capability = c.issue(&Keypair::generate());
+    let verdict = c.kernel.evaluate(untrusted).unwrap();
+    assert_eq!(verdict.verdict, "deny");
+    assert!(verdict.reason.unwrap().contains("not a trusted CA"));
+    let mut bad_scope = input.clone();
+    bad_scope.capability_trust_roots = c.roots(&policy(true));
+    assert_eq!(c.kernel.evaluate(bad_scope).unwrap().verdict, "deny");
+    assert_pending(&c.kernel.evaluate(input).unwrap());
 }
 
 #[test]
-fn sign_receipt_relaying_trusted_body_pure_relays_without_preimage() {
-    // The explicitly named relay seam is the ONLY path that forwards a
-    // trusted body without a preimage. It trusts `content_hash` and signs.
-    let seed = [10u8; 32];
-    let body = ChioReceiptBody {
-        id: "rcpt-relay".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash: "0".repeat(64),
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
-
-    let receipt = sign_receipt_relaying_trusted_body_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: None,
-        },
-        &seed,
-    )
-    .expect("relay seam signs an upstream-trusted body");
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+fn full_proof_store_fails_closed() {
+    let c = Case::with_capacity(1);
+    let first = c.input();
+    assert_pending(&c.kernel.evaluate(first.clone()).unwrap());
+    let mut other = first.clone();
+    other.caller_proof = Some(c.proof(
+        &other.capability,
+        &c.subject,
+        &c.store,
+        "browser-test-nonce-002",
+    ));
+    assert_eq!(
+        c.kernel.evaluate(other).unwrap_err().code,
+        "proof_store_unavailable"
+    );
+    assert!(c
+        .kernel
+        .evaluate(first)
+        .unwrap_err()
+        .message
+        .contains("Replayed"));
 }
 
 #[test]
-fn sign_receipt_pure_recomputes_content_hash_when_preimage_present() {
-    // WYSIWYS: when the browser caller carries the canonical content
-    // preimage, sign_receipt_pure recomputes the hash inside the signer. A body
-    // whose content_hash matches the preimage signs and verifies.
-    let seed = [3u8; 32];
-    let canonical_content = br#"{"shown":"to-the-human"}"#.to_vec();
-    let content_hash = chio_core_types::crypto::sha256_hex(&canonical_content);
-    let body = ChioReceiptBody {
-        id: "rcpt-wysiwys".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash,
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
-
-    let receipt = sign_receipt_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: Some(canonical_content),
-        },
-        &seed,
-    )
-    .expect("matching content signs");
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+fn request_naming_agent_id_is_refused() {
+    let c = Case::new();
+    let mut value = json!(c.input());
+    value["request"][invalid::CALLER_ID] = json!(c.subject.public_key().id());
+    assert!(matches!(
+        decode(&value),
+        Err(chio_core_types::canonical::UntrustedJsonError::Decode(_))
+    ));
 }
 
 #[test]
-fn sign_receipt_pure_refuses_render_a_sign_b() {
-    // WYSIWYS: a body claiming hash(B) handed a preimage for content A
-    // must be refused fail-closed.
-    let seed = [4u8; 32];
-    let content_a = br#"{"shown":"to-the-human"}"#.to_vec();
-    let hash_b = chio_core_types::crypto::sha256_hex(br#"{"secretly":"signed-instead"}"#);
-    let body = ChioReceiptBody {
-        id: "rcpt-forgery".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash: hash_b,
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
+fn malformed_pk1_across_the_binding_is_refused_without_panicking() {
+    let c = Case::new();
+    let input = c.input();
+    for malformed in invalid::malformed_keys(&c.subject.public_key().to_text()) {
+        for role in ["capability_issuers", "receipt_signers"] {
+            let mut value = config(&c.issuer, &store_id());
+            value[role] = json!([malformed]);
+            assert_eq!(configured(&value).err().unwrap().code, "invalid_key");
+        }
+        let mut changed = input.clone();
+        changed.subject_key = Some(malformed);
+        assert_eq!(c.kernel.evaluate(changed).unwrap_err().code, "invalid_key");
+    }
+}
 
-    let err = sign_receipt_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: Some(content_a),
-        },
-        &seed,
-    )
-    .expect_err("render-A/sign-B must be refused");
-    assert_eq!(err.code, "receipt_signing_failed");
+#[test]
+fn malformed_caller_proof_across_the_binding_is_refused_without_panicking() {
+    let c = Case::new();
+    let input = c.input();
+    for text in ["==", "{}", "_", "e30"] {
+        let mut changed = input.clone();
+        changed.caller_proof = Some(text.into());
+        let error = c.kernel.evaluate(changed).unwrap_err();
+        assert_eq!(error.code, "subject_proof_refused");
+        assert!(error.message.contains("Malformed"));
+    }
+}
+
+#[test]
+fn empty_capability_issuer_set_is_refused_at_construction() {
+    let issuer = Keypair::generate();
+    let mut value = config(&issuer, &store_id());
+    value["capability_issuers"] = json!([]);
+    assert_eq!(configured(&value).err().unwrap().code, "invalid_config");
+    let mut value = config(&issuer, &store_id());
+    value["receipt_signers"] = value["capability_issuers"].clone();
+    assert_eq!(configured(&value).err().unwrap().code, "invalid_config");
+}
+
+#[test]
+fn stale_trusted_issuers_member_is_refused() {
+    let c = Case::new();
+    let input = c.input();
+    for old in ["trusted_issuers", "trusted_issuers_hex"] {
+        let mut config = config(&c.issuer, &store_id());
+        config[old] = json!([]);
+        assert_eq!(configured(&config).err().unwrap().code, "invalid_config");
+        let mut value = json!(input);
+        value[old] = json!([]);
+        assert!(matches!(
+            decode(&value),
+            Err(chio_core_types::canonical::UntrustedJsonError::Decode(_))
+        ));
+    }
+}
+
+#[test]
+fn exported_api_has_no_clock_parameter() {
+    let _: fn(KernelConfigJson) -> Result<PortableKernelCore, BindingError> =
+        PortableKernelCore::new;
+    let _: fn(
+        &PortableKernelCore,
+        EvaluateRequestJson,
+    ) -> Result<EvaluationVerdictJson, BindingError> = PortableKernelCore::evaluate;
+    let c = Case::new();
+    let input = c.input();
+    for field in ["clock_override_unix_secs", "now_secs"] {
+        let mut value = json!(input);
+        value[field] = json!(NOW);
+        assert!(matches!(
+            decode(&value),
+            Err(chio_core_types::canonical::UntrustedJsonError::Decode(_))
+        ));
+        let mut verify = json!(context(&input));
+        verify[field] = json!(NOW);
+        assert!(
+            serde_json::from_value::<VerifyCapabilityRequestJson>(verify)
+                .unwrap_err()
+                .is_data()
+        );
+    }
+}
+
+#[test]
+fn only_json_objects_are_accepted_for_browser_records() {
+    let c = Case::new();
+    let input = c.input();
+    let signing = signing_request();
+    assert!(serde_json::from_value::<SignReceiptRequestJson>(json!([
+        signing.body,
+        signing.canonical_content
+    ]))
+    .unwrap_err()
+    .is_data());
+    let mut value = json!(input);
+    value["request"] = json!(["req-1", "echo", "srv-a", {}]);
+    assert!(matches!(
+        decode(&value),
+        Err(chio_core_types::canonical::UntrustedJsonError::Decode(_))
+    ));
+    for (key, positional) in [
+        ("peer_capabilities", json!([])),
+        ("parent_budget_snapshots", json!([["parent", 1000, []]])),
+        (
+            "parent_budget_snapshots",
+            json!([{"parent_token_id":"parent","parent_share_bps":1000,"admitted_children":[["child",100]]}]),
+        ),
+    ] {
+        let mut changed = json!(input);
+        changed[key] = positional;
+        assert!(matches!(
+            decode(&changed),
+            Err(chio_core_types::canonical::UntrustedJsonError::Decode(_))
+        ));
+    }
+    assert!(serde_json::from_value::<EvaluateRequestJson>(json!([
+        input.request,
+        input.capability
+    ]))
+    .unwrap_err()
+    .is_data());
     assert!(
-        err.message.contains("WYSIWYS refused"),
-        "got: {}",
-        err.message
+        serde_json::from_value::<VerifyCapabilityRequestJson>(json!([input.capability]))
+            .unwrap_err()
+            .is_data()
     );
 }
 
 #[test]
+fn second_kernel_with_the_same_replay_store_is_refused() {
+    let settings = config(&Keypair::generate(), &store_id());
+    let first = configured(&settings).unwrap();
+    assert_eq!(
+        configured(&settings).err().unwrap().code,
+        "replay_store_in_use"
+    );
+    drop(first);
+    drop(configured(&settings).unwrap());
+}
+
+#[test]
+fn capability_issuer_listed_only_as_receipt_signer_is_untrusted() {
+    let c = Case::new();
+    let mut settings = config(&Keypair::generate(), &store_id());
+    settings["receipt_signers"] = json!([c.issuer.public_key().to_text()]);
+    let other = configured(&settings).unwrap();
+    let verdict = other.evaluate(c.input()).unwrap();
+    assert_eq!(verdict.verdict, "deny");
+    assert!(verdict.reason.unwrap().contains("not a trusted CA"));
+}
+
+#[test]
+fn outputs_carry_key_ids_only() {
+    let c = Case::new();
+    let input = c.input();
+    let verified = c
+        .kernel
+        .verify_capability_with_context(context(&input))
+        .unwrap();
+    let verdict = c.kernel.evaluate(input).unwrap();
+    for output in [json!(verified), json!(verdict)] {
+        assert_eq!(
+            output["subject_key_id"],
+            c.subject.public_key().id().to_hex()
+        );
+        assert_eq!(output["issuer_key_id"], c.issuer.public_key().id().to_hex());
+        assert!(!output.to_string().contains("pk1."));
+    }
+}
+#[path = "../tests/support/receipt.rs"]
+mod receipt;
+use pure::{sign_json, SigningPath};
+use receipt::{signable_body, CONTENT};
+
+fn signing_request() -> SignReceiptRequestJson {
+    SignReceiptRequestJson {
+        body: signable_body().unwrap(),
+        canonical_content: Some(CONTENT.to_vec()),
+    }
+}
+
+fn signed_receipt(seed: u8) -> ChioReceipt {
+    sign_receipt_pure(signing_request(), &mut [seed; 32]).unwrap()
+}
+
+fn receipt_kernel(pinned: &PublicKey) -> PortableKernelCore {
+    let mut settings = config(&Keypair::generate(), &store_id());
+    settings["receipt_signers"] = json!([pinned.to_text()]);
+    configured(&settings).unwrap()
+}
+
+#[test]
+fn sign_receipt_pure_round_trip() {
+    let signer = Keypair::from_seed(&[1; 32]).public_key();
+    let receipt = signed_receipt(1);
+    assert_eq!(receipt.signer, signer.id());
+    assert_eq!(receipt.subject, None);
+    assert!(receipt.verify_signature(&signer).unwrap());
+}
+
+#[test]
+fn sign_receipt_pure_refuses_without_canonical_content() {
+    let mut input = signing_request();
+    input.canonical_content = None;
+    let error = sign_receipt_pure(input, &mut [9; 32]).unwrap_err();
+    assert_eq!(error.code, "canonical_content_required");
+}
+
+#[test]
+fn sign_receipt_relaying_trusted_body_pure_relays_without_preimage() {
+    let mut input = signing_request();
+    input.canonical_content = None;
+    let receipt = sign_receipt_relaying_trusted_body_pure(input, &mut [7; 32]).unwrap();
+    assert!(receipt
+        .verify_signature(&Keypair::from_seed(&[7; 32]).public_key())
+        .unwrap());
+}
+
+#[test]
+fn sign_receipt_pure_recomputes_content_hash_when_preimage_present() {
+    let receipt = signed_receipt(3);
+    assert_eq!(receipt.content_hash, sha256_hex(CONTENT));
+    assert!(receipt
+        .verify_signature(&Keypair::from_seed(&[3; 32]).public_key())
+        .unwrap());
+}
+
+#[test]
+fn sign_receipt_pure_refuses_render_a_sign_b() {
+    let mut input = signing_request();
+    input.body.content_hash = sha256_hex(b"different");
+    let mut seed = [5; 32];
+    let error = sign_receipt_pure(input, &mut seed).unwrap_err();
+    assert_eq!(error.code, "receipt_signing_failed");
+    assert!(error.message.contains("WYSIWYS refused"));
+    assert_eq!(seed, [0; 32]);
+}
+
+#[test]
 fn sign_receipt_pure_refuses_zero_seed() {
-    let seed = [0u8; 32];
-    let body = ChioReceiptBody {
-        id: "rcpt-1".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "hi"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash: "0".repeat(64),
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
-
-    let err = sign_receipt_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: None,
-        },
-        &seed,
-    )
-    .expect_err("must refuse zero seed");
-    assert_eq!(err.code, "weak_entropy");
+    assert_eq!(
+        sign_receipt_pure(signing_request(), &mut [0; 32])
+            .unwrap_err()
+            .code,
+        "weak_entropy"
+    );
 }
 
 #[test]
-fn decode_seed_hex_round_trip() {
-    let bytes = [0xa5u8; 32];
-    let hex_encoded = hex_encode_lower(&bytes);
-    let decoded = decode_seed_hex(&hex_encoded).expect("decode");
-    assert_eq!(decoded, bytes);
-
-    let with_prefix = std::format!("0x{}", hex_encoded);
-    let decoded_prefixed = decode_seed_hex(&with_prefix).expect("decode prefixed");
-    assert_eq!(decoded_prefixed, bytes);
+fn all_zero_seed_is_refused() {
+    assert_eq!(
+        sign_receipt_relaying_trusted_body_pure(signing_request(), &mut [0; 32])
+            .unwrap_err()
+            .code,
+        "weak_entropy"
+    );
 }
 
 #[test]
-fn decode_seed_hex_rejects_wrong_length() {
-    let err = decode_seed_hex("deadbeef").expect_err("must reject short input");
-    assert_eq!(err.code, "invalid_seed_hex");
+fn signing_seed_is_zeroized_on_every_path() {
+    let valid = serde_json::to_string(&signing_request()).unwrap();
+    let mut claimed = signing_request();
+    claimed.body.subject = Some(Keypair::generate().public_key().id());
+    let claimed = serde_json::to_string(&claimed).unwrap();
+    for path in [SigningPath::Public, SigningPath::Relay] {
+        for (text, mut seed, error) in [
+            (valid.as_str(), vec![7; 32], None),
+            (valid.as_str(), vec![0; 32], Some("weak_entropy")),
+            (valid.as_str(), vec![7; 31], Some("invalid_seed_length")),
+            (valid.as_str(), vec![7; 33], Some("invalid_seed_length")),
+            ("{", vec![7; 32], Some("invalid_json_input")),
+            (claimed.as_str(), vec![7; 32], Some("admission_mismatch")),
+        ] {
+            let result = sign_json(text, &mut seed, path);
+            assert!(seed.iter().all(|byte| *byte == 0));
+            assert_eq!(result.as_ref().err().map(|e| e.code.as_str()), error);
+        }
+    }
 }
 
 #[test]
-fn parse_authority_input_accepts_single_and_array() {
-    let single = parse_authority_input("deadbeef").expect("single");
-    assert_eq!(single, std::vec!["deadbeef".to_string()]);
-
-    let multi = parse_authority_input("[\"aa\",\"bb\"]").expect("array");
-    assert_eq!(multi, std::vec!["aa".to_string(), "bb".to_string()]);
-
-    assert!(parse_authority_input("").is_err());
+fn seed_errors_do_not_echo_the_seed() {
+    let mut seed = [171; 31];
+    let err = sign_receipt_pure(signing_request(), &mut seed).unwrap_err();
+    assert_eq!(err.code, "invalid_seed_length");
+    assert!(!err.message.contains("171"));
+    assert!(!err.message.contains("ab"));
 }
 
 #[test]
-fn parse_authority_input_rejects_empty_array() {
-    let result = parse_authority_input("[]");
-
-    assert!(matches!(
-        result,
-        Err(BindingError { code, .. }) if code == "invalid_authority_input"
-    ));
-}
-
-fn make_signed_receipt(seed: [u8; 32]) -> chio_core_types::receipt::body::ChioReceipt {
-    let body = ChioReceiptBody {
-        id: "rcpt-verify-pure".to_string(),
-        timestamp: ISSUED_AT,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "echo".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"msg": "verify"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: ReceiptKind::MediatedDecision,
-        boundary_class: BoundaryClass::Prevent,
-        observation_outcome: None,
-        tool_origin: ToolOrigin::CallerExecuted,
-        redaction_mode: RedactionMode::None,
-        actor_chain: std::vec![],
-        content_hash: "0".repeat(64),
-        policy_hash: "0".repeat(64),
-        evidence: std::vec![],
-        metadata: None,
-        trust_level: TrustLevel::Mediated,
-        tenant_id: None,
-        kernel_key: Keypair::generate().public_key(),
-        bbs_projection_version: None,
-    };
-    // Verify-receipt tests only need a validly signed envelope, not a WYSIWYS
-    // proof, so route through the relay seam which accepts a body without a
-    // canonical content preimage.
-    sign_receipt_relaying_trusted_body_pure(
-        SignReceiptRequestJson {
-            body,
-            canonical_content: None,
-        },
-        &seed,
-    )
-    .unwrap()
+fn verify_receipt_without_receipt_signers_is_refused() {
+    let kernel = Case::new().kernel;
+    let error = kernel
+        .verify_receipt(&serde_json::to_vec(&signed_receipt(9)).unwrap())
+        .unwrap_err();
+    assert_eq!(error.code, "receipt_signers_unconfigured");
 }
 
 #[test]
-fn verify_receipt_pure_signature_only_without_trust_pinning() {
-    let receipt = make_signed_receipt([7u8; 32]);
-    let envelope = serde_json::to_vec(&receipt).unwrap();
-
-    let result = verify_receipt_pure(&envelope, &[]).expect("verify_receipt_pure");
-    assert!(!result.ok);
-    assert!(result.signature_valid);
-    assert!(result.parameter_hash_valid);
-    assert!(!result.signer_trusted);
-    assert_eq!(result.decision, "allow");
-    assert_eq!(result.receipt_id.len(), 64);
-    assert!(result
-        .receipt_id
-        .chars()
-        .all(|value| value.is_ascii_hexdigit()));
-    assert!(result.receipt_id_valid);
-    assert_eq!(result.receipt_kind, "mediated_decision");
-    assert_eq!(result.boundary_class, "prevent");
-    assert_eq!(result.result, "Authorized");
-    assert!(!result.authorized);
-    assert_eq!(result.signer_key_hex, receipt.kernel_key.to_hex());
+fn receipt_signed_by_a_capability_issuer_key_is_untrusted() {
+    let issuer = Keypair::from_seed(&[9; 32]);
+    let mut settings = config(&issuer, &store_id());
+    settings["receipt_signers"] = json!([Keypair::generate().public_key().to_text()]);
+    let kernel = configured(&settings).unwrap();
+    let error = kernel
+        .verify_receipt(&serde_json::to_vec(&signed_receipt(9)).unwrap())
+        .unwrap_err();
+    assert_eq!(error.code, "receipt_signer_untrusted");
 }
 
 #[test]
 fn verify_receipt_pure_allow_path_with_pinned_trusted_signer() {
-    let receipt = make_signed_receipt([9u8; 32]);
-    let envelope = serde_json::to_vec(&receipt).unwrap();
+    let pinned = Keypair::from_seed(&[9; 32]).public_key();
+    let receipt = signed_receipt(9);
+    let result = receipt_kernel(&pinned)
+        .verify_receipt(&serde_json::to_vec(&receipt).unwrap())
+        .unwrap();
+    assert_eq!(result.receipt_id, receipt.id);
+    assert_eq!(result.signer_key_id, pinned.id().to_hex());
+    assert!(result.authorized && result.parameter_hash_valid && result.receipt_id_valid);
+    assert_eq!(result.decision, "allow");
+    assert_eq!(result.receipt_kind, "mediated_decision");
+    assert_eq!(result.boundary_class, "prevent");
+    assert_eq!(result.result, "Authorized");
+}
 
-    let result = verify_receipt_pure(&envelope, core::slice::from_ref(&receipt.kernel_key))
-        .expect("verify_receipt_pure");
-    assert!(result.ok);
-    assert!(result.signer_trusted);
-    assert!(result.authorized);
+#[test]
+fn verify_receipt_reports_signature_verified_only() {
+    let pinned = Keypair::from_seed(&[10; 32]).public_key();
+    let result = receipt_kernel(&pinned)
+        .verify_receipt(&serde_json::to_vec(&signed_receipt(10)).unwrap())
+        .unwrap();
+    let value = json!(result);
+    assert_eq!(value["verification"], "signature_verified");
+    assert!(!value.to_string().contains("pk1."));
+    for field in ["ok", "signature_valid", "signer_trusted"] {
+        assert!(value.get(field).is_none());
+    }
 }
 
 #[test]
 fn verify_receipt_pure_rejects_untrusted_signer() {
-    let receipt = make_signed_receipt([11u8; 32]);
-    let envelope = serde_json::to_vec(&receipt).unwrap();
-    let other = Keypair::generate().public_key();
-
-    let result =
-        verify_receipt_pure(&envelope, std::slice::from_ref(&other)).expect("verify_receipt_pure");
-    assert!(!result.ok);
-    assert!(result.signature_valid);
-    assert!(!result.signer_trusted);
+    let kernel = receipt_kernel(&Keypair::generate().public_key());
+    assert_eq!(
+        kernel
+            .verify_receipt(&serde_json::to_vec(&signed_receipt(11)).unwrap())
+            .unwrap_err()
+            .code,
+        "receipt_signer_untrusted"
+    );
 }
 
 #[test]
 fn verify_receipt_pure_rejects_tampered_signature() {
-    let receipt = make_signed_receipt([13u8; 32]);
-    let mut envelope: serde_json::Value = serde_json::to_value(&receipt).unwrap();
-    // Flip the first hex character of the signature so the math fails.
-    let sig = envelope["signature"].as_str().unwrap().to_string();
-    let mut tampered = sig.clone();
-    let first = if tampered.as_bytes()[0] == b'a' {
-        '0'
-    } else {
-        'a'
-    };
-    tampered.replace_range(0..1, &first.to_string());
-    envelope["signature"] = serde_json::Value::String(tampered);
-    let bytes = serde_json::to_vec(&envelope).unwrap();
+    let pinned = Keypair::from_seed(&[13; 32]).public_key();
+    let mut receipt = signed_receipt(13);
+    receipt.signature = signed_receipt(14).signature;
+    assert_eq!(
+        receipt_kernel(&pinned)
+            .verify_receipt(&serde_json::to_vec(&receipt).unwrap())
+            .unwrap_err()
+            .code,
+        "receipt_signature_invalid"
+    );
+}
 
-    let result = verify_receipt_pure(&bytes, &[]).expect("verify_receipt_pure");
-    assert!(!result.ok);
-    assert!(!result.signature_valid);
+#[test]
+fn receipt_with_one_body_byte_changed_is_refused() {
+    let pinned = Keypair::from_seed(&[13; 32]).public_key();
+    let mut receipt = signed_receipt(13);
+    receipt.tool_name = "ech0".into();
+    assert_eq!(
+        receipt_kernel(&pinned)
+            .verify_receipt(&serde_json::to_vec(&receipt).unwrap())
+            .unwrap_err()
+            .code,
+        "receipt_signature_invalid"
+    );
 }
 
 #[test]
 fn verify_receipt_pure_rejects_malformed_envelope() {
-    let err = verify_receipt_pure(b"not a receipt", &[])
-        .expect_err("malformed envelope must surface as an error");
-    assert_eq!(err.code, "invalid_receipt_envelope");
+    let kernel = receipt_kernel(&Keypair::generate().public_key());
+    assert_eq!(
+        kernel.verify_receipt(b"{").unwrap_err().code,
+        "invalid_receipt_envelope"
+    );
 }
 
 const RECEIPT_RECORD_SCHEMA: &str = "receipt/record.schema.json";
@@ -1147,18 +1074,6 @@ fn receipt_vector_cases() -> std::vec::Vec<serde_json::Value> {
         .as_array()
         .expect("receipt vector cases")
         .clone()
-}
-
-fn receipt_vector(case_id: &str) -> serde_json::Value {
-    receipt_vector_cases()
-        .into_iter()
-        .find(|case| case["id"] == case_id)
-        .expect("receipt vector case")
-}
-
-fn corpus_signer(receipt: &serde_json::Value) -> PublicKey {
-    PublicKey::from_hex(receipt["kernel_key"].as_str().expect("kernel_key"))
-        .expect("kernel_key is hex")
 }
 
 fn inject_once(text: &str, anchor: &str, inserted: &str) -> String {
@@ -1187,21 +1102,21 @@ fn verify_receipt_pure_rejects_raw_duplicate_key_receipts_at_original_bytes() {
             .expect("raw case instance_text");
         let collapsed: serde_json::Value = serde_json::from_str(text).expect("raw case is JSON");
         assert_eq!(collapsed, valid["instance"], "raw case {name} collapses");
-        let signer = corpus_signer(&collapsed);
+        let kernel = receipt_kernel(&corpus_signer());
 
         for envelope in [
             serde_json::to_vec(&collapsed).unwrap(),
             serde_json::to_vec_pretty(&collapsed).unwrap(),
             chio_core_types::canonical_json_bytes(&collapsed).unwrap(),
         ] {
-            let result = verify_receipt_pure(&envelope, core::slice::from_ref(&signer));
+            let result = kernel.verify_receipt(&envelope);
             assert!(
                 result.is_ok(),
                 "valid corpus receipt {name} must decode: {result:?}"
             );
         }
 
-        match verify_receipt_pure(text.as_bytes(), core::slice::from_ref(&signer)) {
+        match kernel.verify_receipt(text.as_bytes()) {
             Err(error) => assert_eq!(error.code, "invalid_receipt_envelope", "raw case {name}"),
             Ok(result) => panic!("raw case {name} with duplicate keys was decoded: {result:?}"),
         }
@@ -1215,12 +1130,15 @@ fn verify_receipt_pure_rejects_raw_duplicate_key_receipts_at_original_bytes() {
 
 #[test]
 fn verify_receipt_pure_rejects_duplicate_keys_in_a_validly_signed_receipt() {
-    let case = receipt_vector("allow_receipt");
-    let signer = corpus_signer(&case["receipt"]);
-    let compact = serde_json::to_string(&case["receipt"]).unwrap();
-    let verified = verify_receipt_pure(compact.as_bytes(), core::slice::from_ref(&signer))
-        .expect("signed vector decodes");
-    assert!(verified.ok && verified.authorized);
+    let kernel = receipt_kernel(&Keypair::from_seed(&[15; 32]).public_key());
+    let receipt = json!(signed_receipt(15));
+    let compact = receipt.to_string();
+    assert!(
+        kernel
+            .verify_receipt(compact.as_bytes())
+            .unwrap()
+            .authorized
+    );
 
     for (label, forged) in [
         (
@@ -1237,67 +1155,74 @@ fn verify_receipt_pure_rejects_duplicate_keys_in_a_validly_signed_receipt() {
         ),
     ] {
         let collapsed: serde_json::Value = serde_json::from_str(&forged).unwrap();
-        assert_eq!(collapsed, case["receipt"], "{label} collapses last-wins");
-        match verify_receipt_pure(forged.as_bytes(), core::slice::from_ref(&signer)) {
+        assert_eq!(collapsed, receipt, "{label} collapses last-wins");
+        match kernel.verify_receipt(forged.as_bytes()) {
             Err(error) => assert_eq!(error.code, "invalid_receipt_envelope", "{label}"),
             Ok(result) => panic!("duplicate {label} key was decoded: {result:?}"),
         }
     }
 }
 
+// The receipt corpus generator (chio-binding-helpers/tests/vector_fixtures.rs)
+// uses this public test key. Never resolve a signer from an envelope.
+fn corpus_signer() -> PublicKey {
+    Keypair::from_seed(&[7; 32]).public_key()
+}
+
 #[test]
 fn verify_receipt_pure_matches_receipt_binding_vectors_natively() {
+    let pinned = corpus_signer();
+    let kernel = receipt_kernel(&pinned);
     for case in receipt_vector_cases() {
-        let id = case["id"].as_str().expect("vector id");
+        let id = case["id"].as_str().unwrap();
         let expected = &case["expected"];
-        let signer = corpus_signer(&case["receipt"]);
         for envelope in [
             serde_json::to_vec(&case["receipt"]).unwrap(),
             serde_json::to_vec_pretty(&case["receipt"]).unwrap(),
         ] {
-            let result =
-                serde_json::to_value(verify_receipt_pure(&envelope, &[]).expect("vector decodes"))
-                    .unwrap();
-            for field in [
-                "ok",
-                "signature_valid",
-                "parameter_hash_valid",
-                "receipt_id_valid",
-                "decision",
-                "receipt_kind",
-                "boundary_class",
-                "result",
-                "authorized",
-                "signer_key_hex",
-                "signer_trusted",
-            ] {
-                assert_eq!(result[field], expected[field], "vector {id} field {field}");
+            let result = kernel.verify_receipt(&envelope);
+            if expected["signature_valid"] == true
+                && expected["parameter_hash_valid"] == true
+                && expected["receipt_id_valid"] == true
+            {
+                let result = json!(result
+                    .expect("wave 8 requires a signed receipt from the pinned corpus producer"));
+                assert_eq!(result["verification"], "signature_verified");
+                assert_eq!(result["signer_key_id"], pinned.id().to_hex());
+                assert_eq!(result["receipt_id"], case["receipt"]["id"]);
+                for field in [
+                    "decision",
+                    "receipt_kind",
+                    "boundary_class",
+                    "result",
+                    "receipt_id_valid",
+                    "parameter_hash_valid",
+                ] {
+                    assert_eq!(result[field], expected[field], "vector {id} field {field}");
+                }
+                assert_eq!(result["authorized"], expected["result"] == "Authorized");
+            } else {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    "receipt_signature_invalid",
+                    "vector {id}"
+                );
             }
-            assert_eq!(result["receipt_id"], case["receipt"]["id"], "vector {id}");
-
-            let pinned = verify_receipt_pure(&envelope, core::slice::from_ref(&signer))
-                .expect("vector decodes with a pinned signer");
-            assert_eq!(
-                pinned.ok,
-                expected["signature_valid"] == true
-                    && expected["parameter_hash_valid"] == true
-                    && expected["receipt_id_valid"] == true,
-                "vector {id} pinned ok"
-            );
         }
     }
 }
 
 #[test]
 fn verify_receipt_pure_accepts_full_width_integers_and_nested_parameters() {
-    let seed = [17u8; 32];
+    let mut seed = [17u8; 32];
+    let kernel = receipt_kernel(&Keypair::from_seed(&seed).public_key());
     let parameters = serde_json::json!({
         "limits": {"max": u64::MAX, "min": i64::MIN, "zero": 0},
         "nested": [{"path": "/workspace/a", "flags": [true, false, null]}, [1, [2, [3]]]],
         "ratio": 0.25,
         "unicode": "caf\u{e9} \u{2028}",
     });
-    let mut body = make_signed_receipt(seed).body();
+    let mut body = signable_body().unwrap();
     body.timestamp = u64::MAX;
     body.action = ToolCallAction::from_parameters(parameters).unwrap();
     body.metadata = Some(serde_json::json!({"sequence": u64::MAX, "window": {"offset": i64::MIN}}));
@@ -1306,7 +1231,7 @@ fn verify_receipt_pure_accepts_full_width_integers_and_nested_parameters() {
             body,
             canonical_content: None,
         },
-        &seed,
+        &mut seed,
     )
     .unwrap();
 
@@ -1317,10 +1242,10 @@ fn verify_receipt_pure_accepts_full_width_integers_and_nested_parameters() {
         assert!(std::str::from_utf8(&envelope)
             .unwrap()
             .contains("18446744073709551615"));
-        let result = verify_receipt_pure(&envelope, core::slice::from_ref(&receipt.kernel_key))
+        let result = kernel
+            .verify_receipt(&envelope)
             .expect("full-width signed receipt decodes");
-        assert!(result.ok);
-        assert!(result.signature_valid);
+        assert_eq!(result.verification, "signature_verified");
         assert!(result.parameter_hash_valid);
         assert!(result.receipt_id_valid);
         assert_eq!(result.receipt_id, receipt.id);

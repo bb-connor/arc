@@ -13,41 +13,17 @@
     )
 )]
 #![forbid(unsafe_code)]
-//! Browser (wasm-bindgen) bindings over the portable Chio kernel core.
+//! Browser bindings for the portable Chio kernel.
 //!
-//! This crate exposes portable entry points to browser JavaScript /
-//! TypeScript through `wasm-bindgen`. Each entry point accepts and
-//! returns serde-serialized JSON so the same canonical `ToolCallRequest`
-//! / `Verdict` / `CapabilityToken` / `ChioReceipt` shapes flow across
-//! the wasm boundary unchanged.
+//! A [`PortableKernelCore`] fixes trusted issuers, receipt signers, replay
+//! authority and nonce capacity at construction. Each invocation must prove
+//! possession of the signed capability subject. Browser evaluation has no
+//! execution guards, so success requires subsequent mediated approval.
 //!
-//! # Platform adapters
-//!
-//! - [`BrowserClock`] routes `chio_kernel_core::Clock` through
-//!   `js_sys::Date::now()`.
-//! - [`WebCryptoRng`] routes `chio_core_types::rng::Rng` through
-//!   `globalThis.crypto.getRandomValues(...)`.
-//!
-//! Both adapters are cheap to construct; each wasm entry point
-//! instantiates fresh copies rather than carrying mutable state across
-//! calls.
-//!
-//! # no_std posture
-//!
-//! The pure surface uses `no_std + alloc`. The browser clock uses `std`
-//! for its thread-local regression fence; the JavaScript binding dependencies
-//! also link `std` on wasm. Those dependencies and entry points are gated on
-//! `cfg(target_arch = "wasm32")`, so native tests compile the pure helpers
-//! without JavaScript bindings. The underlying portable kernel and shared
-//! clock types remain `no_std + alloc`.
-//!
-//! # Fail-closed design
-//!
-//! Every entry point maps a malformed JSON input, a missing Web Crypto
-//! global, a signing-key mismatch, or a verification failure into a
-//! structured `Err(JsValue)`. The browser never sees a silent deny or a
-//! signed receipt with a zeroed seed: the JS caller receives a rich
-//! error message describing which step failed.
+//! The wasm adapter uses [`BrowserClock`] and [`WebCryptoRng`]. Host builds
+//! use the security clock. Only unit tests inject time. All binding inputs
+//! cross the original JSON boundary before any signed field is interpreted.
+//! Signing takes a caller-owned byte slice and wipes it on every return.
 
 #![no_std]
 #![cfg_attr(
@@ -63,22 +39,24 @@ extern crate alloc;
 
 extern crate std;
 
+const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
+
 pub mod clock;
 pub mod rng;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod evaluate_input;
+mod kernel;
 mod pure;
 mod wire;
 
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+pub use chio_kernel_core::portable_config::KernelConfigJson;
 pub use clock::BrowserClock;
-pub use pure::{
-    decode_seed_hex, evaluate_pure, hex_encode_lower, parse_authority_input, sign_receipt_pure,
-    sign_receipt_relaying_trusted_body_pure, verify_capability_pure, verify_receipt_pure,
-};
+pub use kernel::PortableKernelCore;
+pub use pure::{sign_receipt_pure, sign_receipt_relaying_trusted_body_pure};
 pub use rng::{WebCryptoRng, WebCryptoRngError};
 pub use wire::{
     AdmittedChildBudgetJson, BindingError, CapabilityVerificationJson, EvaluateRequestJson,

@@ -1,173 +1,123 @@
-// Demo for chio-kernel-browser.
-//
-// This file is intentionally dependency-free: it loads the wasm module
-// produced by `wasm-pack build --target web --release` and exercises
-// the three portable entry points (`evaluate`, `sign_receipt`,
-// `verify_capability`) with fixture JSON payloads.
-//
-// The demo.html page above provides the DOM scaffolding.
+import init, { PortableKernel, sign_receipt } from "../pkg/chio_kernel_browser.js";
 
-import init, {
-  evaluate,
-  sign_receipt,
-  mint_signing_seed_hex,
-} from "../pkg/chio_kernel_browser.js";
+const field = (id) => document.getElementById(id);
+const utf8 = new TextEncoder();
+let kernel;
+let authority;
 
-const $ = (id) => document.getElementById(id);
-
-function log(el, value) {
-  el.textContent =
-    typeof value === "string" ? value : JSON.stringify(value, null, 2);
+function run(id, action) {
+  try {
+    field(id).textContent = JSON.stringify(action(), null, 2);
+  } catch (error) {
+    field(id).textContent = error.code ? error.code + " / " + error.message : String(error);
+  }
 }
 
-function nowMs() {
-  return performance && performance.now ? performance.now() : Date.now();
+function release() {
+  kernel?.free();
+  kernel = undefined;
+  authority = undefined;
+  field("config").disabled = false;
+  field("start").disabled = false;
+  for (const id of ["evaluate", "verify", "release"]) field(id).disabled = true;
 }
 
-let fixture = null;
+field("start").onclick = () => run("status", () => {
+  const raw = field("config").value;
+  kernel = new PortableKernel(raw);
+  // Use only the authority from the original config accepted by the kernel.
+  authority = JSON.parse(raw).proof_replay_authority;
+  field("start").disabled = true;
+  field("config").disabled = true;
+  for (const id of ["evaluate", "verify", "release"]) field(id).disabled = false;
+  return "Store reserved. Sign a fresh proof after the current second.";
+});
 
-// Capability-less evaluate request: the fixture pubkey does not match
-// the signed payload, so kernel-core returns a structured deny verdict.
-// Target round-trip latency: < 5 ms.
-const FIXTURE_EVALUATE_REQUEST = {
-  request: {
-    request_id: "demo-req-1",
-    tool_name: "echo",
-    server_id: "srv-a",
-    agent_id:
-      "0000000000000000000000000000000000000000000000000000000000000000",
-    arguments: { message: "hello from the browser" },
-  },
-  capability: {
-    id: "demo-cap-1",
-    issuer:
-      "0000000000000000000000000000000000000000000000000000000000000000",
-    subject:
-      "0000000000000000000000000000000000000000000000000000000000000000",
-    scope: {
-      grants: [
-        {
-          server_id: "srv-a",
-          tool_name: "echo",
-          operations: ["invoke"],
-          constraints: [],
-          max_invocations: null,
-          max_cost_per_invocation: null,
-          max_total_cost: null,
-          dpop_required: null,
-        },
-      ],
-      resource_grants: [],
-      prompt_grants: [],
-    },
-    issued_at: 1_700_000_000,
-    expires_at: 1_700_100_000,
-    delegation_chain: [],
-    signature:
-      "0000000000000000000000000000000000000000000000000000000000000000" +
-      "0000000000000000000000000000000000000000000000000000000000000000",
-  },
-  trusted_issuers_hex: [
-    "0000000000000000000000000000000000000000000000000000000000000000",
-  ],
-  clock_override_unix_secs: 1_700_000_500,
-};
+field("release").onclick = () => run("status", () => {
+  release();
+  return "Store released.";
+});
 
-// WYSIWYS: the PUBLIC `sign_receipt` entry point requires the exact
-// `canonical_content` preimage and recomputes `content_hash` inside the signer,
-// refusing on mismatch. The demo therefore renders the content the human sees,
-// derives `content_hash` from it, and ships the preimage as a `u8` array so the
-// recompute gate passes. The plain `{body}`-only shape (no preimage, zeroed
-// hash) now fails closed with `canonical_content_required`.
-const CANONICAL_CONTENT = new TextEncoder().encode(
-  JSON.stringify({ shown: "to-the-human" }),
-);
+// Preserve duplicate members and number spellings through the binding.
+field("evaluate").onclick = () => run("verdict", () => kernel.evaluate(field("request").value));
+field("verify").onclick = () => run("result", () => kernel.verify_receipt(field("receipt").value));
 
-function toHex(bytes) {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-async function buildFixtureReceiptBody() {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", CANONICAL_CONTENT),
+// The host keeps the demo Subject key in its keystore. signWrappedSubject
+// signs the canonical body under the given schema and returns sig1. text.
+// This helper handles only a direct capability and one string argument.
+export async function signAndEvaluate({ capabilityJson, roots, subjectKey, server, tool, message, signWrappedSubject }) {
+  const instance = kernel;
+  if (!instance) throw new Error("Start the kernel first");
+  if ([message, server, tool].some((value) => typeof value !== "string")) {
+    throw new Error("The demo requires string arguments");
+  }
+  // Check the standalone signed input before embedding its original bytes.
+  instance.verify_capability(capabilityJson);
+  const rootJson = JSON.stringify(roots);
+  const checked = instance.verify_capability_with_context(
+    '{"token":' + capabilityJson + ',"capability_trust_roots":' + rootJson + "}",
   );
-  return {
-    body: {
-      id: "demo-rcpt-1",
-      timestamp: 1_700_000_500,
-      capability_id: "demo-cap-1",
-      tool_server: "srv-a",
-      tool_name: "echo",
-      action: {
-        kind: "parameters",
-        parameters: { msg: "hi" },
-      },
-      decision: "allow",
-      content_hash: toHex(digest),
-      policy_hash:
-        "0000000000000000000000000000000000000000000000000000000000000000",
-      evidence: [],
-      metadata: null,
-      trust_level: "mediated",
-      tenant_id: null,
-      kernel_key:
-        "0000000000000000000000000000000000000000000000000000000000000000",
+  const args = { message };
+  const digest = await crypto.subtle.digest("SHA-256", utf8.encode(JSON.stringify(args)));
+  if (kernel !== instance) throw new Error("Kernel was released");
+  const nonce = crypto.randomUUID();
+  // Fixed lexical member order at each depth. Only strings and safe integers
+  // are used here. Arbitrary argument trees require a full JCS encoder.
+  const body = {
+    action_hash: Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join(""),
+    agent_key_id: checked.subject_key_id,
+    capability_id: checked.id,
+    issued_at: Math.floor(Date.now() / 1000),
+    nonce,
+    replay_authority: {
+      destination_store_uuid: authority.destination_store_uuid,
+      dpop_authority_id: authority.dpop_authority_id,
+      expectation_id: authority.expectation_id,
+      max_clock_skew_secs: authority.max_clock_skew_secs,
+      proof_ttl_secs: authority.proof_ttl_secs,
     },
-    // Raw preimage bytes as a `u8` array, matching `SignReceiptRequestJson`.
-    canonical_content: Array.from(CANONICAL_CONTENT),
+    schema: "chio.dpop_proof.v1",
+    tool_name: tool,
+    tool_server: server,
   };
+  const signature = await signWrappedSubject(body.schema, utf8.encode(JSON.stringify(body)));
+  if (kernel !== instance) throw new Error("Kernel was released");
+  if (typeof signature !== "string" || !signature.startsWith("sig1.")) {
+    throw new Error("Subject signer refused the proof");
+  }
+  const proof = base64url(utf8.encode(JSON.stringify({ body, signature })));
+  const request = { request_id: nonce, tool_name: tool, server_id: server, arguments: args };
+  const fields = JSON.stringify({ request, subject_key: subjectKey, caller_proof: proof });
+  const raw = '{"capability":' + capabilityJson + ',"capability_trust_roots":' + rootJson + "," + fields.slice(1);
+  field("request").value = raw;
+  const verdict = instance.evaluate(raw);
+  field("verdict").textContent = JSON.stringify(verdict, null, 2);
+  return verdict;
 }
 
-$("load").addEventListener("click", async () => {
+// Only for a host-supplied, disposable Receipt key and a subjectless body.
+// Never put a signing seed into a form field or serialize it.
+export function signAndVerify(bodyJson, seed) {
+  if (!(seed instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
   try {
-    await init();
-    fixture = true;
-    log($("load-output"), "wasm module loaded");
-    $("evaluate").disabled = false;
-    $("sign").disabled = false;
-  } catch (error) {
-    log($("load-output"), "load failed: " + error);
+    if (!kernel) throw new Error("Start the kernel first");
+    const { receipt_json } = sign_receipt(bodyJson, seed);
+    field("receipt").value = receipt_json;
+    return kernel.verify_receipt(receipt_json);
+  } finally {
+    seed.fill(0);
   }
-});
+}
 
-$("evaluate").addEventListener("click", () => {
-  if (!fixture) {
-    log($("evaluate-output"), "module not loaded yet");
-    return;
-  }
-  try {
-    const started = nowMs();
-    const verdict = evaluate(JSON.stringify(FIXTURE_EVALUATE_REQUEST));
-    const elapsed = nowMs() - started;
-    const rendered = {
-      elapsed_ms: elapsed,
-      verdict,
-    };
-    log($("evaluate-output"), rendered);
-  } catch (error) {
-    log($("evaluate-output"), "evaluate threw: " + JSON.stringify(error));
-  }
-});
-
-$("sign").addEventListener("click", async () => {
-  if (!fixture) {
-    log($("sign-output"), "module not loaded yet");
-    return;
-  }
-  try {
-    const fixtureReceiptBody = await buildFixtureReceiptBody();
-    const seed = mint_signing_seed_hex();
-    const started = nowMs();
-    const receipt = sign_receipt(JSON.stringify(fixtureReceiptBody), seed);
-    const elapsed = nowMs() - started;
-    log($("sign-output"), {
-      elapsed_ms: elapsed,
-      seed_preview: seed.slice(0, 8) + "...",
-      receipt,
-    });
-  } catch (error) {
-    log($("sign-output"), "sign_receipt threw: " + JSON.stringify(error));
-  }
-});
+window.addEventListener("pagehide", release);
+try {
+  await init();
+  release();
+  field("status").textContent = "Ready for host configuration.";
+} catch (error) {
+  field("status").textContent = String(error);
+}

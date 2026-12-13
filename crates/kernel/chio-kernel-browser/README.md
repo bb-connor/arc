@@ -1,60 +1,86 @@
 # chio-kernel-browser
 
-Browser JavaScript bindings and Rust helpers over Chio's portable kernel.
-The crate produces a `cdylib` for wasm-bindgen and an `rlib` for native tests.
-Its underlying kernel dependency disables default features.
+The browser binding checks signed Chio capabilities, subject proofs and
+receipts. A successful capability check returns `pending_approval` with
+`authorized: false`. A mediator still needs to run the execution guards.
 
-## Usage
+## Start a kernel
 
-Rust callers can check receipt envelopes through the same helper used by the
-wasm facade. This host-runnable example rejects an incomplete envelope before
-signature inspection; it requires no JavaScript runtime.
+Build with `wasm-pack build crates/kernel/chio-kernel-browser --target web`
+from the workspace root. Serve the generated `pkg/` and [demo](examples/demo.html)
+on the same local origin. The browser needs `Date.now()` and `performance.now()`.
 
-```rust
-use chio_kernel_browser::verify_receipt_pure;
+```js
+import init, { PortableKernel } from "../pkg/chio_kernel_browser.js";
 
-let result = verify_receipt_pure(b"{}", &[]);
-assert!(result.is_err());
+await init();
+const kernel = new PortableKernel(hostConfigJson);
+try {
+  for await (const requestJson of signedInvocations) {
+    const verdict = kernel.evaluate(requestJson);
+    showVerdict(verdict);
+  }
+} finally {
+  kernel.free();
+}
 ```
 
-For JavaScript bindings, install `wasm32-unknown-unknown` and wasm-pack, then
-build from the workspace root:
+Supply the original configuration JSON from a trusted host. A configuration
+has the following fields.
 
-```bash
-wasm-pack build crates/kernel/chio-kernel-browser --target web
-```
+| Field | Value |
+| --- | --- |
+| `capability_issuers` | Nonempty array of `pk1.` public keys |
+| `receipt_signers` | Optional nonempty array of distinct `pk1.` public keys |
+| `proof_replay_authority` | Object with `destination_store_uuid`, `dpop_authority_id`, `expectation_id`, `proof_ttl_secs` and `max_clock_skew_secs` |
+| `proof_nonce_capacity` | Optional integer from 1 to 65,536. Defaults to 4,096. |
 
-The `wasm` module exports JSON-oriented evaluation, signing, capability
-verification, receipt verification, and seed minting functions. Browser time
-needs `Date.now()` and `performance.now()`; seed minting needs `globalThis.crypto`.
-The HTML and JavaScript examples live in [examples](examples/demo.html).
+Use disjoint keys for the two roles. Set proof TTL to at most 300 seconds
+and clock skew to at most 30 seconds. Keep the instance alive across calls.
+A second live instance for the same store within this module is refused.
+The nonce table is local to that instance. Avoid splitting a replay domain
+across tabs, workers or module copies.
 
-## Guarantees
+## Evaluate and verify
 
-- `evaluate_pure` rejects unsupported authorization extensions and uses full
-  portable verification with caller-supplied trust roots and budget snapshots.
-- `sign_receipt_pure` requires the content preimage, rejects all-zero seeds,
-  and calls core signing that refuses content-hash and kernel-key mismatches.
-- `verify_receipt_pure` uses duplicate-aware signed JSON decoding, checks
-  receipt identity, signature, parameters, and signer trust. Empty trusted
-  issuers cannot produce a trusted `ok` result.
-- `BrowserClock::read` rejects invalid or regressing readings.
+- `kernel.verify_capability(tokenJson)` checks the base capability.
+  `kernel.verify_capability_with_context(requestJson)` takes `token`,
+  `capability_trust_roots` and optional negotiation and budget evidence.
+  Supply scope hashes pinned by the host under lowercase issuer key IDs.
+  Never derive those roots from the token itself.
+- `kernel.evaluate(requestJson)` takes `capability`, `capability_trust_roots`,
+  `subject_key`, `caller_proof` and a `request` containing `request_id`,
+  `server_id`, `tool_name` and `arguments`. The subject key is `pk1.` text.
+  The proof is unpadded base64url of canonical `chio.dpop_proof.v1` JSON.
+  Sign it after the kernel's start second with a fresh nonce. It binds the
+  replay authority, subject ID, capability ID, server, tool, SHA-256 of the
+  canonical arguments, nonce and issuance time. The platform clock checks
+  both proof and capability validity.
+- `kernel.verify_receipt(receiptJson)` requires a configured Receipt key.
+  It returns `verification: "signature_verified"` after checking the pinned
+  signature, receipt identity and action hash. Archive qualification and
+  revocation remain separate checks.
 
-## Status
+Pass original JSON strings into the bindings. Parsing and reserializing
+signed inputs in JavaScript can erase duplicate keys and round integers.
+Ordinary refusals throw an object containing `code` and `message`. A Wasm
+panic traps. Discard the module after a trap.
 
-Implemented browser facade with native helper tests and wasm browser tests.
-Evaluation supplies an empty guard pipeline and an in-memory registry per call;
-applications own durable accounting, revocation, tool execution, and receipts.
-Native `BrowserClock` returns `ClockError::Unavailable`, and native
-`WebCryptoRng::try_new` returns an unavailable error. Web Crypto is read from
-`globalThis.crypto`, so browsers, Workers, Durable Objects, Deno and Node 20+
-work; a host without it gets an unavailable error.
-A failed RNG fill returns an error; seed minting then refuses.
-Native tests do not exercise JavaScript bindings or browser APIs.
+## Keys and examples
 
-## Related
+The free function `sign_receipt(bodyJson, seed)` accepts a subjectless
+`body` and its exact `canonical_content` byte array. Use a disposable
+32-byte `Uint8Array` for the seed. The binding wipes it on every normal
+return, including errors. Clear any host copies in a `finally` block.
+The separate `sign_receipt_relaying_trusted_body` path is reserved for a
+trusted producer that has already checked the content. Store `receipt_json`
+from the result. The `receipt` view is only for display.
 
-- [Architecture](ARCHITECTURE.md)
-- [Receipt contract](../../../spec/PROTOCOL.md#6-receipt-contract)
-- [Portable kernel](../chio-kernel-core/README.md)
-- [License](../../../LICENSE)
+The [demo module](examples/demo.js) accepts original requests and receipts.
+Its `signAndEvaluate` helper uses a host-provided `signWrappedSubject(schema,
+bytes)` callback returning the `sig1.` signature of the Chio-wrapped body.
+The callback keeps the Subject key in the host keystore. The optional
+`signAndVerify` helper takes a disposable Receipt seed supplied by the host.
+The module never generates or returns signing seeds.
+
+See [Architecture](ARCHITECTURE.md) and the [portable kernel](../chio-kernel-core/README.md).
