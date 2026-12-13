@@ -1,9 +1,13 @@
+use std::sync::Arc;
+
 #[path = "support/credit_admission.rs"]
 mod credit_admission_support;
 
 use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, sign_wrapped, Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::crypto::{
+    sha256_hex, sign_wrapped, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner,
+};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::economics::{
@@ -17,6 +21,7 @@ use chio_core_types::receipt::governance::{
     GovernedApprovalReceiptMetadata, GovernedTransactionReceiptMetadata,
 };
 use chio_core_types::receipt::kinds::TrustLevel;
+use chio_core_types::receipt::receipt_body_ref;
 use chio_credit::obligation::{
     derive_obligation_payee_binding_digest, CreditFacilityBindTrustInputV1,
     CreditFacilityBindTrustV1, ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1,
@@ -26,7 +31,8 @@ use chio_credit::CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA;
 use chio_credit::{
     verify_receivable_iou, CreditEvaluatorHook, LocalCreditAccount, ReceivableIouError,
     ReceivableIouIssuerTrust, ReceivableIouMintContext, ReceivableIouReceiptTrust,
-    ReceivableIouVerificationContext, SignedReceivableIou, RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+    ReceivableIouVerificationContext, SignedReceivableIou, VerifiedReceivableIou,
+    RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
 };
 use credit_admission_support::{
     CreditAdmissionInput, PreparedCreditAdmission, TestCreditAdmissionStore,
@@ -46,10 +52,11 @@ const AUTHORITY_ID: &str = "did:chio:credit-authority";
 const DESTINATION: &str = "acct:seller:usd";
 
 struct Fixture {
-    account: LocalCreditAccount<Ed25519Backend>,
+    account: LocalCreditAccount,
     kernel_signer: Keypair,
     creditor_signer: Keypair,
-    issuer_key: chio_core_types::crypto::PublicKey,
+    issuer: Arc<RoleSigner>,
+    issuer_key: PublicKey,
     receipt: ChioReceipt,
     atom: ObligationAtomV1,
     disposition: ObligationDispositionRecordV1,
@@ -64,6 +71,15 @@ enum ReceiptCreditAuthority {
     Exact,
     Missing,
     Mismatched,
+}
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn account_for(issuer: Arc<RoleSigner>, receipt_key: PublicKey) -> TestResult<LocalCreditAccount> {
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_key)])?;
+    Ok(LocalCreditAccount::new(issuer, Arc::new(keys)))
 }
 
 fn financial_metadata(status: SettlementStatus) -> FinancialReceiptMetadata {
@@ -221,10 +237,10 @@ fn signed_receipt(
             })),
             trust_level: TrustLevel::default(),
             tenant_id: Some("tenant-a".to_owned()),
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
-        kernel,
+        &role_signer(AuthorityRole::Receipt, kernel),
     )?)
 }
 
@@ -317,7 +333,7 @@ fn fixture_with_receipt_authority(
         receipt_credit_authority_digest.as_deref(),
         receipt_facility_id,
     )?;
-    let receipt_digest = sha256_hex(&canonical_json_bytes(&receipt)?);
+    let receipt_digest = receipt_body_ref(&receipt)?.to_hex();
     let atom = ObligationAtomV1::new(ObligationAtomInputV1 {
         economic_intent_digest: sha256_hex(b"intent-credit-1"),
         source_receipt_id: receipt.id.clone(),
@@ -344,12 +360,11 @@ fn fixture_with_receipt_authority(
         TestCreditAdmissionStore::committed(prepared_credit.committed_record(&atom)?);
     let issuer = Keypair::generate();
     let issuer_key = issuer.public_key();
-    let account = LocalCreditAccount::new_with_receipt_trust(
-        Ed25519Backend::new(issuer),
-        ReceivableIouReceiptTrust::new([kernel.public_key()]),
-    );
+    let issuer = Arc::new(role_signer(AuthorityRole::Subject, &issuer));
+    let account = account_for(issuer.clone(), kernel.public_key())?;
     Ok(Fixture {
         account,
+        issuer,
         kernel_signer: kernel,
         creditor_signer: creditor,
         issuer_key,
@@ -380,6 +395,40 @@ fn mint(fixture: &Fixture) -> Result<SignedReceivableIou, ReceivableIouError> {
     )
 }
 
+fn verify_minted(
+    fixture: &Fixture,
+    bytes: &[u8],
+) -> Result<VerifiedReceivableIou, ReceivableIouError> {
+    let issuer_trust = ReceivableIouIssuerTrust::new(
+        "economy.credit.issuer".to_owned(),
+        7,
+        fixture.issuer_key.clone(),
+    )?;
+    verify_receivable_iou(
+        bytes,
+        &fixture.credit_admission_store.adapter(),
+        &ReceivableIouVerificationContext {
+            atom: &fixture.atom,
+            disposition: &fixture.disposition,
+            settlement_lifecycle: &fixture.settlement_lifecycle,
+            receipt: &fixture.receipt,
+            receipt_trust: fixture.account.receipt_trust(),
+            credit_facility_bind_trust: &fixture.credit_facility_bind_trust,
+            issuer_trust: &issuer_trust,
+            trusted_now_unix_ms: IOU_ISSUED_AT_MS,
+        },
+    )
+}
+
+fn resign(value: &mut serde_json::Value, signer: &RoleSigner) -> TestResult {
+    let envelope = value.get_mut("envelope").ok_or("missing envelope")?;
+    let body = envelope.get("body").ok_or("missing signed body")?;
+    let (outcome, _) = sign_wrapped(signer, CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA, body)?;
+    envelope["signer"] = serde_json::to_value(outcome.public_key.id())?;
+    envelope["signature"] = serde_json::to_value(outcome.signature)?;
+    Ok(())
+}
+
 fn replace_receipt_request_id(
     fixture: &Fixture,
     request_id: Option<&str>,
@@ -406,11 +455,14 @@ fn replace_receipt_request_id(
             metadata.remove("receipt_context");
         }
     }
-    let receipt = ChioReceipt::sign(body, &fixture.kernel_signer)?;
+    let receipt = ChioReceipt::sign(
+        body,
+        &role_signer(AuthorityRole::Receipt, &fixture.kernel_signer),
+    )?;
     let atom = ObligationAtomV1::new(ObligationAtomInputV1 {
         economic_intent_digest: fixture.atom.economic_intent_digest().to_owned(),
         source_receipt_id: receipt.id.clone(),
-        source_receipt_digest: sha256_hex(&canonical_json_bytes(&receipt)?),
+        source_receipt_digest: receipt_body_ref(&receipt)?.to_hex(),
         debtor_id: fixture.atom.debtor_id().to_owned(),
         original_creditor_id: fixture.atom.original_creditor_id().to_owned(),
         original_settlement_destination_ref: fixture
@@ -484,14 +536,17 @@ fn obligation_led_receivable_iou_mints_and_verifies_exact_evidence() -> TestResu
         },
     )?;
     assert_eq!(verified.canonical_bytes(), canonical);
-    assert_eq!(verified.envelope_digest(), sha256_hex(&canonical));
+    assert_eq!(*verified.signer(), fixture.issuer_key.id());
     assert_eq!(verified.body_digest().len(), 64);
-    assert_eq!(verified.signature_digest().len(), 64);
+    assert_eq!(verified.body_ref().to_hex().len(), 64);
     assert_eq!(
         verified.credit_facility_bind().artifact_digest(),
         fixture.credit_facility_bind.artifact_digest()
     );
-    assert_eq!(mint(&fixture)?.canonical_bytes()?, canonical);
+    let again = verify_minted(&fixture, &mint(&fixture)?.canonical_bytes()?)?;
+    assert_eq!(again.body(), verified.body());
+    assert_eq!(again.body_ref(), verified.body_ref());
+    assert_eq!(again.body_digest(), verified.body_digest());
     Ok(())
 }
 
@@ -582,10 +637,24 @@ fn v2_rejects_unknown_noncanonical_legacy_and_untrusted_envelopes() -> TestResul
     let canonical = signed.canonical_bytes()?;
     let mut value: serde_json::Value = serde_json::from_slice(&canonical)?;
 
+    let mut nested_key = value.clone();
+    nested_key["envelope"]["signerKey"] = serde_json::to_value(&fixture.issuer_key)?;
+    assert!(matches!(
+        SignedReceivableIou::from_canonical_bytes(&canonical_json_bytes(&nested_key)?),
+        Err(ReceivableIouError::Input(_))
+    ));
+    let mut nested_bind = value.clone();
+    nested_bind["envelope"]["body"]["creditFacilityBind"] =
+        serde_json::to_value(signed.credit_facility_bind())?;
+    assert!(matches!(
+        SignedReceivableIou::from_canonical_bytes(&canonical_json_bytes(&nested_bind)?),
+        Err(ReceivableIouError::Input(_))
+    ));
+
     let noncanonical = serde_json::to_vec_pretty(&value)?;
     assert!(SignedReceivableIou::from_canonical_bytes(&noncanonical).is_err());
 
-    value["body"]["schema"] = serde_json::json!("chio.credit.iou-envelope.v9");
+    value["envelope"]["body"]["schema"] = serde_json::json!("chio.credit.iou-envelope.v9");
     let unknown = canonical_json_bytes(&value)?;
     assert_eq!(
         SignedReceivableIou::from_canonical_bytes(&unknown),
@@ -655,7 +724,7 @@ fn v2_rejects_unknown_noncanonical_legacy_and_untrusted_envelopes() -> TestResul
         Err(ReceivableIouError::CreditAuthorityVerification)
     );
     let mut algorithm_value: serde_json::Value = serde_json::from_slice(&canonical)?;
-    algorithm_value["algorithm"] = serde_json::json!("p256");
+    algorithm_value["algorithm"] = serde_json::json!("unsupported");
     assert!(matches!(
         verify_receivable_iou(
             &canonical_json_bytes(&algorithm_value)?,
@@ -718,7 +787,7 @@ fn v2_rejects_payee_substitution_and_paid_receipts() -> TestResult {
     let raw_atom = ObligationAtomV1::new(ObligationAtomInputV1 {
         economic_intent_digest: sha256_hex(b"intent-credit-1"),
         source_receipt_id: fixture.receipt.id.clone(),
-        source_receipt_digest: sha256_hex(&canonical_json_bytes(&fixture.receipt)?),
+        source_receipt_digest: receipt_body_ref(&fixture.receipt)?.to_hex(),
         debtor_id: DEBTOR_ID.to_owned(),
         original_creditor_id: CREDITOR_ID.to_owned(),
         original_settlement_destination_ref: DESTINATION.to_owned(),
@@ -822,10 +891,10 @@ fn v2_rejects_payee_substitution_and_paid_receipts() -> TestResult {
 #[test]
 fn v2_rejects_source_receipt_key_reused_for_iou_minting() -> TestResult {
     let fixture = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
-    let account = LocalCreditAccount::new_with_receipt_trust(
-        Ed25519Backend::new(fixture.kernel_signer.clone()),
-        fixture.account.receipt_trust().clone(),
-    );
+    let account = account_for(
+        Arc::new(role_signer(AuthorityRole::Subject, &fixture.kernel_signer)),
+        fixture.kernel_signer.public_key(),
+    )?;
 
     assert_eq!(
         account.mint_receivable_iou(
@@ -851,19 +920,13 @@ fn v2_verifier_rejects_source_receipt_key_reused_by_valid_iou_signature() -> Tes
     let fixture = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
     let signed = mint(&fixture)?;
     let mut value = serde_json::to_value(signed)?;
-    let backend = Ed25519Backend::new(fixture.kernel_signer.clone());
-    let (outcome, _) = sign_wrapped(
-        &backend,
-        CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
-        &value["body"],
-    )?;
-    value["signerKey"] = serde_json::to_value(backend.public_key()?)?;
-    value["signature"] = serde_json::to_value(outcome.signature)?;
+    let backend = role_signer(AuthorityRole::Subject, &fixture.kernel_signer);
+    resign(&mut value, &backend)?;
     let canonical = canonical_json_bytes(&value)?;
     let issuer_trust = ReceivableIouIssuerTrust::new(
         "economy.credit.issuer".to_owned(),
         7,
-        fixture.receipt.kernel_key.clone(),
+        fixture.kernel_signer.public_key(),
     )?;
 
     assert_eq!(
@@ -889,10 +952,13 @@ fn v2_verifier_rejects_source_receipt_key_reused_by_valid_iou_signature() -> Tes
 #[test]
 fn v2_rejects_creditor_key_reused_under_an_issuer_alias() -> TestResult {
     let fixture = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
-    let creditor_account = LocalCreditAccount::new_with_receipt_trust(
-        Ed25519Backend::new(fixture.creditor_signer.clone()),
-        fixture.account.receipt_trust().clone(),
-    );
+    let creditor_account = account_for(
+        Arc::new(role_signer(
+            AuthorityRole::Subject,
+            &fixture.creditor_signer,
+        )),
+        fixture.kernel_signer.public_key(),
+    )?;
     assert_eq!(
         creditor_account.mint_receivable_iou(
             &fixture.credit_admission_store.adapter(),
@@ -912,20 +978,13 @@ fn v2_rejects_creditor_key_reused_under_an_issuer_alias() -> TestResult {
 
     let signed = mint(&fixture)?;
     let mut value = serde_json::to_value(signed)?;
-    let backend = Ed25519Backend::new(fixture.creditor_signer.clone());
-    value["body"]["issuerId"] = serde_json::json!("economy.credit.issuer");
-    let (outcome, _) = sign_wrapped(
-        &backend,
-        CHIO_RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
-        &value["body"],
-    )?;
-    value["signerKey"] = serde_json::to_value(backend.public_key()?)?;
-    value["signature"] = serde_json::to_value(outcome.signature)?;
+    let backend = role_signer(AuthorityRole::Subject, &fixture.creditor_signer);
+    resign(&mut value, &backend)?;
     let canonical = canonical_json_bytes(&value)?;
     let issuer_trust = ReceivableIouIssuerTrust::new(
         "economy.credit.issuer".to_owned(),
         7,
-        backend.public_key()?,
+        fixture.creditor_signer.public_key(),
     )?;
     assert_eq!(
         verify_receivable_iou(
@@ -994,5 +1053,190 @@ fn v2_rejects_missing_or_mismatched_receipt_request_id() -> TestResult {
             Err(ReceivableIouError::BindingMismatch("request_id"))
         );
     }
+    Ok(())
+}
+
+#[test]
+fn receivable_iou_refuses_a_separately_verified_but_different_bind() -> TestResult {
+    let mut original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let replacement = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let mut value = serde_json::to_value(mint(&original)?)?;
+    assert_eq!(
+        original.credit_facility_bind.body().operation_id(),
+        replacement.credit_facility_bind.body().operation_id()
+    );
+    assert_ne!(
+        original.credit_facility_bind.artifact_digest(),
+        replacement.credit_facility_bind.artifact_digest()
+    );
+    value["creditFacilityBind"] = serde_json::to_value(mint(&replacement)?.credit_facility_bind())?;
+    original.credit_facility_bind_trust = replacement.credit_facility_bind_trust;
+    let canonical = canonical_json_bytes(&value)?;
+    assert_eq!(
+        SignedReceivableIou::from_canonical_bytes(&canonical),
+        Err(ReceivableIouError::BindingMismatch("credit_facility_bind"))
+    );
+    assert_eq!(
+        verify_minted(&original, &canonical),
+        Err(ReceivableIouError::BindingMismatch("credit_facility_bind"))
+    );
+    Ok(())
+}
+
+#[test]
+fn receivable_iou_checks_the_complete_body_after_subject_verification() -> TestResult {
+    let original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let mut value = serde_json::to_value(mint(&original)?)?;
+    value["envelope"]["body"]["toolName"] = serde_json::json!("different_tool");
+    resign(&mut value, &original.issuer)?;
+    assert_eq!(
+        verify_minted(&original, &canonical_json_bytes(&value)?),
+        Err(ReceivableIouError::BindingMismatch("signed_body"))
+    );
+    Ok(())
+}
+
+#[test]
+fn receivable_references_preserve_the_statement_across_new_signatures() -> TestResult {
+    use chio_core_types::receipt::{
+        body::CHIO_RECEIPT_SCHEMA, lineage::SignedExportEnvelope, signing::ChioReceiptSigningBody,
+    };
+    let mut original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let signed = mint(&original)?;
+    let verified = verify_minted(&original, &signed.canonical_bytes()?)?;
+    let mut value = serde_json::to_value(&signed)?;
+    let body = ChioReceiptSigningBody::from(&original.receipt.body());
+    let kernel = role_signer(AuthorityRole::Receipt, &original.kernel_signer);
+    original.receipt.signature = sign_wrapped(&kernel, CHIO_RECEIPT_SCHEMA, &body)?
+        .0
+        .signature;
+    resign(&mut value, &original.issuer)?;
+    let again = verify_minted(&original, &canonical_json_bytes(&value)?)?;
+    assert_eq!(verified.body_ref(), again.body_ref());
+    assert_eq!(verified.body_digest(), again.body_digest());
+    assert_eq!(verified.body().iou_id(), again.body().iou_id());
+    assert_eq!(
+        verified.body().receipt_digest(),
+        receipt_body_ref(&original.receipt)?.to_hex()
+    );
+
+    // A different signature cannot change a reference or authorize a statement.
+    value["envelope"]["signature"] = serde_json::to_value(&original.receipt.signature)?;
+    let envelope: SignedExportEnvelope<chio_credit::ReceivableIouBody> =
+        serde_json::from_value(value.get("envelope").ok_or("missing envelope")?.clone())?;
+    assert_eq!(verified.body_ref(), envelope.body_ref()?);
+    assert_eq!(
+        verify_minted(&original, &canonical_json_bytes(&value)?),
+        Err(ReceivableIouError::IssuerVerification)
+    );
+    Ok(())
+}
+
+#[test]
+fn receipt_authority_cannot_sign_either_credit_iou_schema() -> TestResult {
+    use chio_core_types::crypto::verify_wrapped;
+    use chio_core_types::Error;
+    let original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let kernel = role_signer(AuthorityRole::Receipt, &original.kernel_signer);
+    let local = original
+        .account
+        .evaluate(&original.receipt)?
+        .ok_or("priced IOU omitted")?;
+    let receivable = mint(&original)?;
+    for (schema, other, body) in [
+        (
+            chio_credit::IOU_ENVELOPE_SCHEMA,
+            RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+            serde_json::to_value(local.body)?,
+        ),
+        (
+            RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+            chio_credit::IOU_ENVELOPE_SCHEMA,
+            serde_json::to_value(receivable.body())?,
+        ),
+    ] {
+        assert!(matches!(
+            sign_wrapped(&kernel, schema, &body),
+            Err(Error::RoleRefusedSchema {
+                role: AuthorityRole::Receipt
+            })
+        ));
+        let (outcome, _) = sign_wrapped(original.issuer.as_ref(), schema, &body)?;
+        verify_wrapped(&original.issuer_key, schema, &body, &outcome.signature)?;
+        assert!(matches!(
+            verify_wrapped(&original.issuer_key, other, &body, &outcome.signature),
+            Err(Error::SignatureRejected)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn receipt_trust_precedes_and_does_not_replace_signature_verification() -> TestResult {
+    let mut original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let signed = mint(&original)?;
+    let canonical = signed.canonical_bytes()?;
+    verify_minted(&original, &canonical)?;
+    let trusted = original.account;
+    original.account = account_for(original.issuer.clone(), Keypair::generate().public_key())?;
+    assert_eq!(
+        mint(&original),
+        Err(ReceivableIouError::ReceiptSignerUntrusted)
+    );
+    original.receipt.signature = sign_wrapped(
+        original.issuer.as_ref(),
+        RECEIVABLE_IOU_ENVELOPE_V1_SCHEMA,
+        signed.body(),
+    )?
+    .0
+    .signature;
+    assert_eq!(
+        verify_minted(&original, &canonical),
+        Err(ReceivableIouError::ReceiptSignerUntrusted)
+    );
+    original.account = trusted;
+    assert_eq!(
+        verify_minted(&original, &canonical),
+        Err(ReceivableIouError::ReceiptVerification)
+    );
+    assert_eq!(
+        mint(&original),
+        Err(ReceivableIouError::ReceiptVerification)
+    );
+    Ok(())
+}
+
+#[test]
+fn detached_bind_signature_is_verified_even_with_a_matching_statement_digest() -> TestResult {
+    let original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let mut value = serde_json::to_value(mint(&original)?)?;
+    value["creditFacilityBind"]["creditorSignature"]["signature"] =
+        serde_json::to_value(&original.receipt.signature)?;
+    let canonical = canonical_json_bytes(&value)?;
+    let parsed = SignedReceivableIou::from_canonical_bytes(&canonical)?;
+    assert_eq!(
+        parsed.body().credit_authority_digest(),
+        original.credit_facility_bind.artifact_digest()
+    );
+    assert_eq!(
+        verify_minted(&original, &canonical),
+        Err(ReceivableIouError::CreditAuthorityVerification)
+    );
+    Ok(())
+}
+
+#[test]
+fn another_subject_signing_the_same_receivable_has_a_different_reference() -> TestResult {
+    let mut original = fixture(CREDITOR_ID, SettlementStatus::Pending)?;
+    let first = verify_minted(&original, &mint(&original)?.canonical_bytes()?)?;
+    let other = Keypair::generate();
+    original.issuer_key = other.public_key();
+    original.issuer = Arc::new(role_signer(AuthorityRole::Subject, &other));
+    original.account = account_for(original.issuer.clone(), original.kernel_signer.public_key())?;
+    let second = verify_minted(&original, &mint(&original)?.canonical_bytes()?)?;
+    assert_eq!(first.body(), second.body());
+    assert_eq!(first.body_digest(), second.body_digest());
+    assert_ne!(first.signer(), second.signer());
+    assert_ne!(first.body_ref(), second.body_ref());
     Ok(())
 }

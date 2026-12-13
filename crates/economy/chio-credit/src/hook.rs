@@ -16,8 +16,9 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::crypto::{verify_wrapped, PublicKey, Signature};
+use crate::crypto::{KeyId, RoleSigner};
 use crate::receipt::body::ChioReceipt;
+use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 
 /// Schema string emitted on the wire for IOU envelope bodies.
 pub const IOU_ENVELOPE_SCHEMA: &str = "chio.credit.iou-envelope.v1";
@@ -34,7 +35,7 @@ pub enum CreditEvaluatorError {
     #[error("receipt {receipt_id} was signed by untrusted kernel key {kernel_key}")]
     SignerUntrusted {
         receipt_id: String,
-        kernel_key: String,
+        kernel_key: KeyId,
     },
     /// The supplied receipt could not be canonically encoded.
     #[error("canonical encoding failed: {0}")]
@@ -51,9 +52,8 @@ pub enum CreditEvaluatorError {
 /// the signed payload; the signature covers canonical JSON of the
 /// body only.
 ///
-/// IOU bodies bind to the originating receipt by `receipt_id` plus
-/// the receipt's content/policy hashes so a downstream auditor can
-/// confirm the IOU references the same bytes the kernel signed.
+/// The content-addressed receipt id binds the originating call and its price.
+/// The envelope identifies the independent Subject issuer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct IouEnvelopeBody {
@@ -84,42 +84,27 @@ pub struct IouEnvelopeBody {
     pub amount_units: u64,
     /// ISO 4217 currency code.
     pub currency: String,
-    /// Issuer public key, expected to match the kernel signing
-    /// identity that produced the underlying receipt.
-    pub issuer_key: PublicKey,
 }
 
-/// Signed IOU envelope. Produced by [`CreditEvaluatorHook::evaluate`]
-/// after a finalized receipt is observed, and persisted by the
-/// store binding.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct IouEnvelope {
-    /// Body that was signed.
-    pub body: IouEnvelopeBody,
-    /// Signature over the signing wrapper of the canonical `body` under
-    /// `chio.credit.iou-envelope.v1`.
-    pub signature: Signature,
+impl SignedExportPayload for IouEnvelopeBody {
+    const SCHEMA_ID: &'static str = IOU_ENVELOPE_SCHEMA;
 }
 
-impl IouEnvelope {
-    /// Verify the IOU envelope signature against the embedded issuer
-    /// key. Returns `Ok(true)` when the signature is valid.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool, CreditEvaluatorError> {
-        match verify_wrapped(
-            &self.body.issuer_key,
-            IOU_ENVELOPE_SCHEMA,
-            &self.body,
-            &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(chio_core_types::Error::SignatureRejected) => Ok(false),
-            Err(err) => Err(CreditEvaluatorError::Canonical(err.to_string())),
-        }
+/// A signed IOU. Verify with independently enrolled Subject keys.
+pub type IouEnvelope = SignedExportEnvelope<IouEnvelopeBody>;
+
+/// The issuer checked for separation before signing must also be the
+/// issuer that performed the operation, even across a backend rotation.
+pub(crate) fn sign_iou<T: SignedExportPayload + Clone>(
+    body: T,
+    signer: &RoleSigner,
+    selected: KeyId,
+) -> chio_core_types::Result<SignedExportEnvelope<T>> {
+    let envelope = SignedExportEnvelope::sign(body, signer)?;
+    if envelope.signer != selected {
+        return Err(chio_core_types::Error::SignerKeyMismatch);
     }
+    Ok(envelope)
 }
 
 /// Hook routing signed finalized receipts into IOU envelopes.
@@ -130,8 +115,7 @@ impl IouEnvelope {
 ///   for receipts without manifest pricing context, or for
 ///   zero-price receipts.
 /// - Return `Err(CreditEvaluatorError::SignatureInvalid)` if the
-///   receipt's signature does not verify against its embedded
-///   kernel key.
+///   receipt's signature does not verify under the resolved Receipt key.
 /// - Never mutate the supplied receipt.
 ///
 /// The trait is dyn-compatible so kernel observer slots can hold a
