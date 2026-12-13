@@ -3,30 +3,63 @@ use crate::kernel::authorities::{
     AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
 };
 use chio_core_types::capability::attenuation::scope_hash;
-use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core_types::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core_types::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::VerifiedCapability;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+struct CountedSigner {
+    key: Keypair,
+    signatures: Arc<AtomicUsize>,
+}
+
+impl chio_core_types::crypto::Signer for CountedSigner {
+    fn public_key(&self) -> chio_core_types::Result<PublicKey> {
+        Ok(self.key.public_key())
+    }
+
+    fn sign(
+        &self,
+        message: chio_core_types::crypto::SigningMessage<'_>,
+    ) -> chio_core_types::Result<chio_core_types::crypto::SigningOutcome> {
+        self.signatures.fetch_add(1, Ordering::SeqCst);
+        chio_core_types::crypto::Signer::sign(&self.key, message)
+    }
+}
+
 // The fixture owns the original Receipt key before creating any evidence.
 // Only tests can create signed examples of the buffered cancellation.
 struct TestReceiptSlot {
-    backend: Arc<Keypair>,
+    backend: Arc<CountedSigner>,
     pin: PublicKey,
 }
 
 impl TestReceiptSlot {
     fn new() -> Self {
-        let backend = Arc::new(Keypair::generate());
-        let pin = backend.public_key();
+        let backend = Arc::new(CountedSigner {
+            key: Keypair::generate(),
+            signatures: Arc::default(),
+        });
+        let pin = backend.key.public_key();
         Self { backend, pin }
     }
 
     fn signer(&self) -> RoleSigner {
         RoleSigner::new(AuthorityRole::Receipt, self.backend.clone())
+    }
+
+    fn counted_role(&self, role: AuthorityRole, key: Keypair) -> RoleSigner {
+        RoleSigner::new(
+            role,
+            Arc::new(CountedSigner {
+                key,
+                signatures: self.backend.signatures.clone(),
+            }),
+        )
     }
 
     fn sign(&self, body: ChioReceiptBody, content: &[u8]) -> chio_core_types::Result<ChioReceipt> {
@@ -102,6 +135,7 @@ struct FaultAdmission {
     kernel: ChioKernel,
     snapshot: Arc<KernelAuthoritySnapshot>,
     slot: TestReceiptSlot,
+    subject: PublicKey,
     request: ToolCallRequest,
     verified: VerifiedCapability,
     grant_index: usize,
@@ -111,14 +145,21 @@ struct FaultAdmission {
 
 impl FaultAdmission {
     fn new() -> TestResult<Self> {
+        Self::with_limits(None, None)
+    }
+
+    fn with_limits(
+        max_invocations: Option<u32>,
+        max_cost_per_invocation: Option<MonetaryAmount>,
+    ) -> TestResult<Self> {
         let slot = TestReceiptSlot::new();
         let issuer = Keypair::generate();
         let issuer_id = issuer.public_key().id();
         let roles = KernelAuthorities::new(
             KernelAuthoritiesSpec {
                 receipt: slot.signer(),
-                dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
-                capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
+                dispatch: slot.counted_role(AuthorityRole::Dispatch, Keypair::generate()),
+                capability: slot.counted_role(AuthorityRole::Capability, issuer),
                 checkpoint: None,
                 finding_pool: None,
                 exempt_dsse: None,
@@ -131,9 +172,9 @@ impl FaultAdmission {
                 tool_name: "tool-a".into(),
                 operations: vec![Operation::Invoke],
                 constraints: vec![],
-                max_invocations: None,
-                max_cost_per_invocation: None,
-                max_total_cost: None,
+                max_invocations,
+                max_total_cost: max_cost_per_invocation.clone(),
+                max_cost_per_invocation,
                 dpop_required: None,
             }],
             ..ChioScope::default()
@@ -192,6 +233,7 @@ impl FaultAdmission {
             kernel,
             snapshot,
             slot,
+            subject,
             request,
             verified,
             grant_index: index,
@@ -251,6 +293,17 @@ impl FaultAdmission {
         tenant: ReceiptTenant<'_>,
         payment: Option<&PaymentAuthorization>,
     ) -> Result<PreparedPostEffect, KernelError> {
+        self.prepare_with_economics(request, tenant, &self.budget, payment, None)
+    }
+
+    fn prepare_with_economics(
+        &self,
+        request: &ToolCallRequest,
+        tenant: ReceiptTenant<'_>,
+        budget: &PreExecutionBudgetMutation,
+        payment: Option<&PaymentAuthorization>,
+        validated_governed_admission: Option<&crate::kernel::ValidatedGovernedAdmission>,
+    ) -> Result<PreparedPostEffect, KernelError> {
         self.kernel.prepare_post_effect(PostEffectPreparation {
             snapshot: &self.snapshot,
             tenant,
@@ -260,11 +313,11 @@ impl FaultAdmission {
             parent: None,
             request,
             matched_grant_index: self.grant_index,
-            budget: &self.budget,
+            budget,
             payment,
             metadata: &None,
             evidence: &crate::kernel::PreInvocationGuardOutput::default(),
-            validated_governed_admission: None,
+            validated_governed_admission,
             admission: None,
             evaluation_started_at: self.started_ms,
         })
@@ -928,4 +981,558 @@ fn post_effect_ownership_has_no_copy_or_plain_result_escape() {
     let _ = <Discharged<'static> as AmbiguousIfDefault<_>>::marker;
     let _: fn(PostEffectObligation<'static>, ObservedToolReturn) -> Discharged<'static> =
         run_post_effect;
+}
+
+mod dispatch_entry {
+    use super::*;
+    use crate::kernel::effect_obligation::{PostEffectInputs, PostEffectObligation};
+    use crate::kernel::validation::BudgetDecisionContext;
+    use crate::payment::{
+        PaymentAdapter, PaymentAuthorizationState, PaymentAuthorizeRequest, PaymentError,
+        PaymentResult,
+    };
+    use crate::runtime::{NestedFlowBridge, ToolServerConnection, ToolServerStreamResult};
+    use serde_json::Value;
+
+    // Any invocation of the registered tool or mutation of the payment rail is
+    // observable, including a failure swallowed by pre-dispatch cleanup.
+    #[derive(Clone)]
+    struct UnexpectedEffect {
+        calls: Arc<AtomicUsize>,
+        signatures_at_admission: usize,
+    }
+
+    impl UnexpectedEffect {
+        fn rail_call(&self) -> PaymentError {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            PaymentError::Unavailable("unexpected payment operation".into())
+        }
+
+        fn tool_call(&self) -> KernelError {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            KernelError::Internal("unexpected tool invocation".into())
+        }
+
+        fn assert_idle(&self, admission: &FaultAdmission) {
+            assert_eq!(self.calls.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                admission.slot.backend.signatures.load(Ordering::SeqCst),
+                self.signatures_at_admission
+            );
+            assert!(admission.kernel.receipt_log().is_empty());
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ToolServerConnection for UnexpectedEffect {
+        fn server_id(&self) -> &str {
+            "server-a"
+        }
+
+        fn tool_names(&self) -> Vec<String> {
+            vec!["tool-a".into()]
+        }
+
+        async fn invoke(
+            &self,
+            _: &str,
+            _: Value,
+            _: Option<&mut dyn NestedFlowBridge>,
+        ) -> Result<Value, KernelError> {
+            Err(self.tool_call())
+        }
+
+        async fn invoke_stream(
+            &self,
+            _: &str,
+            _: Value,
+            _: Option<&mut dyn NestedFlowBridge>,
+        ) -> Result<Option<ToolServerStreamResult>, KernelError> {
+            Err(self.tool_call())
+        }
+    }
+
+    impl PaymentAdapter for UnexpectedEffect {
+        fn egress_allowance_digest(&self) -> &str {
+            crate::payment::EMPTY_PRIVATE_NETWORK_ALLOWANCE_DIGEST
+        }
+
+        fn authorize(
+            &self,
+            _: &PaymentAuthorizeRequest,
+        ) -> Result<PaymentAuthorization, PaymentError> {
+            Err(self.rail_call())
+        }
+
+        fn capture(
+            &self,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: &str,
+        ) -> Result<PaymentResult, PaymentError> {
+            Err(self.rail_call())
+        }
+
+        fn release(&self, _: &str, _: &str) -> Result<PaymentResult, PaymentError> {
+            Err(self.rail_call())
+        }
+
+        fn refund(&self, _: &str, _: u64, _: &str, _: &str) -> Result<PaymentResult, PaymentError> {
+            Err(self.rail_call())
+        }
+
+        fn replayed_authorization_metadata(&self, _: &str) -> Result<Value, PaymentError> {
+            Err(self.rail_call())
+        }
+    }
+
+    fn observe(admission: &mut FaultAdmission) -> UnexpectedEffect {
+        // Issuing the capability exercises the counter. Keep that observation
+        // and require zero further signatures across all three kernel roles.
+        let signatures_at_admission = admission.slot.backend.signatures.load(Ordering::SeqCst);
+        assert!(signatures_at_admission > 0);
+        let effects = UnexpectedEffect {
+            calls: Arc::default(),
+            signatures_at_admission,
+        };
+        admission
+            .kernel
+            .set_payment_adapter(Box::new(effects.clone()));
+        admission
+            .kernel
+            .register_tool_server(Box::new(effects.clone()));
+        effects
+    }
+
+    fn reserve_budget(admission: &FaultAdmission) -> TestResult<PreExecutionBudgetMutation> {
+        let request = &admission.request;
+        let grants = crate::request_matching::resolve_required_matching_grants(
+            &request.capability,
+            &request.tool_name,
+            &request.server_id,
+            &request.arguments,
+            None,
+        )?;
+        let (index, budget) = admission
+            .kernel
+            .check_and_increment_budget(
+                BudgetDecisionContext {
+                    snapshot: &admission.snapshot,
+                    trusted_now_unix_ms: admission.started_ms,
+                },
+                request,
+                &request.capability,
+                &grants,
+                false,
+                None,
+            )?
+            .into_authorized()?;
+        assert_eq!(index, admission.grant_index);
+        Ok(budget)
+    }
+
+    fn payment(state: PaymentAuthorizationState) -> PaymentAuthorization {
+        PaymentAuthorization {
+            authorization_id: "rail-a".into(),
+            state,
+            metadata: Value::Null,
+        }
+    }
+
+    fn entry_inputs(
+        admission: &FaultAdmission,
+        state: PaymentAuthorizationState,
+    ) -> TestResult<PostEffectInputs<'_>> {
+        let budget = reserve_budget(admission)?;
+        assert!(
+            matches!(&budget, PreExecutionBudgetMutation::Invocation { grant_index }
+            if *grant_index == admission.grant_index)
+        );
+        let payment = payment(state);
+        let request = &admission.request;
+        let mut credentials = admission.kernel.reserve_dispatch_credentials(
+            &admission.snapshot,
+            request,
+            &request.capability,
+            false,
+            admission.started_ms / 1_000,
+            false,
+        )?;
+        credentials.retain_if_dropped()?;
+        let prepared = RECEIPT_EVALUATION_SCOPE_KEY.sync_scope("entry-a".into(), || {
+            admission.prepare_with_economics(
+                request,
+                ReceiptTenant::LocalSystem,
+                &budget,
+                Some(&payment),
+                None,
+            )
+        })?;
+        Ok(PostEffectInputs {
+            snapshot: &admission.snapshot,
+            tenant: ReceiptTenant::LocalSystem,
+            verified: &admission.verified,
+            request,
+            matched_grant_index: admission.grant_index,
+            budget,
+            payment: Some(payment),
+            metadata: None,
+            evidence: crate::kernel::PreInvocationGuardOutput::default(),
+            validated_governed_admission: None,
+            admission: None,
+            return_context: None,
+            credentials,
+            security_outcome: None,
+            security_lifecycle: None,
+            finding: Default::default(),
+            security_context: None,
+            parent_context: None,
+            prepared,
+        })
+    }
+
+    #[test]
+    fn original_payment_arms_once_for_held_and_prepaid_final() -> TestResult {
+        for state in [
+            PaymentAuthorizationState::Held,
+            PaymentAuthorizationState::PrepaidFinal,
+        ] {
+            let mut admission = FaultAdmission::with_limits(Some(1), None)?;
+            let effects = observe(&mut admission);
+            let mut inputs = entry_inputs(&admission, state)?;
+            assert!(inputs.prepared.cancellation.is_some());
+            assert!(inputs.prepared.original.cancellation.is_none());
+            inputs.arm_cancellation(&admission.kernel)?;
+            assert!(inputs.prepared.cancellation.is_none());
+            assert!(inputs.prepared.original.cancellation.is_some());
+            assert!(matches!(
+                inputs.arm_cancellation(&admission.kernel),
+                Err(KernelError::ReceiptSigningFailed(reason)) if reason == ORIGINAL_MISMATCH
+            ));
+            assert!(inputs.prepared.original.cancellation.is_some());
+            drop(inputs);
+            effects.assert_idle(&admission);
+        }
+        Ok(())
+    }
+
+    fn refuse_change(change: impl FnOnce(&mut PostEffectInputs<'_>) -> TestResult) -> TestResult {
+        let mut admission = FaultAdmission::with_limits(Some(1), None)?;
+        let effects = observe(&mut admission);
+        let mut inputs = entry_inputs(&admission, PaymentAuthorizationState::Held)?;
+        change(&mut inputs)?;
+        // Even the budget-kind substitution still passes the grant-index check.
+        inputs.original_binding()?;
+        let payment = inputs.payment.clone();
+        let kind = std::mem::discriminant(&inputs.budget);
+        let Err(refusal) = PostEffectObligation::enter(&admission.kernel, inputs) else {
+            return Err("changed economics reached dispatch".into());
+        };
+        refusal.inputs.original_binding()?;
+        assert_eq!(refusal.inputs.payment, payment);
+        assert_eq!(std::mem::discriminant(&refusal.inputs.budget), kind);
+        assert_eq!(refusal.inputs.matched_grant_index, admission.grant_index);
+        assert!(refusal.inputs.prepared.cancellation.is_some());
+        assert!(refusal.inputs.prepared.original.cancellation.is_none());
+        assert!(refusal.inputs.prepared.slot.is_some());
+        assert!(refusal.inputs.prepared.fault.is_some());
+        // Consuming the refusal must not compensate the untrusted inputs.
+        assert!(matches!(
+            refusal.into_error(),
+            KernelError::ReceiptSigningFailed(reason) if reason == ORIGINAL_MISMATCH
+        ));
+        effects.assert_idle(&admission);
+        let usage = admission.kernel.with_budget_store(|store| {
+            Ok(store.get_usage(&admission.request.capability.id, admission.grant_index)?)
+        })?;
+        assert_eq!(usage.map(|record| record.invocation_count), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn entry_refuses_a_changed_payment_id_with_state_unchanged() -> TestResult {
+        refuse_change(|inputs| {
+            inputs
+                .payment
+                .as_mut()
+                .ok_or("missing original payment")?
+                .authorization_id = "rail-b".into();
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn entry_refuses_a_changed_payment_state_with_id_unchanged() -> TestResult {
+        refuse_change(|inputs| {
+            inputs
+                .payment
+                .as_mut()
+                .ok_or("missing original payment")?
+                .state = PaymentAuthorizationState::PrepaidFinal;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn entry_refuses_invocation_replaced_by_none_at_the_same_grant_index() -> TestResult {
+        refuse_change(|inputs| {
+            inputs.budget = PreExecutionBudgetMutation::None;
+            Ok(())
+        })
+    }
+
+    use crate::kernel::{GovernedValidationContext, ValidatedGovernedAdmission};
+    use chio_core_types::capability::governance::{
+        GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
+        GovernedCommerceContext, GovernedTransactionIntent,
+    };
+
+    const TENANT: &str = "entry-tenant";
+    const DESTINATION: &str = "acct:seller-a";
+
+    struct ApprovedCommerce {
+        admission: FaultAdmission,
+        validated: ValidatedGovernedAdmission,
+        budget: PreExecutionBudgetMutation,
+        effects: UnexpectedEffect,
+        reviewer: RoleSigner,
+    }
+
+    impl ApprovedCommerce {
+        fn validate(
+            admission: &FaultAdmission,
+            request: &ToolCallRequest,
+        ) -> TestResult<ValidatedGovernedAdmission> {
+            let grant = request
+                .capability
+                .scope
+                .grants
+                .get(admission.grant_index)
+                .ok_or("missing priced grant")?;
+            let validated = admission
+                .kernel
+                .validate_governed_transaction_pure(
+                    request,
+                    &request.capability,
+                    grant,
+                    GovernedValidationContext {
+                        snapshot: &admission.snapshot,
+                        parent_context: None,
+                        now: admission.started_ms / 1_000,
+                    },
+                )?
+                .ok_or("missing governed admission")?;
+            let payee = validated
+                .verified_payee_binding
+                .as_ref()
+                .ok_or("missing verified payee")?;
+            assert_eq!(payee.beneficiary_id(), "seller-a");
+            assert_eq!(payee.settlement_destination_ref(), DESTINATION);
+            assert_eq!(
+                payee.economic_intent_digest(),
+                request
+                    .governed_intent
+                    .as_ref()
+                    .ok_or("missing intent")?
+                    .binding_hash()?
+            );
+            assert_eq!(
+                payee.pre_action_authority_digest(),
+                request
+                    .approval_token
+                    .as_ref()
+                    .ok_or("missing approval")?
+                    .artifact_digest()?
+            );
+            Ok(validated)
+        }
+
+        fn new() -> TestResult<Self> {
+            let amount = MonetaryAmount {
+                units: 7,
+                currency: "USD".into(),
+            };
+            let mut admission = FaultAdmission::with_limits(None, Some(amount.clone()))?;
+            let effects = observe(&mut admission);
+            let reviewer = Keypair::generate();
+            let pin = reviewer.public_key();
+            assert_ne!(pin.id(), admission.subject.id());
+            assert!(admission
+                .snapshot
+                .authorities()
+                .slot_keys()
+                .all(|(_, key)| key.id() != pin.id() && key.as_bytes() != pin.as_bytes()));
+            admission
+                .kernel
+                .set_governed_approval_policy(TENANT.into(), vec![pin.clone()])?;
+            let request = &mut admission.request;
+            request.governed_intent = Some(GovernedTransactionIntent {
+                id: "entry-intent".into(),
+                server_id: request.server_id.clone(),
+                tool_name: request.tool_name.clone(),
+                purpose: "purchase the approved tool invocation".into(),
+                max_amount: Some(amount),
+                commerce: Some(GovernedCommerceContext {
+                    seller: "seller-a".into(),
+                    shared_payment_token_id: "shared-a".into(),
+                    settlement_destination_ref: Some(DESTINATION.into()),
+                }),
+                metered_billing: None,
+                runtime_attestation: None,
+                call_chain: None,
+                autonomy: None,
+                context: None,
+                body: Default::default(),
+            });
+            let intent = admission.kernel.bind_tool_approval_intent(request)?;
+            let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(reviewer));
+            let now = admission.started_ms / 1_000;
+            let vote = GovernedApprovalTokenBody {
+                id: "approval-a".into(),
+                approver: pin.id(),
+                subject: admission.subject.id(),
+                governed_intent_hash: intent.binding_hash()?,
+                request_id: request.request_id.clone(),
+                threshold_proposal_hash: None,
+                issued_at: now,
+                expires_at: now + 60,
+                decision: GovernedApprovalDecision::Approved,
+            };
+            request.governed_intent = Some(intent);
+            request.approval_token = Some(GovernedApprovalToken::sign(vote, &signer)?);
+            let validated = Self::validate(&admission, &admission.request)?;
+            let budget = reserve_budget(&admission)?;
+            assert!(matches!(&budget, PreExecutionBudgetMutation::Charge(_)));
+            Ok(Self {
+                admission,
+                validated,
+                budget,
+                effects,
+                reviewer: signer,
+            })
+        }
+
+        fn prepare(
+            &self,
+            request: &ToolCallRequest,
+            payment: Option<&PaymentAuthorization>,
+        ) -> Result<PreparedPostEffect, KernelError> {
+            RECEIPT_EVALUATION_SCOPE_KEY.sync_scope("entry-commerce".into(), || {
+                self.admission.prepare_with_economics(
+                    request,
+                    ReceiptTenant::Authenticated(TENANT),
+                    &self.budget,
+                    payment,
+                    Some(&self.validated),
+                )
+            })
+        }
+
+        fn reject(&self, request: &ToolCallRequest) {
+            assert!(matches!(
+                self.prepare(request, Some(&payment(PaymentAuthorizationState::Held))),
+                Err(KernelError::GovernedTransactionDenied(reason))
+                    if reason == "approval evidence does not match the admitted tool request"
+            ));
+            self.effects.assert_idle(&self.admission);
+        }
+    }
+
+    #[test]
+    fn original_approved_commerce_projection_precedes_partial_payment() -> TestResult {
+        let case = ApprovedCommerce::new()?;
+        let request = &case.admission.request;
+        let metadata =
+            |prepared: PreparedPostEffect| prepared.fault.and_then(|fault| fault.body.metadata);
+        let before = metadata(case.prepare(request, None)?).ok_or("missing original metadata")?;
+        let held = payment(PaymentAuthorizationState::Held);
+        let after =
+            metadata(case.prepare(request, Some(&held))?).ok_or("missing payment metadata")?;
+        assert!(before.get("financial").is_none());
+        assert_eq!(
+            after.get("financial"),
+            Some(&serde_json::json!({
+                "payment_reference": "rail-a",
+                "payment_authorization_retained": true
+            }))
+        );
+        let projection = before
+            .get("governed_transaction")
+            .ok_or("missing projection")?;
+        assert_eq!(after.get("governed_transaction"), Some(projection));
+        assert_eq!(
+            after.get("budget_authority"),
+            before.get("budget_authority")
+        );
+        assert_eq!(
+            after
+                .pointer("/budget_authority/authorize/exposure_units")
+                .and_then(Value::as_u64),
+            Some(7)
+        );
+        let payee = case
+            .validated
+            .verified_payee_binding
+            .as_ref()
+            .ok_or("missing payee")?;
+        assert_eq!(
+            projection.get("intent_hash").and_then(Value::as_str),
+            Some(payee.economic_intent_digest())
+        );
+        assert_eq!(
+            projection
+                .pointer("/commerce/settlement_destination_ref")
+                .and_then(Value::as_str),
+            Some(DESTINATION)
+        );
+        assert_eq!(
+            projection
+                .pointer("/approval/approval_artifact_digest")
+                .and_then(Value::as_str),
+            Some(payee.pre_action_authority_digest())
+        );
+        assert!(projection.get("economic_authorization").is_none());
+        case.effects.assert_idle(&case.admission);
+        Ok(())
+    }
+
+    #[test]
+    fn approved_commerce_refuses_a_changed_destination_before_payment_projection() -> TestResult {
+        let case = ApprovedCommerce::new()?;
+        let mut changed = case.admission.request.clone();
+        changed
+            .governed_intent
+            .as_mut()
+            .and_then(|intent| intent.commerce.as_mut())
+            .ok_or("missing commerce")?
+            .settlement_destination_ref = Some("acct:seller-b".into());
+        case.reject(&changed);
+        Ok(())
+    }
+
+    #[test]
+    fn approved_commerce_refuses_another_valid_approval_for_the_same_call() -> TestResult {
+        let case = ApprovedCommerce::new()?;
+        let mut changed = case.admission.request.clone();
+        let mut vote = changed
+            .approval_token
+            .as_ref()
+            .ok_or("missing original vote")?
+            .body();
+        vote.id = "approval-b".into();
+        changed.approval_token = Some(GovernedApprovalToken::sign(vote, &case.reviewer)?);
+        // This approval independently passes the same roster and request checks.
+        // It cannot replace the approval retained by the original admission.
+        let other = ApprovedCommerce::validate(&case.admission, &changed)?;
+        let digest = |validated: &ValidatedGovernedAdmission| {
+            validated
+                .verified_payee_binding
+                .as_ref()
+                .map(|payee| payee.pre_action_authority_digest().to_owned())
+        };
+        assert_ne!(digest(&case.validated), digest(&other));
+        case.reject(&changed);
+        Ok(())
+    }
 }
