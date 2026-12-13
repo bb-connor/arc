@@ -72,6 +72,7 @@ fn concurrent_siblings_cannot_oversubscribe_and_denied_claims_do_not_leak() -> T
                     .as_deref()
                     .ok_or("reserved nonce")?,
             );
+            let reserved = ReservedCall::capture(&runtime, reserved)?;
             assert_eq!(
                 reconcile(&fixture, &runtime, &reserved)?.verdict,
                 Verdict::Allow

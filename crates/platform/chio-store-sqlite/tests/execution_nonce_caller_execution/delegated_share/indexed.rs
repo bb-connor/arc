@@ -52,7 +52,7 @@ fn indexed_caller_shares_match_verified_operations_for_each_parent() -> TestResu
     let store = runtime.authority.admission_operation_store();
     let fence = runtime.authority.mutation_fence();
     let now = store.observed_authority_time()?.get();
-    let requests = [&settled, &live, &other];
+    let requests = [&settled.request, &live.request, &other.request];
     for (parent, expected) in [
         (first_family.parent.id.as_str(), Some(&live)),
         (second_family.parent.id.as_str(), Some(&other)),

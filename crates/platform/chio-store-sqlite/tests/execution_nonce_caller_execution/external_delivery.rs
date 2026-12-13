@@ -58,9 +58,9 @@ fn an_external_effect_with_a_lost_report_cannot_be_refunded_at_nonce_expiry() ->
         // report is persisted at the executor but never reaches the kernel.
         let _lost_report = ledger.execute_once(
             &authorization,
-            &fixture.dispatch_key(),
-            &authorization.authorization.invocation,
-            &executor_key,
+            &execution.original,
+            &execution.invocation,
+            &executor_signer(&executor_key),
             || {
                 let write_effect = || -> std::io::Result<()> {
                     let mut external = OpenOptions::new()
@@ -93,7 +93,7 @@ fn an_external_effect_with_a_lost_report_cannot_be_refunded_at_nonce_expiry() ->
         "the external effect survives restart"
     );
     let retained_usage = grant_quota(&runtime, &execution)?;
-    let mut repeated = execution.clone();
+    let mut repeated = execution.request.clone();
     repeated.request_id = "external-effect-second-operation".into();
     repeated.execution_nonce = None;
     let second = runtime
@@ -117,7 +117,7 @@ fn reservation_only_effect_reproduces_the_original_refund_counterexample() -> Te
     let effect = fixture.directory.path().join("unauthorized-effect");
     let execution = {
         let runtime = fixture.open()?;
-        let execution = reserve(&fixture, &runtime, "bad-reservation-only-caller")?;
+        let execution = reserve_request(&fixture, &runtime, "bad-reservation-only-caller")?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)

@@ -18,9 +18,9 @@ fn private_delivery_evidence_rejects_tampering_and_schema_confusion() -> TestRes
     )?;
     let report = ledger.execute_once(
         &authorization,
-        &fixture.dispatch_key(),
-        &authorization.authorization.invocation,
-        &key,
+        &request.original,
+        &request.invocation,
+        &executor_signer(&key),
         || Ok(crate::report()),
     )?;
     let response = runtime
@@ -30,7 +30,7 @@ fn private_delivery_evidence_rejects_tampering_and_schema_confusion() -> TestRes
     let raw = runtime
         .authority
         .tool_outcome_store()
-        .load_raw_invocation_by_operation(&authorization.authorization.invocation.operation_id)?
+        .load_raw_invocation_by_operation(&request.invocation.operation_id)?
         .ok_or("retained raw report")?;
     let persisted = raw.to_persisted();
     assert!(persisted.caller_delivery_evidence.is_some());

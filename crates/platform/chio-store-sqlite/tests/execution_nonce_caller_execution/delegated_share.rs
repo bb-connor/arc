@@ -115,12 +115,21 @@ impl Siblings {
     }
 
     fn configure(&self, fixture: &Fixture, runtime: &mut Runtime) -> TestResult {
+        // Mirror this fixture's single issuer and the same root publication
+        // before capturing any reservation. Older calls keep their own Arc.
+        let issuer = fixture.capability_key();
+        let next = runtime.snapshot.next_with_roots(
+            runtime.slots.clone(),
+            &Default::default(),
+            &KeySet::from_untrusted_keys([issuer.clone()])?,
+            &std::collections::BTreeMap::from([(issuer.id(), self.trusted_scope_hash.clone())]),
+        )?;
         let kernel = Arc::get_mut(&mut runtime.kernel).ok_or("exclusive test kernel")?;
         kernel
             .register_budget_parent(self.parent.id.clone(), 5_000)
             .map_err(|error| error.to_string())?;
-        kernel
-            .set_capability_trust_root(fixture.capability_key(), self.trusted_scope_hash.clone())?;
+        kernel.set_capability_trust_root(issuer, self.trusted_scope_hash.clone())?;
+        runtime.snapshot = Arc::new(next);
         Ok(())
     }
 }
@@ -136,20 +145,23 @@ fn request(capability: &CapabilityToken, id: &str) -> TestResult<ToolCallRequest
     }))?)
 }
 
-fn reserve_child(runtime: &Runtime, request: &ToolCallRequest) -> TestResult<ToolCallRequest> {
+fn reserve_child(runtime: &Runtime, request: &ToolCallRequest) -> TestResult<ReservedCall> {
     let response = runtime.kernel.reserve_caller_execution_blocking(request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert!(matches!(
         response.terminal_state,
         OperationTerminalState::Incomplete { .. }
     ));
-    Ok(with_nonce(
-        request,
-        response
-            .execution_nonce
-            .as_deref()
-            .ok_or("reserved nonce")?,
-    ))
+    ReservedCall::capture(
+        runtime,
+        with_nonce(
+            request,
+            response
+                .execution_nonce
+                .as_deref()
+                .ok_or("reserved nonce")?,
+        ),
+    )
 }
 
 #[test]

@@ -19,9 +19,9 @@ use chio_core::{
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
 use chio_kernel::threshold_approval::ThresholdApprovalCollectionPolicy;
 use chio_kernel::{
-    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
-    KernelError, NestedFlowBridge, ThresholdApprovalCollector, ToolCallOutput, ToolCallRequest,
-    ToolServerConnection, Verdict,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec,
+    KernelAuthoritySnapshot, KernelConfig, KernelError, NestedFlowBridge,
+    ThresholdApprovalCollector, ToolCallOutput, ToolCallRequest, ToolServerConnection, Verdict,
 };
 use chio_store_sqlite::{SqliteApprovalStore, SqliteAuthorityStore, SqliteReceiptStore};
 
@@ -57,6 +57,7 @@ pub struct Runtime {
     pub kernel: Arc<ChioKernel>,
     pub authority: SqliteAuthorityStore,
     pub approvals: Arc<SqliteApprovalStore>,
+    pub initial_snapshot: KernelAuthoritySnapshot,
 }
 
 impl Fixture {
@@ -148,29 +149,33 @@ impl Fixture {
             },
             AuthorityProfile::Checkpointing,
         )?;
-        let mut kernel = ChioKernel::new_with_clock(
-            KernelConfig {
-                authorities: Arc::new(authorities),
-                verify_only_keys: Default::default(),
-                capability_issuers: KeySet::from_untrusted_keys([self.signer.public_key()])?,
-                capability_trust_roots: Default::default(),
-                max_delegation_depth: 5,
-                policy_hash: policy_hash.into(),
-                allow_sampling: false,
-                allow_sampling_tool_use: false,
-                allow_elicitation: false,
-                max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-                max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-                require_web3_evidence: false,
-                allow_ephemeral_receipt_log: false,
-                allow_ephemeral_revocation_store: false,
-                checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-                retention_config: None,
-                memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-                deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-            },
-            chio_test_support::clock::clock(),
+        let config = KernelConfig {
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: KeySet::from_untrusted_keys([self.signer.public_key()])?,
+            capability_trust_roots: Default::default(),
+            max_delegation_depth: 5,
+            policy_hash: policy_hash.into(),
+            allow_sampling: false,
+            allow_sampling_tool_use: false,
+            allow_elicitation: false,
+            max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
+            max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
+            require_web3_evidence: false,
+            allow_ephemeral_receipt_log: false,
+            allow_ephemeral_revocation_store: false,
+            checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
+            retention_config: None,
+            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
+            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
+        };
+        let initial_snapshot = KernelAuthoritySnapshot::new_with_roots(
+            config.authorities.clone(),
+            &config.verify_only_keys,
+            &config.capability_issuers,
+            &config.capability_trust_roots,
         )?;
+        let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
         kernel.set_receipt_store_handle(Arc::new(SqliteReceiptStore::open(
             self.directory.path().join("receipts.db"),
         )?))?;
@@ -214,6 +219,7 @@ impl Fixture {
         Ok(Runtime {
             kernel: Arc::new(kernel),
             authority,
+            initial_snapshot,
             approvals: Arc::new(SqliteApprovalStore::open(
                 self.directory.path().join("approvals.db"),
             )?),

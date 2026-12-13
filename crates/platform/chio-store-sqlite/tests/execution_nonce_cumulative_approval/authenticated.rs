@@ -4,6 +4,9 @@ use chio_kernel::{
 };
 use chio_store_sqlite::caller_execution_ledger::SqliteCallerExecutionLedger;
 
+#[path = "../execution_nonce_kernel_lifecycle/caller_binding.rs"]
+mod caller_binding;
+
 #[test]
 fn authenticated_caller_retains_cumulative_approval_and_settles_historical_cost() -> TestResult {
     let mut fixture = nonce_fixture(30)?;
@@ -19,7 +22,7 @@ fn authenticated_caller_retains_cumulative_approval_and_settles_historical_cost(
     fixture.caller_executor = Some(executor.clone());
     let ledger = SqliteCallerExecutionLedger::provision(
         &fixture.directory.path().join("executor.db"),
-        executor,
+        executor.clone(),
         4,
     )?;
     let (request, authorization, report) = {
@@ -43,6 +46,7 @@ fn authenticated_caller_retains_cumulative_approval_and_settles_historical_cost(
         assert_eq!(reserved.verdict, Verdict::Allow, "{:?}", reserved.reason);
         assert_state(&fixture, &request, "ready_to_dispatch")?;
         let nonce = reserved.execution_nonce.ok_or("nonce")?;
+        assert_eq!(request.execution_nonce.as_ref(), Some(nonce.as_ref()));
         let connection = rusqlite::Connection::open(fixture.directory.path().join("admission.db"))?;
         let budget_events = || -> TestResult<i64> {
             Ok(
@@ -60,6 +64,13 @@ fn authenticated_caller_retains_cumulative_approval_and_settles_historical_cost(
             before,
             "approved reservation replay must not create another budget event"
         );
+        let invocation = caller_binding::expected_invocation(
+            &runtime.authority,
+            &request,
+            &fixture.policy_hash,
+            &runtime.initial_snapshot,
+            &executor,
+        )?;
         let authorization = match runtime
             .kernel
             .start_caller_execution_with_credentials_blocking(
@@ -78,9 +89,9 @@ fn authenticated_caller_retains_cumulative_approval_and_settles_historical_cost(
         };
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
-            &authorization.authorization.invocation,
-            &key,
+            &runtime.initial_snapshot,
+            &invocation,
+            &caller_binding::executor_signer(&key),
             || {
                 Ok(CallerExecutionReport {
                     output: serde_json::json!({"external": true}),
