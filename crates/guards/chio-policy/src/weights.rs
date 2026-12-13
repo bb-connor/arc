@@ -1,308 +1,262 @@
-//! `policy.weights_card_required` enum for the Chio runtime.
+//! Operator policy for signed model cards at provider bind.
 //!
-//! Declares whether the kernel enforces signed model-card binding at
-//! provider bind. The enum is loaded once at kernel start and consumed by
-//! the binding refusal path in `chio-kernel`.
-//!
-//! # Variants
-//!
-//! - [`WeightsCardRequired::Disabled`] -- default. No model-card check;
-//!   provider bind succeeds without a signed card. Deployments that have
-//!   not yet adopted model-card binding sit on this default.
-//! - [`WeightsCardRequired::Required`] -- provider bind MUST present a
-//!   signed model card whose `weights_hash` matches the loaded weights.
-//!   Any cosign bundle the configured `chio-attest-verify` trust root
-//!   accepts is sufficient.
-//! - [`WeightsCardRequired::RequiredWithPin`] -- like
-//!   [`WeightsCardRequired::Required`], plus the cosign bundle's Fulcio
-//!   certificate identity SAN MUST match the configured `issuer_san_regex`.
-//!   This is the production posture for federated deployments where one
-//!   operator publishes cards consumed across many tenants.
-//!
-//! # Fail-closed loading
-//!
-//! [`WeightsCardConfig::validate`] inspects the parsed config against the
-//! operator's issuer-pin provisioning and rejects invalid combinations at
-//! load time. The invalid combination is
-//! [`WeightsCardRequired::RequiredWithPin`] without an `issuer_san_regex`
-//! configured. It is caught BEFORE any provider bind so a misconfigured
-//! deployment does not brick at first bind.
-//!
-//! `Required` without an `issuer_san_regex` is permitted (any cosign-signed
-//! card the workspace trust root accepts is sufficient). `RequiredWithPin`
-//! without a regex is REJECTED.
-//!
-//! # Wire format
-//!
-//! The enum is serialized as a snake_case string in YAML / JSON for parity
-//! with the other policy enums. Stable textual form:
-//!
-//! - `"disabled"` -- [`WeightsCardRequired::Disabled`]
-//! - `"required"` -- [`WeightsCardRequired::Required`]
-//! - `"required_with_pin"` -- [`WeightsCardRequired::RequiredWithPin`]
+//! The default, `disabled`, requires no card and accepts no publisher pins.
+//! In `required` mode, the operator must list one or more distinct publisher
+//! public keys in `trusted_model_card_keys`. Deserialization checks this
+//! before returning the policy. A card's issuer text grants no authority.
 
-use serde::{Deserialize, Serialize};
+use chio_core::{canonical::JsonObject, crypto::KeySet, PublicKey};
+use serde::{de, Deserialize, Deserializer, Serialize};
 
 /// Whether the kernel enforces signed model-card binding at provider bind.
-///
-/// See module documentation for the full state table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WeightsCardRequired {
-    /// No model-card check. Default for deployments that have not adopted
-    /// model-card binding.
+    /// No model-card check.
+    #[default]
     Disabled,
-    /// Provider bind MUST present a signed model card whose `weights_hash`
-    /// matches the loaded weights. Any cosign bundle the configured
-    /// `chio-attest-verify` trust root accepts is sufficient.
+    /// Require a card signed by a pinned publisher for the loaded weights.
     Required,
-    /// Like [`Self::Required`], plus the cosign bundle's Fulcio cert SAN
-    /// MUST match the configured `issuer_san_regex`.
-    RequiredWithPin,
 }
 
-impl Default for WeightsCardRequired {
-    /// Default is [`WeightsCardRequired::Disabled`] so deployments that
-    /// have not adopted model-card binding keep their existing
-    /// provider-bind behaviour.
-    fn default() -> Self {
-        Self::Disabled
+// Accept only a mode string. An externally tagged enum object must not
+// switch off binding.
+impl<'de> Deserialize<'de> for WeightsCardRequired {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "disabled" => Ok(Self::Disabled),
+            "required" => Ok(Self::Required),
+            other => Err(de::Error::unknown_variant(other, &["disabled", "required"])),
+        }
     }
 }
 
-/// Operator configuration block for `policy.weights_card_required`.
-///
-/// Holds the enum variant plus the optional issuer-pin regex consumed by
-/// the [`WeightsCardRequired::RequiredWithPin`] variant. The regex is
-/// validated at load time (fail-closed contract) and forwarded
-/// verbatim to `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The validated `policy.weights_card_required` block. Both fields stay
+/// private so the mode and its publisher keys change together.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct WeightsCardConfig {
-    /// Enforcement variant.
-    #[serde(default)]
-    pub mode: WeightsCardRequired,
-    /// Cosign Fulcio cert SAN regex pinned by
-    /// [`WeightsCardRequired::RequiredWithPin`]. Forwarded to
-    /// `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-    /// MUST be present when `mode == RequiredWithPin`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issuer_san_regex: Option<String>,
+    mode: WeightsCardRequired,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    trusted_model_card_keys: Vec<PublicKey>,
 }
 
-/// Errors emitted by [`WeightsCardConfig::validate`]. Each variant is a
-/// fail-closed load rejection.
+// YAML can otherwise decode an omitted scalar as an empty map or sequence.
+// Defaults apply to missing fields only.
+fn non_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Option::<T>::deserialize(deserializer)?
+        .ok_or_else(|| de::Error::custom("model-card policy and publisher list cannot be null"))
+}
+
+impl<'de> Deserialize<'de> for WeightsCardConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default)]
+            mode: WeightsCardRequired,
+            #[serde(default, deserialize_with = "non_null")]
+            trusted_model_card_keys: Vec<PublicKey>,
+        }
+
+        // A named policy block must be a mapping. Preserve duplicate fields
+        // for Serde to reject instead of collecting into an intermediate map.
+        let JsonObject(wire) = non_null::<_, JsonObject<Wire>>(deserializer)?;
+        Self::checked(wire.mode, wire.trusted_model_card_keys).map_err(de::Error::custom)
+    }
+}
+
+/// Reasons a model-card configuration cannot be loaded.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WeightsCardLoadError {
-    /// `RequiredWithPin` without an `issuer_san_regex` configured.
-    /// Provider bind would never succeed against this combination because
-    /// the cosign verifier cannot pin an empty regex; rejecting at load
-    /// surfaces the misconfiguration before any bind attempts.
+    /// Required binding has no trusted publisher.
     #[error(
-        "policy.weights_card_required = required_with_pin requires \
-         policy.weights_card_required.issuer_san_regex to be configured"
+        "model_card_trusted_signers_unconfigured policy.weights_card_required.trusted_model_card_keys must be non-empty in required mode"
     )]
-    PinModeWithoutRegex,
-    /// `issuer_san_regex` was configured but does not parse as a valid
-    /// regular expression.
-    #[error("policy.weights_card_required.issuer_san_regex does not parse as a regex: {0}")]
-    InvalidIssuerSanRegex(String),
-    /// Empty string regex. The cosign verifier anchors the regex on both
-    /// ends; an empty regex matches only the empty SAN, which never
-    /// occurs in practice. Reject at load to make the deployment intent
-    /// explicit.
-    #[error(
-        "policy.weights_card_required.issuer_san_regex must be a non-empty regex \
-         (use a permissive pattern like '.*' if no pin is desired -- but prefer mode = required)"
-    )]
-    EmptyIssuerSanRegex,
+    TrustedSignersUnconfigured,
+    /// Each publisher key ID must appear exactly once.
+    #[error("policy.weights_card_required.trusted_model_card_keys repeats a publisher key ID")]
+    DuplicateTrustedSigner,
+    /// Configured keys would be silently ignored without enforcement.
+    #[error("policy.weights_card_required.trusted_model_card_keys requires mode = required")]
+    TrustedSignersWhileDisabled,
 }
 
 impl WeightsCardConfig {
-    /// Build a [`WeightsCardConfig`] in [`WeightsCardRequired::Disabled`]
-    /// mode.
+    /// Disable model-card binding and configure no trusted publishers.
     #[must_use]
     pub fn disabled() -> Self {
-        Self {
-            mode: WeightsCardRequired::Disabled,
-            issuer_san_regex: None,
-        }
+        Self::default()
     }
 
-    /// Build a [`WeightsCardConfig`] in [`WeightsCardRequired::Required`]
-    /// mode.
-    #[must_use]
-    pub fn required() -> Self {
-        Self {
-            mode: WeightsCardRequired::Required,
-            issuer_san_regex: None,
-        }
+    /// Require a signed card from one of the supplied publishers.
+    pub fn required(
+        trusted_model_card_keys: impl IntoIterator<Item = PublicKey>,
+    ) -> Result<Self, WeightsCardLoadError> {
+        Self::checked(
+            WeightsCardRequired::Required,
+            trusted_model_card_keys.into_iter().collect(),
+        )
     }
 
-    /// Build a [`WeightsCardConfig`] in
-    /// [`WeightsCardRequired::RequiredWithPin`] mode pinning a specific
-    /// issuer SAN regex.
-    pub fn required_with_pin(issuer_san_regex: impl Into<String>) -> Self {
-        Self {
-            mode: WeightsCardRequired::RequiredWithPin,
-            issuer_san_regex: Some(issuer_san_regex.into()),
-        }
+    fn checked(
+        mode: WeightsCardRequired,
+        trusted_model_card_keys: Vec<PublicKey>,
+    ) -> Result<Self, WeightsCardLoadError> {
+        let config = Self {
+            mode,
+            trusted_model_card_keys,
+        };
+        config.validate()?;
+        Ok(config)
     }
 
-    /// Validate the loaded config. Fail-closed:
-    ///
-    /// - `RequiredWithPin` without an `issuer_san_regex` is rejected.
-    /// - An empty `issuer_san_regex` is rejected.
-    /// - A non-parsing `issuer_san_regex` is rejected.
+    /// Reject missing or repeated publisher pins and unused trust settings.
     pub fn validate(&self) -> Result<(), WeightsCardLoadError> {
         match self.mode {
-            WeightsCardRequired::Disabled | WeightsCardRequired::Required => {
-                if let Some(regex_src) = &self.issuer_san_regex {
-                    // Optional regex even in non-pin modes still must parse if
-                    // present, otherwise it would silently mislead operators
-                    // who later flip mode to RequiredWithPin.
-                    Self::compile_regex(regex_src)?;
-                }
-                Ok(())
+            WeightsCardRequired::Disabled if self.trusted_model_card_keys.is_empty() => Ok(()),
+            WeightsCardRequired::Disabled => Err(WeightsCardLoadError::TrustedSignersWhileDisabled),
+            WeightsCardRequired::Required if self.trusted_model_card_keys.is_empty() => {
+                Err(WeightsCardLoadError::TrustedSignersUnconfigured)
             }
-            WeightsCardRequired::RequiredWithPin => {
-                let regex_src = self
-                    .issuer_san_regex
-                    .as_deref()
-                    .ok_or(WeightsCardLoadError::PinModeWithoutRegex)?;
-                Self::compile_regex(regex_src)?;
-                Ok(())
+            WeightsCardRequired::Required => {
+                KeySet::from_untrusted_keys(self.trusted_model_card_keys.iter().cloned())
+                    .map(|_| ())
+                    .map_err(|_| WeightsCardLoadError::DuplicateTrustedSigner)
             }
         }
     }
 
-    fn compile_regex(src: &str) -> Result<(), WeightsCardLoadError> {
-        if src.is_empty() {
-            return Err(WeightsCardLoadError::EmptyIssuerSanRegex);
-        }
-        regex::Regex::new(src)
-            .map(|_| ())
-            .map_err(|err| WeightsCardLoadError::InvalidIssuerSanRegex(format!("{err}")))
+    /// The configured enforcement mode.
+    #[must_use]
+    pub fn mode(&self) -> WeightsCardRequired {
+        self.mode
     }
 
-    /// Convenience: true when provider bind MUST verify a model card.
+    /// The operator's trusted publisher keys in configuration order.
+    #[must_use]
+    pub fn trusted_model_card_keys(&self) -> &[PublicKey] {
+        &self.trusted_model_card_keys
+    }
+
+    /// Whether provider bind must verify a signed model card.
     #[must_use]
     pub fn enforces_card_binding(&self) -> bool {
-        matches!(
-            self.mode,
-            WeightsCardRequired::Required | WeightsCardRequired::RequiredWithPin
-        )
+        self.mode == WeightsCardRequired::Required
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chio_core::Keypair;
+
+    fn publisher(seed: u8) -> PublicKey {
+        Keypair::from_seed(&[seed; 32]).public_key()
+    }
 
     #[test]
     fn default_is_disabled() {
         let cfg = WeightsCardConfig::default();
-        assert_eq!(cfg.mode, WeightsCardRequired::Disabled);
-        assert!(cfg.issuer_san_regex.is_none());
+        assert_eq!(cfg.mode(), WeightsCardRequired::Disabled);
+        assert!(cfg.trusted_model_card_keys().is_empty());
         assert!(cfg.validate().is_ok());
         assert!(!cfg.enforces_card_binding());
     }
 
     #[test]
-    fn required_validates_without_pin() {
-        let cfg = WeightsCardConfig::required();
-        assert!(cfg.validate().is_ok());
-        assert!(cfg.enforces_card_binding());
+    fn required_rejects_an_empty_publisher_list() {
+        let error = WeightsCardLoadError::TrustedSignersUnconfigured;
+        assert_eq!(
+            error.to_string().split_whitespace().next(),
+            Some("model_card_trusted_signers_unconfigured")
+        );
+        assert_eq!(WeightsCardConfig::required([]), Err(error));
     }
 
     #[test]
-    fn required_with_pin_without_regex_is_rejected() {
-        let cfg = WeightsCardConfig {
-            mode: WeightsCardRequired::RequiredWithPin,
-            issuer_san_regex: None,
-        };
+    fn repeated_publisher_rejects_the_entire_list() {
         assert_eq!(
-            cfg.validate(),
-            Err(WeightsCardLoadError::PinModeWithoutRegex)
+            WeightsCardConfig::required([publisher(1), publisher(2), publisher(1)]),
+            Err(WeightsCardLoadError::DuplicateTrustedSigner)
         );
     }
 
     #[test]
-    fn required_with_pin_with_empty_regex_is_rejected() {
+    fn disabled_does_not_ignore_publishers() {
         let cfg = WeightsCardConfig {
-            mode: WeightsCardRequired::RequiredWithPin,
-            issuer_san_regex: Some(String::new()),
+            mode: WeightsCardRequired::Disabled,
+            trusted_model_card_keys: vec![publisher(1)],
         };
         assert_eq!(
             cfg.validate(),
-            Err(WeightsCardLoadError::EmptyIssuerSanRegex)
+            Err(WeightsCardLoadError::TrustedSignersWhileDisabled)
         );
     }
 
     #[test]
-    fn required_with_pin_with_invalid_regex_is_rejected() {
-        let cfg = WeightsCardConfig {
-            mode: WeightsCardRequired::RequiredWithPin,
-            issuer_san_regex: Some("[unbalanced".into()),
-        };
-        let err = cfg.validate();
-        assert!(matches!(
-            err,
-            Err(WeightsCardLoadError::InvalidIssuerSanRegex(_))
-        ));
-    }
-
-    #[test]
-    fn required_with_pin_with_valid_regex_is_accepted() {
-        let cfg = WeightsCardConfig::required_with_pin("https://example\\.com/.*");
-        assert!(cfg.validate().is_ok());
+    fn required_preserves_publisher_keys() -> Result<(), WeightsCardLoadError> {
+        let keys = [publisher(1), publisher(2)];
+        let cfg = WeightsCardConfig::required(keys.iter().cloned())?;
+        assert_eq!(cfg.mode(), WeightsCardRequired::Required);
+        assert_eq!(cfg.trusted_model_card_keys(), keys.as_slice());
         assert!(cfg.enforces_card_binding());
+        cfg.validate()
     }
 
     #[test]
-    fn yaml_round_trip_disabled() {
+    fn yaml_round_trip_disabled() -> Result<(), yaml_serde::Error> {
         let cfg = WeightsCardConfig::disabled();
-        let s = match yaml_serde::to_string(&cfg) {
-            Ok(s) => s,
-            Err(e) => panic!("serialize must succeed: {e}"),
-        };
-        let again: WeightsCardConfig = match yaml_serde::from_str(&s) {
-            Ok(c) => c,
-            Err(e) => panic!("deserialize must succeed: {e}"),
-        };
-        assert_eq!(cfg, again);
+        let yaml = yaml_serde::to_string(&cfg)?;
+        assert!(!yaml.contains("trusted_model_card_keys"));
+        assert_eq!(yaml_serde::from_str::<WeightsCardConfig>(&yaml)?, cfg);
+        Ok(())
     }
 
     #[test]
-    fn yaml_round_trip_required_with_pin() {
-        let cfg = WeightsCardConfig::required_with_pin("issuer/.*");
-        let s = match yaml_serde::to_string(&cfg) {
-            Ok(s) => s,
-            Err(e) => panic!("serialize must succeed: {e}"),
-        };
-        let again: WeightsCardConfig = match yaml_serde::from_str(&s) {
-            Ok(c) => c,
-            Err(e) => panic!("deserialize must succeed: {e}"),
-        };
-        assert_eq!(cfg, again);
+    fn json_round_trip_preserves_canonical_keys() -> Result<(), Box<dyn std::error::Error>> {
+        let key = publisher(1);
+        let cfg = WeightsCardConfig::required([key.clone()])?;
+        let wire = serde_json::to_value(&cfg)?;
+        assert_eq!(
+            wire,
+            serde_json::json!({"mode": "required", "trusted_model_card_keys": [key.to_text()]})
+        );
+        assert_eq!(serde_json::from_value::<WeightsCardConfig>(wire)?, cfg);
+        Ok(())
     }
 
     #[test]
-    fn variant_serialization_matches_snake_case() {
-        let mut cfg = WeightsCardConfig {
-            mode: WeightsCardRequired::Required,
-            ..WeightsCardConfig::default()
-        };
-        let s = match yaml_serde::to_string(&cfg.mode) {
-            Ok(s) => s.trim().to_string(),
-            Err(e) => panic!("serialize must succeed: {e}"),
-        };
-        assert_eq!(s, "required");
-        cfg.mode = WeightsCardRequired::RequiredWithPin;
-        let s = match yaml_serde::to_string(&cfg.mode) {
-            Ok(s) => s.trim().to_string(),
-            Err(e) => panic!("serialize must succeed: {e}"),
-        };
-        assert_eq!(s, "required_with_pin");
+    fn variant_serialization_matches_snake_case() -> Result<(), yaml_serde::Error> {
+        for (mode, text) in [
+            (WeightsCardRequired::Disabled, "disabled"),
+            (WeightsCardRequired::Required, "required"),
+        ] {
+            assert_eq!(yaml_serde::to_string(&mode)?.trim(), text);
+            assert_eq!(yaml_serde::from_str::<WeightsCardRequired>(text)?, mode);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn json_requires_an_unambiguous_named_policy_block() {
+        for invalid in [
+            r#"{"mode":"required"}"#,
+            r#"{"mode":"required","trusted_model_card_keys":[]}"#,
+            r#"{"mode":"required","mode":"disabled"}"#,
+            r#"{"mode":{"disabled":null}}"#,
+            r#"{"mode":"disabled","trusted_model_card_keys":[],"trusted_model_card_keys":[]}"#,
+            r#"{"mode":"disabled","issuer_san_regex":null}"#,
+            r#"{"mode":"required_with_pin"}"#,
+            r#"{"mode":"disabled","trusted_model_card_key":[]}"#,
+            r#"["disabled",[]]"#,
+        ] {
+            assert!(
+                serde_json::from_str::<WeightsCardConfig>(invalid).is_err(),
+                "{invalid}"
+            );
+        }
     }
 }
