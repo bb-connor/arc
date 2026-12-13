@@ -1623,6 +1623,21 @@ impl ChioKernel {
         Ok(())
     }
 
+    /// Recheck the original payment deadline after external callbacks, only
+    /// before a new effect. Recording an observed rail result is unconditional
+    /// with respect to this deadline. Local quotes share the kernel clock.
+    pub(in crate::kernel) fn require_live_payment_authority(
+        &self,
+        request: &ToolCallRequest,
+        trusted_now_unix_ms: u64,
+    ) -> Result<u64, KernelError> {
+        let now = self.read_authority_time()?.get().max(trusted_now_unix_ms);
+        if now / 1_000 >= Self::payment_authority_expires_at(request) {
+            return Err(chio_security_types::clock::ClockError::Expired.into());
+        }
+        Ok(now)
+    }
+
     pub(crate) fn authorize_payment_if_needed(
         &self,
         request: &ToolCallRequest,
@@ -1792,18 +1807,30 @@ impl ChioKernel {
         };
         if let (Some(admission), Some(journal)) = (durable_admission, durable_journal.as_ref()) {
             let _begin_fence = require_payment_custody()?;
-            durable_journal = Some(self.begin_durable_payment_authorization_attempt(
-                admission,
-                journal,
-                trusted_now_unix_ms,
-            )?);
+            // Preserve the journal's existing uncertain-attempt error. Only
+            // NotStarted can lead to a new authorization attempt.
+            let begin_at = if journal.authorization_attempt
+                == Some(crate::payment::PaymentAuthorizationAttempt::NotStarted)
+            {
+                self.require_live_payment_authority(request, trusted_now_unix_ms)
+                    .map_err(|error| PaymentError::RailError(error.to_string()))?
+            } else {
+                trusted_now_unix_ms
+            };
+            durable_journal = Some(
+                self.begin_durable_payment_authorization_attempt(admission, journal, begin_at)?,
+            );
         }
         // The journal callback may have crossed an authorization deadline.
         // Keep this grant through the rail call and record any paid or
         // uncertain outcome before considering subsequent authorization.
         let _authorize_fence = require_payment_custody()?;
-        let authorization = run_payment_adapter_operation("authorize", || {
-            adapter.authorize(&authorization_request)
+        let (authorization, authorize_at) = run_payment_adapter_operation("authorize", || {
+            // Check after any runtime handoff, immediately before rail entry.
+            let authorize_at = self
+                .require_live_payment_authority(request, trusted_now_unix_ms)
+                .map_err(|error| PaymentError::RailError(error.to_string()))?;
+            Ok((adapter.authorize(&authorization_request)?, authorize_at))
         })?;
         validate_payment_adapter_identifier(&authorization.authorization_id, "authorization_id")?;
         if let (Some(admission), Some(journal)) = (durable_admission, durable_journal.as_ref()) {
@@ -1825,12 +1852,7 @@ impl ChioKernel {
                 }
             };
             let advanced = self
-                .advance_durable_payment_journal(
-                    admission,
-                    journal,
-                    &transition,
-                    trusted_now_unix_ms,
-                )
+                .advance_durable_payment_journal(admission, journal, &transition, authorize_at)
                 .map_err(|error| PaymentError::RailError(error.to_string()))?;
             if advanced.authorization_id.as_deref() != Some(&authorization.authorization_id) {
                 return Err(PaymentError::RailError(
@@ -1923,6 +1945,11 @@ impl ChioKernel {
         })?;
         // Authorization can cross a key retirement or vote deadline.
         // Preserve the held rail reference for cleanup if capture is refused.
+        let deny_held = |error, authorization| ReservedPrepaymentFailure::Denied {
+            error,
+            ambiguity: None,
+            held: Some(Box::new(authorization)),
+        };
         let _capture_fence =
             match ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)
                 .and_then(|evidence| {
@@ -1934,23 +1961,25 @@ impl ChioKernel {
                     )
                 }) {
                 Ok(fence) => fence,
-                Err(error) => {
-                    return Err(ReservedPrepaymentFailure::Denied {
-                        error,
-                        ambiguity: None,
-                        held: Some(Box::new(authorization)),
-                    })
-                }
+                Err(error) => return Err(deny_held(error, authorization)),
             };
         let result = match run_payment_adapter_operation("capture", || {
-            adapter.capture(
-                &authorization.authorization_id,
-                amount_units,
-                &currency,
-                &request.request_id,
-            )
+            // Keep a definite pre-call denial distinct from an uncertain
+            // capture. Never reclassify a rail result after observing it.
+            if let Err(error) = self.require_live_payment_authority(request, trusted_now_unix_ms) {
+                return Ok(Err(error));
+            }
+            adapter
+                .capture(
+                    &authorization.authorization_id,
+                    amount_units,
+                    &currency,
+                    &request.request_id,
+                )
+                .map(Ok)
         }) {
-            Ok(result) => result,
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => return Err(deny_held(error, authorization)),
             Err(error) => {
                 return Err(ReservedPrepaymentFailure::CaptureOutcomeUnknown(
                     ReservedCaptureFailure {

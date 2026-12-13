@@ -215,6 +215,13 @@ impl ChioKernel {
             }
             _ => admitted,
         };
+        // An issuer or voter lookup can span a deadline. Historical checks
+        // retain their original observation, including a missing live gate.
+        if let (AdmissionAuthorityUse::Fresh, Some(floor)) = (usage, live_at_ms) {
+            let now = self.refresh_admission_trusted_time(floor)?;
+            require_live(&physical, now)?;
+            require_live(&submitted, now)?;
+        }
         Ok((authority, physical))
     }
 
@@ -232,7 +239,10 @@ impl ChioKernel {
             let usage = AdmissionAuthorityUse::Fresh;
             let authority = self.original_threshold_authority(operation, usage)?;
             let retained = authenticated_reserved_set(&authority, operation, usage)?;
-            require_live(&retained, now_ms)?;
+            // Resolution and signature verification can invoke providers.
+            // Refresh both direct nonce and vote time after the last lookup.
+            nonce_time = self.refresh_admission_trusted_time(now_ms)?;
+            require_live(&retained, nonce_time)?;
             if authority.route() == OriginalThresholdRoute::CumulativeParked {
                 if operation.budget_hold_id().is_none() {
                     return Err(mismatch());

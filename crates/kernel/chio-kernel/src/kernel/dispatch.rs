@@ -1013,6 +1013,7 @@ impl ChioKernel {
                 admission,
                 self.refresh_admission_trusted_time(now_unix_ms)?,
             )?;
+            let now_unix_ms = self.require_live_payment_authority(request, now_unix_ms)?;
             self.claim_finding_pool_delivery(
                 purchase,
                 tenant,
@@ -1039,6 +1040,8 @@ impl ChioKernel {
                     let _threshold_fence = self
                         .refresh_admission_trusted_time(now_unix_ms)
                         .and_then(|now| self.check_threshold_dispatch(admission, now))
+                        .map_err(|_| PoolBindingConflict)?;
+                    self.require_live_payment_authority(request, now_unix_ms)
                         .map_err(|_| PoolBindingConflict)?;
                     Ok(())
                 },
