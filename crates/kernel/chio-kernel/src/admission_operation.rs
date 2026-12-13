@@ -24,6 +24,7 @@ mod native_nonce_preflight;
 mod native_output_join;
 mod native_security_binding;
 mod nonce_preflight;
+mod original_authority;
 mod projection;
 pub mod recovery;
 mod remote_projection;
@@ -72,6 +73,10 @@ pub use native_security_binding::NativeSecurityAuthorityBindingV1;
 pub use nonce_preflight::{
     AdmissionNoncePreflightHoldDisposition, AdmissionNoncePreflightIdentityV1,
     AdmissionNoncePreflightRecoveryV1, NONCE_PREFLIGHT_BUDGET_PREFIX,
+};
+pub use original_authority::{
+    AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
+    UnavailableOriginalAdmissionAuthorities,
 };
 pub use projection::*;
 pub use recovery::*;
