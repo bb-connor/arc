@@ -1,0 +1,14 @@
+schema = "chio.pq_cutover_frontier.v1"
+
+# One [[crate]] row per workspace package the cutover has finished.
+# A wave card adds its crates in the pull request that makes them green.
+# Rows are sorted by name. Nobody removes a row.
+
+[[crate]]
+name = "chio-lms"
+wave = "c1"
+commands = [
+    "cargo test -p chio-lms",
+    "cargo test -p chio-lms --no-default-features",
+    "cargo clippy -p chio-lms --all-targets -- -D warnings",
+]
