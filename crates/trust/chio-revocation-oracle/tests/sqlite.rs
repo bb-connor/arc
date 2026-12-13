@@ -162,6 +162,10 @@ fn epoch_root_reports_a_store_failure_instead_of_a_cached_root() -> TestResult {
     assert!(door.epoch_root().is_err());
     assert!(RevocationOracle::contains(&door, &key("passport-b", 1)));
     assert!(matches!(
+        SqliteRevocationOracle::open_read_only(&path),
+        Err(SqliteRevocationOracleError::CorruptRecord(_))
+    ));
+    assert!(matches!(
         SqliteRevocationOracle::open(&path).err(),
         Some(SqliteRevocationOracleError::CorruptRecord(_))
     ));
@@ -510,6 +514,11 @@ fn a_reopen_of_the_prior_catalog_shape_is_refused_and_leaves_it_unchanged() -> T
     let before = catalog_and_leaves(&path)?;
 
     assert!(matches!(
+        SqliteRevocationOracle::open_read_only(&path),
+        Err(SqliteRevocationOracleError::CatalogMismatch)
+    ));
+    assert_eq!(catalog_and_leaves(&path)?, before);
+    assert!(matches!(
         SqliteRevocationOracle::open(&path),
         Err(SqliteRevocationOracleError::CatalogMismatch)
     ));
@@ -554,5 +563,55 @@ fn a_snapshot_answers_root_and_membership_from_one_committed_state() -> TestResu
     assert!(!snapshot.contains(&credential_revocation_key(&"ab".repeat(32))));
     assert_eq!(snapshot.epoch_root()?, first);
     assert_eq!(reader.snapshot()?.epoch_root()?, second);
+    Ok(())
+}
+
+#[test]
+fn read_only_never_creates_or_stamps_a_database() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("absent.sqlite3");
+    assert!(SqliteRevocationOracle::open_read_only(&path).is_err());
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+
+    std::fs::File::create(&path)?;
+    assert!(matches!(
+        SqliteRevocationOracle::open_read_only(&path),
+        Err(SqliteRevocationOracleError::UnstampedDatabase)
+    ));
+    assert_eq!(path.metadata()?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn read_only_replays_during_a_write_and_refuses_mutations() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("oracle.sqlite3");
+    let writer = SqliteRevocationOracle::open(&path)?;
+    let first = writer.revoke(key("first", 1), 10)?;
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("BEGIN IMMEDIATE; DELETE FROM chio_revocation_oracle_leaves;")?;
+    let reader = SqliteRevocationOracle::open_read_only(&path)?;
+    assert_eq!(reader.current_epoch_root()?, first);
+    assert!(reader.is_revoked(&key("first", 1))?);
+    db.execute_batch("ROLLBACK")?;
+
+    reader.read(|connection| {
+        assert!(connection.is_readonly(rusqlite::MAIN_DB)?);
+        let result = connection.execute("DELETE FROM chio_revocation_oracle_leaves", []);
+        assert!(matches!(result, Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ReadOnly)));
+        Ok(())
+    })?;
+    let mut invoked = false;
+    assert!(reader
+        .transact(20, |_| {
+            invoked = true;
+            Ok(())
+        })
+        .is_err());
+    assert!(!invoked);
+    assert!(reader.revoke(key("second", 2), 20).is_err());
+    assert_eq!(writer.current_epoch_root()?, first);
+    let second = writer.revoke(key("second", 2), 20)?;
+    assert_eq!(reader.current_epoch_root()?, second);
     Ok(())
 }
