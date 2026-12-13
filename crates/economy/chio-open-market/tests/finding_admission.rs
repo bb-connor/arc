@@ -3,15 +3,14 @@
 //! `bid_with_finding_admission` delegating to the REAL marketplace
 //! `bid()` path for a `finding:<finding_id>` scoped listing.
 //!
-//! Fixtures use deterministic seeds mirroring the builders in
-//! `chio-finding/tests/market_families.rs`; the fiscal resolver is
-//! assembled from the checked-in chio-fiscal fixtures exactly like
-//! `chio-market/tests/insurance_flow.rs`.
+//! Distinct enrolled Subject, Capability, FindingPool, GovernanceAuthority
+//! and OperatorConfig keys model the market. The fiscal resolver verifies
+//! an in-memory genesis charter, runtime readiness and continuity checkpoint.
 
-use chio_core_types::crypto::sha256_hex;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
-    compute_terms_id, sign_finding, signed_envelope_sha256, Finding, FindingAdmission,
+    compute_terms_id, sign_finding, verify_finding, Finding, FindingAdmission,
     FindingAuthorityKeyPolicy, FindingBackingRequirement, FindingBondBacking, FindingBondClass,
     FindingChallengeBondLimit, FindingCollateralVault, FindingDescriptor, FindingError,
     FindingEvidenceClass, FindingFeeEvent, FindingFeeTerminalBinding, FindingGuaranteeClass,
@@ -22,17 +21,21 @@ use chio_finding::{
     FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
 };
 use chio_fiscal::{
-    FiscalActivationHistory, FiscalAuthorityState, FiscalBootstrapState, FiscalCharterRegistry,
-    FiscalContinuitySnapshot, FiscalGenesisPolicy, FiscalResolver, FiscalRuntimeAdapter,
-    FiscalRuntimeAdapterRegistry, SignedFiscalCharter, SignedFiscalContinuityCheckpoint,
-    SignedFiscalRuntimeReadiness, VerifiedFiscalCharter, VerifiedFiscalContinuityCheckpoint,
-    VerifiedFiscalRuntimeReadiness, FISCAL_RUNTIME_ADAPTER_COUNT,
+    FiscalActivationHistory, FiscalAuthorityState, FiscalBootstrapState, FiscalCharterBuilder,
+    FiscalCharterRegistry, FiscalContinuityCheckpointBuilder, FiscalContinuitySnapshot,
+    FiscalDomain, FiscalDomainState, FiscalEnrollment, FiscalGenesisPolicy, FiscalResolver,
+    FiscalRuntimeAdapter, FiscalRuntimeAdapterRegistry, FiscalRuntimeReadinessBuilder,
+    VerifiedFiscalCharter, VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
+    FISCAL_RUNTIME_ADAPTER_COUNT,
 };
-use chio_open_market::canonical_json_bytes;
 use chio_open_market::{
-    bidding::{BidMintContext, BidRequest, RequestedScope, SignedBidRequest, BID_REQUEST_SCHEMA},
+    bidding::{
+        BidMintContext, BidRequest, BiddingError, RequestedScope, ReservationReceipt,
+        SellerCapabilityBinding, SignedBidRequest, SignedReservationReceipt,
+        VerifiedReservationReceipt, BID_REQUEST_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
+    },
     capability::scope::MonetaryAmount,
-    crypto::{Keypair, PublicKey},
+    crypto::{AuthorityRole, DisjointRoleKeys, KeyId, KeySet, Keypair, RoleSigner},
     evaluation::OpenMarketPenaltyEvaluation,
     evidence::{OpenMarketFinding, OpenMarketFindingCode},
     fee_schedule::{
@@ -47,7 +50,6 @@ use chio_open_market::{
         FindingAllocationStatus, FindingConstituentExpiryBounds, FindingFeeScheduleGate,
         VerifiedFindingPurchaseAsk,
     },
-    fiscal_adapter::signed_fee_schedule_digest,
     listing::{
         GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
         GenericListingCompatibilityReference, GenericListingFreshnessState,
@@ -57,8 +59,10 @@ use chio_open_market::{
         GENERIC_LISTING_ARTIFACT_SCHEMA, LISTING_PRICING_HINT_SCHEMA,
     },
     penalty::{OpenMarketPenaltyAction, OpenMarketPenaltyEffectiveState, OpenMarketPenaltyState},
+    OpenMarketAuthority,
 };
 use chio_test_support::prelude::*;
+use std::sync::{Arc, LazyLock};
 
 const VENUE_ID: &str = "venue-wedge";
 const FINDING_SERVER_ID: &str = "finding-server.seller.example";
@@ -79,12 +83,73 @@ fn hex64(fill: char) -> String {
     std::iter::repeat_n(fill, 64).collect()
 }
 
-fn finding_artifact_sha256(finding: &Finding) -> String {
-    sha256_hex(&canonical_json_bytes(finding).test_expect("canonical finding"))
-}
-
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
+}
+
+fn id(seed: u8) -> KeyId {
+    keypair(seed).public_key().id()
+}
+
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn subject(key: &Keypair) -> RoleSigner {
+    signer(AuthorityRole::Subject, key)
+}
+
+fn market_keys() -> &'static DisjointRoleKeys {
+    static KEYS: LazyLock<DisjointRoleKeys> = LazyLock::new(|| {
+        use AuthorityRole::{
+            Capability, FindingPool, GovernanceAuthority, OperatorConfig, Subject,
+        };
+        DisjointRoleKeys::from_pins(
+            [
+                (Subject, 2),  // seller
+                (Subject, 4),  // collateral authority
+                (Subject, 6),  // admission venue
+                (Subject, 11), // finding issuer
+                (Subject, 16), // purchase record authority
+                (Subject, 17), // failed delivery authority
+                (Subject, 21), // listing and pricing
+                (Subject, 31), // buyer
+                (OperatorConfig, 22),
+                (OperatorConfig, 25), // enrolled but not selected for this market
+                (Capability, 23),
+                (GovernanceAuthority, 24),
+                (FindingPool, 41),
+                (FindingPool, 42), // independent reservation issuer for substitution tests
+            ]
+            .map(|(role, seed)| (role, keypair(seed).public_key())),
+        )
+        .test_expect("enroll independent market roles")
+    });
+    &KEYS
+}
+
+fn market_authority() -> OpenMarketAuthority<'static> {
+    let governance = id(24);
+    OpenMarketAuthority {
+        keys: market_keys(),
+        listing: id(21),
+        activation: governance,
+        charter: governance,
+        case: governance,
+        fee_schedule: id(22),
+        penalty: governance,
+        prior_penalty: None,
+    }
+}
+
+fn finding_artifact_ref(finding: &Finding) -> SignedBodyRef {
+    verify_finding(finding, &id(11), market_keys()).test_expect("verify finding before binding")
+}
+
+// A reference supplied without its artifact, or an intentionally different
+// reference used to exercise a mismatch.
+fn reference(fill: char) -> SignedBodyRef {
+    SignedBodyRef::from_hex(&hex64(fill)).test_expect("fixed statement reference")
 }
 
 fn usd(units: u64) -> MonetaryAmount {
@@ -97,7 +162,7 @@ fn usd(units: u64) -> MonetaryAmount {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key(),
+        key: id(seed),
         key_epoch: 1,
         valid_from: ADMISSION_ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -106,26 +171,61 @@ fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     }
 }
 
-/// Fallback-mode fiscal resolver built from the checked-in chio-fiscal
-/// fixtures (`chio-market/tests/insurance_flow.rs` precedent). The
-/// open-market domain has never been activated there, so
-/// `authorize_fiscal_open_market_fee_schedule` verifies the signed
-/// schedule against the trusted local operator signers.
+/// No domain has been activated. The fiscal resolver must authorize the
+/// fallback through the market's pinned OperatorConfig key.
 fn with_fiscal<T>(run: impl FnOnce(&FiscalResolver<'_>) -> T) -> T {
-    let fixture = |name: &str| {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../../spec/schemas/chio-fiscal/v1/fixtures/{name}.positive.json"
-        ));
-        std::fs::read(path).test_expect("read fiscal fixture")
+    let domains = [
+        FiscalDomain::TierLimits,
+        FiscalDomain::MarketplaceDiscountPerHundred,
+        FiscalDomain::DecisionPremiumBasisPoints,
+        FiscalDomain::InsurancePremiumSchedule,
+        FiscalDomain::OpenMarketFeeAndBondSchedule,
+    ];
+    let fiscal_keys = Arc::new(
+        DisjointRoleKeys::from_pins(
+            [51, 52, 58, 59].map(|seed| (AuthorityRole::Subject, keypair(seed).public_key())),
+        )
+        .test_expect("enroll fiscal signers"),
+    );
+    let genesis = || FiscalCharterBuilder {
+        governing_operator_id: "operator.example".to_owned(),
+        governed_domains: domains.to_vec(),
+        signer_keys: vec![id(51), id(52)],
+        approval_threshold: 2,
+        timelock_seconds: 10,
+        proposal_ttl_seconds: 100,
+        approval_ttl_seconds: 50,
+        issued_at: 10,
+        expires_at: 1_000,
+        issued_by: "operator.example".to_owned(),
+        issuer_key_id: id(59),
+        sequence: 1,
+        predecessor_charter_ref: None,
     };
-    let policy: FiscalGenesisPolicy =
-        serde_json::from_slice(&fixture("genesis-policy")).test_expect("genesis policy");
+    let bootstrap = subject(&keypair(59));
+    let anchor = subject(&keypair(58));
+    let charter_pin = genesis()
+        .sign(&bootstrap)
+        .test_expect("provision charter")
+        .body_ref()
+        .test_expect("charter pin");
+    let enrollment = FiscalEnrollment::new(fiscal_keys.clone(), [charter_pin]);
     let charter = VerifiedFiscalCharter::verify(
-        serde_json::from_slice::<SignedFiscalCharter>(&fixture("charter")).test_expect("charter"),
+        genesis().sign(&bootstrap).test_expect("sign charter"),
+        &enrollment,
     )
-    .test_expect("verified charter");
-    let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()])
-        .test_expect("fiscal charter registry");
+    .test_expect("verified fiscal charter");
+    let policy = FiscalGenesisPolicy::new(
+        "operator.example".to_owned(),
+        &charter,
+        id(59),
+        "fiscal-anchor".to_owned(),
+        "fiscal-main".to_owned(),
+        1,
+        id(58),
+        [("USD".to_owned(), [100, 200, 300, 400])].into(),
+    )
+    .test_expect("fiscal genesis policy");
     let registry = FiscalRuntimeAdapterRegistry::new(
         "build-1".to_owned(),
         "chio.fiscal.runtime.v1".to_owned(),
@@ -138,17 +238,37 @@ fn with_fiscal<T>(run: impl FnOnce(&FiscalResolver<'_>) -> T) -> T {
     )
     .test_expect("runtime registry");
     let readiness = VerifiedFiscalRuntimeReadiness::verify(
-        serde_json::from_slice::<SignedFiscalRuntimeReadiness>(&fixture("consumer-readiness"))
-            .test_expect("consumer readiness"),
+        FiscalRuntimeReadinessBuilder {
+            readiness_sequence: 1,
+            runtime_registry: registry.clone(),
+            attested_at: 55,
+        }
+        .sign(&policy, &anchor)
+        .test_expect("sign readiness"),
         &policy,
         registry,
+        fiscal_keys.as_ref(),
     )
     .test_expect("verified consumer readiness");
+    let charters =
+        FiscalCharterRegistry::new(vec![charter.clone()]).test_expect("fiscal charter registry");
     let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
-        serde_json::from_slice::<SignedFiscalContinuityCheckpoint>(&fixture(
-            "continuity-checkpoint",
-        ))
-        .test_expect("continuity checkpoint"),
+        FiscalContinuityCheckpointBuilder {
+            continuity_sequence: 0,
+            previous_checkpoint_ref: None,
+            pinned_charter_id: charter.body().charter_id.clone(),
+            pinned_charter_ref: charter.body_ref(),
+            pinned_charter_sequence: charter.body().sequence,
+            runtime_readiness_ref: readiness.body_ref(),
+            domains: domains
+                .into_iter()
+                .map(FiscalDomainState::never_activated)
+                .collect(),
+            trusted_clock_high_water: 55,
+            staged_transition: None,
+        }
+        .sign(&policy, &anchor)
+        .test_expect("sign fiscal checkpoint"),
         &policy,
         &charters,
     )
@@ -196,13 +316,13 @@ fn sealed_finding() -> Finding {
         status_feed_ref: "finding-status-feed-01".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: issuer.public_key().id(),
         issued_at: ADMISSION_ISSUED_AT,
         expires_at: CONSTITUENT_EXPIRES_AT,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding).test_expect("finding id");
-    sign_finding(finding, &issuer).test_expect("sign finding")
+    sign_finding(finding, &subject(&issuer)).test_expect("sign finding")
 }
 
 fn signed_schedule(
@@ -243,7 +363,8 @@ fn signed_schedule(
         ADMISSION_ISSUED_AT,
     )
     .test_expect("build fee schedule");
-    SignedOpenMarketFeeSchedule::sign(artifact, operator).test_expect("sign fee schedule")
+    SignedOpenMarketFeeSchedule::sign(artifact, &signer(AuthorityRole::OperatorConfig, operator))
+        .test_expect("sign fee schedule")
 }
 
 fn signed_terms(seller: &Keypair, finding: &Finding, expires_at: u64) -> SignedFindingMarketTerms {
@@ -251,9 +372,9 @@ fn signed_terms(seller: &Keypair, finding: &Finding, expires_at: u64) -> SignedF
         schema: FINDING_MARKET_TERMS_SCHEMA_V1.to_string(),
         terms_id: String::new(),
         finding_id: finding.finding_id.clone(),
-        finding_artifact_sha256: finding_artifact_sha256(finding),
+        finding_artifact_ref: finding_artifact_ref(finding),
         listing_id: FINDING_LISTING_ID.to_string(),
-        seller: seller.public_key(),
+        seller: seller.public_key().id(),
         backing_requirement: FindingBackingRequirement {
             base_finding_stake: usd(STAKE_UNITS),
             maximum_sale_exposure: usd(EXPOSURE_UNITS),
@@ -265,7 +386,7 @@ fn signed_terms(seller: &Keypair, finding: &Finding, expires_at: u64) -> SignedF
         audit_epoch_length_secs: 2_592_000,
         audit_eligible: true,
         decision_rule_refs: vec!["decision/replay-v1".to_string()],
-        verifier_profile_envelope_sha256: hex64('3'),
+        verifier_profile_ref: reference('3'),
         challenge_bond_limits: vec![FindingChallengeBondLimit {
             guarantee_class: FindingGuaranteeClass::DeterministicReplay,
             min_bond: usd(10),
@@ -276,7 +397,7 @@ fn signed_terms(seller: &Keypair, finding: &Finding, expires_at: u64) -> SignedF
         expires_at,
     };
     terms.terms_id = compute_terms_id(&terms).test_expect("terms id");
-    SignedFindingMarketTerms::sign(terms, seller).test_expect("sign terms")
+    SignedFindingMarketTerms::sign(terms, &subject(seller)).test_expect("sign terms")
 }
 
 fn signed_authorization(
@@ -297,10 +418,10 @@ fn signed_authorization_at(
         schema: FINDING_SELLER_AUTHORIZATION_SCHEMA_V1.to_string(),
         authorization_id: String::new(),
         finding_id: finding.finding_id.clone(),
-        finding_artifact_sha256: finding_artifact_sha256(finding),
+        finding_artifact_ref: finding_artifact_ref(finding),
         listing_id: FINDING_LISTING_ID.to_string(),
-        issuer: issuer.public_key(),
-        seller: seller.public_key(),
+        issuer: issuer.public_key().id(),
+        seller: seller.public_key().id(),
         provider_server_id: FINDING_SERVER_ID.to_string(),
         provider_tool: "read_finding".to_string(),
         payee: FindingPayee::Beneficiary {
@@ -313,7 +434,7 @@ fn signed_authorization_at(
     };
     authorization.authorization_id =
         compute_authorization_id(&authorization).test_expect("authorization id");
-    SignedFindingSellerAuthorization::sign(authorization, issuer)
+    SignedFindingSellerAuthorization::sign(authorization, &subject(issuer))
         .test_expect("sign seller authorization")
 }
 
@@ -321,18 +442,18 @@ fn signed_backing(
     collateral: &Keypair,
     seller: &Keypair,
     finding: &Finding,
-    authorization_envelope_sha256: &str,
-    fee_schedule_envelope_sha256: &str,
-    terms_envelope_sha256: &str,
+    authorization_ref: &SignedBodyRef,
+    fee_schedule_ref: &SignedBodyRef,
+    terms_ref: &SignedBodyRef,
 ) -> SignedFindingBondBacking {
     signed_backing_committing(
         collateral,
         seller,
         finding,
-        authorization_envelope_sha256,
-        fee_schedule_envelope_sha256,
+        authorization_ref,
+        fee_schedule_ref,
         LOCKED_UNITS,
-        terms_envelope_sha256,
+        terms_ref,
     )
 }
 
@@ -340,23 +461,23 @@ fn signed_backing_committing(
     collateral: &Keypair,
     seller: &Keypair,
     finding: &Finding,
-    authorization_envelope_sha256: &str,
-    fee_schedule_envelope_sha256: &str,
+    authorization_ref: &SignedBodyRef,
+    fee_schedule_ref: &SignedBodyRef,
     locked_units: u64,
-    terms_envelope_sha256: &str,
+    terms_ref: &SignedBodyRef,
 ) -> SignedFindingBondBacking {
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_string(),
         allocation_id: String::new(),
-        collateral_authority: collateral.public_key(),
-        seller: seller.public_key(),
-        authorization_envelope_sha256: authorization_envelope_sha256.to_string(),
+        collateral_authority: collateral.public_key().id(),
+        seller: seller.public_key().id(),
+        authorization_ref: *authorization_ref,
         finding_id: finding.finding_id.clone(),
         listing_id: FINDING_LISTING_ID.to_string(),
-        terms_envelope_sha256: terms_envelope_sha256.to_string(),
-        profile_envelope_sha256: hex64('3'),
+        terms_ref: *terms_ref,
+        profile_ref: reference('3'),
         fee_requirement_sha256: hex64('4'),
-        fee_schedule_envelope_sha256: fee_schedule_envelope_sha256.to_string(),
+        fee_schedule_ref: *fee_schedule_ref,
         bond_class: FindingBondClass::Listing,
         locked_amount: usd(locked_units),
         maximum_sale_exposure: usd(EXPOSURE_UNITS),
@@ -372,17 +493,17 @@ fn signed_backing_committing(
         expires_at: WINDOW_EXPIRES_AT,
     };
     backing.allocation_id = compute_allocation_id(&backing).test_expect("allocation id");
-    SignedFindingBondBacking::sign(backing, collateral).test_expect("sign backing")
+    SignedFindingBondBacking::sign(backing, &subject(collateral)).test_expect("sign backing")
 }
 
 struct AdmissionBindings {
-    seller_authorization_envelope_sha256: String,
-    listing_envelope_sha256: String,
-    pricing_hint_envelope_sha256: String,
-    terms_envelope_sha256: String,
-    backing_envelope_sha256: String,
+    seller_authorization_ref: SignedBodyRef,
+    listing_ref: SignedBodyRef,
+    pricing_hint_ref: SignedBodyRef,
+    terms_ref: SignedBodyRef,
+    backing_ref: SignedBodyRef,
     backing_allocation_id: String,
-    fee_schedule_envelope_sha256: String,
+    fee_schedule_ref: SignedBodyRef,
     issued_at: u64,
     expires_at: u64,
 }
@@ -395,30 +516,30 @@ fn signed_admission(
     let mut admission = FindingAdmission {
         schema: FINDING_ADMISSION_SCHEMA_V1.to_string(),
         admission_id: String::new(),
-        venue: venue.public_key(),
+        venue: venue.public_key().id(),
         venue_id: VENUE_ID.to_string(),
         finding_id: finding.finding_id.clone(),
-        finding_artifact_sha256: finding_artifact_sha256(finding),
-        seller_authorization_envelope_sha256: bindings.seller_authorization_envelope_sha256.clone(),
+        finding_artifact_ref: finding_artifact_ref(finding),
+        seller_authorization_ref: bindings.seller_authorization_ref,
         listing_id: FINDING_LISTING_ID.to_string(),
-        listing_envelope_sha256: bindings.listing_envelope_sha256.clone(),
+        listing_ref: bindings.listing_ref,
         server_id: FINDING_SERVER_ID.to_string(),
         metadata_url: format!(
             "https://registry.seller.example/finding/{}",
             finding.finding_id
         ),
-        pricing_hint_envelope_sha256: bindings.pricing_hint_envelope_sha256.clone(),
+        pricing_hint_ref: bindings.pricing_hint_ref,
         capability_scope: format!("finding:{}", finding.finding_id),
         publisher_operator_id: "seller-operator".to_string(),
         payee_destination: "rail:venue-ledger:seller-42".to_string(),
-        fee_schedule_envelope_sha256: bindings.fee_schedule_envelope_sha256.to_string(),
+        fee_schedule_ref: bindings.fee_schedule_ref,
         verifier_report_id: hex64('7'),
-        verifier_report_envelope_sha256: hex64('8'),
-        terms_envelope_sha256: bindings.terms_envelope_sha256.to_string(),
-        profile_envelope_sha256: hex64('3'),
+        verifier_report_ref: reference('8'),
+        terms_ref: bindings.terms_ref,
+        profile_ref: reference('3'),
         fee_terminals: vec![
             FindingFeeTerminalBinding {
-                fee_schedule_envelope_sha256: bindings.fee_schedule_envelope_sha256.to_string(),
+                fee_schedule_ref: bindings.fee_schedule_ref,
                 event: FindingFeeEvent::Publication,
                 payer: "seller-42".to_string(),
                 amount: usd(5),
@@ -428,7 +549,7 @@ fn signed_admission(
                 observation_sha256: hex64('a'),
             },
             FindingFeeTerminalBinding {
-                fee_schedule_envelope_sha256: bindings.fee_schedule_envelope_sha256.to_string(),
+                fee_schedule_ref: bindings.fee_schedule_ref,
                 event: FindingFeeEvent::ParticipationEpoch { epoch_index: 0 },
                 payer: "seller-42".to_string(),
                 amount: usd(3),
@@ -439,7 +560,7 @@ fn signed_admission(
             },
         ],
         backing_allocation_id: bindings.backing_allocation_id.to_string(),
-        backing_envelope_sha256: bindings.backing_envelope_sha256.to_string(),
+        backing_ref: bindings.backing_ref,
         audit_pool: FindingPoolBinding {
             principal_id: "pool:audit".to_string(),
             rail_destination: "rail:venue-ledger:audit-pool".to_string(),
@@ -454,13 +575,14 @@ fn signed_admission(
         },
         community_fund_destination: "0xcccccccccccccccccccccccccccccccccccccccc".to_string(),
         status_feed_operator_ref: "status-feed/venue-wedge".to_string(),
+        reservation_authority: key_policy(41, "reservation"),
         purchase_authority: key_policy(16, "purchase"),
         failed_delivery_authority: key_policy(17, "failed-delivery"),
         issued_at: bindings.issued_at,
         expires_at: bindings.expires_at,
     };
     admission.admission_id = compute_admission_id(&admission).test_expect("admission id");
-    SignedFindingAdmission::sign(admission, venue).test_expect("sign admission")
+    SignedFindingAdmission::sign(admission, &subject(venue)).test_expect("sign admission")
 }
 
 /// The full artifact web behind one admitted finding listing.
@@ -468,20 +590,24 @@ struct Web {
     operator: Keypair,
     venue: Keypair,
     seller: Keypair,
-    venue_key: PublicKey,
-    collateral_key: PublicKey,
-    trusted_signers: Vec<PublicKey>,
+    venue_key: KeyId,
+    collateral_key: KeyId,
+    finding_issuer: KeyId,
+    authority: OpenMarketAuthority<'static>,
+    capability: RoleSigner,
+    seller_capability: SellerCapabilityBinding,
+    side_keys: KeySet,
     finding: Finding,
     schedule: SignedOpenMarketFeeSchedule,
-    schedule_sha256: String,
+    schedule_ref: SignedBodyRef,
     authorization: SignedFindingSellerAuthorization,
-    authorization_sha256: String,
+    authorization_ref: SignedBodyRef,
     terms: SignedFindingMarketTerms,
-    terms_sha256: String,
+    terms_ref: SignedBodyRef,
     backing: SignedFindingBondBacking,
-    backing_sha256: String,
-    listing_sha256: String,
-    hint_sha256: String,
+    backing_ref: SignedBodyRef,
+    listing_ref: SignedBodyRef,
+    hint_ref: SignedBodyRef,
     admission: SignedFindingAdmission,
 }
 
@@ -492,66 +618,81 @@ fn web_with_schedule(requirement_units: u64, slashable: bool, currency: &str) ->
     let collateral = keypair(4);
     let finding = sealed_finding();
     let issuer = keypair(11);
-    let schedule = signed_schedule(&operator, requirement_units, slashable, currency);
-    let schedule_sha256 = signed_fee_schedule_digest(&schedule).test_expect("schedule digest");
+    let schedule = signed_schedule(&keypair(22), requirement_units, slashable, currency);
+    let schedule_ref = schedule.body_ref().test_expect("schedule digest");
     let authorization = signed_authorization(&issuer, &seller, &finding);
-    let authorization_sha256 =
-        signed_envelope_sha256(&authorization).test_expect("authorization digest");
+    let authorization_ref = authorization.body_ref().test_expect("authorization digest");
     let terms = signed_terms(&seller, &finding, WINDOW_EXPIRES_AT);
-    let terms_sha256 = signed_envelope_sha256(&terms).test_expect("terms digest");
+    let terms_ref = terms.body_ref().test_expect("terms digest");
     let backing = signed_backing(
         &collateral,
         &seller,
         &finding,
-        &authorization_sha256,
-        &schedule_sha256,
-        &terms_sha256,
+        &authorization_ref,
+        &schedule_ref,
+        &terms_ref,
     );
-    let backing_sha256 = signed_envelope_sha256(&backing).test_expect("backing digest");
-    // The admission binds the exact listing and pricing-hint envelopes a
-    // bid must later present, so build the canonical entry here.
+    let backing_ref = backing.body_ref().test_expect("backing digest");
+    // A later bid must present these same listing and pricing statements,
+    // even when they are independently re-signed.
     let canonical_listing = finding_listing_entry(
         &operator,
         &finding,
         &format!("finding:{}", finding.finding_id),
         900,
     );
-    let listing_sha256 =
-        signed_envelope_sha256(&canonical_listing.listing).test_expect("listing digest");
-    let hint_sha256 = signed_envelope_sha256(&canonical_listing.pricing).test_expect("hint digest");
+    let listing_ref = canonical_listing
+        .listing
+        .body_ref()
+        .test_expect("listing digest");
+    let hint_ref = canonical_listing
+        .pricing
+        .body_ref()
+        .test_expect("hint digest");
     let admission = signed_admission(
         &venue,
         &finding,
         &AdmissionBindings {
-            seller_authorization_envelope_sha256: authorization_sha256.clone(),
-            listing_envelope_sha256: listing_sha256.clone(),
-            pricing_hint_envelope_sha256: hint_sha256.clone(),
-            terms_envelope_sha256: terms_sha256.clone(),
-            backing_envelope_sha256: backing_sha256.clone(),
+            seller_authorization_ref: authorization_ref,
+            listing_ref,
+            pricing_hint_ref: hint_ref,
+            terms_ref,
+            backing_ref,
             backing_allocation_id: backing.body.allocation_id.clone(),
-            fee_schedule_envelope_sha256: schedule_sha256.clone(),
+            fee_schedule_ref: schedule_ref,
             issued_at: ADMISSION_ISSUED_AT,
             expires_at: ADMISSION_EXPIRES_AT,
         },
     );
     Web {
-        venue_key: venue.public_key(),
-        collateral_key: collateral.public_key(),
-        trusted_signers: vec![operator.public_key()],
+        venue_key: id(6),
+        collateral_key: id(4),
+        finding_issuer: id(11),
+        authority: market_authority(),
+        capability: signer(AuthorityRole::Capability, &keypair(23)),
+        seller_capability: SellerCapabilityBinding {
+            seller: id(2),
+            issuer: id(23),
+        },
+        side_keys: KeySet::from_untrusted_keys([
+            keypair(21).public_key(),
+            keypair(31).public_key(),
+        ])
+        .test_expect("buyer and listing side keys"),
         operator,
         venue,
         seller,
         finding,
         schedule,
-        schedule_sha256,
+        schedule_ref,
         authorization,
-        authorization_sha256,
+        authorization_ref,
         terms,
-        terms_sha256,
+        terms_ref,
         backing,
-        backing_sha256,
-        listing_sha256,
-        hint_sha256,
+        backing_ref,
+        listing_ref,
+        hint_ref,
         admission,
     }
 }
@@ -571,13 +712,15 @@ impl Web {
                 resolver,
                 binding: None,
             },
-            trusted_local_operator_signers: &self.trusted_signers,
+            authority: &self.authority,
+            finding_issuer: &self.finding_issuer,
+            seller_capability: self.seller_capability,
             seller_authorization: &self.authorization,
             terms: &self.terms,
             backing: &self.backing,
             allocation_snapshot: FindingAllocationSnapshot {
                 allocation_id: self.backing.body.allocation_id.clone(),
-                backing_envelope_sha256: self.backing_sha256.clone(),
+                backing_ref: self.backing_ref,
                 expires_at: self.backing.body.expires_at,
                 status: FindingAllocationStatus::Consumed,
                 active_admission_id: Some(self.admission.body.admission_id.clone()),
@@ -599,13 +742,13 @@ impl Web {
 
     fn bindings(&self) -> AdmissionBindings {
         AdmissionBindings {
-            seller_authorization_envelope_sha256: self.authorization_sha256.clone(),
-            listing_envelope_sha256: self.listing_sha256.clone(),
-            pricing_hint_envelope_sha256: self.hint_sha256.clone(),
-            terms_envelope_sha256: self.terms_sha256.clone(),
-            backing_envelope_sha256: self.backing_sha256.clone(),
+            seller_authorization_ref: self.authorization_ref,
+            listing_ref: self.listing_ref,
+            pricing_hint_ref: self.hint_ref,
+            terms_ref: self.terms_ref,
+            backing_ref: self.backing_ref,
             backing_allocation_id: self.backing.body.allocation_id.clone(),
-            fee_schedule_envelope_sha256: self.schedule_sha256.clone(),
+            fee_schedule_ref: self.schedule_ref,
             issued_at: ADMISSION_ISSUED_AT,
             expires_at: ADMISSION_EXPIRES_AT,
         }
@@ -618,7 +761,7 @@ fn finding_namespace(operator: &Keypair) -> GenericNamespaceOwnership {
         owner_id: "seller-operator".to_string(),
         owner_name: Some("Seller Operator".to_string()),
         registry_url: "https://registry.seller.example".to_string(),
-        signer_public_key: operator.public_key(),
+        signer: operator.public_key().id(),
         registered_at: 1,
         transferred_from_owner_id: None,
     }
@@ -647,11 +790,11 @@ fn signed_finding_listing(operator: &Keypair, finding: &Finding) -> SignedGeneri
         compatibility: GenericListingCompatibilityReference {
             source_schema: "chio.certify.check.v1".to_string(),
             source_artifact_id: format!("artifact-{FINDING_LISTING_ID}"),
-            source_artifact_sha256: format!("sha-{FINDING_LISTING_ID}"),
+            source_artifact_sha256: hex64('d'),
         },
         boundary: GenericListingBoundary::default(),
     };
-    SignedGenericListing::sign(body, operator).test_expect("sign finding listing")
+    SignedGenericListing::sign(body, &subject(operator)).test_expect("sign finding listing")
 }
 
 fn finding_listing_entry(
@@ -681,7 +824,7 @@ fn finding_listing_entry(
                 issued_at: ADMISSION_ISSUED_AT,
                 expires_at: WINDOW_EXPIRES_AT,
             },
-            operator,
+            &subject(operator),
         )
         .test_expect("sign finding pricing hint"),
         publisher: GenericRegistryPublisher {
@@ -699,6 +842,40 @@ fn finding_listing_entry(
             generated_at: NOW - 20,
         },
     }
+}
+
+fn signed_reservation(
+    ask: &VerifiedFindingPurchaseAsk,
+    receipt_id: &str,
+    units: u64,
+    seed: u8,
+) -> SignedReservationReceipt {
+    let receipt = ReservationReceipt {
+        schema: RESERVATION_RECEIPT_SCHEMA.to_owned(),
+        receipt_id: receipt_id.to_owned(),
+        agent_id: ask.body.agent_id.clone(),
+        listing_id: ask.body.listing_id.clone(),
+        // The v1 field has no signature-independent ask binding. A well-formed
+        // placeholder must never suffice for purchase acceptance (S-3).
+        ask_digest: hex64('d'),
+        reserved_amount: usd(units),
+    };
+    SignedReservationReceipt::sign(receipt, &signer(AuthorityRole::FindingPool, &keypair(seed)))
+        .test_expect("sign reservation")
+}
+
+fn verified_reservation(
+    ask: &VerifiedFindingPurchaseAsk,
+    receipt_id: &str,
+    units: u64,
+    seed: u8,
+) -> VerifiedReservationReceipt {
+    VerifiedReservationReceipt::from_signed(
+        &signed_reservation(ask, receipt_id, units, seed),
+        &id(seed),
+        market_keys(),
+    )
+    .test_expect("verify reservation under the specified FindingPool pin")
 }
 
 fn finding_bid_request(finding: &Finding, max_price_units: u64) -> BidRequest {
@@ -736,14 +913,18 @@ fn admitted_finding_clears_the_real_bid_path() {
         let agent = keypair(31);
         let listing = finding_listing_entry(&web.operator, &web.finding, &expected_scope, 900);
         assert_eq!(listing.pricing.body.capability_scope, expected_scope);
-        let request = SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &agent)
-            .test_expect("sign finding bid");
+        let request =
+            SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &subject(&agent))
+                .test_expect("sign finding bid");
         let ask = bid_with_finding_admission(
             &request,
             BidMintContext {
                 listing: &listing,
-                issuer_keypair: &web.operator,
-                agent_subject: agent.public_key(),
+                issuer: &web.capability,
+                issuer_id: web.seller_capability.issuer,
+                listing_signer: web.authority.listing,
+                agent_subject: agent.public_key().id(),
+                side_keys: &web.side_keys,
                 token_id: "finding-token-0001".to_string(),
                 now: NOW,
                 grant_constraints: Vec::new(),
@@ -755,7 +936,13 @@ fn admitted_finding_clears_the_real_bid_path() {
 
         assert_eq!(ask.body.listing_id, FINDING_LISTING_ID);
         assert_eq!(ask.body.quoted_price.units, 900);
-        let grant = &ask.body.token_offer.scope.grants[0];
+        let grant = ask
+            .body
+            .token_offer
+            .scope
+            .grants
+            .first()
+            .test_expect("one grant");
         assert_eq!(grant.server_id, FINDING_SERVER_ID);
         assert_eq!(grant.tool_name, "read_finding");
         assert_eq!(grant.max_invocations, Some(1));
@@ -767,10 +954,69 @@ include!("finding_admission/fee_schedule_lifecycle.rs");
 include!("finding_admission/review_round_regressions.rs");
 
 #[test]
+fn admission_keeps_resigned_terms_but_refuses_a_signature_from_another_statement() {
+    with_fiscal(|resolver| {
+        let mut web = base_web();
+        let expected = web.admission.body_ref().test_expect("admission reference");
+        web.terms = SignedFindingMarketTerms::sign(web.terms.body.clone(), &subject(&web.seller))
+            .test_expect("re-sign the original terms");
+        assert_eq!(
+            web.terms.body_ref().test_expect("same terms"),
+            web.terms_ref
+        );
+        let witness = verify_finding_admission(&web.admission, &web.context(resolver))
+            .test_expect("admit the re-signed statement");
+        assert_eq!(witness.admission_ref(), expected);
+
+        let other = signed_terms(&web.seller, &web.finding, WINDOW_EXPIRES_AT - 1);
+        assert_ne!(
+            other.body_ref().test_expect("different terms"),
+            web.terms_ref
+        );
+        web.terms.signature = other.signature;
+        assert_eq!(
+            web.terms.body_ref().test_expect("unchanged body"),
+            web.terms_ref
+        );
+        assert_eq!(
+            verify_finding_admission(&web.admission, &web.context(resolver)).err(),
+            Some(FindingAdmissionError::TermsEnvelope(
+                FindingError::EnvelopeSignatureInvalid("market_terms")
+            ))
+        );
+    });
+}
+
+#[test]
+fn admission_refuses_subject_keys_in_place_of_the_seller_capability_pin() {
+    with_fiscal(|resolver| {
+        let web = base_web();
+        let mut context = web.context(resolver);
+        verify_finding_admission(&web.admission, &context).test_expect("distinct seller issuer");
+        for issuer in [web.finding_issuer, web.seller_capability.seller] {
+            context.seller_capability.issuer = issuer;
+            assert_eq!(
+                verify_finding_admission(&web.admission, &context).err(),
+                Some(FindingAdmissionError::Bidding(
+                    BiddingError::AuthorityMismatch
+                ))
+            );
+        }
+        context.seller_capability.issuer = web.venue_key;
+        assert_eq!(
+            verify_finding_admission(&web.admission, &context).err(),
+            Some(FindingAdmissionError::Bidding(
+                BiddingError::UnresolvedSigner
+            ))
+        );
+    });
+}
+
+#[test]
 fn wrong_venue_key_rejects() {
     with_fiscal(|resolver| {
         let mut web = base_web();
-        web.venue_key = keypair(9).public_key();
+        web.venue_key = id(9);
         let context = web.context(resolver);
         let error = verify_finding_admission(&web.admission, &context).test_unwrap_err();
         assert_eq!(
@@ -801,26 +1047,25 @@ fn future_issued_admission_rejects() {
             &web.finding,
             ADMISSION_ISSUED_AT - 1,
         );
-        let authorization_sha256 =
-            signed_envelope_sha256(&authorization).test_expect("authorization digest");
+        let authorization_ref = authorization.body_ref().test_expect("authorization digest");
         let backing = signed_backing(
             &keypair(4),
             &web.seller,
             &web.finding,
-            &authorization_sha256,
-            &web.schedule_sha256,
-            &web.terms_sha256,
+            &authorization_ref,
+            &web.schedule_ref,
+            &web.terms_ref,
         );
-        let backing_sha256 = signed_envelope_sha256(&backing).test_expect("backing digest");
+        let backing_ref = backing.body_ref().test_expect("backing digest");
         let mut bindings = web.bindings();
-        bindings.seller_authorization_envelope_sha256 = authorization_sha256.clone();
-        bindings.backing_envelope_sha256 = backing_sha256.clone();
+        bindings.seller_authorization_ref = authorization_ref;
+        bindings.backing_ref = backing_ref;
         bindings.backing_allocation_id = backing.body.allocation_id.clone();
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
         web.authorization = authorization;
-        web.authorization_sha256 = authorization_sha256;
+        web.authorization_ref = authorization_ref;
         web.backing = backing;
-        web.backing_sha256 = backing_sha256;
+        web.backing_ref = backing_ref;
         let mut context = web.context(resolver);
         context.now = ADMISSION_ISSUED_AT - 1;
         let error = verify_finding_admission(&web.admission, &context).test_unwrap_err();
@@ -833,7 +1078,7 @@ fn terms_digest_mismatch_rejects() {
     with_fiscal(|resolver| {
         let mut web = base_web();
         let mut bindings = web.bindings();
-        bindings.terms_envelope_sha256 = hex64('f');
+        bindings.terms_ref = reference('f');
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
         let context = web.context(resolver);
         let error = verify_finding_admission(&web.admission, &context).test_unwrap_err();
@@ -861,18 +1106,17 @@ fn terms_identity_must_match_every_admission_binding() {
             let mut terms = web.terms.body.clone();
             match binding {
                 TermsBinding::FindingId => terms.finding_id = hex64('f'),
-                TermsBinding::FindingArtifact => terms.finding_artifact_sha256 = hex64('f'),
+                TermsBinding::FindingArtifact => terms.finding_artifact_ref = reference('f'),
                 TermsBinding::ListingId => terms.listing_id = "listing-other".to_string(),
                 TermsBinding::VerifierProfile => {
-                    terms.verifier_profile_envelope_sha256 = hex64('e');
+                    terms.verifier_profile_ref = reference('e');
                 }
             }
             terms.terms_id = String::new();
             terms.terms_id = compute_terms_id(&terms).test_expect("mismatched terms id");
-            web.terms = SignedFindingMarketTerms::sign(terms, &web.seller)
+            web.terms = SignedFindingMarketTerms::sign(terms, &subject(&web.seller))
                 .test_expect("sign mismatched terms");
-            web.terms_sha256 =
-                signed_envelope_sha256(&web.terms).test_expect("mismatched terms digest");
+            web.terms_ref = web.terms.body_ref().test_expect("mismatched terms digest");
             let bindings = web.bindings();
             web.admission = signed_admission(&web.venue, &web.finding, &bindings);
 
@@ -890,7 +1134,7 @@ fn backing_digest_mismatch_rejects() {
     with_fiscal(|resolver| {
         let mut web = base_web();
         let mut bindings = web.bindings();
-        bindings.backing_envelope_sha256 = hex64('f');
+        bindings.backing_ref = reference('f');
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
         let context = web.context(resolver);
         let error = verify_finding_admission(&web.admission, &context).test_unwrap_err();
@@ -987,7 +1231,7 @@ fn expired_released_or_mismatched_allocation_snapshot_rejects() {
         );
 
         context = web.context(resolver);
-        context.allocation_snapshot.backing_envelope_sha256 = hex64('f');
+        context.allocation_snapshot.backing_ref = reference('f');
         assert_eq!(
             verify_finding_admission(&web.admission, &context).err(),
             Some(FindingAdmissionError::AllocationSnapshotMismatch)
@@ -1155,7 +1399,7 @@ fn admission_expiry_past_a_constituent_rejects() {
         // A terms window shorter than the admission window.
         let mut web = base_web();
         web.terms = signed_terms(&web.seller, &web.finding, ADMISSION_EXPIRES_AT - 1);
-        web.terms_sha256 = signed_envelope_sha256(&web.terms).test_expect("short terms digest");
+        web.terms_ref = web.terms.body_ref().test_expect("short terms digest");
         let bindings = web.bindings();
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
         let context = web.context(resolver);
@@ -1178,14 +1422,18 @@ fn scope_mismatch_at_bid_time_rejects() {
         let agent = keypair(31);
         let other_scope = format!("finding:{}", hex64('f'));
         let listing = finding_listing_entry(&web.operator, &web.finding, &other_scope, 900);
-        let request = SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &agent)
-            .test_expect("sign finding bid");
+        let request =
+            SignedBidRequest::sign(finding_bid_request(&web.finding, 900), &subject(&agent))
+                .test_expect("sign finding bid");
         let error = bid_with_finding_admission(
             &request,
             BidMintContext {
                 listing: &listing,
-                issuer_keypair: &web.operator,
-                agent_subject: agent.public_key(),
+                issuer: &web.capability,
+                issuer_id: web.seller_capability.issuer,
+                listing_signer: web.authority.listing,
+                agent_subject: agent.public_key().id(),
+                side_keys: &web.side_keys,
                 token_id: "finding-token-0002".to_string(),
                 now: NOW,
                 grant_constraints: Vec::new(),
@@ -1212,14 +1460,18 @@ fn bid_rejects_a_listing_the_admission_was_not_issued_for() {
         // admission issued for another listing.
         let other_listing =
             finding_listing_entry(&web.operator, &web.finding, &expected_scope, 901);
-        let request = SignedBidRequest::sign(finding_bid_request(&web.finding, 901), &agent)
-            .test_expect("sign bid request");
+        let request =
+            SignedBidRequest::sign(finding_bid_request(&web.finding, 901), &subject(&agent))
+                .test_expect("sign bid request");
         let outcome = bid_with_finding_admission(
             &request,
             BidMintContext {
                 listing: &other_listing,
-                issuer_keypair: &web.operator,
-                agent_subject: agent.public_key(),
+                issuer: &web.capability,
+                issuer_id: web.seller_capability.issuer,
+                listing_signer: web.authority.listing,
+                agent_subject: agent.public_key().id(),
+                side_keys: &web.side_keys,
                 token_id: "finding-token-0002".to_string(),
                 now: NOW,
                 grant_constraints: Vec::new(),
@@ -1244,12 +1496,12 @@ fn backing_locked_below_the_promised_sum_rejects() {
             &keypair(4),
             &web.seller,
             &web.finding,
-            &web.authorization_sha256,
-            &web.schedule_sha256,
+            &web.authorization_ref,
+            &web.schedule_ref,
             STAKE_UNITS + EXPOSURE_UNITS - 1,
-            &web.terms_sha256,
+            &web.terms_ref,
         );
-        web.backing_sha256 = signed_envelope_sha256(&underfunded).test_expect("backing digest");
+        web.backing_ref = underfunded.body_ref().test_expect("backing digest");
         web.backing = underfunded;
         let bindings = web.bindings();
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
@@ -1265,7 +1517,7 @@ fn fee_schedule_digest_mismatch_rejects() {
     with_fiscal(|resolver| {
         let mut web = web_with_schedule(REQUIREMENT_UNITS, true, "USD");
         let mut bindings = web.bindings();
-        bindings.fee_schedule_envelope_sha256 = hex64('9');
+        bindings.fee_schedule_ref = reference('9');
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
         assert_eq!(
             verify_finding_admission(&web.admission, &web.context(resolver)).err(),
@@ -1305,10 +1557,17 @@ fn admission_expiry_is_bounded_by_every_constituent() {
             );
         }
 
-        for label in ["purchase_authority", "failed_delivery_authority"] {
+        for label in [
+            "reservation_authority",
+            "purchase_authority",
+            "failed_delivery_authority",
+        ] {
             let mut web = web_with_schedule(REQUIREMENT_UNITS, true, "USD");
             let mut admission = web.admission.body.clone();
             match label {
+                "reservation_authority" => {
+                    admission.reservation_authority.valid_until = ADMISSION_EXPIRES_AT - 1;
+                }
                 "purchase_authority" => {
                     admission.purchase_authority.valid_until = ADMISSION_EXPIRES_AT - 1;
                 }
@@ -1318,7 +1577,7 @@ fn admission_expiry_is_bounded_by_every_constituent() {
                 _ => unreachable!(),
             }
             admission.admission_id = compute_admission_id(&admission).test_expect("admission id");
-            web.admission = SignedFindingAdmission::sign(admission, &web.venue)
+            web.admission = SignedFindingAdmission::sign(admission, &subject(&web.venue))
                 .test_expect("sign narrowed admission");
             let context = web.context(resolver);
             assert_eq!(
@@ -1332,14 +1591,14 @@ fn admission_expiry_is_bounded_by_every_constituent() {
         let mut backing = web.backing.body.clone();
         backing.expires_at = ADMISSION_EXPIRES_AT - 1;
         backing.allocation_id = compute_allocation_id(&backing).test_expect("allocation id");
-        web.backing = SignedFindingBondBacking::sign(backing, &keypair(4))
+        web.backing = SignedFindingBondBacking::sign(backing, &subject(&keypair(4)))
             .test_expect("sign narrowed backing");
-        web.backing_sha256 = signed_envelope_sha256(&web.backing).test_expect("backing digest");
+        web.backing_ref = web.backing.body_ref().test_expect("backing digest");
         let mut admission = web.admission.body.clone();
         admission.backing_allocation_id = web.backing.body.allocation_id.clone();
-        admission.backing_envelope_sha256 = web.backing_sha256.clone();
+        admission.backing_ref = web.backing_ref;
         admission.admission_id = compute_admission_id(&admission).test_expect("admission id");
-        web.admission = SignedFindingAdmission::sign(admission, &web.venue)
+        web.admission = SignedFindingAdmission::sign(admission, &subject(&web.venue))
             .test_expect("sign backing-bounded admission");
         let context = web.context(resolver);
         assert_eq!(
@@ -1359,12 +1618,12 @@ fn backing_committing_other_terms_rejects() {
             &keypair(4),
             &web.seller,
             &web.finding,
-            &web.authorization_sha256,
-            &web.schedule_sha256,
+            &web.authorization_ref,
+            &web.schedule_ref,
             LOCKED_UNITS,
-            &hex64('f'),
+            &reference('f'),
         );
-        web.backing_sha256 = signed_envelope_sha256(&foreign).test_expect("backing digest");
+        web.backing_ref = foreign.body_ref().test_expect("backing digest");
         web.backing = foreign;
         let bindings = web.bindings();
         web.admission = signed_admission(&web.venue, &web.finding, &bindings);
