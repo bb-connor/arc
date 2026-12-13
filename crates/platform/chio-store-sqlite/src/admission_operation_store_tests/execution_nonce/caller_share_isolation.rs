@@ -10,36 +10,44 @@ use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_kernel::admission_operation::AdmissionCallerBudgetShare;
 
 const PARENT_A: &str = "caller-share-parent-a";
 const PARENT_B: &str = "caller-share-parent-b";
 
-fn delegated_capability(key: &Keypair, id: &str, parent_id: &str) -> TestResult<CapabilityToken> {
-    let grant =
-        serde_json::json!({"server_id": "server", "tool_name": "tool", "operations": ["invoke"]});
+fn delegated_capability(
+    issuer: &RoleSigner,
+    subject: &PublicKey,
+    id: &str,
+    parent_id: &str,
+) -> TestResult<CapabilityToken> {
+    let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()));
+    let delegator_key = delegator.public_key()?;
+    let issuer_key = issuer.public_key()?;
+    let grant = serde_json::json!({"server_id": "server", "tool_name": "tool", "operations": ["invoke", "delegate"]});
     let scope: ChioScope = serde_json::from_value(serde_json::json!({"grants": [grant]}))?;
     let issued_at = now_ms() / 1000;
     let parent_scope_hash = scope_hash(&scope)?;
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent_id.into(),
-            delegator: key.public_key(),
-            delegatee: key.public_key(),
+            delegator: delegator_key.id(),
+            delegatee: subject.id(),
             attenuations: Vec::new(),
             timestamp: issued_at,
-            scope_hash: Some(parent_scope_hash.clone()),
+            scope_hash: parent_scope_hash.clone(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        key,
+        &delegator,
     )?;
-    Ok(CapabilityToken::sign_attenuated(
+    let token = CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.into(),
-                issuer: key.public_key(),
-                subject: key.public_key(),
+                issuer: issuer_key.id(),
+                subject: subject.id(),
                 scope: scope.clone(),
                 issued_at,
                 expires_at: issued_at + 300,
@@ -49,34 +57,44 @@ fn delegated_capability(key: &Keypair, id: &str, parent_id: &str) -> TestResult<
             caveats: Vec::new(),
             scope_attenuations: Vec::new(),
             attenuation_proof: AttenuationProof {
-                parent_scope_hash,
+                parent_scope_hash: parent_scope_hash.clone(),
                 child_scope_hash: scope_hash(&scope)?,
                 normalized_subset_proof: compute_attenuation_witness(&scope, &scope)?,
             },
             budget_share_bps: Some(4_000),
         },
-        key,
-    )?)
+        KeySet::from_untrusted_keys([delegator_key])?,
+        issuer,
+    )?;
+    assert!(token.verify_signature(&issuer_key)?);
+    token.validate_ordinary_scope(&parent_scope_hash)?;
+    Ok(token)
 }
 
-fn funded_under(fixture: Fixture, label: &str, parent_id: &str) -> TestResult<NonceFixture> {
-    let key = Keypair::generate();
-    let capability = delegated_capability(&key, &format!("{label}-capability"), parent_id)?;
-    let (base, original) = retained_request::original_with_capability(
+fn funded_under(
+    fixture: Fixture,
+    originals: Arc<AnchoredOriginals>,
+    label: &str,
+    parent_id: &str,
+) -> TestResult<NonceFixture> {
+    let subject = Keypair::generate().public_key();
+    let capability = delegated_capability(
+        originals.snapshot.authorities().capability(),
+        &subject,
+        &format!("{label}-capability"),
+        parent_id,
+    )?;
+    let (operation, original) = retained_request::original_with_capability(
         &fixture.fence,
         &format!("{label}-request"),
-        AdmissionParticipantRequirements {
-            broker_attempt: true,
-            budget_capture: true,
-            approval: true,
-            ..AdmissionParticipantRequirements::NONE
-        },
+        nonce_requirements(None),
         None,
-        &key,
+        &originals.signer,
+        &subject.id(),
         capability,
     )?;
     let prepared = own_prepared(unowned_prepared_nonce_fixture_in(
-        fixture, base, original, None,
+        fixture, originals, subject, operation, original,
     )?)?;
     let mut funded = advance_nonce_fixture_with_budget_ids(
         prepared,
@@ -99,11 +117,15 @@ fn funded_under(fixture: Fixture, label: &str, parent_id: &str) -> TestResult<No
 }
 
 fn two_funded_parents() -> TestResult<(NonceFixture, AdmissionOperationV1)> {
-    let first = funded_under(fixture(), "caller-share-a", PARENT_A)?;
+    let (fixture, originals) = anchored_fixture()?;
+    let first = funded_under(fixture, originals, "caller-share-a", PARENT_A)?;
     let NonceFixture {
-        fixture, operation, ..
+        fixture,
+        originals,
+        operation,
+        ..
     } = first;
-    let second = funded_under(fixture, "caller-share-b", PARENT_B)?;
+    let second = funded_under(fixture, originals, "caller-share-b", PARENT_B)?;
     Ok((second, operation))
 }
 

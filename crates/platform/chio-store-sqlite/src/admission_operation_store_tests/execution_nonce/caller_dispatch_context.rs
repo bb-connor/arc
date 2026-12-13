@@ -17,7 +17,7 @@ fn pending_with_transport(transport: &str) -> TestResult<NonceFixture> {
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         Vec::new(),
         AdmissionOperationState::CapturePending,
     )?;
@@ -65,7 +65,7 @@ fn command(
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::CallerDispatchContextDigest(
             context.digest().clone(),
         )],
@@ -450,7 +450,7 @@ fn caller_context_cannot_bind_a_kernel_transport_or_a_pre_dispatch_mutation() ->
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::CallerDispatchContextDigest(
             context.digest().clone(),
         )],

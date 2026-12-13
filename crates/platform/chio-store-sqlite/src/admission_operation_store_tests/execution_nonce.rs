@@ -1,8 +1,11 @@
 use super::*;
+use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{PublicKey, Signer};
 use chio_kernel::admission_operation::{
     AdmissionExecutionNonceReservationV1, RetainedToolAdmissionRequestV1,
 };
 use chio_kernel::execution_nonce::{mint_execution_nonce, ExecutionNonceConfig};
+use chio_kernel::KernelAuthoritySnapshot;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -33,7 +36,8 @@ struct NonceFixture {
     fixture: Fixture,
     operation: AdmissionOperationV1,
     original: RetainedToolAdmissionRequestV1,
-    key: Keypair,
+    originals: Arc<AnchoredOriginals>,
+    subject: PublicKey,
     reservation: AdmissionExecutionNonceReservationV1,
 }
 
@@ -62,63 +66,93 @@ fn prepared_nonce_fixture(approval_seconds: Option<u64>) -> TestResult<NonceFixt
 }
 
 fn own_prepared(mut fixture: NonceFixture) -> TestResult<NonceFixture> {
-    fixture.operation =
-        preflight::own_and_clean(&fixture.fixture, &fixture.operation, &fixture.key)?;
+    fixture.operation = preflight::own_and_clean(
+        &fixture.fixture,
+        &fixture.operation,
+        &fixture.originals.snapshot,
+    )?;
     Ok(fixture)
 }
 
+pub(super) fn nonce_original(
+    fixture: &Fixture,
+    originals: &AnchoredOriginals,
+    subject: &PublicKey,
+    request_id: &str,
+    requirements: AdmissionParticipantRequirements,
+) -> TestResult<(AdmissionOperationV1, RetainedToolAdmissionRequestV1)> {
+    let issuer = originals.snapshot.authorities().capability();
+    let issuer_key = issuer.public_key()?;
+    assert_ne!(subject.id(), originals.snapshot.dispatch_id());
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "original-capability".into(),
+            issuer: issuer_key.id(),
+            subject: subject.id(),
+            scope: serde_json::from_value(serde_json::json!({"grants": [{
+                "server_id": "server", "tool_name": "tool", "operations": ["invoke"]
+            }]}))?,
+            issued_at: now_ms() / 1000,
+            expires_at: now_ms() / 1000 + 300,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        },
+        issuer,
+    )?;
+    assert!(capability.verify_signature(&issuer_key)?);
+    retained_request::original_with_capability(
+        &fixture.fence,
+        request_id,
+        requirements,
+        None,
+        &originals.signer,
+        &subject.id(),
+        capability,
+    )
+}
+
+fn nonce_requirements(approval_seconds: Option<u64>) -> AdmissionParticipantRequirements {
+    AdmissionParticipantRequirements {
+        broker_attempt: true,
+        budget_capture: true,
+        execution_nonce: true,
+        approval: approval_seconds.is_some(),
+        ..AdmissionParticipantRequirements::NONE
+    }
+}
+
 fn unowned_prepared_nonce_fixture(approval_seconds: Option<u64>) -> TestResult<NonceFixture> {
-    let fixture = fixture();
-    let (base, original) = retained_request::original(&fixture.fence)?;
-    unowned_prepared_nonce_fixture_in(fixture, base, original, approval_seconds)
+    let (fixture, originals) = anchored_fixture()?;
+    let subject = Keypair::generate().public_key();
+    let (operation, original) = nonce_original(
+        &fixture,
+        &originals,
+        &subject,
+        "original-request",
+        nonce_requirements(approval_seconds),
+    )?;
+    unowned_prepared_nonce_fixture_in(fixture, originals, subject, operation, original)
 }
 
 fn unowned_prepared_nonce_fixture_in(
     fixture: Fixture,
-    base: AdmissionOperationV1,
+    originals: Arc<AnchoredOriginals>,
+    subject: PublicKey,
+    operation: AdmissionOperationV1,
     original: RetainedToolAdmissionRequestV1,
-    approval_seconds: Option<u64>,
 ) -> TestResult<NonceFixture> {
-    let request = original.request_for_revalidation();
-    let namespace = AuthenticatedRequestNamespace::for_local_system(identifier(
-        "authority",
-        &fixture.fence.store_uuid,
-    ))?;
-    let binding = AdmissionOperationBindingV1::new(AdmissionOperationBindingInputV1 {
-        kind: AdmissionOperationKind::ToolDispatch,
-        namespace,
-        request_id: identifier("request_id", &request.request_id),
-        capability_id: identifier("capability_id", &request.capability.id),
-        authorization_capability_hash: AdmissionDigest::try_new(
-            "capability",
-            sha256_hex(&canonical_json_bytes(&request.capability)?),
-        )?,
-        request_binding: AdmissionRequestBindingV1::new_with_action_parameter_hash(
-            base.binding().immutable_request_hash().clone(),
-            base.binding().action_parameter_hash().clone(),
-            AdmissionParticipantRequirements {
-                broker_attempt: true,
-                budget_capture: true,
-                execution_nonce: true,
-                approval: approval_seconds.is_some(),
-                ..AdmissionParticipantRequirements::NONE
-            },
-        )?,
-        policy_hash: base.binding().policy_hash().clone(),
-        effect_class: SideEffectClass::SideEffecting,
-    })?;
-    let operation = AdmissionOperationV1::prepare(binding, fixture.fence.owner_epoch)?;
+    original.validate_binding(operation.binding())?;
+    originals.enroll(&operation)?;
     fixture.store.begin_with_retained_tool_request(
         &operation,
         &original,
         &fixture.fence,
         now_ms(),
     )?;
-    let key = Keypair::generate();
     let reservation = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &operation,
         &original,
-        &chio_core::crypto::Ed25519Backend::new(key.clone()),
+        &originals.snapshot,
         &ExecutionNonceConfig::default(),
         now_ms(),
     )?;
@@ -126,7 +160,8 @@ fn unowned_prepared_nonce_fixture_in(
         fixture,
         operation,
         original,
-        key,
+        originals,
+        subject,
         reservation,
     })
 }
@@ -169,7 +204,8 @@ fn advance_nonce_fixture_with_budget_ids(
         fixture,
         mut operation,
         original,
-        key,
+        originals,
+        subject,
         reservation,
     } = fixture;
     if issue {
@@ -177,7 +213,7 @@ fn advance_nonce_fixture_with_budget_ids(
             &fixture.store,
             &fixture.fence,
             &operation,
-            &key,
+            &originals.snapshot,
             vec![AdmissionAttachment::ExecutionNonceIssuanceDigest(
                 AdmissionDigest::try_new("issuance", sha256_hex(reservation.canonical_bytes()))?,
             )],
@@ -206,7 +242,7 @@ fn advance_nonce_fixture_with_budget_ids(
             &fixture.store,
             &fixture.fence,
             &operation,
-            &key,
+            &originals.snapshot,
             vec![attachment],
             state,
         )?;
@@ -231,13 +267,21 @@ fn advance_nonce_fixture_with_budget_ids(
         };
     }
     if let Some(seconds) = approval_seconds {
-        operation = lifecycle::reserve_approvals(&fixture, &operation, &original, &key, seconds)?;
+        operation = lifecycle::reserve_approvals(
+            &fixture,
+            &operation,
+            &original,
+            &originals.snapshot,
+            &subject,
+            seconds,
+        )?;
     }
     Ok(NonceFixture {
         fixture,
         operation,
         original,
-        key,
+        originals,
+        subject,
         reservation,
     })
 }
@@ -246,7 +290,7 @@ fn nonce_command(
     store: &SqliteAdmissionOperationStore,
     fence: &StoreMutationFence,
     operation: &AdmissionOperationV1,
-    key: &Keypair,
+    snapshot: &KernelAuthoritySnapshot,
     attachments: Vec<AdmissionAttachment>,
     state: AdmissionOperationState,
 ) -> TestResult<AdmissionOperationCommand> {
@@ -254,11 +298,7 @@ fn nonce_command(
     let lease = store.claim_recovery(
         operation.binding().operation_id(),
         operation.version(),
-        &identifier(
-            "claimant",
-            chio_kernel::admission_operation::execution_nonce_coordinator_id(&key.public_key())?
-                .as_str(),
-        ),
+        &execution_nonce_coordinator_id(snapshot.dispatch_key())?,
         now,
         now + 60_000,
         fence,
@@ -279,7 +319,7 @@ fn reserve_command(fixture: &NonceFixture) -> TestResult<AdmissionOperationComma
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::ExecutionNonceId(
             fixture.reservation.nonce_id().clone(),
         )],
@@ -325,7 +365,13 @@ fn durable_nonce_reservation_is_atomic_fenced_and_replays_after_restart() -> Tes
     } = fixture.fixture;
     drop(store);
     drop(authority);
-    let reopened = crate::test_authority::open_serving(&database, &lock_root)?;
+    fixture.originals.fresh.store(false, Ordering::SeqCst);
+    let reopened = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        fixture.originals,
+    )?;
     let store = reopened.admission_operation_store();
     assert!(matches!(
         store.load_execution_nonce_reservation(&operation_id, &fence, now_ms()),
@@ -418,7 +464,7 @@ fn durable_nonce_generic_cas_cannot_invent_or_advance_a_reservation() -> TestRes
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![],
         AdmissionOperationState::CapturePending,
     )?;
@@ -435,17 +481,20 @@ fn durable_nonce_generic_cas_cannot_invent_or_advance_a_reservation() -> TestRes
 fn durable_nonce_reservation_rechecks_issuer_and_expiry_before_mutation() -> TestResult {
     let fixture = nonce_fixture()?;
     let command = reserve_command(&fixture)?;
-    let wrong_key = Keypair::generate();
+    let wrong_snapshot = terminal_receipts::original_snapshot(
+        &fixture.originals.signer,
+        Arc::new(Keypair::generate()),
+    )?;
     let mut wire: serde_json::Value =
         serde_json::from_slice(fixture.reservation.canonical_bytes())?;
     let mut signed: chio_kernel::execution_nonce::SignedExecutionNonce =
         serde_json::from_value(wire["signed_nonce"].clone())?;
-    domain::sign_for(&fixture.operation, &mut signed, &wrong_key)?;
+    domain::sign_for(&fixture.operation, &mut signed, &wrong_snapshot)?;
     let wrong_issuer = AdmissionExecutionNonceReservationV1::verify(
         &fixture.operation,
         &fixture.original,
         &signed,
-        &wrong_key.public_key(),
+        &wrong_snapshot,
         now_ms(),
     )?;
     let error = fixture
@@ -454,15 +503,17 @@ fn durable_nonce_reservation_rechecks_issuer_and_expiry_before_mutation() -> Tes
         .reserve_execution_nonce_and_commit_admission(&command, &wrong_issuer, now_ms())
         .expect_err("different trusted key replaced the coordinator");
     assert!(
-        error.to_string().contains("qualified coordinator"),
+        error
+            .to_string()
+            .contains("execution nonce reservation binding is invalid"),
         "{error}"
     );
-    wire["issuer"] = serde_json::to_value(wrong_key.public_key())?;
+    wire["issuer"] = serde_json::to_value(wrong_snapshot.dispatch_key())?;
     assert!(AdmissionExecutionNonceReservationV1::from_canonical_bytes(
         &canonical_json_bytes(&wire)?,
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms()
     )
     .is_err());
@@ -493,13 +544,13 @@ fn durable_nonce_reservation_rechecks_issuer_and_expiry_before_mutation() -> Tes
 
 #[test]
 fn durable_nonce_tampering_removal_and_oversized_storage_fail_reads_and_restart() -> TestResult {
-    for (mutation, expected) in [
-        ("DROP TRIGGER admission_execution_nonce_reservations_no_delete;
-          DELETE FROM admission_execution_nonce_reservations;", "no durable reservation"),
-        ("DROP TRIGGER admission_execution_nonce_reservations_immutable;
-          UPDATE admission_execution_nonce_reservations SET reserved_at_unix_ms = reserved_at_unix_ms + 1;", "exact admission commit"),
-        ("DROP TRIGGER admission_execution_nonce_reservations_immutable;
-          PRAGMA ignore_check_constraints = ON;
+    for (trigger, mutation, expected) in [
+        ("admission_execution_nonce_reservations_no_delete",
+          "DELETE FROM admission_execution_nonce_reservations;", "no durable reservation"),
+        ("admission_execution_nonce_reservations_immutable",
+          "UPDATE admission_execution_nonce_reservations SET reserved_at_unix_ms = reserved_at_unix_ms + 1;", "exact admission commit"),
+        ("admission_execution_nonce_reservations_immutable",
+          "PRAGMA ignore_check_constraints = ON;
           UPDATE admission_execution_nonce_reservations SET reservation_json = zeroblob(16385);
           PRAGMA ignore_check_constraints = OFF;", "storage bound"),
     ] {
@@ -507,14 +558,29 @@ fn durable_nonce_tampering_removal_and_oversized_storage_fail_reads_and_restart(
         let command = reserve_command(&fixture)?;
         fixture.fixture.store.reserve_execution_nonce_and_commit_admission(
             &command, &fixture.reservation, now_ms())?;
-        fixture.fixture.store.connection()?.execute_batch(mutation)?;
+        let connection = fixture.fixture.store.connection()?;
+        let restore: String = connection.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
+            [trigger],
+            |row| row.get(0),
+        )?;
+        connection.execute_batch(&format!("DROP TRIGGER {trigger};"))?;
+        connection.execute_batch(mutation)?;
+        connection.execute_batch(&restore)?;
+        drop(connection);
         let error = fixture.fixture.store.load_by_operation_id(fixture.operation.binding().operation_id())
             .expect_err("corrupted nonce reservation was accepted");
         assert!(error.to_string().contains(expected), "{error}");
         let Fixture { _temp, database, lock_root, authority, store, .. } = fixture.fixture;
         drop(store);
         drop(authority);
-        assert!(SqliteAuthorityStore::open_serving_with_clock(&database, &lock_root, chio_test_support::clock::clock()).is_err());
+        let error = match SqliteAuthorityStore::open_serving_with_original_authorities(
+            &database, &lock_root, chio_test_support::clock::clock(), fixture.originals,
+        ) {
+            Ok(_) => return Err("corrupt nonce reservation reopened".into()),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains(expected), "{error}");
     }
     Ok(())
 }
@@ -569,7 +635,7 @@ fn durable_nonce_expired_reservation_remains_available_only_as_history() -> Test
         historical.canonical_bytes(),
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         expires
     )
     .is_err());
@@ -594,7 +660,7 @@ fn durable_nonce_decoder_rejects_unbound_noncanonical_and_future_artifacts() -> 
         &noncanonical,
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )
     .expect_err("noncanonical nonce record accepted");
@@ -606,7 +672,7 @@ fn durable_nonce_decoder_rejects_unbound_noncanonical_and_future_artifacts() -> 
         &canonical_json_bytes(&wire)?,
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )
     .expect_err("future issuance interval accepted");
@@ -616,7 +682,7 @@ fn durable_nonce_decoder_rejects_unbound_noncanonical_and_future_artifacts() -> 
         &canonical_json_bytes(&wire)?,
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )
     .expect_err("wrong operation accepted");

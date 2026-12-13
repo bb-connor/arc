@@ -197,7 +197,7 @@ fn durable_nonce_preflight_rejects_generic_identity_and_attachment_forgery() -> 
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::ExecutionNoncePreflightDigest(digest(
             "preflight",
             'b',

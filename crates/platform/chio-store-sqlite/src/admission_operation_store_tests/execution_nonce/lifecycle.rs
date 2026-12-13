@@ -82,7 +82,7 @@ fn command(fixture: &NonceFixture) -> TestResult<AdmissionOperationCommand> {
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         Vec::new(),
         AdmissionOperationState::CapturePending,
     )
@@ -152,12 +152,16 @@ pub(super) fn projection(fixture: &NonceFixture) -> TestResult<AdmissionTerminal
         coordinator_lease_epoch: lease.coordinator_lease_epoch(),
         store_fence: fixture.fixture.fence.clone(),
     };
-    let receipt = refusal_receipt(
+    let authority = fixture
+        .originals
+        .resolve(fixture.operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let receipt = terminal_receipts::refusal_receipt_with_original(
         &fixture.operation,
         &context,
         AdmissionOperationState::CompensatedBeforeDispatch,
-        &fixture.key,
+        &fixture.originals.signer,
         &fixture.original.request_for_revalidation().arguments,
+        &authority,
     )?;
     Ok(
         verified_released_pre_dispatch_compensation_projection_for_test(
@@ -165,6 +169,7 @@ pub(super) fn projection(fixture: &NonceFixture) -> TestResult<AdmissionTerminal
             context,
             serde_json::json!({"policy":"nonce-lifecycle-test-release"}),
             receipt,
+            &authority,
         )?,
     )
 }
@@ -531,7 +536,7 @@ fn durable_nonce_lifecycle_generic_cas_cannot_fake_postdispatch_participants() -
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::ToolOutcomeId(digest("outcome", 'e'))],
         AdmissionOperationState::Finalizing,
     )?;
