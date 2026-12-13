@@ -13,7 +13,7 @@ fn every_error_cutpoint_rolls_back_or_recovers_the_exact_committed_projection() 
         assert!(result.is_err(), "stage {stage}");
         let connection = fixture.store.connection()?;
         assert_eq!(
-            native::verify_all(&connection)?.len(),
+            native::verify_all(&connection, fixture.store.original_authorities())?.len(),
             usize::from(stage == 5)
         );
         assert_eq!(global_count(&connection)?, i64::from(stage == 5));

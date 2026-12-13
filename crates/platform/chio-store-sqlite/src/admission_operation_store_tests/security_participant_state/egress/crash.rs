@@ -180,7 +180,10 @@ fn independent_process_abort_recovers_acquire_and_commit_without_partial_custody
                 }
             }
             assert_eq!(counts(&fixture)?.0, before.0 + 1);
-            native::verify_coverage(&*fixture.store.connection()?)?;
+            native::verify_coverage(
+                &*fixture.store.connection()?,
+                fixture.store.original_authorities(),
+            )?;
         }
     }
     Ok(())

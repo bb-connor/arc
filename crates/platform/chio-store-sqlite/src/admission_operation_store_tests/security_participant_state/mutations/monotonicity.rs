@@ -50,7 +50,10 @@ fn reject_nested_change(statement: &str) -> TestResult {
         .store
         .connection()?
         .execute_batch("DROP TRIGGER temp.native_test_lower_label")?;
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     let joined = fixture.store.join_security_participant_flow(
         &operation,
         &lease,
@@ -60,7 +63,10 @@ fn reject_nested_change(statement: &str) -> TestResult {
         now_ms(),
     )?;
     assert_eq!(joined.principal_label, InformationLabel::Top);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 

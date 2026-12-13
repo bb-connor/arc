@@ -102,7 +102,10 @@ fn two_authorities_preserve_every_native_row_without_merging_identifiers() -> An
             );
         }
     }
-    assert_eq!(native::verify_all(&connection)?.len(), 2);
+    assert_eq!(
+        native::verify_all(&connection, fixture.store.original_authorities())?.len(),
+        2
+    );
     assert_eq!(
         connection.query_row("SELECT COUNT(*) FROM admission_operations", [], |row| row
             .get::<_, i64>(
@@ -227,7 +230,7 @@ fn unimported_wrong_generation_authority_and_fence_cannot_initialize() -> Anchor
             .is_err());
     }
     let connection = fixture.store.connection()?;
-    assert!(native::verify_all(&connection)?.is_empty());
+    assert!(native::verify_all(&connection, fixture.store.original_authorities())?.is_empty());
     assert_eq!(global_count(&connection)?, 0);
     drop(connection);
     hydrate(&fixture, &imported)?;

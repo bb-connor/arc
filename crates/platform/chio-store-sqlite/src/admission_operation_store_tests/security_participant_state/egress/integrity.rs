@@ -19,7 +19,7 @@ fn egress_journal_is_immutable_without_recursive_triggers() -> AnchoredTestResul
             assert!(connection.execute(sql, []).is_err(), "recursive {recursive}: {sql}");
         }
     }
-    native::verify_coverage(&connection)?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     drop(connection);
     assert_eq!(counts(&fixture)?, before);
     Ok(())
@@ -36,9 +36,9 @@ fn locally_rehashed_egress_history_cannot_replace_anchored_operation_custody() -
         "rows",
         "delete",
     ] {
-        let fixture = fixture();
+        let (fixture, originals) = anchored_fixture()?;
         hydrate(&fixture, &imported(&fixture, "source")?)?;
-        let pending = pending(&fixture, "egress-history-damage", None)?;
+        let pending = pending_anchored(&fixture, &originals, "egress-history-damage", None)?;
         let acquired = pending.acquire(&fixture)?;
         pending.commit(&fixture, &commitment(&acquired)?)?;
         let Fixture {
@@ -52,6 +52,7 @@ fn locally_rehashed_egress_history_cannot_replace_anchored_operation_custody() -
         drop(store);
         drop(authority);
         let connection = Connection::open(&database)?;
+        native::verify_coverage(&connection, originals.as_ref())?;
         connection.execute_batch("DROP TRIGGER security_participant_egress_events_no_update; DROP TRIGGER security_participant_egress_events_no_delete;")?;
         if damage == "delete" {
             connection.execute(
@@ -81,13 +82,17 @@ fn locally_rehashed_egress_history_cannot_replace_anchored_operation_custody() -
         }
         connection.execute_batch(native::egress::sql())?;
         native::egress::verify_catalog(&connection)?;
-        assert!(native::verify_coverage(&connection).is_err(), "{damage}");
+        assert!(
+            native::verify_coverage(&connection, originals.as_ref()).is_err(),
+            "{damage}"
+        );
         drop(connection);
         assert!(
-            SqliteAuthorityStore::open_serving_with_clock(
+            SqliteAuthorityStore::open_serving_with_original_authorities(
                 &database,
                 &lock_root,
-                chio_test_support::clock::clock()
+                chio_test_support::clock::clock(),
+                originals,
             )
             .is_err(),
             "{damage}"
@@ -116,9 +121,12 @@ fn ordered_history_checks_every_global_reference_field_in_the_same_snapshot() ->
         let tx = connection.transaction()?;
         tx.execute_batch("DROP TRIGGER authority_global_commits_immutable")?;
         assert_eq!(tx.execute(&format!("UPDATE authority_global_commits SET {mutation} WHERE projection_kind = 'security_participant_egress' AND projection_sequence = 2"), [])?, 1);
-        assert!(native::verify_coverage(&tx).is_err(), "{mutation}");
+        assert!(
+            native::verify_coverage(&tx, fixture.store.original_authorities()).is_err(),
+            "{mutation}"
+        );
         tx.rollback()?;
-        native::verify_coverage(&connection)?;
+        native::verify_coverage(&connection, fixture.store.original_authorities())?;
     }
     Ok(())
 }
