@@ -6,6 +6,9 @@ mod withholding_tests;
 #[path = "remote_admission/compacted_metadata_tests.rs"]
 mod compacted_metadata_tests;
 
+#[path = "remote_admission/readback.rs"]
+mod readback;
+
 #[path = "remote_admission/recovery.rs"]
 mod recovery;
 
@@ -265,10 +268,7 @@ impl AdmissionOperationStore for RemoteAdmissionAuthority {
                 },
             )
             .map_err(operation_error)?;
-        operation
-            .map(AdmissionOperationV1::from_persisted)
-            .transpose()
-            .map_err(Into::into)
+        readback::Lookup::Operation(operation_id).decode(operation)
     }
 
     fn load_by_replay_key(
@@ -283,10 +283,7 @@ impl AdmissionOperationStore for RemoteAdmissionAuthority {
                 },
             )
             .map_err(operation_error)?;
-        operation
-            .map(AdmissionOperationV1::from_persisted)
-            .transpose()
-            .map_err(Into::into)
+        readback::Lookup::Replay(replay_key).decode(operation)
     }
 
     fn compare_and_swap(
@@ -1021,6 +1018,9 @@ impl ToolOutcomeStore for RemoteAdmissionAuthority {
                 },
             )
             .map_err(outcome_error)?;
+        if let Some(row) = &value {
+            readback::outcome_id(operation_id, &row.operation_id)?;
+        }
         value
             .map(ToolOutcomeRecordV1::from_persisted)
             .transpose()
@@ -1039,6 +1039,9 @@ impl ToolOutcomeStore for RemoteAdmissionAuthority {
                 },
             )
             .map_err(outcome_error)?;
+        if let Some(row) = &value {
+            readback::outcome_id(operation_id, &row.operation_id)?;
+        }
         value
             .map(RawInvocationOutcomeV1::from_persisted)
             .transpose()
@@ -1057,6 +1060,9 @@ impl ToolOutcomeStore for RemoteAdmissionAuthority {
                 },
             )
             .map_err(outcome_error)?;
+        if let Some(row) = &value {
+            readback::outcome_id(operation_id, &row.operation_id)?;
+        }
         value
             .map(PostReturnEvaluationRecordV1::from_persisted)
             .transpose()
