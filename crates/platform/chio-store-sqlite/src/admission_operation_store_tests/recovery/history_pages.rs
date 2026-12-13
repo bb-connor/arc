@@ -14,25 +14,26 @@ const TERMINAL_HISTORY: usize = 32;
 /// Each retained operation is driven through dispatch to a terminal outcome.
 fn retain_terminal_history(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     label: &str,
     count: usize,
     from: u64,
 ) -> AnchoredTestResult<u64> {
     let mut at = from;
     for index in 0..count {
-        let operation = finalizing_tool_operation(
+        let operation = originals.finalizing_operation(
             fixture,
             &format!("{label}-history-request-{index:03}"),
             &format!("{label}-history-capability-{index:03}"),
             at,
-        );
-        let projection = unknown_projection(
+        )?;
+        let projection = originals.unknown_projection(
             fixture,
             &operation,
             &format!("{label}-history-incident-{index:03}"),
             'c',
             at + 20,
-        );
+        )?;
         let terminal = fixture.store.commit_terminal_projection(&projection)?;
         assert_eq!(
             terminal.state,
@@ -83,7 +84,7 @@ fn count_sql_steps<T>(
 fn recovery_page_work_does_not_grow_with_retained_terminal_history() -> AnchoredTestResult {
     let at = 1_800_000_300_000;
     let _clock = chio_test_support::clock::scope_unix_secs(at / 1_000);
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let due = prepared_operation(
         &fixture.fence,
         AdmissionOperationKind::ToolDispatch,
@@ -98,7 +99,7 @@ fn recovery_page_work_does_not_grow_with_retained_terminal_history() -> Anchored
     assert_eq!(before.scanned_candidates, 1);
     assert_eq!(before.next_cursor, None);
 
-    retain_terminal_history(&fixture, "bound", TERMINAL_HISTORY, at + 100)?;
+    retain_terminal_history(&fixture, &originals, "bound", TERMINAL_HISTORY, at + 100)?;
     let (after, after_steps) = count_sql_steps(&fixture, || page(&fixture, now, 16, None))?;
     assert_eq!(after.operations, vec![due]);
     assert_eq!(after.scanned_candidates, 1);
@@ -115,7 +116,7 @@ fn recovery_page_work_does_not_grow_with_retained_terminal_history() -> Anchored
 fn recovery_sweep_returns_each_due_operation_once_across_terminal_history() -> AnchoredTestResult {
     let at = 1_800_000_400_000;
     let _clock = chio_test_support::clock::scope_unix_secs(at / 1_000);
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let mut due = (0..5)
         .map(|index| {
             prepared_operation(
@@ -136,25 +137,25 @@ fn recovery_sweep_returns_each_due_operation_once_across_terminal_history() -> A
         "history-sweep-backed-off-capability",
     );
     fixture.store.begin(&backed_off, &fixture.fence, at)?;
-    let next = retain_terminal_history(&fixture, "sweep", 12, at + 100)?;
+    let next = retain_terminal_history(&fixture, &originals, "sweep", 12, at + 100)?;
 
     // A deferred operation that later reached a terminal state stays a
     // recovery candidate while its deferral is quarantined.
-    let quarantined_terminal = finalizing_tool_operation(
+    let quarantined_terminal = originals.finalizing_operation(
         &fixture,
         "history-sweep-quarantined-terminal-request",
         "history-sweep-quarantined-terminal-capability",
         next,
-    );
+    )?;
     // Each claim is taken only after the previous claimant's lease expires.
     let (_, status) = defer(&fixture, &quarantined_terminal, next + 10_100)?;
-    let projection = unknown_projection(
+    let projection = originals.unknown_projection(
         &fixture,
         &quarantined_terminal,
         "history-sweep-quarantined-terminal-incident",
         'c',
         next + 11_200,
-    );
+    )?;
     fixture.store.commit_terminal_projection(&projection)?;
     let now = status.deferral.retry_not_before_unix_ms;
     defer(&fixture, &backed_off, next + 12_000)?;
@@ -202,7 +203,7 @@ fn recovery_sweep_returns_each_due_operation_once_across_terminal_history() -> A
 fn legacy_tail_probe_does_not_walk_retained_terminal_history() -> AnchoredTestResult {
     let at = 1_800_000_500_000;
     let _clock = chio_test_support::clock::scope_unix_secs(at / 1_000);
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let mut candidates = (0..256 + TERMINAL_HISTORY + 1)
         .map(|index| {
             let request = format!("legacy-tail-request-{index:03}");
@@ -232,18 +233,18 @@ fn legacy_tail_probe_does_not_walk_retained_terminal_history() -> AnchoredTestRe
         let (expected, request, capability) = terminal_tail
             .get(index)
             .ok_or("terminal history fixture index")?;
-        let operation = finalizing_tool_operation(&fixture, request, capability, at);
+        let operation = originals.finalizing_operation(&fixture, request, capability, at)?;
         assert_eq!(
             operation.binding().operation_id(),
             expected.binding().operation_id()
         );
-        let projection = unknown_projection(
+        let projection = originals.unknown_projection(
             &fixture,
             &operation,
             &format!("legacy-tail-incident-{index}"),
             'c',
             at + 20,
-        );
+        )?;
         assert!(fixture
             .store
             .commit_terminal_projection(&projection)?

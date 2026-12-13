@@ -20,10 +20,16 @@ fn operation_nonce_body(
 pub(super) fn sign_for(
     operation: &AdmissionOperationV1,
     nonce: &mut SignedExecutionNonce,
-    key: &Keypair,
+    snapshot: &KernelAuthoritySnapshot,
 ) -> TestResult {
     let body = operation_nonce_body(operation, nonce)?;
-    nonce.signature = key.sign_wrapped(OPERATION_NONCE_SCHEMA, &body)?;
+    let outcome = chio_core::crypto::sign_wrapped_bytes(
+        snapshot.authorities().dispatch(),
+        OPERATION_NONCE_SCHEMA,
+        &body,
+    )?;
+    assert_eq!(&outcome.public_key, snapshot.dispatch_key());
+    nonce.signature = outcome.signature;
     Ok(())
 }
 
@@ -34,7 +40,7 @@ fn signed(fixture: &NonceFixture) -> TestResult<SignedExecutionNonce> {
 
 fn legacy_packet(fixture: &NonceFixture) -> TestResult<SignedExecutionNonce> {
     Ok(mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(fixture.key.clone()),
+        &fixture.originals.snapshot,
         signed(fixture)?.nonce.bound_to,
         &ExecutionNonceConfig::default(),
         i64::try_from(now_ms() / 1_000)?,
@@ -59,7 +65,7 @@ fn durable_nonce_domain_rejects_legacy_consumption_after_admission() -> TestResu
     assert!(
         verify_execution_nonce(
             &nonce,
-            &fixture.key.public_key(),
+            &fixture.originals.snapshot,
             &nonce.nonce.bound_to,
             i64::try_from(now_ms() / 1_000)?,
             &legacy,
@@ -80,7 +86,7 @@ fn durable_nonce_domain_rejects_admission_after_legacy_consumption() -> TestResu
     )?;
     verify_execution_nonce(
         &nonce,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         &nonce.nonce.bound_to,
         i64::try_from(now_ms() / 1_000)?,
         &legacy,
@@ -89,7 +95,7 @@ fn durable_nonce_domain_rejects_admission_after_legacy_consumption() -> TestResu
         &fixture.operation,
         &fixture.original,
         &nonce,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )?;
     assert!(
@@ -121,14 +127,14 @@ fn durable_nonce_domain_requires_exact_operation_signature_context() -> TestResu
     let nonce = signed(&fixture)?;
     let context = operation_nonce_body(&fixture.operation, &nonce)?;
     chio_core::crypto::verify_wrapped_bytes(
-        &fixture.key.public_key(),
+        fixture.originals.snapshot.dispatch_key(),
         OPERATION_NONCE_SCHEMA,
         &context,
         &nonce.signature,
     )?;
     assert!(matches!(
         chio_core::crypto::verify_wrapped(
-            &fixture.key.public_key(),
+            fixture.originals.snapshot.dispatch_key(),
             chio_core::message::CHIO_EXECUTION_NONCE_SCHEMA,
             &nonce.nonce,
             &nonce.signature,
@@ -164,7 +170,7 @@ fn durable_nonce_domain_requires_exact_operation_signature_context() -> TestResu
             &alternate,
             &fixture.original,
             &nonce,
-            &fixture.key.public_key(),
+            &fixture.originals.snapshot,
             now_ms(),
         )
         .expect_err("nonce changed its signed operation");
@@ -185,7 +191,7 @@ fn durable_nonce_domain_rejects_schema_relabeling() -> TestResult {
         fixture.reservation.canonical_bytes(),
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )?;
     decoded.require_operation_bound_profile()?;
@@ -199,10 +205,10 @@ fn durable_nonce_domain_rejects_schema_relabeling() -> TestResult {
     ] {
         let mut nonce = signed(&fixture)?;
         nonce.nonce.schema = schema.into();
-        sign_for(&fixture.operation, &mut nonce, &fixture.key)?;
+        sign_for(&fixture.operation, &mut nonce, &fixture.originals.snapshot)?;
         let context = operation_nonce_body(&fixture.operation, &nonce)?;
         chio_core::crypto::verify_wrapped_bytes(
-            &fixture.key.public_key(),
+            fixture.originals.snapshot.dispatch_key(),
             OPERATION_NONCE_SCHEMA,
             &context,
             &nonce.signature,
@@ -214,7 +220,7 @@ fn durable_nonce_domain_rejects_schema_relabeling() -> TestResult {
             &canonical_json_bytes(&wire)?,
             &fixture.operation,
             &fixture.original,
-            &fixture.key.public_key(),
+            &fixture.originals.snapshot,
             now_ms(),
         )
         .expect_err("retired nonce schema entered the public reservation decoder");
@@ -239,7 +245,7 @@ fn durable_nonce_domain_rejects_schema_relabeling() -> TestResult {
     downgraded.nonce.schema = "chio.execution_nonce.v1".into();
     assert!(verify_execution_nonce(
         &downgraded,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         &downgraded.nonce.bound_to,
         i64::try_from(now_ms() / 1_000)?,
         &legacy,
@@ -252,7 +258,7 @@ fn durable_nonce_domain_rejects_schema_relabeling() -> TestResult {
         &fixture.operation,
         &fixture.original,
         &upgraded,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )
     .is_err());
@@ -273,12 +279,12 @@ fn durable_nonce_domain_checks_every_bound_field() -> TestResult {
         let mut wire = serde_json::to_value(signed(&fixture)?)?;
         wire["nonce"]["bound_to"][field] = serde_json::json!("f".repeat(64));
         let mut nonce = serde_json::from_value(wire)?;
-        sign_for(&fixture.operation, &mut nonce, &fixture.key)?;
+        sign_for(&fixture.operation, &mut nonce, &fixture.originals.snapshot)?;
         let error = AdmissionExecutionNonceReservationV1::verify(
             &fixture.operation,
             &fixture.original,
             &nonce,
-            &fixture.key.public_key(),
+            &fixture.originals.snapshot,
             now_ms(),
         )
         .expect_err("nonce changed a signed request field");
@@ -302,7 +308,7 @@ fn durable_nonce_domain_checks_mint_bounds_and_canonical_decode() -> TestResult 
         assert!(AdmissionExecutionNonceReservationV1::mint_for_operation(
             &fixture.operation,
             &fixture.original,
-            &chio_core::crypto::Ed25519Backend::new(fixture.key.clone()),
+            &fixture.originals.snapshot,
             &config,
             at,
         )
@@ -312,7 +318,7 @@ fn durable_nonce_domain_checks_mint_bounds_and_canonical_decode() -> TestResult 
         fixture.reservation.canonical_bytes(),
         &fixture.operation,
         &fixture.original,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )?;
     decoded.require_operation_bound_profile()?;
@@ -322,7 +328,7 @@ fn durable_nonce_domain_checks_mint_bounds_and_canonical_decode() -> TestResult 
         &fixture.operation,
         &fixture.original,
         &legacy,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )?;
     assert!(historical.require_operation_bound_profile().is_err());

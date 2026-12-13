@@ -3,6 +3,7 @@ use chio_core::capability::governance::{
     ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
 };
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::ThresholdApprovalReplayReservationV1;
 
 // Store fixtures bind real signed packets to the retained capability and policy.
@@ -11,15 +12,18 @@ pub(in crate::admission_operation_store::tests::execution_nonce) fn reserve_appr
     fixture: &Fixture,
     operation: &AdmissionOperationV1,
     original: &RetainedToolAdmissionRequestV1,
-    key: &Keypair,
+    snapshot: &KernelAuthoritySnapshot,
+    subject: &PublicKey,
     token_seconds: u64,
 ) -> TestResult<AdmissionOperationV1> {
-    let subject = original
-        .request_for_revalidation()
-        .capability
-        .subject
-        .clone();
-    let approvers = [Keypair::generate(), Keypair::generate()];
+    assert_eq!(
+        original.request_for_revalidation().capability.subject,
+        subject.id()
+    );
+    let policy = snapshot.authorities().capability();
+    let approvers: [RoleSigner; 2] = std::array::from_fn(|_| {
+        RoleSigner::new(AuthorityRole::Subject, Arc::new(Keypair::generate()))
+    });
     let created_at = now_ms() / 1_000;
     let intent = sha256_hex(b"nonce-approval-test-intent");
     let proposal = ThresholdApprovalProposal::sign(
@@ -40,9 +44,9 @@ pub(in crate::admission_operation_store::tests::execution_nonce) fn reserve_appr
             eligible_set_digest: sha256_hex(b"nonce-approval-eligible-set"),
             proposal_created_at: created_at,
             proposal_deadline: created_at + 300,
-            policy_authority: key.public_key(),
+            policy_authority: policy.public_key()?,
         },
-        key,
+        policy,
     )?;
     let proposal_hash = proposal.artifact_digest()?;
     let tokens = approvers
@@ -52,7 +56,7 @@ pub(in crate::admission_operation_store::tests::execution_nonce) fn reserve_appr
             GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: format!("nonce-approval-token-{index}"),
-                    approver: signer.public_key(),
+                    approver: signer.public_key()?,
                     subject: subject.clone(),
                     governed_intent_hash: intent.clone(),
                     request_id: operation.binding().request_id().as_str().into(),
@@ -76,7 +80,7 @@ pub(in crate::admission_operation_store::tests::execution_nonce) fn reserve_appr
         &fixture.store,
         &fixture.fence,
         operation,
-        key,
+        snapshot,
         vec![
             AdmissionAttachment::ThresholdProposalHash(AdmissionDigest::try_new(
                 "proposal_hash",

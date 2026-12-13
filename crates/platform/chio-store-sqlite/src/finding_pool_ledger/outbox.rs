@@ -1,13 +1,16 @@
+// tenant-read-contract: finding_pool_debits; class=administrative; principal=kernel-admission
+// Contracts: docs/security/trust-boundary-inventory.json
 //! Durable delivery leases for signed finding-pool mutation receipts.
 
 use chio_security_types::clock::{Clock, ClockError, ClockFence, MonotonicInstant};
 use std::sync::{Arc, Mutex};
 
+use chio_core::crypto::PublicKey;
 use chio_core::receipt::body::ChioReceipt;
-use chio_kernel::finding_pool::FindingPoolLedgerError;
+use chio_kernel::finding_pool::{FindingPoolLedgerError, FindingPoolMutation};
 use rusqlite::{params, OptionalExtension};
 
-use super::{invariant, SqliteFindingPoolLedger};
+use super::{invariant, mutation_kind_text, verify_mutation_receipt, SqliteFindingPoolLedger};
 
 pub(super) struct OutboxLeaseClock {
     pub(super) epoch: u64,
@@ -92,6 +95,55 @@ pub(super) fn advance_outbox_lease_epoch(
     u64::try_from(next).map_err(|_| invariant("mutation receipt lease epoch is negative"))
 }
 
+/// Verify the signed bytes and their physical purchase evidence identically
+/// for read-only settlement history and for live dispatch to a receipt sink.
+pub(super) fn verified_mutation(
+    row: &rusqlite::Row<'_>,
+    pinned: &PublicKey,
+) -> Result<(ChioReceipt, FindingPoolMutation), FindingPoolLedgerError> {
+    let receipt_id = row
+        .get::<_, String>(0)
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    let receipt_json = row
+        .get::<_, String>(1)
+        .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
+    let receipt: ChioReceipt = chio_core::canonical::UntrustedJsonText::from_wire(
+        receipt_json.as_bytes(),
+        64 * 1024 * 1024,
+    )
+    .and_then(|input| input.decode_canonical())
+    .map_err(FindingPoolLedgerError::from)?;
+    if receipt.id != receipt_id {
+        return Err(FindingPoolLedgerError::Receipt(
+            "stored receipt id does not match its signed body".to_string(),
+        ));
+    }
+    let mutation: FindingPoolMutation =
+        serde_json::from_value(receipt.action.parameters.clone())
+            .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
+    verify_mutation_receipt(pinned, &mutation, &receipt)?;
+    let text = |column: usize| {
+        row.get::<_, String>(column)
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))
+    };
+    let retained = |column: usize| {
+        row.get::<_, Option<String>>(column)
+            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))
+    };
+    if mutation.purchase_id != text(2)?
+        || mutation.allocation_envelope_sha256 != text(3)?
+        || mutation_kind_text(mutation.kind) != text(4)?
+        || mutation.occurred_at_unix_ms != text(5)?
+        || retained(6)?.as_deref() != Some(mutation.allocation_envelope_sha256.as_str())
+        || retained(7)? != mutation.tenant_id
+    {
+        return Err(FindingPoolLedgerError::Receipt(
+            "stored mutation receipt does not match its purchase evidence".to_owned(),
+        ));
+    }
+    Ok((receipt, mutation))
+}
+
 pub(super) fn claim_pending_mutation_receipts(
     ledger: &SqliteFindingPoolLedger,
     claimant_id: &str,
@@ -136,8 +188,12 @@ pub(super) fn claim_pending_mutation_receipts(
     }
     let mut statement = transaction
         .prepare(
-            "SELECT candidate.receipt_id, candidate.signed_receipt_json \
+            "SELECT candidate.receipt_id, candidate.signed_receipt_json, \
+                    candidate.purchase_id, candidate.allocation_envelope_sha256, \
+                    candidate.mutation_kind, candidate.occurred_at_unix_ms, \
+                    debit.allocation_envelope_sha256, debit.tenant_id \
              FROM finding_pool_receipt_outbox AS candidate \
+             LEFT JOIN finding_pool_debits debit ON debit.purchase_id = candidate.purchase_id \
              WHERE candidate.acknowledged_at_unix_ms IS NULL \
                AND (candidate.delivery_claim_epoch IS NULL \
                     OR candidate.delivery_claim_epoch < ?1 \
@@ -160,35 +216,20 @@ pub(super) fn claim_pending_mutation_receipts(
         .query(params![lease_epoch, claimed_at, limit])
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     let mut receipts = Vec::new();
+    let mut receipt_pin = None;
     while let Some(row) = rows
         .next()
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?
     {
-        let receipt_id = row
-            .get::<_, String>(0)
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        let receipt_json = row
-            .get::<_, String>(1)
-            .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
-        let receipt: ChioReceipt = chio_core::canonical::UntrustedJsonText::from_wire(
-            receipt_json.as_bytes(),
-            64 * 1024 * 1024,
-        )
-        .and_then(|input| input.decode_signed())
-        .map_err(FindingPoolLedgerError::from)?;
-        if receipt.id != receipt_id {
-            return Err(FindingPoolLedgerError::Receipt(
-                "stored receipt id does not match its signed body".to_string(),
-            ));
-        }
-        let signature_valid = receipt
-            .verify_integrity_embedded_key()
-            .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
-        if !signature_valid {
-            return Err(FindingPoolLedgerError::Receipt(
-                "stored mutation receipt signature is invalid".to_string(),
-            ));
-        }
+        let pinned = match receipt_pin {
+            Some(pin) => pin,
+            None => {
+                let pin = ledger.mutation_receipt_pin(&transaction)?;
+                receipt_pin = Some(pin);
+                pin
+            }
+        };
+        let (receipt, _) = verified_mutation(row, pinned)?;
         receipts.push(receipt);
     }
     drop(rows);
@@ -234,6 +275,7 @@ pub(super) fn acknowledge_mutation_receipt(
 ) -> Result<(), FindingPoolLedgerError> {
     let mut connection = ledger.connection()?;
     let transaction = ledger.transaction(&mut connection)?;
+    ledger.mutation_receipt_pin(&transaction)?;
     let changed = transaction
         .execute(
             "UPDATE finding_pool_receipt_outbox \

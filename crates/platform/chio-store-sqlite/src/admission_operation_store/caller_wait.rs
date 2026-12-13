@@ -1,6 +1,7 @@
 //! Keep captured custody while waiting for the original authenticated report.
 //! The ordinary CAS port continues to reject all nonce lifecycle mutations.
 use super::*;
+use chio_kernel::admission_operation::AdmissionAuthorityUse;
 
 /// A wait-only transition verified in the original physical transaction. No
 /// public constructor or clone can turn retained evidence into fresh capture.
@@ -52,7 +53,8 @@ impl SqliteAdmissionOperationStore {
         let mut connection = self.connection()?;
         let tx = self.begin_write(&mut connection, Some(lease.store_fence()))?;
         verify_trusted_time(&tx, now, &self.serving_owner)?;
-        let stored = load_by_operation_id_tx(&tx, command.operation_id())?
+        let authorities = self.original_authorities();
+        let stored = load_by_operation_id_tx(&tx, command.operation_id(), authorities)?
             .ok_or(AdmissionOperationStoreError::NotFound)?;
         verify_stored_recovery_claim(
             &tx,
@@ -85,10 +87,15 @@ impl SqliteAdmissionOperationStore {
                 "caller wait changed its original executor attempt",
             ));
         }
-        let nonce = execution_nonce::verify_reservation(&tx, operation)?
+        let authority = execution_nonce::checked_authority(
+            operation,
+            AdmissionAuthorityUse::Fresh,
+            authorities,
+        )?;
+        execution_nonce::require_claimant(&authority, lease.claimant_id())?;
+        let nonce = execution_nonce::verify_reservation(&tx, operation, authorities)?
             .ok_or_else(|| invariant("caller wait lost its physical nonce"))?;
-        if lease.claimant_id().as_str() != execution_nonce_coordinator_id(nonce.issuer())?.as_str()
-        {
+        if nonce.issuer() != authority.dispatch_key() {
             return Err(AdmissionOperationStoreError::Fenced);
         }
         let frame = caller_dispatch_context::load(&tx, operation)?
@@ -143,7 +150,7 @@ impl SqliteAdmissionOperationStore {
                 },
                 now,
             )?;
-            execution_nonce::verify_reservation(&tx, updated)?;
+            execution_nonce::verify_reservation(&tx, updated, authorities)?;
             caller_dispatch_context::load(&tx, updated)?;
         }
         self.commit_write(tx)?;

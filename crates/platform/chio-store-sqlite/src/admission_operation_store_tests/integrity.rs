@@ -318,7 +318,8 @@ fn transaction_failures_leave_no_partial_begin_or_cas_commit() {
         connection
             .execute_batch("DROP TRIGGER fail_admission_cas")
             .expect("drop failure");
-        verify_admission_operation_invariants(&connection).expect("valid projection");
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities())
+            .expect("valid projection");
     }
     let loaded = fixture
         .store
@@ -447,7 +448,8 @@ fn corrupt_rows_and_partial_current_schema_fail_closed() {
         Err(AdmissionOperationStoreError::Invariant(_))
     ));
     assert!(verify_admission_operation_invariants(
-        &fixture.store.connection().expect("connection")
+        &fixture.store.connection().expect("connection"),
+        fixture.store.original_authorities()
     )
     .is_err());
 
@@ -458,10 +460,11 @@ fn corrupt_rows_and_partial_current_schema_fail_closed() {
             .execute_batch("DROP INDEX admission_operation_commits_operation")
             .expect("drop index");
     }
-    assert!(
-        verify_admission_operation_invariants(&clean.store.connection().expect("connection"))
-            .is_err()
-    );
+    assert!(verify_admission_operation_invariants(
+        &clean.store.connection().expect("connection"),
+        clean.store.original_authorities()
+    )
+    .is_err());
     let database = clean.database.clone();
     let lock_root = clean.lock_root.clone();
     drop(clean.store);

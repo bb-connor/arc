@@ -213,7 +213,9 @@ impl SqliteAdmissionOperationStore {
         operation_id: &AdmissionOperationId,
         trusted_now_unix_ms: u64,
     ) -> Result<Option<chio_kernel::AdmissionBudgetCapture>, AdmissionOperationStoreError> {
-        let Some(stored) = load_by_operation_id_tx(transaction, operation_id)? else {
+        let Some(stored) =
+            load_by_operation_id_tx(transaction, operation_id, self.original_authorities())?
+        else {
             return Ok(None);
         };
         stored.verify_decision_time(trusted_now_unix_ms)?;

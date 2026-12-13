@@ -51,7 +51,10 @@ fn install_is_idempotent_and_conflicting_installs_refuse_before_mutation() -> An
         assert_eq!(global_count(&fixture), before + 1);
         assert_eq!(installs(&fixture)?, 1);
     }
-    verify_admission_operation_invariants(&*fixture.store.connection()?)?;
+    verify_admission_operation_invariants(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -108,7 +111,11 @@ fn install_rows_are_immutable_and_tampering_is_detected() -> AnchoredTestResult 
         .store
         .load_governed_approval_authority(&binding, &fixture.fence, now_ms())
         .is_err());
-    assert!(verify_admission_operation_invariants(&*fixture.store.connection()?).is_err());
+    assert!(verify_admission_operation_invariants(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities()
+    )
+    .is_err());
     Ok(())
 }
 

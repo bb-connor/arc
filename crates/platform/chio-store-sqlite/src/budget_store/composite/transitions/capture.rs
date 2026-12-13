@@ -112,7 +112,7 @@ impl SqliteBudgetStore {
             })
             .transpose()?;
         diagnostic.at(Stage::NativeOwner);
-        if self.serving_owner.is_some() {
+        if let Some(owner) = self.serving_owner.as_deref() {
             let expected = admission.as_ref().map(|binding| binding.operation);
             if let Some(native) = native.as_ref() {
                 crate::admission_operation_store::verify_native_dispatch_capture_owner_tx(
@@ -120,12 +120,14 @@ impl SqliteBudgetStore {
                     &request.hold_id,
                     expected,
                     Some(native),
+                    owner.original_authorities(),
                 )
             } else {
                 crate::admission_operation_store::verify_dispatch_capture_owner_tx(
                     &transaction,
                     &request.hold_id,
                     expected,
+                    owner.original_authorities(),
                 )
             }
             .map_err(|error| {

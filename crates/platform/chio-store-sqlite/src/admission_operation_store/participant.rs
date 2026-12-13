@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::AdmissionAuthorityUse;
 
 impl SqliteAdmissionOperationStore {
     pub fn stage_anchored_terminal_projection(
@@ -9,7 +10,43 @@ impl SqliteAdmissionOperationStore {
         active_fence: &StoreMutationFence,
         trusted_now_unix_ms: u64,
     ) -> Result<(), AdmissionOperationStoreError> {
-        let verified = envelope.verify_integrity_embedded_key()?;
+        // Select the original operation via its qualified lease, before
+        // accepting any field of the envelope. The cache rechecks it under
+        // the actual staging transaction using the same provider.
+        let verified = {
+            if recovery_lease.store_fence() != active_fence {
+                return Err(AdmissionOperationStoreError::Fenced);
+            }
+            let mut connection = self.connection()?;
+            let transaction = self.begin_read(&mut connection)?;
+            verify_trusted_time(&transaction, trusted_now_unix_ms, &self.serving_owner)?;
+            let stored = load_by_operation_id_tx(
+                &transaction,
+                recovery_lease.operation_id(),
+                self.original_authorities(),
+            )?
+            .ok_or(AdmissionOperationStoreError::NotFound)?;
+            verify_stored_recovery_claim(
+                &transaction,
+                &self.serving_owner,
+                &stored,
+                recovery_lease.untrusted_claim(),
+                trusted_now_unix_ms,
+                active_fence,
+            )?;
+            let authority = execution_nonce::checked_authority(
+                &stored.operation,
+                AdmissionAuthorityUse::Fresh,
+                self.original_authorities(),
+            )?;
+            execution_nonce::require_claimant(&authority, recovery_lease.claimant_id())?;
+            let verified = envelope.verify(&authority, AdmissionAuthorityUse::Fresh)?;
+            if verified.source_operation() != &stored.operation {
+                return Err(AdmissionOperationError::TerminalProjectionBindingMismatch.into());
+            }
+            transaction.commit().map_err(sqlite_error)?;
+            verified
+        };
         let cache = crate::economic_state_cache::SqliteEconomicStateCache::open_alongside(
             self.connection.clone(),
             self.serving_owner.clone(),
@@ -24,6 +61,7 @@ impl SqliteAdmissionOperationStore {
                 envelope,
                 active_fence,
                 trusted_now_unix_ms,
+                self.original_authorities(),
             )
             .map(|_| ())
             .map_err(map_economic_cache_error)
@@ -44,6 +82,7 @@ impl SqliteAdmissionOperationStore {
                 batch_id,
                 active_fence,
                 false,
+                self.original_authorities(),
             )
             .map_err(map_economic_cache_error)?;
         verify_anchored_terminal_authority(
@@ -89,6 +128,7 @@ impl SqliteAdmissionOperationStore {
                 batch_id,
                 active_fence,
                 true,
+                self.original_authorities(),
             )
             .map_err(map_economic_cache_error)?;
         let terminal = self.commit_verified_signed_terminal_projection_in_transaction(
@@ -123,7 +163,7 @@ impl SqliteAdmissionOperationStore {
             ));
         }
         verify_trusted_time(transaction, apply_time_unix_ms, &self.serving_owner)?;
-        let history = CheckedHistoryScope::new(transaction);
+        let history = CheckedHistoryScope::new(transaction, self.original_authorities());
         let stored =
             load_by_operation_id_tx_with_history(transaction, &context.operation_id, &history)?
                 .ok_or(AdmissionOperationStoreError::NotFound)?;
@@ -154,13 +194,10 @@ impl SqliteAdmissionOperationStore {
                 verify_exact_signed_terminal_replay(transaction, &stored, verified, &history)?;
             let manifest =
                 AdmissionProjectionManifestV1::from_canonical_bytes(verified.manifest_json())?;
-            apply_credit_exposure_terminal_tx(
+            credit_exposure::verify_credit_exposure_operation_state(
                 transaction,
                 &stored.operation,
-                &manifest.projection_digest()?,
-                verified.pre_dispatch_release_proof(),
-                &context.store_fence,
-                apply_time_unix_ms,
+                Some(&manifest.projection_digest()?),
             )?;
             if let Some(channel) = verified.channel_terminal() {
                 crate::channel_lifecycle_store::verify_consumed_channel_terminal_projection_tx(
@@ -190,9 +227,13 @@ impl SqliteAdmissionOperationStore {
                     .recovery_claim
                     .as_ref()
                     .ok_or(AdmissionOperationStoreError::Fenced)?;
-                let expected_claimant = execution_nonce_coordinator_id(verified.signer_key())?;
-                if recovery_claim.claimant_id().as_str() != expected_claimant.as_str()
-                    || recovery_claim.coordinator_lease_id() != &context.coordinator_lease_id
+                let authority = super::projection::checked_signed_authority(
+                    verified,
+                    AdmissionAuthorityUse::Fresh,
+                    self.original_authorities(),
+                )?;
+                execution_nonce::require_claimant(&authority, recovery_claim.claimant_id())?;
+                if recovery_claim.coordinator_lease_id() != &context.coordinator_lease_id
                     || recovery_claim.coordinator_lease_epoch() != context.coordinator_lease_epoch
                     || recovery_claim.store_fence() != &context.store_fence
                 {
@@ -217,6 +258,7 @@ impl SqliteAdmissionOperationStore {
             &stored.operation,
             updated,
             apply_time_unix_ms,
+            self.original_authorities(),
         )?;
         if updated.state() == AdmissionOperationState::CompensatedBeforeDispatch {
             crate::budget_store::verify_compensated_budget_hold_tx(transaction, &stored.operation)
@@ -251,6 +293,7 @@ impl SqliteAdmissionOperationStore {
             verified,
             apply_time_unix_ms,
             &self.serving_owner.fence,
+            self.original_authorities(),
         )?;
         let manifest =
             AdmissionProjectionManifestV1::from_canonical_bytes(verified.manifest_json())?;
@@ -280,7 +323,7 @@ impl SqliteAdmissionOperationStore {
             &self.serving_owner,
             apply_time_unix_ms,
         )?;
-        execution_nonce::verify_reservation(transaction, updated)?;
+        execution_nonce::verify_reservation(transaction, updated, self.original_authorities())?;
         terminal_from_operation(updated)
     }
 }
@@ -311,7 +354,7 @@ fn verify_anchored_terminal_authority(
     apply_time_unix_ms: u64,
 ) -> Result<(), AdmissionOperationStoreError> {
     let context = verified.context();
-    let history = CheckedHistoryScope::new(transaction);
+    let history = CheckedHistoryScope::new(transaction, serving_owner.original_authorities());
     let stored =
         load_by_operation_id_tx_with_history(transaction, &context.operation_id, &history)?
             .ok_or(AdmissionOperationStoreError::NotFound)?;
@@ -362,7 +405,13 @@ fn verify_historical_recovery_claim<'a>(
         .recovery_claim
         .as_ref()
         .ok_or(AdmissionOperationStoreError::Fenced)?;
-    let expected_claimant = execution_nonce_coordinator_id(verified.signer_key())?;
+    // A retained lease does not authorize a new terminal transition on its own.
+    let authority = super::projection::checked_signed_authority(
+        verified,
+        AdmissionAuthorityUse::Fresh,
+        serving_owner.original_authorities(),
+    )?;
+    let expected_claimant = execution_nonce_coordinator_id(authority.dispatch_key())?;
     if binding.operation_id() != source.binding().operation_id().as_str()
         || binding.operation_state() != source.state()
         || binding.operation_version() != source.version()
@@ -477,13 +526,17 @@ pub(super) fn verify_payment_write_context(
     active_fence: &StoreMutationFence,
     trusted_now_unix_ms: u64,
 ) -> Result<(), AdmissionPaymentJournalError> {
-    let stored = load_by_operation_id_tx(transaction, operation.binding().operation_id())
-        .map_err(map_payment_operation_error)?
-        .ok_or_else(|| {
-            AdmissionPaymentJournalError::Invariant(
-                "payment journal admission operation is absent".to_owned(),
-            )
-        })?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        operation.binding().operation_id(),
+        serving_owner.original_authorities(),
+    )
+    .map_err(map_payment_operation_error)?
+    .ok_or_else(|| {
+        AdmissionPaymentJournalError::Invariant(
+            "payment journal admission operation is absent".to_owned(),
+        )
+    })?;
     ensure_no_reserved_terminal_stage(transaction, operation.binding().operation_id())
         .map_err(map_payment_operation_error)?;
     if stored.operation != *operation {
@@ -936,10 +989,9 @@ fn verify_payment_terminal_record(
         &canonical_json_bytes(&context.store_fence)
             .map_err(|error| AdmissionOperationStoreError::Invariant(error.to_string()))?,
     );
-    let receipt_digest = sha256_hex(
-        &canonical_json_bytes(&receipt)
-            .map_err(|error| AdmissionOperationStoreError::Invariant(error.to_string()))?,
-    );
+    let receipt_digest = chio_core::receipt::receipt_body_ref(&receipt)
+        .map_err(|error| invariant(error.to_string()))?
+        .to_hex();
     let outcome_id = operation
         .tool_outcome_id()
         .ok_or_else(|| invariant("terminal payment evidence lost its tool outcome"))?;
@@ -1010,8 +1062,9 @@ fn verify_denied_participant_outcome_bindings(
                     "delivery-denied participant receipt is invalid JSON: {error}"
                 ))
             })?;
-    let receipt_digest =
-        sha256_hex(&canonical_json_bytes(&receipt).map_err(|error| invariant(error.to_string()))?);
+    let receipt_digest = chio_core::receipt::receipt_body_ref(&receipt)
+        .map_err(|error| invariant(error.to_string()))?
+        .to_hex();
     let authoritative = load_authoritative_tool_outcome_binding(transaction, operation)?;
     match (&projection.payment_evidence, payment_records) {
         (None, []) => {}
@@ -1137,8 +1190,12 @@ pub(crate) fn advance_tool_outcome_tx(
     participant_digest: &str,
     trusted_now_unix_ms: u64,
 ) -> Result<AdmissionOperationV1, AdmissionOperationStoreError> {
-    let stored = load_by_operation_id_tx(transaction, expected.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        expected.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     ensure_no_reserved_terminal_stage(transaction, expected.binding().operation_id())?;
     if stored.operation != *expected || trusted_now_unix_ms < stored.updated_at_unix_ms {
         return Err(AdmissionOperationStoreError::Fenced);
@@ -1307,6 +1364,7 @@ pub(crate) fn advance_budget_capture_tx(
             &updated,
             participant_digest,
             trusted_now_unix_ms,
+            owner.original_authorities(),
         )?;
     }
     Ok(updated)
@@ -1541,8 +1599,12 @@ pub(super) fn advance_named_participant_tx(
     if !matches!(commit.kind, ParticipantMutation::RuntimeClaim) {
         runtime_participant::verify_operation(transaction, updated)?;
     }
-    let stored = load_by_operation_id_tx(transaction, expected.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        expected.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
 
     if stored.operation == *updated {
         let exact_commit = transaction
@@ -1682,8 +1744,12 @@ pub(super) fn append_named_participant_tx(
             "compare-and-swap requires an operation version advance",
         ));
     }
-    let stored = load_by_operation_id_tx(transaction, expected.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        expected.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     ensure_no_reserved_terminal_stage(transaction, expected.binding().operation_id())?;
     if stored.operation != *expected || trusted_now_unix_ms < stored.updated_at_unix_ms {
         return Err(AdmissionOperationStoreError::Fenced);
@@ -1733,8 +1799,12 @@ pub(crate) fn verify_participant_recovery_tx(
     recovery_lease: &AdmissionRecoveryLease,
     trusted_now_unix_ms: u64,
 ) -> Result<(), AdmissionOperationStoreError> {
-    let stored = load_by_operation_id_tx(transaction, expected.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        expected.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     if stored.operation != *expected || trusted_now_unix_ms < stored.updated_at_unix_ms {
         return Err(AdmissionOperationStoreError::Fenced);
     }
@@ -1756,8 +1826,12 @@ pub(crate) fn finalize_channel_reservation_operation_tx(
     participant_digest: &str,
     trusted_now_unix_ms: u64,
 ) -> Result<AdmissionOperationV1, AdmissionOperationStoreError> {
-    let stored = load_by_operation_id_tx(transaction, expected.binding().operation_id())?
-        .ok_or(AdmissionOperationStoreError::NotFound)?;
+    let stored = load_by_operation_id_tx(
+        transaction,
+        expected.binding().operation_id(),
+        owner.original_authorities(),
+    )?
+    .ok_or(AdmissionOperationStoreError::NotFound)?;
     let reservation_digest = command
         .attachments()
         .iter()

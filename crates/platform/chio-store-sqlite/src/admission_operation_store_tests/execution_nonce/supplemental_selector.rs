@@ -20,13 +20,14 @@ struct SelectionFixture {
     fixture: Fixture,
     native: NativeSecurityAuthorityBindingV1,
     participant: SupplementalAdmissionAuthorityBindingV1,
-    key: Keypair,
+    originals: Arc<AnchoredOriginals>,
+    subject: PublicKey,
     digest: String,
 }
 
 impl SelectionFixture {
     fn new() -> TestResult<Self> {
-        let fixture = fixture();
+        let (fixture, originals) = anchored_fixture()?;
         let path = fixture._temp.path().join("selector-native-source.db");
         drop(crate::security_state::seeded_security_history(&path)?);
         let source = crate::security_state::SqliteSecurityParticipantSource::open(path)?;
@@ -64,7 +65,8 @@ impl SelectionFixture {
             fixture,
             native,
             participant,
-            key: Keypair::generate(),
+            originals,
+            subject: Keypair::generate().public_key(),
             digest: chio_kernel::supplemental_quota::supplemental_authorization_artifact_digest(
                 MATERIAL,
             ),
@@ -78,12 +80,12 @@ impl SelectionFixture {
             execution_nonce: true,
             ..AdmissionParticipantRequirements::NONE
         };
-        let (base, original) = retained_request::original_with_intent_and_signer(
-            &self.fixture.fence,
+        let (base, original) = nonce_original(
+            &self.fixture,
+            &self.originals,
+            &self.subject,
             name,
             requirements,
-            None,
-            &self.key,
         )?;
         let profile = original
             .authority_profile()
@@ -93,7 +95,7 @@ impl SelectionFixture {
             "schema": "chio.admission-security-binding.v2",
             "context": {
                 "tenant_id": "selector-tenant", "session_id": "selector-session",
-                "principal_id": self.key.public_key().to_hex(),
+                "principal_id": self.subject.id().to_hex(),
                 "isolation_epoch_id": "selector-epoch", "lineage_root_id": "selector-lineage",
                 "context_generation": 1,
             },
@@ -135,6 +137,7 @@ impl SelectionFixture {
             retained.authority_profile().supplemental_participant(),
             Some(&self.participant)
         );
+        self.originals.enroll(&operation)?;
         self.fixture.store.begin_with_retained_tool_request(
             &operation,
             &retained,
@@ -145,7 +148,7 @@ impl SelectionFixture {
             &self.fixture.store,
             &self.fixture.fence,
             &operation,
-            &self.key,
+            &self.originals.snapshot,
             vec![AdmissionAttachment::SupplementalAuthorizationDigest(
                 AdmissionDigest::try_new("supplemental", self.digest.clone())?,
             )],
@@ -223,7 +226,7 @@ impl SelectionFixture {
             &self.fixture.store,
             &self.fixture.fence,
             operation,
-            &self.key,
+            &self.originals.snapshot,
             Vec::new(),
             AdmissionOperationState::Prepared,
         )?;
@@ -260,7 +263,7 @@ impl SelectionFixture {
             &self.fixture.store,
             &self.fixture.fence,
             operation,
-            &self.key,
+            &self.originals.snapshot,
             vec![AdmissionAttachment::BrokerAttempt(provider_attempt(
                 operation,
                 operation.binding().request_id().as_str(),
@@ -276,7 +279,7 @@ impl SelectionFixture {
             &self.fixture.store,
             &self.fixture.fence,
             &registered,
-            &self.key,
+            &self.originals.snapshot,
             Vec::new(),
             AdmissionOperationState::BudgetAuthorized,
         )?;

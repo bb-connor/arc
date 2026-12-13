@@ -17,11 +17,16 @@ fn exhausted(error: &(dyn Error + 'static)) -> Option<String> {
 }
 
 /// Admit and join one operation in a new session, leaving it unfinished.
-fn admit(fixture: &Fixture, principal: &str, name: &str) -> AnchoredTestResult<Pending> {
+fn admit(
+    fixture: &Fixture,
+    originals: &AnchoredOriginals,
+    principal: &str,
+    name: &str,
+) -> AnchoredTestResult<Pending> {
     let label = taint("capacity")?;
     let identity = key(principal, "capacity-lineage", name)?;
     let (context, join) = request(name, &identity, &label, &label)?;
-    pending_with(fixture, name, None, context, join)
+    pending_with_selection(fixture, Some(originals), name, None, context, join)
 }
 
 #[test]
@@ -29,7 +34,7 @@ fn new_admissions_past_the_budget_refuse_typed_and_recover_after_session_churn(
 ) -> AnchoredTestResult {
     const HEAD_ROOM: u64 = 60;
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let budget = rows(&fixture)? + HEAD_ROOM;
     native::with_test_current_rows(budget, || -> AnchoredTestResult {
@@ -39,6 +44,7 @@ fn new_admissions_past_the_budget_refuse_typed_and_recover_after_session_churn(
             let index = admitted.len();
             match admit(
                 &fixture,
+                &originals,
                 &format!("churn-principal-{index}"),
                 &format!("fill-{index}"),
             ) {
@@ -55,7 +61,7 @@ fn new_admissions_past_the_budget_refuse_typed_and_recover_after_session_churn(
         assert!(!admitted.is_empty());
         // Churn stops: the admitted operations finish and their sessions leave.
         for pending in &admitted {
-            compensation::compensate(&fixture, pending)?;
+            compensation::compensate(&fixture, &originals, pending)?;
         }
         checkpoint(&fixture)?;
         let first = key("churn-principal-0", "capacity-lineage", "fill-0")?;
@@ -63,14 +69,14 @@ fn new_admissions_past_the_budget_refuse_typed_and_recover_after_session_churn(
         // New admissions succeed again without a restart.
         let label = taint("capacity")?;
         let again = key("churn-principal", "capacity-lineage", "after-churn")?;
-        finish(&fixture, "after-churn", &again, &label, &label)?;
+        finish(&fixture, &originals, "after-churn", &again, &label, &label)?;
         assert!(rows(&fixture)? <= budget);
         Ok(())
     })?;
-    let fixture = reopen(fixture)?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
     let connection = fixture.store.connection()?;
-    native::verify_all(&connection)?;
-    native::verify_coverage(&connection)?;
+    native::verify_all(&connection, fixture.store.original_authorities())?;
+    native::verify_coverage(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 
@@ -78,7 +84,7 @@ fn new_admissions_past_the_budget_refuse_typed_and_recover_after_session_churn(
 fn identity_classes_keep_measured_current_rows() -> AnchoredTestResult {
     const ROOTS: u64 = 8;
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let label = taint("measured")?;
     let only = taint("measured-session-only")?;
@@ -89,13 +95,14 @@ fn identity_classes_keep_measured_current_rows() -> AnchoredTestResult {
         rows(fixture)
     };
     let first = key("measured-principal", "root-0", "session-0")?;
-    finish(&fixture, "measured-0", &first, &label, &label)?;
+    finish(&fixture, &originals, "measured-0", &first, &label, &label)?;
     let before = settle(&fixture)?;
     // A finished session whose label its principal dominates keeps nothing.
     for index in 1..=ROOTS {
         let session = key("measured-principal", "root-0", &format!("session-{index}"))?;
         finish(
             &fixture,
+            &originals,
             &format!("session-{index}"),
             &session,
             &label,
@@ -107,7 +114,14 @@ fn identity_classes_keep_measured_current_rows() -> AnchoredTestResult {
     let before = settle(&fixture)?;
     for index in 1..=ROOTS {
         let session = key("measured-principal", "root-0", &format!("only-{index}"))?;
-        finish(&fixture, &format!("only-{index}"), &session, &bottom, &only)?;
+        finish(
+            &fixture,
+            &originals,
+            &format!("only-{index}"),
+            &session,
+            &bottom,
+            &only,
+        )?;
     }
     assert_eq!(settle(&fixture)? - before, 3 * ROOTS);
     // A new lineage root of an existing principal keeps its lineage label and
@@ -119,7 +133,14 @@ fn identity_classes_keep_measured_current_rows() -> AnchoredTestResult {
             &format!("root-{index}"),
             &format!("rooted-{index}"),
         )?;
-        finish(&fixture, &format!("rooted-{index}"), &root, &label, &label)?;
+        finish(
+            &fixture,
+            &originals,
+            &format!("rooted-{index}"),
+            &root,
+            &label,
+            &label,
+        )?;
     }
     assert_eq!(settle(&fixture)? - before, 2 * ROOTS);
     // A new principal on a new lineage root keeps its principal label, its
@@ -133,6 +154,7 @@ fn identity_classes_keep_measured_current_rows() -> AnchoredTestResult {
         )?;
         finish(
             &fixture,
+            &originals,
             &format!("principal-{index}"),
             &principal,
             &label,
@@ -147,7 +169,7 @@ fn identity_classes_keep_measured_current_rows() -> AnchoredTestResult {
 fn every_parked_admitted_operation_finishes_after_admissions_are_refused() -> AnchoredTestResult {
     const HEAD_ROOM: u64 = 60;
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let budget = rows(&fixture)? + HEAD_ROOM;
     native::with_test_current_rows(budget, || -> AnchoredTestResult {
@@ -156,6 +178,7 @@ fn every_parked_admitted_operation_finishes_after_admissions_are_refused() -> An
         let refusal = loop {
             match admit(
                 &fixture,
+                &originals,
                 &format!("parked-principal-{}", parked.len()),
                 &format!("parked-{}", parked.len()),
             ) {
@@ -174,7 +197,7 @@ fn every_parked_admitted_operation_finishes_after_admissions_are_refused() -> An
             let fence = pending.acquire(&fixture)?;
             pending.commit(&fixture, &commitment(&fence)?)?;
             assert!(rows(&fixture)? <= budget);
-            compensation::compensate(&fixture, pending)?;
+            compensation::compensate(&fixture, &originals, pending)?;
         }
         Ok(())
     })
@@ -246,6 +269,7 @@ fn advance(
     attachments: Vec<AdmissionAttachment>,
     state: AdmissionOperationState,
 ) -> AnchoredTestResult<(AdmissionOperationV1, AdmissionRecoveryLease)> {
+    let claimant = lease.claimant_id().clone();
     let operation = fixture
         .store
         .compare_and_swap(
@@ -256,7 +280,7 @@ fn advance(
     let lease = renew(
         fixture,
         &operation,
-        &claim(fixture, &operation, "parked-approval", now_ms()),
+        &claim(fixture, &operation, claimant.as_str(), now_ms()),
     )?;
     Ok((operation, lease))
 }
@@ -265,7 +289,7 @@ fn advance(
 fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> AnchoredTestResult {
     const HEAD_ROOM: u64 = 60;
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let initialized = fixture
         .store
@@ -279,7 +303,8 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
     // Its own lineage: the crowd's label joins must not touch its context.
     let identity = key("approval-principal", "approval-lineage", "approval-session")?;
     let (context, join) = request("parked-approval", &identity, &label, &label)?;
-    let (operation, lease) = mutations::setup_with_approval(&fixture, "parked-approval", &context)?;
+    let (operation, lease) =
+        mutations::setup_with_approval(&fixture, &originals, "parked-approval", &context)?;
     let lease = renew(&fixture, &operation, &lease)?;
     let joined = fixture.store.join_security_participant_flow(
         &operation,
@@ -310,7 +335,7 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
     // An existing identity whose further operations each add one row.
     let bottom = InformationLabel::bottom();
     let topup = key("topup-principal", "topup-lineage", "topup-session")?;
-    finish(&fixture, "topup", &topup, &bottom, &bottom)?;
+    finish(&fixture, &originals, "topup", &topup, &bottom, &bottom)?;
     let budget = rows(&fixture)? + HEAD_ROOM;
     native::with_test_current_rows(budget, || -> AnchoredTestResult {
         // Other admissions cross the budget while the approval is parked.
@@ -318,6 +343,7 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
         let refusal = loop {
             match admit(
                 &fixture,
+                &originals,
                 &format!("crowd-principal-{admitted}"),
                 &format!("crowd-{admitted}"),
             ) {
@@ -336,7 +362,14 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
             let name = format!("topup-{topped}");
             let (_, generation) = super::session_churn::observe(&fixture, &topup)?;
             let (context, join) = request(&name, &topup, &bottom, &bottom)?;
-            match pending_with(&fixture, &name, generation, context, join) {
+            match pending_with_selection(
+                &fixture,
+                Some(originals.as_ref()),
+                &name,
+                generation,
+                context,
+                join,
+            ) {
                 Ok(_) => topped += 1,
                 Err(error) => {
                     exhausted(error.as_ref()).ok_or_else(|| error.to_string())?;
@@ -379,7 +412,12 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
         let lease = renew(
             &fixture,
             &reserved,
-            &claim(&fixture, &reserved, "parked-approval", now_ms()),
+            &claim(
+                &fixture,
+                &reserved,
+                execution_nonce_coordinator_id(originals.snapshot.dispatch_key())?.as_str(),
+                now_ms(),
+            ),
         )?;
         let (ready, lease) = advance(
             &fixture,
@@ -431,13 +469,14 @@ fn a_parked_approval_across_the_budget_completes_from_its_reservation() -> Ancho
 fn existing_identities_keep_admitting_after_new_identities_are_refused() -> AnchoredTestResult {
     const HEAD_ROOM: u64 = 300;
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     // A lasting identity: its session carries taint its principal lacks.
     let existing = key("existing-principal", "capacity-lineage", "existing-session")?;
     let bottom = InformationLabel::bottom();
     finish(
         &fixture,
+        &originals,
         "existing",
         &existing,
         &bottom,
@@ -448,7 +487,12 @@ fn existing_identities_keep_admitting_after_new_identities_are_refused() -> Anch
         let mut opened = 0_u64;
         let refusal = loop {
             let name = format!("identity-{opened}");
-            match admit(&fixture, &format!("identity-principal-{opened}"), &name) {
+            match admit(
+                &fixture,
+                &originals,
+                &format!("identity-principal-{opened}"),
+                &name,
+            ) {
                 Ok(_) => opened += 1,
                 Err(error) => break error,
             }
@@ -462,8 +506,15 @@ fn existing_identities_keep_admitting_after_new_identities_are_refused() -> Anch
             let name = format!("existing-again-{index}");
             let (_, generation) = super::session_churn::observe(&fixture, &existing)?;
             let (context, join) = request(&name, &existing, &bottom, &bottom)?;
-            pending_with(&fixture, &name, generation, context, join)
-                .map_err(|error| format!("existing identity operation {index}: {error}"))?;
+            pending_with_selection(
+                &fixture,
+                Some(originals.as_ref()),
+                &name,
+                generation,
+                context,
+                join,
+            )
+            .map_err(|error| format!("existing identity operation {index}: {error}"))?;
             assert!(rows(&fixture)? <= budget);
         }
         Ok(())
@@ -473,7 +524,7 @@ fn existing_identities_keep_admitting_after_new_identities_are_refused() -> Anch
 fn a_principal_at_its_share_is_refused_while_another_still_admits() -> AnchoredTestResult {
     const HEAD_ROOM: u64 = 300;
     let _clock = clock();
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
     let budget = rows(&fixture)? + HEAD_ROOM;
     let only = taint("share-only")?;
@@ -483,7 +534,7 @@ fn a_principal_at_its_share_is_refused_while_another_still_admits() -> AnchoredT
         let refusal = loop {
             let name = format!("greedy-{opened}");
             let identity = key("greedy-principal", "capacity-lineage", &name)?;
-            match finish(&fixture, &name, &identity, &bottom, &only) {
+            match finish(&fixture, &originals, &name, &identity, &bottom, &only) {
                 Ok(_) => opened += 1,
                 Err(error) => break error,
             }
@@ -495,7 +546,7 @@ fn a_principal_at_its_share_is_refused_while_another_still_admits() -> AnchoredT
         assert!(detail.contains("principal share"), "{detail}");
         // Another principal still opens new flow identities.
         let other = key("other-principal", "capacity-lineage", "other-session")?;
-        finish(&fixture, "other", &other, &bottom, &only)?;
+        finish(&fixture, &originals, "other", &other, &bottom, &only)?;
         assert_eq!(session_rows(&fixture, &other)?, (1, 1, 1));
         assert!(rows(&fixture)? <= budget);
         Ok(())

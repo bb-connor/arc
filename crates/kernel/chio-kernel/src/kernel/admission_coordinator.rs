@@ -36,6 +36,8 @@ mod finalization_cutpoint;
 pub use finalization_cutpoint::DurableFinalizationCutpoint;
 #[cfg(feature = "admission-test-support")]
 pub use finalization_cutpoint::DurableFinalizationCutpointHook;
+#[path = "admission_coordinator/finding_caller.rs"]
+mod finding_caller;
 #[cfg(feature = "finding-market")]
 #[path = "admission_coordinator/finding_pool_recovery.rs"]
 mod finding_pool_recovery;
@@ -50,6 +52,9 @@ mod native_acquisition;
 mod native_egress;
 #[path = "admission_coordinator/native_output.rs"]
 mod native_output;
+#[path = "admission_coordinator/original_tool_recovery.rs"]
+mod original_tool_recovery;
+pub use original_tool_recovery::{OriginalToolRecoveries, OriginalToolRecovery};
 #[path = "admission_coordinator/payment_compensation.rs"]
 mod payment_compensation;
 #[path = "admission_coordinator/payment_journal.rs"]
@@ -151,6 +156,7 @@ pub(crate) struct DurableAdmissionRuntime {
     claimant_id: AdmissionIdentifier,
     installed_dispatch: chio_core_types::crypto::PublicKey,
     original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
+    original_tool_recoveries: Arc<dyn OriginalToolRecoveries>,
     mutation_sequencer: AdmissionMutationSequencer,
     startup_reconciled: Arc<Mutex<bool>>,
     startup_reconciliation_running: Arc<std::sync::atomic::AtomicBool>,
@@ -179,7 +185,10 @@ impl DurableAdmissionRuntime {
         original: &super::authorities::KernelAuthoritySnapshot,
         clock: Arc<dyn chio_security_types::clock::Clock>,
         clock_fence: Arc<Mutex<chio_security_types::clock::ClockFence>>,
-        original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
+        (original_authorities, original_tool_recoveries): (
+            Arc<dyn OriginalAdmissionAuthorities>,
+            Arc<dyn OriginalToolRecoveries>,
+        ),
     ) -> Result<Self, crate::admission_operation::AdmissionOperationError> {
         AdmissionIdentifier::try_new("store_uuid", fence.store_uuid.clone())?;
         AdmissionIdentifier::try_new("store_lease_id", fence.lease_id.clone())?;
@@ -200,6 +209,7 @@ impl DurableAdmissionRuntime {
             claimant_id: super::construction::durable_admission_claimant(original)?,
             installed_dispatch: original.dispatch_key().clone(),
             original_authorities,
+            original_tool_recoveries,
         })
     }
 
@@ -225,6 +235,7 @@ impl DurableAdmissionRuntime {
         }
         if matches!(usage, AdmissionAuthorityUse::Fresh)
             && (dispatch != &self.installed_dispatch
+                || dispatch.as_bytes() != self.installed_dispatch.as_bytes()
                 || crate::admission_operation::execution_nonce_coordinator_id(dispatch)?
                     != self.claimant_id)
         {
@@ -607,6 +618,7 @@ impl ChioKernel {
     pub(crate) fn begin_durable_tool_admission(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &chio_kernel_core::VerifiedCapability,
         tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
@@ -614,6 +626,7 @@ impl ChioKernel {
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         self.begin_durable_tool_admission_for_transport(
             snapshot,
+            verified,
             tenant,
             request,
             matching_grants,
@@ -627,6 +640,7 @@ impl ChioKernel {
     pub(crate) fn begin_durable_tool_admission_for_transport(
         &self,
         snapshot: &crate::kernel::authorities::KernelAuthoritySnapshot,
+        verified: &chio_kernel_core::VerifiedCapability,
         tenant: ReceiptTenant<'_>,
         request: &ToolCallRequest,
         matching_grants: &[MatchingGrant<'_>],
@@ -637,6 +651,9 @@ impl ChioKernel {
     ) -> Result<Option<DurableToolAdmission>, AdmissionStartFailure> {
         let mut receipt_disposition = Some(IdentityDisposition::Reusable);
         let result = (|| -> Result<_, KernelError> {
+            if !verified.matches_verified_token_body(&request.capability) {
+                return Err(DurableAdmissionRuntime::authority_mismatch());
+            }
             let admitted_receipt_metadata = admitted_receipt_metadata
                 .map(|metadata| {
                     metadata.as_object().ok_or_else(|| {
@@ -1218,7 +1235,11 @@ impl ChioKernel {
                     &operation,
                     trusted_now_unix_ms / 1_000,
                 ) {
-                    if self.retire_expired_parked_admission(&operation, trusted_now_unix_ms)? {
+                    if self.retire_expired_parked_admission(
+                        &operation,
+                        trusted_now_unix_ms,
+                        (snapshot, verified),
+                    )? {
                         let operation = runtime
                             .store
                             .load_by_operation_id(operation.binding().operation_id())
@@ -1715,6 +1736,63 @@ impl ChioKernel {
             )?
         };
         Ok(())
+    }
+
+    /// The original request selects the tenant. Neither a session lookup
+    /// nor a persisted local-system marker can establish that provenance.
+    pub(super) fn finding_pool_claim_tenant<'a>(
+        &self,
+        authority: super::evaluation::EvaluationAuthority<'a>,
+        verified: &chio_kernel_core::VerifiedCapability,
+        admission: &DurableToolAdmission,
+        request: &ToolCallRequest,
+        session: Option<&crate::SessionId>,
+    ) -> Result<Option<&'a str>, KernelError> {
+        let mismatch = || {
+            KernelError::DurableAdmission(
+                "finding pool claim differs from the authenticated admission".into(),
+            )
+        };
+        let runtime = self.durable_runtime()?;
+        let operation = admission.operation();
+        let binding = operation.binding();
+        if operation.state() != AdmissionOperationState::CapturePending
+            || operation.dispatch_state() != AdmissionDispatchState::CapturePending
+            || binding.request_id().as_str() != request.request_id.as_str()
+            || binding.coordinator_authority_id().as_str() != runtime.fence.store_uuid.as_str()
+        {
+            return Err(mismatch());
+        }
+        // This shared check resolves the operation's original keys with
+        // Fresh usage and compares the retained request, full verified
+        // capability, frozen Receipt and both selected snapshot slots.
+        runtime.terminal_authority(
+            authority.snapshot.as_ref(),
+            verified,
+            admission,
+            request,
+            AdmissionAuthorityUse::Fresh,
+        )?;
+        let namespace =
+            self.receipt_namespace_for_tenant(authority.snapshot.as_ref(), authority.tenant)?;
+        if namespace.digest() != binding.request_namespace_digest() {
+            return Err(mismatch());
+        }
+        let persisted = binding.to_persisted();
+        let bound = persisted.authenticated_tenant_id.as_str();
+        let tenant = match authority.tenant {
+            ReceiptTenant::Authenticated(id) if id != LOCAL_SYSTEM_TENANT_ID && id == bound => {
+                Some(id)
+            }
+            ReceiptTenant::LocalSystem if bound == LOCAL_SYSTEM_TENANT_ID => None,
+            _ => return Err(mismatch()),
+        };
+        if let Some(id) = session {
+            if authority.checked_session_tenant(self, Some(id))?.as_deref() != tenant {
+                return Err(mismatch());
+            }
+        }
+        Ok(tenant)
     }
 
     pub(crate) fn mark_durable_capture_pending(

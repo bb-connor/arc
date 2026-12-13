@@ -59,7 +59,7 @@ fn requalification_retains_history_and_refuses_superseded_authority() -> Result<
         )?;
         assert_eq!(retained, prior.qualification().canonical_bytes());
         crate::admission_operation_store::verify_runtime_source_projection_coverage(&connection)?;
-        verify_admission_operation_invariants(&connection)?;
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
     }
     assert_eq!(
         replace(&fixture, &prior, &replacement, &fixture.fence)?,
@@ -143,7 +143,7 @@ fn requalification_reclaims_active_capacity_without_deleting_history() -> Result
     assert_eq!(global_count(&fixture.store), before);
     let connection = fixture.store.connection()?;
     crate::admission_operation_store::verify_runtime_source_projection_coverage(&connection)?;
-    verify_admission_operation_invariants(&connection)?;
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
     Ok(())
 }
 

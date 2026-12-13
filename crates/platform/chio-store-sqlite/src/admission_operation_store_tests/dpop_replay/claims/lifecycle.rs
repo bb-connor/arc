@@ -66,7 +66,10 @@ fn released_dpop_identity_remains_spent_for_a_different_operation() -> AnchoredT
     fixture
         .store
         .claim_dpop_replay(&original, &lease, &successor, now_ms())?;
-    verify_admission_operation_invariants(&*fixture.store.connection()?)?;
+    verify_admission_operation_invariants(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -148,7 +151,10 @@ fn exact_claim_retry_release_and_successor_preserve_ownership() -> AnchoredTestR
     );
     assert!(!format!("{history:?}").contains("private-nonce"));
     assert_eq!(counts(&fixture), [3, 3, 1]);
-    verify_admission_operation_invariants(&*fixture.store.connection()?)?;
+    verify_admission_operation_invariants(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 

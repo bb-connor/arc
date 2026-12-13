@@ -47,6 +47,7 @@ pub(super) fn visit_rows(
 fn heads(
     connection: &Connection,
     initialized: &SecurityParticipantStateInitialization,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<[FamilyHead; 4], AdmissionOperationStoreError> {
     let authority = initialized.authority.as_str();
     let join = history::head(connection, authority)?;
@@ -97,7 +98,7 @@ fn heads(
             digest: if output == 0 {
                 initialized.digest.clone()
             } else {
-                let record = output::load(connection, authority, output)?
+                let record = output::load(connection, authority, output, authorities)?
                     .ok_or_else(|| invalid("checkpoint output head absent"))?;
                 super::integrity::verify_event_reference(
                     connection,
@@ -190,12 +191,12 @@ impl SqliteAdmissionOperationStore {
             return Err(invalid("native checkpoint catalog is absent"));
         }
         let observed_at = observed_time(&tx, trusted_now_unix_ms, &self.serving_owner)?;
-        let actual = super::records::load(&tx, selected.authority())?
+        let actual = super::records::load(&tx, selected.authority(), self.original_authorities())?
             .ok_or_else(|| invalid("native checkpoint initialization is absent"))?;
         if !selected.matches(&actual)? || fence.store_uuid != actual.fence.store_uuid {
             return Err(invalid("native checkpoint selected initialization differs"));
         }
-        let heads = heads(&tx, &actual)?;
+        let heads = heads(&tx, &actual, self.original_authorities())?;
         let previous = latest(&tx, actual.authority.as_str())?;
         let unchanged = previous
             .as_ref()

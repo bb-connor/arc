@@ -151,8 +151,11 @@ impl<'tx> VerifiedNativeCapture<'tx> {
         }
         governed_approval_claim::verify_fresh_approval_tx(tx, operation, now, owner)?;
         dpop_claim::verify_fresh_dpop_tx(tx, operation, now, owner)?;
-        let nonce =
-            crate::admission_operation_store::execution_nonce::verify_reservation(tx, operation)?;
+        let nonce = crate::admission_operation_store::execution_nonce::verify_reservation(
+            tx,
+            operation,
+            owner.original_authorities(),
+        )?;
         if nonce.as_ref().map(|value| value.canonical_bytes())
             != input
                 .credentials

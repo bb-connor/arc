@@ -86,8 +86,14 @@ pub struct Fixture {
 pub struct Runtime {
     pub kernel: Arc<ChioKernel>,
     pub authority: SqliteAuthorityStore,
-    /// Exact initial authority inputs retained before any request or reload.
-    pub initial_snapshot: KernelAuthoritySnapshot,
+    pub slots: Arc<KernelAuthorities>,
+    pub executor: Option<chio_kernel::caller_delivery::CallerExecutorIdentityV1>,
+    /// Installed before the call. Callers retain this Arc at reservation.
+    pub snapshot: Arc<KernelAuthoritySnapshot>,
+}
+
+pub fn nonce_policy_hash() -> String {
+    chio_core::sha256_hex(b"kernel-nonce-lifecycle-policy")
 }
 
 impl Fixture {
@@ -207,19 +213,14 @@ impl Fixture {
         self.open_with_reconcile(true)
     }
 
-    pub fn open_with_reconcile(&self, reconcile: bool) -> TestResult<Runtime> {
-        let authority = SqliteAuthorityStore::open_serving_with_clock(
-            self.database(),
-            self.directory.path().join("locks"),
-            chio_test_support::clock::clock(),
-        )?;
-        let config = KernelConfig {
+    pub fn kernel_config(&self) -> TestResult<KernelConfig> {
+        Ok(KernelConfig {
             authorities: Arc::new(self.authorities()?),
             verify_only_keys: Default::default(),
             capability_issuers: KeySet::from_untrusted_keys([self.capability_key()])?,
             capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
-            policy_hash: chio_core::sha256_hex(b"kernel-nonce-lifecycle-policy"),
+            policy_hash: nonce_policy_hash(),
             allow_sampling: false,
             allow_sampling_tool_use: false,
             allow_elicitation: false,
@@ -232,13 +233,27 @@ impl Fixture {
             retention_config: None,
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        };
-        let initial_snapshot = KernelAuthoritySnapshot::new_with_roots(
+        })
+    }
+
+    pub fn snapshot(config: &KernelConfig) -> TestResult<Arc<KernelAuthoritySnapshot>> {
+        Ok(Arc::new(KernelAuthoritySnapshot::new_with_roots(
             config.authorities.clone(),
             &config.verify_only_keys,
             &config.capability_issuers,
             &config.capability_trust_roots,
+        )?))
+    }
+
+    pub fn open_with_reconcile(&self, reconcile: bool) -> TestResult<Runtime> {
+        let authority = SqliteAuthorityStore::open_serving_with_clock(
+            self.database(),
+            self.directory.path().join("locks"),
+            chio_test_support::clock::clock(),
         )?;
+        let config = self.kernel_config()?;
+        let slots = config.authorities.clone();
+        let snapshot = Self::snapshot(&config)?;
         let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
         let receipts = SqliteReceiptStore::open(self.directory.path().join("receipts.db"))?;
         // Match production startup: opening spawns the writer, but does not
@@ -296,7 +311,9 @@ impl Fixture {
         Ok(Runtime {
             kernel: Arc::new(kernel),
             authority,
-            initial_snapshot,
+            slots,
+            executor: self.caller_executor.clone(),
+            snapshot,
         })
     }
 

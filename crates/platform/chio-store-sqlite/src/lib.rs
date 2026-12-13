@@ -544,6 +544,14 @@ pub use serving_owner::{
 impl chio_kernel::QualifiedAdmissionProjectionStore
     for admission_operation_store::SqliteAdmissionOperationStore
 {
+    fn load_terminal_receipt_bytes(
+        &self,
+        expected: &chio_kernel::admission_operation::AdmissionOperationV1,
+        active_fence: &chio_kernel::admission_operation::StoreMutationFence,
+    ) -> Result<Vec<u8>, chio_kernel::ReceiptStoreError> {
+        self.read_verified_terminal_receipt_bytes(expected, active_fence)
+    }
+
     fn load_payment_journal(
         &self,
         operation_id: &str,

@@ -544,7 +544,8 @@ fn fresh_provision_creates_the_operation_schema_after_serving_lease_schema() {
     assert!(assignment_participant_fk);
     assert!(assignment_participant_unique);
     assert!(disposition_fk);
-    verify_admission_operation_invariants(&connection).expect("fresh invariants");
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())
+        .expect("fresh invariants");
 }
 
 #[test]
@@ -603,7 +604,7 @@ fn canonical_schema_rejects_a_same_name_no_op_trigger() {
         .expect("replace trigger");
 
     assert!(matches!(
-        verify_admission_operation_invariants(&connection),
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities()),
         Err(AdmissionOperationStoreError::Invariant(_))
     ));
 }
@@ -625,7 +626,7 @@ fn canonical_schema_rejects_an_unexpected_trigger_with_an_unrelated_name() {
         .expect("add trigger");
 
     assert!(matches!(
-        verify_admission_operation_invariants(&connection),
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities()),
         Err(AdmissionOperationStoreError::Invariant(_))
     ));
 }
@@ -653,7 +654,7 @@ fn canonical_schema_rejects_a_weakened_table_definition() {
     assert_eq!(changed, 1);
 
     assert!(matches!(
-        verify_admission_operation_invariants(&connection),
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities()),
         Err(AdmissionOperationStoreError::Invariant(_))
     ));
 }
@@ -952,7 +953,7 @@ fn nonce_catalog_refuses_classical_only_issuer_definitions() -> AnchoredTestResu
     ] {
         let fixture = fixture();
         let connection = fixture.store.connection()?;
-        verify_admission_operation_invariants(&connection)?;
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities())?;
         connection.execute_batch("PRAGMA writable_schema = ON")?;
         let changed = connection.execute(
             "UPDATE sqlite_schema SET sql = replace(sql,
@@ -963,9 +964,12 @@ fn nonce_catalog_refuses_classical_only_issuer_definitions() -> AnchoredTestResu
         )?;
         connection.execute_batch("PRAGMA writable_schema = OFF")?;
         assert_eq!(changed, 1);
-        let error = verify_admission_operation_invariants(&connection)
-            .err()
-            .ok_or("retired nonce issuer catalog accepted")?;
+        let error = verify_admission_operation_invariants(
+            &connection,
+            fixture.store.original_authorities(),
+        )
+        .err()
+        .ok_or("retired nonce issuer catalog accepted")?;
         assert!(
             matches!(error, AdmissionOperationStoreError::Invariant(ref detail)
             if detail.contains("schema differs from the canonical definition")),

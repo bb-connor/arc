@@ -496,7 +496,8 @@ fn decision_time_can_arrive_out_of_order_across_operations() {
         .begin(&third, &fixture.fence, begun_at + 3)
         .expect("CAS on another operation cannot invalidate an earlier decision");
     let connection = fixture.store.connection().expect("connection");
-    verify_admission_operation_invariants(&connection).expect("ordered authority history");
+    verify_admission_operation_invariants(&connection, fixture.store.original_authorities())
+        .expect("ordered authority history");
 }
 
 #[test]

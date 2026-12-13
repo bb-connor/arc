@@ -1,3 +1,6 @@
+// tenant-read-contract: finding_pool_debits; class=administrative; principal=kernel-admission
+// Contracts: docs/security/trust-boundary-inventory.json
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_kernel::finding_pool::FindingPoolLedgerError;
 use rusqlite::{params, OptionalExtension};
 
@@ -5,10 +8,11 @@ use super::{invariant, parse_units, MAX_EXPIRED_RECLAMATIONS_PER_DEBIT};
 
 pub(super) fn expired_unclaimed_reservations(
     transaction: &rusqlite::Transaction<'_>,
-    allocation_envelope_sha256: &str,
+    allocation_body_ref: &SignedBodyRef,
     trusted_now_unix_ms: u64,
     required_purchase_id: Option<&str>,
 ) -> Result<Vec<(String, u64)>, FindingPoolLedgerError> {
+    let allocation_ref_hex = allocation_body_ref.to_hex();
     let trusted_now_text = trusted_now_unix_ms.to_string();
     let mut expired = Vec::new();
     if let Some(required_purchase_id) = required_purchase_id {
@@ -16,7 +20,7 @@ pub(super) fn expired_unclaimed_reservations(
             .query_row(
                 "SELECT purchase_id, amount_units, claim_deadline_unix_ms \
                  FROM finding_pool_debits \
-                 WHERE purchase_id = ?1 AND allocation_envelope_sha256 = ?2 \
+                 WHERE purchase_id = ?1 AND allocation_body_ref = ?2 \
                    AND state = 'reserved' AND claimed_at_unix_ms IS NULL \
                    AND claim_deadline_unix_ms <> '' \
                    AND claim_deadline_unix_ms NOT GLOB '*[^0-9]*' \
@@ -24,11 +28,7 @@ pub(super) fn expired_unclaimed_reservations(
                    AND (length(claim_deadline_unix_ms) < length(?3) \
                         OR (length(claim_deadline_unix_ms) = length(?3) \
                             AND claim_deadline_unix_ms <= ?3))",
-                params![
-                    required_purchase_id,
-                    allocation_envelope_sha256,
-                    trusted_now_text
-                ],
+                params![required_purchase_id, allocation_ref_hex, trusted_now_text],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -56,7 +56,7 @@ pub(super) fn expired_unclaimed_reservations(
         .prepare(
             "SELECT purchase_id, amount_units, claim_deadline_unix_ms \
              FROM finding_pool_debits \
-             WHERE allocation_envelope_sha256 = ?1 AND state = 'reserved' \
+             WHERE allocation_body_ref = ?1 AND state = 'reserved' \
                AND claimed_at_unix_ms IS NULL \
                AND claim_deadline_unix_ms <> '' \
                AND claim_deadline_unix_ms NOT GLOB '*[^0-9]*' \
@@ -71,7 +71,7 @@ pub(super) fn expired_unclaimed_reservations(
         .map_err(|error| FindingPoolLedgerError::Storage(error.to_string()))?;
     let mut rows = statement
         .query(params![
-            allocation_envelope_sha256,
+            allocation_ref_hex,
             trusted_now_text,
             required_purchase_id.unwrap_or_default(),
             batch_limit,
@@ -130,7 +130,7 @@ mod tests {
         connection.execute_batch(
             "CREATE TABLE finding_pool_debits (\
                 purchase_id TEXT PRIMARY KEY, \
-                allocation_envelope_sha256 TEXT NOT NULL, \
+                allocation_body_ref TEXT NOT NULL, \
                 amount_units TEXT NOT NULL, \
                 state TEXT NOT NULL, \
                 claim_deadline_unix_ms TEXT NOT NULL, \
@@ -138,39 +138,44 @@ mod tests {
              ) STRICT; \
              CREATE INDEX finding_pool_debits_unclaimed_deadline \
              ON finding_pool_debits(\
-                 allocation_envelope_sha256, length(claim_deadline_unix_ms), \
+                 allocation_body_ref, length(claim_deadline_unix_ms), \
                  claim_deadline_unix_ms, purchase_id\
              ) WHERE state = 'reserved' AND claimed_at_unix_ms IS NULL;",
         )?;
         let transaction = connection.transaction()?;
-        let allocation_digest = "a".repeat(64);
+        let allocation_ref_hex = "a".repeat(64);
         for index in 0..65_u64 {
             transaction.execute(
                 "INSERT INTO finding_pool_debits (\
-                    purchase_id, allocation_envelope_sha256, amount_units, state, \
+                    purchase_id, allocation_body_ref, amount_units, state, \
                     claim_deadline_unix_ms, claimed_at_unix_ms\
                  ) VALUES (?1, ?2, '1', 'reserved', '29999', NULL)",
-                params![format!("purchase:expired:{index:02}"), allocation_digest],
+                params![format!("purchase:expired:{index:02}"), allocation_ref_hex],
             )?;
         }
         let target = "purchase:zz-target";
         transaction.execute(
             "INSERT INTO finding_pool_debits (\
-                purchase_id, allocation_envelope_sha256, amount_units, state, \
+                purchase_id, allocation_body_ref, amount_units, state, \
                 claim_deadline_unix_ms, claimed_at_unix_ms\
              ) VALUES (?1, ?2, '1', 'reserved', '30000', NULL)",
-            params![target, allocation_digest],
+            params![target, allocation_ref_hex],
         )?;
 
-        let expired =
-            expired_unclaimed_reservations(&transaction, &allocation_digest, 30_000, Some(target))?;
+        let allocation_body_ref = SignedBodyRef::from_hex(&allocation_ref_hex)?;
+        let expired = expired_unclaimed_reservations(
+            &transaction,
+            &allocation_body_ref,
+            30_000,
+            Some(target),
+        )?;
         assert_eq!(expired.len(), MAX_EXPIRED_RECLAMATIONS_PER_DEBIT);
         assert_eq!(expired.first().map(|row| row.0.as_str()), Some(target));
         let mut plan = transaction.prepare(
             "EXPLAIN QUERY PLAN \
              SELECT purchase_id, amount_units, claim_deadline_unix_ms \
              FROM finding_pool_debits \
-             WHERE allocation_envelope_sha256 = ?1 AND state = 'reserved' \
+             WHERE allocation_body_ref = ?1 AND state = 'reserved' \
                AND claimed_at_unix_ms IS NULL \
                AND claim_deadline_unix_ms <> '' \
                AND claim_deadline_unix_ms NOT GLOB '*[^0-9]*' \
@@ -183,9 +188,10 @@ mod tests {
              LIMIT ?4",
         )?;
         let details = plan
-            .query_map(params![allocation_digest, "30000", target, 63_i64], |row| {
-                row.get::<_, String>(3)
-            })?
+            .query_map(
+                params![allocation_ref_hex, "30000", target, 63_i64],
+                |row| row.get::<_, String>(3),
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         assert!(details
             .iter()

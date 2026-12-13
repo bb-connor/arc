@@ -7,10 +7,11 @@ fn committed_fixture(
     label: &str,
 ) -> Result<(Fixture, AdmissionOperationV1, AdmissionTerminalProjection), Box<dyn std::error::Error>>
 {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
-    let operation = finalizing_tool_operation(&fixture, label, "rc2-capability", at);
-    let projection = unknown_projection(&fixture, &operation, "rc2-incident", 'b', at + 20);
+    let operation = originals.finalizing_operation(&fixture, label, "rc2-capability", at)?;
+    let projection =
+        originals.unknown_projection(&fixture, &operation, "rc2-incident", 'b', at + 20)?;
     fixture.store.commit_terminal_projection(&projection)?;
     Ok((fixture, operation, projection))
 }

@@ -28,6 +28,7 @@ pub(crate) fn projection_reference(
 
 pub(in crate::admission_operation_store) fn verify_coverage(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     if !schema::verify(connection).map_err(invalid)? {
         let references: bool = connection
@@ -46,7 +47,7 @@ pub(in crate::admission_operation_store) fn verify_coverage(
     // Enclosing ordinary reads pin the current owner and rollback anchor.
     // Complete archives were authenticated at open. Recheck current rows,
     // checkpoint/suffix custody and indexed heads, never lifetime counts.
-    let records = records::verify_all(connection).map_err(invalid)?;
+    let records = records::verify_all(connection, authorities).map_err(invalid)?;
     verify_initialization_references(connection, &records)?;
     if !super::egress::exists(connection).map_err(invalid)?
         || !super::output::exists(connection).map_err(invalid)?
@@ -104,6 +105,7 @@ pub(in crate::admission_operation_store) fn verify_coverage(
 /// not turn retained history into lifetime work on every invocation.
 pub(in crate::admission_operation_store) fn verify_archive_coverage(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     if !schema::verify(connection).map_err(invalid)? {
         return if global_count(connection)? == 0 {
@@ -112,7 +114,7 @@ pub(in crate::admission_operation_store) fn verify_archive_coverage(
             Err(invalid("native references lack their catalog"))
         };
     }
-    let records = records::verify_all(connection).map_err(invalid)?;
+    let records = records::verify_all(connection, authorities).map_err(invalid)?;
     verify_initializations(connection, &records)?;
     let mutations: i64 = connection
         .query_row(
@@ -219,9 +221,13 @@ pub(super) fn verify_event_reference(
 
 pub(in crate::admission_operation_store) fn verify_pristine(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     super::checkpoint::verify_pristine(connection)?;
-    if !records::verify_all(connection).map_err(invalid)?.is_empty() {
+    if !records::verify_all(connection, authorities)
+        .map_err(invalid)?
+        .is_empty()
+    {
         return Err(invalid("native state is not pristine"));
     }
     let global_exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND lower(name) = 'authority_global_commits')", [], |row| row.get(0)).map_err(invalid)?;

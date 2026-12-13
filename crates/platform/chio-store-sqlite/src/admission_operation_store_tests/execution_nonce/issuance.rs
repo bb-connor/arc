@@ -10,7 +10,7 @@ fn command(fixture: &NonceFixture) -> TestResult<AdmissionOperationCommand> {
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &fixture.operation,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::ExecutionNonceIssuanceDigest(
             AdmissionDigest::try_new(
                 "issuance",
@@ -59,20 +59,21 @@ pub(super) fn contenders_share_one_identity() -> TestResult {
         effect_class: binding.effect_class,
     })?;
     let second = AdmissionOperationV1::prepare(binding, fixture.fixture.fence.owner_epoch)?;
+    fixture.originals.enroll(&second)?;
     fixture.fixture.store.begin_with_retained_tool_request(
         &second,
         &fixture.original,
         &fixture.fixture.fence,
         now_ms(),
     )?;
-    let second = preflight::own_and_clean(&fixture.fixture, &second, &fixture.key)?;
+    let second = preflight::own_and_clean(&fixture.fixture, &second, &fixture.originals.snapshot)?;
     let mut signed = fixture.reservation.signed_nonce().clone();
-    domain::sign_for(&second, &mut signed, &fixture.key)?;
+    domain::sign_for(&second, &mut signed, &fixture.originals.snapshot)?;
     let candidate = AdmissionExecutionNonceReservationV1::verify(
         &second,
         &fixture.original,
         &signed,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )?;
     let first_command = command(&fixture)?;
@@ -80,7 +81,7 @@ pub(super) fn contenders_share_one_identity() -> TestResult {
         &fixture.fixture.store,
         &fixture.fixture.fence,
         &second,
-        &fixture.key,
+        &fixture.originals.snapshot,
         vec![AdmissionAttachment::ExecutionNonceIssuanceDigest(
             AdmissionDigest::try_new("issuance", sha256_hex(candidate.canonical_bytes()))?,
         )],
@@ -231,7 +232,7 @@ fn durable_nonce_issuance_cannot_be_replaced_even_after_expiry() -> TestResult {
     fixture.reservation = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &fixture.operation,
         &fixture.original,
-        &chio_core::crypto::Ed25519Backend::new(fixture.key.clone()),
+        &fixture.originals.snapshot,
         &ExecutionNonceConfig::default(),
         now_ms(),
     )?;
@@ -331,7 +332,7 @@ fn durable_nonce_issuance_generic_cas_cannot_forge_evidence() -> TestResult {
 fn durable_nonce_issuance_rejects_legacy_profiles_and_wrong_issuers() -> TestResult {
     let mut fixture = prepared_nonce_fixture(None)?;
     let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(fixture.key.clone()),
+        &fixture.originals.snapshot,
         fixture.reservation.signed_nonce().nonce.bound_to.clone(),
         &ExecutionNonceConfig::default(),
         i64::try_from(now_ms() / 1_000)?,
@@ -340,7 +341,7 @@ fn durable_nonce_issuance_rejects_legacy_profiles_and_wrong_issuers() -> TestRes
         &fixture.operation,
         &fixture.original,
         &signed,
-        &fixture.key.public_key(),
+        &fixture.originals.snapshot,
         now_ms(),
     )?;
     let error = fixture
@@ -356,10 +357,14 @@ fn durable_nonce_issuance_rejects_legacy_profiles_and_wrong_issuers() -> TestRes
         error.to_string().contains("operation-bound profile"),
         "{error}"
     );
+    let foreign = terminal_receipts::original_snapshot(
+        &fixture.originals.signer,
+        Arc::new(Keypair::generate()),
+    )?;
     fixture.reservation = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &fixture.operation,
         &fixture.original,
-        &chio_core::crypto::Ed25519Backend::generate(),
+        &foreign,
         &ExecutionNonceConfig::default(),
         now_ms(),
     )?;
@@ -373,7 +378,9 @@ fn durable_nonce_issuance_rejects_legacy_profiles_and_wrong_issuers() -> TestRes
         )
         .expect_err("foreign issuer acquired issuance");
     assert!(
-        error.to_string().contains("qualified coordinator"),
+        error
+            .to_string()
+            .contains("execution nonce reservation binding is invalid"),
         "{error}"
     );
     assert!(load(&fixture)?.is_none());
@@ -438,7 +445,7 @@ fn durable_nonce_issuance_reservation_requires_the_exact_retained_artifact() -> 
     fixture.reservation = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &fixture.operation,
         &fixture.original,
-        &chio_core::crypto::Ed25519Backend::new(fixture.key.clone()),
+        &fixture.originals.snapshot,
         &ExecutionNonceConfig::default(),
         now_ms(),
     )?;

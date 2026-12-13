@@ -48,7 +48,10 @@ fn acquire_commit_and_retries_preserve_join_bytes_and_anchor_both_phases() -> An
     );
     assert_eq!(counts(&fixture)?, (2, 2, before.2 + 1));
     assert_eq!(joins(&fixture)?, original_joins);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     let fixture = reopen(fixture)?;
     let history = fixture
         .store
@@ -82,7 +85,10 @@ fn interleaved_join_and_egress_replay_in_global_order_without_reviving_stale_fen
     assert_eq!(counts(&fixture)?, before);
     let second_fence = second.acquire(&fixture)?;
     let second_commitment = second.commit(&fixture, &commitment(&second_fence)?)?;
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     assert_eq!(counts(&fixture)?.0, 3);
     let original_joins = joins(&fixture)?;
     let fixture = reopen(fixture)?;

@@ -278,14 +278,11 @@ fn restart_between_preflight_and_execution_keeps_the_issuance() -> TestResult {
                 .as_str()
                 .to_owned(),
         };
-        assert_eq!(
-            runtime.initial_snapshot.dispatch_key(),
-            &fixture.dispatch_key()
-        );
+        assert_eq!(runtime.snapshot.dispatch_key(), &fixture.dispatch_key());
         verify_operation_execution_nonce_at(
             &nonce,
             operation.binding().operation_id(),
-            &runtime.initial_snapshot,
+            &runtime.snapshot,
             &binding,
             i64::try_from(now / 1_000)?,
         )?;

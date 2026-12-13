@@ -1,6 +1,7 @@
 //! Dispatch authority must come from the original operation, never from a
 //! lower-level capture route or historical native join/egress acknowledgements.
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 /// Generic capture cannot satisfy native participant custody. Only the private,
 /// transaction-bound native capture port may advance that dispatch. Historical
@@ -24,8 +25,9 @@ pub(crate) fn verify_dispatch_capture_owner_tx(
     transaction: &Transaction<'_>,
     hold_id: &str,
     expected: Option<&AdmissionOperationV1>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
-    verify_native_dispatch_capture_owner_tx(transaction, hold_id, expected, None)
+    verify_native_dispatch_capture_owner_tx(transaction, hold_id, expected, None, authorities)
 }
 
 pub(crate) fn verify_native_dispatch_capture_owner_tx(
@@ -33,6 +35,7 @@ pub(crate) fn verify_native_dispatch_capture_owner_tx(
     hold_id: &str,
     expected: Option<&AdmissionOperationV1>,
     native: Option<&VerifiedNativeCapture<'_>>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     // Budget-only references are opaque and need not be admission digests. Do
     // not allocate that untrusted text just to classify its durable membership.
@@ -74,7 +77,7 @@ pub(crate) fn verify_native_dispatch_capture_owner_tx(
         .map_err(sqlite_error)?;
     let owner = owner.ok_or_else(|| invariant("capture admission identity exceeds its bound"))?;
     let owner = AdmissionOperationId::from_persisted(owner)?;
-    let stored = load_by_operation_id_tx(transaction, &owner)?
+    let stored = load_by_operation_id_tx(transaction, &owner, authorities)?
         .ok_or(AdmissionOperationStoreError::NotFound)?;
     if let Some(native) = native {
         native.verify_owner(transaction, &stored.operation)?;

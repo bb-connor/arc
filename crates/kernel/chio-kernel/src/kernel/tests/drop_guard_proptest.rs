@@ -22,6 +22,14 @@ pub(super) fn drop_owned_post_effect(
 ) -> Result<(), KernelError> {
     block_on_async_tool_dispatch(scope_async_receipt_context(async {
         let now = kernel.read_authority_time()?.get();
+        let verified = kernel
+            .verify_capability_full_pre_admit(
+                snapshot,
+                &request.capability,
+                request.federated_origin_kernel_id.as_deref(),
+                now / 1_000,
+            )
+            .map_err(KernelError::Internal)?;
         let mut credentials = kernel.reserve_dispatch_credentials(
             snapshot,
             request,
@@ -45,6 +53,8 @@ pub(super) fn drop_owned_post_effect(
         drop(PostEffectObligation::enter(
             kernel,
             PostEffectInputs {
+                snapshot,
+                verified: &verified,
                 request,
                 matched_grant_index: 0,
                 budget: mutation,

@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities;
 use chio_kernel::payment::{PaymentAdapter, PaymentAuthorizeRequest};
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
 
@@ -203,7 +204,8 @@ fn sqlite_injected_relocation_clock_refuses_before_export_or_import_mutation() -
         crate::SqliteAuthorityStore::export_for_relocation_with_clock(
             &database,
             &locks,
-            clock.clone()
+            clock.clone(),
+            &UnavailableOriginalAdmissionAuthorities
         )
         .is_err()
     );
@@ -213,6 +215,7 @@ fn sqlite_injected_relocation_clock_refuses_before_export_or_import_mutation() -
         &database,
         &locks,
         clock.clone(),
+        &UnavailableOriginalAdmissionAuthorities,
     )?;
     assert_eq!(seal.exported_at_ms, EPOCH);
     let before = std::fs::read(&database)?;
@@ -220,12 +223,18 @@ fn sqlite_injected_relocation_clock_refuses_before_export_or_import_mutation() -
     assert!(crate::SqliteAuthorityStore::import_relocated_with_clock(
         &database,
         &locks,
-        clock.clone()
+        clock.clone(),
+        &UnavailableOriginalAdmissionAuthorities
     )
     .is_err());
     assert_eq!(std::fs::read(&database)?, before);
     clock.set(Ok(TestClock::reading(EPOCH + 1_000, 200)))?;
-    crate::SqliteAuthorityStore::import_relocated_with_clock(&database, &locks, clock)?;
+    crate::SqliteAuthorityStore::import_relocated_with_clock(
+        &database,
+        &locks,
+        clock,
+        &UnavailableOriginalAdmissionAuthorities,
+    )?;
     let connection = rusqlite::Connection::open(&database)?;
     let imported_at: i64 = connection.query_row(
         "SELECT imported_at_ms FROM chio_serving_relocation",
@@ -250,6 +259,7 @@ fn sqlite_injected_relocation_callback_clock_fault_preserves_lock_artifacts() ->
         &database,
         &locks,
         clock.clone(),
+        &UnavailableOriginalAdmissionAuthorities,
     )?;
     let lock_path = locks.join(format!("{}.lock", seal.store_uuid));
     let before_database = std::fs::read(&database)?;
@@ -263,6 +273,7 @@ fn sqlite_injected_relocation_callback_clock_fault_preserves_lock_artifacts() ->
                 .set(Err(ClockError::Unavailable))
                 .map_err(|error| crate::SqliteServingOwnerError::Invalid(error.to_string())),
             clock.clone(),
+            &UnavailableOriginalAdmissionAuthorities
         )
         .is_err()
     );

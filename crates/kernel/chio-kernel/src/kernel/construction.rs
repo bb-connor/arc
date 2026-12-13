@@ -925,12 +925,16 @@ impl ChioKernel {
         self.durable_admission_runtime.is_some()
     }
 
+    /// Install the fenced stores and independent original admission sources.
+    /// Restart processing requires a full enrolled tool admission in addition
+    /// to the operation's Receipt and Dispatch pins. No store read supplies it.
     pub fn set_durable_admission_store(
         &mut self,
         store: Arc<dyn crate::receipt_store::QualifiedAdmissionProjectionStore>,
         outcome_store: Arc<dyn crate::tool_outcome::QualifiedToolOutcomeStore>,
         fence: crate::admission_operation::StoreMutationFence,
         original_authorities: Arc<dyn crate::admission_operation::OriginalAdmissionAuthorities>,
+        original_tool_recoveries: Arc<dyn crate::OriginalToolRecoveries>,
     ) -> Result<(), crate::admission_operation::AdmissionOperationError> {
         #[cfg(feature = "finding-market")]
         if self.finding_pool_ledger.is_some() && self.durable_admission_runtime.is_some() {
@@ -946,7 +950,7 @@ impl ChioKernel {
             &original,
             self.clock.clone(),
             self.clock_fence.clone(),
-            original_authorities,
+            (original_authorities, original_tool_recoveries),
         )?);
         Ok(())
     }

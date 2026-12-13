@@ -16,7 +16,9 @@ use chio_swarm_authority::finding_pool::{
 use chio_swarm_authority::SwarmBudgetPool;
 use serde_json::Value;
 
-use crate::finding_purchase::FindingPurchaseContextView;
+use crate::finding_purchase::{
+    FindingPoolDelivery, FindingPoolFunding, FindingPurchaseContextView, VerifiedFindingPurchase,
+};
 use crate::ChioKernel;
 
 /// Maximum time a pool reservation may remain unclaimed before a durable
@@ -237,6 +239,7 @@ pub struct AuthorizedFindingPoolDebit {
 /// compares the verified allocation body reference and stable request digest
 /// with the durable reservation before it returns a prior receipt.
 pub struct AuthorizedFindingPoolDebitReplay {
+    purchaser_key: PublicKey,
     purchase_id: String,
     tenant_id: Option<String>,
     allocation_id: String,
@@ -249,6 +252,7 @@ pub struct AuthorizedFindingPoolDebitReplay {
 /// the durable purchase lifecycle immediately before tool dispatch.
 #[derive(Debug, Clone)]
 pub struct AuthorizedFindingPoolClaim {
+    allocation_body_ref: SignedBodyRef,
     purchase_id: String,
     tenant_id: Option<String>,
     finding_id: String,
@@ -286,6 +290,10 @@ pub struct AuthorizedFindingPoolUnknownDispatchTerminal {
 /// binding through the accessors below.
 #[derive(Debug, Clone)]
 pub struct AuthorizedFindingPoolTerminal {
+    tenant_id: Option<String>,
+    accepted_bid_envelope_sha256: String,
+    venue_admission_envelope_sha256: String,
+    allocation_body_ref: SignedBodyRef,
     durable_admission_operation_id: String,
     purchase_id: String,
     finding_id: String,
@@ -305,6 +313,26 @@ pub enum FindingPoolTerminalDecision {
 }
 
 impl AuthorizedFindingPoolTerminal {
+    #[must_use]
+    pub fn tenant_id(&self) -> Option<&str> {
+        self.tenant_id.as_deref()
+    }
+
+    #[must_use]
+    pub fn accepted_bid_envelope_sha256(&self) -> &str {
+        &self.accepted_bid_envelope_sha256
+    }
+
+    #[must_use]
+    pub fn venue_admission_envelope_sha256(&self) -> &str {
+        &self.venue_admission_envelope_sha256
+    }
+
+    #[must_use]
+    pub fn allocation_body_ref(&self) -> SignedBodyRef {
+        self.allocation_body_ref
+    }
+
     #[must_use]
     pub fn durable_admission_operation_id(&self) -> &str {
         &self.durable_admission_operation_id
@@ -357,6 +385,11 @@ impl AuthorizedFindingPoolTerminal {
 }
 
 impl AuthorizedFindingPoolClaim {
+    #[must_use]
+    pub fn allocation_body_ref(&self) -> SignedBodyRef {
+        self.allocation_body_ref
+    }
+
     #[must_use]
     pub fn purchase_id(&self) -> &str {
         &self.purchase_id
@@ -567,6 +600,17 @@ impl AuthorizedFindingPoolDebit {
 }
 
 impl AuthorizedFindingPoolDebitReplay {
+    /// Full Subject key resolved independently for the original purchase.
+    #[must_use]
+    pub fn purchaser_key(&self) -> &PublicKey {
+        &self.purchaser_key
+    }
+
+    #[must_use]
+    pub fn allocation_id(&self) -> &str {
+        &self.allocation_id
+    }
+
     #[must_use]
     pub fn purchase_id(&self) -> &str {
         &self.purchase_id
@@ -595,7 +639,59 @@ impl AuthorizedFindingPoolDebitReplay {
     }
 }
 
+/// Expected claim and settlement for a previously completed admission.
+/// The admission receipt is independently authenticated by the caller. It
+/// is not the ledger's signed mutation receipt and cannot substitute for it.
+pub struct FindingPoolTerminalBinding<'a> {
+    pub durable_admission_operation_id: &'a str,
+    pub tenant_id: Option<&'a str>,
+    pub allocation_body_ref: SignedBodyRef,
+    pub purchase_id: &'a str,
+    pub finding_id: &'a str,
+    pub listing_id: &'a str,
+    pub reservation_id: &'a str,
+    pub authoritative_payment_operation_id: &'a str,
+    pub accepted_bid_envelope_sha256: &'a str,
+    pub venue_admission_envelope_sha256: &'a str,
+    pub amount_units: u64,
+    pub currency: &'a str,
+    pub decision: FindingPoolTerminalDecision,
+    pub receipt: &'a ChioReceipt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindingPoolTerminalState {
+    /// The exact claim is still open and requires fresh authorization.
+    Pending,
+    /// The matching terminal has independently authenticated mutation evidence.
+    Exact,
+}
+
+// Borrow the selected ledger and the exact verified purchase. A callback
+// cannot select another ledger, operation, tenant or allocation for the write.
+pub(crate) struct PreparedFindingPoolTerminal<'a> {
+    ledger: &'a dyn QualifiedFindingPoolLedger,
+    operation_id: &'a str,
+    tenant_id: Option<&'a str>,
+    allocation_body_ref: SignedBodyRef,
+    purchase: &'a VerifiedFindingPurchase,
+    caller: PublicKey,
+    decision: FindingPoolTerminalDecision,
+}
+
+/// The independently enrolled buyer, mandate, and exact allocation have
+/// been rechecked after any intervening callbacks. Never serialized.
+pub(crate) struct RevalidatedFindingPoolTerminal<'a>(PreparedFindingPoolTerminal<'a>);
+
 pub trait FindingPoolLedger: Send + Sync {
+    /// Read only. Match every claim field and the decision. Unknown, ambiguous
+    /// or mismatched records must fail. Exact also requires the independently
+    /// signed mutation. No clock updates, attestation or outbox work here.
+    fn lookup_delivery_terminal(
+        &self,
+        expected: &FindingPoolTerminalBinding<'_>,
+    ) -> Result<FindingPoolTerminalState, FindingPoolLedgerError>;
+
     /// Whether `purchase_id` already has a durable reservation. A `true`
     /// result only selects the replay path. [`Self::replay_debit`] must still
     /// compare the authenticated bindings before returning the prior receipt.
@@ -620,6 +716,9 @@ pub trait FindingPoolLedger: Send + Sync {
 
     /// Account by allocation body reference, including on a concurrent retry.
     /// Retain the originally committed envelope digest as physical evidence.
+    /// Under the writer lock check for exact replay before any clock update,
+    /// cleanup or attestation. For a new debit reject an observation older
+    /// than the current floor before relying on its live validity checks.
     fn debit(
         &self,
         debit: &AuthorizedFindingPoolDebit,
@@ -664,7 +763,11 @@ pub trait FindingPoolLedger: Send + Sync {
 
     /// Finalize or release a reservation from the kernel's durable delivery
     /// terminal. Exact replay must return the recorded terminal, while an
-    /// attempted opposite terminal must fail closed.
+    /// attempted opposite terminal must fail closed. Compare the exact
+    /// original claim atomically before any mutation. If another writer won,
+    /// return replayed=true without calling the attestor or changing state.
+    /// Only after matching an open claim may the writer advance its clock.
+    /// Sign max(observed occurrence, persisted floor) in that transaction.
     fn settle(
         &self,
         terminal: &AuthorizedFindingPoolTerminal,
@@ -770,6 +873,16 @@ pub trait QualifiedFindingPoolLedger: FindingPoolLedger {
         observed_unix_ms: u64,
     ) -> Result<u64, FindingPoolLedgerError>;
 
+    /// Observe a signed but expired attempt without authorizing a debit.
+    /// Under the writer lock, an existing purchase returns true, untouched,
+    /// and the caller must validate the full historical binding. Otherwise
+    /// advance just the time floor and return false. Never attest or reclaim.
+    fn observe_expired_debit(
+        &self,
+        purchase_id: &str,
+        observed_unix_ms: u64,
+    ) -> Result<bool, FindingPoolLedgerError>;
+
     /// Bind this ledger to the one public key authorized to sign mutation
     /// receipts. Reopening with the same key is idempotent; a different key
     /// fails closed during installation, before any mutation can run.
@@ -807,14 +920,6 @@ impl ChioKernel {
         &self,
         request: FindingPoolDebitRequest<'_>,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolDebitError> {
-        self.debit_finding_pool_purchase_at(request, self.read_authority_time()?.get())
-    }
-
-    fn debit_finding_pool_purchase_at(
-        &self,
-        request: FindingPoolDebitRequest<'_>,
-        trusted_now_unix_ms: u64,
-    ) -> Result<FindingPoolDebitReceipt, FindingPoolDebitError> {
         self.require_finding_pool_debit_active()?;
         let session_id = request.operation_context.session_id.clone();
         self.with_session(&session_id, |session| {
@@ -826,11 +931,7 @@ impl ChioKernel {
                         let tenant_id = crate::kernel::extract_tenant_id_from_auth_context(
                             &snapshot.auth_context,
                         );
-                        self.debit_finding_pool_purchase_with_session(
-                            &request,
-                            trusted_now_unix_ms,
-                            tenant_id,
-                        )
+                        self.debit_finding_pool_purchase_with_session(&request, tenant_id)
                     },
                 )
                 .map_err(crate::KernelError::from)
@@ -841,7 +942,6 @@ impl ChioKernel {
     fn debit_finding_pool_purchase_with_session(
         &self,
         request: &FindingPoolDebitRequest<'_>,
-        trusted_now_unix_ms: u64,
         tenant_id: Option<String>,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolDebitError> {
         if request.operation_context.agent_id
@@ -852,12 +952,6 @@ impl ChioKernel {
         let ledger = self
             .finding_pool_ledger()
             .ok_or(FindingPoolDebitError::LedgerMissing)?;
-        let trusted_now_unix_ms = ledger
-            .advance_trusted_time_floor(trusted_now_unix_ms)
-            .map_err(FindingPoolDebitError::Ledger)?;
-        let allocation = &request.allocation.body;
-        let allocation_is_live = trusted_now_unix_ms >= allocation.issued_at_unix_ms
-            && trusted_now_unix_ms < allocation.expires_at_unix_ms;
         require_hex64(
             request.expected_allocation_envelope_sha256,
             "expected_allocation_envelope_sha256",
@@ -867,16 +961,13 @@ impl ChioKernel {
         let committed_purchase = ledger
             .contains_purchase(candidate_purchase_id)
             .map_err(FindingPoolDebitError::Ledger)?;
-        let structural_time = if allocation.issued_at_unix_ms < allocation.expires_at_unix_ms {
-            trusted_now_unix_ms.clamp(
-                allocation.issued_at_unix_ms,
-                allocation.expires_at_unix_ms - 1,
-            )
-        } else {
-            trusted_now_unix_ms
-        };
-        // A concurrent commit can also turn an admission refusal into a
-        // replay. In either case resolve the original pins before replaying.
+        // Check the signed window and signatures at the allocation's own
+        // issuance instant. Only the fresh branch checks liveness against
+        // the trusted clock and can authorize a reservation.
+        let allocation = &request.allocation.body;
+        let structural_time = allocation.issued_at_unix_ms;
+        // A concurrent commit can turn an admission refusal or an atomic
+        // debit into a replay. Each replay requires the original pins.
         let replay = |tenant_id: Option<String>| {
             let verified = self.verify_finding_pool_debit_request(
                 request,
@@ -891,10 +982,10 @@ impl ChioKernel {
                 allocation_id: verified.allocation.allocation_id,
                 allocation_body_ref: verified.allocation.body_ref,
                 allocation_envelope_sha256: verified.allocation_envelope_sha256,
+                purchaser_key: verified.purchaser_key,
                 debit_request_binding_sha256: verified.debit_request_binding_sha256,
             };
-            self.replay_finding_pool_debit(ledger, &replay)
-                .map_err(FindingPoolDebitError::Ledger)
+            Self::replay_finding_pool_debit(ledger, &replay).map_err(FindingPoolDebitError::Ledger)
         };
         if committed_purchase {
             return replay(tenant_id);
@@ -912,11 +1003,6 @@ impl ChioKernel {
             FindingPoolDebitUse::Fresh,
             structural_time,
         )?;
-        if trusted_now_unix_ms >= authorization_expires_at {
-            return Err(FindingPoolDebitError::PurchaserAuthorization(
-                "authorization expired before reservation".to_owned(),
-            ));
-        }
         let purchase = self
             .verify_purchase_context_for_pool(&request.purchase_context, &purchaser_key)
             .map_err(FindingPoolDebitError::Allocation)?;
@@ -949,6 +1035,27 @@ impl ChioKernel {
         if verified.currency != purchase.accepted_price.currency {
             return Err(FindingPoolDebitError::CurrencyMismatch);
         }
+        // Preserve the fenced observation. The ledger excludes existing
+        // purchases under its writer lock before checking the floor or
+        // performing cleanup. Never raise a regressed reading to the floor.
+        let trusted_now_unix_ms = self.read_authority_time()?.get();
+        let authorization_expired = trusted_now_unix_ms >= authorization_expires_at;
+        if authorization_expired || trusted_now_unix_ms >= verified.expires_at_unix_ms {
+            // An expired attempt cannot reach debit. Persist its observation
+            // alone unless a concurrent purchase now requires exact replay.
+            if ledger.observe_expired_debit(candidate_purchase_id, trusted_now_unix_ms)? {
+                return replay(tenant_id);
+            }
+            if authorization_expired {
+                return Err(FindingPoolDebitError::PurchaserAuthorization(
+                    "authorization expired before reservation".to_owned(),
+                ));
+            }
+            return Err(FindingPoolLedgerError::AllocationNotLive.into());
+        }
+        if trusted_now_unix_ms < allocation.issued_at_unix_ms {
+            return Err(FindingPoolLedgerError::AllocationNotLive.into());
+        }
         let debit = AuthorizedFindingPoolDebit {
             purchase_id: purchase.purchase_intent_id.clone(),
             tenant_id,
@@ -978,9 +1085,6 @@ impl ChioKernel {
                 verified.expires_at_unix_ms,
             )?,
         };
-        if !allocation_is_live {
-            return Err(FindingPoolLedgerError::AllocationNotLive.into());
-        }
         if let Err(reason) = self.verify_purchase_admission_for_pool(
             &request.purchase_context,
             &purchase,
@@ -1008,8 +1112,11 @@ impl ChioKernel {
             }
             return Err(FindingPoolDebitError::Allocation(reason));
         }
-        self.commit_finding_pool_debit(ledger, &debit)
-            .map_err(FindingPoolDebitError::Ledger)
+        let receipt = self.commit_finding_pool_debit(ledger, &debit)?;
+        if receipt.replayed {
+            return replay(debit.tenant_id);
+        }
+        Ok(receipt)
     }
 
     fn verify_finding_pool_debit_request(
@@ -1086,14 +1193,10 @@ impl ChioKernel {
     }
 
     fn replay_finding_pool_debit(
-        &self,
         ledger: &dyn QualifiedFindingPoolLedger,
         replay: &AuthorizedFindingPoolDebitReplay,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
-        self.flush_finding_pool_mutation_receipts(ledger)?;
-        let result = ledger.replay_debit(replay);
-        self.flush_finding_pool_mutation_receipts(ledger)?;
-        let receipt = result?;
+        let receipt = ledger.replay_debit(replay)?;
         if !receipt.replayed
             || receipt.purchase_id != replay.purchase_id
             || receipt.allocation_id != replay.allocation_id
@@ -1109,19 +1212,21 @@ impl ChioKernel {
         ledger: &dyn QualifiedFindingPoolLedger,
         debit: &AuthorizedFindingPoolDebit,
     ) -> Result<FindingPoolDebitReceipt, FindingPoolLedgerError> {
-        self.flush_finding_pool_mutation_receipts(ledger)?;
         let attestor = |mutation: &FindingPoolMutation| {
             self.build_finding_pool_mutation_receipt(mutation)
                 .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))
         };
-        let result = ledger.debit(debit, &attestor);
-        self.flush_finding_pool_mutation_receipts(ledger)?;
-        let receipt = result?;
+        let receipt = ledger.debit(debit, &attestor)?;
         if receipt.purchase_id != debit.purchase_id
             || receipt.allocation_id != debit.allocation_id
             || receipt.allocation_body_ref != debit.allocation_body_ref
         {
             return Err(FindingPoolLedgerError::ReplayConflict);
+        }
+        // Leave uncertain outcomes to explicit reconciliation. A racing
+        // replay must never drain the outbox.
+        if !receipt.replayed {
+            self.flush_finding_pool_mutation_receipts(ledger)?;
         }
         Ok(receipt)
     }
@@ -1212,28 +1317,86 @@ impl ChioKernel {
         }
     }
 
+    /// Only an authenticated non-pool mandate bypasses the pool. An absent
+    /// ledger or missing reservation never determines the funding route.
+    fn funding_ledger(
+        &self,
+        purchase: &VerifiedFindingPurchase,
+        operation_id: &str,
+        tenant_id: Option<&str>,
+        caller: &PublicKey,
+    ) -> Result<Option<(&dyn QualifiedFindingPoolLedger, SignedBodyRef)>, FindingPoolLedgerError>
+    {
+        if operation_id.is_empty() {
+            return Err(FindingPoolLedgerError::DurableAdmissionRequired);
+        }
+        // Self-pay requires the independently enrolled Subject.
+        if caller.to_text() != purchase.payer_key_hex {
+            return Err(FindingPoolLedgerError::PoolBindingConflict);
+        }
+        let funding =
+            self.verified_finding_pool_funding(purchase, operation_id, tenant_id, caller)?;
+        let ledger = self.finding_pool_ledger();
+        match funding {
+            FindingPoolFunding::NonPool => {
+                if let Some(ledger) = ledger {
+                    if ledger.contains_purchase(&purchase.purchase_intent_id)? {
+                        return Err(FindingPoolLedgerError::PoolBindingConflict);
+                    }
+                }
+                Ok(None)
+            }
+            FindingPoolFunding::Pool {
+                ledger_domain,
+                ledger_store_binding_sha256,
+                allocation_body_ref,
+            } => {
+                let ledger = ledger.ok_or(FindingPoolLedgerError::ReservationMissing)?;
+                if ledger_domain.is_empty() || ledger_domain != ledger.ledger_domain() {
+                    return Err(FindingPoolLedgerError::LedgerDomainMismatch);
+                }
+                if ledger_store_binding_sha256 != ledger.ledger_store_binding_sha256()
+                    || ledger_store_binding_sha256.len() != 64
+                    || !ledger_store_binding_sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                {
+                    return Err(FindingPoolLedgerError::LedgerStoreBindingMismatch);
+                }
+                if !ledger.contains_purchase(&purchase.purchase_intent_id)? {
+                    return Err(FindingPoolLedgerError::ReservationMissing);
+                }
+                Ok(Some((ledger, allocation_body_ref)))
+            }
+        }
+    }
+
     /// Transfer a pending pool reservation into the durable delivery
     /// lifecycle. This runs only after all immediate dispatch revalidation.
     pub(crate) fn claim_finding_pool_delivery(
         &self,
-        purchase: &crate::finding_purchase::VerifiedFindingPurchase,
-        request_id: &str,
+        purchase: &VerifiedFindingPurchase,
+        tenant_id: Option<&str>,
         trusted_now_unix_ms: u64,
         durable_admission_operation_id: Option<&str>,
+        caller: &PublicKey,
+        mut require_fresh: impl FnMut() -> Result<(), FindingPoolLedgerError>,
     ) -> Result<(), FindingPoolLedgerError> {
-        let Some(ledger) = self.finding_pool_ledger() else {
-            return Ok(());
-        };
-        if !ledger.contains_purchase(&purchase.purchase_intent_id)? {
-            return Ok(());
-        }
         let durable_admission_operation_id = durable_admission_operation_id
-            .filter(|operation_id| !operation_id.is_empty())
             .ok_or(FindingPoolLedgerError::DurableAdmissionRequired)?;
+        let Some((ledger, allocation_body_ref)) =
+            self.funding_ledger(purchase, durable_admission_operation_id, tenant_id, caller)?
+        else {
+            return require_fresh();
+        };
+        // The floor is itself a mutation. Renew after funding and
+        // ledger callbacks, then again after updating the floor.
+        require_fresh()?;
         let trusted_now_unix_ms = ledger.advance_trusted_time_floor(trusted_now_unix_ms)?;
         let claim = AuthorizedFindingPoolClaim {
             purchase_id: purchase.purchase_intent_id.clone(),
-            tenant_id: self.receipt_tenant_id_for_request(Some(request_id)),
+            tenant_id: tenant_id.map(str::to_owned),
+            allocation_body_ref,
             finding_id: purchase.finding_id.clone(),
             listing_id: purchase.listing_id.clone(),
             reservation_id: purchase.reservation_id.clone(),
@@ -1245,7 +1408,6 @@ impl ChioKernel {
             claimed_at_unix_ms: trusted_now_unix_ms,
             durable_admission_operation_id: durable_admission_operation_id.to_owned(),
         };
-        self.flush_finding_pool_mutation_receipts(ledger)?;
         let attestor = |mutation: &FindingPoolMutation| {
             self.build_finding_pool_mutation_receipt(mutation)
                 .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))
@@ -1255,7 +1417,9 @@ impl ChioKernel {
         // is fallible work after the claim and before tool dispatch. The next
         // pool operation drains it, while the durable signed outbox already
         // preserves the audit record across a crash.
-        ledger.claim(&claim, &attestor)
+        require_fresh()?;
+        ledger.claim(&claim, &attestor)?;
+        require_fresh()
     }
 
     /// Release any pool claim bound to an admission that is durably
@@ -1332,20 +1496,14 @@ impl ChioKernel {
         self.flush_finding_pool_mutation_receipts(ledger)
     }
 
-    /// Check that the frozen post-delivery settlement decision can terminate
-    /// the pool reservation. Purchases that did not use the configured pool
-    /// ledger are left unchanged.
+    // Unit control for the disposition itself. Production first authenticates
+    // the purchase funding and never treats a missing ledger as non-pool.
+    #[cfg(test)]
     pub(crate) fn require_finding_pool_delivery_disposition(
         &self,
-        purchase: &crate::finding_purchase::VerifiedFindingPurchase,
+        purchase: &VerifiedFindingPurchase,
         disposition: &crate::tool_outcome::SettlementDispositionV1,
     ) -> Result<(), FindingPoolLedgerError> {
-        let Some(ledger) = self.finding_pool_ledger() else {
-            return Ok(());
-        };
-        if !ledger.contains_purchase(&purchase.purchase_intent_id)? {
-            return Ok(());
-        }
         Self::finding_pool_terminal_decision(purchase, disposition).map(|_| ())
     }
 
@@ -1372,73 +1530,230 @@ impl ChioKernel {
         }
     }
 
-    /// Apply the pool reservation terminal derived from the kernel's frozen
-    /// post-delivery settlement decision. Purchases that did not use the
-    /// configured pool ledger are left unchanged.
-    pub(crate) fn settle_finding_pool_delivery(
-        &self,
-        durable_admission_operation_id: &str,
-        purchase: &crate::finding_purchase::VerifiedFindingPurchase,
+    fn prepare_finding_pool_terminal<'a>(
+        &'a self,
+        operation_id: &'a str,
+        tenant_id: Option<&'a str>,
+        purchase: &'a VerifiedFindingPurchase,
         disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), FindingPoolLedgerError> {
-        let Some(ledger) = self.finding_pool_ledger() else {
-            return Ok(());
+        caller: &PublicKey,
+    ) -> Result<Option<PreparedFindingPoolTerminal<'a>>, FindingPoolLedgerError> {
+        let Some((ledger, allocation_body_ref)) =
+            self.funding_ledger(purchase, operation_id, tenant_id, caller)?
+        else {
+            return Ok(None);
         };
-        if !ledger.contains_purchase(&purchase.purchase_intent_id)? {
-            return Ok(());
-        }
         let decision = Self::finding_pool_terminal_decision(purchase, disposition)?;
-        let occurred_at_unix_ms =
-            ledger.advance_trusted_time_floor(self.read_authority_time()?.get())?;
+        Ok(Some(PreparedFindingPoolTerminal {
+            ledger,
+            operation_id,
+            tenant_id,
+            allocation_body_ref,
+            purchase,
+            caller: caller.clone(),
+            decision,
+        }))
+    }
+
+    /// Initial payment has no admission receipt yet. Preserve the authorized
+    /// terms for the atomic writer, without pretending to verify a replay.
+    pub(crate) fn require_finding_pool_delivery_terminal<'a>(
+        &'a self,
+        operation_id: &'a str,
+        tenant_id: Option<&'a str>,
+        purchase: &'a VerifiedFindingPurchase,
+        disposition: &crate::tool_outcome::SettlementDispositionV1,
+        caller: &PublicKey,
+    ) -> Result<Option<PreparedFindingPoolTerminal<'a>>, crate::KernelError> {
+        self.prepare_finding_pool_terminal(operation_id, tenant_id, purchase, disposition, caller)
+            .map_err(pool_terminal_error)
+    }
+
+    /// Only a previously verified admission receipt may reach this read.
+    /// The ledger must authenticate its own mutation evidence independently.
+    pub(crate) fn lookup_finding_pool_delivery_terminal<'a>(
+        &'a self,
+        operation_id: &'a str,
+        tenant_id: Option<&'a str>,
+        purchase: &'a VerifiedFindingPurchase,
+        disposition: &crate::tool_outcome::SettlementDispositionV1,
+        caller: &PublicKey,
+        receipt: &ChioReceipt,
+    ) -> Result<FindingPoolDelivery<PreparedFindingPoolTerminal<'a>>, crate::KernelError> {
+        if receipt.tenant_id.as_deref() != tenant_id {
+            return Err(pool_terminal_error(
+                FindingPoolLedgerError::TerminalConflict,
+            ));
+        }
+        let Some(pending) = self.require_finding_pool_delivery_terminal(
+            operation_id,
+            tenant_id,
+            purchase,
+            disposition,
+            caller,
+        )?
+        else {
+            return Ok(FindingPoolDelivery::NonPool);
+        };
+        let expected = FindingPoolTerminalBinding {
+            durable_admission_operation_id: pending.operation_id,
+            tenant_id: pending.tenant_id,
+            allocation_body_ref: pending.allocation_body_ref,
+            purchase_id: &purchase.purchase_intent_id,
+            finding_id: &purchase.finding_id,
+            listing_id: &purchase.listing_id,
+            reservation_id: &purchase.reservation_id,
+            authoritative_payment_operation_id: &purchase.authoritative_payment_operation_id,
+            accepted_bid_envelope_sha256: &purchase.accepted_bid_envelope_sha256,
+            venue_admission_envelope_sha256: &purchase.venue_admission_envelope_sha256,
+            amount_units: purchase.accepted_price.units,
+            currency: &purchase.accepted_price.currency,
+            decision: pending.decision,
+            receipt,
+        };
+        match pending
+            .ledger
+            .lookup_delivery_terminal(&expected)
+            .map_err(pool_terminal_error)?
+        {
+            FindingPoolTerminalState::Exact => Ok(FindingPoolDelivery::Exact),
+            FindingPoolTerminalState::Pending => Ok(FindingPoolDelivery::Pending(pending)),
+        }
+    }
+
+    fn commit_finding_pool_terminal(
+        &self,
+        pending: PreparedFindingPoolTerminal<'_>,
+        observed_unix_ms: u64,
+    ) -> Result<bool, FindingPoolLedgerError> {
+        let PreparedFindingPoolTerminal {
+            ledger,
+            operation_id,
+            tenant_id,
+            allocation_body_ref,
+            purchase,
+            caller: _,
+            decision,
+        } = pending;
         let terminal = AuthorizedFindingPoolTerminal {
-            durable_admission_operation_id: durable_admission_operation_id.to_owned(),
+            durable_admission_operation_id: operation_id.to_owned(),
+            tenant_id: tenant_id.map(str::to_owned),
+            allocation_body_ref,
             purchase_id: purchase.purchase_intent_id.clone(),
             finding_id: purchase.finding_id.clone(),
             listing_id: purchase.listing_id.clone(),
             reservation_id: purchase.reservation_id.clone(),
             authoritative_payment_operation_id: purchase.authoritative_payment_operation_id.clone(),
+            accepted_bid_envelope_sha256: purchase.accepted_bid_envelope_sha256.clone(),
+            venue_admission_envelope_sha256: purchase.venue_admission_envelope_sha256.clone(),
             amount_units: purchase.accepted_price.units,
             currency: purchase.accepted_price.currency.clone(),
             decision,
-            occurred_at_unix_ms,
+            // The ledger advances the floor only after checking for a
+            // racing exact replay in the same transaction.
+            occurred_at_unix_ms: observed_unix_ms,
         };
-        self.flush_finding_pool_mutation_receipts(ledger)?;
         let attestor = |mutation: &FindingPoolMutation| {
             self.build_finding_pool_mutation_receipt(mutation)
                 .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))
         };
-        let result = ledger.settle(&terminal, &attestor);
-        self.flush_finding_pool_mutation_receipts(ledger)?;
-        result?;
-        Ok(())
+        let committed = ledger.settle(&terminal, &attestor)?;
+        let expected_state = match decision {
+            FindingPoolTerminalDecision::Finalize => FindingPoolDebitState::Finalized,
+            FindingPoolTerminalDecision::Release => FindingPoolDebitState::Released,
+        };
+        if committed.purchase_id != terminal.purchase_id
+            || committed.allocation_body_ref != allocation_body_ref
+            || committed.amount_units != terminal.amount_units
+            || committed.currency != terminal.currency
+            || committed.state != expected_state
+        {
+            return Err(FindingPoolLedgerError::TerminalConflict);
+        }
+        Ok(!committed.replayed)
+    }
+
+    pub(crate) fn revalidate_finding_pool_delivery_terminal<'a>(
+        &self,
+        pending: PreparedFindingPoolTerminal<'a>,
+        caller: &PublicKey,
+    ) -> Result<RevalidatedFindingPoolTerminal<'a>, crate::KernelError> {
+        // A Historical lookup can identify a pending claim. It is never
+        // enough to settle one. Corroborate the same buyer, mandate and
+        // allocation against the enrolled caller selected for fresh use.
+        if caller.id() != pending.caller.id() || caller.as_bytes() != pending.caller.as_bytes() {
+            return Err(pool_terminal_error(
+                FindingPoolLedgerError::PoolBindingConflict,
+            ));
+        }
+        let (ledger, allocation) = self
+            .funding_ledger(
+                pending.purchase,
+                pending.operation_id,
+                pending.tenant_id,
+                caller,
+            )
+            .map_err(pool_terminal_error)?
+            .ok_or_else(|| pool_terminal_error(FindingPoolLedgerError::PoolBindingConflict))?;
+        if allocation != pending.allocation_body_ref || !std::ptr::addr_eq(ledger, pending.ledger) {
+            return Err(pool_terminal_error(
+                FindingPoolLedgerError::PoolBindingConflict,
+            ));
+        }
+        Ok(RevalidatedFindingPoolTerminal(pending))
     }
 
     pub(crate) fn settle_finding_pool_delivery_terminal(
         &self,
-        durable_admission_operation_id: &str,
-        purchase: &crate::finding_purchase::VerifiedFindingPurchase,
-        disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), crate::KernelError> {
-        self.settle_finding_pool_delivery(durable_admission_operation_id, purchase, disposition)
-            .map_err(|error| {
-                crate::KernelError::DurableAdmission(format!(
-                    "finding pool terminal could not be committed: {error}"
-                ))
-            })
+        revalidated: RevalidatedFindingPoolTerminal<'_>,
+        require_fresh: impl FnOnce() -> Result<(), crate::KernelError>,
+    ) -> Result<bool, crate::KernelError> {
+        let observed = self.read_authority_time()?.get();
+        require_fresh()?;
+        self.commit_finding_pool_terminal(revalidated.0, observed)
+            .map_err(pool_terminal_error)
     }
 
-    pub(crate) fn require_finding_pool_delivery_terminal(
-        &self,
-        purchase: &crate::finding_purchase::VerifiedFindingPurchase,
-        disposition: &crate::tool_outcome::SettlementDispositionV1,
-    ) -> Result<(), crate::KernelError> {
-        self.require_finding_pool_delivery_disposition(purchase, disposition)
-            .map_err(|error| {
-                crate::KernelError::DurableAdmission(format!(
-                    "finding pool terminal conflicts before payment settlement: {error}"
-                ))
-            })
+    /// Flush only after an actual transition and renewed original authority.
+    pub(crate) fn publish_finding_pool_delivery_terminal(&self) -> Result<(), crate::KernelError> {
+        let ledger = self
+            .finding_pool_ledger()
+            .ok_or_else(|| pool_terminal_error(FindingPoolLedgerError::ReservationMissing))?;
+        self.flush_finding_pool_mutation_receipts(ledger)
+            .map_err(pool_terminal_error)
     }
+
+    #[cfg(test)]
+    pub(crate) fn settle_finding_pool_delivery(
+        &self,
+        operation_id: &str,
+        tenant_id: Option<&str>,
+        purchase: &VerifiedFindingPurchase,
+        disposition: &crate::tool_outcome::SettlementDispositionV1,
+        caller: &PublicKey,
+    ) -> Result<bool, FindingPoolLedgerError> {
+        let Some(pending) = self.prepare_finding_pool_terminal(
+            operation_id,
+            tenant_id,
+            purchase,
+            disposition,
+            caller,
+        )?
+        else {
+            return Ok(false);
+        };
+        let ledger = pending.ledger;
+        let applied =
+            self.commit_finding_pool_terminal(pending, self.read_authority_time()?.get())?;
+        if applied {
+            self.flush_finding_pool_mutation_receipts(ledger)?;
+        }
+        Ok(applied)
+    }
+}
+
+fn pool_terminal_error(error: FindingPoolLedgerError) -> crate::KernelError {
+    crate::KernelError::DurableAdmission(format!("finding pool terminal failed: {error}"))
 }
 
 // The purchaser signs a commitment to this exact presentation. A new

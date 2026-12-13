@@ -97,14 +97,6 @@ impl ChioKernel {
                 "retained replay context conflicts with its admission".into(),
             ));
         }
-        // The retained steps define this evaluation. An installed plan can
-        // only refuse drift, never supply a missing original contract.
-        let plan = self.durable_post_return_plan()?;
-        if plan.frozen_steps.as_slice() != original.post_return_steps() {
-            return Err(KernelError::DurableAdmission(
-                "compacted replay differs from the original post-return plan".into(),
-            ));
-        }
         evaluation
             .validate_replay_contract(original.post_return_steps(), normalized)
             .map_err(tool_outcome_error)?;
@@ -232,6 +224,12 @@ impl ChioKernel {
                 "compacted replay receipt conflicts with its sealed admission".into(),
             ));
         }
+        crate::receipt_store::verify_retained_terminal_receipt(
+            runtime.store.as_ref(),
+            admission.operation(),
+            &runtime.fence,
+            &receipt,
+        )?;
         if receipt.metadata.as_ref().is_some_and(|metadata| {
             metadata.get("stream").is_some()
                 || metadata.get("caller_delivery").is_some()
@@ -318,6 +316,16 @@ impl ChioKernel {
             }
             Ok(())
         };
+        // Reading installed hook identities invokes participant code.
+        require_fresh()?;
+        // The retained steps define this evaluation. An installed plan can
+        // only refuse drift, never supply a missing original contract.
+        let plan = self.durable_post_return_plan()?;
+        if plan.frozen_steps.as_slice() != original.post_return_steps() {
+            return Err(KernelError::DurableAdmission(
+                "compacted replay differs from the original post-return plan".into(),
+            ));
+        }
         let server_output = ToolServerOutput::Value(value);
         require_fresh()?;
         self.validate_guarded_output(request, selected.index, &server_output, true)?;

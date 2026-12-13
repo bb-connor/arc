@@ -67,9 +67,10 @@ fn coverage_overhead(fixture: &Fixture) -> AnchoredTestResult<usize> {
             false
         }),
     )?;
-    let row_result = native::verify_all(&connection);
+    let row_result = native::verify_all(&connection, fixture.store.original_authorities());
     let row_steps = steps.swap(0, Ordering::Relaxed);
-    let coverage_result = native::verify_coverage(&connection);
+    let coverage_result =
+        native::verify_coverage(&connection, fixture.store.original_authorities());
     let coverage_steps = steps.load(Ordering::Relaxed);
     connection.progress_handler(0, None::<fn() -> bool>)?;
     row_result?;
@@ -499,7 +500,10 @@ fn malformed_native_checkpoint_diagnostic_refusal(utf8: bool) -> AnchoredTestRes
         now_ms(),
     )?;
     let connection = fixture.store.connection()?;
-    assert_eq!(native::verify_all(&connection)?, vec![initialized.clone()]);
+    assert_eq!(
+        native::verify_all(&connection, fixture.store.original_authorities())?,
+        vec![initialized.clone()]
+    );
     let before: (i64,i64) = connection.query_row("SELECT (SELECT COUNT(*) FROM security_participant_checkpoint_events), (SELECT head_sequence FROM authority_global_commit_meta WHERE singleton=1)", [], |row|Ok((row.get(0)?,row.get(1)?)))?;
     let mut bytes: Vec<u8> = connection.query_row("SELECT canonical_record FROM security_participant_checkpoint_events WHERE security_authority_id=?1 AND sequence=1", [initialized.security_authority_id().as_str()], |row|row.get(0))?;
     if utf8 {
@@ -514,7 +518,7 @@ fn malformed_native_checkpoint_diagnostic_refusal(utf8: bool) -> AnchoredTestRes
     connection.execute_batch("DROP TRIGGER security_participant_checkpoint_events_no_update")?;
     connection.execute("UPDATE security_participant_checkpoint_events SET canonical_record=?1 WHERE security_authority_id=?2 AND sequence=1", params![&bytes,initialized.security_authority_id().as_str()])?;
     connection.execute_batch(native::checkpoint::sql())?;
-    let error = native::verify_all(&connection)
+    let error = native::verify_all(&connection, fixture.store.original_authorities())
         .err()
         .ok_or("malformed retained checkpoint must refuse")?;
     let after: (i64,i64) = connection.query_row("SELECT (SELECT COUNT(*) FROM security_participant_checkpoint_events), (SELECT head_sequence FROM authority_global_commit_meta WHERE singleton=1)", [], |row|Ok((row.get(0)?,row.get(1)?)))?;

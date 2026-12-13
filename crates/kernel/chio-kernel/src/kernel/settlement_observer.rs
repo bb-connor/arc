@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{KeyId, PublicKey};
 use chio_core::receipt::{
     body::ChioReceipt,
     economics::{ChannelReceiptMetadataV1, SettlementStatus},
@@ -162,22 +162,31 @@ fn observation_for(receipt: &ChioReceipt, settlement: ObservedSettlement) -> Set
     }
 }
 
+fn trusted_receipt_key(signer: KeyId, pins: &[PublicKey]) -> Option<&PublicKey> {
+    let mut matching = pins.iter().filter(|pin| pin.id() == signer);
+    let selected = matching.next()?;
+    // PublicKey equality compares IDs. Reject conflicting encodings under
+    // the selected ID before trying any signature.
+    matching
+        .all(|pin| pin.as_bytes() == selected.as_bytes())
+        .then_some(selected)
+}
+
+/// Verify a finalized receipt before interpreting its settlement metadata.
+/// The caller supplies independent Receipt authority pins for this operation.
+/// The signer ID selects a key only within that set.
 #[must_use]
 pub fn build_observation(
     receipt: &ChioReceipt,
     trusted_kernel_keys: &[PublicKey],
 ) -> SettlementObservationBuild {
-    if trusted_kernel_keys.is_empty()
-        || !trusted_kernel_keys
-            .iter()
-            .any(|trusted| trusted == &receipt.kernel_key)
-    {
+    let Some(pin) = trusted_receipt_key(receipt.signer, trusted_kernel_keys) else {
         return permanent(
             SettlementFailureCode::UntrustedReceiptSigner,
             "receipt signer is not trusted",
         );
-    }
-    match receipt.verify_integrity_embedded_key() {
+    };
+    match receipt.verify_signature(pin) {
         Ok(true) => {}
         Ok(false) => {
             return permanent(
@@ -389,14 +398,17 @@ mod tests {
     use super::*;
 
     use chio_core::capability::scope::MonetaryAmount;
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
     use chio_core::receipt::{
         body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         economics::CHIO_CHANNEL_RECEIPT_METADATA_SCHEMA, kinds::TrustLevel,
         metadata::GuardEvidence,
     };
+    use chio_kernel_core::{sign_receipt, ReceiptSigner};
 
-    fn sign_with(body_metadata: serde_json::Value, decision: Decision) -> ChioReceipt {
+    const OUTPUT: &[u8] = b"null";
+
+    fn sign_with(body_metadata: serde_json::Value, decision: Decision) -> (ChioReceipt, PublicKey) {
         let action = ToolCallAction::from_parameters(serde_json::json!({}))
             .expect("test tool-call action constructs");
         sign_with_action(body_metadata, decision, action)
@@ -406,8 +418,13 @@ mod tests {
         body_metadata: serde_json::Value,
         decision: Decision,
         action: ToolCallAction,
-    ) -> ChioReceipt {
-        let kp = Keypair::generate();
+    ) -> (ChioReceipt, PublicKey) {
+        // Keep the test authority's pin before issuance. This fixture carries
+        // no authenticated capability subject or admission claim.
+        let key = Keypair::generate();
+        let pin = key.public_key();
+        let slot = RoleSigner::new(AuthorityRole::Receipt, Arc::new(key));
+        let signer = ReceiptSigner::new(&slot).expect("Receipt role");
         let body = ChioReceiptBody {
             id: "rcpt-test".to_string(),
             timestamp: 100,
@@ -422,7 +439,7 @@ mod tests {
             tool_origin: chio_core::receipt::kinds::ToolOrigin::CallerExecuted,
             redaction_mode: chio_core::receipt::kinds::RedactionMode::None,
             actor_chain: Vec::new(),
-            content_hash: "ch-1".to_string(),
+            content_hash: sha256_hex(OUTPUT),
             policy_hash: "ph-1".to_string(),
             evidence: vec![GuardEvidence {
                 guard_name: "G".to_string(),
@@ -432,10 +449,11 @@ mod tests {
             metadata: Some(body_metadata),
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: pin.id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, &kp).expect("test receipt signs")
+        let receipt = sign_receipt(body, &signer, OUTPUT).expect("test receipt signs");
+        (receipt, pin)
     }
 
     fn channel_metadata() -> serde_json::Value {
@@ -486,7 +504,7 @@ mod tests {
 
     #[test]
     fn build_observation_skips_explicit_deny() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 100, "currency": "USD"}
             }),
@@ -496,7 +514,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Skipped(SettlementSkipReason::Denied)
         ));
     }
@@ -513,14 +531,14 @@ mod tests {
         ];
 
         for decision in cases {
-            let receipt = sign_with(
+            let (receipt, pin) = sign_with(
                 serde_json::json!({
                     "financial": {"cost_charged": 100, "currency": "USD"}
                 }),
                 decision,
             );
             assert!(matches!(
-                build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+                build_observation(&receipt, std::slice::from_ref(&pin)),
                 SettlementObservationBuild::Permanent(ref reason)
                     if reason.code() == SettlementFailureCode::InvalidObservation
             ));
@@ -529,30 +547,30 @@ mod tests {
 
     #[test]
     fn build_observation_skips_zero_priced_receipts() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 0, "currency": "USD"}
             }),
             Decision::Allow,
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Skipped(SettlementSkipReason::ZeroCharge)
         ));
     }
 
     #[test]
     fn build_observation_skips_when_metadata_missing_financial_section() {
-        let receipt = sign_with(serde_json::json!({}), Decision::Allow);
+        let (receipt, pin) = sign_with(serde_json::json!({}), Decision::Allow);
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Skipped(SettlementSkipReason::NoEconomicIntent)
         ));
     }
 
     #[test]
     fn build_observation_rejects_channelized_receipts_with_malformed_financial_metadata() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "channel": channel_metadata(),
                 "financial": "invalid"
@@ -560,7 +578,7 @@ mod tests {
             Decision::Allow,
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::MalformedFinancialMetadata
         ));
@@ -568,12 +586,12 @@ mod tests {
 
     #[test]
     fn build_observation_rejects_channelized_receipts_without_financial_metadata() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({"channel": channel_metadata()}),
             Decision::Allow,
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::MalformedFinancialMetadata
         ));
@@ -581,7 +599,7 @@ mod tests {
 
     #[test]
     fn build_observation_rejects_denied_channelized_receipts_without_a_channel_handler() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "channel": channel_metadata(),
                 "financial": {
@@ -601,7 +619,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::InvalidObservation
         ));
@@ -609,7 +627,7 @@ mod tests {
 
     #[test]
     fn build_observation_rejects_channelized_receipts_without_a_channel_handler() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "channel": channel_metadata(),
                 "financial": {
@@ -626,7 +644,7 @@ mod tests {
             Decision::Allow,
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::InvalidObservation
         ));
@@ -634,7 +652,7 @@ mod tests {
 
     #[test]
     fn build_observation_rejects_malformed_channel_metadata() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "channel": {"schema": CHIO_CHANNEL_RECEIPT_METADATA_SCHEMA},
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
@@ -642,7 +660,7 @@ mod tests {
             Decision::Allow,
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::InvalidObservation
         ));
@@ -650,7 +668,7 @@ mod tests {
 
     #[test]
     fn build_observation_validates_integrity_and_trust_before_channel_skip() {
-        let mut invalid_signature = sign_with(
+        let (mut invalid_signature, pin) = sign_with(
             serde_json::json!({"channel": channel_metadata()}),
             Decision::Allow,
         );
@@ -658,13 +676,13 @@ mod tests {
         assert!(matches!(
             build_observation(
                 &invalid_signature,
-                std::slice::from_ref(&invalid_signature.kernel_key)
+                std::slice::from_ref(&pin)
             ),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::InvalidReceiptSignature
         ));
 
-        let untrusted = sign_with(
+        let (untrusted, _) = sign_with(
             serde_json::json!({"channel": channel_metadata()}),
             Decision::Allow,
         );
@@ -677,7 +695,7 @@ mod tests {
 
     #[test]
     fn build_observation_rejects_invalid_signature() {
-        let mut receipt = sign_with(
+        let (mut receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
@@ -685,7 +703,7 @@ mod tests {
         );
         receipt.tool_name = "tampered".to_string();
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::InvalidReceiptSignature
         ));
@@ -696,15 +714,18 @@ mod tests {
         let mut action = ToolCallAction::from_parameters(serde_json::json!({"path": "/tmp/a"}))
             .expect("test tool-call action constructs");
         action.parameters = serde_json::json!({"path": "/tmp/b"});
-        let receipt = sign_with_action(
+        let (receipt, pin) = sign_with_action(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
             Decision::Allow,
             action,
         );
+        assert!(receipt
+            .verify_signature(&pin)
+            .expect("signed invalid action"));
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Permanent(ref reason)
                 if reason.code() == SettlementFailureCode::InvalidActionHash
         ));
@@ -712,14 +733,14 @@ mod tests {
 
     #[test]
     fn build_observation_constructs_priced_frame() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
             Decision::Allow,
         );
         let SettlementObservationBuild::Observation(observation) =
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key))
+            build_observation(&receipt, std::slice::from_ref(&pin))
         else {
             panic!("priced receipt did not yield an observation");
         };
@@ -737,12 +758,12 @@ mod tests {
                 hold_id: None,
             }
         );
-        assert_eq!(observation.content_hash, "ch-1");
+        assert_eq!(observation.content_hash, sha256_hex(OUTPUT));
     }
 
     #[test]
     fn build_observation_carries_the_recorded_settlement_truth() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {
                     "cost_charged": 250,
@@ -755,7 +776,7 @@ mod tests {
             Decision::Allow,
         );
         let SettlementObservationBuild::Observation(observation) =
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key))
+            build_observation(&receipt, std::slice::from_ref(&pin))
         else {
             panic!("settled receipt did not yield an observation");
         };
@@ -796,9 +817,9 @@ mod tests {
 
     #[test]
     fn build_observation_observes_a_retained_payment_denial() {
-        let receipt = sign_with(retained_payment_metadata(), denied());
+        let (receipt, pin) = sign_with(retained_payment_metadata(), denied());
         let SettlementObservationBuild::Observation(observation) =
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key))
+            build_observation(&receipt, std::slice::from_ref(&pin))
         else {
             panic!("retained payment denial did not yield an observation");
         };
@@ -820,9 +841,9 @@ mod tests {
             serde_json::json!({"financial": {"payment_authorization_ambiguous": false}}),
         ];
         for metadata in cases {
-            let receipt = sign_with(metadata.clone(), denied());
+            let (receipt, pin) = sign_with(metadata.clone(), denied());
             assert_eq!(
-                build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+                build_observation(&receipt, std::slice::from_ref(&pin)),
                 SettlementObservationBuild::Skipped(SettlementSkipReason::Denied),
                 "{metadata}"
             );
@@ -850,9 +871,9 @@ mod tests {
             ),
         ];
         for (metadata, detail) in cases {
-            let receipt = sign_with(metadata.clone(), denied());
+            let (receipt, pin) = sign_with(metadata.clone(), denied());
             assert_eq!(
-                build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+                build_observation(&receipt, std::slice::from_ref(&pin)),
                 SettlementObservationBuild::Permanent(SettlementFailureReason::from_detail(
                     SettlementFailureCode::MalformedFinancialMetadata,
                     detail,
@@ -877,10 +898,10 @@ mod tests {
             {
                 object.remove(key);
             }
-            let receipt = sign_with(metadata, denied());
+            let (receipt, pin) = sign_with(metadata, denied());
             assert!(
                 matches!(
-                    build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+                    build_observation(&receipt, std::slice::from_ref(&pin)),
                     SettlementObservationBuild::Permanent(ref reason)
                         if reason.code() == SettlementFailureCode::MalformedFinancialMetadata
                 ),
@@ -890,8 +911,69 @@ mod tests {
     }
 
     #[test]
+    fn build_observation_selects_the_original_receipt_pin_by_id() {
+        let (receipt, original) = sign_with(retained_payment_metadata(), denied());
+        let other = Keypair::from_seed(&[95; 32]).public_key();
+        assert_ne!(original.id(), other.id());
+        assert_eq!(receipt.signer, original.id());
+        assert!(receipt.verify_signature(&original).expect("valid receipt"));
+        let expected = build_observation(&receipt, std::slice::from_ref(&original));
+        assert!(matches!(
+            expected,
+            SettlementObservationBuild::Observation(_)
+        ));
+        assert!(matches!(
+            build_observation(&receipt, std::slice::from_ref(&other)),
+            SettlementObservationBuild::Permanent(reason)
+                if reason.code() == SettlementFailureCode::UntrustedReceiptSigner
+        ));
+        let mut pins = [other, original];
+        assert_eq!(build_observation(&receipt, &pins), expected);
+        pins.reverse();
+        assert_eq!(build_observation(&receipt, &pins), expected);
+    }
+
+    #[test]
+    fn build_observation_rejects_changed_signer_and_receipt_ids() {
+        let (receipt, pin) = sign_with(retained_payment_metadata(), denied());
+        let other = Keypair::from_seed(&[96; 32]).public_key();
+        let mut changed_signer = receipt.clone();
+        changed_signer.signer = other.id();
+        assert!(matches!(
+            build_observation(&changed_signer, std::slice::from_ref(&pin)),
+            SettlementObservationBuild::Permanent(reason)
+                if reason.code() == SettlementFailureCode::UntrustedReceiptSigner
+        ));
+        let mut changed_id = receipt;
+        changed_id.id = sha256_hex(b"different receipt");
+        let pins = [pin, other];
+        for invalid in [&changed_signer, &changed_id] {
+            assert!(matches!(
+                build_observation(invalid, &pins),
+                SettlementObservationBuild::Permanent(reason)
+                    if reason.code() == SettlementFailureCode::InvalidReceiptSignature
+            ));
+        }
+    }
+
+    #[test]
+    fn build_observation_rejects_a_signature_from_another_trusted_receipt_key() {
+        let (mut receipt, pin) = sign_with(retained_payment_metadata(), denied());
+        let (other, other_pin) = sign_with(retained_payment_metadata(), denied());
+        assert_ne!(pin.id(), other_pin.id());
+        assert!(receipt.verify_signature(&pin).expect("original signature"));
+        assert!(other.verify_signature(&other_pin).expect("other signature"));
+        receipt.signature = other.signature;
+        assert!(matches!(
+            build_observation(&receipt, &[pin, other_pin]),
+            SettlementObservationBuild::Permanent(reason)
+                if reason.code() == SettlementFailureCode::InvalidReceiptSignature
+        ));
+    }
+
+    #[test]
     fn build_observation_rejects_untrusted_signer() {
-        let receipt = sign_with(
+        let (receipt, _) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
@@ -907,7 +989,7 @@ mod tests {
     #[test]
     fn build_observation_refuses_a_receipt_self_signed_by_an_untrusted_kernel_first() {
         let trusted = [Keypair::from_seed(&[94; 32]).public_key()];
-        let receipt = sign_with(
+        let (receipt, _) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD"}
             }),
@@ -926,7 +1008,7 @@ mod tests {
 
     #[test]
     fn run_observer_returns_not_registered_without_hook() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
@@ -935,7 +1017,7 @@ mod tests {
         let status = run_observer(
             None,
             &receipt,
-            std::slice::from_ref(&receipt.kernel_key),
+            std::slice::from_ref(&pin),
             &idempotency_key(&receipt),
         );
         assert!(matches!(status, SettlementObserverStatus::NotRegistered));
@@ -943,7 +1025,7 @@ mod tests {
 
     #[test]
     fn run_observer_records_hook_outcome() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
@@ -953,7 +1035,7 @@ mod tests {
         let status = run_observer(
             Some(&hook),
             &receipt,
-            std::slice::from_ref(&receipt.kernel_key),
+            std::slice::from_ref(&pin),
             &idempotency_key(&receipt),
         );
         match status {
@@ -966,7 +1048,7 @@ mod tests {
 
     #[test]
     fn run_observer_skips_zero_price_without_invoking_hook() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 0, "currency": "USD"}
             }),
@@ -976,7 +1058,7 @@ mod tests {
         let status = run_observer(
             Some(&hook),
             &receipt,
-            std::slice::from_ref(&receipt.kernel_key),
+            std::slice::from_ref(&pin),
             &idempotency_key(&receipt),
         );
         assert!(matches!(
@@ -994,7 +1076,7 @@ mod tests {
         // `attempted_cost`). Receipts emitted by the kernel's normal
         // finalize path use this shape, so the settlement observer
         // MUST recognize it.
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {
                     "grant_index": 0,
@@ -1010,7 +1092,7 @@ mod tests {
             Decision::Allow,
         );
         let SettlementObservationBuild::Observation(observation) =
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key))
+            build_observation(&receipt, std::slice::from_ref(&pin))
         else {
             panic!("canonical financial metadata did not yield an observation");
         };
@@ -1026,7 +1108,7 @@ mod tests {
 
     #[test]
     fn build_observation_skips_zero_cost_charged() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {
                     "cost_charged": 0,
@@ -1036,14 +1118,14 @@ mod tests {
             Decision::Allow,
         );
         assert!(matches!(
-            build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+            build_observation(&receipt, std::slice::from_ref(&pin)),
             SettlementObservationBuild::Skipped(SettlementSkipReason::ZeroCharge)
         ));
     }
 
     #[test]
     fn run_observer_records_hook_failures_without_panicking() {
-        let receipt = sign_with(
+        let (receipt, pin) = sign_with(
             serde_json::json!({
                 "financial": {"cost_charged": 250, "currency": "USD", "settlement_status": "settled"}
             }),
@@ -1053,7 +1135,7 @@ mod tests {
         let status = run_observer(
             Some(&hook),
             &receipt,
-            std::slice::from_ref(&receipt.kernel_key),
+            std::slice::from_ref(&pin),
             &idempotency_key(&receipt),
         );
         assert!(matches!(
@@ -1089,9 +1171,9 @@ mod tests {
         ];
 
         for metadata in cases {
-            let receipt = sign_with(metadata, Decision::Allow);
+            let (receipt, pin) = sign_with(metadata, Decision::Allow);
             assert!(matches!(
-                build_observation(&receipt, std::slice::from_ref(&receipt.kernel_key)),
+                build_observation(&receipt, std::slice::from_ref(&pin)),
                 SettlementObservationBuild::Permanent(ref reason)
                     if reason.code() == SettlementFailureCode::MalformedFinancialMetadata
             ));

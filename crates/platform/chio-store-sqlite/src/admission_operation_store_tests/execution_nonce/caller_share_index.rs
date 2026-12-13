@@ -54,7 +54,7 @@ fn full_scan(
 ) -> Result<Vec<AdmissionCallerBudgetShare>, AdmissionOperationStoreError> {
     let mut connection = store.connection()?;
     let transaction = store.begin_read(&mut connection)?;
-    let shares = read_by_full_scan(&transaction, parent, now)?;
+    let shares = read_by_full_scan(&transaction, parent, now, store.original_authorities())?;
     transaction.rollback().map_err(sqlite_error)?;
     Ok(shares)
 }
@@ -73,7 +73,7 @@ fn assert_indexed_matches_full_scan(
 
 fn transition(
     fixture: &Fixture,
-    key: &Keypair,
+    snapshot: &KernelAuthoritySnapshot,
     operation: &AdmissionOperationV1,
     attachment: AdmissionAttachment,
     state: AdmissionOperationState,
@@ -82,7 +82,7 @@ fn transition(
         &fixture.store,
         &fixture.fence,
         operation,
-        key,
+        snapshot,
         vec![attachment],
         state,
     )?;
@@ -113,28 +113,28 @@ fn a_funded_caller_operation_is_indexed_once_from_its_retained_request() -> Test
 
 #[test]
 fn an_unattributable_funded_caller_operation_denies_every_parent_snapshot() -> TestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let operation = prepared_operation(
         &fixture.fence,
         AdmissionOperationKind::ToolDispatch,
         "unretained-caller-request",
         "unretained-caller-capability",
     );
+    originals.enroll(&operation)?;
     fixture.store.begin(&operation, &fixture.fence, now_ms())?;
     // One claimant drives both transitions, as a single kernel would.
-    let key = Keypair::generate();
     let mut attempt = provider_attempt(&operation, "unretained-caller-attempt");
     attempt.transport_id = "caller-report:test-server".into();
     let operation = transition(
         &fixture,
-        &key,
+        &originals.snapshot,
         &operation,
         AdmissionAttachment::BrokerAttempt(attempt),
         AdmissionOperationState::BrokerAttemptRegistered,
     )?;
     let operation = transition(
         &fixture,
-        &key,
+        &originals.snapshot,
         &operation,
         AdmissionAttachment::BudgetHoldId(identifier("hold", "unretained-caller-hold")),
         AdmissionOperationState::BudgetAuthorized,
@@ -219,7 +219,12 @@ fn restart_rejects_a_missing_or_forged_caller_share_index() -> TestResult {
         }
         drop(fixture.fixture.store);
         drop(fixture.fixture.authority);
-        let error = match crate::test_authority::open_serving(&database, &lock_root) {
+        let error = match SqliteAuthorityStore::open_serving_with_original_authorities(
+            &database,
+            &lock_root,
+            chio_test_support::clock::clock(),
+            fixture.originals,
+        ) {
             Ok(_) => return Err(format!("restart accepted: {edit}").into()),
             Err(error) => error,
         };

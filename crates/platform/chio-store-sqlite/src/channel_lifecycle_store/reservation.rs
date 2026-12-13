@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 pub(super) fn exact_ready_effect_head_digest(
     advance: &VerifiedEconomicStateBatchAdvance,
@@ -284,6 +285,7 @@ pub(super) fn load_channel_reservation_tx(
     transaction: &Transaction<'_>,
     operation_id: &AdmissionOperationId,
     expected_authority_pins: &ChannelTransitionReplayAuthorityPinsV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<ChannelReservationStageRecordV1>, ChannelLifecycleStoreError> {
     let stored = transaction
         .query_row(
@@ -311,9 +313,11 @@ pub(super) fn load_channel_reservation_tx(
     let expected_pins_json = expected_authority_pins
         .canonical_bytes()
         .map_err(channel_error)?;
-    let retained_pins =
-        ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(&stored.authority_pins_json)
-            .map_err(channel_error)?;
+    let retained_pins = ChannelTransitionReplayAuthorityPinsV1::from_canonical_bytes(
+        &stored.authority_pins_json,
+        expected_authority_pins,
+    )
+    .map_err(channel_error)?;
     if retained_pins != *expected_authority_pins
         || stored.authority_pins_json != expected_pins_json
         || stored.authority_pins_digest
@@ -378,6 +382,7 @@ pub(super) fn load_channel_reservation_tx(
     let operation = crate::admission_operation_store::load_operation_for_participant_tx(
         transaction,
         operation_id,
+        authorities,
     )
     .map_err(admission_error)?
     .ok_or(ChannelLifecycleStoreError::NotFound)?;

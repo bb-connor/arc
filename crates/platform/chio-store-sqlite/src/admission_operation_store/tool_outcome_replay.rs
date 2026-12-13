@@ -1,5 +1,6 @@
 //! One checked admission history for a terminal-payload maintenance transaction.
 use super::*;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 
 pub(crate) struct QualifiedToolOutcomeReplayOwner {
     pub(crate) operation: AdmissionOperationV1,
@@ -12,10 +13,13 @@ pub(crate) struct ToolOutcomeReplayOwnerReader<'scope, 'transaction> {
 }
 
 impl<'scope, 'transaction> ToolOutcomeReplayOwnerReader<'scope, 'transaction> {
-    pub(crate) fn new(transaction: &'scope Transaction<'transaction>) -> Self {
+    pub(crate) fn new(
+        transaction: &'scope Transaction<'transaction>,
+        authorities: &'scope dyn OriginalAdmissionAuthorities,
+    ) -> Self {
         Self {
             transaction,
-            history: CheckedHistoryScope::new(transaction),
+            history: CheckedHistoryScope::new(transaction, authorities),
         }
     }
 

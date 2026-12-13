@@ -77,7 +77,10 @@ fn input_join_records_original_intent_and_one_complete_resolved_command() -> Tes
     assert_eq!(record["schema"], "chio.native-security-flow-join.v2");
     assert_eq!(record["input"], serde_json::to_value(&input)?);
     assert_eq!(canonical_json_bytes(&record)?, bytes);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -124,7 +127,10 @@ fn input_retry_cannot_change_input_or_adopt_the_raw_command_family() -> TestResu
         .is_err());
     assert_eq!(count(&fixture)?, 1);
     assert_eq!(global_count(&*fixture.store.connection()?)?, before);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -270,7 +276,10 @@ fn input_resolution_uses_current_inherited_state_but_retry_returns_original_hist
     assert_eq!(result.join.command.principal_join, label()?);
     assert_eq!(result.join.snapshot.principal_label, label()?);
     assert_eq!(count(&fixture)?, 3);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -320,7 +329,10 @@ fn input_join_preserves_actual_lease_and_original_context_checks() -> TestResult
         &input,
         now_ms(),
     )?;
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -398,7 +410,10 @@ fn input_join_cutpoints_recover_exactly_one_intent_without_downgrading_to_raw() 
                 now_ms()
             )
             .is_err());
-        native::verify_coverage(&*fixture.store.connection()?)?;
+        native::verify_coverage(
+            &*fixture.store.connection()?,
+            fixture.store.original_authorities(),
+        )?;
     }
     Ok(())
 }
@@ -414,10 +429,18 @@ fn input_intent_schema_and_resolution_tampering_fail_recovery_with_recomputed_lo
         "input",
         "resolution",
     ] {
-        let fixture = fixture();
+        let (fixture, originals) = anchored_fixture()?;
         let initialized = hydrate(&fixture, &imported(&fixture, "source")?)?;
         let (context, raw) = request("raw")?;
-        let (operation, lease) = setup(&fixture, "native-input", &context)?;
+        let (operation, lease, _) = setup_selected_phase(
+            &fixture,
+            "native-input",
+            &context,
+            now_ms(),
+            Some(initialized.admission_binding()?),
+            false,
+            Some(originals.as_ref()),
+        )?;
         let input = NativeSecurityInputJoinRequestV1::new(
             operation.binding().operation_id().clone(),
             raw.key,
@@ -442,6 +465,7 @@ fn input_intent_schema_and_resolution_tampering_fail_recovery_with_recomputed_lo
         drop(store);
         drop(authority);
         let connection = Connection::open(&database)?;
+        native::verify_coverage(&connection, originals.as_ref())?;
         let bytes: Vec<u8> = connection.query_row(
             "SELECT canonical_record FROM security_participant_state_mutations",
             [],
@@ -473,13 +497,17 @@ fn input_intent_schema_and_resolution_tampering_fail_recovery_with_recomputed_lo
         connection.execute_batch("DROP TRIGGER security_participant_state_mutations_no_update")?;
         connection.execute("UPDATE security_participant_state_mutations SET canonical_record = ?1, mutation_digest = ?2", params![bytes, sha256_hex(&preimage)])?;
         connection.execute_batch(&native::schema::sql()?)?;
-        assert!(native::verify_coverage(&connection).is_err(), "{damage}");
+        assert!(
+            native::verify_coverage(&connection, originals.as_ref()).is_err(),
+            "{damage}"
+        );
         drop(connection);
         assert!(
-            SqliteAuthorityStore::open_serving_with_clock(
+            SqliteAuthorityStore::open_serving_with_original_authorities(
                 &database,
                 &lock_root,
-                chio_test_support::clock::clock()
+                chio_test_support::clock::clock(),
+                originals,
             )
             .is_err(),
             "{damage}"

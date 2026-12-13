@@ -61,9 +61,9 @@ fn portable_history_distinguishes_missing_operation_from_missing_custody() -> An
 #[test]
 fn portable_commands_preserve_both_phases_and_read_current_operation() -> AnchoredTestResult {
     let _fixture_clock = chio_test_support::clock::scope_unix_secs(now_ms().div_ceil(1_000));
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
-    let mut pending = pending(&fixture, "portable-egress", None)?;
+    let mut pending = pending_anchored(&fixture, &originals, "portable-egress", None)?;
     let binding = pending.initialized.admission_binding()?;
     let before = counts(&fixture)?;
     let original_joins = joins(&fixture)?;
@@ -137,9 +137,9 @@ fn portable_commands_preserve_both_phases_and_read_current_operation() -> Anchor
     assert!(error
         .to_string()
         .contains("native security dispatch custody is unsupported"));
-    pending.operation = compensation::compensate(&fixture, &pending)?;
+    pending.operation = compensation::compensate(&fixture, &originals, &pending)?;
     assert_eq!(read(&fixture, &pending)?, history);
-    let fixture = reopen(fixture)?;
+    let fixture = reopen_with_originals(fixture, &originals)?;
     assert_eq!(read(&fixture, &pending)?, history);
     Ok(())
 }

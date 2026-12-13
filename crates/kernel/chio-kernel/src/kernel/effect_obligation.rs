@@ -29,6 +29,9 @@ pub(in crate::kernel) type ObservedToolReturn =
     Result<((ToolServerOutput, Option<ToolInvocationCost>), Duration), KernelError>;
 
 pub(in crate::kernel) struct PostEffectInputs<'a> {
+    // Borrow the original selection and final dispatch verification through delivery.
+    pub snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    pub verified: &'a chio_kernel_core::VerifiedCapability,
     pub request: &'a ToolCallRequest,
     pub matched_grant_index: usize,
     pub budget: PreExecutionBudgetMutation,
@@ -209,6 +212,8 @@ struct ReceiptDelivery<'a> {
 }
 
 struct DurableDelivery<'a> {
+    snapshot: &'a crate::kernel::authorities::KernelAuthoritySnapshot,
+    verified: &'a chio_kernel_core::VerifiedCapability,
     request: &'a ToolCallRequest,
     admission: DurableToolAdmission,
     returned: DurableToolReturn,
@@ -765,6 +770,8 @@ impl<'a> Discharged<'a> {
             }
             Delivery::Durable(delivery) => {
                 let DurableDelivery {
+                    snapshot,
+                    verified,
                     request,
                     mut admission,
                     returned,
@@ -774,6 +781,8 @@ impl<'a> Discharged<'a> {
                 let response = self
                     .kernel
                     .finalize_durable_tool_return_with_security_release(
+                        snapshot,
+                        verified,
                         &mut admission,
                         request,
                         &returned,

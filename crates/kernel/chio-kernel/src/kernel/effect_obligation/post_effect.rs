@@ -191,6 +191,8 @@ fn record_durable_return<'a>(
     let discharged = Discharged {
         kernel: obligation.kernel,
         delivery: Some(Delivery::Durable(Box::new(DurableDelivery {
+            snapshot: parts.inputs.snapshot,
+            verified: parts.inputs.verified,
             request: parts.inputs.request,
             admission,
             returned,

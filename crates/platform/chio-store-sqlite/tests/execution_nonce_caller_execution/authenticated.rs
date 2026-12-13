@@ -58,9 +58,9 @@ fn authenticated_report_finalizes_after_expiry_and_restart_without_readmission()
         let authorization = start(&runtime, &request)?;
         let report = ledger.execute_once(
             &authorization,
-            &fixture.dispatch_key(),
-            &authorization.authorization.invocation,
-            &executor_key,
+            &request.original,
+            &request.invocation,
+            &executor_signer(&executor_key),
             || Ok(super::report()),
         )?;
         (request, authorization, report)
@@ -100,7 +100,7 @@ fn authenticated_report_finalizes_after_expiry_and_restart_without_readmission()
     // Even a second authentic observation cannot replace the first claim.
     let altered = chio_kernel::caller_delivery::SignedCallerDeliveryReportV1::sign(
         altered.report,
-        &executor_key,
+        &executor_signer(&executor_key),
     )?;
     assert!(runtime
         .kernel

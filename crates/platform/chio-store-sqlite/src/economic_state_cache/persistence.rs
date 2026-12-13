@@ -62,6 +62,9 @@ pub(crate) fn load_stage_tx(
         return Ok(None);
     };
     let record = stored.decode()?;
+    if record.batch.batch_id != batch_id {
+        return Err(EconomicStateCacheError::Conflict);
+    }
     let head_digests = load_stage_head_digests(transaction, batch_id)?;
     if record.snapshot_digest != stage_snapshot_digest(&record, &head_digests)? {
         return Err(invariant("economic stage snapshot digest is invalid"));

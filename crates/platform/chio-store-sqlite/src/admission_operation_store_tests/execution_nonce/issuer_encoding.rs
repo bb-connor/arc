@@ -6,7 +6,7 @@ fn nonce_issuer_readers_refuse_noncanonical_and_oversized_keys() -> TestResult {
         "admission_execution_nonce_issuances",
         "admission_execution_nonce_reservations",
     ] {
-        for variant in ["uppercase", "prefix", "oversized"] {
+        for variant in ["uppercase", "prefix", "oversized", "receipt", "wire", "nul"] {
             let mut fixture = nonce_fixture()?;
             fixture.operation = fixture
                 .fixture
@@ -28,40 +28,40 @@ fn nonce_issuer_readers_refuse_noncanonical_and_oversized_keys() -> TestResult {
                 .store
                 .load_execution_nonce_reservation(operation_id, &fixture.fixture.fence, now_ms(),)?
                 .is_some());
-            let canonical = fixture.key.public_key().to_hex();
-            let (changed, expected) = match variant {
-                "uppercase" => (
-                    canonical.to_uppercase(),
-                    "durable nonce issuer is not canonical",
-                ),
-                "prefix" => (
-                    format!("0x{canonical}"),
-                    "durable nonce issuer is not canonical",
-                ),
-                _ => (
-                    "a".repeat(chio_core::crypto::MAX_KEY_WIRE_BYTES + 1),
-                    if table.ends_with("issuances") {
-                        "durable nonce issuance exceeds its storage bound"
-                    } else {
-                        "durable nonce reservation exceeds its storage bound"
-                    },
-                ),
+            let canonical = fixture.originals.snapshot.dispatch_key().id().to_hex();
+            let stored: String = fixture.fixture.store.connection()?.query_row(
+                &format!("SELECT issuer FROM {table} WHERE operation_id = ?1"),
+                [operation_id.as_str()],
+                |row| row.get(0),
+            )?;
+            assert_eq!(stored, canonical);
+            assert_eq!(stored.len(), 64);
+            let changed = match variant {
+                "uppercase" => "A".repeat(64),
+                "nul" => format!("{}\0", "a".repeat(63)),
+                "prefix" => format!("0x{canonical}"),
+                "receipt" => fixture.originals.signer.public_key().id().to_hex(),
+                "wire" => fixture.originals.snapshot.dispatch_key().to_text(),
+                _ => "a".repeat(4_130),
             };
-            if variant != "oversized" {
-                assert_ne!(changed, canonical);
-                assert_eq!(
-                    chio_core::PublicKey::from_hex(&changed)?,
-                    fixture.key.public_key()
-                );
+            assert_ne!(changed, canonical);
+            let expected = if variant == "receipt" {
+                "nonce issuer index differs from the original Dispatch key"
+            } else if table.ends_with("issuances") {
+                "durable nonce issuance exceeds its storage bound"
+            } else {
+                "durable nonce reservation exceeds its storage bound"
+            };
+            let connection = fixture.fixture.store.connection()?;
+            connection.execute_batch(&format!("DROP TRIGGER {table}_immutable;"))?;
+            let update = format!("UPDATE {table} SET issuer = ?1");
+            if variant != "receipt" {
+                assert!(connection.execute(&update, [&changed]).is_err());
+                connection.execute_batch("PRAGMA ignore_check_constraints = ON;")?;
             }
-            fixture.fixture.store.connection()?.execute_batch(&format!(
-                "DROP TRIGGER {table}_immutable; PRAGMA ignore_check_constraints = ON;"
-            ))?;
-            fixture
-                .fixture
-                .store
-                .connection()?
-                .execute(&format!("UPDATE {table} SET issuer = ?1"), [&changed])?;
+            assert_eq!(connection.execute(&update, [&changed])?, 1);
+            connection.execute_batch("PRAGMA ignore_check_constraints = OFF;")?;
+            drop(connection);
             let result = if table.ends_with("issuances") {
                 fixture.fixture.store.load_execution_nonce_issuance(
                     operation_id,
@@ -89,10 +89,8 @@ fn nonce_issuer_readers_refuse_noncanonical_and_oversized_keys() -> TestResult {
 
 #[test]
 fn nonce_issuer_storage_bounds_match_the_public_key_wire_bound() {
-    let predicate = format!(
-        "octet_length(issuer) BETWEEN 1 AND {}",
-        chio_core::crypto::MAX_KEY_WIRE_BYTES
-    );
+    // The storage index is exclusively a lowercase Dispatch KeyId, never a pk1 key.
+    let predicate = "octet_length(issuer) = 64 * octet_length('0') AND length(issuer) = 64 AND instr(issuer, char(0)) = 0 AND issuer NOT GLOB '*[^0-9a-f]*'";
     for (source, count) in [
         (include_str!("../../admission_operation_nonce.sql"), 2),
         (
@@ -104,6 +102,6 @@ fn nonce_issuer_storage_bounds_match_the_public_key_wire_bound() {
             1,
         ),
     ] {
-        assert_eq!(source.matches(predicate.as_str()).count(), count);
+        assert_eq!(source.matches(predicate).count(), count);
     }
 }

@@ -11,15 +11,18 @@
 //!
 //! The seam is split into a deterministic half and an admission-time half.
 //! [`FindingPurchaseVerifier::verify_purchase`] must be a pure function of
-//! the carrier bytes and marker: the durable finalizer re-runs it after a
-//! crash from the frozen request, so any clock or store read there would
-//! make recovery diverge from admission. Liveness bounds and reservation
-//! state belong in
-//! [`FindingPurchaseVerifier::verify_purchase_admission`], which runs only
-//! before dispatch.
+//! the supplied view and pinned trust. The original authenticated caller
+//! is resolved before purchase verification. Durable replay corroborates
+//! the captured purchase against its original Subject selection. Funding
+//! evidence also comes from the independently authenticated original
+//! purchase. Neither selection may consult a mutable authority source.
+//! Liveness bounds and reservation state belong in
+//! [`FindingPurchaseVerifier::verify_purchase_admission`] before dispatch.
 
 use chio_core::capability::scope::{FindingPurchaseMarkerV1, MonetaryAmount};
 use chio_core::capability::token::CapabilityToken;
+use chio_core::crypto::{KeyId, PublicKey};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 
 use crate::finding_denial::FindingDenial;
 
@@ -50,8 +53,24 @@ pub(crate) const FINDING_PURCHASE_REPLAY_SNAPSHOT_METADATA_KEY: &str =
 pub(crate) const FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA: &str =
     "chio.finding.purchase-replay-snapshot.v1";
 
+/// Evidence for selecting the original caller of a marked operation.
+/// The host must corroborate these inputs against independent authenticated
+/// authority. This view cannot by itself authorize a purchase or recovery.
+pub struct FindingCallerBinding<'a> {
+    /// Exact request being checked.
+    pub request: &'a crate::runtime::ToolCallRequest,
+    /// Tenant authenticated for this operation, including its explicit absence.
+    pub tenant_id: Option<&'a str>,
+    /// Original durable operation selected for this request.
+    pub durable_operation_id: &'a str,
+    /// Full capability verification retained for this request.
+    pub admission: &'a chio_kernel_core::VerifiedCapability,
+}
+
 /// Inputs to purchase verification for one marked reveal request.
 pub struct FindingPurchaseContextView<'a> {
+    /// Independently resolved caller, corroborated against the admitted Subject.
+    pub caller_subject: KeyId,
     /// The provider-signed marker on the selected grant.
     pub marker: &'a FindingPurchaseMarkerV1,
     /// The base64 canonical purchase context from the governed intent.
@@ -85,7 +104,8 @@ pub struct VerifiedFindingPurchase {
     pub expected_status_feed_id: String,
     /// The accepted purchase price.
     pub accepted_price: MonetaryAmount,
-    /// Hex public key of the paying buyer bound by the reservation.
+    /// Canonical `pk1.` public-key text of the paying buyer bound by the
+    /// reservation. The serialized field name is retained for compatibility.
     pub payer_key_hex: String,
     /// Authoritative reservation the purchase resolved through.
     pub reservation_id: String,
@@ -211,21 +231,99 @@ pub trait FindingStatusProofVerifier: Send + Sync {
     }
 }
 
+/// Purpose of an independently authenticated purchase Subject lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PurchaseSubjectUse {
+    /// Admission or dispatch revalidation requires a live selection.
+    Fresh,
+    /// Corroborate an admitted purchase during capture or restore only.
+    Historical,
+}
+
+/// Authenticated funding decision for one original purchase and operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FindingPoolFunding {
+    /// The original authority positively established non-pool funding.
+    NonPool,
+    /// Exact ledger and allocation selected by the original authority.
+    Pool {
+        /// Independently enrolled ledger domain.
+        ledger_domain: String,
+        /// SHA-256 binding of the enrolled ledger store.
+        ledger_store_binding_sha256: String,
+        /// Identity of the verified signed allocation body.
+        allocation_body_ref: SignedBodyRef,
+    },
+}
+
+/// A lookup grants no mutation authority. Only the pending case carries
+/// the frozen inputs needed to settle under a renewed original authority.
+pub(crate) enum FindingPoolDelivery<T> {
+    NonPool,
+    Exact,
+    Pending(T),
+}
+
 /// Injected purchase-context verification for marked reveals.
 ///
 /// Every error denies before a nonce, budget, payment authorization, or
 /// dispatch mutation. A marked grant with no installed verifier denies the
 /// same way.
 pub trait FindingPurchaseVerifier: Send + Sync {
+    /// Resolve the original caller's full Subject key before verification.
+    /// Independently authenticate the exact request, tenant, durable operation,
+    /// admitted capability and requested use. Reject missing or ambiguous
+    /// evidence. Never derive trust from request fields, a purchase, a replay
+    /// row or the current policy. Use immutable evidence without clock reads
+    /// or effects. Historical comparison grants no authority to act.
+    fn resolve_caller(
+        &self,
+        binding: &FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial>;
+
     /// Deterministically verify the purchase context against the marker.
     ///
-    /// This half must depend only on the supplied view: the durable
-    /// finalizer replays it from the frozen request, so implementations
-    /// must not read clocks or mutable stores here.
+    /// This half must depend only on the supplied view and pinned trust.
+    /// Implementations must not read clocks or mutable stores here.
     fn verify_purchase(
         &self,
         view: &FindingPurchaseContextView<'_>,
     ) -> Result<VerifiedFindingPurchase, FindingDenial>;
+
+    /// Resolve the full Subject key from independent authority bound to the
+    /// original authenticated tenant, exact request, capability and purchase.
+    /// Inputs are selectors and evidence for comparison only. Never derive a
+    /// pin from a carrier, receipt, recovery row or the supplied payer text.
+    /// Refuse absent or ambiguous bindings and mismatched uses. Historical
+    /// checks must retain the original selection and grant no new authority.
+    /// This lookup must have no effects or live policy reads. Fresh checks
+    /// precede the kernel's status-proof attachment. Historical checks use
+    /// the captured purchase with its admission-verified status proof.
+    fn resolve_purchase_subject(
+        &self,
+        request_id: &str,
+        capability_id: &str,
+        purchase: &VerifiedFindingPurchase,
+        expected: &KeyId,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial>;
+
+    /// Verify the funding decision independently authenticated with the
+    /// original purchase, exact durable operation, tenant and resolved caller.
+    /// Compare the full caller key against the original evidence. Self-pay
+    /// requires the enrolled buyer's canonical key as payer. Every other mode
+    /// requires its own authenticated mandate. Reject unsupported modes and
+    /// missing, ambiguous or conflicting evidence, including a tenant mismatch.
+    /// Non-pool funding requires positive evidence. Never infer funding from
+    /// ledger presence or absence, a recovery row or a current policy fetch.
+    fn verify_funding(
+        &self,
+        purchase: &VerifiedFindingPurchase,
+        durable_operation_id: &str,
+        tenant_id: Option<&str>,
+        caller: &PublicKey,
+    ) -> Result<FindingPoolFunding, FindingDenial>;
 
     /// Admission-time checks that may consult clocks and authoritative
     /// state: finding liveness bounds and the reservation being open and

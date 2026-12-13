@@ -6,7 +6,7 @@ use chio_kernel::admission_operation::{
 
 pub(in crate::admission_operation_store::tests) fn prepare_issuance_fixture(
     fixture: &Fixture,
-    issuer: &Keypair,
+    originals: &Arc<AnchoredOriginals>,
     join: bool,
 ) -> TestResult<(AdmissionOperationV1, RetainedToolAdmissionRequestV1)> {
     let initialized = hydrate(fixture, &imported(fixture, "source")?)?;
@@ -14,12 +14,12 @@ pub(in crate::admission_operation_store::tests) fn prepare_issuance_fixture(
     let binding = initialized.admission_binding()?;
     let (operation, lease, _) = setup_selected_phase(
         fixture,
-        chio_kernel::admission_operation::execution_nonce_coordinator_id(&issuer.public_key())?
-            .as_str(),
+        "native-issuance",
         &context,
         now_ms(),
         Some(binding.clone()),
         true,
+        Some(originals.as_ref()),
     )?;
     if join {
         let input = NativeSecurityNoncePreflightJoinRequestV1::new(
@@ -66,6 +66,7 @@ fn prepare(
         now_ms(),
         Some(initialized.admission_binding()?),
         true,
+        None,
     )?;
     let (_, raw) = request("unused")?;
     let input = NativeSecurityNoncePreflightJoinRequestV1::new(
@@ -218,7 +219,10 @@ fn preflight_is_anchored_once_and_never_satisfies_dispatch_input_custody() -> Te
         .is_err());
     assert_eq!(global_count(&*fixture.store.connection()?)?, before);
     assert_eq!(count(&fixture)?, 0);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -316,7 +320,10 @@ fn preflight_rejects_wrong_phase_lease_identity_and_observation_before_writing()
         )?,
         0
     );
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -379,7 +386,7 @@ fn preflight_cutpoints_preserve_only_committed_monotone_history_on_reopen() -> T
                 .is_err(),
             "historical owner cannot mutate after restart"
         );
-        native::verify_coverage(&*store.connection()?)?;
+        native::verify_coverage(&*store.connection()?, store.original_authorities())?;
     }
     Ok(())
 }

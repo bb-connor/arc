@@ -217,47 +217,77 @@ pub const FABRIC_SHIM_PROVIDER_LANES: &[ProviderId] = &[
     ProviderId::Bedrock,
 ];
 
+// The builder takes the original capability, agent and target as inputs.
+// Only the request ID, tool name and arguments come from the invocation.
+// Match exhaustively so any new request field needs an explicit decision here.
+fn require_provider_shape<'a>(
+    request: &'a ToolCallRequest,
+    request_id: &str,
+    tool_name: &str,
+    arguments: &serde_json::Value,
+) -> Result<&'a ToolCallRequest, crate::KernelError> {
+    match request {
+        ToolCallRequest {
+            request_id: id,
+            capability: _,
+            tool_name: tool,
+            server_id: _,
+            agent_id: _,
+            arguments: args,
+            dpop_proof: None,
+            execution_nonce: None,
+            governed_intent: None,
+            approval_token: None,
+            approval_tokens,
+            threshold_approval_proposal: None,
+            supplemental_authorization: None,
+            model_metadata: None,
+            federated_origin_kernel_id: None,
+            declassification_grant: None,
+        } if id == request_id
+            && tool == tool_name
+            && args == arguments
+            && approval_tokens.is_empty() =>
+        {
+            Ok(request)
+        }
+        _ => Err(crate::KernelError::GuardDenied(
+            "provider request differs from the validated invocation".into(),
+        )),
+    }
+}
+
 impl crate::ChioKernel {
-    /// Compute a fabric [`VerdictResult`] for a provider-native tool
-    /// invocation through the registry-bound manifest-security path.
+    /// Evaluate a provider invocation against the live manifest registry.
     ///
-    /// The shim builds a [`ToolCallRequest`] from the supplied invocation
-    /// plus the surrounding capability context, validates it against the live
-    /// verified-manifest registry, evaluates it with manifest security, and
-    /// lowers the kernel response into a fabric verdict via
-    /// [`verdict_result_from_response`].
-    ///
-    /// The kernel-side fabric integration point. Adapters call this method
-    /// with an invocation already lifted from the upstream wire format and a
-    /// capability token resolved from their authentication path.
+    /// Supply the exact request returned by [`build_tool_call_request`] and
+    /// the original authority bound to that request by the trusted host.
+    /// The registry projection is rechecked before evaluation. A reconstructed
+    /// request cannot stand in for the one retained by the host.
     pub fn verdict_for_provider_invocation(
         &self,
+        original: crate::OriginalEvaluationAuthority<'_>,
         invocation: &ToolInvocation,
-        capability: CapabilityToken,
-        agent_id: AgentId,
-        server_id: ServerId,
+        request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
     ) -> Result<VerdictResult, crate::KernelError> {
-        self.verdict_for_provider_invocation_inner(
-            invocation, capability, agent_id, server_id, registry, None,
-        )
+        self.verdict_for_provider_invocation_inner(original, invocation, request, registry, None)
     }
 
-    /// Compute a provider verdict with trusted identity and isolation state.
+    /// Evaluate the same bound provider request with trusted identity and
+    /// isolation state. The security context cannot supply original authority.
     pub fn verdict_for_provider_invocation_with_security_context(
         &self,
+        original: crate::OriginalEvaluationAuthority<'_>,
         invocation: &ToolInvocation,
-        capability: CapabilityToken,
-        agent_id: AgentId,
-        server_id: ServerId,
+        request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security_context: &crate::SecurityInvocationContext,
     ) -> Result<VerdictResult, crate::KernelError> {
         self.verdict_for_provider_invocation_inner(
+            original,
             invocation,
-            capability,
-            agent_id,
-            server_id,
+            request,
             registry,
             Some(security_context),
         )
@@ -265,20 +295,34 @@ impl crate::ChioKernel {
 
     fn verdict_for_provider_invocation_inner(
         &self,
+        original: crate::OriginalEvaluationAuthority<'_>,
         invocation: &ToolInvocation,
-        capability: CapabilityToken,
-        agent_id: AgentId,
-        server_id: ServerId,
+        request: &ToolCallRequest,
         registry: &chio_manifest::VerifiedManifestRegistry,
         security_context: Option<&crate::SecurityInvocationContext>,
     ) -> Result<VerdictResult, crate::KernelError> {
-        let request =
-            build_tool_call_request(invocation, capability, agent_id, server_id, registry)
-                .map_err(|e| {
-                    crate::KernelError::Internal(format!(
-                        "provider invocation could not enter kernel execution: {e}"
-                    ))
-                })?;
+        // Recheck the live sidecar, schema and negotiated capability profile.
+        // Only the original borrowed request may consume the one-use authority.
+        let request = {
+            let projection = build_tool_call_request(
+                invocation,
+                request.capability.clone(),
+                request.agent_id.clone(),
+                request.server_id.clone(),
+                registry,
+            )
+            .map_err(|e| {
+                crate::KernelError::Internal(format!(
+                    "provider invocation could not enter kernel execution: {e}"
+                ))
+            })?;
+            require_provider_shape(
+                request,
+                &projection.request_id,
+                &projection.tool_name,
+                &projection.arguments,
+            )?
+        };
         let bridge_security = invocation.bridge_security.as_ref().ok_or_else(|| {
             crate::KernelError::InvalidReceiptMetadata(
                 "provider invocation is missing bridge security".to_string(),
@@ -287,14 +331,16 @@ impl crate::ChioKernel {
         let response = match security_context {
             Some(security_context) => self
                 .evaluate_tool_call_blocking_with_manifest_security_and_security_context(
-                    &request,
+                    original,
+                    request,
                     registry,
                     bridge_security,
                     None,
                     security_context,
                 )?,
             None => self.evaluate_tool_call_blocking_with_manifest_security(
-                &request,
+                original,
+                request,
                 registry,
                 bridge_security,
                 None,
@@ -313,7 +359,9 @@ impl crate::ChioKernel {
 mod tests {
     use super::*;
     use chio_core::capability::scope::ChioScope;
+    use chio_core::capability::supplemental_authorization::OpaqueSupplementalAuthorization;
     use chio_core::capability::token::CapabilityTokenBody;
+    use chio_core::crypto::{AuthorityRole, RoleSigner};
     use chio_core::receipt::{body::ChioReceipt, decision::Decision, decision::ToolCallAction};
     use chio_core::session::OperationTerminalState;
     use chio_manifest::{
@@ -321,6 +369,7 @@ mod tests {
         ToolDefinition, ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
     };
     use chio_tool_call_fabric::{Principal, ProvenanceStamp};
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     fn sample_invocation() -> ToolInvocation {
@@ -347,15 +396,15 @@ mod tests {
         CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-provider-test".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: ChioScope::default(),
                 issued_at: 1_700_000_000,
                 expires_at: 1_700_000_300,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &issuer,
+            &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
         )
         .unwrap()
     }
@@ -428,10 +477,10 @@ mod tests {
             metadata: None,
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: None,
         };
-        ChioReceipt::sign(body, &kp).unwrap()
+        ChioReceipt::sign(body, &RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp))).unwrap()
     }
 
     fn allow_response() -> ToolCallResponse {
@@ -614,6 +663,54 @@ mod tests {
         assert_eq!(request.server_id, "srv-test");
         assert_eq!(request.tool_name, "search_web");
         assert_eq!(request.arguments, serde_json::json!({"query": "chio"}));
+    }
+
+    #[test]
+    fn provider_projection_preserves_request_identity_and_refuses_drift_or_extra_fields() {
+        let (invocation, registry) = registry_bound_invocation();
+        let request = build_tool_call_request(
+            &invocation,
+            sample_capability(),
+            "agent-test".to_string(),
+            "srv-test".to_string(),
+            &registry,
+        )
+        .unwrap();
+        let projection = build_tool_call_request(
+            &invocation,
+            request.capability.clone(),
+            request.agent_id.clone(),
+            request.server_id.clone(),
+            &registry,
+        )
+        .unwrap();
+        let check = |candidate: &ToolCallRequest| {
+            require_provider_shape(
+                candidate,
+                &projection.request_id,
+                &projection.tool_name,
+                &projection.arguments,
+            )
+            .map(|validated| std::ptr::eq(validated, candidate))
+        };
+        assert!(check(&request).unwrap());
+        let refuse = |change: fn(&mut ToolCallRequest)| {
+            let mut candidate = request.clone();
+            change(&mut candidate);
+            assert!(matches!(
+                check(&candidate),
+                Err(crate::KernelError::GuardDenied(_))
+            ));
+        };
+        refuse(|r| r.request_id.push_str("-other"));
+        refuse(|r| r.tool_name.push_str("_other"));
+        refuse(|r| r.arguments = serde_json::json!({"query": "other"}));
+        refuse(|r| r.federated_origin_kernel_id = Some("peer".into()));
+        refuse(|r| {
+            r.supplemental_authorization = Some(OpaqueSupplementalAuthorization {
+                signed_extension: "opaque".into(),
+            });
+        });
     }
 
     #[test]

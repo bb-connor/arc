@@ -58,7 +58,10 @@ fn changed_arguments_payload_context_and_selected_authority_deny_before_writes(
         assert!(fixture.store.connection()?.is_autocommit());
     }
     pending.acquire(&fixture)?;
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }
 
@@ -215,9 +218,9 @@ fn expired_fence_history_is_readable_but_cannot_be_committed() -> AnchoredTestRe
 
 #[test]
 fn commit_requires_same_operation_acquisition_and_capture_phase() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     hydrate(&fixture, &imported(&fixture, "source")?)?;
-    let pending = pending(&fixture, "egress-phase", None)?;
+    let pending = pending_anchored(&fixture, &originals, "egress-phase", None)?;
     let planned =
         crate::security_state::NativeEgressCommand::Acquire(pending.plan.clone()).fence()?;
     let before = counts(&fixture)?;
@@ -251,7 +254,7 @@ fn commit_requires_same_operation_acquisition_and_capture_phase() -> AnchoredTes
     );
     // A real pre-dispatch terminal is outside capture custody. Neither the old
     // operation nor its current terminal snapshot can commit the acquired fence.
-    let updated = compensation::compensate(&fixture, &pending)?;
+    let updated = compensation::compensate(&fixture, &originals, &pending)?;
     assert!(renew(&fixture, &updated, &pending.lease).is_err());
     assert!(pending.commit(&fixture, &commitment(&acquired)?).is_err());
     assert!(fixture
@@ -341,6 +344,9 @@ fn imported_pending_fence_cannot_be_adopted_even_when_the_command_matches() -> A
         .is_err());
     assert_eq!(counts(&fixture)?, before);
     assert_eq!(before.0, 0);
-    native::verify_coverage(&*fixture.store.connection()?)?;
+    native::verify_coverage(
+        &*fixture.store.connection()?,
+        fixture.store.original_authorities(),
+    )?;
     Ok(())
 }

@@ -420,6 +420,7 @@ impl ChioKernel {
         self.reconcile_durable_admission_startup()?;
         let mut durable_admission = match self.begin_durable_tool_admission_for_transport(
             snapshot,
+            &initial,
             authority.tenant,
             request,
             &matching_grants,
@@ -449,7 +450,9 @@ impl ChioKernel {
         };
 
         if let Some(admission) = durable_admission.as_mut() {
-            if let Some(response) = self.recover_durable_tool_admission(admission, request)? {
+            if let Some(response) =
+                self.recover_durable_tool_admission(snapshot, &initial, admission, request)?
+            {
                 return Ok(response);
             }
         }
@@ -1181,9 +1184,8 @@ impl ChioKernel {
             // or payment mutation. The verification result is discarded
             // here and re-derived deterministically at the durable
             // terminal from the frozen request.
-            if let Err(denial) = self.verify_purchase_admission(selected.grant, request, now) {
-                warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding purchase denied");
-                return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
+            let deny_finding = |denial: crate::finding_denial::FindingDenial| {
+                self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
                     self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
                         request,
                         denial: &Denial::new(ClientDenialCode::GuardDenied, denial.detail()),
@@ -1199,30 +1201,36 @@ impl ChioKernel {
                         verified_payee_binding: verified_governed_payee_binding.as_ref(),
                         budget_lease_acquired,
                     })
-                });
+                })
+            };
+            let caller = match self.bind_finding_caller(
+                (snapshot, &initial),
+                durable_admission.as_ref(),
+                request,
+                selected.grant,
+                crate::finding_purchase::PurchaseSubjectUse::Fresh,
+            ) {
+                Ok(caller) => caller,
+                Err(denial) => {
+                    warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding caller denied");
+                    return deny_finding(denial);
+                }
+            };
+            let binding = caller.as_ref().map(|caller| caller.binding());
+            if let Err(denial) =
+                self.verify_purchase_admission(selected.grant, request, now, binding.as_ref())
+            {
+                warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding purchase denied");
+                return deny_finding(denial);
             }
             // Recovery is a separate no-charge admission profile. Its
             // verifier atomically reserves the durable recovery-id quota
             // here, before dispatch, and never invokes payment handling.
-            if let Err(denial) = self.verify_recovery_admission(selected.grant, request, now) {
+            if let Err(denial) =
+                self.verify_recovery_admission(selected.grant, request, now, binding.as_ref())
+            {
                 warn!(request_id = %request.request_id, denial = %denial.code(), reason = %redacted!(denial.detail()), "finding recovery denied");
-                return self.with_pre_invocation_guard_output(&pre_invocation_guard_output, || {
-                    self.build_pre_dispatch_cleanup_deny_response(PreDispatchCleanupDeny {
-                        request,
-                        denial: &Denial::new(ClientDenialCode::GuardDenied, denial.detail()),
-                        timestamp: now,
-                        matched_grant_index,
-                        cap,
-                        budget_mutation: &budget_mutation,
-                        payment_authorization: None,
-                        durable_operation: durable_admission
-                            .as_ref()
-                            .map(DurableToolAdmission::operation),
-                        runtime_admission_metadata: denied_metadata(&extra_metadata, &denial),
-                        verified_payee_binding: verified_governed_payee_binding.as_ref(),
-                        budget_lease_acquired,
-                    })
-                });
+                return deny_finding(denial);
             }
         }
 
@@ -1770,9 +1778,9 @@ impl ChioKernel {
                     matched_grant,
                     request,
                     time.get(),
-                    durable_admission
-                        .as_ref()
-                        .map(|admission| admission.operation().binding().operation_id().as_str()),
+                    durable_admission.as_ref(),
+                    (authority, &final_verified),
+                    session_id,
                 )
             });
         if let Ok(purchase) = &pool_claim {
@@ -1816,6 +1824,8 @@ impl ChioKernel {
             durable_admission.as_mut(),
             &mut budget_mutation,
             NativeCaptureCheckpointContext {
+                snapshot,
+                admitted: &final_verified,
                 request,
                 security_context,
                 timestamp: now,
@@ -1902,6 +1912,8 @@ impl ChioKernel {
         let mut security_request_lifecycle = security_pre_dispatch.request_lifecycle.take();
         let durable_return_context = if let Some(admission) = durable_admission.as_mut() {
             let commit = self.freeze_and_commit_evaluation_dispatch(
+                snapshot,
+                &final_verified,
                 admission,
                 &mut budget_mutation,
                 &mut credential_reservation,
@@ -2033,6 +2045,8 @@ impl ChioKernel {
         let obligation = crate::kernel::effect_obligation::PostEffectObligation::enter(
             self,
             crate::kernel::effect_obligation::PostEffectInputs {
+                snapshot,
+                verified: &final_verified,
                 request,
                 matched_grant_index,
                 budget: budget_mutation,

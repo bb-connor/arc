@@ -1043,12 +1043,12 @@ fn claimed_joint_budget_transactions_are_one_durable_write_each() {
 }
 
 #[test]
-fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() {
+fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() -> AnchoredTestResult {
     use chio_kernel::admission_operation::verified_released_pre_dispatch_compensation_projection_for_test;
     use chio_kernel::budget_store::BudgetReverseHoldRequest;
     use chio_kernel::BudgetStore;
 
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let begun_at = now_ms();
     let mut operation = prepared_operation(
         &fixture.fence,
@@ -1056,11 +1056,11 @@ fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() {
         "request-compensated-hold",
         "capability-compensated-hold",
     );
-    fixture
-        .store
-        .begin(&operation, &fixture.fence, begun_at)
-        .expect("begin operation");
-    let broker_lease = claim(&fixture, &operation, "compensation-worker", begun_at + 1);
+    originals.enroll(&operation)?;
+    let original = originals.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+    let claimant = execution_nonce_coordinator_id(original.dispatch_key())?;
+    fixture.store.begin(&operation, &fixture.fence, begun_at)?;
+    let broker_lease = claim(&fixture, &operation, claimant.as_str(), begun_at + 1);
     operation = fixture
         .store
         .compare_and_swap(
@@ -1109,7 +1109,7 @@ fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() {
         event_id: Some("authorize-compensated".to_owned()),
         authority: Some(authority.clone()),
     };
-    let authorization_lease = claim(&fixture, &operation, "compensation-worker", begun_at + 3);
+    let authorization_lease = claim(&fixture, &operation, claimant.as_str(), begun_at + 3);
     let (decision, authorized) = fixture
         .store
         .authorize_budget_and_commit_admission(
@@ -1129,8 +1129,8 @@ fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() {
     operation = authorized;
     assert_eq!(operation.state(), AdmissionOperationState::BudgetAuthorized);
 
-    let projection = |fixture: &Fixture, operation: &AdmissionOperationV1, now: u64| {
-        let lease = claim(fixture, operation, "compensation-worker", now);
+    let projection = |now: u64| -> AnchoredTestResult<AdmissionTerminalProjection> {
+        let lease = claim(&fixture, &operation, claimant.as_str(), now);
         let context = AdmissionProjectionContext {
             operation_id: operation.binding().operation_id().clone(),
             request_id: operation.binding().request_id().clone(),
@@ -1140,25 +1140,27 @@ fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() {
             coordinator_lease_epoch: lease.coordinator_lease_epoch(),
             store_fence: fixture.fence.clone(),
         };
-        let receipt = refusal_receipt(
-            operation,
+        let receipt = terminal_receipts::refusal_receipt_with_original(
+            &operation,
             &context,
             AdmissionOperationState::CompensatedBeforeDispatch,
-            &Keypair::generate(),
+            &originals.signer,
             &serde_json::json!({}),
+            &original,
+        )?;
+        Ok(
+            verified_released_pre_dispatch_compensation_projection_for_test(
+                &operation,
+                context,
+                serde_json::json!({"policy": "compensated-hold-test"}),
+                receipt,
+                &original,
+            )?,
         )
-        .expect("bound refusal receipt");
-        verified_released_pre_dispatch_compensation_projection_for_test(
-            operation,
-            context,
-            serde_json::json!({"policy": "compensated-hold-test"}),
-            receipt,
-        )
-        .expect("compensation projection")
     };
     let error = fixture
         .store
-        .commit_terminal_projection(&projection(&fixture, &operation, begun_at + 5))
+        .commit_terminal_projection(&projection(begun_at + 5)?)
         .expect_err("a live executable hold cannot be compensated away");
     assert!(
         error
@@ -1190,10 +1192,11 @@ fn pre_dispatch_compensation_requires_the_executable_hold_to_be_reversed() {
         .expect("reverse executable hold");
     let terminal = fixture
         .store
-        .commit_terminal_projection(&projection(&fixture, &operation, begun_at + 6))
+        .commit_terminal_projection(&projection(begun_at + 6)?)
         .expect("compensate after physical reversal");
     assert_eq!(
         terminal.state,
         AdmissionOperationState::CompensatedBeforeDispatch
     );
+    Ok(())
 }

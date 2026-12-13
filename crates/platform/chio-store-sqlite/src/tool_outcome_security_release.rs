@@ -177,9 +177,13 @@ impl SqliteToolOutcomeStore {
         let fence = record.store_fence();
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, fence, now)?;
-        let operation = load_operation_for_participant_tx(&transaction, record.operation_id())
-            .map_err(admission_error)?
-            .ok_or(ToolOutcomeStoreError::NotFound)?;
+        let operation = load_operation_for_participant_tx(
+            &transaction,
+            record.operation_id(),
+            self.serving_owner.original_authorities(),
+        )
+        .map_err(admission_error)?
+        .ok_or(ToolOutcomeStoreError::NotFound)?;
         crate::admission_operation_store::verify_participant_recovery_lease_tx(
             &transaction,
             &self.serving_owner,

@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::sha256_hex;
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 use chio_sqlite_file_identity::custody::{self, read_exact_at, write_all_at};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -118,13 +119,14 @@ impl RollbackAnchor {
     pub(crate) fn reconcile_startup(
         &self,
         connection: &Connection,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), SqliteServingOwnerError> {
         let _rotation = self.hold_rotation()?;
         self.validate_identity()?;
-        let database = DatabaseState::load_verified(connection)?;
+        let database = DatabaseState::load_verified(connection, authorities)?;
         match self.load_record()? {
             Some(loaded) => {
-                prove_extension(connection, &loaded.record, &database)?;
+                prove_extension(connection, &loaded.record, &database, authorities)?;
                 if loaded.corrupt_slot && !database_strictly_extends(&loaded.record, &database) {
                     return Err(invalid(
                         "corrupt rollback anchor slot has no strict database extension",
@@ -144,13 +146,14 @@ impl RollbackAnchor {
     pub(crate) fn migrate_offline(
         &self,
         connection: &Connection,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), SqliteServingOwnerError> {
         let _rotation = self.hold_rotation()?;
         self.validate_identity()?;
-        let database = DatabaseState::load_verified(connection)?;
+        let database = DatabaseState::load_verified(connection, authorities)?;
         match self.load_record()? {
             Some(loaded) => {
-                prove_extension(connection, &loaded.record, &database)?;
+                prove_extension(connection, &loaded.record, &database, authorities)?;
                 if loaded.corrupt_slot && !database_strictly_extends(&loaded.record, &database) {
                     return Err(invalid(
                         "corrupt rollback anchor slot has no strict database extension",
@@ -169,13 +172,17 @@ impl RollbackAnchor {
         Ok(())
     }
 
-    pub(crate) fn seed_new(&self, connection: &Connection) -> Result<(), SqliteServingOwnerError> {
+    pub(crate) fn seed_new(
+        &self,
+        connection: &Connection,
+        authorities: &dyn OriginalAdmissionAuthorities,
+    ) -> Result<(), SqliteServingOwnerError> {
         let _rotation = self.hold_rotation()?;
         self.validate_identity()?;
         if self.load_record()?.is_some() {
             return Err(invalid("new authority rollback anchor is not empty"));
         }
-        let database = DatabaseState::load_verified(connection)?;
+        let database = DatabaseState::load_verified(connection, authorities)?;
         self.write_next(&database, 0)
     }
 
@@ -278,10 +285,11 @@ impl RollbackAnchor {
         &self,
         connection: &Connection,
         anchored: &AnchorRecord,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), SqliteServingOwnerError> {
         self.validate_identity()?;
         let database = DatabaseState::load_current(connection)?;
-        prove_extension(connection, anchored, &database)
+        prove_extension(connection, anchored, &database, authorities)
     }
 
     /// The record the anchor last committed.
@@ -327,6 +335,7 @@ impl RollbackAnchor {
     pub(crate) fn sync_after_commit(
         &self,
         connection: &Connection,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<(), SqliteServingOwnerError> {
         let _rotation = self.hold_rotation()?;
         self.validate_identity()?;
@@ -337,7 +346,7 @@ impl RollbackAnchor {
         if loaded.corrupt_slot {
             return Err(invalid("serving rollback anchor contains a corrupt slot"));
         }
-        prove_extension(connection, &loaded.record, &database)?;
+        prove_extension(connection, &loaded.record, &database, authorities)?;
         if loaded.record != database.record(loaded.record.generation) {
             self.write_next(&database, loaded.record.generation)?;
         }
@@ -435,9 +444,12 @@ impl RollbackAnchor {
 }
 
 impl DatabaseState {
-    fn load_verified(connection: &Connection) -> Result<Self, SqliteServingOwnerError> {
+    fn load_verified(
+        connection: &Connection,
+        authorities: &dyn OriginalAdmissionAuthorities,
+    ) -> Result<Self, SqliteServingOwnerError> {
         let commit = verify_admission_commit_chain(connection)?;
-        let global_commit = verify_global_commit_chain(connection)?;
+        let global_commit = verify_global_commit_chain(connection, authorities)?;
         Self::load_owner(connection, commit, global_commit)
     }
 
@@ -554,6 +566,7 @@ fn prove_extension(
     connection: &Connection,
     anchor: &AnchorRecord,
     database: &DatabaseState,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     anchor.validate()?;
     if database.store_uuid != anchor.store_uuid
@@ -573,6 +586,7 @@ fn prove_extension(
         connection,
         &anchor.global_commit_head(),
         &database.global_commit,
+        authorities,
     )?;
     Ok(())
 }
@@ -857,7 +871,7 @@ mod tests {
         AdmissionDigest, AdmissionIdentifier, AdmissionOperationBindingInputV1,
         AdmissionOperationBindingV1, AdmissionOperationKind, AdmissionOperationStore,
         AdmissionOperationV1, AdmissionParticipantRequirements, AdmissionRequestBindingV1,
-        AuthenticatedRequestNamespace, SideEffectClass,
+        AuthenticatedRequestNamespace, SideEffectClass, UnavailableOriginalAdmissionAuthorities,
     };
     use rusqlite::{params, Connection};
     use serde::Serialize;
@@ -1341,8 +1355,11 @@ mod tests {
         connection
             .execute_batch(super::super::lease_history::SERVING_LEASE_SCHEMA)
             .expect("restore exact lease schema");
-        super::super::verify_authority_store_invariants(&connection)
-            .expect("alternate lease satisfies database invariants");
+        super::super::verify_authority_store_invariants(
+            &connection,
+            &UnavailableOriginalAdmissionAuthorities,
+        )
+        .expect("alternate lease satisfies database invariants");
         drop(connection);
 
         assert!(matches!(
@@ -1458,8 +1475,11 @@ mod tests {
         connection
             .execute_batch(include_str!("../admission_operation_store.sql"))
             .expect("restore history guards");
-        crate::admission_operation_store::verify_admission_operation_invariants(&connection)
-            .expect("alternate equal-length history is internally valid");
+        crate::admission_operation_store::verify_admission_operation_invariants(
+            &connection,
+            &UnavailableOriginalAdmissionAuthorities,
+        )
+        .expect("alternate equal-length history is internally valid");
         drop(connection);
 
         assert!(matches!(

@@ -128,7 +128,8 @@ pub use admission_coordinator::NativeSecurityOutputJoinAuthority;
 pub use admission_coordinator::{
     AcquiredNativeSecurityEgress, DurableFinalizationCutpoint, NativeSecurityFlowJoinAuthority,
     NativeSecurityNoncePreflightJoinAuthority, OriginalCallerReconciliation,
-    PreparedNativeSecurityEgress, RuntimeParticipantClaimAuthority,
+    OriginalToolRecoveries, OriginalToolRecovery, PreparedNativeSecurityEgress,
+    RuntimeParticipantClaimAuthority,
 };
 #[cfg(feature = "admission-test-support")]
 pub use admission_coordinator::{CallerExecutionCheckpoint, CallerExecutionCheckpointHook};

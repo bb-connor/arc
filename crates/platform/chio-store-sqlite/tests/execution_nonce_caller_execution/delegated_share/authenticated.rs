@@ -20,9 +20,9 @@ fn lost_authenticated_report_retains_sibling_share_until_original_settlement() -
         let authorization = start(&runtime, &first)?;
         let report = ledger.execute_once(
             &authorization,
-            &fixture.dispatch_key(),
-            &authorization.authorization.invocation,
-            &executor_key,
+            &first.original,
+            &first.invocation,
+            &executor_signer(&executor_key),
             || Ok(crate::report()),
         )?;
         let blocked = runtime.kernel.reserve_caller_execution_blocking(&request(

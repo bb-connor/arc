@@ -193,7 +193,8 @@ impl SqliteAdmissionOperationStore {
         let tx = self.begin_read(&mut connection)?;
         verify_active_owner(&tx, &self.serving_owner, Some(fence))?;
         migration_time(&tx, trusted_now_unix_ms, &self.serving_owner)?;
-        verify_security_participant_migration_coverage(&tx).map_err(map_owner_error)?;
+        verify_security_participant_migration_coverage(&tx, self.original_authorities())
+            .map_err(map_owner_error)?;
         let record = records::load(&tx, security_authority_id.as_str())?;
         if record.as_ref().is_some_and(|record| {
             record.snapshot.binding().destination_store_uuid().as_str() != fence.store_uuid

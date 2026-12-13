@@ -33,7 +33,7 @@ fn at_epoch() -> TestResult<Fixture> {
 fn provision(fixture: &Fixture, clock: Arc<TestClock>) -> TestResult<SqliteCallerExecutionLedger> {
     Ok(SqliteCallerExecutionLedger::provision_with_clock(
         &fixture.path(),
-        fixture.authorization.authorization.executor.clone(),
+        fixture.expected_executor.clone(),
         2,
         clock,
     )?)
@@ -58,7 +58,7 @@ fn injected_epoch_owns_claim_report_expiry_and_restart() -> TestResult {
     clock.set(Ok(reading(EPOCH + 100, 3)))?;
     let ledger = SqliteCallerExecutionLedger::open_with_clock(
         &fixture.path(),
-        fixture.authorization.authorization.executor.clone(),
+        fixture.expected_executor.clone(),
         clock.clone(),
     )?;
     let replay = fixture.execute(&ledger, || {
@@ -107,7 +107,7 @@ fn clock_faults_deny_report_replay_and_preserve_durable_custody() -> TestResult 
             assert!(matches!(
                 SqliteCallerExecutionLedger::open_with_clock(
                     &fixture.path(),
-                    fixture.authorization.authorization.executor.clone(),
+                    fixture.expected_executor.clone(),
                     clock.clone(),
                 ),
                 Err(CallerExecutionLedgerError::Storage(_))
@@ -116,7 +116,7 @@ fn clock_faults_deny_report_replay_and_preserve_durable_custody() -> TestResult 
         clock.set(Ok(reading(EPOCH + 1, 3)))?;
         let ledger = SqliteCallerExecutionLedger::open_with_clock(
             &fixture.path(),
-            fixture.authorization.authorization.executor.clone(),
+            fixture.expected_executor.clone(),
             clock,
         )?;
         let replay = fixture.execute(&ledger, || {

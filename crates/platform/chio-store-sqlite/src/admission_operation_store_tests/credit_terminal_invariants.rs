@@ -9,15 +9,36 @@ use super::*;
 
 fn authorized_credit_operation(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     authorities: &CreditAuthorityFixture,
     suffix: &str,
     begun_at_unix_ms: u64,
-) -> CreditAuthorizationTestResult<(AdmissionOperationV1, CreditExposureReservationRequest)> {
-    let operation = broker_registered_credit_operation(
-        fixture,
-        &format!("request-credit-terminal-{suffix}"),
-        begun_at_unix_ms,
-    )?;
+) -> CreditAuthorizationTestResult<(AdmissionOperationV1, OriginalAdmissionAuthority)> {
+    let request_id = format!("request-credit-terminal-{suffix}");
+    let prepared = prepared_credit_operation(fixture, &request_id)?;
+    originals.enroll(&prepared)?;
+    let original = originals.resolve(prepared.binding(), AdmissionAuthorityUse::Fresh)?;
+    let claimant = execution_nonce_coordinator_id(original.dispatch_key())?;
+    fixture
+        .store
+        .begin(&prepared, &fixture.fence, begun_at_unix_ms)?;
+    let lease = claim(fixture, &prepared, claimant.as_str(), begun_at_unix_ms + 1);
+    let operation = fixture
+        .store
+        .compare_and_swap(
+            &command(
+                &prepared,
+                lease,
+                vec![AdmissionAttachment::BrokerAttempt(provider_attempt(
+                    &prepared,
+                    &format!("attempt-{request_id}"),
+                ))],
+                AdmissionOperationState::BrokerAttemptRegistered,
+                None,
+            ),
+            begun_at_unix_ms + 2,
+        )?
+        .into_operation();
     let request = authorities.reservation_request(
         operation.binding().operation_id().as_str(),
         operation.binding().request_id().as_str(),
@@ -26,18 +47,13 @@ fn authorized_credit_operation(
         begun_at_unix_ms + 3,
     )?;
     provision_account(fixture, &request, begun_at_unix_ms + 3)?;
-    let recovery = claim(
-        fixture,
-        &operation,
-        "sqlite-credit-authorizer",
-        begun_at_unix_ms + 4,
-    );
+    let recovery = claim(fixture, &operation, claimant.as_str(), begun_at_unix_ms + 4);
     let (decision, operation) = fixture.store.authorize_budget_and_commit_admission(
         &operation,
         &recovery,
         budget_authorization_request(fixture, &operation, &format!("terminal-{suffix}")),
         None,
-        Some(request.clone()),
+        Some(request),
         &fixture.fence,
         begun_at_unix_ms + 5,
     )?;
@@ -45,7 +61,7 @@ fn authorized_credit_operation(
         decision,
         BudgetAuthorizeHoldDecision::Authorized(_)
     ));
-    Ok((operation, request))
+    Ok((operation, original))
 }
 
 fn assert_invariant(error: AdmissionOperationStoreError, expected: &str) {
@@ -74,8 +90,9 @@ fn startup_rejects_credit_account_without_reservation_history() -> CreditAuthori
     provision_account(&fixture, &request, now + 3)?;
 
     let connection = fixture.store.connection()?;
-    let error = verify_admission_operation_invariants(&connection)
-        .expect_err("an account without immutable history must fail verification");
+    let error =
+        verify_admission_operation_invariants(&connection, fixture.store.original_authorities())
+            .expect_err("an account without immutable history must fail verification");
     assert_invariant(
         error,
         "credit exposure account has no immutable reservation history",
@@ -153,10 +170,11 @@ fn non_credit_operation_rejects_persisted_credit_reservation() -> CreditAuthoriz
 
 #[test]
 fn credit_operation_rejects_missing_reservation_row() -> CreditAuthorizationTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let authorities = CreditAuthorityFixture::new()?;
     let now = now_ms();
-    let (operation, _) = authorized_credit_operation(&fixture, &authorities, "missing", now)?;
+    let (operation, _) =
+        authorized_credit_operation(&fixture, &originals, &authorities, "missing", now)?;
     let connection = fixture.store.connection()?;
     connection.execute_batch("DROP TRIGGER credit_exposure_reservations_no_delete")?;
     assert_eq!(
@@ -181,10 +199,11 @@ fn credit_operation_rejects_missing_reservation_row() -> CreditAuthorizationTest
 
 #[test]
 fn credit_operation_rejects_mismatched_reservation_row() -> CreditAuthorizationTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let authorities = CreditAuthorityFixture::new()?;
     let now = now_ms();
-    let (operation, _) = authorized_credit_operation(&fixture, &authorities, "mismatch", now)?;
+    let (operation, _) =
+        authorized_credit_operation(&fixture, &originals, &authorities, "mismatch", now)?;
     let replacement_request = authorities.reservation_request(
         operation.binding().operation_id().as_str(),
         operation.binding().request_id().as_str(),
@@ -232,16 +251,18 @@ fn credit_operation_rejects_mismatched_reservation_row() -> CreditAuthorizationT
 #[test]
 fn acquired_credit_rejects_unproven_compensation_before_store_mutation(
 ) -> CreditAuthorizationTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let authorities = CreditAuthorityFixture::new()?;
     let now = now_ms();
-    let (operation, _) = authorized_credit_operation(&fixture, &authorities, "compensate", now)?;
+    let (operation, original) =
+        authorized_credit_operation(&fixture, &originals, &authorities, "compensate", now)?;
     let before_account = account_state(&fixture)?;
     let before_reservation = fixture
         .store
         .load_credit_exposure_reservation(operation.binding().operation_id().as_str())?
         .ok_or("credit reservation missing before compensation")?;
-    let recovery = claim(&fixture, &operation, "sqlite-credit-authorizer", now + 6);
+    let claimant = execution_nonce_coordinator_id(original.dispatch_key())?;
+    let recovery = claim(&fixture, &operation, claimant.as_str(), now + 6);
     let context = AdmissionProjectionContext {
         operation_id: operation.binding().operation_id().clone(),
         request_id: operation.replay_key().request_id,
@@ -251,15 +272,16 @@ fn acquired_credit_rejects_unproven_compensation_before_store_mutation(
         coordinator_lease_epoch: recovery.coordinator_lease_epoch(),
         store_fence: recovery.store_fence().clone(),
     };
-    let receipt = refusal_receipt(
+    let receipt = terminal_receipts::refusal_receipt_with_original(
         &operation,
         &context,
         AdmissionOperationState::CompensatedBeforeDispatch,
-        &Keypair::generate(),
+        &originals.signer,
         &serde_json::json!({}),
+        &original,
     )?;
     assert!(matches!(
-        verified_pre_dispatch_compensation_projection(&operation, context, receipt),
+        verified_pre_dispatch_compensation_projection(&operation, context, receipt, &original),
         Err(AdmissionOperationError::TerminalProjectionBindingMismatch)
     ));
     assert_eq!(account_state(&fixture)?, before_account);
@@ -300,11 +322,13 @@ fn acquired_credit_rejects_unproven_compensation_before_store_mutation(
 #[test]
 fn verified_predispatch_projection_releases_reserved_credit_atomically(
 ) -> CreditAuthorizationTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let authorities = CreditAuthorityFixture::new()?;
     let now = now_ms();
-    let (operation, _) = authorized_credit_operation(&fixture, &authorities, "release", now)?;
-    let recovery = claim(&fixture, &operation, "sqlite-credit-authorizer", now + 6);
+    let (operation, original) =
+        authorized_credit_operation(&fixture, &originals, &authorities, "release", now)?;
+    let claimant = execution_nonce_coordinator_id(original.dispatch_key())?;
+    let recovery = claim(&fixture, &operation, claimant.as_str(), now + 6);
     let context = AdmissionProjectionContext {
         operation_id: operation.binding().operation_id().clone(),
         request_id: operation.replay_key().request_id,
@@ -314,18 +338,20 @@ fn verified_predispatch_projection_releases_reserved_credit_atomically(
         coordinator_lease_epoch: recovery.coordinator_lease_epoch(),
         store_fence: recovery.store_fence().clone(),
     };
-    let receipt = refusal_receipt(
+    let receipt = terminal_receipts::refusal_receipt_with_original(
         &operation,
         &context,
         AdmissionOperationState::CompensatedBeforeDispatch,
-        &Keypair::generate(),
+        &originals.signer,
         &serde_json::json!({}),
+        &original,
     )?;
     let projection = verified_released_pre_dispatch_compensation_projection_for_test(
         &operation,
         context,
         serde_json::json!({"policy": "sqlite-credit-release-v1"}),
         receipt,
+        &original,
     )?;
     // The compensation is refused while the executable hold is still authorized;
     // the coordinator reverses that hold first, then the projection releases the
@@ -376,10 +402,12 @@ fn verified_predispatch_projection_releases_reserved_credit_atomically(
 #[test]
 fn outcome_unknown_credit_transition_is_exactly_bound_to_projection(
 ) -> CreditAuthorizationTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let authorities = CreditAuthorityFixture::new()?;
     let now = now_ms();
-    let (mut operation, _) = authorized_credit_operation(&fixture, &authorities, "unknown", now)?;
+    let (mut operation, original) =
+        authorized_credit_operation(&fixture, &originals, &authorities, "unknown", now)?;
+    let claimant = execution_nonce_coordinator_id(original.dispatch_key())?;
     let transitions = [
         (AdmissionOperationState::ReadyToDispatch, Vec::new()),
         (AdmissionOperationState::CapturePending, Vec::new()),
@@ -394,7 +422,7 @@ fn outcome_unknown_credit_transition_is_exactly_bound_to_projection(
     ];
     for (index, (next_state, attachments)) in transitions.into_iter().enumerate() {
         let at = now + 6 + u64::try_from(index)? * 2;
-        let recovery = claim(&fixture, &operation, "sqlite-credit-authorizer", at);
+        let recovery = claim(&fixture, &operation, claimant.as_str(), at);
         operation = fixture
             .store
             .compare_and_swap(
@@ -403,15 +431,13 @@ fn outcome_unknown_credit_transition_is_exactly_bound_to_projection(
             )?
             .into_operation();
     }
-    let projection = unknown_projection_for_claimant(
+    let projection = originals.unknown_projection(
         &fixture,
         &operation,
         "credit-outcome-unknown-incident",
         '8',
         now + 20,
-        "sqlite-credit-authorizer",
-        &Keypair::generate(),
-    );
+    )?;
     fixture.store.commit_terminal_projection(&projection)?;
     let reservation = fixture
         .store

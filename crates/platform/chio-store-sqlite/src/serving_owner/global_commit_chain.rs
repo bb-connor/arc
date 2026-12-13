@@ -1,5 +1,6 @@
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::{sha256_hex, StoreMutationFence};
+use chio_kernel::admission_operation::OriginalAdmissionAuthorities;
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::Serialize;
@@ -231,12 +232,13 @@ pub(crate) fn verify_global_commit_schema(
 
 pub(crate) fn seed_global_baseline(
     transaction: &Transaction<'_>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     let head = load_global_commit_head(transaction)?;
     if head.head_sequence != 0 || head.chain_digest != GLOBAL_GENESIS_DIGEST {
         return Err(invalid("new authority baseline is not pristine"));
     }
-    verify_pristine_baseline(transaction)?;
+    verify_pristine_baseline(transaction, authorities)?;
     let store_uuid: String = transaction.query_row(
         "SELECT store_uuid FROM chio_serving_owner WHERE singleton = 1",
         [],
@@ -275,6 +277,7 @@ pub(crate) fn append_global_commit(
     projection_key: &str,
     projection_sequence: u64,
     fence: &StoreMutationFence,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     if mutation_kind.is_empty() || projection_key.is_empty() || projection_sequence == 0 {
         return Err(invalid("global authority commit identity is incomplete"));
@@ -284,6 +287,7 @@ pub(crate) fn append_global_commit(
         projection_kind,
         projection_key,
         projection_sequence,
+        authorities,
     )?;
     let current = load_global_commit_head(transaction)?;
     let previous_projection_digest = load_projection_digest(transaction, &current)?;
@@ -321,6 +325,7 @@ pub(crate) fn append_global_commit(
 pub(crate) fn append_finding_challenge_projection_if_changed(
     transaction: &Transaction<'_>,
     fence: &StoreMutationFence,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<bool, SqliteServingOwnerError> {
     let snapshot_digest = finding_market_snapshot_digest(transaction)?;
     let latest = transaction
@@ -391,6 +396,7 @@ pub(crate) fn append_finding_challenge_projection_if_changed(
         "market",
         projection_sequence,
         fence,
+        authorities,
     )?;
     Ok(true)
 }
@@ -401,6 +407,7 @@ pub(crate) fn append_finding_challenge_projection_if_changed(
 pub(crate) fn append_finding_status_projection_if_changed(
     transaction: &Transaction<'_>,
     fence: &StoreMutationFence,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<bool, SqliteServingOwnerError> {
     let snapshot_digest = finding_status_snapshot_digest(transaction)?;
     let latest = transaction
@@ -471,6 +478,7 @@ pub(crate) fn append_finding_status_projection_if_changed(
         "status",
         projection_sequence,
         fence,
+        authorities,
     )?;
     Ok(true)
 }
@@ -607,6 +615,7 @@ fn load_projection_digest(
 
 pub(crate) fn verify_global_commit_chain(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<GlobalCommitHead, SqliteServingOwnerError> {
     verify_global_commit_schema(connection)?;
     let committed = load_global_commit_head(connection)?;
@@ -634,6 +643,7 @@ pub(crate) fn verify_global_commit_chain(
             expected_sequence,
             &expected_digest,
             &expected_projection,
+            authorities,
         )?;
     }
     drop(rows);
@@ -646,7 +656,7 @@ pub(crate) fn verify_global_commit_chain(
     if expected_sequence == 0 {
         return Err(invalid("global authority commit chain has no baseline"));
     }
-    verify_global_projection_coverage(connection)?;
+    verify_global_projection_coverage(connection, authorities)?;
     if committed.head_sequence == 1 {
         verify_live_baseline_projection(connection)?;
     }
@@ -686,6 +696,7 @@ pub(crate) fn verify_global_commit_suffix(
     connection: &Connection,
     anchored: &GlobalCommitHead,
     current: &GlobalCommitHead,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     if current.head_sequence < anchored.head_sequence {
         return Err(invalid("global authority commit chain regressed"));
@@ -716,6 +727,7 @@ pub(crate) fn verify_global_commit_suffix(
             expected_sequence,
             &expected_digest,
             &expected_projection,
+            authorities,
         )?;
     }
     if expected_sequence != current.head_sequence || expected_digest != current.chain_digest {
@@ -781,6 +793,7 @@ fn verify_entry(
     expected_sequence: u64,
     previous_digest: &str,
     previous_projection_digest: &str,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(String, String), SqliteServingOwnerError> {
     if commit.sequence != expected_sequence
         || commit.previous_chain_digest != previous_digest
@@ -801,7 +814,7 @@ fn verify_entry(
         }
     } else {
         verify_historical_lease(connection, commit)?;
-        verify_projection_reference(connection, commit)?;
+        verify_projection_reference(connection, commit, authorities)?;
     }
     let projection_digest = projection_root_digest(&ProjectionRootEntry {
         format: "chio.sqlite-authority-projection-root.v1",
@@ -915,6 +928,7 @@ fn factor_assignment_authority_set_reference_digest(
 fn verify_projection_reference(
     connection: &Connection,
     commit: &CommitRow,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     if commit.projection_kind == "channel_release_publication" {
         let stored_version =
@@ -1032,6 +1046,7 @@ fn verify_projection_reference(
         &commit.projection_kind,
         &commit.projection_key,
         commit.projection_sequence,
+        authorities,
     )?;
     if reference != commit.projection_reference_digest {
         return Err(invalid(
@@ -1244,12 +1259,13 @@ fn finding_market_snapshot_digest(
 /// are simply absent and provisioning can run this before it creates anything.
 pub(crate) fn verify_pristine_authority_tables(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     // The runtime replay projection covers every row written by an active owner.
     crate::admission_operation_store::verify_runtime_source_pristine(connection)?;
     crate::admission_operation_store::verify_governed_approval_authority_pristine(connection)?;
     crate::admission_operation_store::verify_dpop_replay_pristine(connection)?;
-    crate::admission_operation_store::verify_security_participant_migration_pristine(connection)?;
+    admission_store::verify_security_participant_migration_pristine(connection, authorities)?;
     for table in table_names(connection, false)? {
         if matches!(
             table.as_str(),
@@ -1276,8 +1292,11 @@ pub(crate) fn verify_pristine_authority_tables(
     Ok(())
 }
 
-fn verify_pristine_baseline(connection: &Connection) -> Result<(), SqliteServingOwnerError> {
-    verify_pristine_authority_tables(connection)?;
+fn verify_pristine_baseline(
+    connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), SqliteServingOwnerError> {
+    verify_pristine_authority_tables(connection, authorities)?;
 
     let canonical_seeds = connection.query_row(
         r#"
@@ -1346,11 +1365,12 @@ fn verify_live_baseline_projection(connection: &Connection) -> Result<(), Sqlite
 
 fn verify_global_projection_coverage(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
     admission_store::verify_runtime_source_projection_coverage(connection)?;
     admission_store::verify_governed_approval_authority_projection_coverage(connection)?;
     admission_store::verify_dpop_replay_projection_coverage(connection)?;
-    admission_store::verify_security_participant_migration_coverage(connection)?;
+    admission_store::verify_security_participant_migration_coverage(connection, authorities)?;
     admission_store::verify_stop_epoch_projection_coverage(connection)?;
     admission_store::verify_recovery_projection_coverage(connection)?;
     crate::delegation_store::verify_projection_coverage(connection)?;

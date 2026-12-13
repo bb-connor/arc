@@ -4,11 +4,19 @@ use super::*;
 #[test]
 fn canonical_mutation_edits_and_missing_history_cannot_survive_owner_recovery() -> TestResult {
     for damage in ["result", "lease", "previous", "rows", "delete"] {
-        let fixture = fixture();
+        let (fixture, originals) = anchored_fixture()?;
         let source = imported(&fixture, "source")?;
         let initialized = hydrate(&fixture, &source)?;
         let (context, request) = request("native-join")?;
-        let (operation, lease) = setup(&fixture, "native-operation", &context)?;
+        let (operation, lease, _) = setup_selected_phase(
+            &fixture,
+            "native-operation",
+            &context,
+            now_ms(),
+            Some(initialized.admission_binding()?),
+            false,
+            Some(originals.as_ref()),
+        )?;
         fixture.store.join_security_participant_flow(
             &operation,
             &lease,
@@ -28,6 +36,7 @@ fn canonical_mutation_edits_and_missing_history_cannot_survive_owner_recovery() 
         drop(store);
         drop(authority);
         let connection = Connection::open(&database)?;
+        native::verify_coverage(&connection, originals.as_ref())?;
         connection.execute_batch(
             "DROP TRIGGER security_participant_state_mutations_no_update;
              DROP TRIGGER security_participant_state_mutations_no_delete;",
@@ -66,13 +75,17 @@ fn canonical_mutation_edits_and_missing_history_cannot_survive_owner_recovery() 
         }
         connection.execute_batch(&native::schema::sql()?)?;
         assert!(native::schema::verify(&connection)?);
-        assert!(native::verify_coverage(&connection).is_err(), "{damage}");
+        assert!(
+            native::verify_coverage(&connection, originals.as_ref()).is_err(),
+            "{damage}"
+        );
         drop(connection);
         assert!(
-            SqliteAuthorityStore::open_serving_with_clock(
+            SqliteAuthorityStore::open_serving_with_original_authorities(
                 &database,
                 &lock_root,
-                chio_test_support::clock::clock()
+                chio_test_support::clock::clock(),
+                originals,
             )
             .is_err(),
             "{damage}"
