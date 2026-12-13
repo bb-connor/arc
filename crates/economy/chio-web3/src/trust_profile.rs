@@ -2,8 +2,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::crypto::{KeyId, RoleKeyResolver};
 use crate::error::Web3ContractError;
-use crate::identity::{validate_web3_identity_binding, SignedWeb3IdentityBinding};
+use crate::identity::{verify_web3_identity_binding, SignedWeb3IdentityBinding};
 use crate::validation::{ensure_non_empty, ensure_unique_strings};
 
 pub const CHIO_WEB3_TRUST_PROFILE_SCHEMA: &str = "chio.web3-trust-profile.v1";
@@ -84,7 +85,12 @@ pub struct Web3TrustProfile {
     pub local_policy_activation_required: bool,
 }
 
-pub fn validate_web3_trust_profile(profile: &Web3TrustProfile) -> Result<(), Web3ContractError> {
+/// Authenticate the profile's operator binding against an independently selected Subject.
+pub fn validate_web3_trust_profile(
+    profile: &Web3TrustProfile,
+    expected_operator: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), Web3ContractError> {
     if profile.schema != CHIO_WEB3_TRUST_PROFILE_SCHEMA {
         return Err(Web3ContractError::UnsupportedSchema(profile.schema.clone()));
     }
@@ -101,7 +107,7 @@ pub fn validate_web3_trust_profile(profile: &Web3TrustProfile) -> Result<(), Web
         &profile.custody_boundary_note,
         "web3_trust_profile.custody_boundary_note",
     )?;
-    validate_web3_identity_binding(&profile.operator_binding)?;
+    verify_web3_identity_binding(&profile.operator_binding, expected_operator, keys)?;
     ensure_unique_strings(
         &profile.secondary_chain_ids,
         "web3_trust_profile.secondary_chain_ids",
