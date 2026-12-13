@@ -1,8 +1,9 @@
 use super::super::adapters::NativeSecurityReceiptSink;
 use super::*;
+use crate::security::SecurityReceiptAuthority;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::security::{ActiveDefenseEffectOutcome, ActiveDefenseReceiptBody};
-use chio_core::{Ed25519Backend, Keypair, SigningBackend};
 use chio_kernel::{
     ActiveResponseExecutionApproval, ActiveResponseExecutorAuthorityIdentity,
     ActiveResponseExecutorError, IndexedSecurityEvidenceStore, ReceiptStoreError,
@@ -256,11 +257,23 @@ pub(super) struct TestReceipts {
 }
 
 impl TestReceipts {
-    fn ready(signer: Arc<dyn SigningBackend>) -> Self {
+    fn ready() -> Self {
+        // Completion proofs require the executor's exact Receipt key. Select the
+        // test pin independently of the backend, request and stored receipts.
+        const RECEIPT_SEED: &[u8; 32] = &[7; 32];
+        let pinned = Keypair::from_seed(RECEIPT_SEED).public_key();
+        let signer = Arc::new(RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(RECEIPT_SEED)),
+        ));
+        let authority = require_success(
+            SecurityReceiptAuthority::new(signer, pinned),
+            "enroll executor Receipt authority",
+        );
         let store: Arc<dyn IndexedSecurityEvidenceStore> =
             Arc::new(TestIndexedSecurityEvidenceStore::default());
         Self {
-            inner: NativeSecurityReceiptSink::new(store, signer),
+            inner: NativeSecurityReceiptSink::new(store, Arc::new(authority)),
             ready: AtomicBool::new(true),
             fail_next: AtomicBool::new(false),
             fail_effect_state: Mutex::new(None),
@@ -459,12 +472,9 @@ impl Harness {
                 .unwrap_or_else(|error| panic!("open security state store: {error}")),
         );
         let effects = Arc::new(TestEffects::ready());
-        let signing_key = Keypair::from_seed(&[7_u8; 32]);
-        let signer: Arc<dyn SigningBackend> = Arc::new(Ed25519Backend::new(signing_key.clone()));
-        let receipts = Arc::new(TestReceipts::ready(signer));
+        let receipts = Arc::new(TestReceipts::ready());
         let alerts = Arc::new(TestAlerts::ready());
-        let identity = ActiveResponseExecutorAuthorityIdentity::new(signing_key.public_key(), 7)
-            .unwrap_or_else(|error| panic!("construct executor identity: {error}"));
+        let identity = identity(7);
         let lease_owner_id = LeaseOwnerId::new(TEST_ACTIVE_RESPONSE_LEASE_OWNER_ID)
             .unwrap_or_else(|error| panic!("construct executor lease owner: {error}"));
         let executor = DurableActiveResponseExecutor::new(
@@ -713,6 +723,8 @@ fn plan(
         .unwrap_or_else(|error| panic!("canonical contribution: {error}"));
     let contribution_hash =
         Digest32::new(*chio_core::sha256(canonical_contribution.as_bytes()).as_bytes());
+    // These raw dispatch tests name a separate submitter without issuing a submission proof.
+    let submitter = Keypair::from_seed(&[8; 32]).public_key().id();
     build_response_plan(ResponsePlanInput {
         execution: chio_security_types::ResponseExecutionBinding::new(
             chio_security_types::ResponseExecutionMode::Live,
@@ -748,10 +760,10 @@ fn plan(
             expires_at_unix_ms: created_at_unix_ms
                 .saturating_add(ttl_ms)
                 .saturating_add(60_000),
-            executor_subject: record_id(&identity.subject().to_hex()),
+            executor_subject: record_id(&identity.subject().id().to_hex()),
         },
         approval_requirement,
-        submitter: record_id("submitter-durable-response"),
+        submitter: record_id(&submitter.to_hex()),
         reason_hash: digest(31),
     })
     .unwrap_or_else(|error| panic!("build response plan: {error}"))
@@ -1844,15 +1856,13 @@ mod automatic_fence_boundary {
         identity: ActiveResponseExecutorAuthorityIdentity,
         store: Arc<FakeFenceStore>,
     ) -> FenceExecutor {
-        let signer: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[7_u8; 32])));
         DurableActiveResponseExecutor::new(
             identity,
             LeaseOwnerId::new("active-response-fence-test-worker")
                 .unwrap_or_else(|error| panic!("construct fence test lease owner: {error}")),
             store,
             Arc::new(TestEffects::ready()),
-            Arc::new(TestReceipts::ready(signer)),
+            Arc::new(TestReceipts::ready()),
             Arc::new(TestAlerts::ready()),
             Arc::new(FixedClock::new(system_now_unix_ms())),
             30_000,

@@ -2,7 +2,9 @@
 #[cfg(test)]
 mod active_defense_host_tests;
 mod active_response;
+mod receipt_authority;
 mod response_simulation;
+pub use receipt_authority::SecurityReceiptAuthority;
 pub use response_simulation::{
     ActiveResponseExecutionProfile, ProductionResponseSimulator,
     ResponseSimulationReconciliationError, SqliteResponseSimulationSource,
@@ -84,23 +86,6 @@ pub use scheduler_worker::{
 };
 
 use std::sync::Arc;
-
-/// Signing-wrapper schema id of a signer readiness probe.
-pub(crate) const SIGNER_READINESS_PROBE_SCHEMA: &str = "chio.signer-readiness-probe.v1";
-
-/// Proves the signer is live by signing the fixed readiness probe for `probe`.
-pub(crate) fn sign_signer_readiness_probe(
-    signer: &dyn chio_core::SigningBackend,
-    probe: &str,
-) -> chio_core::error::Result<()> {
-    let body = chio_core::CanonicalBytes::from_serializable(&serde_json::json!({
-        "probe": probe,
-        "schema": SIGNER_READINESS_PROBE_SCHEMA,
-    }))?;
-    signer
-        .sign_wrapped(SIGNER_READINESS_PROBE_SCHEMA, &body)
-        .map(|_| ())
-}
 
 use chio_kernel::{
     ChioKernel, PostInvocationPipeline, SecurityInvocationContextAuthority,

@@ -2,9 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::{canonical_json_bytes, sha256_hex};
 use chio_finding::{
@@ -852,12 +853,21 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         store.catalog_findings(&tenant_a, None, 0).await,
         Err(HostedMarketStoreError::Invalid("catalog limit"))
     ));
+    // This test-only enrollment is independent of the source and seller.
+    let check_seed = b"chio.finding.pg.check.fixture.v1";
+    let check_pin = Keypair::from_seed(check_seed).public_key();
+    let check_signer = RoleSigner::new(
+        AuthorityRole::AttestationAuthority,
+        Arc::new(Keypair::from_seed(check_seed)),
+    );
+    let check_authority =
+        support::ReplicationCheckAuthority::new(&tenant_a, check_signer, check_pin)?;
     let authority_now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let projection_sha256 = replicator.target_projection_sha256(&tenant_a).await?;
     append_replication_check(
         &replicator,
         &tenant_a,
-        &source_signer,
+        &check_authority,
         ReplicationCheckSpec {
             authority_epoch: 1,
             through_sequence: 3,
@@ -885,7 +895,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     append_replication_check(
         &replicator,
         &tenant_a,
-        &source_signer,
+        &check_authority,
         ReplicationCheckSpec {
             authority_epoch: 2,
             through_sequence: 3,
@@ -913,7 +923,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     append_replication_check(
         &replicator,
         &tenant_a,
-        &source_signer,
+        &check_authority,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: 0,
@@ -1050,7 +1060,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     append_replication_check(
         &replicator,
         &tenant_a,
-        &source_signer,
+        &check_authority,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: 1,
@@ -1118,7 +1128,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         &domain_signer,
         &market_finding_id,
         &replicator,
-        &source_signer,
+        &check_authority,
         authority_now,
     )
     .await?;
@@ -1129,7 +1139,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
         &domain_signer,
         &market_finding_id,
         &replicator,
-        &source_signer,
+        &check_authority,
         authority_now,
     )
     .await?;
@@ -1408,7 +1418,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     append_replication_check(
         &replicator,
         &tenant_a,
-        &source_signer,
+        &check_authority,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: archive_outbox_sequence,
@@ -1563,7 +1573,7 @@ async fn tenant_isolation_exact_replay_and_lease_recovery() -> Result<(), Box<dy
     append_replication_check(
         &replicator,
         &tenant_a,
-        &source_signer,
+        &check_authority,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: post_gc_outbox_sequence,

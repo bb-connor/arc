@@ -1,6 +1,6 @@
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::{PublicKey, SigningBackend};
-use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
+use chio_core::crypto::{ensure_schema_role, AuthorityRole, PublicKey};
+use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody, CHIO_RECEIPT_SCHEMA};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
@@ -29,7 +29,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tokio::sync::Mutex as AsyncMutex;
 
+use crate::security::SecurityReceiptAuthority;
+
 mod delivery;
+#[cfg(test)]
+mod receipt_tests;
 
 const ALERT_OUTBOX_SCHEMA_VERSION: u8 = 1;
 const OUTBOX_TABLE: &str = "chio_security_alert_outbox";
@@ -39,14 +43,14 @@ const BACKEND_DELIVERY_TABLE: &str = "chio_security_alert_outbox_backend";
 /// Chio receipt through the configured authoritative receipt store.
 pub struct NativeSecurityReceiptSink {
     store: Arc<dyn IndexedSecurityEvidenceStore>,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<SecurityReceiptAuthority>,
 }
 
 impl NativeSecurityReceiptSink {
     #[must_use]
     pub fn new(
         store: Arc<dyn IndexedSecurityEvidenceStore>,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<SecurityReceiptAuthority>,
     ) -> Self {
         Self { store, signer }
     }
@@ -78,11 +82,12 @@ impl NativeSecurityReceiptSink {
         Ok(body)
     }
 
-    fn build_signed_receipt(
-        &self,
-        request: &ReceiptAppendRequest,
+    /// Reconstruct the only system envelope the native receipt signer may sign.
+    pub(in crate::security) fn expected_system_receipt(
         body: &ActiveDefenseReceiptBody,
-    ) -> PortResult<ChioReceipt> {
+        signer: chio_core::KeyId,
+    ) -> PortResult<ChioReceiptBody> {
+        let request = active_defense_append_request(body)?;
         let (receipt_kind, boundary_class, observation_outcome, decision, trust_level) =
             receipt_semantics(body);
         let action = ToolCallAction::from_parameters(json!({
@@ -96,7 +101,7 @@ impl NativeSecurityReceiptSink {
             "active_defense_evidence_id": request.evidence_id.as_str(),
             "occurred_at_unix_ms": request.occurred_at_unix_ms,
         });
-        let receipt_body = ChioReceiptBody {
+        Ok(ChioReceiptBody {
             id: String::new(),
             timestamp: request.occurred_at_unix_ms / 1_000,
             capability_id: "chio.active-defense.system".to_owned(),
@@ -116,14 +121,32 @@ impl NativeSecurityReceiptSink {
             metadata: Some(metadata),
             trust_level,
             tenant_id: Some(request.tenant_id.as_str().to_owned()),
-            kernel_key: self
-                .signer
-                .public_key()
-                .map_err(|_| PortError::unavailable())?,
-            bbs_projection_version: None,
+            signer,
+            subject: None,
+        })
+    }
+
+    fn load_verified(
+        &self,
+        evidence_id: &OpaqueReceiptRef,
+    ) -> PortResult<Option<(ChioReceipt, ActiveDefenseReceiptBody)>> {
+        let Some(signed) = self
+            .store
+            .load_indexed_security_evidence(evidence_id)
+            .map_err(map_append_error)?
+        else {
+            return Ok(None);
         };
-        ChioReceipt::sign_with_backend(receipt_body, self.signer.as_ref())
-            .map_err(|_| PortError::unavailable())
+        let body =
+            extract_active_defense_body(&signed).map_err(|_| PortError::integrity_failure())?;
+        verify_native_security_receipt(
+            evidence_id,
+            &body,
+            &signed,
+            std::slice::from_ref(self.signer.pinned()),
+        )
+        .map_err(|_| PortError::integrity_failure())?;
+        Ok(Some((signed, body)))
     }
 }
 
@@ -132,12 +155,9 @@ impl SecurityReceiptSink for NativeSecurityReceiptSink {
         self.store
             .ensure_indexed_security_evidence_ready()
             .map_err(|_| PortError::unavailable())?;
-        crate::security::sign_signer_readiness_probe(
-            self.signer.as_ref(),
-            "native_security_receipt",
-        )
-        .map_err(|_| PortError::unavailable())?;
-        Ok(())
+        self.signer
+            .check_ready()
+            .map_err(|_| PortError::unavailable())
     }
 
     fn sign_and_append(
@@ -152,21 +172,42 @@ impl SecurityReceiptSink for NativeSecurityReceiptSink {
             };
         }
         let body = Self::validate_request(request)?;
-        let signed = self.build_signed_receipt(request, &body)?;
+        let pin = self.signer.pinned();
+        let signed = self
+            .signer
+            .sign_system_receipt(Self::expected_system_receipt(&body, pin.id())?)
+            .map_err(|_| PortError::unavailable())?;
+        verify_native_security_receipt(
+            &request.evidence_id,
+            &body,
+            &signed,
+            std::slice::from_ref(pin),
+        )
+        .map_err(|_| PortError::integrity_failure())?;
+        let signed_bytes =
+            canonical_json_bytes(&signed).map_err(|_| PortError::integrity_failure())?;
         let persisted = self
             .store
             .append_indexed_security_evidence(&request.evidence_id, &signed)
             .map_err(map_append_error)?;
-        verify_native_security_receipt(
-            &request.evidence_id,
-            &body,
-            &persisted,
-            &[self
-                .signer
-                .public_key()
-                .map_err(|_| PortError::unavailable())?],
-        )
-        .map_err(|_| PortError::integrity_failure())?;
+        // A matching body or receipt id alone cannot identify a hedged signature.
+        // Check both the append response and the durable mapping against the
+        // exact verified envelope. An ambiguous append stays failed until retry.
+        let require_exact = |receipt: &ChioReceipt| -> PortResult<()> {
+            if canonical_json_bytes(receipt).map_err(|_| PortError::integrity_failure())?
+                != signed_bytes
+            {
+                return Err(PortError::integrity_failure());
+            }
+            Ok(())
+        };
+        require_exact(&persisted)?;
+        let retained = self
+            .store
+            .load_indexed_security_evidence(&request.evidence_id)
+            .map_err(map_append_error)?
+            .ok_or_else(PortError::integrity_failure)?;
+        require_exact(&retained)?;
         tracing::debug!(target: "chio::response_lifecycle",
             boundary = "receipt_persisted", tenant_id = request.tenant_id.as_str(),
             evidence_id = request.evidence_id.as_str(), transition_id = request.transition_id.as_str(),
@@ -177,25 +218,9 @@ impl SecurityReceiptSink for NativeSecurityReceiptSink {
 
 impl ExactSecurityReceiptSink for NativeSecurityReceiptSink {
     fn load_exact(&self, evidence_id: &OpaqueReceiptRef) -> PortResult<Option<ExactReceiptRecord>> {
-        let Some(signed) = self
-            .store
-            .load_indexed_security_evidence(evidence_id)
-            .map_err(map_append_error)?
-        else {
+        let Some((signed, body)) = self.load_verified(evidence_id)? else {
             return Ok(None);
         };
-        let body =
-            extract_active_defense_body(&signed).map_err(|_| PortError::integrity_failure())?;
-        verify_native_security_receipt(
-            evidence_id,
-            &body,
-            &signed,
-            &[self
-                .signer
-                .public_key()
-                .map_err(|_| PortError::unavailable())?],
-        )
-        .map_err(|_| PortError::integrity_failure())?;
         let receipt = active_defense_append_request(&body)?;
         if receipt.evidence_id != *evidence_id {
             return Err(PortError::integrity_failure());
@@ -230,8 +255,8 @@ impl ActiveResponseReceiptProofSource for NativeSecurityReceiptSink {
         &self,
         evidence_id: &OpaqueReceiptRef,
     ) -> Result<Option<ChioReceipt>, ActiveResponseExecutorError> {
-        self.store
-            .load_indexed_security_evidence(evidence_id)
+        self.load_verified(evidence_id)
+            .map(|record| record.map(|(signed, _)| signed))
             .map_err(|error| {
                 ActiveResponseExecutorError::OutcomeUnknown(format!(
                     "signed active-response receipt readback failed: {error}"
@@ -531,7 +556,20 @@ fn verify_native_security_receipt(
     receipt: &ChioReceipt,
     trusted_receipt_signers: &[PublicKey],
 ) -> Result<(), ActiveResponseFindingAuthorityError> {
-    let signature_valid = receipt.verify_integrity_embedded_key().map_err(|error| {
+    let invalid_pin = || {
+        ActiveResponseFindingAuthorityError::Integrity(
+            "indexed receipt requires one trusted Receipt signer".to_string(),
+        )
+    };
+    ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt).map_err(|_| invalid_pin())?;
+    let mut matching = trusted_receipt_signers
+        .iter()
+        .filter(|pin| pin.id() == receipt.signer);
+    let pin = matching.next().ok_or_else(invalid_pin)?;
+    if matching.next().is_some() || receipt.subject.is_some() {
+        return Err(invalid_pin());
+    }
+    let signature_valid = receipt.verify_signature(pin).map_err(|error| {
         ActiveResponseFindingAuthorityError::Integrity(format!(
             "indexed receipt signature verification failed: {error}"
         ))
@@ -582,7 +620,6 @@ fn verify_native_security_receipt(
     ) = receipt_semantics(body);
     let expected_policy_hash = hex::encode(policy_hash(body).as_bytes());
     if !signature_valid
-        || !trusted_receipt_signers.contains(&receipt.kernel_key)
         || &extracted_body != body
         || &derived_evidence_id != evidence_id
         || metadata_evidence_id != Some(evidence_id.as_str())
@@ -602,8 +639,6 @@ fn verify_native_security_receipt(
         || receipt.trust_level != expected_trust_level
         || !receipt.actor_chain.is_empty()
         || !receipt.evidence.is_empty()
-        || receipt.bbs_projection_version.is_some()
-        || receipt.bbs_signature.is_some()
         || metadata != &expected_metadata
         || receipt.tenant_id.as_deref() != Some(body.header().tenant_id.as_str())
         || receipt.content_hash != hex::encode(body_digest.as_bytes())
@@ -1461,9 +1496,7 @@ mod tests {
             chio_store_sqlite::SqliteReceiptStore::open(directory.path().join("receipts.db"))
                 .unwrap_or_else(|error| panic!("receipt store: {error}")),
         );
-        let signer = Arc::new(chio_core::Ed25519Backend::new(
-            chio_core::Keypair::from_seed(&[31; 32]),
-        ));
+        let signer = receipt_tests::receipt_authority(31);
         let sink = NativeSecurityReceiptSink::new(store.clone(), signer.clone());
         let append = active_defense_append_request(&body)
             .unwrap_or_else(|error| panic!("append request: {error}"));
@@ -1478,9 +1511,7 @@ mod tests {
             &evidence_id,
             &body,
             &signed,
-            &[signer
-                .public_key()
-                .unwrap_or_else(|error| panic!("signer key: {error}"))],
+            std::slice::from_ref(signer.pinned()),
         )
         .unwrap_or_else(|error| panic!("verify signed reason: {error}"));
         let mut changed = body.clone();
@@ -1493,9 +1524,7 @@ mod tests {
                 &evidence_id,
                 &changed,
                 &signed,
-                &[signer
-                    .public_key()
-                    .unwrap_or_else(|error| panic!("signer key: {error}"))]
+                std::slice::from_ref(signer.pinned())
             ),
             Err(ActiveResponseFindingAuthorityError::Integrity(_))
         ));

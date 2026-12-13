@@ -17,9 +17,14 @@
 //! assertions rely on are not tenant scoped.
 
 use super::*;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chio_core_types::capability::scope::MonetaryAmount;
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+};
 use chio_finding::{
     compute_status_epoch_id, FindingHostedPurchaseVerdict, FindingHostedSettlementTerminal,
     FindingPurchaseResult, FindingStatusEpoch, FindingVoluntaryRetraction,
@@ -35,7 +40,7 @@ pub(super) async fn assert_catalog_retractions(
     signer: &Keypair,
     finding_id: &str,
     replicator: &PostgresFindingMarketReplicator,
-    source_signer: &Keypair,
+    checker: &ReplicationCheckAuthority,
     authority_now: u64,
 ) -> Result<(), Box<dyn Error>> {
     let foreign_signer = Keypair::from_seed(&[93_u8; 32]);
@@ -128,7 +133,7 @@ pub(super) async fn assert_catalog_retractions(
     append_replication_check(
         replicator,
         tenant,
-        source_signer,
+        checker,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: retraction_sequence,
@@ -180,7 +185,7 @@ pub(super) async fn assert_catalog_retractions(
     append_replication_check(
         replicator,
         tenant,
-        source_signer,
+        checker,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence,
@@ -631,49 +636,6 @@ pub(super) async fn assert_multi_replica_leases_and_shutdown_refunds(
     Ok(())
 }
 
-pub(super) fn signed_domain_payload(
-    event_kind: HostedMarketDomainEventKind,
-    signer: &Keypair,
-    body: serde_json::Value,
-) -> Result<Vec<u8>, Box<dyn Error>> {
-    if event_kind != HostedMarketDomainEventKind::FindingPublished {
-        return Err(std::io::Error::other("integration helper only builds findings").into());
-    }
-    let marker = sha256_hex(&canonical_json_bytes(&body)?);
-    let mut finding = Finding {
-        schema: FINDING_SCHEMA_V1.to_owned(),
-        finding_id: String::new(),
-        descriptor: FindingDescriptor {
-            topic: format!("integration:{marker}"),
-            context_sha256: marker.clone(),
-            outcome_class: FindingOutcomeClass::PositiveResult,
-        },
-        guarantee_class: FindingGuaranteeClass::Asserted,
-        payload_sha256: marker,
-        payload_media_type: "application/json".to_owned(),
-        evidence_receipt_ids: Vec::new(),
-        evidence_checkpoint_ref: "integration-checkpoint".to_owned(),
-        evidence_cost: MonetaryAmount {
-            units: 1,
-            currency: "USD".to_owned(),
-        },
-        runtime_assurance_tier: None,
-        evidence_class: FindingEvidenceClass::Asserted,
-        replay_recipe_sha256: None,
-        intent_commitment_receipt_id: None,
-        bond_ref: "integration-bond".to_owned(),
-        status_feed_ref: "integration-status".to_owned(),
-        license_ref: None,
-        price_hint_ref: None,
-        issuer: signer.public_key(),
-        issued_at: 1_700_000_000,
-        expires_at: 1_900_000_000,
-        signature: String::new(),
-    };
-    finding.finding_id = compute_finding_id(&finding)?;
-    Ok(canonical_json_bytes(&sign_finding(finding, signer)?)?)
-}
-
 pub(super) fn signed_principal_replication_event(
     tenant: &HostedTenantId,
     sequence: u64,
@@ -695,31 +657,68 @@ pub(super) fn signed_principal_replication_event(
     )?)
 }
 
+type ReplicationCheckPins =
+    BTreeMap<HostedTenantId, (PublicKey, Arc<dyn RoleKeyResolver + Send + Sync>)>;
+
+/// A separate test authority, enrolled before any replication checks are signed.
+pub(super) struct ReplicationCheckAuthority {
+    signer: RoleSigner,
+    pins: ReplicationCheckPins,
+}
+
+impl ReplicationCheckAuthority {
+    pub(super) fn new(
+        tenant: &HostedTenantId,
+        signer: RoleSigner,
+        pinned: PublicKey,
+    ) -> Result<Self, Box<dyn Error>> {
+        let role = AuthorityRole::AttestationAuthority;
+        if signer.role() != role || Signer::public_key(&signer)?.as_bytes() != pinned.as_bytes() {
+            return Err("replication checker does not match the configured role and key".into());
+        }
+        let keys = DisjointRoleKeys::from_pins([(role, pinned.clone())])?;
+        let mut pins = ReplicationCheckPins::new();
+        pins.insert(tenant.clone(), (pinned, Arc::new(keys)));
+        Ok(Self { signer, pins })
+    }
+
+    fn sign(
+        &self,
+        tenant: &HostedTenantId,
+        spec: ReplicationCheckSpec<'_>,
+    ) -> Result<SignedExportEnvelope<HostedReplicationCheckBody>, Box<dyn Error>> {
+        if !self.pins.contains_key(tenant) {
+            return Err("replication checker is not enrolled for this tenant".into());
+        }
+        Ok(SignedExportEnvelope::sign(
+            HostedReplicationCheckBody {
+                schema: HOSTED_REPLICATION_CHECK_SCHEMA.to_owned(),
+                tenant_id: tenant.as_str().to_owned(),
+                source_authority: spec.source_authority,
+                authority_epoch: spec.authority_epoch,
+                through_sequence: spec.through_sequence,
+                source_projection_sha256: spec.projection_sha256.to_owned(),
+                target_projection_sha256: spec.projection_sha256.to_owned(),
+                lag_seconds: 0,
+                projection_difference_count: 0,
+                security_counter_count: 0,
+                checked_at: spec.checked_at,
+            },
+            &self.signer,
+        )?)
+    }
+}
+
 pub(super) async fn append_replication_check(
     replicator: &PostgresFindingMarketReplicator,
     tenant: &HostedTenantId,
-    signer: &Keypair,
+    checker: &ReplicationCheckAuthority,
     spec: ReplicationCheckSpec<'_>,
 ) -> Result<(), Box<dyn Error>> {
-    let check = SignedExportEnvelope::sign(
-        HostedReplicationCheckBody {
-            schema: HOSTED_REPLICATION_CHECK_SCHEMA.to_owned(),
-            tenant_id: tenant.as_str().to_owned(),
-            source_authority: spec.source_authority,
-            authority_epoch: spec.authority_epoch,
-            through_sequence: spec.through_sequence,
-            source_projection_sha256: spec.projection_sha256.to_owned(),
-            target_projection_sha256: spec.projection_sha256.to_owned(),
-            lag_seconds: 0,
-            projection_difference_count: 0,
-            security_counter_count: 0,
-            checked_at: spec.checked_at,
-        },
-        signer,
-    )?;
+    let check = checker.sign(tenant, spec)?;
     assert_eq!(
         replicator
-            .append_replication_check(tenant, &signer.public_key(), &check)
+            .append_replication_check(tenant, &checker.pins, &check)
             .await?,
         HostedJobWriteOutcome::Inserted
     );
@@ -732,6 +731,126 @@ pub(super) struct ReplicationCheckSpec<'a> {
     pub(super) projection_sha256: &'a str,
     pub(super) source_authority: HostedMarketAuthority,
     pub(super) checked_at: u64,
+}
+
+#[cfg(test)]
+mod replication_check_tests {
+    use super::*;
+    use chio_core_types::canonical::UntrustedJsonText;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_core_types::{canonical_json_bytes, sha256_hex};
+    use std::sync::Arc;
+
+    const ROLE: AuthorityRole = AuthorityRole::AttestationAuthority;
+
+    #[test]
+    fn captured_replication_checks_preserve_both_replay_projections() -> Result<(), Box<dyn Error>>
+    {
+        let tenant = HostedTenantId::new("tenant:replication")?;
+        let key = Arc::new(Keypair::from_seed(&[161; 32]));
+        let pinned = key.public_key();
+        let authority =
+            ReplicationCheckAuthority::new(&tenant, RoleSigner::new(ROLE, key), pinned.clone())?;
+        for (source, epoch, sequence, checked_at, digest) in [
+            (
+                HostedMarketAuthority::Sqlite,
+                3,
+                19,
+                1_800_000_011,
+                sha256_hex(b"sqlite"),
+            ),
+            (
+                HostedMarketAuthority::Postgres,
+                5,
+                37,
+                1_800_000_023,
+                sha256_hex(b"postgres"),
+            ),
+        ] {
+            let check = authority.sign(
+                &tenant,
+                ReplicationCheckSpec {
+                    authority_epoch: epoch,
+                    through_sequence: sequence,
+                    projection_sha256: &digest,
+                    source_authority: source,
+                    checked_at,
+                },
+            )?;
+            // Replay the captured signature. A second ML-DSA signing need not yield the same bytes.
+            let wire = canonical_json_bytes(&check)?;
+            let replay: SignedExportEnvelope<HostedReplicationCheckBody> =
+                UntrustedJsonText::from_wire(&wire, 65_536)?.decode_canonical()?;
+            let verified = PostgresFindingMarketReplicator::verify_replication_check(
+                &tenant,
+                &authority.pins,
+                &replay,
+            )?;
+            assert_eq!(canonical_json_bytes(&replay)?, wire);
+            assert_eq!(verified.signer(), &pinned.id());
+            assert_eq!(verified.body_ref(), check.body_ref()?);
+            assert_eq!(
+                verified.body(),
+                &HostedReplicationCheckBody {
+                    schema: HOSTED_REPLICATION_CHECK_SCHEMA.into(),
+                    tenant_id: tenant.as_str().into(),
+                    source_authority: source,
+                    authority_epoch: epoch,
+                    through_sequence: sequence,
+                    source_projection_sha256: digest.clone(),
+                    target_projection_sha256: digest,
+                    lag_seconds: 0,
+                    projection_difference_count: 0,
+                    security_counter_count: 0,
+                    checked_at,
+                }
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn replication_signer_requires_the_enrolled_tenant_role_and_key() -> Result<(), Box<dyn Error>>
+    {
+        let tenant = HostedTenantId::new("tenant:one")?;
+        let foreign = HostedTenantId::new("tenant:two")?;
+        let key = Arc::new(Keypair::from_seed(&[162; 32]));
+        let other = Arc::new(Keypair::from_seed(&[163; 32]));
+        let enroll = |role, pin| {
+            ReplicationCheckAuthority::new(&tenant, RoleSigner::new(role, key.clone()), pin)
+        };
+        assert!(enroll(AuthorityRole::Receipt, key.public_key()).is_err());
+        assert!(enroll(ROLE, other.public_key()).is_err());
+        let authority = enroll(ROLE, key.public_key())?;
+        assert_eq!(authority.pins.len(), 1);
+        let (pin, resolver) = authority.pins.get(&tenant).ok_or("missing checker pin")?;
+        assert_eq!(pin, &key.public_key());
+        assert!(resolver
+            .resolve(AuthorityRole::Receipt, &pin.id())
+            .is_none());
+        assert!(resolver.resolve(ROLE, &other.public_key().id()).is_none());
+
+        let digest = sha256_hex(b"projection");
+        let spec = || ReplicationCheckSpec {
+            authority_epoch: 7,
+            through_sequence: 41,
+            projection_sha256: &digest,
+            source_authority: HostedMarketAuthority::Postgres,
+            checked_at: 1_800_000_041,
+        };
+        assert!(authority.sign(&foreign, spec()).is_err());
+        let check = authority.sign(&tenant, spec())?;
+        let alternate = ReplicationCheckAuthority::new(
+            &tenant,
+            RoleSigner::new(ROLE, other.clone()),
+            other.public_key(),
+        )?;
+        let verify = PostgresFindingMarketReplicator::verify_replication_check;
+        verify(&tenant, &authority.pins, &check)?;
+        assert!(verify(&foreign, &authority.pins, &check).is_err());
+        assert!(verify(&tenant, &alternate.pins, &check).is_err());
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -857,14 +976,14 @@ pub(super) async fn assert_atomic_purchase_recovery(
     domain_signer: &Keypair,
     market_finding_id: &str,
     replicator: &PostgresFindingMarketReplicator,
-    source_signer: &Keypair,
+    checker: &ReplicationCheckAuthority,
     authority_now: u64,
 ) -> Result<(), Box<dyn Error>> {
     let projection_sha256 = replicator.target_projection_sha256(tenant).await?;
     append_replication_check(
         replicator,
         tenant,
-        source_signer,
+        checker,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: 2,
@@ -929,7 +1048,7 @@ pub(super) async fn assert_atomic_purchase_recovery(
     append_replication_check(
         replicator,
         tenant,
-        source_signer,
+        checker,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: 4,
@@ -977,7 +1096,7 @@ pub(super) async fn assert_atomic_purchase_recovery(
     append_replication_check(
         replicator,
         tenant,
-        source_signer,
+        checker,
         ReplicationCheckSpec {
             authority_epoch: 3,
             through_sequence: 5,

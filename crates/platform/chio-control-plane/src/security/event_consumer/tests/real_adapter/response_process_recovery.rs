@@ -1,5 +1,7 @@
 //! Owned process death at report commit and recovery, using the production planner.
-use super::response_dry_run::{DryRunFixturePolicy, DryRunStateSource};
+use super::response_dry_run::{
+    dry_run_receipt_authority, signed_receipt_bytes, DryRunFixturePolicy, DryRunStateSource,
+};
 use super::*;
 use crate::security::event_consumer::build_attested_finding_response_plan_publication;
 use chio_kernel::IndexedSecurityEvidenceStore;
@@ -123,7 +125,7 @@ fn response_process_child() -> TestResult {
     let simulator = Arc::new(crate::security::ProductionResponseSimulator::new(
         Arc::new(DryRunStateSource(state.clone())),
         receipts,
-        Arc::new(Ed25519Backend::new(executor)),
+        dry_run_receipt_authority(),
         Digest32::new([0x91; 32]),
     )?);
     let coordinator = Arc::new(KernelAttestedFindingResponseCoordinator::new_unbound(
@@ -201,6 +203,7 @@ fn response_simulation_process_death_preserves_exact_report_and_terminal_outbox(
             vec![phase]
         };
         let mut committed_id = None;
+        let mut committed_bytes = None;
         for point in phases {
             let mut child = spawn(root, point)?;
             let mut message = [0; 64];
@@ -213,7 +216,13 @@ fn response_simulation_process_death_preserves_exact_report_and_terminal_outbox(
             if point == "before-report" {
                 assert!(report.is_none());
             } else {
-                let id = report.ok_or("durably committed report missing")?.1.id;
+                let signed = report.ok_or("durably committed report missing")?.1;
+                let bytes = signed_receipt_bytes(&signed);
+                if let Some(expected) = &committed_bytes {
+                    assert_eq!(&bytes, expected);
+                }
+                committed_bytes = Some(bytes);
+                let id = signed.id;
                 if let Some(expected) = &committed_id {
                     assert_eq!(&id, expected);
                 }
@@ -255,6 +264,9 @@ fn response_simulation_process_death_preserves_exact_report_and_terminal_outbox(
             .ok_or("recovered report missing")?;
         if let Some(expected) = committed_id {
             assert_eq!(report.1.id, expected);
+        }
+        if let Some(expected) = committed_bytes {
+            assert_eq!(signed_receipt_bytes(&report.1), expected);
         }
         super::response_dry_run::assert_dry_run_untouched(&fixture);
     }

@@ -23,8 +23,17 @@ use super::{
     ResponseExecutor, ResponsePlan, ResponsePlanKey, ResponsePlanRecord, ResponseState,
     ScheduledWork, SchedulerWorkKey, SecurityAlertPort, SecurityReceiptSink,
 };
+use chio_core_types::crypto::KeyId;
 
 const DISPATCH_ID_PREFIX: &str = "active_response_dispatch_";
+
+// The plan names the executor by KeyId. The configured authority supplies the key.
+fn matches_executor_subject(
+    encoded: &str,
+    identity: &ActiveResponseExecutorAuthorityIdentity,
+) -> bool {
+    KeyId::from_hex(encoded).is_ok_and(|subject| subject == identity.subject().id())
+}
 
 impl<
         S: ResponseDispatchStore + ?Sized,
@@ -217,12 +226,13 @@ impl<
             || raw.expires_at_unix_ms != raw.response_plan.expires_at_unix_ms
             || raw.authorized_at_unix_ms < raw.response_plan.created_at_unix_ms
             || raw.authorized_at_unix_ms >= raw.response_plan.expires_at_unix_ms
-            || raw
-                .response_plan
-                .operator_capability
-                .executor_subject
-                .as_str()
-                != self.identity.subject().to_hex()
+            || !matches_executor_subject(
+                raw.response_plan
+                    .operator_capability
+                    .executor_subject
+                    .as_str(),
+                &self.identity,
+            )
             || !valid_prefixed_digest_id(raw.dispatch_id.as_str(), DISPATCH_ID_PREFIX)
         {
             return Err(reject("active-response request binding is invalid"));
@@ -785,8 +795,10 @@ impl<
         ) || !matches!(&binding.approval, ResponseDispatchApproval::Automatic)
             || binding.executor_authority_id.as_str() != self.identity.authority_id()
             || binding.executor_authority_generation != self.identity.generation()
-            || response_plan.operator_capability.executor_subject.as_str()
-                != self.identity.subject().to_hex()
+            || !matches_executor_subject(
+                response_plan.operator_capability.executor_subject.as_str(),
+                &self.identity,
+            )
             || !valid_prefixed_digest_id(binding.dispatch_id.as_str(), DISPATCH_ID_PREFIX)
         {
             return Err(reject(
@@ -1011,3 +1023,7 @@ mod expired_resume;
 #[cfg(test)]
 #[path = "executor/cross_binding_tests.rs"]
 mod cross_binding_tests;
+
+#[cfg(test)]
+#[path = "executor/subject_tests.rs"]
+mod subject_tests;

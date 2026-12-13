@@ -1,5 +1,8 @@
 use super::*;
+use crate::security::SecurityReceiptAuthority;
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer, SigningMessage, SigningOutcome};
 use chio_core::PublicKey;
+use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::ports::{LineageFenceMaintenanceRequest, ScheduledWork};
 use chio_security_types::ResponsePlan;
 pub(super) struct DryRunStateSource(pub(super) Arc<SqliteSecurityStateStore>);
@@ -14,9 +17,35 @@ impl chio_security_types::response_simulation::ResponseSimulationSnapshotSource
     }
 }
 
+// Parent and recovery subprocess share this test-only Receipt enrollment.
+// The executor, operator and submitted artifacts supply no receipt authority.
+const DRY_RUN_RECEIPT_SEED: &[u8; 32] = b"chio.cp7.dry-run.receipt.test.v1";
+
+fn enrolled_receipt_authority(backend: Arc<dyn Signer>) -> Arc<SecurityReceiptAuthority> {
+    let pinned = Keypair::from_seed(DRY_RUN_RECEIPT_SEED).public_key();
+    let signer = Arc::new(RoleSigner::new(AuthorityRole::Receipt, backend));
+    Arc::new(
+        SecurityReceiptAuthority::new(signer, pinned)
+            .unwrap_or_else(|error| panic!("receipt enrollment: {error}")),
+    )
+}
+
+pub(super) fn dry_run_receipt_authority() -> Arc<SecurityReceiptAuthority> {
+    enrolled_receipt_authority(Arc::new(Keypair::from_seed(DRY_RUN_RECEIPT_SEED)))
+}
+
+pub(super) fn signed_receipt_bytes(receipt: &ChioReceipt) -> Vec<u8> {
+    let pinned = Keypair::from_seed(DRY_RUN_RECEIPT_SEED).public_key();
+    assert!(receipt
+        .verify_signature(&pinned)
+        .unwrap_or_else(|error| panic!("receipt verification: {error}")));
+    canonical_json_bytes(receipt).unwrap_or_else(|error| panic!("receipt encoding: {error}"))
+}
+
 struct DryRunReceiptFailure {
     inner: Arc<SqliteReceiptStore>,
     after_commit: bool,
+    append_calls: AtomicUsize,
 }
 impl chio_kernel::IndexedSecurityEvidenceStore for DryRunReceiptFailure {
     fn ensure_indexed_security_evidence_ready(&self) -> Result<(), chio_kernel::ReceiptStoreError> {
@@ -33,6 +62,7 @@ impl chio_kernel::IndexedSecurityEvidenceStore for DryRunReceiptFailure {
         id: &OpaqueReceiptRef,
         receipt: &chio_core::receipt::body::ChioReceipt,
     ) -> Result<chio_core::receipt::body::ChioReceipt, chio_kernel::ReceiptStoreError> {
+        self.append_calls.fetch_add(1, Ordering::SeqCst);
         if self.after_commit {
             self.inner.append_indexed_security_evidence(id, receipt)?;
         }
@@ -58,6 +88,7 @@ pub(super) fn dry_run_service(
         Some(after_commit) => Arc::new(DryRunReceiptFailure {
             inner: store,
             after_commit,
+            append_calls: AtomicUsize::new(0),
         }),
         None => store,
     };
@@ -65,7 +96,7 @@ pub(super) fn dry_run_service(
         crate::security::ProductionResponseSimulator::new(
             Arc::new(DryRunStateSource(state)),
             receipts,
-            Arc::new(Ed25519Backend::new(fixture.executor_signer.clone())),
+            dry_run_receipt_authority(),
             Digest32::new([0x91; 32]),
         )
         .unwrap_or_else(|e| panic!("simulation service: {e}")),
@@ -120,10 +151,18 @@ fn response_dry_run_real_automatic_and_governed_authorization_persist_and_restar
             .unwrap_or_else(|| panic!("report missing"));
         assert_eq!(retained, report);
         assert_eq!(signed.id, receipt.id);
+        assert_eq!(
+            signed_receipt_bytes(&signed),
+            signed_receipt_bytes(&receipt)
+        );
         let replay = restarted
             .run(fixture.runtime.kernel.as_ref(), &request)
             .unwrap_or_else(|e| panic!("replay simulation: {e}"));
         assert_eq!(replay.1.id, receipt.id);
+        assert_eq!(
+            signed_receipt_bytes(&replay.1),
+            signed_receipt_bytes(&receipt)
+        );
         assert_dry_run_untouched(&fixture);
     }
 }
@@ -140,24 +179,41 @@ fn response_dry_run_receipt_failures_do_not_create_authority_or_effects() {
             .unwrap_or_else(|e| panic!("simulation request: {e}"));
         let service = dry_run_service(&fixture, Some(after_commit));
         let result = service.run(fixture.runtime.kernel.as_ref(), &request);
+        let error = result
+            .err()
+            .unwrap_or_else(|| panic!("missing receipt accepted"));
+        assert_eq!(error.kind(), PortErrorKind::Unavailable);
+        let native = std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<chio_kernel::ReceiptStoreError>());
+        assert!(
+            matches!(native, Some(chio_kernel::ReceiptStoreError::Unsupported(message)) if message == "injected simulation append failure"),
+            "append failure lost its machine-readable source: {error:?}"
+        );
+        assert_eq!(
+            error.code().as_str(),
+            "urn:chio:error:attest:receipt-store-unavailable"
+        );
+        assert!(!format!("{error} {error:?}").contains("injected"));
+
+        // The failed append cannot succeed through readback. A separate
+        // attempt may consume only the exact original signed evidence.
+        drop(service);
+        let restarted = dry_run_service(&fixture, None);
+        let retained = restarted
+            .load(fixture.plan.response_plan())
+            .unwrap_or_else(|error| panic!("readback after append failure: {error}"));
         if after_commit {
-            assert!(result.is_ok(), "committed report readback: {result:?}");
-        } else {
-            let error = result
-                .err()
-                .unwrap_or_else(|| panic!("missing receipt accepted"));
-            assert_eq!(error.kind(), PortErrorKind::Unavailable);
-            let native = std::error::Error::source(&error)
-                .and_then(|source| source.downcast_ref::<chio_kernel::ReceiptStoreError>());
-            assert!(
-                matches!(native, Some(chio_kernel::ReceiptStoreError::Unsupported(_))),
-                "append failure lost its machine-readable source: {error:?}"
-            );
+            let (report, signed) = retained.unwrap_or_else(|| panic!("committed report missing"));
+            let retry = restarted
+                .run(fixture.runtime.kernel.as_ref(), &request)
+                .unwrap_or_else(|error| panic!("retry committed report: {error}"));
+            assert_eq!(retry.0, report);
             assert_eq!(
-                error.code().as_str(),
-                "urn:chio:error:attest:receipt-store-unavailable"
+                signed_receipt_bytes(&retry.1),
+                signed_receipt_bytes(&signed)
             );
-            assert!(!format!("{error} {error:?}").contains("injected"));
+        } else {
+            assert!(retained.is_none());
         }
         assert_dry_run_untouched(&fixture);
     }
@@ -510,7 +566,7 @@ fn response_dry_run_diagnostic_preserves_integrity_class_after_uncertain_append(
         Arc::new(DiagnosticReadbackFailure {
             reads: std::sync::atomic::AtomicUsize::new(0),
         }),
-        Arc::new(Ed25519Backend::new(fixture.executor_signer.clone())),
+        dry_run_receipt_authority(),
         Digest32::new([0x91; 32]),
     )
     .unwrap_or_else(|error| panic!("service: {error}"));
@@ -585,7 +641,7 @@ fn response_dry_run_diagnostic_retains_readiness_native_and_clock_failures() {
         let error = crate::security::ProductionResponseSimulator::new(
             Arc::new(DryRunStateSource(source)),
             Arc::new(DiagnosticReadinessFailure { clock }),
-            Arc::new(Ed25519Backend::new(fixture.executor_signer.clone())),
+            dry_run_receipt_authority(),
             Digest32::new([0x91; 32]),
         )
         .err()
@@ -618,87 +674,147 @@ fn response_dry_run_diagnostic_retains_readiness_native_and_clock_failures() {
     assert_dry_run_untouched(&fixture);
 }
 
-struct DiagnosticSigningFailure {
-    inner: Ed25519Backend,
-    readiness: bool,
+#[derive(Clone, Copy)]
+enum SigningFault {
+    KeyUnavailable,
+    Refuse,
+    CorruptSignature,
 }
-impl chio_core::SigningBackend for DiagnosticSigningFailure {
+
+struct DiagnosticSigningFailure {
+    key: Keypair,
+    unavailable: AtomicBool,
+    calls: AtomicUsize,
+    fault: SigningFault,
+}
+
+impl Signer for DiagnosticSigningFailure {
     fn public_key(&self) -> chio_core::error::Result<PublicKey> {
-        self.inner.public_key()
-    }
-    fn sign_bytes(
-        &self,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> chio_core::error::Result<chio_core::Signature> {
-        let readiness = chio_core::crypto::SigningWrapper::new(
-            crate::security::SIGNER_READINESS_PROBE_SCHEMA,
-            &chio_core::CanonicalBytes::from_serializable(&serde_json::json!({
-                "probe": "response_simulation",
-                "schema": crate::security::SIGNER_READINESS_PROBE_SCHEMA,
-            }))?,
-        )?;
-        if self.readiness || message.as_bytes() != readiness.as_bytes() {
-            return Err(chio_core::Error::InvalidSignature(
-                "private-signer-detail".into(),
+        if self.unavailable.load(Ordering::SeqCst) {
+            return Err(chio_core::Error::InvalidPublicKey(
+                "private-key-detail".into(),
             ));
         }
-        self.inner.sign_bytes(message)
+        Ok(self.key.public_key())
+    }
+
+    fn sign(&self, message: SigningMessage<'_>) -> chio_core::error::Result<SigningOutcome> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if matches!(self.fault, SigningFault::CorruptSignature) {
+            let mut outcome = self.key.sign(message)?;
+            let mut bytes = outcome.signature.as_bytes().to_vec();
+            bytes[0] ^= 1;
+            outcome.signature = chio_core::Signature::from_bytes(&bytes)?;
+            Ok(outcome)
+        } else {
+            Err(chio_core::Error::InvalidSignature(
+                "private-signer-detail".into(),
+            ))
+        }
     }
 }
 
 #[test]
+fn readiness_check_signs_no_artifact() {
+    assert_signing_failure(SigningFault::KeyUnavailable);
+}
+
+#[test]
 fn response_dry_run_diagnostic_retains_native_signer_failure_before_any_receipt() {
-    for readiness in [false, true] {
-        let fixture = real_adapter_fixture_for_mode(
-            chio_security_types::ResponseExecutionMode::DryRun,
-            false,
-        );
-        let request = fixture
-            .artifacts
-            .clone()
-            .into_simulation_request(fixture.plan.response_plan().clone())
-            .unwrap_or_else(|error| panic!("request: {error}"));
-        let source = Arc::new(
-            SqliteSecurityStateStore::open(&fixture.paths.responses)
-                .unwrap_or_else(|error| panic!("state: {error}")),
-        );
-        let receipts = Arc::new(
+    assert_signing_failure(SigningFault::Refuse);
+}
+
+#[test]
+fn failed_post_sign_self_check_releases_nothing() {
+    assert_signing_failure(SigningFault::CorruptSignature);
+}
+
+fn assert_signing_failure(fault: SigningFault) {
+    let fixture =
+        real_adapter_fixture_for_mode(chio_security_types::ResponseExecutionMode::DryRun, false);
+    let request = fixture
+        .artifacts
+        .clone()
+        .into_simulation_request(fixture.plan.response_plan().clone())
+        .unwrap_or_else(|error| panic!("request: {error}"));
+    let source = Arc::new(
+        SqliteSecurityStateStore::open(&fixture.paths.responses)
+            .unwrap_or_else(|error| panic!("state: {error}")),
+    );
+    let receipts = Arc::new(DryRunReceiptFailure {
+        inner: Arc::new(
             SqliteReceiptStore::open(&fixture.paths.receipts)
                 .unwrap_or_else(|error| panic!("receipts: {error}")),
-        );
-        let result = crate::security::ProductionResponseSimulator::new(
-            Arc::new(DryRunStateSource(source)),
-            receipts.clone(),
-            Arc::new(DiagnosticSigningFailure {
-                inner: Ed25519Backend::new(fixture.executor_signer.clone()),
-                readiness,
-            }),
-            Digest32::new([0x91; 32]),
-        )
-        .and_then(|service| service.run(fixture.runtime.kernel.as_ref(), &request));
-        let error = result
-            .err()
-            .unwrap_or_else(|| panic!("failed signer accepted"));
-        let native = std::error::Error::source(&error)
-            .and_then(|source| source.downcast_ref::<chio_core::Error>());
-        assert!(
-            matches!(native, Some(chio_core::Error::InvalidSignature(_))),
-            "native signing cause lost: {error:?}"
-        );
-        assert_eq!(
-            error.code().as_str(),
-            "urn:chio:error:attest:receipt-signing-failed"
-        );
-        assert!(!format!("{error} {error:?}").contains("private"));
-        let evidence_id = chio_kernel::response_simulation_report::response_simulation_evidence_id(
-            fixture.plan.response_plan(),
-            Digest32::new([0x91; 32]),
-        )
-        .unwrap_or_else(|error| panic!("id: {error}"));
-        assert!(receipts
-            .load_indexed_security_evidence(&evidence_id)
-            .unwrap_or_else(|error| panic!("load: {error}"))
-            .is_none());
-        assert_dry_run_untouched(&fixture);
-    }
+        ),
+        after_commit: false,
+        append_calls: AtomicUsize::new(0),
+    });
+    let backend = Arc::new(DiagnosticSigningFailure {
+        key: Keypair::from_seed(DRY_RUN_RECEIPT_SEED),
+        unavailable: AtomicBool::new(false),
+        calls: AtomicUsize::new(0),
+        fault,
+    });
+    let authority = enrolled_receipt_authority(backend.clone());
+    let service = crate::security::ProductionResponseSimulator::new(
+        Arc::new(DryRunStateSource(source)),
+        receipts.clone(),
+        authority,
+        Digest32::new([0x91; 32]),
+    )
+    .unwrap_or_else(|error| panic!("ready service: {error}"));
+    service
+        .ensure_ready()
+        .unwrap_or_else(|error| panic!("readiness: {error}"));
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+
+    let error = match fault {
+        SigningFault::KeyUnavailable => {
+            backend.unavailable.store(true, Ordering::SeqCst);
+            let error = service
+                .ensure_ready()
+                .err()
+                .unwrap_or_else(|| panic!("unavailable key accepted"));
+            assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+            error
+        }
+        SigningFault::Refuse | SigningFault::CorruptSignature => {
+            let error = service
+                .run(fixture.runtime.kernel.as_ref(), &request)
+                .err()
+                .unwrap_or_else(|| panic!("failed signer accepted"));
+            assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+            error
+        }
+    };
+    assert_eq!(error.kind(), PortErrorKind::Unavailable);
+    let native = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<chio_core::Error>());
+    let preserved = match (fault, native) {
+        (SigningFault::KeyUnavailable, Some(chio_core::Error::InvalidPublicKey(detail))) => {
+            detail == "private-key-detail"
+        }
+        (SigningFault::Refuse, Some(chio_core::Error::InvalidSignature(detail))) => {
+            detail == "private-signer-detail"
+        }
+        (SigningFault::CorruptSignature, Some(chio_core::Error::InvalidSignature(_))) => true,
+        _ => false,
+    };
+    assert!(preserved, "native signing cause lost: {error:?}");
+    assert_eq!(
+        error.code().as_str(),
+        "urn:chio:error:attest:receipt-signing-failed"
+    );
+    assert!(!format!("{error} {error:?}").contains("private"));
+    assert_eq!(receipts.append_calls.load(Ordering::SeqCst), 0);
+    let evidence_id = chio_kernel::response_simulation_report::response_simulation_evidence_id(
+        fixture.plan.response_plan(),
+        Digest32::new([0x91; 32]),
+    )
+    .unwrap_or_else(|error| panic!("id: {error}"));
+    assert!(receipts
+        .load_indexed_security_evidence(&evidence_id)
+        .unwrap_or_else(|error| panic!("load: {error}"))
+        .is_none());
+    assert_dry_run_untouched(&fixture);
 }

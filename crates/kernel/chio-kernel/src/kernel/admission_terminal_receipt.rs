@@ -8,6 +8,9 @@ use crate::security_admission_operation::{
     AdmissionOperationStore,
 };
 
+mod verification;
+use verification::terminal_action;
+
 const TERMINAL_RECEIPT_OUTBOX_SCHEMA: &str = "chio.admission-terminal-receipt.v1";
 const MAX_TERMINAL_RECEIPT_RECOVERY_OPERATIONS_PER_ACTIVATION: usize = 4_096;
 
@@ -122,12 +125,16 @@ impl ChioKernel {
         observed: AdmissionOperation,
         uncertain_error: Option<String>,
     ) -> Result<AdmissionOperation, KernelError> {
-        let exact_action = store
-            .load_cleanup_actions(expected_pending.operation_id())?
-            .into_iter()
-            .find(|action| action.kind() == AdmissionCleanupActionKind::TerminalReceipt)
-            .is_some_and(|action| exact_cleanup_action(&action, expected_action));
-        if same_operation_projection(&observed, expected_pending) && exact_action {
+        let retained = terminal_action(
+            store.load_cleanup_actions(expected_pending.operation_id())?,
+            expected_pending,
+        );
+        if same_operation_projection(&observed, expected_pending)
+            && retained.is_ok_and(|action| {
+                action.state() == AdmissionCleanupActionState::Pending
+                    && exact_cleanup_action(&action, expected_action)
+            })
+        {
             return Ok(observed);
         }
         Err(KernelError::Internal(match uncertain_error {
@@ -223,26 +230,11 @@ impl ChioKernel {
             compensation_pending.coordinator_lease_epoch(),
             compensation_pending.last_error().map(ToOwned::to_owned),
         )?;
-        let mut actions = store
-            .load_cleanup_actions(compensation_pending.operation_id())?
-            .into_iter()
-            .filter(|action| action.kind() == AdmissionCleanupActionKind::TerminalReceipt);
-        let action = actions.next().ok_or_else(|| {
-            KernelError::Internal(format!(
-                "compensation operation {} has no staged signed terminal receipt",
-                compensation_pending.operation_id()
-            ))
-        })?;
-        if actions.next().is_some() {
-            return Err(KernelError::Internal(format!(
-                "compensation operation {} has multiple staged terminal receipts",
-                compensation_pending.operation_id()
-            )));
-        }
-        if action.operation_id() != compensation_pending.operation_id()
-            || action.request_binding_hash() != compensation_pending.request_binding_hash()
-            || action.state() != AdmissionCleanupActionState::Pending
-        {
+        let action = terminal_action(
+            store.load_cleanup_actions(compensation_pending.operation_id())?,
+            compensation_pending,
+        )?;
+        if action.state() != AdmissionCleanupActionState::Pending {
             return Err(KernelError::Internal(
                 "staged compensation receipt changed its action binding".to_string(),
             ));
@@ -269,30 +261,10 @@ impl ChioKernel {
                     .to_string(),
             ));
         }
-        let mut actions = store
-            .load_cleanup_actions(terminal.operation_id())?
-            .into_iter()
-            .filter(|action| action.kind() == AdmissionCleanupActionKind::TerminalReceipt);
-        let action = actions.next().ok_or_else(|| {
-            KernelError::Internal(format!(
-                "compensated operation {} has no exact signed terminal receipt",
-                terminal.operation_id()
-            ))
-        })?;
-        if actions.next().is_some()
-            || action.operation_id() != terminal.operation_id()
-            || action.request_binding_hash() != terminal.request_binding_hash()
-            || !matches!(
-                action.state(),
-                AdmissionCleanupActionState::Pending
-                    | AdmissionCleanupActionState::Claimed
-                    | AdmissionCleanupActionState::Completed
-            )
-        {
-            return Err(KernelError::Internal(
-                "compensated operation changed its terminal receipt action binding".to_string(),
-            ));
-        }
+        let action = terminal_action(
+            store.load_cleanup_actions(terminal.operation_id())?,
+            terminal,
+        )?;
         let payload: TerminalReceiptOutboxPayload =
             chio_core::canonical::UntrustedJsonText::from_wire(
                 (action.payload_json()).as_bytes(),
@@ -309,30 +281,10 @@ impl ChioKernel {
         store: &dyn AdmissionOperationStore,
         terminal: &AdmissionOperation,
     ) -> Result<(), KernelError> {
-        let mut actions = store
-            .load_cleanup_actions(terminal.operation_id())?
-            .into_iter()
-            .filter(|action| action.kind() == AdmissionCleanupActionKind::TerminalReceipt);
-        let action = actions.next().ok_or_else(|| {
-            KernelError::Internal(format!(
-                "terminal operation {} has no exact signed receipt action",
-                terminal.operation_id()
-            ))
-        })?;
-        if actions.next().is_some()
-            || action.operation_id() != terminal.operation_id()
-            || action.request_binding_hash() != terminal.request_binding_hash()
-            || !matches!(
-                action.state(),
-                AdmissionCleanupActionState::Pending
-                    | AdmissionCleanupActionState::Claimed
-                    | AdmissionCleanupActionState::Completed
-            )
-        {
-            return Err(KernelError::Internal(
-                "terminal operation changed its signed receipt action binding".to_string(),
-            ));
-        }
+        let action = terminal_action(
+            store.load_cleanup_actions(terminal.operation_id())?,
+            terminal,
+        )?;
         let payload: TerminalReceiptOutboxPayload =
             chio_core::canonical::UntrustedJsonText::from_wire(
                 (action.payload_json()).as_bytes(),
@@ -522,7 +474,7 @@ impl ChioKernel {
                 )?
             }
         };
-        if !same_terminal_projection(&terminal, expected_terminal) {
+        if !same_operation_projection(&terminal, expected_terminal) {
             return Err(KernelError::Internal(
                 "atomic terminal receipt commit returned a different operation projection"
                     .to_string(),
@@ -539,25 +491,13 @@ impl ChioKernel {
         current: AdmissionOperation,
         uncertain_error: Option<String>,
     ) -> Result<AdmissionOperation, KernelError> {
-        let exact_action = store
-            .load_cleanup_actions(expected.operation_id())?
-            .into_iter()
-            .find(|action| action.kind() == AdmissionCleanupActionKind::TerminalReceipt)
-            .is_some_and(|action| {
-                action.action_id() == expected_action.action_id()
-                    && action.operation_id() == expected_action.operation_id()
-                    && action.request_binding_hash() == expected_action.request_binding_hash()
-                    && action.kind() == expected_action.kind()
-                    && action.payload_json() == expected_action.payload_json()
-                    && action.payload_hash() == expected_action.payload_hash()
-                    && matches!(
-                        action.state(),
-                        AdmissionCleanupActionState::Pending
-                            | AdmissionCleanupActionState::Claimed
-                            | AdmissionCleanupActionState::Completed
-                    )
-            });
-        if same_terminal_projection(&current, expected) && exact_action {
+        let retained = terminal_action(
+            store.load_cleanup_actions(expected.operation_id())?,
+            expected,
+        );
+        if same_operation_projection(&current, expected)
+            && retained.is_ok_and(|action| exact_cleanup_action(&action, expected_action))
+        {
             return Ok(current);
         }
         Err(KernelError::Internal(match uncertain_error {
@@ -658,28 +598,11 @@ impl ChioKernel {
                             "terminal receipt operation {operation_id} belongs to a different coordinator authority"
                         )));
                     }
-                    let mut actions = store
-                        .load_cleanup_actions(&operation_id)?
-                        .into_iter()
-                        .filter(|action| {
-                            action.kind() == AdmissionCleanupActionKind::TerminalReceipt
-                                && action.state() != AdmissionCleanupActionState::Completed
-                        });
-                    let action = actions.next().ok_or_else(|| {
-                        KernelError::Internal(format!(
+                    let action =
+                        terminal_action(store.load_cleanup_actions(&operation_id)?, &operation)?;
+                    if action.state() == AdmissionCleanupActionState::Completed {
+                        return Err(KernelError::Internal(format!(
                             "terminal receipt operation {operation_id} has no pending signed outbox"
-                        ))
-                    })?;
-                    if actions.next().is_some() {
-                        return Err(KernelError::Internal(format!(
-                            "terminal receipt operation {operation_id} has multiple pending signed outboxes"
-                        )));
-                    }
-                    if action.operation_id() != operation.operation_id()
-                        || action.request_binding_hash() != operation.request_binding_hash()
-                    {
-                        return Err(KernelError::Internal(format!(
-                            "terminal receipt outbox for operation {operation_id} changed its immutable binding"
                         )));
                     }
                     let payload: TerminalReceiptOutboxPayload =
@@ -969,15 +892,6 @@ fn receipt_metadata_last_error_matches(receipt: &ChioReceipt, expected: Option<&
         (Some(serde_json::Value::String(actual)), Some(expected)) => actual == expected,
         _ => false,
     }
-}
-
-fn same_terminal_projection(actual: &AdmissionOperation, expected: &AdmissionOperation) -> bool {
-    actual.has_same_prepared_binding(expected)
-        && actual.state() == expected.state()
-        && actual.dispatch_state() == expected.dispatch_state()
-        && actual.coordinator_lease_epoch() == expected.coordinator_lease_epoch()
-        && actual.version() == expected.version()
-        && actual.last_error() == expected.last_error()
 }
 
 fn same_operation_projection(actual: &AdmissionOperation, expected: &AdmissionOperation) -> bool {

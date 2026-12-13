@@ -1,4 +1,5 @@
-use chio_core::{receipt::body::ChioReceipt, SigningBackend};
+use super::SecurityReceiptAuthority;
+use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::response_simulation_report::{
     response_simulation_evidence_id, verify_response_simulation_receipt, ResponseSimulationReport,
 };
@@ -191,7 +192,7 @@ impl ResponseSimulationSnapshotSource for SqliteResponseSimulationSource {
 pub struct ProductionResponseSimulator {
     snapshots: Arc<dyn ResponseSimulationSnapshotSource>,
     receipts: Arc<dyn IndexedSecurityEvidenceStore>,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<SecurityReceiptAuthority>,
     configuration_digest: Digest32,
 }
 
@@ -201,13 +202,14 @@ impl ProductionResponseSimulator {
     }
 
     pub fn signing_identity(&self) -> Result<chio_core::PublicKey, chio_core::Error> {
-        self.signer.public_key()
+        self.signer.check_ready()?;
+        Ok(self.signer.pinned().clone())
     }
 
     pub fn new(
         snapshots: Arc<dyn ResponseSimulationSnapshotSource>,
         receipts: Arc<dyn IndexedSecurityEvidenceStore>,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<SecurityReceiptAuthority>,
         configuration_digest: Digest32,
     ) -> PortResult<Self> {
         if configuration_digest.is_zero() {
@@ -231,14 +233,11 @@ impl ProductionResponseSimulator {
                 record_simulation_failure("store_readiness", &error);
                 error
             })?;
-        super::sign_signer_readiness_probe(self.signer.as_ref(), "response_simulation").map_err(
-            |error| {
-                let error = signing_error(error);
-                record_simulation_failure("signer_readiness", &error);
-                error
-            },
-        )?;
-        Ok(())
+        self.signer.check_ready().map_err(|error| {
+            let error = signing_error(error);
+            record_simulation_failure("signer_readiness", &error);
+            error
+        })
     }
 
     /// Exact immutable readback remains valid after plan expiry or restart.
@@ -266,10 +265,7 @@ impl ProductionResponseSimulator {
         let report = verify_response_simulation_receipt(
             &receipt,
             &id,
-            &self
-                .signer
-                .public_key()
-                .map_err(|_| registered_port_error(PortError::unavailable()))?,
+            self.signer.pinned(),
             self.configuration_digest,
         )
         .map_err(registered_port_error)?;
@@ -313,70 +309,107 @@ impl ProductionResponseSimulator {
             snapshot,
             evaluation,
         };
-        let receipt = ChioReceipt::sign_with_backend(
-            report
-                .receipt_body(
-                    self.signer
-                        .public_key()
-                        .map_err(|_| PortError::unavailable())?,
-                )
-                .map_err(registered_port_error)?,
-            self.signer.as_ref(),
-        )
-        .map_err(|error| {
+        let id = report.evidence_id().map_err(registered_port_error)?;
+        let body = report
+            .receipt_body(self.signer.pinned().clone())
+            .map_err(registered_port_error)?;
+        let receipt = self.signer.sign_system_receipt(body).map_err(|error| {
             let error = signing_error(error);
             record_simulation_failure("sign", &error);
             error
         })?;
-        // Recheck real authority after capture and signing, before recording a
-        // fresh successful evaluation. This cannot reserve or consume tokens.
-        kernel
-            .verify_active_response_simulation(request)
-            .map_err(super::event_consumer::map_active_response_kernel_error)?;
-        let id = report.evidence_id().map_err(registered_port_error)?;
-        let persisted = match self
-            .receipts
-            .append_indexed_security_evidence(&id, &receipt)
-        {
-            Ok(persisted) => persisted,
-            Err(append_error) => {
-                let append_error = receipt_store_error(append_error);
-                record_simulation_failure("append", &append_error);
-                return match self.load(plan) {
-                    Ok(Some(retained)) => Ok(retained),
-                    Ok(None) => Err(append_error),
-                    Err(readback_error) => {
-                        let code = chio_errors::_generated::error_codes::lookup_error_code(
-                            readback_error.code().as_str(),
-                        )
-                        .map_or_else(|| port_rule(readback_error.kind()), |spec| spec.urn);
-                        Err(PortError::with_source(
-                            readback_error.kind(),
-                            code,
-                            ResponseSimulationReconciliationError {
-                                append_error,
-                                readback_error,
-                            },
-                        ))
-                    }
-                };
-            }
-        };
-        let verified = verify_response_simulation_receipt(
-            &persisted,
+        let signed_report = verify_response_simulation_receipt(
+            &receipt,
             &id,
-            &self
-                .signer
-                .public_key()
-                .map_err(|_| registered_port_error(PortError::unavailable()))?,
+            self.signer.pinned(),
             self.configuration_digest,
         )
         .map_err(registered_port_error)?;
-        if verified != report {
+        if signed_report != report {
             return Err(registered_port_error(PortError::integrity_failure()));
         }
-        Ok((verified, persisted))
+        let signed = signed_evidence_bytes(&receipt)?;
+
+        // Recheck the same authorization after capture and signing. The trusted
+        // observation time may advance, but the signed decision must still apply.
+        let current = kernel
+            .verify_active_response_simulation(request)
+            .map_err(super::event_consumer::map_active_response_kernel_error)?;
+        if current.bindings() != authorization.bindings()
+            || current.policy_decision_hash() != authorization.policy_decision_hash()
+            || current.approval_set_hash() != authorization.approval_set_hash()
+        {
+            return Err(registered_port_error(PortError::integrity_failure()));
+        }
+        let append = self
+            .receipts
+            .append_indexed_security_evidence(&id, &receipt);
+        reconcile_append(&signed, append, self.load(plan))
     }
+}
+
+fn reconcile_append(
+    signed: &[u8],
+    append: Result<ChioReceipt, chio_kernel::ReceiptStoreError>,
+    readback: PortResult<Option<(ResponseSimulationReport, ChioReceipt)>>,
+) -> PortResult<(ResponseSimulationReport, ChioReceipt)> {
+    // A store may deduplicate on unsigned content. Require the exact signed
+    // submission both in its reply and under the durable logical index.
+    let readback = readback.and_then(|retained| {
+        if let Some((_, stored)) = &retained {
+            require_signed_evidence(signed, stored)?;
+        }
+        Ok(retained)
+    });
+    match append {
+        Ok(persisted) => {
+            require_signed_evidence(signed, &persisted)?;
+            readback?.ok_or_else(|| registered_port_error(PortError::integrity_failure()))
+        }
+        Err(error) => {
+            let append_error = receipt_store_error(error);
+            // Readback is diagnostic for this attempt. Only a separate retry
+            // can return the committed evidence through the historical path.
+            let operation = match &readback {
+                Ok(Some(_)) => "append_failed_exact_readback",
+                Ok(None) => "append_failed_absent_readback",
+                Err(_) => "append_failed_invalid_readback",
+            };
+            record_simulation_failure(operation, &append_error);
+            let Err(readback_error) = readback else {
+                return Err(append_error);
+            };
+            let code = chio_errors::_generated::error_codes::lookup_error_code(
+                readback_error.code().as_str(),
+            )
+            .map_or_else(|| port_rule(readback_error.kind()), |spec| spec.urn);
+            Err(PortError::with_source(
+                readback_error.kind(),
+                code,
+                ResponseSimulationReconciliationError {
+                    append_error,
+                    readback_error,
+                },
+            ))
+        }
+    }
+}
+
+fn signed_evidence_bytes(receipt: &ChioReceipt) -> PortResult<Vec<u8>> {
+    chio_core::canonical_json_bytes(receipt).map_err(|error| {
+        PortError::with_source(
+            PortErrorKind::IntegrityFailure,
+            RECEIPT_VERIFICATION_FAILED,
+            error,
+        )
+    })
+}
+
+fn require_signed_evidence(expected: &[u8], receipt: &ChioReceipt) -> PortResult<()> {
+    if signed_evidence_bytes(receipt)? != expected {
+        return Err(registered_port_error(PortError::integrity_failure()));
+    }
+    Ok(())
 }
 
 /// Selected explicitly by the deployment host; there is no inferred default.
@@ -478,3 +511,6 @@ mod diagnostic_classification_tests {
 
 #[cfg(test)]
 mod production_effects_tests;
+
+#[cfg(test)]
+mod signed_evidence_tests;

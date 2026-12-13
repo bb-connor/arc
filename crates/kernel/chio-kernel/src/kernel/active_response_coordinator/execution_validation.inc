@@ -420,12 +420,13 @@ pub(super) fn verify_active_response_completion_receipt(
     evidence: &ActiveResponseExecutionEvidence,
 ) -> Result<ActiveDefenseReceiptBody, KernelError> {
     let receipt = evidence.completion_receipt();
-    if &receipt.kernel_key != request.executor_subject() {
+    let executor = request.executor_subject();
+    if receipt.signer != executor.id() {
         return Err(active_response_internal(
             "active-response completion receipt signer is not the executor",
         ));
     }
-    let signature_valid = receipt.verify_integrity_embedded_key().map_err(|error| {
+    let signature_valid = receipt.verify_signature(executor).map_err(|error| {
         active_response_internal(format!(
             "active-response completion receipt signature failed: {error}"
         ))
@@ -494,8 +495,7 @@ pub(super) fn verify_active_response_completion_receipt(
         || receipt.trust_level != TrustLevel::Verified
         || !receipt.actor_chain.is_empty()
         || !receipt.evidence.is_empty()
-        || receipt.bbs_projection_version.is_some()
-        || receipt.bbs_signature.is_some()
+        || receipt.subject.is_some()
         || metadata != &expected_metadata
         || receipt.timestamp != active_body.header().occurred_at_unix_ms / 1_000
         || receipt.tenant_id.as_deref() != Some(active_body.header().tenant_id.as_str())
@@ -517,6 +517,7 @@ pub(super) fn validate_active_response_terminal_executor_receipt(
     operation: &AdmissionOperation,
     anchor: &ActiveResponseOperationAnchor,
     receipt: &ChioReceipt,
+    executor: &ActiveResponseExecutorAuthorityIdentity,
 ) -> Result<(), KernelError> {
     if operation.kind() != AdmissionOperationKind::GovernedActiveResponse
         || operation.state() != AdmissionOperationState::Completed
@@ -526,27 +527,24 @@ pub(super) fn validate_active_response_terminal_executor_receipt(
             "executor receipt validation requires a completed governed operation",
         ));
     }
-    let executor_identity = ActiveResponseExecutorAuthorityIdentity::new(
-        receipt.kernel_key.clone(),
-        anchor.executor_authority_generation,
-    )
-    .map_err(|error| {
-        active_response_internal(format!(
-            "active-response terminal executor identity is invalid: {error}"
-        ))
-    })?;
-    if executor_identity.authority_id() != anchor.executor_authority_id.as_str()
-        || executor_identity.authority_id() != operation.coordinator_authority_id()
+    // The receipt supplies only a key ID. Neither it nor the durable
+    // projection can select the executor verification key.
+    if executor.generation() != anchor.executor_authority_generation
+        || executor.authority_id() != anchor.executor_authority_id.as_str()
+        || executor.authority_id() != operation.coordinator_authority_id()
+        || receipt.signer != executor.subject().id()
     {
         return Err(active_response_internal(
             "active-response terminal executor signer is not the anchored executor authority",
         ));
     }
-    let signature_valid = receipt.verify_integrity_embedded_key().map_err(|error| {
-        active_response_internal(format!(
-            "active-response terminal executor signature failed: {error}"
-        ))
-    })?;
+    let signature_valid = receipt
+        .verify_signature(executor.subject())
+        .map_err(|error| {
+            active_response_internal(format!(
+                "active-response terminal executor signature failed: {error}"
+            ))
+        })?;
     let metadata = receipt.metadata.as_ref().ok_or_else(|| {
         active_response_internal("active-response terminal executor metadata is missing")
     })?;
@@ -677,8 +675,7 @@ pub(super) fn validate_active_response_terminal_executor_receipt(
         || receipt.trust_level != TrustLevel::Verified
         || !receipt.actor_chain.is_empty()
         || !receipt.evidence.is_empty()
-        || receipt.bbs_projection_version.is_some()
-        || receipt.bbs_signature.is_some()
+        || receipt.subject.is_some()
         || metadata != &expected_metadata
         || receipt.timestamp != active_body.header().occurred_at_unix_ms / 1_000
         || receipt.tenant_id.as_deref() != Some(active_body.header().tenant_id.as_str())

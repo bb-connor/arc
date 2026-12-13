@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use chio_control_plane::security::{
     AlertDispatchReport, AlertOutboxConfig, AttestedCorrelationWriter,
-    NativeActiveResponseFindingAuthority, NativeSecurityReceiptSink, SqliteSiemOutbox,
+    NativeActiveResponseFindingAuthority, NativeSecurityReceiptSink, SecurityReceiptAuthority,
+    SqliteSiemOutbox,
 };
-use chio_core::crypto::{Ed25519Backend, Keypair};
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::kinds::ToolOrigin;
 use chio_core::receipt::metadata::ActorRef;
@@ -32,6 +33,28 @@ use serde_json::json;
 use tempfile::TempDir;
 
 const OCCURRED_AT_UNIX_MS: u64 = 1_700_000_000_123;
+
+struct ReceiptFixture {
+    pinned: PublicKey,
+    signer: Arc<RoleSigner>,
+    authority: Arc<SecurityReceiptAuthority>,
+}
+
+impl ReceiptFixture {
+    fn new(seed: u8) -> Self {
+        // Select the trusted key before the sink signs or looks up any records.
+        let key = Arc::new(Keypair::from_seed(&[seed; 32]));
+        let pinned = key.public_key();
+        let signer = Arc::new(RoleSigner::new(AuthorityRole::Receipt, key));
+        let authority = SecurityReceiptAuthority::new(Arc::clone(&signer), pinned.clone())
+            .unwrap_or_else(|error| panic!("receipt authority: {error}"));
+        Self {
+            pinned,
+            signer,
+            authority: Arc::new(authority),
+        }
+    }
+}
 
 fn digest(byte: u8) -> Digest32 {
     Digest32::new([byte; 32])
@@ -175,6 +198,28 @@ impl IndexedSecurityEvidenceStore for FixedIndexedEvidenceStore {
 }
 
 #[test]
+fn native_sink_requires_indexed_readback_after_a_successful_append_reply() {
+    // This store acknowledges the exact signed bytes but never retains them.
+    let store = Arc::new(FixedIndexedEvidenceStore {
+        load: FixedIndexedLoad::Missing,
+        append_attempts: AtomicUsize::new(0),
+    });
+    let receipts = ReceiptFixture::new(87);
+    let sink = NativeSecurityReceiptSink::new(store.clone(), receipts.authority);
+    let request = receipt_request(&native_body());
+    let error = rejection(
+        sink.sign_and_append(&request),
+        "a successful reply alone cannot establish durable evidence",
+    );
+    assert_eq!(error.kind(), PortErrorKind::IntegrityFailure);
+    assert_eq!(store.append_attempts.load(Ordering::SeqCst), 1);
+    assert!(sink
+        .load_exact(&request.evidence_id)
+        .unwrap_or_else(|error| panic!("check unretained evidence: {error}"))
+        .is_none());
+}
+
+#[test]
 fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("receipts.sqlite");
@@ -182,9 +227,10 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
         SqliteReceiptStore::open(&database_path)
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
+    let receipts = ReceiptFixture::new(85);
     let sink = NativeSecurityReceiptSink::new(
         Arc::clone(&store) as Arc<dyn IndexedSecurityEvidenceStore>,
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[77_u8; 32]))),
+        Arc::clone(&receipts.authority),
     );
     sink.ensure_receipts_ready()
         .unwrap_or_else(|error| panic!("receipt readiness: {error}"));
@@ -244,7 +290,7 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
     let signed: ChioReceipt = serde_json::from_str(&raw_json)
         .unwrap_or_else(|error| panic!("decode signed receipt: {error}"));
     assert!(signed
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipts.pinned)
         .unwrap_or_else(|error| panic!("verify signed receipt: {error}")));
     assert_eq!(signed.tenant_id.as_deref(), Some("tenant-native"));
     assert_eq!(
@@ -378,10 +424,10 @@ fn indexed_evidence_rejects_conflicting_logical_mapping() {
         SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = Keypair::from_seed(&[79_u8; 32]);
+    let receipts = ReceiptFixture::new(79);
     let sink = NativeSecurityReceiptSink::new(
         store.clone() as Arc<dyn IndexedSecurityEvidenceStore>,
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     );
     let body = native_body();
     let request = receipt_request(&body);
@@ -397,7 +443,7 @@ fn indexed_evidence_rejects_conflicting_logical_mapping() {
         actor_id: "different-internal-actor".to_string(),
         actor_kind: Some("system".to_string()),
     });
-    let conflicting = ChioReceipt::sign(conflicting_body, &signer)
+    let conflicting = ChioReceipt::sign(conflicting_body, receipts.signer.as_ref())
         .unwrap_or_else(|error| panic!("sign conflicting receipt: {error}"));
     let error = rejection(
         store.append_indexed_security_evidence(&request.evidence_id, &conflicting),
@@ -421,10 +467,10 @@ fn native_finding_authority_loads_only_trusted_indexed_correlated_findings() {
         SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = Keypair::from_seed(&[80_u8; 32]);
+    let receipts = ReceiptFixture::new(80);
     let sink = NativeSecurityReceiptSink::new(
         store.clone() as Arc<dyn IndexedSecurityEvidenceStore>,
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     );
     let body = correlated_finding_body();
     let request = receipt_request(&body);
@@ -433,7 +479,7 @@ fn native_finding_authority_loads_only_trusted_indexed_correlated_findings() {
 
     let authority = NativeActiveResponseFindingAuthority::new(
         store.clone() as Arc<dyn IndexedSecurityEvidenceStore>,
-        vec![signer.public_key()],
+        vec![receipts.pinned.clone()],
     )
     .unwrap_or_else(|error| panic!("finding authority: {error}"));
     authority
@@ -465,9 +511,31 @@ fn native_finding_authority_loads_only_trusted_indexed_correlated_findings() {
         .load_correlated_finding(&wrong_kind_request.evidence_id)
         .is_err());
 
+    // A second Receipt signer cannot adopt an existing evidence ID on retry.
+    let unrelated = ReceiptFixture::new(86);
+    assert_ne!(unrelated.pinned.id(), receipts.pinned.id());
+    let other_sink = NativeSecurityReceiptSink::new(
+        store.clone() as Arc<dyn IndexedSecurityEvidenceStore>,
+        Arc::clone(&unrelated.authority),
+    );
+    let original = sink
+        .load_exact(&request.evidence_id)
+        .unwrap_or_else(|error| panic!("original finding: {error}"))
+        .unwrap_or_else(|| panic!("original finding missing"));
+    let error = rejection(
+        other_sink.sign_and_append(&request),
+        "retry must use the enrolled receipt key",
+    );
+    assert_eq!(error.kind(), PortErrorKind::IntegrityFailure);
+    let after = sink
+        .load_exact(&request.evidence_id)
+        .unwrap_or_else(|error| panic!("finding after wrong-key retry: {error}"))
+        .unwrap_or_else(|| panic!("finding missing after wrong-key retry"));
+    assert_eq!(after, original);
+
     let untrusted = NativeActiveResponseFindingAuthority::new(
         store as Arc<dyn IndexedSecurityEvidenceStore>,
-        vec![Keypair::generate().public_key()],
+        vec![unrelated.pinned],
     )
     .unwrap_or_else(|error| panic!("untrusted authority: {error}"));
     assert!(untrusted
@@ -479,7 +547,7 @@ fn native_finding_authority_loads_only_trusted_indexed_correlated_findings() {
 fn native_finding_authority_restarts_from_the_durable_index_without_a_caller_body() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("restart-findings.sqlite");
-    let signer = Keypair::from_seed(&[79_u8; 32]);
+    let receipts = ReceiptFixture::new(79);
     let evidence_id = {
         let store = Arc::new(
             SqliteReceiptStore::open(&database_path)
@@ -487,7 +555,7 @@ fn native_finding_authority_restarts_from_the_durable_index_without_a_caller_bod
         );
         let sink = NativeSecurityReceiptSink::new(
             store as Arc<dyn IndexedSecurityEvidenceStore>,
-            Arc::new(Ed25519Backend::new(signer.clone())),
+            Arc::clone(&receipts.authority),
         );
         let request = receipt_request(&correlated_finding_body());
         sink.sign_and_append(&request)
@@ -501,7 +569,7 @@ fn native_finding_authority_restarts_from_the_durable_index_without_a_caller_bod
     );
     let authority = NativeActiveResponseFindingAuthority::new(
         reopened as Arc<dyn IndexedSecurityEvidenceStore>,
-        vec![signer.public_key()],
+        vec![receipts.pinned.clone()],
     )
     .unwrap_or_else(|error| panic!("restarted finding authority: {error}"));
     let reloaded = authority
@@ -569,14 +637,14 @@ fn detector_health_evidence_is_signed_persisted_and_append_failure_propagates() 
         SqliteReceiptStore::open(&database_path)
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = Keypair::from_seed(&[84_u8; 32]);
+    let receipts = ReceiptFixture::new(84);
     let indexed_store = store.clone() as Arc<dyn IndexedSecurityEvidenceStore>;
     let sink = Arc::new(NativeSecurityReceiptSink::new(
         Arc::clone(&indexed_store),
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     ));
     let authority = Arc::new(
-        NativeActiveResponseFindingAuthority::new(indexed_store, vec![signer.public_key()])
+        NativeActiveResponseFindingAuthority::new(indexed_store, vec![receipts.pinned.clone()])
             .unwrap_or_else(|error| panic!("finding authority: {error}")),
     );
     let writer = AttestedCorrelationWriter::new(
@@ -612,9 +680,9 @@ fn detector_health_evidence_is_signed_persisted_and_append_failure_propagates() 
     let receipt: ChioReceipt = serde_json::from_str(&raw_json)
         .unwrap_or_else(|error| panic!("decode detector health receipt: {error}"));
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipts.pinned)
         .unwrap_or_else(|error| panic!("verify detector health receipt: {error}")));
-    assert_eq!(receipt.kernel_key, signer.public_key());
+    assert_eq!(receipt.signer, receipts.pinned.id());
     let body: ActiveDefenseReceiptBody = serde_json::from_value(
         receipt
             .metadata
@@ -652,11 +720,14 @@ fn detector_health_evidence_is_signed_persisted_and_append_failure_propagates() 
     let failing_indexed_store = Arc::clone(&failing_store) as Arc<dyn IndexedSecurityEvidenceStore>;
     let failing_sink = Arc::new(NativeSecurityReceiptSink::new(
         Arc::clone(&failing_indexed_store),
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     ));
     let failing_authority = Arc::new(
-        NativeActiveResponseFindingAuthority::new(failing_indexed_store, vec![signer.public_key()])
-            .unwrap_or_else(|error| panic!("failing finding authority: {error}")),
+        NativeActiveResponseFindingAuthority::new(
+            failing_indexed_store,
+            vec![receipts.pinned.clone()],
+        )
+        .unwrap_or_else(|error| panic!("failing finding authority: {error}")),
     );
     let failing_writer = AttestedCorrelationWriter::new(
         failing_sink,
@@ -683,14 +754,14 @@ fn attested_correlation_writer_publishes_only_read_back_authoritative_evidence()
         SqliteReceiptStore::open(&database_path)
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = Keypair::from_seed(&[82_u8; 32]);
+    let receipts = ReceiptFixture::new(82);
     let indexed_store = store.clone() as Arc<dyn IndexedSecurityEvidenceStore>;
     let sink = Arc::new(NativeSecurityReceiptSink::new(
         Arc::clone(&indexed_store),
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     ));
     let authority = Arc::new(
-        NativeActiveResponseFindingAuthority::new(indexed_store, vec![signer.public_key()])
+        NativeActiveResponseFindingAuthority::new(indexed_store, vec![receipts.pinned.clone()])
             .unwrap_or_else(|error| panic!("finding authority: {error}")),
     );
     let finding = correlated_finding();
@@ -746,7 +817,7 @@ fn attested_correlation_writer_publishes_only_read_back_authoritative_evidence()
         .unwrap_or_else(|error| panic!("load indexed finding: {error}"))
         .unwrap_or_else(|| panic!("indexed finding is missing"));
     assert!(persisted
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipts.pinned)
         .unwrap_or_else(|error| panic!("verify finding signature: {error}")));
 }
 
@@ -758,14 +829,14 @@ fn attested_correlation_writer_fails_closed_before_append_without_exact_policy_h
         SqliteReceiptStore::open(&database_path)
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = Keypair::from_seed(&[83_u8; 32]);
+    let receipts = ReceiptFixture::new(83);
     let indexed_store = store.clone() as Arc<dyn IndexedSecurityEvidenceStore>;
     let sink = Arc::new(NativeSecurityReceiptSink::new(
         Arc::clone(&indexed_store),
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     ));
     let authority = Arc::new(
-        NativeActiveResponseFindingAuthority::new(indexed_store, vec![signer.public_key()])
+        NativeActiveResponseFindingAuthority::new(indexed_store, vec![receipts.pinned.clone()])
             .unwrap_or_else(|error| panic!("finding authority: {error}")),
     );
     let writer = AttestedCorrelationWriter::new(sink, authority, BTreeMap::new());
@@ -799,10 +870,10 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
         SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = Keypair::from_seed(&[81_u8; 32]);
+    let receipts = ReceiptFixture::new(81);
     let sink = NativeSecurityReceiptSink::new(
         store.clone() as Arc<dyn IndexedSecurityEvidenceStore>,
-        Arc::new(Ed25519Backend::new(signer.clone())),
+        Arc::clone(&receipts.authority),
     );
     let body = correlated_finding_body();
     let request = receipt_request(&body);
@@ -819,7 +890,7 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
                 load: FixedIndexedLoad::Receipt(Box::new(receipt)),
                 append_attempts: AtomicUsize::new(0),
             }) as Arc<dyn IndexedSecurityEvidenceStore>,
-            vec![signer.public_key()],
+            vec![receipts.pinned.clone()],
         )
         .unwrap_or_else(|error| panic!("fixed finding authority: {error}"))
     };
@@ -841,8 +912,15 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
             "active_defense_body".to_string(),
             json!({"malformed": true}),
         );
-    let malformed = ChioReceipt::sign(malformed_body, &signer)
+    let malformed = ChioReceipt::sign(malformed_body, receipts.signer.as_ref())
         .unwrap_or_else(|error| panic!("sign malformed body receipt: {error}"));
+    // Keep the original body and ID intact. Only the signature is from
+    // another statement signed by the same enrolled key.
+    let mut substituted = persisted.clone();
+    substituted.signature = malformed.signature.clone();
+    assert!(authority_for(substituted)
+        .load_correlated_finding(&request.evidence_id)
+        .is_err());
     assert!(authority_for(malformed)
         .load_correlated_finding(&request.evidence_id)
         .is_err());
@@ -850,7 +928,7 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
     let mut external_origin_body = persisted.body();
     external_origin_body.id.clear();
     external_origin_body.tool_origin = ToolOrigin::HostExecutedProviderReported;
-    let external_origin = ChioReceipt::sign(external_origin_body, &signer)
+    let external_origin = ChioReceipt::sign(external_origin_body, receipts.signer.as_ref())
         .unwrap_or_else(|error| panic!("sign external-origin receipt: {error}"));
     assert!(authority_for(external_origin)
         .load_correlated_finding(&request.evidence_id)
@@ -867,7 +945,7 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
             load: FixedIndexedLoad::Missing,
             append_attempts: AtomicUsize::new(0),
         }) as Arc<dyn IndexedSecurityEvidenceStore>,
-        vec![signer.public_key()],
+        vec![receipts.pinned.clone()],
     )
     .unwrap_or_else(|error| panic!("missing authority: {error}"));
     assert!(missing
@@ -880,7 +958,7 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
             load: FixedIndexedLoad::Outage,
             append_attempts: AtomicUsize::new(0),
         }) as Arc<dyn IndexedSecurityEvidenceStore>,
-        vec![signer.public_key()],
+        vec![receipts.pinned.clone()],
     )
     .unwrap_or_else(|error| panic!("outage authority: {error}"));
     assert!(outage.ensure_ready().is_err());
@@ -896,9 +974,10 @@ fn native_sink_rejects_every_claim_that_disagrees_with_the_closed_body() {
         SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
+    let receipts = ReceiptFixture::new(78);
     let sink = NativeSecurityReceiptSink::new(
         store as Arc<dyn IndexedSecurityEvidenceStore>,
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[78_u8; 32]))),
+        Arc::clone(&receipts.authority),
     );
     let body = native_body();
     let base = receipt_request(&body);
