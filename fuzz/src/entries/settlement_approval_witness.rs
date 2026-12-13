@@ -56,11 +56,12 @@ fn exercise(data: &[u8]) -> bool {
         expected_subject: &subject.public_key().id(),
         keys: &keys,
     };
+    let approval_signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(approver));
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "fuzz-settlement-approval".into(),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: *pins.expected_approver,
+            subject: *pins.expected_subject,
             governed_intent_hash: intent_hash,
             request_id: "fuzz-settlement-request".into(),
             threshold_proposal_hash: None,
@@ -68,7 +69,7 @@ fn exercise(data: &[u8]) -> bool {
             expires_at: 120,
             decision: GovernedApprovalDecision::Approved,
         },
-        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
+        &approval_signer,
     )
     .unwrap_or_else(|error| panic!("fixed approval signer: {error}"));
     let clock = Arc::new(FixedClock::new(100));
@@ -134,19 +135,26 @@ fn exercise(data: &[u8]) -> bool {
         assert!(prepared.pay_to.eq_ignore_ascii_case(&binding.payee_address));
         assert_eq!(prepared.accepted_tokens, tokens);
         assert!(binding.token_contract.is_none());
-        let replayed = build_x402_payment_requirements(
-            &dispatch,
-            verify(&token)
-                .unwrap_or_else(|error| panic!("verification does not consume replay: {error}")),
-            "https://facilitator.example/x402",
-            "https://tool.example/v1/run",
-            tokens,
-            X402SettlementMode::PrepaidAuthorization,
-        );
-        assert!(
-            matches!(replayed, Err(SettlementError::Verification(reason))
+        let resigned = GovernedApprovalToken::sign(token.body(), &approval_signer)
+            .unwrap_or_else(|error| panic!("re-signing a valid approval: {error}"));
+        assert_eq!(resigned.body(), token.body());
+        assert_ne!(resigned.signature, token.signature);
+        for repeated in [&token, &resigned] {
+            let replayed = build_x402_payment_requirements(
+                &dispatch,
+                verify(repeated).unwrap_or_else(|error| {
+                    panic!("verification does not consume replay: {error}")
+                }),
+                "https://facilitator.example/x402",
+                "https://tool.example/v1/run",
+                tokens.clone(),
+                X402SettlementMode::PrepaidAuthorization,
+            );
+            assert!(
+                matches!(replayed, Err(SettlementError::Verification(reason))
             if reason == "settlement approval already consumed")
-        );
+            );
+        }
         let circle = evaluate_circle_nanopayment(
             &dispatch,
             verify(&token)

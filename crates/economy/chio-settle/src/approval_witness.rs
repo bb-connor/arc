@@ -3,12 +3,10 @@ use std::sync::Arc;
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedTransactionIntent,
-    GOVERNED_APPROVAL_TOKEN_SCHEMA,
 };
-use chio_core::crypto::{
-    ensure_schema_role, verify_wrapped, AuthorityRole, KeyId, RoleKeyResolver,
-};
-use chio_security_types::clock::{AuthorityDeadline, Clock, UnixMillis};
+use chio_core::crypto::{AuthorityRole, KeyId, RoleKeyResolver};
+use chio_core::Error as CoreError;
+use chio_security_types::clock::{AuthorityDeadline, Clock, ClockError, UnixMillis};
 
 use crate::{ApprovalBinding, SettlementError};
 
@@ -79,36 +77,50 @@ pub fn verify_governed_approval(
     clock: Arc<dyn Clock>,
     replay: Arc<dyn ApprovalReplayStore>,
 ) -> Result<VerifiedApproval, SettlementError> {
-    if token.approver.id() != *pins.expected_approver {
+    if token.approver != *pins.expected_approver {
         return Err(refused("settlement approval approver mismatch"));
     }
-    if token.subject.id() != *pins.expected_subject {
+    if token.subject != *pins.expected_subject {
         return Err(refused("settlement approval subject mismatch"));
     }
-    let role = AuthorityRole::Subject;
-    ensure_schema_role(GOVERNED_APPROVAL_TOKEN_SCHEMA, role)
-        .map_err(|_| refused("settlement approval role mismatch"))?;
-    // Key equality compares IDs. Check the bytes of each carried key too.
-    let resolve = |expected: &KeyId, carried: &[u8]| {
-        pins.keys
-            .resolve(role, expected)
-            .filter(|key| key.id() == *expected && key.as_bytes().as_slice() == carried)
-    };
-    let approver = resolve(pins.expected_approver, token.approver.as_bytes())
-        .ok_or_else(|| refused("settlement approval approver not trusted"))?;
-    resolve(pins.expected_subject, token.subject.as_bytes())
-        .ok_or_else(|| refused("settlement approval subject not trusted"))?;
-    match verify_wrapped(
-        &approver,
-        GOVERNED_APPROVAL_TOKEN_SCHEMA,
-        &token.body(),
-        &token.signature,
+    // One vote cannot prove a quorum. This lane has no retained requirement
+    // or independently pinned policy authority with which to verify a proposal.
+    if token.threshold_proposal_hash.is_some() {
+        return Err(refused("settlement requires a standalone approval"));
+    }
+    let observed = clock.read().map_err(clock_error)?;
+    match token.verify_signature_at(
+        pins.expected_approver,
+        observed.unix_millis().as_secs(),
+        pins.keys,
     ) {
-        Ok(()) => {}
-        Err(chio_core::Error::SignatureRejected) => {
-            return Err(refused("settlement approval signature invalid"));
+        Ok(true) => {}
+        Ok(false) => return Err(refused("settlement approval signature invalid")),
+        Err(CoreError::SignerKeyMismatch | CoreError::UnresolvedSigner { .. }) => {
+            return Err(refused("settlement approval approver not trusted"));
         }
+        Err(CoreError::RoleRefusedSchema { .. }) => {
+            return Err(refused("settlement approval role mismatch"));
+        }
+        Err(CoreError::CapabilityNotYetValid { .. } | CoreError::CapabilityExpired { .. })
+            if token.issued_at >= token.expires_at =>
+        {
+            return Err(clock_error(ClockError::InvalidWindow));
+        }
+        Err(CoreError::CapabilityNotYetValid { .. }) => {
+            return Err(clock_error(ClockError::NotYetValid))
+        }
+        Err(CoreError::CapabilityExpired { .. }) => return Err(clock_error(ClockError::Expired)),
         Err(_) => return Err(refused("settlement approval signature malformed")),
+    }
+    // The token authenticates the approver. Independently require enrollment
+    // of the holder named by the caller's original settlement context.
+    if pins
+        .keys
+        .resolve(AuthorityRole::Subject, pins.expected_subject)
+        .is_none_or(|key| key.id() != *pins.expected_subject)
+    {
+        return Err(refused("settlement approval subject not trusted"));
     }
     if token.decision != GovernedApprovalDecision::Approved {
         return Err(refused("settlement approval decision denied"));
@@ -125,7 +137,7 @@ pub fn verify_governed_approval(
     let lifetime = token
         .expires_at
         .checked_sub(token.issued_at)
-        .ok_or_else(|| clock_error(chio_security_types::clock::ClockError::InvalidWindow))?;
+        .ok_or_else(|| clock_error(ClockError::InvalidWindow))?;
     if lifetime > MAX_APPROVAL_TTL_SECONDS {
         return Err(refused("settlement approval lifetime exceeds 3600 seconds"));
     }
@@ -133,7 +145,7 @@ pub fn verify_governed_approval(
     let deadline = AuthorityDeadline::new(
         UnixMillis::from_secs(token.issued_at).map_err(clock_error)?,
         expires_at,
-        clock.read().map_err(clock_error)?,
+        observed,
     )
     .map_err(clock_error)?;
     let value = intent
@@ -217,7 +229,7 @@ fn refused(reason: &str) -> SettlementError {
     SettlementError::Verification(reason.to_string())
 }
 
-fn clock_error(error: chio_security_types::clock::ClockError) -> SettlementError {
+fn clock_error(error: ClockError) -> SettlementError {
     refused(error.code())
 }
 
@@ -280,8 +292,8 @@ mod tests {
         fn body(&self) -> GovernedApprovalTokenBody {
             GovernedApprovalTokenBody {
                 id: "approval-token".into(),
-                approver: self.approver.public_key().test_unwrap(),
-                subject: self.subject.public_key(),
+                approver: self.approver.public_key().test_unwrap().id(),
+                subject: self.subject.public_key().id(),
                 governed_intent_hash: self.intent.binding_hash().test_unwrap(),
                 request_id: REQUEST.into(),
                 threshold_proposal_hash: None,
@@ -305,6 +317,16 @@ mod tests {
             intent: &GovernedTransactionIntent,
             keys: &dyn RoleKeyResolver,
         ) -> Result<VerifiedApproval, SettlementError> {
+            self.verify_for(token, intent, keys, REQUEST)
+        }
+
+        fn verify_for(
+            &self,
+            token: &GovernedApprovalToken,
+            intent: &GovernedTransactionIntent,
+            keys: &dyn RoleKeyResolver,
+            request: &str,
+        ) -> Result<VerifiedApproval, SettlementError> {
             let pins = ApprovalWitnessPins {
                 expected_approver: &self.approver.public_key().test_unwrap().id(),
                 expected_subject: &self.subject.public_key().id(),
@@ -314,7 +336,7 @@ mod tests {
                 token,
                 intent,
                 &pins,
-                REQUEST,
+                request,
                 Arc::new(FixedClock::new(100)),
                 self.replay.clone(),
             )
@@ -342,14 +364,14 @@ mod tests {
         ])
         .test_unwrap();
         let mut body = f.body();
-        body.approver = other.public_key().test_unwrap();
+        body.approver = other.public_key().test_unwrap().id();
         let token = GovernedApprovalToken::sign(body, &other).test_unwrap();
         assert_refused(
             f.verify(&token, &f.intent, &keys),
             "settlement approval approver mismatch",
         );
         let mut body = f.body();
-        body.subject = other.public_key().test_unwrap();
+        body.subject = other.public_key().test_unwrap().id();
         let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
         assert_refused(
             f.verify(&token, &f.intent, &keys),
@@ -408,6 +430,10 @@ mod tests {
         let second = GovernedApprovalToken::sign(first.body(), &f.approver).test_unwrap();
         assert_eq!(first.body(), second.body());
         assert_ne!(first.signature, second.signature);
+        assert_eq!(
+            first.artifact_digest().test_unwrap(),
+            second.artifact_digest().test_unwrap()
+        );
         let original = f.verify(&first, &f.intent, &keys).test_unwrap();
         let repeated = f.verify(&second, &f.intent, &keys).test_unwrap();
         original.consume().test_unwrap();
@@ -419,5 +445,164 @@ mod tests {
         let third = GovernedApprovalToken::sign(renamed, &f.approver).test_unwrap();
         let repeated = f.verify(&third, &f.intent, &keys).test_unwrap();
         assert_refused(repeated.consume(), "settlement approval already consumed");
+    }
+
+    #[test]
+    fn standalone_approval_refuses_a_valid_threshold_vote_without_consuming() {
+        use chio_core::capability::governance::{
+            verify_approvals, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
+            THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+        };
+        use chio_core::capability::threshold_approval::{
+            ThresholdApprovalRequirement, ThresholdApproverIdentity,
+        };
+
+        let f = Fixture::new();
+        let policy = RoleSigner::new(
+            AuthorityRole::Capability,
+            Arc::new(Keypair::from_seed(&[76; 32])),
+        );
+        let policy_key = policy.public_key().test_unwrap();
+        let policy_id = policy_key.id();
+        let approver = f.approver.public_key().test_unwrap();
+        let keys = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, policy_key),
+            (AuthorityRole::Subject, approver.clone()),
+            (AuthorityRole::Subject, f.subject.public_key()),
+        ])
+        .test_unwrap();
+        let requirement = ThresholdApprovalRequirement::new(
+            "ab".repeat(32),
+            1,
+            vec![ThresholdApproverIdentity {
+                identifier: "reviewer".into(),
+                public_key: approver,
+            }],
+            "approval-directory".into(),
+            120,
+        )
+        .test_unwrap();
+        let proposal = ThresholdApprovalProposal::sign(
+            ThresholdApprovalProposalBody {
+                schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
+                proposal_id: "approval-proposal".into(),
+                request_id: REQUEST.into(),
+                governed_intent_hash: f.intent.binding_hash().test_unwrap(),
+                subject: f.subject.public_key().id(),
+                authorizing_capability_digest: "cd".repeat(32),
+                policy_hash: requirement.policy_hash().into(),
+                threshold: requirement.required(),
+                eligible_set_digest: requirement.eligible_set_digest().into(),
+                proposal_created_at: 90,
+                proposal_deadline: 210,
+                policy_authority: policy_id,
+            },
+            &policy,
+        )
+        .test_unwrap();
+        let mut body = f.body();
+        body.threshold_proposal_hash = Some(proposal.proposal_hash().test_unwrap());
+        let vote = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
+        let verified = verify_approvals(
+            std::slice::from_ref(&vote),
+            &proposal,
+            &requirement,
+            &policy_id,
+            &keys,
+        )
+        .test_unwrap();
+        assert_eq!(verified.approver_count(), 1);
+        // Even a vote that meets its own policy is not a standalone grant.
+        assert_refused(
+            f.verify(&vote, &f.intent, &keys),
+            "settlement requires a standalone approval",
+        );
+        let single = GovernedApprovalToken::sign(f.body(), &f.approver).test_unwrap();
+        f.verify(&single, &f.intent, &keys)
+            .test_unwrap()
+            .consume()
+            .test_unwrap();
+    }
+
+    #[test]
+    fn approval_wire_requires_key_ids_for_both_parties() {
+        let f = Fixture::new();
+        let keys = f.keys(AuthorityRole::Subject, AuthorityRole::Subject);
+        let original = GovernedApprovalToken::sign(f.body(), &f.approver).test_unwrap();
+        let wire = serde_json::to_value(&original).test_unwrap();
+        for (field, key) in [
+            ("approver", f.approver.public_key().test_unwrap()),
+            ("subject", f.subject.public_key()),
+        ] {
+            let id = key.id().to_hex();
+            assert_eq!(
+                wire.get(field).and_then(serde_json::Value::as_str),
+                Some(id.as_str())
+            );
+            let mut invalid = wire.clone();
+            *invalid.get_mut(field).test_unwrap() = serde_json::Value::String(key.to_text());
+            assert!(serde_json::from_value::<GovernedApprovalToken>(invalid).is_err());
+        }
+        let parsed: GovernedApprovalToken = serde_json::from_value(wire).test_unwrap();
+        assert_eq!(parsed, original);
+        f.verify(&parsed, &f.intent, &keys)
+            .test_unwrap()
+            .consume()
+            .test_unwrap();
+    }
+
+    #[test]
+    fn approval_verification_checks_the_trusted_half_open_window() {
+        let f = Fixture::new();
+        let keys = f.keys(AuthorityRole::Subject, AuthorityRole::Subject);
+        for (issued_at, expires_at, expected) in [
+            (101, 200, ClockError::NotYetValid),
+            (90, 100, ClockError::Expired),
+            (100, 100, ClockError::InvalidWindow),
+        ] {
+            let body = GovernedApprovalTokenBody {
+                issued_at,
+                expires_at,
+                ..f.body()
+            };
+            let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
+            assert_refused(f.verify(&token, &f.intent, &keys), expected.code());
+        }
+        let body = GovernedApprovalTokenBody {
+            issued_at: 100,
+            expires_at: 101,
+            ..f.body()
+        };
+        let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
+        f.verify(&token, &f.intent, &keys)
+            .test_unwrap()
+            .consume()
+            .test_unwrap();
+    }
+
+    #[test]
+    fn approval_replay_distinguishes_changes_to_either_request_or_intent() {
+        let f = Fixture::new();
+        let keys = f.keys(AuthorityRole::Subject, AuthorityRole::Subject);
+        let mut other = f.intent.clone();
+        other.purpose = "different approved purpose".into();
+        for (request, intent) in [
+            (REQUEST, &f.intent),
+            ("other-request", &f.intent),
+            (REQUEST, &other),
+        ] {
+            let body = GovernedApprovalTokenBody {
+                request_id: request.into(),
+                governed_intent_hash: intent.binding_hash().test_unwrap(),
+                ..f.body()
+            };
+            let token = GovernedApprovalToken::sign(body, &f.approver).test_unwrap();
+            f.verify_for(&token, intent, &keys, request)
+                .test_unwrap()
+                .consume()
+                .test_unwrap();
+            let repeated = f.verify_for(&token, intent, &keys, request).test_unwrap();
+            assert_refused(repeated.consume(), "settlement approval already consumed");
+        }
     }
 }

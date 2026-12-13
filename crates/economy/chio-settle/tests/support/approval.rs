@@ -43,8 +43,8 @@ pub fn witness(binding: &ApprovalBinding) -> VerifiedApproval {
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-binding-token".to_string(),
-            approver: approver.public_key(),
-            subject: subject.public_key(),
+            approver: approver.public_key().id(),
+            subject: subject.public_key().id(),
             governed_intent_hash: intent.binding_hash().test_unwrap(),
             request_id: "approval-binding-request".to_string(),
             threshold_proposal_hash: None,

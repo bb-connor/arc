@@ -109,8 +109,8 @@ impl Fixture {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "settlement-approval".to_string(),
-                approver: self.approver.public_key(),
-                subject: self.subject.public_key(),
+                approver: self.approver.public_key().id(),
+                subject: self.subject.public_key().id(),
                 governed_intent_hash: intent.binding_hash().test_unwrap(),
                 request_id: "settlement-request".to_string(),
                 threshold_proposal_hash: None,
@@ -243,11 +243,14 @@ fn a_valid_signature_from_an_untrusted_approver_is_refused() {
     let intent = f.intent();
     let other = Keypair::from_seed(&[73; 32]);
     let mut body = f.token(&intent).body();
-    body.approver = other.public_key();
-    let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(other.clone()));
+    let alternate_id = other.public_key().id();
+    let alternate_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, other.public_key())]).test_unwrap();
+    body.approver = alternate_id;
+    let signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(other));
     let token = GovernedApprovalToken::sign(body, &signer).test_unwrap();
     assert!(token
-        .verify_signature_at(&other.public_key(), 100)
+        .verify_signature_at(&alternate_id, 100, &alternate_keys)
         .test_unwrap());
     verification_refused(
         f.verify(&token, &intent),
@@ -263,7 +266,7 @@ fn signed_subject_and_request_bindings_are_enforced() {
         let intent = f.intent();
         let mut body = f.token(&intent).body();
         let reason = if field == "subject" {
-            body.subject = Keypair::from_seed(&[74; 32]).public_key();
+            body.subject = Keypair::from_seed(&[74; 32]).public_key().id();
             "settlement approval subject mismatch"
         } else {
             body.request_id.push('x');
@@ -271,7 +274,7 @@ fn signed_subject_and_request_bindings_are_enforced() {
         };
         let token = GovernedApprovalToken::sign(body, &f.approver_signer()).test_unwrap();
         assert!(token
-            .verify_signature_at(&f.approver.public_key(), 100)
+            .verify_signature_at(&f.approver.public_key().id(), 100, &f.keys)
             .test_unwrap());
         verification_refused(f.verify(&token, &intent), reason);
         f.x402(f.witness()).test_unwrap();
@@ -516,13 +519,13 @@ fn approval_pin_mismatches_precede_both_lookups() {
     };
     let original = f.token(&intent);
     let mut altered = original.clone();
-    altered.approver = Keypair::from_seed(&[73; 32]).public_key();
+    altered.approver = Keypair::from_seed(&[73; 32]).public_key().id();
     verification_refused(
         f.verify_with(&altered, &intent, &probe),
         "settlement approval approver mismatch",
     );
     let mut altered = original.clone();
-    altered.subject = Keypair::from_seed(&[74; 32]).public_key();
+    altered.subject = Keypair::from_seed(&[74; 32]).public_key().id();
     verification_refused(
         f.verify_with(&altered, &intent, &probe),
         "settlement approval subject mismatch",
