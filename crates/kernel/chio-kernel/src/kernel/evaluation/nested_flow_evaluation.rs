@@ -1744,16 +1744,7 @@ impl ChioKernel {
             },
         ) {
             Ok(obligation) => obligation,
-            Err(refusal) => {
-                return self.refuse_unarmed_dispatch(
-                    *refusal,
-                    request,
-                    (snapshot, &verified),
-                    now,
-                    matched_grant_index,
-                    budget_lease_acquired,
-                );
-            }
+            Err(refusal) => return Err(refusal.into_error()),
         };
         let nested_interaction_observed = std::sync::atomic::AtomicBool::new(false);
         let dispatch_is_durable = obligation.admission().is_some();

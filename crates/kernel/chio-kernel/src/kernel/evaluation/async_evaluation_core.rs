@@ -2146,16 +2146,7 @@ impl ChioKernel {
             },
         ) {
             Ok(obligation) => obligation,
-            Err(refusal) => {
-                return self.refuse_unarmed_dispatch(
-                    *refusal,
-                    request,
-                    (snapshot, &initial),
-                    now,
-                    matched_grant_index,
-                    budget_lease_acquired,
-                );
-            }
+            Err(refusal) => return Err(refusal.into_error()),
         };
         let dispatch = self.dispatch_resolved_server_within_budget(
             server,

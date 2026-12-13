@@ -51,11 +51,25 @@ pub(in crate::kernel) struct PostEffectInputs<'a> {
     pub prepared: PreparedPostEffect,
 }
 
-/// Refusal before marking dispatch. The caller still owns every resource
-/// needed for the same pre-dispatch cleanup as a preparation failure.
+/// Dispatch never started. The input values failed their original binding,
+/// so none of them may address a release, reversal, refund or signed denial.
 pub(in crate::kernel) struct EntryRefusal<'a> {
-    pub inputs: PostEffectInputs<'a>,
-    pub error: KernelError,
+    inputs: PostEffectInputs<'a>,
+    error: KernelError,
+}
+
+impl EntryRefusal<'_> {
+    pub(in crate::kernel) fn into_error(self) -> KernelError {
+        // Each evaluator has already retained the owned replay credentials.
+        // Leave economic resources for reconciliation against original evidence.
+        // A committed operation must resume through its own durable saga.
+        if let Some(admission) = self.inputs.admission.as_ref() {
+            return KernelError::DurableOutcomePending {
+                operation_id: admission.operation_id().to_owned(),
+            };
+        }
+        self.error
+    }
 }
 
 struct ObligationParts<'a> {

@@ -69,11 +69,7 @@ struct OriginalEconomics {
 }
 
 impl OriginalEconomics {
-    fn capture(
-        kernel: &ChioKernel,
-        budget: &PreExecutionBudgetMutation,
-        payment: Option<&PaymentAuthorization>,
-    ) -> Result<Self, KernelError> {
+    fn mutation_digest(budget: &PreExecutionBudgetMutation) -> Result<String, KernelError> {
         let kind = match budget {
             PreExecutionBudgetMutation::None => "none",
             PreExecutionBudgetMutation::Invocation { .. } => "invocation",
@@ -84,6 +80,18 @@ impl OriginalEconomics {
             (
                 charge.grant_index,
                 &charge.budget_hold_id,
+                charge.cleanup_custody,
+                charge
+                    .authorize_metadata
+                    .authority
+                    .as_ref()
+                    .map(|authority| {
+                        (
+                            &authority.authority_id,
+                            &authority.lease_id,
+                            authority.lease_epoch,
+                        )
+                    }),
                 &charge.authorize_metadata.event_id,
                 charge.authorize_metadata.budget_commit_index,
                 charge.cost_charged,
@@ -92,9 +100,21 @@ impl OriginalEconomics {
                 charge.new_committed_cost_units,
             )
         });
-        let mutation = chio_core::canonical_json_bytes(&(kind, hold))
+        let invocation = match budget {
+            PreExecutionBudgetMutation::Invocation { grant_index } => Some(*grant_index),
+            _ => None,
+        };
+        chio_core::canonical_json_bytes(&(kind, invocation, hold))
             .map(|bytes| chio_core::crypto::sha256_hex(&bytes))
-            .map_err(|_| RecoveryBinding::mismatch())?;
+            .map_err(|_| RecoveryBinding::mismatch())
+    }
+
+    fn capture(
+        kernel: &ChioKernel,
+        budget: &PreExecutionBudgetMutation,
+        payment: Option<&PaymentAuthorization>,
+    ) -> Result<Self, KernelError> {
+        let mutation = Self::mutation_digest(budget)?;
         let budget = budget
             .charge_result()
             .map(|charge| {
@@ -393,5 +413,73 @@ impl CancellationAuthorities {
             .map_err(|error| {
                 KernelError::ReceiptSigningFailed(format!("post-effect cancellation: {error:?}"))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::budget_store::{
+        BudgetAuthorityProfile, BudgetCommitMetadata, BudgetEventAuthority, BudgetGuaranteeLevel,
+        BudgetHoldCleanupCustody, BudgetMeteringProfile,
+    };
+    use crate::kernel::BudgetChargeResult;
+
+    #[test]
+    fn invocation_hold_binds_cleanup_custody_and_full_lease_even_without_a_charge() {
+        let authority = BudgetEventAuthority {
+            authority_id: "budget".into(),
+            lease_id: "lease".into(),
+            lease_epoch: 7,
+        };
+        let digest = |custody, authority| {
+            let mutation = PreExecutionBudgetMutation::InvocationHold(BudgetChargeResult {
+                cleanup_custody: custody,
+                grant_index: 1,
+                cost_charged: 0,
+                currency: "USD".into(),
+                budget_total: None,
+                new_committed_cost_units: 0,
+                budget_hold_id: "invocation-only".into(),
+                authorize_metadata: BudgetCommitMetadata {
+                    authority,
+                    guarantee_level: BudgetGuaranteeLevel::SingleNodeAtomic,
+                    budget_profile: BudgetAuthorityProfile::AuthoritativeHoldEvent,
+                    metering_profile: BudgetMeteringProfile::MaxCostPreauthorizeThenReconcileActual,
+                    budget_commit_index: Some(11),
+                    event_id: Some("authorize".into()),
+                    recorded_at_unix_seconds: Some(29),
+                },
+                invocation_capture: None,
+            });
+            assert!(mutation.charge_result().is_none());
+            OriginalEconomics::mutation_digest(&mutation).expect("hold digest")
+        };
+        let fresh = BudgetHoldCleanupCustody::Fresh;
+        let expected = digest(fresh, Some(authority.clone()));
+        assert_eq!(expected, digest(fresh, Some(authority.clone())));
+        for custody in [
+            BudgetHoldCleanupCustody::Replayed,
+            BudgetHoldCleanupCustody::Unknown,
+        ] {
+            assert_ne!(expected, digest(custody, Some(authority.clone())));
+        }
+        assert_ne!(expected, digest(fresh, None));
+        for replacement in [
+            BudgetEventAuthority {
+                authority_id: "other".into(),
+                ..authority.clone()
+            },
+            BudgetEventAuthority {
+                lease_id: "another".into(),
+                ..authority.clone()
+            },
+            BudgetEventAuthority {
+                lease_epoch: 8,
+                ..authority
+            },
+        ] {
+            assert_ne!(expected, digest(fresh, Some(replacement)));
+        }
     }
 }
