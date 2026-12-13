@@ -535,52 +535,6 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &["spec/vectors/recovery/v1/semantic-contracts.json"],
     },
     Step {
-        name: "frost sealed round-two vectors",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-federation-authority",
-            "--lib",
-            "--",
-            "--ignored",
-            "--exact",
-            "frost_ceremony::sealing::tests::regenerate_sealed_vectors",
-        ]),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-federation-authority",
-            "--lib",
-            "frost_ceremony::sealing::tests",
-        ]),
-        owns: &[
-            "crates/trust/chio-federation-authority/tests/fixtures/frost-round2-sealed-v1.json",
-        ],
-    },
-    Step {
-        name: "frost published fixtures",
-        regenerate: cargo(&[
-            "test",
-            "-p",
-            "chio-federation",
-            "--test",
-            "frost_vectors",
-            "--",
-            "--ignored",
-            "--exact",
-            "regenerate_published_frost_fixtures",
-        ]),
-        check: cargo(&[
-            "test",
-            "-p",
-            "chio-federation",
-            "--test",
-            "frost_vectors",
-            "published_frost_fixtures_are_current_and_verify",
-        ]),
-        owns: &["spec/schemas/chio-frost/v1/fixtures/**"],
-    },
-    Step {
         name: "fiscal published fixtures",
         regenerate: cargo(&[
             "test",
@@ -610,7 +564,6 @@ pub(crate) const STEPS: &[Step] = &[
             "fuzz/corpus/capability_receipt/binding-*.json",
             "fuzz/corpus/capability_receipt/minimal-receipts.ndjson",
             "fuzz/corpus/capability_receipt/tenant-receipt.json",
-            "fuzz/corpus/frost_round2_envelope/**",
             "fuzz/corpus/fuzz_merkle_checkpoint/minimal-receipts.ndjson",
         ],
     },
@@ -1438,6 +1391,34 @@ mod tests {
             STEPS.last().map(|step| step.regenerate),
             Some(Invocation::Internal(InternalGenerator::FreezeVectors))
         );
+    }
+
+    #[test]
+    fn vector_seed_generation_and_check_cover_the_same_active_paths() {
+        let projection = Invocation::Internal(InternalGenerator::VectorSeeds);
+        let steps: Vec<_> = STEPS
+            .iter()
+            .filter(|step| step.regenerate == projection || step.check == projection)
+            .collect();
+        let [step] = steps.as_slice() else {
+            panic!("expected one vector projection step");
+        };
+        assert_eq!(step.regenerate, projection);
+        assert_eq!(step.check, projection);
+        for path in [
+            "docs/demo/fixtures/allow-receipt.json",
+            "fuzz/corpus/capability_receipt/binding-allow_receipt.json",
+            "fuzz/corpus/capability_receipt/binding-valid_delegated_capability.json",
+            "fuzz/corpus/capability_receipt/minimal-receipts.ndjson",
+            "fuzz/corpus/capability_receipt/tenant-receipt.json",
+            "fuzz/corpus/fuzz_merkle_checkpoint/minimal-receipts.ndjson",
+        ] {
+            assert_eq!(
+                owners(path),
+                vec![format!("step `{}`", step.name)],
+                "{path}"
+            );
+        }
     }
 
     #[test]
