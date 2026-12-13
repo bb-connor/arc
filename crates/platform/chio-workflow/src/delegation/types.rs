@@ -1,8 +1,7 @@
 use super::{DelegationError as Error, Result};
 use chio_core::{
     canonical_json_bytes,
-    crypto::{sha256_hex, verify_wrapped_bytes, Keypair, PublicKey, Signature},
-    CanonicalBytes,
+    crypto::{sha256_hex, KeyId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -88,7 +87,8 @@ impl Acceptance {
 #[serde(deny_unknown_fields)]
 pub struct WorkContract {
     pub effects: BTreeSet<Effect>,
-    /// Explicit owner-approved observer identifiers, including each holder and receiver key.
+    /// Owner-approved observer identifiers. Key-valued entries use canonical
+    /// KeyId text. Other identifiers never supply verification keys.
     pub readers: BTreeSet<String>,
     pub max_units: u64,
     pub currency: String,
@@ -117,13 +117,24 @@ impl WorkContract {
         }
         for reader in &self.readers {
             identifier(reader)?;
+            // Reserve hex key IDs and their prefixed spellings. Other observer
+            // identifiers retain their ordinary case-sensitive string identity.
+            let candidate = reader
+                .strip_prefix("0x")
+                .or_else(|| reader.strip_prefix("0X"))
+                .unwrap_or(reader);
+            if candidate.len() == 64 && candidate.bytes().all(|b| b.is_ascii_hexdigit()) {
+                KeyId::from_hex(reader).map_err(|_| Error::Invalid("reader key id".into()))?;
+            }
         }
         self.acceptance.validate()?;
         canonical(self)?;
         Ok(())
     }
 
-    pub(crate) fn permits_child(&self, child: &Self) -> Result<()> {
+    /// Check contract attenuation only. No allocation or execution is authorized.
+    pub fn permits_child(&self, child: &Self) -> Result<()> {
+        self.validate()?;
         child.validate()?;
         if !child.effects.is_subset(&self.effects)
             || !child.readers.is_subset(&self.readers)
@@ -142,11 +153,11 @@ impl WorkContract {
 #[serde(deny_unknown_fields)]
 pub struct WorkSlot {
     pub id: String,
-    pub holder: PublicKey,
+    pub holder: KeyId,
     pub contract: WorkContract,
 }
 impl WorkSlot {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         identifier(&self.id)?;
         self.contract.validate()?;
         if !self.contract.readers.contains(&self.holder.to_hex()) {
@@ -154,232 +165,6 @@ impl WorkSlot {
         }
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Subdivision {
-    pub parent_id: String,
-    /// Commits the allocator namespace and complete immutable root/parent slots.
-    pub parent_allocation_hash: String,
-    pub child: WorkSlot,
-}
-
-/// Receiver-signed offer priced on accepted output: a result rejected by the
-/// bound predicate earns no charge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkOffer {
-    pub slot_id: String,
-    pub allocation_hash: String,
-    /// Includes holder, bounds and acceptance terms, not just a reusable name.
-    pub contract_hash: String,
-    pub receiver: PublicKey,
-    pub effect: Effect,
-    pub arguments_hash: String,
-    pub price_units: u64,
-    pub expires_at: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Selection {
-    pub offer: Signed<WorkOffer>,
-    pub request_id: String,
-    pub capability_hash: String,
-    /// Compare-and-swap version. Replaying an older selection cannot undo a replacement.
-    pub expected_revision: u64,
-}
-
-mod sealed {
-    pub trait Body {
-        const DOMAIN: &'static str;
-    }
-}
-impl sealed::Body for Subdivision {
-    const DOMAIN: &'static str = "chio.work-subdivision.v1";
-}
-impl sealed::Body for WorkOffer {
-    const DOMAIN: &'static str = "chio.work-offer.v1";
-}
-impl sealed::Body for Selection {
-    const DOMAIN: &'static str = "chio.work-selection.v1";
-}
-
-/// Portable evidence from an explicitly trusted resource allocator. It does
-/// not assert that funds were escrowed or grant authority at a receiver.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DispatchPermit {
-    pub root_id: String,
-    pub allocation_hash: String,
-    pub slot: WorkSlot,
-    pub selection: Signed<Selection>,
-    pub issued_at: u64,
-}
-impl sealed::Body for DispatchPermit {
-    const DOMAIN: &'static str = "chio.work-dispatch-permit.v1";
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Signed<T> {
-    pub body: T,
-    pub signer: PublicKey,
-    pub signature: Signature,
-}
-impl<T: Serialize + sealed::Body> Signed<T> {
-    pub fn sign(body: T, key: &Keypair) -> Result<Self> {
-        let signer = key.public_key();
-        let signature = key
-            .sign_wrapped(T::DOMAIN, &signing_body::<T>(&body, &signer)?)
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        Ok(Self {
-            body,
-            signer,
-            signature,
-        })
-    }
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<()> {
-        if verify_wrapped_bytes(
-            &self.signer,
-            T::DOMAIN,
-            &signing_body::<T>(&self.body, &self.signer)?,
-            &self.signature,
-        )
-        .is_err()
-        {
-            return Err(Error::Signature);
-        }
-        Ok(())
-    }
-}
-#[derive(Serialize)]
-struct SignedBody<'a, T> {
-    body: &'a T,
-    signer: &'a PublicKey,
-}
-
-/// Canonical `{"body": body, "signer": signer}`; the wrapper binds it to the
-/// body type's schema id.
-fn signing_body<T: Serialize + sealed::Body>(
-    body: &T,
-    signer: &PublicKey,
-) -> Result<CanonicalBytes> {
-    let canonical = CanonicalBytes::from_serializable(&SignedBody { body, signer })
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    if canonical.len() > MAX_ENVELOPE_BYTES {
-        return invalid("envelope byte limit");
-    }
-    Ok(canonical)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DispatchBinding {
-    pub slot_id: String,
-    pub receiver: PublicKey,
-    pub subject: PublicKey,
-    pub request_id: String,
-    pub capability_hash: String,
-    pub arguments_hash: String,
-    pub effect: Effect,
-    pub max_units: u64,
-    pub currency: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct Admission {
-    pub slot: WorkSlot,
-    pub selection: Signed<Selection>,
-}
-
-/// Check locally, without the issuer database. Issuer keys are trusted operator
-/// configuration; never accept a key merely because it arrived in a permit.
-pub fn verify_dispatch_permit(
-    permit: &Signed<DispatchPermit>,
-    binding: &DispatchBinding,
-    now: u64,
-    accepted_issuers: &[PublicKey],
-) -> Result<Admission> {
-    permit.verify_integrity_embedded_key()?;
-    if !accepted_issuers.contains(&permit.signer) {
-        return Err(Error::Authority);
-    }
-    let body = &permit.body;
-    body.slot.validate()?;
-    identifier(&body.root_id)?;
-    if body.issued_at == 0 || body.issued_at > now {
-        return invalid("permit issuance time");
-    }
-    let selection = &body.selection;
-    selection.verify_integrity_embedded_key()?;
-    selection.body.offer.verify_integrity_embedded_key()?;
-    let offer = &selection.body.offer.body;
-    hash(&body.allocation_hash)?;
-    if offer.allocation_hash != body.allocation_hash {
-        return Err(Error::Conflict);
-    }
-    if selection.signer != body.slot.holder
-        || selection.body.offer.signer != offer.receiver
-        || !body
-            .slot
-            .contract
-            .readers
-            .contains(&offer.receiver.to_hex())
-    {
-        return Err(Error::Authority);
-    }
-    if offer.slot_id != body.slot.id || binding.slot_id != body.slot.id {
-        return Err(Error::Conflict);
-    }
-    if offer.contract_hash != binding_digest(&body.slot)? {
-        return Err(Error::Conflict);
-    }
-    if offer.expires_at > body.slot.contract.expires_at
-        || offer.price_units > body.slot.contract.max_units
-        || !body.slot.contract.effects.contains(&offer.effect)
-    {
-        return Err(Error::Bounds);
-    }
-    validate_dispatch(&body.slot, selection, binding, now)?;
-    Ok(Admission {
-        slot: body.slot.clone(),
-        selection: selection.clone(),
-    })
-}
-
-pub(crate) fn validate_dispatch(
-    slot: &WorkSlot,
-    selection: &Signed<Selection>,
-    binding: &DispatchBinding,
-    now: u64,
-) -> Result<()> {
-    let offer = &selection.body.offer.body;
-    live(slot.contract.expires_at, now)?;
-    live(offer.expires_at, now)?;
-    if binding.subject != slot.holder || binding.receiver != offer.receiver {
-        return Err(Error::Authority);
-    }
-    if binding.request_id != selection.body.request_id
-        || binding.capability_hash != selection.body.capability_hash
-        || binding.arguments_hash != offer.arguments_hash
-        || binding.effect != offer.effect
-    {
-        return Err(Error::Conflict);
-    }
-    if binding.currency != slot.contract.currency || binding.max_units > offer.price_units {
-        return Err(Error::Bounds);
-    }
-    Ok(())
-}
-
-/// Excludes the evidence envelope to avoid a circular commitment. The slot and
-/// exact payload are signed; capability and request identity are also bound.
-pub fn work_input_digest(slot_id: &str, payload: &Value) -> Result<String> {
-    binding_digest(&(slot_id, payload))
 }
 
 /// Domain-separated digest of an exact native capability or request payload.
