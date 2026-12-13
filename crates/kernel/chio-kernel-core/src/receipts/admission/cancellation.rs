@@ -525,9 +525,8 @@ impl<'key, 'request, Attempt> NativeCancellationReturnSigner<'key, 'request, Att
             || runtime.contains_key(FAULT)
             || runtime.contains_key(UNKNOWN)
             || runtime.contains_key(DISPOSITION)
-            || runtime
-                .get("evaluation_started_at")
-                .is_some_and(|value| value.as_u64() != Some(binding.started_at_ms))
+            || runtime.get("evaluation_started_at").and_then(Value::as_u64)
+                != Some(binding.started_at_ms)
         {
             return Err(ReceiptSigningError::AdmissionMismatch);
         }

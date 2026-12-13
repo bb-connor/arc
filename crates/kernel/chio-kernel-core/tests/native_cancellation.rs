@@ -684,3 +684,444 @@ fn cancellation_never_interchanges_a_hold_and_a_confirmed_prepayment() -> TestRe
     assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+mod live_return {
+    use super::*;
+    use chio_kernel_core::{
+        NativeCancellationPayment::{Held, PrepaidFinal},
+        NativeCancellationReturn, NativeCancellationReturnSigner,
+    };
+
+    const URL: &str = "tool server returned URL elicitation after dispatch; outcome is unknown";
+    const REQUEST_CANCELLED: &str =
+        "tool server reported cancellation after dispatch; outcome is unknown";
+    const DEADLINE: &str = "hot-path deadline exceeded at dispatch: budget 17ms";
+    const LIVE_NONCE: &str = "live-cancellation-nonce";
+
+    // The host owns the classification and the actual return together.
+    struct Observed<'a>(Option<NativeCancellationReturn<'a>>);
+
+    fn project_return(
+        observed: Observed<'_>,
+    ) -> Result<NativeCancellationReturn<'_>, ReceiptSigningError> {
+        observed.0.ok_or(AdmissionMismatch)
+    }
+
+    fn returned<'a>(f: &'a Fixture, reason: &'a str) -> TestResult<NativeCancellationReturn<'a>> {
+        let mut body = f.template()?;
+        body.id = LIVE_NONCE.into();
+        body.timestamp = START;
+        body.decision = Some(Decision::Cancelled {
+            reason: reason.into(),
+        });
+        replace(
+            &mut body,
+            "/chio_runtime",
+            json!({
+                "identity_disposition":"terminal",
+                "evaluation_started_at": START_MS,
+                "reserved_destructive_lease_id":"lease-a",
+                "retained_destructive_lease_id":"lease-a",
+                "reservations_retained_fail_closed":true
+            }),
+        )?;
+        Ok(NativeCancellationReturn {
+            binding: f.binding(),
+            selected: f.selected(TOOL)?,
+            reason,
+            body,
+            content: ReceiptSigningHandle::from_content_preimage(NULL.to_vec()),
+        })
+    }
+
+    fn sign(f: &Fixture, observed: Observed<'_>) -> Result<ChioReceipt, ReceiptSigningError> {
+        let role = RoleSigner::new(AuthorityRole::Receipt, f.backend.clone());
+        NativeCancellationReturnSigner::new(&role, project_return)?.sign(observed)
+    }
+
+    fn signed_once(f: &Fixture, live: NativeCancellationReturn<'_>) -> TestResult {
+        let expected = prepare_receipt_body_for_signing(live.body.clone())?;
+        let receipt = sign(f, Observed(Some(live))).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(f.backend.calls.load(Ordering::SeqCst), 1);
+        assert!(receipt.verify_signature_for_subject(&f.pin, &f.subject)?);
+        assert_eq!(
+            canonical_json_bytes(&receipt.body())?,
+            canonical_json_bytes(&expected)?
+        );
+        assert_eq!(
+            receipt
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get(CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY))
+                .and_then(Value::as_str),
+            Some(LIVE_NONCE)
+        );
+        Ok(())
+    }
+
+    #[track_caller]
+    fn refused(f: &Fixture, live: NativeCancellationReturn<'_>, expected: ReceiptSigningError) {
+        assert_eq!(sign(f, Observed(Some(live))).err(), Some(expected));
+        assert_eq!(f.backend.calls.load(Ordering::SeqCst), 0);
+    }
+
+    fn insert(body: &mut ChioReceiptBody, path: &str, field: &str, value: Value) -> TestResult {
+        body.metadata
+            .as_mut()
+            .and_then(|metadata| metadata.pointer_mut(path))
+            .and_then(Value::as_object_mut)
+            .ok_or("missing metadata object")?
+            .insert(field.into(), value);
+        Ok(())
+    }
+
+    #[test]
+    fn signs_direct_url_elicitation_with_retained_runtime_evidence() -> TestResult {
+        let f = Fixture::new()?;
+        signed_once(&f, returned(&f, URL)?)
+    }
+
+    #[test]
+    fn signs_request_cancellation_with_the_original_payment_hold() -> TestResult {
+        let f = Fixture::new()?;
+        let mut live = returned(&f, REQUEST_CANCELLED)?;
+        live.binding.payment = Some(Held("authorization-a"));
+        insert(
+            &mut live.body,
+            "",
+            "financial",
+            json!({
+                "payment_reference":"authorization-a", "payment_authorization_retained":true
+            }),
+        )?;
+        signed_once(&f, live)
+    }
+
+    #[test]
+    fn signs_dispatch_deadline_with_confirmed_prepayment() -> TestResult {
+        let f = Fixture::new()?;
+        let mut live = returned(&f, DEADLINE)?;
+        live.binding.payment = Some(PrepaidFinal("authorization-a"));
+        insert(
+            &mut live.body,
+            "",
+            "financial",
+            json!({
+                "payment_reference":"authorization-a", "settlement_status":"settled"
+            }),
+        )?;
+        signed_once(&f, live)
+    }
+
+    #[test]
+    fn refuses_payment_substitution_or_new_economic_claims() -> TestResult {
+        let f = Fixture::new()?;
+        let held = json!({"payment_reference":"p","payment_authorization_retained":true});
+        let paid = json!({"payment_reference":"p","settlement_status":"settled"});
+        for (original, candidate) in [
+            (Some(Held("p")), paid.clone()),
+            (Some(PrepaidFinal("p")), held.clone()),
+            (None, held),
+            (Some(PrepaidFinal("other")), paid),
+            (
+                Some(Held("p")),
+                json!({"payment_reference":"p",
+                "payment_authorization_retained":true,"cost_charged":2}),
+            ),
+            (
+                Some(PrepaidFinal("p")),
+                json!({"payment_reference":"p",
+                "settlement_status":"settled","payment_release_confirmed":true}),
+            ),
+        ] {
+            let mut live = returned(&f, URL)?;
+            live.binding.payment = original;
+            insert(&mut live.body, "", "financial", candidate)?;
+            refused(&f, live, AdmissionMismatch);
+        }
+        for payment in [Held("p"), PrepaidFinal("p")] {
+            let mut live = returned(&f, URL)?;
+            live.binding.payment = Some(payment);
+            refused(&f, live, AdmissionMismatch);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn queued_fault_and_live_return_cannot_authorize_each_other() -> TestResult {
+        let f = Fixture::new()?;
+        let mut fault = f.template()?;
+        let queued = f.admit(&fault)?;
+        fault.timestamp = START;
+        // Match the fault's actual decision and clock so that only the
+        // queued evidence distinguishes this attempt from a live return.
+        let mut live = returned(&f, "post-effect finalization failed; output withheld")?;
+        live.body = fault;
+        refused(&f, live, AdmissionMismatch);
+
+        let mut ordinary = returned(&f, URL)?.body;
+        f.refuse(&queued, ordinary.clone(), NULL, AdmissionMismatch);
+        ordinary.timestamp = 0;
+        assert_eq!(
+            NativeCancellationAdmission::from_native_match(
+                f.binding(),
+                f.selected(TOOL)?,
+                &ordinary
+            )
+            .err(),
+            Some(AdmissionMismatch)
+        );
+        for field in [
+            "post_effect_fault",
+            "dispatch_credential_retention_outcome_unknown",
+            "payment_credential_disposition",
+        ] {
+            let mut live = returned(&f, URL)?;
+            insert(&mut live.body, "/chio_runtime", field, Value::Null)?;
+            refused(&f, live, AdmissionMismatch);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_missing_return_or_substituted_kernel_reason() -> TestResult {
+        let f = Fixture::new()?;
+        assert_eq!(sign(&f, Observed(None)).err(), Some(AdmissionMismatch));
+        assert_eq!(f.backend.calls.load(Ordering::SeqCst), 0);
+        refused(&f, returned(&f, "")?, AdmissionMismatch);
+        for decision in [
+            None,
+            Some(Decision::Allow),
+            Some(Decision::Deny {
+                reason: URL.into(),
+                guard: "policy".into(),
+            }),
+            Some(Decision::Incomplete { reason: URL.into() }),
+            Some(Decision::Cancelled {
+                reason: REQUEST_CANCELLED.into(),
+            }),
+            Some(Decision::Cancelled {
+                reason: DEADLINE.into(),
+            }),
+        ] {
+            let mut live = returned(&f, URL)?;
+            live.body.decision = decision;
+            refused(&f, live, AdmissionMismatch);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn requires_the_original_millisecond_field_even_with_correct_seconds() -> TestResult {
+        let f = Fixture::new()?;
+        let mut live = returned(&f, DEADLINE)?;
+        let runtime = live
+            .body
+            .metadata
+            .as_mut()
+            .and_then(|metadata| metadata.get_mut("chio_runtime"))
+            .and_then(Value::as_object_mut)
+            .ok_or("missing runtime block")?;
+        assert_eq!(
+            runtime.remove("evaluation_started_at"),
+            Some(json!(START_MS))
+        );
+        refused(&f, live, AdmissionMismatch);
+        Ok(())
+    }
+
+    #[test]
+    fn requires_original_dispatch_seconds_and_exact_milliseconds() -> TestResult {
+        let f = Fixture::new()?;
+        for timestamp in [0, START - 1, START + 1, START_MS] {
+            let mut live = returned(&f, DEADLINE)?;
+            live.body.timestamp = timestamp;
+            refused(&f, live, AdmissionMismatch);
+        }
+        for observed in [Value::Null, json!(START_MS - 1), json!(START_MS + 1)] {
+            let mut live = returned(&f, DEADLINE)?;
+            insert(
+                &mut live.body,
+                "/chio_runtime",
+                "evaluation_started_at",
+                observed,
+            )?;
+            refused(&f, live, AdmissionMismatch);
+        }
+        let mut live = returned(&f, DEADLINE)?;
+        insert(
+            &mut live.body,
+            "/chio_runtime",
+            "evaluation_started_at",
+            json!(START_MS),
+        )?;
+        signed_once(&f, live)
+    }
+
+    #[test]
+    fn requires_the_literal_null_handle_even_with_a_matching_new_hash() -> TestResult {
+        let f = Fixture::new()?;
+        for bytes in [b"".as_slice(), b"null\n", b"{}"] {
+            let mut live = returned(&f, URL)?;
+            live.content = ReceiptSigningHandle::from_content_preimage(bytes.to_vec());
+            refused(
+                &f,
+                live,
+                ContentHashMismatch {
+                    recomputed: sha256_hex(bytes),
+                    claimed: sha256_hex(NULL),
+                },
+            );
+            let mut live = returned(&f, URL)?;
+            live.content = ReceiptSigningHandle::from_content_preimage(bytes.to_vec());
+            live.body.content_hash = sha256_hex(bytes);
+            refused(&f, live, AdmissionMismatch);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn requires_both_receipt_role_and_original_signer() -> TestResult {
+        let f = Fixture::new()?;
+        let wrong = RoleSigner::new(AuthorityRole::Dispatch, f.backend.clone());
+        assert_eq!(
+            NativeCancellationReturnSigner::new(&wrong, project_return).err(),
+            Some(ReceiptSigningError::RoleMismatch {
+                role: AuthorityRole::Dispatch
+            })
+        );
+        assert_eq!(f.backend.calls.load(Ordering::SeqCst), 0);
+        let mut live = returned(&f, URL)?;
+        live.body.signer = f.verified.issuer();
+        refused(&f, live, SignerKeyMismatch);
+        let mut live = returned(&f, URL)?;
+        live.binding.signer = f.verified.issuer();
+        refused(&f, live, SignerKeyMismatch);
+        // Agreement between the candidate and host claim cannot replace the slot.
+        let mut live = returned(&f, URL)?;
+        live.binding.signer = f.verified.issuer();
+        live.body.signer = f.verified.issuer();
+        refused(&f, live, SignerKeyMismatch);
+        Ok(())
+    }
+
+    #[test]
+    fn requires_the_exact_verified_grant_and_subject() -> TestResult {
+        let f = Fixture::new()?;
+        let copy = ToolGrant::clone(f.selected(TOOL)?.grant);
+        let mut live = returned(&f, REQUEST_CANCELLED)?;
+        live.selected.grant = &copy;
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, REQUEST_CANCELLED)?;
+        live.selected = f.selected("read")?;
+        live.binding.grant_index = 0;
+        replace(&mut live.body, "/attribution/grant_index", json!(0))?;
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, REQUEST_CANCELLED)?;
+        live.body.subject = None;
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, REQUEST_CANCELLED)?;
+        live.body.subject = Some(f.verified.issuer());
+        replace(
+            &mut live.body,
+            "/attribution/subject_key",
+            json!(f.verified.issuer().to_hex()),
+        )?;
+        refused(&f, live, AdmissionMismatch);
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_swapped_request_context_attribution_or_durable_evidence() -> TestResult {
+        let f = Fixture::new()?;
+        for (path, value) in [
+            ("/receipt_context/request_id", json!("other")),
+            (
+                "/receipt_context/request_namespace_digest",
+                json!(sha256_hex(b"another tenant")),
+            ),
+            (
+                "/receipt_context/evaluation_id",
+                json!("another evaluation"),
+            ),
+            (
+                "/attribution/subject_key",
+                json!(f.verified.issuer().to_hex()),
+            ),
+            ("/attribution/issuer_key", json!(f.subject.to_hex())),
+            ("/attribution/delegation_depth", json!(1)),
+            ("/attribution/grant_index", json!(0)),
+            ("/chio_runtime/identity_disposition", json!("reusable")),
+            ("/chio_runtime", Value::Null),
+        ] {
+            let mut live = returned(&f, URL)?;
+            replace(&mut live.body, path, value)?;
+            refused(&f, live, AdmissionMismatch);
+        }
+        for field in ["admission_operation", "protocol_admission", "channel"] {
+            let mut live = returned(&f, URL)?;
+            insert(&mut live.body, "", field, Value::Null)?;
+            refused(&f, live, AdmissionMismatch);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_changed_arguments_even_with_a_valid_parameter_hash() -> TestResult {
+        let f = Fixture::new()?;
+        let mut live = returned(&f, DEADLINE)?;
+        live.body.action = ToolCallAction::from_parameters(json!({"record":"b"}))?;
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, DEADLINE)?;
+        live.body.action.parameter_hash = sha256_hex(b"wrong");
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, DEADLINE)?;
+        live.binding.tenant_id = None;
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, DEADLINE)?;
+        live.body.capability_id = "other".into();
+        refused(&f, live, AdmissionMismatch);
+        let mut live = returned(&f, DEADLINE)?;
+        live.body.policy_hash = sha256_hex(b"other policy");
+        refused(&f, live, AdmissionMismatch);
+        Ok(())
+    }
+
+    #[test]
+    fn preserves_only_the_original_budget_hold_and_governed_intent() -> TestResult {
+        let f = Fixture::new()?;
+        let budget = json!({
+            "hold_id":"hold-1","guarantee_level":"local","metering_profile":"fixture",
+            "authority_profile":"test","cleanup_custody":"fresh",
+            "authorize":{"exposure_units":2,"committed_cost_units_after":3},
+            "invocation_capture":{"invocation_count_after":1,"budget_commit_index":2}
+        });
+        let intent = json!({
+            "intent_id":"intent-a","intent_hash":sha256_hex(b"intent-a"),"purpose":"observe",
+            "server_id":SERVER,"tool_name":TOOL
+        });
+        let retained = || -> TestResult<_> {
+            let mut live = returned(&f, REQUEST_CANCELLED)?;
+            live.binding.budget_authority = Some(&budget);
+            live.binding.governed_request = Some(&intent);
+            insert(&mut live.body, "", "budget_authority", budget.clone())?;
+            insert(&mut live.body, "", "governed_transaction", intent.clone())?;
+            Ok(live)
+        };
+        let mut live = retained()?;
+        live.binding.budget_authority = None;
+        refused(&f, live, AdmissionMismatch);
+        let mut live = retained()?;
+        live.binding.governed_request = None;
+        refused(&f, live, AdmissionMismatch);
+        for path in [
+            "/budget_authority/hold_id",
+            "/governed_transaction/intent_id",
+        ] {
+            let mut live = retained()?;
+            replace(&mut live.body, path, json!("other"))?;
+            refused(&f, live, AdmissionMismatch);
+        }
+        signed_once(&f, retained()?)
+    }
+}
