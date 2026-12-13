@@ -124,7 +124,14 @@ impl ChioKernel {
             ));
         }
         let custody = evidence
-            .validate_native_original(&history, &operation, original, &nonce, &frame)
+            .validate_native_original(
+                &history,
+                &operation,
+                original,
+                &nonce,
+                &frame,
+                runtime.original_authorities.as_ref(),
+            )
             .map_err(recovery_required)?;
         let context = self.restore_caller_return_context(snapshot, admission, &frame, now)?;
         // The evidence verifier above reconstructs the complete expected body

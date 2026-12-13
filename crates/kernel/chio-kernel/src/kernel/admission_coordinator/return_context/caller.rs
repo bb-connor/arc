@@ -5,10 +5,13 @@
 use super::*;
 use crate::admission_operation::{
     AdmissionCallerDispatchContextV1, AdmissionExecutionNonceReservationV1,
-    NativeCallerReleaseCustodyV1, CALLER_RETURN_CONTEXT_SCHEMA,
+    NativeCallerReleaseCustodyV1, OriginalThresholdAuthority, OriginalThresholdRoute,
+    CALLER_RETURN_CONTEXT_SCHEMA,
 };
+use crate::caller_delivery::CallerDispatchAuthorizationBodyV1;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::receipt_identity::ReceiptTenant;
+use crate::kernel::CallerStartCredentials;
 use chio_core_types::crypto::{AuthorityRole, KeyId};
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +87,7 @@ fn require_caller_selection(
     if operation.execution_nonce_issuance_digest() != Some(&issuance)
         || operation.execution_nonce_id() != Some(reservation.nonce_id())
         || reservation.issuer() != snapshot.dispatch_key()
+        || reservation.issuer().as_bytes() != snapshot.dispatch_key().as_bytes()
         || reservation.issuer().id() != snapshot.dispatch_id()
         || snapshot.authorities().dispatch().role() != AuthorityRole::Dispatch
         || snapshot.authorities().key_id(AuthorityRole::Dispatch) != Some(snapshot.dispatch_id())
@@ -93,11 +97,9 @@ fn require_caller_selection(
         ));
     }
     let receipt = original.frozen_receipt_signing_identity().public_key();
-    if !snapshot
-        .authorities()
-        .slot_keys()
-        .any(|(role, key)| role == AuthorityRole::Receipt && key == receipt)
-    {
+    if !snapshot.authorities().slot_keys().any(|(role, key)| {
+        role == AuthorityRole::Receipt && key == receipt && key.as_bytes() == receipt.as_bytes()
+    }) {
         return Err(invalid(
             "caller receipt identity differs from the original Receipt selection",
         ));
@@ -105,25 +107,252 @@ fn require_caller_selection(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "caller/start_tests.rs"]
+mod start_tests;
+
+fn match_caller_security(
+    presented: Option<&SecurityInvocationContext>,
+    original: Option<&SecurityInvocationContext>,
+) -> Result<(), KernelError> {
+    if presented.is_some() && presented != original {
+        return Err(invalid(
+            "caller start changed its original security context",
+        ));
+    }
+    Ok(())
+}
+
+// Optional replay is not an opportunity to present unrelated credentials.
+// The original signed set has already been authenticated under this same
+// Fresh authority. Verify every submitted packet before comparing bodies.
+fn check_caller_presentation(
+    credentials: &CallerStartCredentials,
+    threshold: Option<&OriginalThresholdAuthority>,
+    binding: &AdmissionOperationBindingV1,
+    request: &ToolCallRequest,
+    requirement: Option<&chio_core::capability::threshold_approval::ThresholdApprovalRequirement>,
+    now_ms: u64,
+) -> Result<(), KernelError> {
+    let mismatch = || invalid("caller credentials differ from original dispatch custody");
+    // The terminal-only attempt and claim digests cannot authenticate new
+    // singular, DPoP or declassification presentations for live publication.
+    if credentials.approval_token.is_some()
+        || credentials.dpop_proof.is_some()
+        || credentials.declassification_grant.is_some()
+    {
+        return Err(mismatch());
+    }
+    let Some(proposal) = &credentials.threshold_approval_proposal else {
+        return if credentials.approval_tokens.is_empty() {
+            Ok(())
+        } else {
+            Err(mismatch())
+        };
+    };
+    if credentials.approval_tokens.is_empty()
+        || credentials.approval_tokens.len()
+            > chio_core::capability::threshold_approval::MAX_THRESHOLD_APPROVAL_TOKENS
+    {
+        return Err(mismatch());
+    }
+    let authority = threshold.ok_or_else(mismatch)?;
+    let requirement = requirement.ok_or_else(mismatch)?;
+    let usage = AdmissionAuthorityUse::Fresh;
+    let retained = authority
+        .verify_retained_set(binding, usage, proposal, requirement)
+        .map_err(durable_store_error)?;
+    let supplied = authority
+        .verify_reservation(
+            binding,
+            usage,
+            proposal.clone(),
+            requirement,
+            credentials.approval_tokens.clone(),
+        )
+        .map_err(durable_store_error)?;
+    let now = now_ms / 1000;
+    if !retained.same_verified_set(&supplied)
+        || now < proposal.body().proposal_created_at
+        || now >= proposal.body().proposal_deadline
+        || supplied
+            .tokens()
+            .iter()
+            .any(|token| now < token.issued_at || now >= token.expires_at)
+    {
+        return Err(mismatch());
+    }
+    check_caller_intent(binding, request, proposal)
+}
+
+fn check_caller_intent(
+    binding: &AdmissionOperationBindingV1,
+    request: &ToolCallRequest,
+    proposal: &chio_core::capability::governance::ThresholdApprovalProposal,
+) -> Result<(), KernelError> {
+    let mismatch = || invalid("caller approval changed the original intent");
+    let intent = request.governed_intent.as_ref().ok_or_else(mismatch)?;
+    let body = proposal.body();
+    if body.subject != request.capability.subject
+        || body.request_id != request.request_id
+        || body.governed_intent_hash != intent.binding_hash().map_err(|_| mismatch())?
+        || intent.server_id != request.server_id
+        || intent.tool_name != request.tool_name
+    {
+        return Err(mismatch());
+    }
+    crate::approval::ToolApprovalContext::verify(
+        intent,
+        &request.capability,
+        &request.arguments,
+        &request.request_id,
+        binding.policy_hash().as_str(),
+        binding.to_persisted().authenticated_tenant_id.as_str(),
+    )
+}
+
+struct CallerStartMaterial {
+    security: Option<SecurityInvocationContext>,
+    body: CallerDispatchAuthorizationBodyV1,
+    admission: DurableToolAdmission,
+    authority: OriginalAdmissionAuthority,
+}
+
+impl CallerStartMaterial {
+    // The store's opaque reservation is historical. Recheck the physical
+    // signature and operation binding under the independent original keys.
+    fn verify_original_nonce(
+        &self,
+        route: Option<OriginalThresholdRoute>,
+    ) -> Result<(), KernelError> {
+        let operation = self.admission.operation();
+        let frozen_at = self.body.not_before_unix_ms;
+        let bound_at = match (route, operation.threshold_proposal()) {
+            (Some(OriginalThresholdRoute::CumulativeParked), Some(proposal)) => proposal
+                .body()
+                .proposal_created_at
+                .checked_mul(1000)
+                .filter(|time| *time <= frozen_at)
+                .ok_or_else(|| invalid("caller start has an invalid parked nonce time"))?,
+            (Some(OriginalThresholdRoute::Direct), Some(_)) | (None, None) => frozen_at,
+            _ => return Err(invalid("caller start lost the original threshold route")),
+        };
+        let reservation = self
+            .admission
+            .issued_execution_nonce()
+            .ok_or_else(|| invalid("caller start lost the physical reservation"))?;
+        let original = self
+            .admission
+            .original_retained_request()
+            .ok_or_else(|| invalid("caller start lost the original request"))?;
+        self.authority
+            .verify_reservation(reservation.canonical_bytes(), operation, original, bound_at)
+            .map_err(durable_store_error)?;
+        Ok(())
+    }
+}
+
 impl ChioKernel {
     /// Publication requires the authenticated admission snapshot and tenant,
     /// plus the fenced physical original records. A restart lacking either
     /// original input cannot reconstruct it from the current installation.
     /// The presented nonce is a selector, never a substitute for custody.
-    pub(crate) fn committed_caller_authorization(
+    pub(in crate::kernel) fn committed_caller_authorization(
         &self,
         snapshot: &KernelAuthoritySnapshot,
         tenant: ReceiptTenant<'_>,
         nonce: &crate::execution_nonce::SignedExecutionNonce,
         arguments: &serde_json::Value,
+        original: (&AdmissionOperationV1, &RetainedToolAdmissionRequestV1),
+        presentation: (
+            Option<&CallerStartCredentials>,
+            Option<&SecurityInvocationContext>,
+        ),
     ) -> Result<Option<crate::caller_delivery::SignedCallerDispatchAuthorizationV1>, KernelError>
     {
-        self.committed_caller_authorization_body(snapshot, tenant, nonce, arguments)?
-            .map(|body| {
-                crate::caller_delivery::SignedCallerDispatchAuthorizationV1::sign(body, snapshot)
-            })
-            .transpose()
-            .map_err(|error| invalid(error.to_string()))
+        let Some(material) =
+            self.caller_start_material(snapshot, tenant, nonce, arguments, Some(original))?
+        else {
+            return Ok(None);
+        };
+        let runtime = self.durable_runtime()?;
+        let admission = &material.admission;
+        let (credentials, security) = presentation;
+        match_caller_security(security, material.security.as_ref())?;
+        if let Some(context) = security {
+            original
+                .1
+                .validate_native_security_context(context)
+                .map_err(durable_store_error)?;
+        }
+        let start = material.body.not_before_unix_ms;
+        let end = material.body.expires_at_unix_ms;
+        let require_live = || -> Result<u64, KernelError> {
+            let now = runtime.refresh_trusted_time(0)?;
+            if !(start..end).contains(&now) {
+                return Err(invalid(
+                    "caller start is outside the frozen authorization window",
+                ));
+            }
+            Ok(now)
+        };
+        // Keep both original authority fences and operation ownership through
+        // the signer callback. Never run the signer under the mutation lock.
+        let threshold = {
+            let _guard = runtime.lock_mutations()?;
+            self.check_threshold_dispatch(admission, require_live()?)?
+        };
+        material.verify_original_nonce(threshold.as_ref().map(|authority| authority.route()))?;
+        if security.is_some() {
+            if let Some(proposal) = admission.operation().threshold_proposal() {
+                check_caller_intent(
+                    admission.operation().binding(),
+                    original.1.request_for_revalidation(),
+                    proposal,
+                )?;
+            }
+        }
+        if let Some(credentials) = credentials {
+            check_caller_presentation(
+                credentials,
+                threshold.as_ref(),
+                admission.operation().binding(),
+                original.1.request_for_revalidation(),
+                admission.operation().threshold_approval_requirement(),
+                require_live()?,
+            )?;
+        }
+        let recheck = || -> Result<(), KernelError> {
+            let _guard = runtime.lock_mutations()?;
+            let now = require_live()?;
+            let (current, original) = custody::custody_call(|| {
+                runtime.store.load_retained_tool_request(
+                    admission.operation().binding().operation_id(),
+                    &runtime.fence,
+                    now,
+                )
+            })?
+            .ok_or_else(|| invalid("caller publication lost its original operation"))?;
+            if &current != admission.operation()
+                || !admission
+                    .original_retained_request()
+                    .is_some_and(|retained| {
+                        retained.canonical_bytes() == original.canonical_bytes()
+                    })
+            {
+                return Err(invalid("caller publication lost the committed operation"));
+            }
+            require_live()?;
+            Ok(())
+        };
+        recheck()?;
+        let signed = crate::caller_delivery::SignedCallerDispatchAuthorizationV1::sign(
+            material.body,
+            snapshot,
+        )
+        .map_err(|error| invalid(error.to_string()))?;
+        recheck()?;
+        Ok(Some(signed))
     }
 
     /// Reconstruct only the expected body. Historical delivery must verify the
@@ -136,9 +365,36 @@ impl ChioKernel {
         arguments: &serde_json::Value,
     ) -> Result<Option<crate::caller_delivery::CallerDispatchAuthorizationBodyV1>, KernelError>
     {
+        let Some(material) =
+            self.caller_start_material(snapshot, tenant, nonce, arguments, None)?
+        else {
+            return Ok(None);
+        };
+        let operation = material.admission.operation();
+        let route = if operation.threshold_proposal().is_some() {
+            Some(self.verified_original_threshold_route(
+                operation,
+                None,
+                AdmissionAuthorityUse::Historical,
+            )?)
+        } else {
+            None
+        };
+        material.verify_original_nonce(route)?;
+        Ok(Some(material.body))
+    }
+
+    fn caller_start_material(
+        &self,
+        snapshot: &KernelAuthoritySnapshot,
+        tenant: ReceiptTenant<'_>,
+        nonce: &crate::execution_nonce::SignedExecutionNonce,
+        arguments: &serde_json::Value,
+        selected: Option<(&AdmissionOperationV1, &RetainedToolAdmissionRequestV1)>,
+    ) -> Result<Option<CallerStartMaterial>, KernelError> {
         use crate::caller_delivery::{
-            CallerCommittedDispatchV1, CallerDispatchAuthorizationBodyV1,
-            CallerInvocationBindingV1, CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
+            CallerCommittedDispatchV1, CallerInvocationBindingV1,
+            CALLER_DISPATCH_AUTHORIZATION_SCHEMA,
         };
         let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;
         let runtime = self.durable_runtime()?;
@@ -153,7 +409,33 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller start original request is absent"))?;
-        if operation.binding().request_namespace_digest() != namespace.digest() {
+        let usage = if let Some((reserved, material)) = selected {
+            if reserved.binding() != operation.binding()
+                || material.canonical_bytes() != original.canonical_bytes()
+                || reserved.execution_nonce_issuance_digest()
+                    != operation.execution_nonce_issuance_digest()
+                || reserved.execution_nonce_id() != operation.execution_nonce_id()
+                || (reserved.state() != AdmissionOperationState::ReadyToDispatch
+                    && reserved != &operation)
+            {
+                return Err(invalid("caller start changed its selected reservation"));
+            }
+            AdmissionAuthorityUse::Fresh
+        } else {
+            AdmissionAuthorityUse::Historical
+        };
+        let expected_tenant = match tenant {
+            ReceiptTenant::Authenticated(id) => id,
+            ReceiptTenant::LocalSystem => crate::admission_operation::LOCAL_SYSTEM_TENANT_ID,
+        };
+        if operation.binding().request_namespace_digest() != namespace.digest()
+            || operation
+                .binding()
+                .to_persisted()
+                .authenticated_tenant_id
+                .as_str()
+                != expected_tenant
+        {
             return Err(invalid(
                 "caller start differs from the original authenticated namespace",
             ));
@@ -202,6 +484,42 @@ impl ChioKernel {
             }
             return Ok(None);
         };
+        let live_owner = match usage {
+            AdmissionAuthorityUse::Fresh => {
+                if operation.state() != AdmissionOperationState::DispatchCommitted {
+                    return Err(invalid(
+                        "caller publication requires an active dispatch commitment",
+                    ));
+                }
+                Some(
+                    runtime
+                        .mutation_sequencer
+                        .try_own_operation(operation.binding().operation_id())?
+                        .ok_or_else(|| invalid("caller operation is already being evaluated"))?,
+                )
+            }
+            // The reconciling caller already owns the operation.
+            AdmissionAuthorityUse::Historical => None,
+        };
+        match (
+            operation.threshold_proposal(),
+            operation.threshold_approval_requirement(),
+            operation.threshold_proposal_hash(),
+            operation.approval_set_hash(),
+        ) {
+            (None, None, None, None) | (Some(_), Some(_), Some(_), Some(_)) => {}
+            (None, None, Some(proposal), Some(set)) if proposal == set => {}
+            _ => return Err(invalid("caller start has incomplete approval evidence")),
+        }
+        let authority = runtime.original_authority(operation.binding(), usage)?;
+        let receipt = original.frozen_receipt_signing_identity().public_key();
+        if authority.dispatch_key() != snapshot.dispatch_key()
+            || authority.dispatch_key().as_bytes() != snapshot.dispatch_key().as_bytes()
+            || authority.receipt_key() != receipt
+            || authority.receipt_key().as_bytes() != receipt.as_bytes()
+        {
+            return Err(invalid("caller start differs from original role selection"));
+        }
         let frame = custody::custody_call(|| {
             runtime.store.load_caller_dispatch_context(
                 operation.binding().operation_id(),
@@ -253,7 +571,7 @@ impl ChioKernel {
             aggregate_quota: None,
             supplemental_quota: None,
             nonce_preflight: None,
-            _live_owner: None,
+            _live_owner: live_owner,
         };
         drop(guard);
         self.restore_caller_return_context(snapshot, &admission, &frame, now)?;
@@ -269,7 +587,7 @@ impl ChioKernel {
             return Err(invalid("caller context cannot acquire start authority"));
         }
         let expires_at_unix_ms = expires_at_unix_ms.min(wire.start_deadline()?);
-        Ok(Some(CallerDispatchAuthorizationBodyV1 {
+        let body = CallerDispatchAuthorizationBodyV1 {
             schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
             signer: snapshot.dispatch_id(),
             executor,
@@ -277,6 +595,12 @@ impl ChioKernel {
             committed,
             not_before_unix_ms: wire.frozen_at_unix_ms,
             expires_at_unix_ms,
+        };
+        Ok(Some(CallerStartMaterial {
+            security: wire.security_invocation_context,
+            body,
+            admission,
+            authority,
         }))
     }
 

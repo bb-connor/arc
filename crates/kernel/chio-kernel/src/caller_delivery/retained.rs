@@ -2,7 +2,8 @@
 use super::*;
 use crate::admission_operation::{
     AdmissionCallerDispatchContextV1, AdmissionExecutionNonceReservationV1, AdmissionOperationV1,
-    NativeCallerReleaseCustodyV1, RetainedToolAdmissionRequestV1,
+    NativeCallerReleaseCustodyV1, OriginalAdmissionAuthorities, OriginalThresholdRoute,
+    RetainedToolAdmissionRequestV1,
 };
 use chio_core::canonical::canonical_json_bytes;
 
@@ -16,6 +17,7 @@ impl CallerDeliveryEvidenceV1 {
         original: &RetainedToolAdmissionRequestV1,
         nonce: &AdmissionExecutionNonceReservationV1,
         frame: &AdmissionCallerDispatchContextV1,
+        authorities: &dyn OriginalAdmissionAuthorities,
     ) -> Result<NativeCallerReleaseCustodyV1, CallerDeliveryError> {
         let invalid = |_| CallerDeliveryError::Binding;
         authority
@@ -27,7 +29,16 @@ impl CallerDeliveryEvidenceV1 {
         let dispatch = authority.dispatch_key();
         if receipt.id() == dispatch.id()
             || original.frozen_receipt_signing_identity().public_key() != receipt
+            || original
+                .frozen_receipt_signing_identity()
+                .public_key()
+                .as_bytes()
+                != receipt.as_bytes()
             || nonce.issuer() != dispatch
+            || nonce.issuer().as_bytes() != dispatch.as_bytes()
+            || operation
+                .execution_nonce_issuance_digest()
+                .is_none_or(|digest| digest.as_str() != sha256_hex(nonce.canonical_bytes()))
             || operation.execution_nonce_id() != Some(nonce.nonce_id())
         {
             return Err(CallerDeliveryError::Binding);
@@ -57,35 +68,65 @@ impl CallerDeliveryEvidenceV1 {
             .authority_profile()
             .caller_executor()
             .ok_or(CallerDeliveryError::Binding)?;
-        let expires_at_unix_ms = original_nonce_horizon(operation, nonce)?
-            .min(request.capability.expires_at)
-            .checked_mul(1000)
-            .ok_or(CallerDeliveryError::Binding)?
-            .min(custody.valid_until_unix_ms());
         let digest = |field, bytes: &[u8]| {
             AdmissionDigest::try_new(field, sha256_hex(bytes))
                 .map_err(|_| CallerDeliveryError::Binding)
         };
+        let invocation = CallerInvocationBindingV1 {
+            operation_id: operation.binding().operation_id().clone(),
+            request_id: operation.binding().request_id().clone(),
+            request_binding_hash: operation.binding().request_binding_hash().clone(),
+            capability_id: operation.binding().capability_id().clone(),
+            capability_digest: digest(
+                "capability_digest",
+                &canonical_json_bytes(&request.capability)
+                    .map_err(|_| CallerDeliveryError::Shape)?,
+            )?,
+            server_id: AdmissionIdentifier::try_new("server_id", request.server_id.clone())
+                .map_err(|_| CallerDeliveryError::Binding)?,
+            tool_name: AdmissionIdentifier::try_new("tool_name", request.tool_name.clone())
+                .map_err(|_| CallerDeliveryError::Binding)?,
+            parameters_digest: operation.binding().action_parameter_hash().clone(),
+        };
+        self.report.verify_retained(
+            &self.authorization,
+            authority,
+            operation.binding(),
+            executor,
+            &invocation,
+        )?;
+        if self.authorization.authorization.not_before_unix_ms != not_before_unix_ms
+            || &self
+                .authorization
+                .authorization
+                .committed
+                .frozen_context_digest
+                != frame.digest()
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
+        check_frozen_participants(&payload, operation)?;
+        let horizon =
+            original_nonce_horizon(operation, original, nonce, authorities, not_before_unix_ms)?;
+        authority
+            .verify_reservation(
+                nonce.canonical_bytes(),
+                operation,
+                original,
+                horizon.verified_at_unix_ms,
+            )
+            .map_err(invalid)?;
+        let expires_at_unix_ms = horizon
+            .expires_at
+            .min(request.capability.expires_at)
+            .checked_mul(1000)
+            .ok_or(CallerDeliveryError::Binding)?
+            .min(custody.valid_until_unix_ms());
         let expected = CallerDispatchAuthorizationBodyV1 {
             schema: CALLER_DISPATCH_AUTHORIZATION_SCHEMA.into(),
             signer: dispatch.id(),
             executor: executor.clone(),
-            invocation: CallerInvocationBindingV1 {
-                operation_id: operation.binding().operation_id().clone(),
-                request_id: operation.binding().request_id().clone(),
-                request_binding_hash: operation.binding().request_binding_hash().clone(),
-                capability_id: operation.binding().capability_id().clone(),
-                capability_digest: digest(
-                    "capability_digest",
-                    &canonical_json_bytes(&request.capability)
-                        .map_err(|_| CallerDeliveryError::Shape)?,
-                )?,
-                server_id: AdmissionIdentifier::try_new("server_id", request.server_id.clone())
-                    .map_err(|_| CallerDeliveryError::Binding)?,
-                tool_name: AdmissionIdentifier::try_new("tool_name", request.tool_name.clone())
-                    .map_err(|_| CallerDeliveryError::Binding)?,
-                parameters_digest: operation.binding().action_parameter_hash().clone(),
-            },
+            invocation,
             committed: CallerCommittedDispatchV1 {
                 execution_nonce_id: operation
                     .execution_nonce_id()
@@ -107,37 +148,233 @@ impl CallerDeliveryEvidenceV1 {
         if self.authorization.authorization != expected {
             return Err(CallerDeliveryError::Binding);
         }
-        self.report.verify_retained(
-            &self.authorization,
-            authority,
-            operation.binding(),
-            executor,
-            &expected.invocation,
-        )?;
         Ok(custody)
     }
 }
 
-/// Exclusive dispatch horizon, in seconds, that the original nonce imposed.
-/// An operation retaining its own threshold proposal bound that nonce when the
-/// proposal was created, so native capture froze the approval deadline in its
-/// place. Every other nonce still caps delivery at its own expiry.
-fn original_nonce_horizon(
+/// Match the dispatch-signed participant commitments before deciding
+/// whether the original nonce window is eligible for any extension.
+fn check_frozen_participants(
+    payload: &serde_json::Value,
     operation: &AdmissionOperationV1,
-    nonce: &AdmissionExecutionNonceReservationV1,
-) -> Result<u64, CallerDeliveryError> {
-    let signed = nonce.signed_nonce();
-    let Some(proposal) = operation.threshold_proposal() else {
-        return u64::try_from(signed.expires_at()).map_err(|_| CallerDeliveryError::Binding);
+) -> Result<(), CallerDeliveryError> {
+    let participants = payload
+        .get("participants")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(CallerDeliveryError::Binding)?;
+    let matches = |field: &str, expected: Option<&str>| match expected {
+        Some(digest) => participants.get(field).and_then(serde_json::Value::as_str) == Some(digest),
+        None => participants.get(field) == Some(&serde_json::Value::Null),
     };
-    let bound_at = i64::try_from(proposal.body.proposal_created_at)
-        .map_err(|_| CallerDeliveryError::Binding)?;
-    if !operation.binding().participant_requirements().approval
-        || proposal.body.proposal_id != operation.binding().operation_id().as_str()
-        || bound_at < signed.nonce.issued_at
-        || bound_at >= signed.expires_at()
+    fn frozen_digest(value: &impl Serialize) -> Result<String, CallerDeliveryError> {
+        canonical_json_bytes(value)
+            .map(|bytes| sha256_hex(&bytes))
+            .map_err(|_| CallerDeliveryError::Shape)
+    }
+    let proposal = operation
+        .threshold_proposal()
+        .map(frozen_digest)
+        .transpose()?;
+    let requirement = operation
+        .threshold_approval_requirement()
+        .map(frozen_digest)
+        .transpose()?;
+    if !matches(
+        "execution_nonce_issuance_digest",
+        operation
+            .execution_nonce_issuance_digest()
+            .map(AdmissionDigest::as_str),
+    ) || !matches(
+        "threshold_proposal_hash",
+        operation
+            .threshold_proposal_hash()
+            .map(AdmissionDigest::as_str),
+    ) || !matches(
+        "approval_set_hash",
+        operation.approval_set_hash().map(AdmissionDigest::as_str),
+    ) || !matches("threshold_proposal_body_digest", proposal.as_deref())
+        || match requirement {
+            Some(digest) => !matches("threshold_requirement_digest", Some(&digest)),
+            None => participants.contains_key("threshold_requirement_digest"),
+        }
     {
         return Err(CallerDeliveryError::Binding);
     }
-    Ok(proposal.body.proposal_deadline)
+    Ok(())
+}
+
+struct NonceHorizon {
+    verified_at_unix_ms: u64,
+    expires_at: u64,
+}
+
+/// Reconstruct the original signed window. Only a verified cumulative hold
+/// can replace the nonce deadline with the parked proposal deadline.
+fn original_nonce_horizon(
+    operation: &AdmissionOperationV1,
+    original: &RetainedToolAdmissionRequestV1,
+    nonce: &AdmissionExecutionNonceReservationV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
+    frozen_at: u64,
+) -> Result<NonceHorizon, CallerDeliveryError> {
+    let signed = nonce.signed_nonce();
+    let ordinary = NonceHorizon {
+        verified_at_unix_ms: frozen_at,
+        expires_at: u64::try_from(signed.expires_at()).map_err(|_| CallerDeliveryError::Binding)?,
+    };
+    let binding = operation.binding();
+    let (proposal, requirement) = match (
+        operation.threshold_proposal(),
+        operation.threshold_approval_requirement(),
+        operation.threshold_proposal_hash(),
+        operation.approval_set_hash(),
+    ) {
+        // Neither an unmarked attempt nor a singular digest pair may
+        // extend a nonce. No authority is inferred from missing fields.
+        (None, None, None, None) => return Ok(ordinary),
+        (None, None, Some(proposal), Some(set))
+            if binding.participant_requirements().approval && proposal == set =>
+        {
+            return Ok(ordinary)
+        }
+        (Some(proposal), Some(requirement), Some(_), Some(_))
+            if binding.participant_requirements().approval =>
+        {
+            (proposal, requirement)
+        }
+        _ => return Err(CallerDeliveryError::Binding),
+    };
+    let usage = AdmissionAuthorityUse::Historical;
+    let threshold = authorities
+        .resolve_threshold(binding, usage)
+        .map_err(|_| CallerDeliveryError::Binding)?;
+    let set = threshold
+        .verify_retained_set(binding, usage, proposal, requirement)
+        .map_err(|_| CallerDeliveryError::Binding)?;
+    if operation
+        .threshold_proposal_hash()
+        .map(AdmissionDigest::as_str)
+        != Some(set.verified_set().threshold_proposal_hash())
+        || operation.approval_set_hash().map(AdmissionDigest::as_str)
+            != Some(
+                set.verified_set()
+                    .approval_set_hash()
+                    .map_err(|_| CallerDeliveryError::Binding)?
+                    .as_str(),
+            )
+    {
+        return Err(CallerDeliveryError::Binding);
+    }
+    let request = original.request_for_revalidation();
+    let intent = request
+        .governed_intent
+        .as_ref()
+        .ok_or(CallerDeliveryError::Binding)?;
+    let body = proposal.body();
+    let deadline = body
+        .proposal_created_at
+        .checked_add(requirement.proposal_timeout_seconds())
+        .ok_or(CallerDeliveryError::Binding)?
+        .min(request.capability.expires_at)
+        .min(intent.governed_operation_expires_at().unwrap_or(u64::MAX));
+    if body.subject != request.capability.subject
+        || body.governed_intent_hash
+            != intent
+                .binding_hash()
+                .map_err(|_| CallerDeliveryError::Binding)?
+        || body.proposal_deadline != deadline
+        || body.proposal_created_at > frozen_at / 1000
+        || frozen_at / 1000 >= deadline
+    {
+        return Err(CallerDeliveryError::Binding);
+    }
+    // Vote lifetime constrains the original authorized start, never the
+    // later delivery of a report or the clock at historical verification.
+    let mut vote_deadline = deadline;
+    for vote in set.tokens() {
+        if vote.issued_at < body.proposal_created_at
+            || vote.issued_at > frozen_at / 1000
+            || vote.expires_at <= frozen_at / 1000
+            || vote.expires_at > deadline
+        {
+            return Err(CallerDeliveryError::Binding);
+        }
+        vote_deadline = vote_deadline.min(vote.expires_at);
+    }
+    let route = threshold.route();
+    if matches!(route, OriginalThresholdRoute::CumulativeParked)
+        && body.proposal_id != binding.operation_id().as_str()
+    {
+        return Err(CallerDeliveryError::Binding);
+    }
+    threshold_horizon(
+        route,
+        ordinary,
+        signed.nonce.issued_at,
+        body.proposal_created_at,
+        vote_deadline,
+    )
+}
+
+fn threshold_horizon(
+    route: OriginalThresholdRoute,
+    ordinary: NonceHorizon,
+    issued_at: i64,
+    proposal_created_at: u64,
+    deadline: u64,
+) -> Result<NonceHorizon, CallerDeliveryError> {
+    match route {
+        OriginalThresholdRoute::Direct => Ok(NonceHorizon {
+            expires_at: ordinary.expires_at.min(deadline),
+            ..ordinary
+        }),
+        OriginalThresholdRoute::CumulativeParked => {
+            let issued_at = u64::try_from(issued_at).map_err(|_| CallerDeliveryError::Binding)?;
+            if proposal_created_at < issued_at || proposal_created_at >= ordinary.expires_at {
+                return Err(CallerDeliveryError::Binding);
+            }
+            Ok(NonceHorizon {
+                verified_at_unix_ms: proposal_created_at
+                    .checked_mul(1000)
+                    .ok_or(CallerDeliveryError::Binding)?,
+                expires_at: deadline,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_proposal_cannot_extend_the_original_nonce() -> Result<(), CallerDeliveryError> {
+        let original = || NonceHorizon {
+            verified_at_unix_ms: 14_000,
+            expires_at: 15,
+        };
+        let direct = threshold_horizon(OriginalThresholdRoute::Direct, original(), 10, 12, 30)?;
+        assert_eq!(direct.verified_at_unix_ms, 14_000);
+        assert_eq!(direct.expires_at, 15);
+        let parked = threshold_horizon(
+            OriginalThresholdRoute::CumulativeParked,
+            original(),
+            10,
+            12,
+            30,
+        )?;
+        assert_eq!(parked.verified_at_unix_ms, 12_000);
+        assert_eq!(parked.expires_at, 30);
+        for invalid in [9, 15] {
+            assert!(threshold_horizon(
+                OriginalThresholdRoute::CumulativeParked,
+                original(),
+                10,
+                invalid,
+                30
+            )
+            .is_err());
+        }
+        Ok(())
+    }
 }

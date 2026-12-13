@@ -304,6 +304,7 @@ impl<'a, 'kernel: 'a> NativeSecurityDispatchCaptureAuthority<'a, 'kernel> {
         )?;
         let _guard = runtime.lock_mutations()?;
         let now = runtime.refresh_trusted_time(0)?;
+        let _threshold_fence = self.kernel.check_threshold_dispatch(self.admission, now)?;
         // The physical transaction rechecks the original operation, authority,
         // observation, journal, credentials and deadline together. Do not
         // discard this live handle and reconstruct one through historical reads.

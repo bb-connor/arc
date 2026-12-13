@@ -2,6 +2,7 @@
 
 use super::authorities::KernelAuthoritySnapshot;
 use super::*;
+use crate::admission_operation::{AdmissionAuthorityUse, OriginalThresholdRoute};
 use chio_core::capability::governance::{ThresholdApprovalProposal, ThresholdApprovalProposalBody};
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core_types::crypto::{AuthorityRole, PublicKey};
@@ -137,6 +138,18 @@ impl ChioKernel {
             proposal,
             operation.binding().operation_id().as_str(),
         )?;
+        if !matches!(
+            self.verified_original_threshold_route(
+                operation,
+                request.threshold_approval_proposal.as_ref(),
+                AdmissionAuthorityUse::Fresh,
+            )?,
+            OriginalThresholdRoute::CumulativeParked
+        ) {
+            return Err(KernelError::DurableAdmission(
+                "pending approval requires the original cumulative parked route".into(),
+            ));
+        }
         let requirement = self.revalidated_threshold_requirement(request, operation, now)?;
         self.validate_cumulative_threshold_proposal(snapshot, request, proposal, requirement, now)
     }

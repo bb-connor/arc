@@ -349,6 +349,18 @@ impl ChioKernel {
         )
     }
 
+    // Keep original threshold custody through cleanup. This check neither
+    // grants dispatch nor requires the votes to remain live for a refusal.
+    fn require_cleanup_threshold(
+        &self,
+        operation: Option<&AdmissionOperationV1>,
+    ) -> Result<Option<crate::admission_operation::OriginalThresholdAuthority>, KernelError> {
+        match operation {
+            Some(operation) => self.require_refusal_threshold(operation),
+            None => Ok(None),
+        }
+    }
+
     fn release_budget_lease_with_evidence(
         &self,
         cap: &CapabilityToken,
@@ -447,6 +459,7 @@ impl ChioKernel {
         validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
     ) -> Result<ToolCallResponse, KernelError> {
+        let _threshold = self.require_cleanup_threshold(durable_operation)?;
         let (runtime_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
                 durable_operation,
@@ -593,6 +606,7 @@ impl ChioKernel {
             cleanup.runtime_admission_metadata,
             credential_disposition,
         );
+        let _threshold = self.require_cleanup_threshold(cleanup.durable_operation)?;
         let (runtime_admission_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
                 cleanup.durable_operation,
@@ -893,11 +907,13 @@ impl ChioKernel {
         validated_governed_admission: Option<&ValidatedGovernedAdmission>,
         original_signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
     ) -> Result<ToolCallResponse, KernelError> {
+        let operation = durable_admission
+            .as_deref()
+            .map(DurableToolAdmission::operation);
+        let _threshold = self.require_cleanup_threshold(operation)?;
         let (runtime_admission_metadata, runtime_release_confirmed) = self
             .release_runtime_admission_reservations_for_pre_dispatch_denial(
-                durable_admission
-                    .as_deref()
-                    .map(DurableToolAdmission::operation),
+                operation,
                 runtime_admission_metadata,
             );
         // Release this evaluation's sibling-sum child-budget lease only when it
@@ -1134,6 +1150,9 @@ impl ChioKernel {
         }
 
         if matches!(budget_mutation, PreExecutionBudgetMutation::None) && budget_lease_acquired {
+            let _threshold = self.require_cleanup_threshold(
+                durable_admission.map(DurableToolAdmission::operation),
+            )?;
             self.release_admitted_capability_budget(&request.capability)
                 .map_err(KernelError::DelegationInvalid)?;
         }

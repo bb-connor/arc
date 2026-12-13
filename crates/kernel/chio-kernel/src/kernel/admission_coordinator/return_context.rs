@@ -264,7 +264,9 @@ impl ChioKernel {
         let original = admission
             .original_retained_request()
             .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
-        let approval = super::refusal::durable_approval_evidence(
+        let mut approval = super::refusal::durable_approval_evidence(
+            self,
+            super::refusal::ApprovalPurpose::Return,
             admission.operation(),
             original,
             input.request,
@@ -316,6 +318,7 @@ impl ChioKernel {
             verified_recovery,
             binding.as_ref(),
         )?;
+        approval.renew(self, admission.operation())?;
         let request_metadata = request_receipt_metadata_with_payee_binding(
             request,
             self.attestation_trust_policy.as_ref(),
@@ -383,6 +386,7 @@ impl ChioKernel {
             },
         };
         context.validate_binding(admission, request)?;
+        approval.renew(self, admission.operation())?;
         Ok(context)
     }
 

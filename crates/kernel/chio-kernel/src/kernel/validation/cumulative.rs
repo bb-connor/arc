@@ -142,7 +142,14 @@ impl ChioKernel {
                         "approval-required operation omitted its stored proposal".to_owned(),
                     )
                 })?;
-            if proposal.body.proposal_id != admission.operation_id() {
+            let route = self.verified_original_threshold_route(
+                &admission.operation,
+                request.threshold_approval_proposal.as_ref(),
+                crate::admission_operation::AdmissionAuthorityUse::Fresh,
+            )?;
+            if route != crate::admission_operation::OriginalThresholdRoute::CumulativeParked
+                || proposal.body.proposal_id != admission.operation_id()
+            {
                 return Err(KernelError::DurableAdmission(
                     "retained threshold proposal changed its admission operation".into(),
                 ));
@@ -238,6 +245,13 @@ impl ChioKernel {
             proposal
                 .artifact_digest()
                 .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?,
+        )?;
+        // The issuer must have independently enrolled this operation and
+        // proposal before the first durable write. The command is not proof.
+        let _issuance_fence = self.require_original_cumulative_issuance(
+            &admission.operation,
+            &proposal,
+            &requirement,
         )?;
         admission.operation = self.apply_admission_command(
             admission.operation.clone(),
@@ -367,6 +381,16 @@ impl ChioKernel {
         // to mutate after restart. The store verifies that historical owner
         // separately from this runtime's current fenced mutation authority.
         let (_, authority) = self.durable_budget_binding(admission, &request.capability)?;
+        // Authorizing the hold is itself a mutation. Recheck both signed
+        // inputs against the original host before committing the budget.
+        let trusted_now_unix_ms = self.refresh_admission_trusted_time(trusted_now_unix_ms)?;
+        let _approval_fence = self.require_original_threshold_set(
+            &admission.operation,
+            crate::admission_operation::AdmissionAuthorityUse::Fresh,
+            &verified.replay,
+            request,
+            Some(trusted_now_unix_ms),
+        )?;
         let decision = self.with_budget_store(|store| {
             Ok(
                 store.authorize_cumulative_approval(BudgetAuthorizeCumulativeApprovalRequest {

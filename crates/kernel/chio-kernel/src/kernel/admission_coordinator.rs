@@ -86,6 +86,8 @@ mod security_release;
 mod terminal;
 #[path = "admission_coordinator/terminal_recovery.rs"]
 mod terminal_recovery;
+#[path = "admission_coordinator/threshold_route.rs"]
+mod threshold_route;
 use security_release::DurableSecurityReleaseInput;
 pub(crate) use terminal::{DurableToolReturn, DurableToolReturnInput};
 #[path = "admission_coordinator/return_context.rs"]
@@ -1106,6 +1108,7 @@ impl ChioKernel {
                     snapshot,
                     &operation,
                     request.execution_nonce.as_ref(),
+                    request.threshold_approval_proposal.as_ref(),
                     trusted_now_unix_ms,
                 )?
             } else {
@@ -1655,6 +1658,7 @@ impl ChioKernel {
         &self,
         admission: &mut DurableToolAdmission,
         verified: &VerifiedApprovalReservation,
+        request: &ToolCallRequest,
         trusted_now_unix_ms: u64,
     ) -> Result<(), KernelError> {
         let proposal_hash = AdmissionDigest::try_new(
@@ -1707,6 +1711,15 @@ impl ChioKernel {
             let proposal_matches = operation.threshold_proposal_hash() == Some(&proposal_hash);
             let set_matches = admission.operation.approval_set_hash() == Some(&approval_set_hash);
             if proposal_matches && set_matches {
+                if let Some(replay) = &verified.threshold_replay {
+                    self.require_original_threshold_set(
+                        operation,
+                        AdmissionAuthorityUse::Historical,
+                        replay,
+                        request,
+                        Some(trusted_now_unix_ms),
+                    )?;
+                }
                 return Ok(());
             }
             return Err(KernelError::DurableAdmission(
@@ -1752,6 +1765,15 @@ impl ChioKernel {
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
         admission.operation = if let Some(replay) = verified.threshold_replay.as_ref() {
+            let (_threshold_fence, physical) = self.require_original_threshold_set(
+                &admission.operation,
+                AdmissionAuthorityUse::Fresh,
+                replay,
+                request,
+                Some(trusted_now_unix_ms),
+            )?;
+            let _original = runtime
+                .original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
             let lease = self.claim_admission_recovery(&admission.operation, trusted_now_unix_ms)?;
             let command = AdmissionOperationCommand::new(
                 admission.operation.binding().operation_id().clone(),
@@ -1763,12 +1785,10 @@ impl ChioKernel {
                 None,
             )?;
             runtime
-                .original_authority(admission.operation.binding(), AdmissionAuthorityUse::Fresh)?;
-            runtime
                 .store
                 .reserve_threshold_approval_and_commit_admission(
                     &command,
-                    replay,
+                    &physical,
                     trusted_now_unix_ms,
                 )
                 .map(|result| result.into_operation())
@@ -1857,6 +1877,7 @@ impl ChioKernel {
         let runtime = self.durable_runtime()?;
         let _mutation_guard = runtime.lock_mutations()?;
         let trusted_now_unix_ms = runtime.refresh_trusted_time(trusted_now_unix_ms)?;
+        let _threshold_fence = self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
         if matches!(
             admission.operation.state(),
             AdmissionOperationState::BudgetAuthorized | AdmissionOperationState::ApprovalReserved
@@ -1896,6 +1917,7 @@ impl ChioKernel {
         if admission.operation.state() == AdmissionOperationState::DispatchCommitted {
             return Ok(());
         }
+        let _threshold_fence = self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
         if admission.operation.binding().kind() == AdmissionOperationKind::GovernedActiveResponse
             && admission.operation.state() == AdmissionOperationState::ApprovalReserved
         {
@@ -1961,6 +1983,8 @@ impl ChioKernel {
         };
         match admission.operation.state() {
             AdmissionOperationState::CapturePending => {
+                let _threshold_fence =
+                    self.check_threshold_dispatch(admission, trusted_now_unix_ms)?;
                 let caller_capture = caller_context
                     .map(|context| {
                         self.claim_admission_recovery(&admission.operation, trusted_now_unix_ms)

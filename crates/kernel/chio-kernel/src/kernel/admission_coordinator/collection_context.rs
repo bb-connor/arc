@@ -1,6 +1,7 @@
 //! Current collection authority from the original kernel admission, not a proposal.
 
 use super::*;
+use crate::admission_operation::{AdmissionAuthorityUse, OriginalThresholdRoute};
 use crate::approval::{
     ApprovalStoreError, ThresholdApprovalProposalCreationContext,
     ThresholdApprovalProposalCreationParameters,
@@ -210,15 +211,28 @@ impl ChioKernel {
                 "current request routing or post-return policy changed",
             ));
         }
-        let requirement = self
-            .revalidated_threshold_requirement(request, &operation, now)
-            .map_err(denied)?;
         let proposal = operation
             .threshold_proposal()
             .ok_or_else(|| denied("pending admission has no signed proposal"))?;
         if proposal.body.proposal_id != binding.operation_id().as_str() {
             return Err(denied("pending proposal belongs to another operation"));
         }
+        if !matches!(
+            self.verified_original_threshold_route(
+                &operation,
+                Some(presented),
+                AdmissionAuthorityUse::Fresh,
+            )
+            .map_err(denied)?,
+            OriginalThresholdRoute::CumulativeParked
+        ) {
+            return Err(denied(
+                "approval collection requires the original cumulative parked route",
+            ));
+        }
+        let requirement = self
+            .revalidated_threshold_requirement(request, &operation, now)
+            .map_err(denied)?;
         self.validate_cumulative_threshold_proposal(&snapshot, request, proposal, requirement, now)
             .map_err(denied)?;
         self.validate_cumulative_threshold_proposal(

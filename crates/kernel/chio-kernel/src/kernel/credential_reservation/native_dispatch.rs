@@ -4,8 +4,10 @@ use crate::admission_operation::{
     dpop_claim::DpopReplayClaimReferenceV1,
     governed_approval_claim::GovernedApprovalClaimReferenceV1,
     runtime_participant::{RuntimeDispatchValidity, RuntimeParticipantClaimHistoryV1},
-    AdmissionDigest, AdmissionExecutionNonceReservationV1, AdmissionOperationState,
-    AdmissionOperationStoreError, AdmissionOperationV1, RetainedToolAdmissionRequestV1,
+    AdmissionAuthorityUse, AdmissionDigest, AdmissionExecutionNonceReservationV1,
+    AdmissionOperationState, AdmissionOperationStoreError, AdmissionOperationV1,
+    OriginalThresholdRoute::{CumulativeParked, Direct},
+    RetainedToolAdmissionRequestV1,
 };
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use chio_kernel_core::VerifiedCapability;
@@ -119,15 +121,23 @@ impl ChioKernel {
         }
         let operation = admission.operation();
         let Some(proposal) = operation.threshold_proposal() else {
+            if operation.threshold_approval_requirement().is_some()
+                || request.threshold_approval_proposal.is_some()
+                || !request.approval_tokens.is_empty()
+            {
+                return Err(invalid("native nonce lost its original threshold proposal"));
+            }
             return Ok(None);
         };
+        let presented = request
+            .threshold_approval_proposal
+            .as_ref()
+            .ok_or_else(|| invalid("native nonce requires its signed threshold proposal"))?;
         let issued = admission
             .issued_execution_nonce()
             .ok_or_else(|| invalid("bound nonce lost original issuance"))?;
         if operation.state() != AdmissionOperationState::CapturePending
             || !operation.binding().participant_requirements().approval
-            || proposal.body.proposal_id != operation.binding().operation_id().as_str()
-            || request.threshold_approval_proposal.as_ref() != Some(proposal)
             || request.execution_nonce.as_ref() != Some(issued.signed_nonce())
             || operation.execution_nonce_id() != Some(issued.nonce_id())
             || operation
@@ -143,6 +153,24 @@ impl ChioKernel {
             return Err(invalid(
                 "bound nonce differs from its original approval operation",
             ));
+        }
+        match self.verified_original_threshold_route(
+            operation,
+            Some(presented),
+            AdmissionAuthorityUse::Fresh,
+        )? {
+            Direct => {
+                if operation.approval_set_hash().is_none() {
+                    return Err(invalid("direct threshold approval lost its reserved set"));
+                }
+                // A directly reserved proposal cannot extend the nonce window.
+                crate::kernel::admission_coordinator::require_live_nonce(
+                    issued.signed_nonce(),
+                    now,
+                )?;
+                return Ok(None);
+            }
+            CumulativeParked => {}
         }
         self.validate_cumulative_threshold_proposal(
             snapshot,

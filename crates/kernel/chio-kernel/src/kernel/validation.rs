@@ -68,6 +68,8 @@ pub(crate) enum ReservedPrepaymentFailure {
     Denied {
         error: KernelError,
         ambiguity: Option<Box<serde_json::Value>>,
+        /// Authorization denied before capture still needs release.
+        held: Option<Box<PaymentAuthorization>>,
     },
     CaptureOutcomeUnknown(ReservedCaptureFailure),
 }
@@ -96,6 +98,7 @@ impl From<KernelError> for ReservedPrepaymentFailure {
         Self::Denied {
             error,
             ambiguity: None,
+            held: None,
         }
     }
 }
@@ -1741,6 +1744,15 @@ impl ChioKernel {
             |binding| binding.beneficiary_id().to_owned(),
         );
 
+        let require_payment_custody = || {
+            self.fresh_payment_authority(
+                durable_admission,
+                request,
+                evidence.as_ref(),
+                trusted_now_unix_ms,
+            )
+            .map_err(|error| PaymentError::RailError(error.to_string()))
+        };
         let mut durable_journal = durable_admission
             .filter(|_| charge_result.is_some())
             .map(|admission| {
@@ -1749,6 +1761,7 @@ impl ChioKernel {
             })
             .transpose()?;
         if let Some(journal) = durable_journal.as_ref() {
+            let _replay_fence = require_payment_custody()?;
             Self::validate_durable_payment_authorization_intent(
                 adapter.as_ref(),
                 journal,
@@ -1778,12 +1791,17 @@ impl ChioKernel {
             reference_is_durable: durable_journal.is_some(),
         };
         if let (Some(admission), Some(journal)) = (durable_admission, durable_journal.as_ref()) {
+            let _begin_fence = require_payment_custody()?;
             durable_journal = Some(self.begin_durable_payment_authorization_attempt(
                 admission,
                 journal,
                 trusted_now_unix_ms,
             )?);
         }
+        // The journal callback may have crossed an authorization deadline.
+        // Keep this grant through the rail call and record any paid or
+        // uncertain outcome before considering subsequent authorization.
+        let _authorize_fence = require_payment_custody()?;
         let authorization = run_payment_adapter_operation("authorize", || {
             adapter.authorize(&authorization_request)
         })?;
@@ -1864,6 +1882,7 @@ impl ChioKernel {
                 validated,
             )
             .map_err(|error| ReservedPrepaymentFailure::Denied {
+                held: None,
                 ambiguity: error.outcome_evidence().is_some().then(|| {
                     Box::new(ambiguous_payment_authorization_metadata(
                         &error,
@@ -1902,6 +1921,27 @@ impl ChioKernel {
                 "MustPrepay reservation omitted its payment adapter".to_string(),
             )
         })?;
+        // Authorization can cross a key retirement or vote deadline.
+        // Preserve the held rail reference for cleanup if capture is refused.
+        let _capture_fence =
+            match ValidatedGovernedAdmission::receipt_approval_evidence(validated, request)
+                .and_then(|evidence| {
+                    self.fresh_payment_authority(
+                        durable_admission,
+                        request,
+                        evidence.as_ref(),
+                        trusted_now_unix_ms,
+                    )
+                }) {
+                Ok(fence) => fence,
+                Err(error) => {
+                    return Err(ReservedPrepaymentFailure::Denied {
+                        error,
+                        ambiguity: None,
+                        held: Some(Box::new(authorization)),
+                    })
+                }
+            };
         let result = match run_payment_adapter_operation("capture", || {
             adapter.capture(
                 &authorization.authorization_id,

@@ -11,8 +11,10 @@ use crate::admission_operation::{
     AdmissionAuthorityUse, AdmissionOperationBindingV1, AdmissionOperationStoreError,
     OriginalAdmissionAuthority, RetainedToolAdmissionRequestV1,
 };
+use crate::approval::ToolApprovalContext;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::runtime::ToolCallRequest;
+use crate::kernel::ValidatedGovernedAdmission;
+use crate::runtime::{ApprovalArtifactEvidence, ToolCallRequest};
 use crate::KernelError;
 
 #[cfg(test)]
@@ -28,6 +30,9 @@ mod tests;
 /// when that guarantee is unavailable. Historical custody is comparison only.
 pub trait OriginalToolRecoveries: Send + Sync {
     /// Select the independently enrolled operation, including its tenant.
+    /// A fresh attempt also needs the unique signed request and validation
+    /// retained together at admission, before the durable projection. Leave
+    /// the attempt unavailable if custody is missing or ambiguous.
     ///
     /// # Errors
     /// Reject missing, ambiguous, substituted or unqualified custody.
@@ -47,6 +52,15 @@ pub struct OriginalToolRecovery {
     issuer: PublicKey,
     retained: RetainedToolAdmissionRequestV1,
     usage: AdmissionAuthorityUse,
+    attempt: Option<Box<OriginalToolAttempt>>,
+}
+
+// Only original admission can supply this pair. A row intentionally omits
+// attempts and cannot distinguish two approvals for the same operation.
+struct OriginalToolAttempt {
+    binding: AdmissionOperationBindingV1,
+    request: ToolCallRequest,
+    governed: Option<ValidatedGovernedAdmission>,
 }
 
 // PublicKey equality compares IDs. Custody also requires the enrolled bytes.
@@ -75,6 +89,8 @@ impl OriginalToolRecovery {
             issuer,
             retained: retained.clone(),
             usage,
+            // A stripped fixture does not prove which attempt was admitted.
+            attempt: None,
         };
         recovery.require_enrollment(binding, usage)?;
         Ok(recovery)
@@ -169,6 +185,61 @@ impl OriginalToolRecovery {
         // Compare all retained fields, including the exact outer signature.
         // Attempt-scoped credentials still require independent verification.
         self.retained.validate_request_material(request)
+    }
+
+    /// Borrow evidence for terminal recovery only. Do not authorize dispatch
+    /// or replay a caller credential. The coordinator must still corroborate
+    /// the durable approval state and recheck freshness before mutation.
+    pub(super) fn require_original_attempt_fresh(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        authority: &OriginalAdmissionAuthority,
+    ) -> Result<(&ToolCallRequest, Option<&ValidatedGovernedAdmission>), KernelError> {
+        let fenced = || durable_store_error(AdmissionOperationStoreError::Fenced);
+        let attempt = self.attempt.as_deref().ok_or_else(fenced)?;
+        let request = &attempt.request;
+        if &attempt.binding != binding
+            || request.dpop_proof.is_some()
+            || request.execution_nonce.is_some()
+            || request.supplemental_authorization.is_some()
+            || request.declassification_grant.is_some()
+        {
+            return Err(fenced());
+        }
+        self.require_original(binding, request, authority, AdmissionAuthorityUse::Fresh)
+            .map_err(durable_store_error)?;
+        let governed = attempt.governed.as_ref();
+        if let Some(evidence) =
+            ValidatedGovernedAdmission::receipt_approval_evidence(governed, request)?
+        {
+            if !attempt.binding.participant_requirements().approval {
+                return Err(fenced());
+            }
+            let policy = attempt.binding.policy_hash().as_str();
+            match evidence {
+                ApprovalArtifactEvidence::Singular { .. } => {
+                    // Project the independently enrolled binding in memory.
+                    // The caller's row cannot supply the tenant for this check.
+                    let admitted = attempt.binding.to_persisted();
+                    ToolApprovalContext::verify(
+                        request.governed_intent.as_ref().ok_or_else(fenced)?,
+                        &request.capability,
+                        &request.arguments,
+                        &request.request_id,
+                        policy,
+                        admitted.authenticated_tenant_id.as_str(),
+                    )?;
+                }
+                ApprovalArtifactEvidence::Threshold { retained, .. } => {
+                    if retained.requirement().policy_hash != policy
+                        || retained.proposal().body().policy_hash != policy
+                    {
+                        return Err(fenced());
+                    }
+                }
+            }
+        }
+        Ok((request, governed))
     }
 
     /// Borrow the original pair inside the coordinator only. All existing

@@ -779,6 +779,7 @@ impl ChioKernel {
         let capability_digest = authorization_capability_hash(cap)
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
         let selected = self.threshold_proposal_signing_key(snapshot)?;
+        check_threshold_roster_roles(snapshot, requirement)?;
         let expected_policy_authority = selected.id();
         let keys = KernelKeyResolver::pinned([(AuthorityRole::Capability, selected)])
             .map_err(|error| KernelError::GovernedTransactionDenied(error.to_string()))?;
@@ -1571,7 +1572,7 @@ impl ChioKernel {
                 "threshold approval requires a durable admission operation".to_string(),
             )
         })?;
-        self.reserve_durable_approval_set(admission, reservation, trusted_now_unix_ms)?;
+        self.reserve_durable_approval_set(admission, reservation, request, trusted_now_unix_ms)?;
         Ok(())
     }
 
@@ -1626,5 +1627,132 @@ impl ChioKernel {
             capability_delegator_subject,
             capability_origin_subject,
         }))
+    }
+}
+
+// The policy owns the eligible set. Before narrowing to the proposal signer,
+// veto role collisions even for members who did not submit a vote.
+fn check_threshold_roster_roles(
+    snapshot: &authorities::KernelAuthoritySnapshot,
+    requirement: &chio_core::capability::threshold_approval::ThresholdApprovalRequirement,
+) -> Result<(), KernelError> {
+    for eligible in &requirement.eligible_approvers {
+        let key = &eligible.public_key;
+        let pin = key.id();
+        if AuthorityRole::ALL.into_iter().any(|role| {
+            snapshot.resolve(role, &pin).is_some_and(|existing| {
+                role != AuthorityRole::Subject
+                    || existing.id() != pin
+                    || existing.as_bytes() != key.as_bytes()
+            })
+        }) {
+            return Err(KernelError::GovernedTransactionDenied(
+                "threshold approver conflicts with the original role selection".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod roster_tests {
+    use super::{check_threshold_roster_roles, KernelError};
+    use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot, LocalRootSeed};
+    use chio_core::capability::threshold_approval::{
+        ThresholdApprovalRequirement, ThresholdApproverIdentity,
+    };
+    use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, Signer};
+    use std::{collections::BTreeMap, sync::Arc};
+
+    fn roster(first: PublicKey, second: PublicKey) -> Result<ThresholdApprovalRequirement, String> {
+        ThresholdApprovalRequirement::new(
+            "a".repeat(64),
+            1,
+            vec![
+                ThresholdApproverIdentity {
+                    identifier: "alice".into(),
+                    public_key: first,
+                },
+                ThresholdApproverIdentity {
+                    identifier: "bob".into(),
+                    public_key: second,
+                },
+            ],
+            "directory-v1".into(),
+            60,
+        )
+    }
+
+    #[test]
+    fn threshold_roster_allows_exact_subject_and_unrelated_policy_key(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let subject = Keypair::generate().public_key();
+        let unrelated = Keypair::generate().public_key();
+        let snapshot = KernelAuthoritySnapshot::new(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [93; 32],
+            ))?),
+            &BTreeMap::from([(
+                AuthorityRole::Subject,
+                KeySet::from_untrusted_keys([subject.clone()])?,
+            )]),
+            &KeySet::default(),
+        )?;
+        check_threshold_roster_roles(&snapshot, &roster(subject, unrelated)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_roster_rejects_active_and_retired_roles_beyond_quorum(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let original = KernelAuthoritySnapshot::new(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [94; 32],
+            ))?),
+            &BTreeMap::new(),
+            &KeySet::default(),
+        )?;
+        let retired_dispatch = original.dispatch_key().clone();
+        let retired_issuer = original.authorities().capability().public_key()?;
+        let snapshot = original.next(
+            Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                [95; 32],
+            ))?),
+            &BTreeMap::from([
+                (
+                    AuthorityRole::Dispatch,
+                    KeySet::from_untrusted_keys([retired_dispatch.clone()])?,
+                ),
+                (
+                    AuthorityRole::Capability,
+                    KeySet::from_untrusted_keys([retired_issuer.clone()])?,
+                ),
+            ]),
+            &KeySet::default(),
+        )?;
+        assert_ne!(snapshot.dispatch_id(), retired_dispatch.id());
+        assert!(snapshot
+            .current_capability_issuer(&retired_issuer.id())
+            .is_none());
+        let unrelated = Keypair::generate().public_key();
+        for conflict in [
+            snapshot
+                .authorities()
+                .receipt()?
+                .public_key()
+                .map_err(|error| format!("fixture Receipt key: {error:?}"))?,
+            snapshot.dispatch_key().clone(),
+            snapshot.authorities().capability().public_key()?,
+            retired_dispatch,
+            retired_issuer,
+        ] {
+            let requirement = roster(unrelated.clone(), conflict)?;
+            assert!(matches!(
+                check_threshold_roster_roles(&snapshot, &requirement),
+                Err(KernelError::GovernedTransactionDenied(reason))
+                    if reason == "threshold approver conflicts with the original role selection"
+            ));
+        }
+        Ok(())
     }
 }

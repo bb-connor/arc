@@ -37,15 +37,63 @@ fn terminalized_without_caller(
     }
 }
 
+pub(super) struct OriginalRefusal<'a> {
+    pub(super) original_signing: (&'a KernelAuthoritySnapshot, &'a VerifiedCapability),
+    pub(super) original_request: &'a ToolCallRequest,
+    pub(super) governed_admission: Option<&'a ValidatedGovernedAdmission>,
+    gate: super::super::refusal::RefusalAuthority<'a>,
+}
+
 impl ChioKernel {
+    /// Select the original signed attempt from independent custody. The
+    /// retained request corroborates it but omits attempt credentials.
+    pub(super) fn with_original_refusal(
+        &self,
+        operation: &AdmissionOperationV1,
+        now: u64,
+        apply: impl FnOnce(OriginalRefusal<'_>) -> Result<(), KernelError>,
+    ) -> Result<bool, KernelError> {
+        self.with_original_tool_recovery(operation, now, |recovery, retained, authority| {
+            let binding = operation.binding();
+            let (original_request, governed_admission) =
+                recovery.require_original_attempt_fresh(binding, authority)?;
+            retained
+                .validate_request_material(original_request)
+                .map_err(durable_store_error)?;
+            let original_signing =
+                recovery.require_original_fresh(binding, original_request, authority)?;
+            // The caller-wait branch can claim a lease without signing.
+            // Require the original participant evidence before that claim too.
+            let approval = super::super::refusal::durable_approval_evidence(
+                self,
+                super::super::refusal::ApprovalPurpose::Refusal,
+                operation,
+                retained,
+                original_request,
+                governed_admission,
+            )?;
+            apply(OriginalRefusal {
+                original_signing,
+                original_request,
+                governed_admission,
+                gate: super::super::refusal::RefusalAuthority::new(
+                    self, operation, authority, approval,
+                ),
+            })
+        })
+    }
+
     /// Require original custody only for branches that can change the operation.
     /// Neither the retained row nor a reconstructed request selects authority.
     fn with_original_tool_recovery(
         &self,
         operation: &AdmissionOperationV1,
         now: u64,
-        returned_request: Option<&ToolCallRequest>,
-        apply: impl FnOnce((&KernelAuthoritySnapshot, &VerifiedCapability)) -> Result<(), KernelError>,
+        apply: impl FnOnce(
+            &OriginalToolRecovery,
+            &crate::admission_operation::RetainedToolAdmissionRequestV1,
+            &OriginalAdmissionAuthority,
+        ) -> Result<(), KernelError>,
     ) -> Result<bool, KernelError> {
         let runtime = self.durable_runtime()?;
         let binding = operation.binding();
@@ -58,13 +106,6 @@ impl ChioKernel {
         let retained = self
             .load_original_request_for_finalization(operation, now)?
             .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
-        let request = match returned_request {
-            Some(request) => request,
-            None => retained.request_for_revalidation(),
-        };
-        retained
-            .validate_request_material(request)
-            .map_err(durable_store_error)?;
         let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
         let frozen = retained.frozen_receipt_signing_identity().public_key();
         if frozen.id() != authority.receipt_key().id()
@@ -72,8 +113,7 @@ impl ChioKernel {
         {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
-        let signing = recovery.require_original_fresh(binding, request, &authority)?;
-        apply(signing)?;
+        apply(&recovery, &retained, &authority)?;
         Ok(true)
     }
 
@@ -92,12 +132,12 @@ impl ChioKernel {
             state if state.is_terminal() => Ok(false),
             AdmissionOperationState::AwaitingCallerReport => Ok(false),
             AdmissionOperationState::DispatchCommitted => {
-                self.with_original_tool_recovery(operation, now, None, |original_signing| {
-                    if self.retain_authenticated_caller_wait(operation, now)? {
+                self.with_original_refusal(operation, now, |mut original| {
+                    if self.retain_authenticated_caller_wait(operation, now, &mut original.gate)? {
                         return Ok(());
                     }
                     let refusal = DurableRefusalResponse {
-                        original_signing,
+                        original_signing: original.original_signing,
                         denial: &Denial::new(
                             ClientDenialCode::KernelUnavailable,
                             "dispatch outcome is unknown after recovery",
@@ -105,7 +145,8 @@ impl ChioKernel {
                         cancelled: false,
                         matched_grant_index: None,
                         metadata: None,
-                        verified_payee_binding: None,
+                        original_request: original.original_request,
+                        governed_admission: original.governed_admission,
                     };
                     terminalized_without_caller(
                         self.terminalize_dispatch_committed_admission(
@@ -130,13 +171,13 @@ impl ChioKernel {
             | AdmissionOperationState::ApprovalReserved
             | AdmissionOperationState::ReadyToDispatch
             | AdmissionOperationState::CapturePending => {
-                self.with_original_tool_recovery(operation, now, None, |original_signing| {
+                self.with_original_refusal(operation, now, |original| {
                     let policy = serde_json::json!({
                         "authority": "startup-recovery",
                         "cause": "no-authoritative-budget-participant",
                     });
                     let refusal = DurableRefusalResponse {
-                        original_signing,
+                        original_signing: original.original_signing,
                         denial: &Denial::new(
                             ClientDenialCode::Denied,
                             "admission recovered before dispatch",
@@ -144,7 +185,8 @@ impl ChioKernel {
                         cancelled: true,
                         matched_grant_index: None,
                         metadata: None,
-                        verified_payee_binding: None,
+                        original_request: original.original_request,
+                        governed_admission: original.governed_admission,
                     };
                     terminalized_without_caller(self.compensate_durable_admission_before_dispatch(
                         operation, policy, now, None, refusal,
@@ -158,14 +200,14 @@ impl ChioKernel {
                 let Some(deadline) = deadline.filter(|deadline| *deadline <= now) else {
                     return Ok(false);
                 };
-                self.with_original_tool_recovery(operation, now, None, |original_signing| {
+                self.with_original_refusal(operation, now, |original| {
                     let policy = serde_json::json!({
                         "authority": "startup-recovery",
                         "cause": "approval-deadline-elapsed",
                         "proposal_deadline_unix_ms": deadline,
                     });
                     let refusal = DurableRefusalResponse {
-                        original_signing,
+                        original_signing: original.original_signing,
                         denial: &Denial::new(
                             ClientDenialCode::GovernedTransactionDenied,
                             "approval proposal deadline elapsed before dispatch",
@@ -173,7 +215,8 @@ impl ChioKernel {
                         cancelled: false,
                         matched_grant_index: None,
                         metadata: None,
-                        verified_payee_binding: None,
+                        original_request: original.original_request,
+                        governed_admission: original.governed_admission,
                     };
                     terminalized_without_caller(self.compensate_durable_admission_before_dispatch(
                         operation, policy, now, None, refusal,
@@ -197,24 +240,27 @@ impl ChioKernel {
                 };
                 let returned = self.load_durable_tool_return(&admission)?;
                 let request = returned.recovery_request().map_err(tool_outcome_error)?;
-                self.with_original_tool_recovery(
-                    operation,
-                    now,
-                    Some(&request),
-                    |(snapshot, verified)| {
-                        let evaluation_id = uuid::Uuid::now_v7().to_string();
-                        RECEIPT_EVALUATION_SCOPE_KEY.sync_scope(evaluation_id, || {
-                            self.finalize_durable_tool_return(
-                                snapshot,
-                                verified,
-                                &mut admission,
-                                &request,
-                                &returned,
-                            )
-                        })?;
-                        Ok(())
-                    },
-                )
+                self.with_original_tool_recovery(operation, now, |recovery, retained, authority| {
+                    retained
+                        .validate_request_material(&request)
+                        .map_err(durable_store_error)?;
+                    let (snapshot, verified) = recovery.require_original_fresh(
+                        operation.binding(),
+                        &request,
+                        authority,
+                    )?;
+                    let evaluation_id = uuid::Uuid::now_v7().to_string();
+                    RECEIPT_EVALUATION_SCOPE_KEY.sync_scope(evaluation_id, || {
+                        self.finalize_durable_tool_return(
+                            snapshot,
+                            verified,
+                            &mut admission,
+                            &request,
+                            &returned,
+                        )
+                    })?;
+                    Ok(())
+                })
             }
             _ => Err(failure::item_failure(
                 Kind::UnsupportedState,

@@ -24,6 +24,7 @@ impl ChioKernel {
                     "unattempted payment conflicts with a rail unwind result".into(),
                 ));
             }
+            let _cancel = input.runtime.require_refusal_threshold(input.operation)?;
             let cancelled = self.advance_compensation_payment(
                 input,
                 mutation_lock,
@@ -39,15 +40,13 @@ impl ChioKernel {
             let adapter = self.compensation_payment_adapter(&journal)?;
             // A status query has no effect to journal first. Its answer is
             // recorded only against the journal it was asked about.
-            let state = mutation_lock
-                .call_unlocked(input.operation, input.lease, || {
-                    run_payment_adapter_operation("recover authorization", || {
-                        adapter.settlement_state(&journal.operation_id, None)
-                    })
-                })?
-                .map_err(payment_error)?;
+            let state =
+                input.call_compensation_rail(mutation_lock, "recover authorization", || {
+                    adapter.settlement_state(&journal.operation_id, None)
+                })?;
             match state {
                 RailSettlementState::NoAuthorization => {
+                    let _cancel = input.runtime.require_refusal_threshold(input.operation)?;
                     let cancelled = self.advance_compensation_payment(
                         input,
                         mutation_lock,

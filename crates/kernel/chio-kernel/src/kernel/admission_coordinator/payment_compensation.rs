@@ -21,6 +21,30 @@ pub(super) struct DurablePaymentCompensationInput<'a> {
     pub(super) confirmed_unwind: Option<&'a PreDispatchPaymentUnwindEvidence>,
 }
 
+impl DurablePaymentCompensationInput<'_> {
+    fn call_compensation_rail<T>(
+        &self,
+        mutation_lock: &mut ExternalCallLock<'_>,
+        name: &'static str,
+        call: impl FnOnce() -> Result<T, PaymentError>,
+    ) -> Result<T, KernelError> {
+        mutation_lock.call_unlocked(self.operation, self.lease, || {
+            // Adapter identity callbacks and unlocking both precede this last
+            // check. Return through call_unlocked even if the provider panics.
+            let _rail = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.runtime.require_refusal_threshold(self.operation)
+            }))
+            .map_err(|_| {
+                item_failure(
+                    FailureKind::ContractChanged,
+                    "pre-dispatch payment threshold callback panicked",
+                )
+            })??;
+            run_payment_adapter_operation(name, call).map_err(payment_error)
+        })?
+    }
+}
+
 impl ChioKernel {
     pub(super) fn compensate_retained_payment(
         &self,
@@ -57,6 +81,13 @@ impl ChioKernel {
                 "pre-dispatch payment changed its original operation binding".into(),
             ));
         }
+        // Retain the original proof across recovery, the rail and readback.
+        // A confirmed unwind is already an observation to journal.
+        let _cleanup = if input.confirmed_unwind.is_none() {
+            input.runtime.require_refusal_threshold(operation)?
+        } else {
+            None
+        };
         let mut recovered_unwind = None;
         if journal.state == PaymentJournalState::HoldPlaced {
             let (recovered, unwind) =
@@ -76,7 +107,10 @@ impl ChioKernel {
             ));
         }
         if compensated {
-            return Ok(());
+            return input
+                .runtime
+                .require_refusal_threshold(operation)
+                .map(|_| ());
         }
         if let Some(unwind) = confirmed {
             validate_confirmed_unwind(&journal, unwind)?;
@@ -108,6 +142,13 @@ impl ChioKernel {
                         PaymentJournalTransition::BeginPrepaymentRefund { authority }
                     }
                 };
+                // A status callback may have changed authority. Fence a new
+                // intent, but finish recording an already confirmed unwind.
+                let _intent = if confirmed.is_none() {
+                    input.runtime.require_refusal_threshold(operation)?
+                } else {
+                    None
+                };
                 journal = self.advance_compensation_payment(
                     &input,
                     mutation_lock,
@@ -131,30 +172,27 @@ impl ChioKernel {
         let transaction_id = if let Some(unwind) = confirmed {
             unwind.transaction_id.clone()
         } else {
+            let _selection = input.runtime.require_refusal_threshold(operation)?;
             let adapter = self.compensation_payment_adapter(&journal)?;
             // The no-effect unwind intent is journaled before this call, so a
             // lost rail result is re-driven from the journal on a later pass.
-            let result = mutation_lock
-                .call_unlocked(input.operation, input.lease, || {
-                    run_payment_adapter_operation("pre-dispatch unwind", || {
-                        match journal.rail_mode {
-                            PaymentRailMode::ReversibleHold => {
-                                adapter.release(authorization_id, &journal.operation_id)
-                            }
-                            PaymentRailMode::PrepaidFinal => adapter.refund(
-                                authorization_id,
-                                journal.authorized_amount_units.ok_or_else(|| {
-                                    PaymentError::RailError(
-                                        "original prepayment debit is absent".into(),
-                                    )
-                                })?,
-                                &journal.currency,
-                                &journal.operation_id,
-                            ),
-                        }
-                    })
-                })?
-                .map_err(payment_error)?;
+            let result = input.call_compensation_rail(
+                mutation_lock,
+                "pre-dispatch unwind",
+                || match journal.rail_mode {
+                    PaymentRailMode::ReversibleHold => {
+                        adapter.release(authorization_id, &journal.operation_id)
+                    }
+                    PaymentRailMode::PrepaidFinal => adapter.refund(
+                        authorization_id,
+                        journal.authorized_amount_units.ok_or_else(|| {
+                            PaymentError::RailError("original prepayment debit is absent".into())
+                        })?,
+                        &journal.currency,
+                        &journal.operation_id,
+                    ),
+                },
+            )?;
             let expected_status = match journal.rail_mode {
                 PaymentRailMode::ReversibleHold => RailSettlementStatus::Released,
                 PaymentRailMode::PrepaidFinal => RailSettlementStatus::Refunded,
@@ -188,7 +226,12 @@ impl ChioKernel {
                 "pre-dispatch payment unwind is not durable".into(),
             ));
         }
-        Ok(())
+        // The exact observed transaction must be durable before a changed
+        // threshold can fence any subsequent compensation.
+        input
+            .runtime
+            .require_refusal_threshold(operation)
+            .map(|_| ())
     }
 
     fn advance_compensation_payment(

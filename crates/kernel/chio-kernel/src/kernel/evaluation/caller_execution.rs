@@ -77,7 +77,21 @@ impl ChioKernel {
             let nonce = request.execution_nonce.as_ref().ok_or_else(|| {
                 KernelError::DurableAdmission("caller resume requires its original nonce".into())
             })?;
-            self.caller_reserved_tenant_id(authority.snapshot.as_ref(), nonce, now_unix_ms)
+            let (_, retained) = self.caller_reserved_original(
+                authority.snapshot.as_ref(),
+                authority.tenant,
+                nonce,
+                now_unix_ms,
+            )?;
+            retained.validate_request_material(request).map_err(|_| {
+                KernelError::DurableAdmission("caller resume changed its admitted request".into())
+            })?;
+            Ok(match authority.tenant {
+                crate::kernel::receipt_identity::ReceiptTenant::Authenticated(id) => {
+                    Some(id.to_owned())
+                }
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem => None,
+            })
         } else {
             authority.checked_session_tenant(self, session)
         }
@@ -193,19 +207,25 @@ impl ChioKernel {
         security_context: Option<&SecurityInvocationContext>,
     ) -> Result<CallerStartResponse, KernelError> {
         let authority = original.for_start(self, nonce, arguments)?;
+        // Keep one immutable input across lookup, initial evaluation and
+        // publication. Credentials never select which operation to recover.
+        let (reserved, retained) = self.caller_reserved_original(
+            authority.snapshot.as_ref(),
+            authority.tenant,
+            nonce,
+            self.read_authority_time()?.get(),
+        )?;
         if let Some(authorization) = self.committed_caller_authorization(
             authority.snapshot.as_ref(),
             authority.tenant,
             nonce,
             arguments,
+            (&reserved, &retained),
+            (Some(&credentials), security_context),
         )? {
             return Ok(CallerStartResponse::Authorized(Box::new(authorization)));
         }
-        let mut request = self.caller_reserved_request(
-            authority.snapshot.as_ref(),
-            nonce,
-            self.read_authority_time()?.get(),
-        )?;
+        let mut request = retained.request_for_revalidation().clone();
         request.execution_nonce = Some(nonce.clone());
         request.dpop_proof = credentials.dpop_proof;
         request.approval_token = credentials.approval_token;
@@ -231,6 +251,10 @@ impl ChioKernel {
                 authority.tenant,
                 nonce,
                 arguments,
+                (&reserved, &retained),
+                // The first start already verified and consumed the presentation.
+                // Publication only corroborates the resulting commitment.
+                (None, security_context),
             )?
             .ok_or_else(|| {
                 KernelError::DurableAdmission("caller start did not retain a commitment".into())

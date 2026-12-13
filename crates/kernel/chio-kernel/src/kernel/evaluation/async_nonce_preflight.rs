@@ -353,7 +353,11 @@ impl ChioKernel {
                     )
                 });
             }
-            Err(ReservedPrepaymentFailure::Denied { error, ambiguity }) => {
+            Err(ReservedPrepaymentFailure::Denied {
+                error,
+                ambiguity,
+                held,
+            }) => {
                 let mut reason = error.to_string();
                 let denial_metadata = merge_metadata_objects(
                     extra_metadata.clone(),
@@ -391,7 +395,7 @@ impl ChioKernel {
                             matched_grant_index,
                             cap,
                             budget_mutation,
-                            payment_authorization: None,
+                            payment_authorization: held.as_deref(),
                             durable_operation: durable_admission
                                 .as_ref()
                                 .map(DurableToolAdmission::operation),

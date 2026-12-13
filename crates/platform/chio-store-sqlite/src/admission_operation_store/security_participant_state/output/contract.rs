@@ -67,7 +67,14 @@ pub(super) fn require_original(
                 .ok_or_else(|| {
                     invalid("native caller output requires private signed delivery evidence")
                 })?
-                .validate_native_original(&authority, operation, &original, &nonce, &frame)
+                .validate_native_original(
+                    &authority,
+                    operation,
+                    &original,
+                    &nonce,
+                    &frame,
+                    authorities,
+                )
                 .map_err(invalid)?;
             if raw.security_invocation_context.as_ref() != Some(custody.security_context()) {
                 return Err(invalid(

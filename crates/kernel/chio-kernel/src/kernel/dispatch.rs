@@ -1009,6 +1009,10 @@ impl ChioKernel {
                     "finding buyer differs from the durable operation".into(),
                 ));
             }
+            let _threshold_fence = self.check_threshold_dispatch(
+                admission,
+                self.refresh_admission_trusted_time(now_unix_ms)?,
+            )?;
             self.claim_finding_pool_delivery(
                 purchase,
                 tenant,
@@ -1031,6 +1035,11 @@ impl ChioKernel {
                     {
                         return Err(PoolBindingConflict);
                     }
+                    // Revalidate after both callbacks immediately before the claim.
+                    let _threshold_fence = self
+                        .refresh_admission_trusted_time(now_unix_ms)
+                        .and_then(|now| self.check_threshold_dispatch(admission, now))
+                        .map_err(|_| PoolBindingConflict)?;
                     Ok(())
                 },
             )
@@ -1224,6 +1233,9 @@ impl ChioKernel {
         if let Some(charge) = charge_result {
             super::validation::ensure_fresh_budget_cleanup_custody(charge)?;
         }
+        let _refusal_fence = durable_operation
+            .map(|operation| self.require_refusal_threshold(operation))
+            .transpose()?;
         let mut unwind_evidence = None;
         if let Some(authorization) = payment_authorization {
             // Authorization and crash recovery use the immutable operation ID.
@@ -1305,6 +1317,15 @@ impl ChioKernel {
             return Ok((None, unwind_evidence));
         };
 
+        // Record any observed rail result even if authorization is lost
+        // before the independent budget reversal.
+        let _reverse_fence = durable_operation
+            .map(|operation| self.require_refusal_threshold(operation))
+            .transpose()
+            .map_err(|error| PreDispatchMonetaryUnwindFailure {
+                error: Box::new(error),
+                evidence: unwind_evidence.clone(),
+            })?;
         let reverse = if charge.invocation_capture.is_some() {
             Some(
                 self.cancel_captured_monetary_before_dispatch(&cap.id, charge)
