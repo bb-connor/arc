@@ -565,22 +565,21 @@ impl ChioKernel {
             let mut guard_drop_guard = PostAdmissionDropGuard::new(
                 self,
                 request,
-                cap,
-                Some(matching.index),
+                (authority, &initial),
+                matching.index,
                 &no_budget_mutation,
                 None,
                 PostAdmissionReceiptContext {
+                    session_id,
+                    security_context,
+                    operation: durable_admission
+                        .as_ref()
+                        .map(DurableToolAdmission::operation),
                     extra_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
                     validated_governed_admission: validated_governed_admission.clone(),
                 },
                 false,
-            )
-            .with_durable_operation(
-                durable_admission
-                    .as_ref()
-                    .map(DurableToolAdmission::operation),
-                (snapshot, &initial),
             );
             let guard_result = self
                 .run_guards_within_budget(
@@ -1413,22 +1412,21 @@ impl ChioKernel {
             let mut readiness_drop_guard = PostAdmissionDropGuard::new(
                 self,
                 request,
-                cap,
-                Some(matched_grant_index),
+                (authority, &initial),
+                matched_grant_index,
                 &budget_mutation,
                 None,
                 PostAdmissionReceiptContext {
+                    session_id,
+                    security_context,
+                    operation: durable_admission
+                        .as_ref()
+                        .map(DurableToolAdmission::operation),
                     extra_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: pre_invocation_guard_output.clone(),
                     validated_governed_admission: validated_governed_admission.clone(),
                 },
                 budget_lease_acquired,
-            )
-            .with_durable_operation(
-                durable_admission
-                    .as_ref()
-                    .map(DurableToolAdmission::operation),
-                (snapshot, &initial),
             );
             let result = self
                 .wait_for_tool_dispatch_readiness(

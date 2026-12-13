@@ -37,7 +37,29 @@ struct StableSecurityContextV1 {
     context_generation: u64,
 }
 
+impl StableSecurityContextV1 {
+    fn capture(context: &SecurityInvocationContext) -> Self {
+        let context = context.as_v1();
+        StableSecurityContextV1 {
+            tenant_id: context.tenant_id().clone(),
+            session_id: context.session_id().clone(),
+            principal_id: context.principal_id().clone(),
+            isolation_epoch_id: context.isolation_epoch_id().clone(),
+            lineage_root_id: context.lineage_root_id().clone(),
+            context_generation: context.context_generation(),
+            // Flow generation is a mutable observation, deliberately
+            // not a stable identity. Dispatch must check it live.
+        }
+    }
+}
+
 impl AdmissionSecurityBindingV1 {
+    // Corroborate the invocation without rerunning a policy or a dispatch
+    // hook while the owning evaluation is being dropped.
+    pub(crate) fn matches_context(&self, context: Option<&SecurityInvocationContext>) -> bool {
+        self.context == context.map(StableSecurityContextV1::capture)
+    }
+
     pub(crate) fn matches_requirements(
         &self,
         required: bool,
@@ -88,19 +110,7 @@ impl AdmissionSecurityBindingV1 {
                 SCHEMA
             }
             .into(),
-            context: context.map(|context| {
-                let context = context.as_v1();
-                StableSecurityContextV1 {
-                    tenant_id: context.tenant_id().clone(),
-                    session_id: context.session_id().clone(),
-                    principal_id: context.principal_id().clone(),
-                    isolation_epoch_id: context.isolation_epoch_id().clone(),
-                    lineage_root_id: context.lineage_root_id().clone(),
-                    context_generation: context.context_generation(),
-                    // Flow generation is a mutable observation, deliberately
-                    // not a stable identity. Dispatch must check it live.
-                }
-            }),
+            context: context.map(StableSecurityContextV1::capture),
             pre_dispatch_required,
             pre_dispatch_hook_installed,
             native_authority,

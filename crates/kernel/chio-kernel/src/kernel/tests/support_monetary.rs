@@ -309,6 +309,15 @@ pub(super) struct SiblingSumMonetaryFixture {
 }
 
 pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonetaryFixture {
+    make_sibling_sum_monetary_fixture_with_snapshot(prefix).0
+}
+
+pub(super) fn make_sibling_sum_monetary_fixture_with_snapshot(
+    prefix: &str,
+) -> (
+    SiblingSumMonetaryFixture,
+    Arc<crate::kernel::authorities::KernelAuthoritySnapshot>,
+) {
     let path = unique_receipt_db_path(prefix);
     let seed_store = SqliteReceiptStore::open(&path).unwrap();
     let mut kernel = make_kernel(make_monetary_config());
@@ -323,7 +332,10 @@ pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonet
     let child_scope = make_scope(vec![make_monetary_grant(
         "cost-srv", "compute", 100, 1_000, "USD",
     )]);
-    let parent = make_capability(&kernel, &parent_kp, parent_scope.clone(), 300);
+    // Select policy and original slots before issuing the parent or either child.
+    set_capability_trust_root_for_scope(&kernel, &parent_scope);
+    let snapshot = kernel.authority_snapshot();
+    let parent = make_capability(&kernel, &parent_kp, parent_scope, 300);
     seed_store
         .record_capability_snapshot(&parent, None)
         .unwrap();
@@ -334,8 +346,6 @@ pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonet
     kernel
         .register_budget_parent(parent.id.clone(), 5_000)
         .unwrap();
-    set_capability_trust_root_for_scope(&kernel, &parent_scope);
-    let snapshot = kernel.authority_snapshot();
     let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp));
 
     let child_a_id = format!("cap-{prefix}-child-a");
@@ -361,14 +371,15 @@ pub(super) fn make_sibling_sum_monetary_fixture(prefix: &str) -> SiblingSumMonet
     })
     .expect("issue delegated sibling B");
 
-    SiblingSumMonetaryFixture {
+    let fixture = SiblingSumMonetaryFixture {
         kernel,
         child_a,
         child_b,
         child_a_kp,
         child_b_kp,
         path,
-    }
+    };
+    (fixture, snapshot)
 }
 
 pub(super) struct SiblingSumInvocationFixture {

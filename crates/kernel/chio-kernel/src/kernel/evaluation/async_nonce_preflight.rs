@@ -162,22 +162,21 @@ impl ChioKernel {
             let mut readiness_drop_guard = PostAdmissionDropGuard::new(
                 self,
                 request,
-                cap,
-                Some(matched_grant_index),
+                (authority, initial),
+                matched_grant_index,
                 budget_mutation,
                 None,
                 PostAdmissionReceiptContext {
+                    session_id,
+                    security_context,
+                    operation: durable_admission
+                        .as_ref()
+                        .map(DurableToolAdmission::operation),
                     extra_metadata: extra_metadata.clone(),
                     pre_invocation_guard_output: pre_invocation_guard_output.clone(),
                     validated_governed_admission: validated_governed_admission.cloned(),
                 },
                 budget_lease_acquired,
-            )
-            .with_durable_operation(
-                durable_admission
-                    .as_ref()
-                    .map(DurableToolAdmission::operation),
-                (authority.snapshot.as_ref(), initial),
             );
             let result = self
                 .wait_for_runtime_admission_dispatch_readiness(request)

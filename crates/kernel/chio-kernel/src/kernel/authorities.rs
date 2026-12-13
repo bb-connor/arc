@@ -10,9 +10,12 @@ use std::sync::Arc;
 use chio_core_types::crypto::{
     AuthorityRole, KeyId, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
-use chio_kernel_core::{CheckpointSigner, NativeReceiptSigner, ReceiptSigner, ReceiptSigningError};
+use chio_kernel_core::{
+    CheckpointSigner, NativeCleanupSigner, NativeReceiptSigner, ReceiptSigner, ReceiptSigningError,
+};
 
 use super::evaluation::receipt_permit::NativeAllowPermit;
+use super::kernel_drop_guard::CleanupFault;
 
 mod frozen;
 pub(crate) mod lease;
@@ -237,6 +240,14 @@ impl KernelAuthorities {
         &self,
     ) -> Result<NativeReceiptSigner<'_, NativeAllowPermit>, ReceiptSigningError> {
         NativeReceiptSigner::new(&self.receipt.signer, NativeAllowPermit::project)
+    }
+
+    /// A fault comes from a failed release on the original request. The
+    /// guard cannot access the Receipt backend or authorize a decision.
+    pub(in crate::kernel) fn cleanup_receipt<'a>(
+        &self,
+    ) -> Result<NativeCleanupSigner<'_, 'a, CleanupFault<'a>>, ReceiptSigningError> {
+        NativeCleanupSigner::new(&self.receipt.signer, CleanupFault::project)
     }
 
     /// Borrow the portable checkpoint signer when this slot is installed.

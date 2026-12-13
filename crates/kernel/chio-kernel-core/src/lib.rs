@@ -42,6 +42,9 @@
 //! - [`evaluate_for_receipt`] captures a [`ReceiptAdmission`] only for an
 //!   allowed invocation. Its signing methods bind the verified subject to the
 //!   operation and tenant before computing the receipt id.
+//! - [`NativeCleanupSigner`] consumes a host fault and verifies the
+//!   original grant for a pre-dispatch observation. It cannot issue a
+//!   decision or a financial receipt.
 //! - [`sign_receipt`] and [`sign_receipt_with_handle`] recompute `content_hash`
 //!   for subjectless records. The handle is consumed by the signing attempt.
 //! - [`sign_receipt_relaying_trusted_body`] trusts the upstream content hash
@@ -159,8 +162,8 @@ pub use normalized::{
 };
 pub use receipts::{
     evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
-    sign_receipt_with_handle, NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission,
-    ReceiptOperation, ReceiptSigner, ReceiptSigningError,
+    sign_receipt_with_handle, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
+    NativeReceiptSigner, ReceiptAdmission, ReceiptOperation, ReceiptSigner, ReceiptSigningError,
 };
 #[cfg(feature = "revocation-view")]
 pub use revocation_view::{

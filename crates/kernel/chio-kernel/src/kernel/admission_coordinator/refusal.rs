@@ -342,22 +342,23 @@ impl ChioKernel {
         Ok(original)
     }
 
-    /// Keep the exact admission, attempt and route through cleanup, signing
-    /// outside the lock and delivery. Recheck before each following effect.
-    pub(super) fn require_refusal_signing<'a>(
-        &'a self,
-        operation: &'a AdmissionOperationV1,
+    // A cleanup observation and a terminal refusal have the same original
+    // custody requirements. Only a refusal can consume the approval route.
+    fn require_original_signing_material(
+        &self,
+        operation: &AdmissionOperationV1,
         original: &RetainedToolAdmissionRequestV1,
-        response: &DurableRefusalResponse<'a>,
-        authority: &'a OriginalAdmissionAuthority,
-    ) -> Result<RefusalSigning<'a>, KernelError> {
+        request_material: &ToolCallRequest,
+        signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        authority: &OriginalAdmissionAuthority,
+    ) -> Result<FrozenSignerIdentityV1, KernelError> {
         authority
             .require_binding(operation.binding(), AdmissionAuthorityUse::Fresh)
             .map_err(durable_store_error)?;
         original
             .validate_binding(operation.binding())
             .map_err(durable_store_error)?;
-        let (snapshot, admitted) = response.original_signing;
+        let (snapshot, admitted) = signing;
         let pinned = authority.receipt_key();
         let frozen = snapshot
             .authorities()
@@ -382,8 +383,52 @@ impl ChioKernel {
             return Err(DurableAdmissionRuntime::authority_mismatch());
         }
         original
-            .validate_request_material(response.original_request)
+            .validate_request_material(request_material)
             .map_err(durable_store_error)?;
+        Ok(frozen)
+    }
+
+    /// A drop may race compensation. Require the retained request under
+    /// the active fence and the exact operation the guard was given.
+    pub(in crate::kernel) fn require_cleanup_original(
+        &self,
+        operation: &AdmissionOperationV1,
+        request: &ToolCallRequest,
+        signing: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        grant_index: usize,
+        context: Option<&crate::SecurityInvocationContext>,
+        now_unix_ms: u64,
+    ) -> Result<FrozenSignerIdentityV1, KernelError> {
+        let authority = self
+            .durable_runtime()?
+            .original_authority(operation.binding(), AdmissionAuthorityUse::Fresh)?;
+        let original = self.terminal_refusal_original(operation, now_unix_ms)?;
+        let same_context = original.security_binding().map_or_else(
+            || context.is_none(),
+            |binding| binding.matches_context(context),
+        );
+        if !same_context || original.retained_matching_grant(grant_index).is_none() {
+            return Err(DurableAdmissionRuntime::authority_mismatch());
+        }
+        self.require_original_signing_material(operation, &original, request, signing, &authority)
+    }
+
+    /// Keep the exact admission, attempt and route through cleanup, signing
+    /// outside the lock and delivery. Recheck before each following effect.
+    pub(super) fn require_refusal_signing<'a>(
+        &'a self,
+        operation: &'a AdmissionOperationV1,
+        original: &RetainedToolAdmissionRequestV1,
+        response: &DurableRefusalResponse<'a>,
+        authority: &'a OriginalAdmissionAuthority,
+    ) -> Result<RefusalSigning<'a>, KernelError> {
+        let frozen = self.require_original_signing_material(
+            operation,
+            original,
+            response.original_request,
+            response.original_signing,
+            authority,
+        )?;
         let approval = durable_approval_evidence(
             self,
             ApprovalPurpose::Refusal,

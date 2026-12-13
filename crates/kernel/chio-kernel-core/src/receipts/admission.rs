@@ -18,6 +18,9 @@ use crate::{
     EvaluationVerdict, TrustRootResolver,
 };
 
+mod cleanup;
+pub use cleanup::{NativeCleanupBinding, NativeCleanupSigner};
+
 mod native;
 pub use native::{NativeReceiptBinding, NativeReceiptSigner};
 

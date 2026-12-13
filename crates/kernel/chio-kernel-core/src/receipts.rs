@@ -6,9 +6,11 @@
 //! only a `Receipt`-role [`RoleSigner`] can become, so no other kernel key
 //! can sign a receipt through this module.
 //!
-//! A receipt naming a subject requires the move-only [`ReceiptAdmission`]
-//! returned by [`evaluate_for_receipt`]. The three free signing functions
-//! remain available for records without authenticated subject evidence.
+//! Receipts naming a subject consume a portable [`ReceiptAdmission`] or
+//! a purpose-specific host permit. [`NativeReceiptSigner`] records an
+//! authorized decision. [`NativeCleanupSigner`] only records unfinished
+//! cleanup on the original verified grant. The free functions accept
+//! records without authenticated subject evidence.
 
 use alloc::string::ToString;
 
@@ -25,8 +27,8 @@ mod admission;
 #[cfg(test)]
 mod admission_terminal_tests;
 pub use admission::{
-    evaluate_for_receipt, NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission,
-    ReceiptOperation,
+    evaluate_for_receipt, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
+    NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
 };
 
 const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-terminal-projection.v1";
@@ -297,7 +299,7 @@ pub fn sign_receipt_relaying_trusted_body(
 }
 
 // Only this module and its admission submodule can reach the signer. Callers
-// have either refused subjects or bound one to a successful evaluation.
+// have refused subjects or checked one against the original verified grant.
 fn sign_checked_body(
     body: ChioReceiptBody,
     signer: &ReceiptSigner<'_>,

@@ -3,7 +3,69 @@ use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::effect_obligation::{
     PostEffectInputs, PostEffectObligation, PostEffectPreparation,
 };
+use crate::kernel::evaluation::EvaluationAuthority;
+use crate::kernel::receipt_identity::ReceiptTenant;
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
+use chio_core_types::crypto::AuthorityRole;
+use chio_kernel_core::VerifiedCapability;
+
+pub(super) fn issue_drop_capability(
+    kernel: &ChioKernel,
+    subject: &Keypair,
+) -> (Arc<KernelAuthoritySnapshot>, CapabilityToken) {
+    let scope = make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]);
+    set_capability_trust_root_for_scope(kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let cap = make_capability(kernel, subject, scope, 300);
+    (snapshot, cap)
+}
+
+pub(super) fn verify_drop_capability(
+    kernel: &ChioKernel,
+    snapshot: &KernelAuthoritySnapshot,
+    cap: &CapabilityToken,
+    subject: &Keypair,
+) -> Result<VerifiedCapability, KernelError> {
+    let verified = kernel
+        .verify_capability_full_pre_admit(
+            snapshot,
+            cap,
+            None,
+            kernel.read_authority_time()?.as_secs(),
+        )
+        .map_err(KernelError::Internal)?;
+    assert_eq!(verified.subject(), subject.public_key().id());
+    assert!(verified.matches_verified_token_body(cap));
+    Ok(verified)
+}
+
+pub(super) fn verify_drop_request<'a>(
+    kernel: &ChioKernel,
+    snapshot: &'a Arc<KernelAuthoritySnapshot>,
+    request: &ToolCallRequest,
+    subject: &Keypair,
+) -> Result<(EvaluationAuthority<'a>, VerifiedCapability), KernelError> {
+    // These are local, non-session fixtures. Check the single expected grant
+    // before taking any budget lease, invocation slot or monetary hold.
+    assert!(request.federated_origin_kernel_id.is_none());
+    let authority = EvaluationAuthority {
+        snapshot,
+        tenant: ReceiptTenant::LocalSystem,
+    };
+    assert_eq!(authority.checked_session_tenant(kernel, None)?, None);
+    let verified = verify_drop_capability(kernel, snapshot, &request.capability, subject)?;
+    crate::check_subject_binding(&request.capability, &request.agent_id)?;
+    let matching = crate::resolve_required_matching_grants(
+        &request.capability,
+        &request.tool_name,
+        &request.server_id,
+        &request.arguments,
+        request.model_metadata.as_ref(),
+    )?;
+    assert!(matches!(matching.as_slice(), [grant] if grant.index == 0));
+    Ok((authority, verified))
+}
+
 // For every combination of {monetary, non-monetary} x
 // {pre-dispatch, post-dispatch} x {lease present, absent}, the production
 // owner for that phase must obey the fail-closed disposition table:
@@ -134,13 +196,7 @@ fn drop_guard_disposition_table() -> Result<(), TestCaseError> {
         ));
 
         let agent_kp = make_keypair();
-        let cap = make_capability(
-            &kernel,
-            &agent_kp,
-            make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
-            300,
-        );
-        let snapshot = kernel.authority_snapshot();
+        let (snapshot, cap) = issue_drop_capability(&kernel, &agent_kp);
         let request = make_request_with_arguments(
             "req-chio-runtime-drop-proptest",
             &cap,
@@ -148,6 +204,8 @@ fn drop_guard_disposition_table() -> Result<(), TestCaseError> {
             "srv-chio-runtime",
             serde_json::json!({"record": "vendor-ledger-7", "value": "closed"}),
         );
+        let (authority, verified) = verify_drop_request(&kernel, &snapshot, &request, &agent_kp)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let extra_metadata = lease_present.then(|| {
             serde_json::json!({
                 "chio_runtime": {
@@ -183,11 +241,14 @@ fn drop_guard_disposition_table() -> Result<(), TestCaseError> {
             let guard = PostAdmissionDropGuard::new(
                 &kernel,
                 &request,
-                &cap,
-                Some(0),
+                (authority, &verified),
+                0usize,
                 &budget_mutation,
                 None,
                 PostAdmissionReceiptContext {
+                    session_id: None,
+                    security_context: None,
+                    operation: None,
                     extra_metadata,
                     pre_invocation_guard_output: crate::kernel::PreInvocationGuardOutput::default(),
                     validated_governed_admission: None,
@@ -209,8 +270,13 @@ fn drop_guard_disposition_table() -> Result<(), TestCaseError> {
             prop_assert!(receipt.is_some_and(|receipt| receipt.is_cancelled()));
             let receipt =
                 receipt.ok_or_else(|| TestCaseError::fail("missing owned drop receipt"))?;
+            let receipt_pin = snapshot
+                .authorities()
+                .slot_keys()
+                .find_map(|(role, key)| (role == AuthorityRole::Receipt).then_some(key))
+                .ok_or_else(|| TestCaseError::fail("missing original Receipt slot"))?;
             prop_assert!(receipt
-                .verify_integrity_embedded_key()
+                .verify_signature_for_subject(receipt_pin, &agent_kp.public_key().id())
                 .map_err(|error| TestCaseError::fail(error.to_string()))?);
             prop_assert_eq!(
                 receipt
