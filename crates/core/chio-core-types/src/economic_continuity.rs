@@ -6,8 +6,11 @@ use core::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes, JsonObject};
-use crate::crypto::{sha256_hex, sign_wrapped_bytes, verify_wrapped, PublicKey, Signature, Signer};
+use crate::canonical::{canonical_json_bytes, JsonObject};
+use crate::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_for_identity, verify_wrapped, AuthorityRole,
+    KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
+};
 use crate::StoreMutationFence;
 
 mod anchor;
@@ -30,7 +33,7 @@ const EFFECT_SLOT_DIGEST_DOMAIN: &str = "chio.economy.effect-slot.digest.v1";
 const EXPECTED_HEADS_ROOT_DOMAIN: &str = "chio.economy.expected-heads-root.v1";
 const NEXT_HEADS_ROOT_DOMAIN: &str = "chio.economy.next-heads-root.v1";
 const BATCH_ID_DOMAIN: &str = "chio.economy.state-batch.id.v1";
-const CHECKPOINT_DIGEST_DOMAIN: &str = "chio.economy.state-batch.checkpoint.v1";
+const CHECKPOINT_DIGEST_DOMAIN: &str = "chio.economy.state-batch.checkpoint.v2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EconomicContinuityError {
@@ -891,7 +894,7 @@ pub struct EconomicStateBatchV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
     pub issued_at: u64,
-    pub signer_key_id: String,
+    pub signer_key_id: KeyId,
     pub signer_key_epoch: u64,
     pub anchor_signature: String,
 }
@@ -913,7 +916,7 @@ struct EconomicBatchIdPreimage<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     operation_id: Option<&'a str>,
     issued_at: u64,
-    signer_key_id: &'a str,
+    signer_key_id: KeyId,
     signer_key_epoch: u64,
 }
 
@@ -923,13 +926,6 @@ struct EconomicBatchSigningPreimage<'a> {
     #[serde(flatten)]
     body: EconomicBatchIdPreimage<'a>,
     batch_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EconomicCheckpointPreimage<'a> {
-    batch: EconomicBatchSigningPreimage<'a>,
-    anchor_signature: &'a str,
 }
 
 #[derive(Serialize)]
@@ -948,36 +944,43 @@ struct NextHeadRootEntry<'a> {
 }
 
 impl EconomicStateBatchV1 {
-    pub fn seal(&mut self, signer: &dyn Signer) -> Result<(), EconomicContinuityError> {
+    fn pinned_key<'a>(
+        &self,
+        pins: &'a EconomicStateAnchorPins,
+    ) -> Result<&'a PublicKey, EconomicStateAnchorError> {
+        pins.require_authority(
+            CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
+            &self.anchor_id,
+            &self.namespace,
+            self.signer_key_id,
+            self.signer_key_epoch,
+        )
+    }
+
+    pub fn seal(
+        &mut self,
+        signer: &RoleSigner,
+        pins: &EconomicStateAnchorPins,
+    ) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate_body(false)?;
         self.expected_heads_root = expected_heads_root(&self.transitions)?;
         self.next_heads_root = next_heads_root(&self.transitions)?;
         self.batch_id = self.recompute_batch_id()?;
+        self.checkpoint_digest = self.recompute_checkpoint_digest()?;
         self.anchor_signature = sign_wrapped_text(
             signer,
+            key,
             CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
             &self.signing_preimage(),
         )?;
-        self.checkpoint_digest = self.recompute_checkpoint_digest()?;
-        self.validate()
+        self.validate()?;
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<(), EconomicContinuityError> {
-        self.validate_body(true)?;
-        validate_digest("batch_id", &self.batch_id)?;
         validate_digest("checkpoint_digest", &self.checkpoint_digest)?;
         validate_signature_text("anchor_signature", &self.anchor_signature)?;
-        if expected_heads_root(&self.transitions)? != self.expected_heads_root {
-            return Err(EconomicContinuityError::BindingMismatch(
-                "expected_heads_root",
-            ));
-        }
-        if next_heads_root(&self.transitions)? != self.next_heads_root {
-            return Err(EconomicContinuityError::BindingMismatch("next_heads_root"));
-        }
-        if self.recompute_batch_id()? != self.batch_id {
-            return Err(EconomicContinuityError::BindingMismatch("batch_id"));
-        }
         if self.recompute_checkpoint_digest()? != self.checkpoint_digest {
             return Err(EconomicContinuityError::BindingMismatch(
                 "checkpoint_digest",
@@ -994,18 +997,18 @@ impl EconomicStateBatchV1 {
         Ok(())
     }
 
-    pub fn verify_signature(&self, public_key: &PublicKey) -> Result<(), EconomicContinuityError> {
+    pub fn verify_signature(
+        &self,
+        pins: &EconomicStateAnchorPins,
+    ) -> Result<(), EconomicStateAnchorError> {
+        let key = self.pinned_key(pins)?;
         self.validate()?;
-        if verify_wrapped_text(
-            public_key,
+        verify_wrapped_text(
+            key,
             CHIO_ECONOMIC_STATE_BATCH_SCHEMA,
             &self.signing_preimage(),
             &self.anchor_signature,
-        ) {
-            Ok(())
-        } else {
-            Err(EconomicContinuityError::InvalidSignature)
-        }
+        )
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, EconomicContinuityError> {
@@ -1017,14 +1020,23 @@ impl EconomicStateBatchV1 {
         domain_digest(BATCH_ID_DOMAIN, &self.id_preimage())
     }
 
+    /// Hash the validated signing preimage, including the batch ID. The
+    /// checkpoint survives re-signing and does not authenticate the batch.
     pub fn recompute_checkpoint_digest(&self) -> Result<String, EconomicContinuityError> {
-        domain_digest(
-            CHECKPOINT_DIGEST_DOMAIN,
-            &EconomicCheckpointPreimage {
-                batch: self.signing_preimage(),
-                anchor_signature: &self.anchor_signature,
-            },
-        )
+        self.validate_body(true)?;
+        validate_digest("batch_id", &self.batch_id)?;
+        if expected_heads_root(&self.transitions)? != self.expected_heads_root {
+            return Err(EconomicContinuityError::BindingMismatch(
+                "expected_heads_root",
+            ));
+        }
+        if next_heads_root(&self.transitions)? != self.next_heads_root {
+            return Err(EconomicContinuityError::BindingMismatch("next_heads_root"));
+        }
+        if self.recompute_batch_id()? != self.batch_id {
+            return Err(EconomicContinuityError::BindingMismatch("batch_id"));
+        }
+        domain_digest(CHECKPOINT_DIGEST_DOMAIN, &self.signing_preimage())
     }
 
     fn validate_body(
@@ -1131,7 +1143,6 @@ impl EconomicStateBatchV1 {
             validate_digest("batch_operation_id", operation_id)?;
         }
         validate_positive("issued_at", self.issued_at)?;
-        validate_identifier("signer_key_id", &self.signer_key_id)?;
         validate_positive("signer_key_epoch", self.signer_key_epoch)?;
         self.validate_operation_binding()?;
         self.validate_effect_bindings()?;
@@ -1352,7 +1363,7 @@ impl EconomicStateBatchV1 {
             request_replays: &self.request_replays,
             operation_id: self.operation_id.as_deref(),
             issued_at: self.issued_at,
-            signer_key_id: &self.signer_key_id,
+            signer_key_id: self.signer_key_id,
             signer_key_epoch: self.signer_key_epoch,
         }
     }
@@ -1509,25 +1520,41 @@ fn domain_digest<T: Serialize>(domain: &str, value: &T) -> Result<String, Econom
 }
 
 fn sign_wrapped_text<T: Serialize>(
-    signer: &dyn Signer,
+    signer: &RoleSigner,
+    pinned: &PublicKey,
     schema_id: &str,
     value: &T,
-) -> Result<String, EconomicContinuityError> {
-    let canonical = CanonicalBytes::from_serializable(value)
-        .map_err(|error| EconomicContinuityError::Canonicalization(error.to_string()))?;
-    sign_wrapped_bytes(signer, schema_id, &canonical)
-        .map(|outcome| outcome.signature.to_text())
-        .map_err(|error| EconomicContinuityError::Canonicalization(error.to_string()))
+) -> Result<String, EconomicStateAnchorError> {
+    if signer.role() != AuthorityRole::EconomicAnchor {
+        return Err(EconomicStateAnchorError::PinMismatch("signer_role"));
+    }
+    if signer.public_key().as_ref().ok() != Some(pinned) {
+        return Err(EconomicStateAnchorError::PinMismatch("signer_key_id"));
+    }
+    // Recheck the actual signing outcome against the pin in case the
+    // backend rotated between key selection and signing.
+    sign_wrapped_for_identity(signer, pinned, schema_id, value)
+        .map(|(outcome, _)| outcome.signature.to_text())
+        .map_err(|_| EconomicStateAnchorError::InvalidSignature)
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static ANCHOR_SIGNATURE_CHECKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 fn verify_wrapped_text<T: Serialize>(
-    public_key: &PublicKey,
+    pinned: &PublicKey,
     schema_id: &str,
     value: &T,
     signature_text: &str,
-) -> bool {
-    Signature::from_text(signature_text)
-        .is_ok_and(|signature| verify_wrapped(public_key, schema_id, value, &signature).is_ok())
+) -> Result<(), EconomicStateAnchorError> {
+    let signature = Signature::from_text(signature_text)
+        .map_err(|_| EconomicStateAnchorError::InvalidSignature)?;
+    #[cfg(test)]
+    ANCHOR_SIGNATURE_CHECKS.with(|count| count.set(count.get() + 1));
+    verify_wrapped(pinned, schema_id, value, &signature)
+        .map_err(|_| EconomicStateAnchorError::InvalidSignature)
 }
 
 fn prefixed_canonical<T: Serialize>(

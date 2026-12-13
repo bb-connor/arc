@@ -5,24 +5,10 @@ use serde_json::json;
 
 use crate::economic_continuity::*;
 use crate::economic_continuity_tests::{
-    digest, head, inline_content, ready_effect_slot, resource_key, schema_validator, transition,
-    unsigned_batch, unsigned_prepared_effect_batch,
+    anchor_keypair, anchor_signer, digest, head, inline_content, pins, pins_for, ready_effect_slot,
+    resource_key, schema_validator, transition, unsigned_batch, unsigned_prepared_effect_batch,
 };
 use crate::Keypair;
-
-fn anchor_keypair() -> Keypair {
-    Keypair::from_seed(&[0x41; 32])
-}
-
-fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_string(),
-        namespace: "economy-prod".to_string(),
-        signer_key_id: "anchor-key-1".to_string(),
-        signer_key_epoch: 1,
-        signer_public_key: anchor_keypair().public_key(),
-    }
-}
 
 fn signed_view(
     checkpoint_sequence: u64,
@@ -49,11 +35,11 @@ fn signed_view(
         request_replays,
         absent_request_keys,
         observed_at: 500,
-        signer_key_id: "anchor-key-1".to_string(),
+        signer_key_id: anchor_keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&anchor_keypair())?;
+    view.seal(&anchor_signer(), &pins()?)?;
     Ok(view)
 }
 
@@ -88,15 +74,23 @@ fn signed_anchor_view_authenticates_values_absence_and_pins(
         Vec::new(),
         Vec::new(),
     )?;
-    let verified = verify_economic_state_view(view.clone(), &pins())?;
+    let verified = verify_economic_state_view(view.clone(), &pins()?)?;
     assert_eq!(verified.view(), &view);
 
-    let mut wrong_namespace = pins();
-    wrong_namespace.namespace = "economy-staging".to_string();
-    assert!(verify_economic_state_view(view.clone(), &wrong_namespace).is_err());
-    let mut wrong_key = pins();
-    wrong_key.signer_public_key = Keypair::from_seed(&[0x42; 32]).public_key();
-    assert!(verify_economic_state_view(view, &wrong_key).is_err());
+    let wrong_namespace = pins_for("economy-staging", &anchor_keypair(), 1)?;
+    let wrong_epoch = pins_for("economy-prod", &anchor_keypair(), 2)?;
+    let wrong_key = pins_for("economy-prod", &Keypair::from_seed(&[0x42; 32]), 1)?;
+    for (foreign, field) in [
+        (wrong_namespace, "namespace"),
+        (wrong_epoch, "signer_key_epoch"),
+        (wrong_key, "signer_key_id"),
+    ] {
+        assert_eq!(
+            view.verify(&foreign),
+            Err(EconomicStateAnchorError::PinMismatch(field))
+        );
+        assert!(verify_economic_state_view(view.clone(), &foreign).is_err());
+    }
     Ok(())
 }
 
@@ -119,18 +113,18 @@ fn verified_successor_advance() -> Result<
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let next = head(resource_key("round-1"), 2, 2, Some(current_digest.clone()))?;
     let mut batch = unsigned_batch(vec![transition(next.clone(), Some(current_digest))]);
     batch.checkpoint_sequence = 2;
     batch.previous_checkpoint_digest = Some(current_view.view().checkpoint_digest.clone());
     batch.issued_at = 501;
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     let advance = verify_economic_state_batch_advance(
         &current_view,
         batch,
-        &pins(),
+        &pins()?,
         &DirectTransitionVerifier,
     )?;
     Ok((current_view, advance, next))
@@ -141,7 +135,7 @@ fn batch_advance_rechecks_current_heads_sequence_signature_and_consumer_proofs(
 ) -> Result<(), Box<dyn core::error::Error>> {
     let (current_view, advance, next) = verified_successor_advance()?;
     assert_eq!(advance.batch().checkpoint_sequence, 2);
-    reverify_economic_state_batch_advance(&advance, &pins(), &DirectTransitionVerifier)?;
+    reverify_economic_state_batch_advance(&advance, &pins()?, &DirectTransitionVerifier)?;
 
     let committed = verify_economic_state_view(
         signed_view(
@@ -152,9 +146,9 @@ fn batch_advance_rechecks_current_heads_sequence_signature_and_consumer_proofs(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    verify_economic_state_batch_commit(&advance, &committed, &pins())?;
+    verify_economic_state_batch_commit(&advance, &committed, &pins()?)?;
 
     let unrelated = verify_economic_state_view(
         signed_view(
@@ -165,31 +159,78 @@ fn batch_advance_rechecks_current_heads_sequence_signature_and_consumer_proofs(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    assert!(verify_economic_state_batch_commit(&advance, &unrelated, &pins()).is_err());
+    assert!(verify_economic_state_batch_commit(&advance, &unrelated, &pins()?).is_err());
 
     let mut stale = advance.batch().clone();
     stale.previous_checkpoint_digest = Some(digest("stale-checkpoint"));
-    stale.seal(&anchor_keypair())?;
+    stale.seal(&anchor_signer(), &pins()?)?;
     assert!(verify_economic_state_batch_advance(
         &current_view,
         stale,
-        &pins(),
+        &pins()?,
         &DirectTransitionVerifier,
     )
     .is_err());
 
     let mut rejected = advance.batch().clone();
     rejected.transitions[0].transition_proof_digest = digest("rejected-proof");
-    rejected.seal(&anchor_keypair())?;
+    rejected.seal(&anchor_signer(), &pins()?)?;
     assert!(verify_economic_state_batch_advance(
         &current_view,
         rejected,
-        &pins(),
+        &pins()?,
         &DirectTransitionVerifier,
     )
     .is_err());
+    Ok(())
+}
+
+#[test]
+fn economic_resigning_preserves_the_authenticated_predecessor_and_commit(
+) -> Result<(), Box<dyn core::error::Error>> {
+    let (current, advance, next) = verified_successor_advance()?;
+    let pins = pins()?;
+    let signer = anchor_signer();
+    let committed = verify_economic_state_view(
+        signed_view(
+            advance.batch().checkpoint_sequence,
+            advance.batch().checkpoint_digest.clone(),
+            vec![next],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )?,
+        &pins,
+    )?;
+    let mut replacement = advance.batch().clone();
+    replacement.seal(&signer, &pins)?;
+    assert_ne!(
+        replacement.anchor_signature,
+        advance.batch().anchor_signature
+    );
+    assert_eq!(
+        replacement.previous_checkpoint_digest,
+        advance.batch().previous_checkpoint_digest
+    );
+    let replay = verify_economic_state_batch_advance(
+        &current,
+        replacement,
+        &pins,
+        &DirectTransitionVerifier,
+    )?;
+    verify_economic_state_batch_commit(&advance, &committed, &pins)?;
+    verify_economic_state_batch_commit(&replay, &committed, &pins)?;
+
+    let mut changed = advance.batch().clone();
+    let transition = changed.transitions.first_mut().ok_or("successor")?;
+    transition.next_head.lifecycle_state = "another-state".to_string();
+    changed.seal(&signer, &pins)?;
+    assert_ne!(changed.checkpoint_digest, advance.batch().checkpoint_digest);
+    let changed =
+        verify_economic_state_batch_advance(&current, changed, &pins, &DirectTransitionVerifier)?;
+    assert!(verify_economic_state_batch_commit(&changed, &committed, &pins).is_err());
     Ok(())
 }
 
@@ -210,14 +251,14 @@ fn batch_commit_requires_exact_request_replays() -> Result<(), Box<dyn core::err
             Vec::new(),
             vec![slot.request.key()],
         )?,
-        &pins(),
+        &pins()?,
     )?;
     batch.checkpoint_sequence = 2;
     batch.previous_checkpoint_digest = Some(current.view().checkpoint_digest.clone());
     batch.issued_at = 501;
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     let advance =
-        verify_economic_state_batch_advance(&current, batch, &pins(), &DirectTransitionVerifier)?;
+        verify_economic_state_batch_advance(&current, batch, &pins()?, &DirectTransitionVerifier)?;
     let committed_heads = advance
         .batch()
         .transitions
@@ -233,9 +274,9 @@ fn batch_commit_requires_exact_request_replays() -> Result<(), Box<dyn core::err
             advance.batch().request_replays.clone(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    verify_economic_state_batch_commit(&advance, &committed, &pins())?;
+    verify_economic_state_batch_commit(&advance, &committed, &pins()?)?;
 
     let omitted = verify_economic_state_view(
         signed_view(
@@ -246,9 +287,9 @@ fn batch_commit_requires_exact_request_replays() -> Result<(), Box<dyn core::err
             Vec::new(),
             vec![slot.request.key()],
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    assert!(verify_economic_state_batch_commit(&advance, &omitted, &pins()).is_err());
+    assert!(verify_economic_state_batch_commit(&advance, &omitted, &pins()?).is_err());
 
     let mut conflicting = advance.batch().request_replays.clone();
     conflicting[0].request.request_binding_digest = digest("conflicting-request-binding");
@@ -261,9 +302,9 @@ fn batch_commit_requires_exact_request_replays() -> Result<(), Box<dyn core::err
             conflicting,
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    assert!(verify_economic_state_batch_commit(&advance, &altered, &pins()).is_err());
+    assert!(verify_economic_state_batch_commit(&advance, &altered, &pins()?).is_err());
     Ok(())
 }
 
@@ -330,7 +371,7 @@ fn batch_verifier_rejects_an_incomplete_multi_resource_projection(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let verifier = CompleteBatchVerifier {
         required_keys: vec![round_key.clone(), obligation_key.clone()],
@@ -343,8 +384,10 @@ fn batch_verifier_rejects_an_incomplete_multi_resource_projection(
     )]);
     incomplete.checkpoint_sequence = 2;
     incomplete.previous_checkpoint_digest = Some(current.view().checkpoint_digest.clone());
-    incomplete.seal(&anchor_keypair())?;
-    assert!(verify_economic_state_batch_advance(&current, incomplete, &pins(), &verifier).is_err());
+    incomplete.seal(&anchor_signer(), &pins()?)?;
+    assert!(
+        verify_economic_state_batch_advance(&current, incomplete, &pins()?, &verifier).is_err()
+    );
 
     let next_obligation = head(obligation_key, 2, 2, Some(obligation_digest.clone()))?;
     let mut complete = unsigned_batch(vec![
@@ -356,8 +399,8 @@ fn batch_verifier_rejects_an_incomplete_multi_resource_projection(
         .sort_by(|left, right| left.resource_key.cmp(&right.resource_key));
     complete.checkpoint_sequence = 2;
     complete.previous_checkpoint_digest = Some(current.view().checkpoint_digest.clone());
-    complete.seal(&anchor_keypair())?;
-    verify_economic_state_batch_advance(&current, complete, &pins(), &verifier)?;
+    complete.seal(&anchor_signer(), &pins()?)?;
+    verify_economic_state_batch_advance(&current, complete, &pins()?, &verifier)?;
     Ok(())
 }
 
@@ -379,7 +422,7 @@ fn retained_request_mapping_rejects_conflict_before_batch_cas(
             vec![retained.clone()],
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     assert_eq!(
         verify_economic_request_replay(&view, &retained)?,
@@ -438,7 +481,7 @@ fn n_of_m_transition_verifier_binds_the_complete_quorum_authorization(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let quorum = EconomicQuorumBindingV1 {
         authorization_slot_id: digest("authorization-slot"),
@@ -451,11 +494,11 @@ fn n_of_m_transition_verifier_binds_the_complete_quorum_authorization(
     let mut batch = unsigned_batch(vec![transition(next, Some(current_digest))]);
     batch.checkpoint_sequence = 2;
     batch.previous_checkpoint_digest = Some(current_view.view().checkpoint_digest.clone());
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     verify_economic_state_batch_advance(
         &current_view,
         batch.clone(),
-        &pins(),
+        &pins()?,
         &QuorumTransitionVerifier {
             quorum: quorum.clone(),
         },
@@ -483,7 +526,7 @@ fn n_of_m_transition_verifier_binds_the_complete_quorum_authorization(
             verify_economic_state_batch_advance(
                 &current_view,
                 batch.clone(),
-                &pins(),
+                &pins()?,
                 &QuorumTransitionVerifier { quorum: mismatched },
             ),
             Err(EconomicStateAnchorError::AuthorizationMismatch(_))
@@ -493,7 +536,7 @@ fn n_of_m_transition_verifier_binds_the_complete_quorum_authorization(
         verify_economic_state_batch_advance(
             &current_view,
             batch,
-            &pins(),
+            &pins()?,
             &DirectTransitionVerifier,
         ),
         Err(EconomicStateAnchorError::AuthorizationMismatch(_))
@@ -560,13 +603,13 @@ fn prepared_effect_batches_require_explicit_admission_verification(
             Vec::new(),
             vec![slot.request.key()],
         )?,
-        &pins(),
+        &pins()?,
     )?;
     batch.checkpoint_sequence = 2;
     batch.previous_checkpoint_digest = Some(current.view().checkpoint_digest.clone());
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     let advance =
-        verify_economic_state_batch_advance(&current, batch, &pins(), &DirectTransitionVerifier)?;
+        verify_economic_state_batch_advance(&current, batch, &pins()?, &DirectTransitionVerifier)?;
 
     verify_economic_admission_batch(&advance, &MatchingAdmissionHandoff)?;
     assert!(verify_economic_admission_batch(&advance, &RejectingAdmissionHandoff).is_err());
@@ -619,7 +662,7 @@ fn dispatch_batch_advance(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let mut dispatched = ready;
     dispatched.state = EconomicEffectStateV1::DispatchCommitted;
@@ -650,11 +693,11 @@ fn dispatch_batch_advance(
     batch.previous_checkpoint_digest = Some(current_view.view().checkpoint_digest.clone());
     batch.operation_id = Some(dispatched.operation_id.clone());
     batch.issued_at = 501;
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     let advance = verify_economic_state_batch_advance(
         &current_view,
         batch,
-        &pins(),
+        &pins()?,
         &DirectTransitionVerifier,
     )?;
     Ok((advance, dispatched, dispatched_head))
@@ -712,19 +755,25 @@ fn only_signed_cas_commit_mints_effect_dispatch_authority(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let commit = EconomicEffectDispatchCommitV1::sign(
         &advance,
         &committed_view,
         digest("cas-nonce"),
         502,
-        "anchor-key-1",
-        1,
-        &anchor_keypair(),
+        &anchor_signer(),
+        &pins()?,
     )?;
+    let wrong_epoch = pins_for("economy-prod", &anchor_keypair(), 2)?;
+    ANCHOR_SIGNATURE_CHECKS.set(0);
+    assert_eq!(
+        commit.verify(&wrong_epoch),
+        Err(EconomicStateAnchorError::PinMismatch("signer_key_epoch"))
+    );
+    assert_eq!(ANCHOR_SIGNATURE_CHECKS.get(), 0);
     let authority =
-        verify_economic_effect_dispatch_commit(advance, &committed_view, commit, &pins())?;
+        verify_economic_effect_dispatch_commit(advance, &committed_view, commit, &pins()?)?;
     assert_eq!(authority.slot(), &dispatched);
 
     let (forged_advance, _, forged_head, forged_target_head) = dispatch_advance()?;
@@ -737,19 +786,32 @@ fn only_signed_cas_commit_mints_effect_dispatch_authority(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    let forged = EconomicEffectDispatchCommitV1::sign(
+    let mut forged = EconomicEffectDispatchCommitV1::sign(
         &forged_advance,
         &forged_view,
         digest("cas-nonce"),
         502,
-        "anchor-key-1",
-        1,
-        &Keypair::from_seed(&[0x55; 32]),
+        &anchor_signer(),
+        &pins()?,
     )?;
+    // Sign the exact body under another key without using the bound issuer.
+    let mut body = serde_json::to_value(&forged)?;
+    body.as_object_mut()
+        .ok_or("dispatch body")?
+        .remove("anchorSignature")
+        .ok_or("signature")?;
+    let foreign = Keypair::from_seed(&[0x55; 32]);
+    let (outcome, _) =
+        crate::crypto::sign_wrapped(&foreign, CHIO_ECONOMIC_EFFECT_DISPATCH_COMMIT_SCHEMA, &body)?;
+    forged.anchor_signature = outcome.signature.to_text();
+    assert_eq!(
+        forged.verify(&pins()?),
+        Err(EconomicStateAnchorError::InvalidSignature)
+    );
     assert!(
-        verify_economic_effect_dispatch_commit(forged_advance, &forged_view, forged, &pins(),)
+        verify_economic_effect_dispatch_commit(forged_advance, &forged_view, forged, &pins()?,)
             .is_err()
     );
     Ok(())
@@ -760,6 +822,17 @@ fn dispatch_commit_retains_the_exact_target_resource_head(
 ) -> Result<(), Box<dyn core::error::Error>> {
     for replacement in [None, Some(2_u64)] {
         let (advance, _, dispatched_head, target_head) = dispatch_advance()?;
+        let intact = verify_economic_state_view(
+            signed_view(
+                2,
+                advance.batch().checkpoint_digest.clone(),
+                vec![dispatched_head.clone(), target_head.clone()],
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )?,
+            &pins()?,
+        )?;
         let mut committed_heads = vec![dispatched_head];
         if let Some(resource_version) = replacement {
             committed_heads.push(head(
@@ -778,19 +851,31 @@ fn dispatch_commit_retains_the_exact_target_resource_head(
                 Vec::new(),
                 Vec::new(),
             )?,
-            &pins(),
+            &pins()?,
         )?;
         let commit = EconomicEffectDispatchCommitV1::sign(
             &advance,
-            &committed_view,
+            &intact,
             digest("cas-nonce"),
             502,
-            "anchor-key-1",
-            1,
-            &anchor_keypair(),
+            &anchor_signer(),
+            &pins()?,
         )?;
         assert!(matches!(
-            verify_economic_effect_dispatch_commit(advance, &committed_view, commit, &pins(),),
+            EconomicEffectDispatchCommitV1::sign(
+                &advance,
+                &committed_view,
+                digest("cas-nonce"),
+                502,
+                &anchor_signer(),
+                &pins()?,
+            ),
+            Err(EconomicStateAnchorError::EffectDispatchRejected(
+                "signed CAS commit does not match the effect advance"
+            ))
+        ));
+        assert!(matches!(
+            verify_economic_effect_dispatch_commit(advance, &committed_view, commit, &pins()?,),
             Err(EconomicStateAnchorError::EffectDispatchRejected(
                 "signed CAS commit does not match the effect advance"
             ))
@@ -875,7 +960,7 @@ fn cancellation_advance_with_fence(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let proof = inline_content(json!({"cancellation": "anchor-cas"}));
     let mut cancelled = ready;
@@ -913,11 +998,11 @@ fn cancellation_advance_with_fence(
     batch.previous_checkpoint_digest = Some(current_view.view().checkpoint_digest.clone());
     batch.operation_id = Some(cancelled.operation_id.clone());
     batch.issued_at = 501;
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins()?)?;
     let advance = verify_economic_state_batch_advance(
         &current_view,
         batch,
-        &pins(),
+        &pins()?,
         &DirectTransitionVerifier,
     )?;
     let cancellation = verify_economic_effect_cancellation_advance(
@@ -944,9 +1029,9 @@ fn only_verified_cancellation_cas_mints_no_dispatch_authority(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
-    let authority = verify_economic_effect_cancellation_commit(advance, &committed, &pins())?;
+    let authority = verify_economic_effect_cancellation_commit(advance, &committed, &pins()?)?;
     assert_eq!(authority.slot(), &cancelled);
     assert_eq!(
         authority.kind(),
@@ -1091,16 +1176,15 @@ fn anchor_view_and_dispatch_commit_wire_schemas_match_signed_values(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let commit = EconomicEffectDispatchCommitV1::sign(
         &advance,
         &committed_view,
         digest("cas-nonce"),
         502,
-        "anchor-key-1",
-        1,
-        &anchor_keypair(),
+        &anchor_signer(),
+        &pins()?,
     )?;
     let commit_json = serde_json::to_value(commit)?;
     assert!(dispatch_validator.is_valid(&commit_json));
@@ -1224,7 +1308,7 @@ fn completed_effect_authority_requires_the_exact_anchored_slot(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
 
     let verified = verify_economic_completed_effect(&view, &completed)?;
@@ -1264,7 +1348,7 @@ fn readiness_is_false_for_missing_behind_ahead_and_divergent_views(
             Vec::new(),
             Vec::new(),
         )?,
-        &pins(),
+        &pins()?,
     )?;
     let expectation = EconomicStateReadinessExpectation {
         checkpoint_sequence: 3,
