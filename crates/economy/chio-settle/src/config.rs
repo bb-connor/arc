@@ -4,11 +4,13 @@ use std::io::Read;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
 
-use chio_core::crypto::PublicKey;
+use chio_core::canonical::JsonObject;
+use chio_core::crypto::KeyId;
 use chio_core::web3::trust_profile::Web3FinalityMode;
 use chio_egress_contract::HttpEgressContract;
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::de::{self, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::SettlementError;
 
@@ -211,7 +213,7 @@ impl SettlementPolicyConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "JsonObject<SettlementChainConfigFields>")]
 pub struct SettlementChainConfig {
     pub chain_id: String,
     pub network_name: String,
@@ -224,63 +226,182 @@ pub struct SettlementChainConfig {
     pub operator_address: String,
     pub settlement_token_symbol: String,
     pub settlement_token_address: String,
-    #[serde(default)]
     pub oracle: SettlementOracleConfig,
-    #[serde(default)]
     pub evidence_substrate: SettlementEvidenceConfig,
     pub policy: SettlementPolicyConfig,
     pub kernel_authority: SettlementKernelAuthority,
+    /// Independently configured Capability signers of capital execution instructions.
+    pub trusted_capital_issuers: BTreeSet<KeyId>,
+    /// Independently configured TrustServiceAttestation signers of credit bonds.
+    pub trusted_bond_issuers: BTreeSet<KeyId>,
 }
 
-/// Kernel keys whose signed receipts may authorize an escrow release.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettlementChainConfigFields {
+    chain_id: String,
+    network_name: String,
+    rpc_url: String,
+    egress_contract: HttpEgressContract,
+    escrow_contract: String,
+    bond_vault_contract: String,
+    identity_registry_contract: String,
+    root_registry_contract: String,
+    operator_address: String,
+    settlement_token_symbol: String,
+    settlement_token_address: String,
+    #[serde(default)]
+    oracle: SettlementOracleConfig,
+    #[serde(default)]
+    evidence_substrate: SettlementEvidenceConfig,
+    policy: SettlementPolicyConfig,
+    kernel_authority: SettlementKernelAuthority,
+    #[serde(deserialize_with = "deserialize_signer_ids")]
+    trusted_capital_issuers: BTreeSet<KeyId>,
+    #[serde(deserialize_with = "deserialize_signer_ids")]
+    trusted_bond_issuers: BTreeSet<KeyId>,
+}
+
+impl TryFrom<JsonObject<SettlementChainConfigFields>> for SettlementChainConfig {
+    type Error = SettlementError;
+
+    fn try_from(
+        JsonObject(fields): JsonObject<SettlementChainConfigFields>,
+    ) -> Result<Self, Self::Error> {
+        let config = Self {
+            chain_id: fields.chain_id,
+            network_name: fields.network_name,
+            rpc_url: fields.rpc_url,
+            egress_contract: fields.egress_contract,
+            escrow_contract: fields.escrow_contract,
+            bond_vault_contract: fields.bond_vault_contract,
+            identity_registry_contract: fields.identity_registry_contract,
+            root_registry_contract: fields.root_registry_contract,
+            operator_address: fields.operator_address,
+            settlement_token_symbol: fields.settlement_token_symbol,
+            settlement_token_address: fields.settlement_token_address,
+            oracle: fields.oracle,
+            evidence_substrate: fields.evidence_substrate,
+            policy: fields.policy,
+            kernel_authority: fields.kernel_authority,
+            trusted_capital_issuers: fields.trusted_capital_issuers,
+            trusted_bond_issuers: fields.trusted_bond_issuers,
+        };
+        config.validate_authorities()?;
+        Ok(config)
+    }
+}
+
+/// Receipt signer IDs permitted to authorize an escrow release.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "SettlementKernelAuthorityFields")]
+#[serde(try_from = "JsonObject<SettlementKernelAuthorityFields>")]
 pub struct SettlementKernelAuthority {
-    pub trusted_keys: Vec<PublicKey>,
+    pub trusted_receipt_signers: BTreeSet<KeyId>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettlementKernelAuthorityFields {
-    trusted_keys: Vec<PublicKey>,
+    #[serde(deserialize_with = "deserialize_signer_ids")]
+    trusted_receipt_signers: BTreeSet<KeyId>,
 }
 
-impl TryFrom<SettlementKernelAuthorityFields> for SettlementKernelAuthority {
+impl TryFrom<JsonObject<SettlementKernelAuthorityFields>> for SettlementKernelAuthority {
     type Error = SettlementError;
 
-    fn try_from(fields: SettlementKernelAuthorityFields) -> Result<Self, Self::Error> {
+    fn try_from(
+        JsonObject(fields): JsonObject<SettlementKernelAuthorityFields>,
+    ) -> Result<Self, Self::Error> {
         let authority = Self {
-            trusted_keys: fields.trusted_keys,
+            trusted_receipt_signers: fields.trusted_receipt_signers,
         };
         authority.validate()?;
         Ok(authority)
     }
 }
 
+// Ordinary set deserialization would silently discard repeated IDs. Check each
+// entry while streaming the original sequence, before any duplicate is lost.
+fn deserialize_signer_ids<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeSet<KeyId>, D::Error> {
+    struct SignerIds;
+
+    impl<'de> Visitor<'de> for SignerIds {
+        type Value = BTreeSet<KeyId>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array of unique settlement signer key IDs")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut ids = BTreeSet::new();
+            while let Some(id) = seq.next_element::<KeyId>()? {
+                if !ids.insert(id) {
+                    return Err(de::Error::custom("duplicate settlement signer key ID"));
+                }
+            }
+            Ok(ids)
+        }
+    }
+    deserializer.deserialize_seq(SignerIds)
+}
+
 impl SettlementKernelAuthority {
     pub fn validate(&self) -> Result<(), SettlementError> {
-        if self.trusted_keys.is_empty() {
+        if self.trusted_receipt_signers.is_empty() {
             return Err(SettlementError::invalid_input(
-                "settlement config kernel_authority.trusted_keys must name at least one kernel key",
+                "settlement config kernel_authority.trusted_receipt_signers must name at least one receipt signer",
             ));
-        }
-        for (index, key) in self.trusted_keys.iter().enumerate() {
-            if self.trusted_keys[..index].contains(key) {
-                return Err(SettlementError::invalid_input(
-                    "settlement config kernel_authority.trusted_keys must not repeat a kernel key",
-                ));
-            }
         }
         Ok(())
     }
 
+    /// Check membership only. The verifier must independently resolve the
+    /// receipt signer under the Receipt role and verify the signature.
     #[must_use]
-    pub fn trusts(&self, key: &PublicKey) -> bool {
-        self.trusted_keys.contains(key)
+    pub fn trusts(&self, key: &KeyId) -> bool {
+        self.trusted_receipt_signers.contains(key)
     }
 }
 
+fn validate_settlement_authorities(
+    kernel: &SettlementKernelAuthority,
+    capital: &BTreeSet<KeyId>,
+    bond: &BTreeSet<KeyId>,
+) -> Result<(), SettlementError> {
+    kernel.validate()?;
+    for (name, ids) in [
+        ("trusted_capital_issuers", capital),
+        ("trusted_bond_issuers", bond),
+    ] {
+        if ids.is_empty() {
+            return Err(SettlementError::invalid_input(format!(
+                "settlement config {name} must name at least one issuer"
+            )));
+        }
+    }
+    if !capital.is_disjoint(bond)
+        || !kernel.trusted_receipt_signers.is_disjoint(capital)
+        || !kernel.trusted_receipt_signers.is_disjoint(bond)
+    {
+        return Err(SettlementError::invalid_input(
+            "settlement receipt, capital and credit bond signer IDs must be pairwise disjoint",
+        ));
+    }
+    Ok(())
+}
+
 impl SettlementChainConfig {
+    /// Enforce the same authority boundary for parsed and programmatic configurations.
+    pub fn validate_authorities(&self) -> Result<(), SettlementError> {
+        validate_settlement_authorities(
+            &self.kernel_authority,
+            &self.trusted_capital_issuers,
+            &self.trusted_bond_issuers,
+        )
+    }
+
     pub fn validate(&self) -> Result<(), SettlementError> {
         for (value, label) in [
             (self.chain_id.as_str(), "chain_id"),
@@ -315,7 +436,7 @@ impl SettlementChainConfig {
         self.oracle.validate()?;
         self.evidence_substrate.validate()?;
         self.policy.validate()?;
-        self.kernel_authority.validate()?;
+        self.validate_authorities()?;
         self.validate_rpc_egress_contract()?;
         Ok(())
     }
@@ -485,8 +606,14 @@ impl LocalDevnetDeployment {
     pub fn into_chain_config(
         self,
         kernel_authority: SettlementKernelAuthority,
+        trusted_capital_issuers: BTreeSet<KeyId>,
+        trusted_bond_issuers: BTreeSet<KeyId>,
     ) -> Result<SettlementChainConfig, SettlementError> {
-        kernel_authority.validate()?;
+        validate_settlement_authorities(
+            &kernel_authority,
+            &trusted_capital_issuers,
+            &trusted_bond_issuers,
+        )?;
         let egress_contract = settlement_devnet_rpc_egress_contract(&self.rpc_url)?;
         Ok(SettlementChainConfig {
             chain_id: self.chain_id,
@@ -507,6 +634,8 @@ impl LocalDevnetDeployment {
             evidence_substrate: SettlementEvidenceConfig::default(),
             policy: SettlementPolicyConfig::default(),
             kernel_authority,
+            trusted_capital_issuers,
+            trusted_bond_issuers,
         })
     }
 }
@@ -515,12 +644,18 @@ impl LocalDevnetDeployment {
 mod tests {
     use super::*;
 
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{registered_wrapper_schema_role, AuthorityRole, Keypair};
+    use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
+    use chio_credit::{CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA, CREDIT_BOND_ARTIFACT_SCHEMA};
     use chio_test_support::prelude::*;
+
+    const RECEIPT_ID: KeyId = KeyId::from_bytes([0xa7; 32]);
+    const CAPITAL_ID: KeyId = KeyId::from_bytes([0xb8; 32]);
+    const BOND_ID: KeyId = KeyId::from_bytes([0xc9; 32]);
 
     fn sample_kernel_authority() -> SettlementKernelAuthority {
         SettlementKernelAuthority {
-            trusted_keys: vec![Keypair::from_seed(&[7u8; 32]).public_key()],
+            trusted_receipt_signers: BTreeSet::from([RECEIPT_ID]),
         }
     }
 
@@ -566,16 +701,18 @@ mod tests {
             evidence_substrate: SettlementEvidenceConfig::default(),
             policy: SettlementPolicyConfig::default(),
             kernel_authority: sample_kernel_authority(),
+            trusted_capital_issuers: BTreeSet::from([CAPITAL_ID]),
+            trusted_bond_issuers: BTreeSet::from([BOND_ID]),
         }
     }
 
     const EMPTY_KERNEL_AUTHORITY: &str =
-        "invalid input: settlement config kernel_authority.trusted_keys must name at least one kernel key";
+        "invalid input: settlement config kernel_authority.trusted_receipt_signers must name at least one receipt signer";
 
     #[test]
     fn chain_config_refuses_empty_kernel_authority() {
         let mut config = sample_chain_config();
-        config.kernel_authority.trusted_keys.clear();
+        config.kernel_authority.trusted_receipt_signers.clear();
 
         let error = config.validate().test_unwrap_err();
         assert_eq!(error.to_string(), EMPTY_KERNEL_AUTHORITY);
@@ -583,21 +720,21 @@ mod tests {
 
     #[test]
     fn chain_config_refuses_duplicate_kernel_keys() {
-        let mut config = sample_chain_config();
-        let key = config.kernel_authority.trusted_keys[0].clone();
-        config.kernel_authority.trusted_keys.push(key);
+        let mut value = serde_json::to_value(sample_chain_config()).test_unwrap();
+        *value
+            .pointer_mut("/kernel_authority/trusted_receipt_signers")
+            .test_unwrap() = serde_json::json!([RECEIPT_ID, RECEIPT_ID]);
 
-        let error = config.validate().test_unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "invalid input: settlement config kernel_authority.trusted_keys must not repeat a kernel key"
-        );
+        let error = serde_json::from_value::<SettlementChainConfig>(value).test_unwrap_err();
+        assert_eq!(error.to_string(), "duplicate settlement signer key ID");
     }
 
     #[test]
     fn chain_config_refuses_empty_kernel_authority_at_parse() {
         let mut value = serde_json::to_value(sample_chain_config()).test_unwrap();
-        value["kernel_authority"]["trusted_keys"] = serde_json::json!([]);
+        *value
+            .pointer_mut("/kernel_authority/trusted_receipt_signers")
+            .test_unwrap() = serde_json::json!([]);
 
         let error = serde_json::from_value::<SettlementChainConfig>(value).test_unwrap_err();
         assert_eq!(error.to_string(), EMPTY_KERNEL_AUTHORITY);
@@ -606,12 +743,17 @@ mod tests {
     #[test]
     fn chain_config_refuses_unknown_kernel_authority_field_at_parse() {
         let mut value = serde_json::to_value(sample_chain_config()).test_unwrap();
-        value["kernel_authority"]["fallback"] = serde_json::json!(true);
+        value
+            .get_mut("kernel_authority")
+            .test_unwrap()
+            .as_object_mut()
+            .test_unwrap()
+            .insert("fallback".into(), serde_json::json!(true));
 
         let error = serde_json::from_value::<SettlementChainConfig>(value).test_unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown field `fallback`, expected `trusted_keys`"
+            "unknown field `fallback`, expected `trusted_receipt_signers`"
         );
     }
 
@@ -622,14 +764,30 @@ mod tests {
 
         let parsed = serde_json::from_value::<SettlementChainConfig>(value).test_unwrap();
         assert_eq!(parsed, config);
+        parsed.validate().test_unwrap();
+    }
+
+    #[test]
+    fn chain_config_preserves_optional_non_authority_defaults() {
+        let config = sample_chain_config();
+        let mut value = serde_json::to_value(&config).test_unwrap();
+        let object = value.as_object_mut().test_unwrap();
+        object.remove("oracle").test_unwrap();
+        object.remove("evidence_substrate").test_unwrap();
+        let parsed: SettlementChainConfig = serde_json::from_value(value).test_unwrap();
+        assert_eq!(parsed, config);
     }
 
     #[test]
     fn local_devnet_refuses_empty_kernel_authority_at_load() {
         let error = sample_deployment()
-            .into_chain_config(SettlementKernelAuthority {
-                trusted_keys: Vec::new(),
-            })
+            .into_chain_config(
+                SettlementKernelAuthority {
+                    trusted_receipt_signers: BTreeSet::new(),
+                },
+                BTreeSet::from([CAPITAL_ID]),
+                BTreeSet::from([BOND_ID]),
+            )
             .test_unwrap_err();
         assert_eq!(error.to_string(), EMPTY_KERNEL_AUTHORITY);
     }
@@ -645,6 +803,171 @@ mod tests {
 
         let error = serde_json::from_value::<SettlementChainConfig>(value).test_unwrap_err();
         assert_eq!(error.to_string(), "missing field `kernel_authority`");
+    }
+
+    #[test]
+    fn settlement_authorities_match_registered_verification_roles() {
+        for (schema, role) in [
+            (CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt),
+            (
+                CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA,
+                AuthorityRole::Capability,
+            ),
+            (
+                CREDIT_BOND_ARTIFACT_SCHEMA,
+                AuthorityRole::TrustServiceAttestation,
+            ),
+        ] {
+            assert_eq!(registered_wrapper_schema_role(schema), Some(role));
+        }
+    }
+
+    #[test]
+    fn kernel_authority_trusts_only_configured_receipt_ids() {
+        let signer = Keypair::from_seed(&[7; 32]).public_key();
+        let mut config = sample_chain_config();
+        config
+            .kernel_authority
+            .trusted_receipt_signers
+            .insert(signer.id());
+        config.validate_authorities().test_unwrap();
+        let raw = serde_json::to_string(&config).test_unwrap();
+        assert!(raw.contains(&signer.id().to_hex()));
+        assert!(!raw.contains(&signer.to_text()));
+        let parsed: SettlementChainConfig = serde_json::from_str(&raw).test_unwrap();
+        assert!(parsed.kernel_authority.trusts(&signer.id()));
+        assert!(parsed.kernel_authority.trusts(&RECEIPT_ID));
+        for id in [CAPITAL_ID, BOND_ID, KeyId::from_bytes([0xdd; 32])] {
+            assert!(!parsed.kernel_authority.trusts(&id));
+        }
+    }
+
+    #[test]
+    fn chain_config_refuses_legacy_keys_and_unknown_authority_fields() {
+        let key = Keypair::from_seed(&[7; 32]).public_key();
+        for authority in [
+            serde_json::json!({"trusted_keys": [key]}),
+            serde_json::json!({"trusted_keys": [RECEIPT_ID], "trusted_receipt_signers": [RECEIPT_ID]}),
+            serde_json::json!({"trusted_receipt_signers": [key]}),
+            serde_json::json!([[RECEIPT_ID]]),
+        ] {
+            assert!(serde_json::from_value::<SettlementKernelAuthority>(authority).is_err());
+        }
+        let mut value = serde_json::to_value(sample_chain_config()).test_unwrap();
+        value
+            .as_object_mut()
+            .test_unwrap()
+            .insert("trusted_keys".into(), serde_json::json!([key]));
+        let error = serde_json::from_value::<SettlementChainConfig>(value).test_unwrap_err();
+        assert!(error.to_string().contains("unknown field `trusted_keys`"));
+    }
+
+    #[test]
+    fn chain_config_refuses_noncanonical_ids_and_public_keys_in_every_set() {
+        let key = Keypair::from_seed(&[7; 32]).public_key();
+        let sample = serde_json::to_value(sample_chain_config()).test_unwrap();
+        for (path, id) in [
+            ("/kernel_authority/trusted_receipt_signers", RECEIPT_ID),
+            ("/trusted_capital_issuers", CAPITAL_ID),
+            ("/trusted_bond_issuers", BOND_ID),
+        ] {
+            let valid = id.to_hex();
+            for invalid in [
+                valid.to_uppercase(),
+                format!("0x{valid}"),
+                format!(" {valid}"),
+                "a".repeat(63),
+                "b".repeat(65),
+                "z".repeat(64),
+                key.to_text(),
+            ] {
+                let mut value = sample.clone();
+                *value.pointer_mut(path).test_unwrap() = serde_json::json!([invalid]);
+                assert!(
+                    serde_json::from_value::<SettlementChainConfig>(value).is_err(),
+                    "{path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn chain_config_requires_explicit_nonempty_unique_issuer_ids() {
+        let sample = serde_json::to_value(sample_chain_config()).test_unwrap();
+        for (field, id) in [
+            ("trusted_capital_issuers", CAPITAL_ID),
+            ("trusted_bond_issuers", BOND_ID),
+        ] {
+            let mut omitted = sample.clone();
+            omitted
+                .as_object_mut()
+                .test_unwrap()
+                .remove(field)
+                .test_unwrap();
+            let error = serde_json::from_value::<SettlementChainConfig>(omitted).test_unwrap_err();
+            assert!(error
+                .to_string()
+                .contains(&format!("missing field `{field}`")));
+
+            for bad in [
+                serde_json::json!([]),
+                serde_json::json!(null),
+                serde_json::json!([id, id]),
+            ] {
+                let mut value = sample.clone();
+                *value.get_mut(field).test_unwrap() = bad;
+                assert!(serde_json::from_value::<SettlementChainConfig>(value).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn chain_config_refuses_duplicate_authority_fields_before_projection() {
+        let raw = serde_json::to_string(&sample_chain_config()).test_unwrap();
+        for field in [
+            "trusted_receipt_signers",
+            "trusted_capital_issuers",
+            "trusted_bond_issuers",
+        ] {
+            let label = format!(r#""{field}":"#);
+            let repeated = raw.replacen(&label, &format!("{label}[],{label}"), 1);
+            let error = serde_json::from_str::<SettlementChainConfig>(&repeated).test_unwrap_err();
+            assert!(error
+                .to_string()
+                .contains(&format!("duplicate field `{field}`")));
+        }
+    }
+
+    #[test]
+    fn issuer_sets_must_be_disjoint_on_parse_validation_and_devnet_load() {
+        for (capital, bond) in [
+            (vec![CAPITAL_ID, RECEIPT_ID], vec![BOND_ID]),
+            (vec![CAPITAL_ID], vec![BOND_ID, RECEIPT_ID]),
+            (vec![CAPITAL_ID], vec![BOND_ID, CAPITAL_ID]),
+            (vec![], vec![BOND_ID]),
+            (vec![CAPITAL_ID], vec![]),
+        ] {
+            let mut config = sample_chain_config();
+            config.trusted_capital_issuers = capital.into_iter().collect();
+            config.trusted_bond_issuers = bond.into_iter().collect();
+            let expected = config.validate_authorities().test_unwrap_err().to_string();
+            assert_eq!(config.validate().test_unwrap_err().to_string(), expected);
+            let encoded = serde_json::to_value(&config).test_unwrap();
+            assert_eq!(
+                serde_json::from_value::<SettlementChainConfig>(encoded)
+                    .test_unwrap_err()
+                    .to_string(),
+                expected
+            );
+            let error = sample_deployment()
+                .into_chain_config(
+                    config.kernel_authority,
+                    config.trusted_capital_issuers,
+                    config.trusted_bond_issuers,
+                )
+                .test_unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
     }
 
     #[test]
@@ -680,9 +1003,15 @@ mod tests {
     #[test]
     fn local_devnet_maps_price_resolver_as_reference_contract() {
         let config = sample_deployment()
-            .into_chain_config(sample_kernel_authority())
+            .into_chain_config(
+                sample_kernel_authority(),
+                BTreeSet::from([CAPITAL_ID]),
+                BTreeSet::from([BOND_ID]),
+            )
             .test_unwrap();
         assert_eq!(config.kernel_authority, sample_kernel_authority());
+        assert_eq!(config.trusted_capital_issuers, BTreeSet::from([CAPITAL_ID]));
+        assert_eq!(config.trusted_bond_issuers, BTreeSet::from([BOND_ID]));
         assert_eq!(
             config.oracle.authority,
             SettlementOracleAuthority::ChioLinkReceiptEvidence
