@@ -6,9 +6,7 @@
 //! stored bytes. It is never the identity of a newly signed model card.
 
 use chio_core_types::crypto::sha256_hex;
-use chio_lineage::anchor::{
-    is_lowercase_hex_signature_payload, CanonicalSource, FrontierDigest, SigningState,
-};
+use chio_lineage::anchor::{CanonicalSource, FrontierDigest};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +16,22 @@ use crate::error::WeightsError;
 
 /// Historical storage tag. No signing role is registered for this record.
 pub const MODEL_CARD_ANCHOR_SCHEMA: &str = "chio.weights.lineage-anchor/v1";
+
+// Only the old weights record needs these wire tags. Keep them private so
+// no consumer can use an asserted payload as a lineage verification result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum HistoricalClaim {
+    #[serde(rename = "unsigned_soft_dep_absent")]
+    Absent,
+    #[serde(rename = "unsigned_signer_stubbed")]
+    Hint { algorithm: String },
+    #[serde(rename = "signed")]
+    Unverified {
+        algorithm: String,
+        signature_hex: String,
+    },
+}
 
 /// Unauthenticated historical fields, including the original signing claims.
 /// Deserialization does not verify any field or establish publisher trust.
@@ -32,7 +46,8 @@ pub struct ModelCardLineageAnchor {
     /// SHA-256 of the historical projection.
     pub digest: FrontierDigest,
     /// Unverified signing claim retained for storage only.
-    pub signing: SigningState,
+    #[serde(rename = "signing")]
+    historical_claim: HistoricalClaim,
     /// Historical unprefixed hash of the canonical card.
     pub card_canonical_sha256: String,
     /// Reported subject digest.
@@ -123,8 +138,14 @@ fn check_historical_fields(
             "invalid model card anchor digest algorithm".into(),
         ));
     }
-    if let SigningState::Signed { signature_hex, .. } = &anchor.signing {
-        if !is_lowercase_hex_signature_payload(signature_hex) {
+    if let HistoricalClaim::Unverified { signature_hex, .. } = &anchor.historical_claim {
+        // Preserve the v1 syntax check. No signature algorithm is invoked.
+        if signature_hex.is_empty()
+            || !signature_hex.len().is_multiple_of(2)
+            || !signature_hex
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
             return Err(WeightsError::SchemaRejected(
                 "invalid model card anchor signature_hex".into(),
             ));
@@ -216,10 +237,7 @@ mod tests {
         let anchor: ModelCardLineageAnchor = serde_json::from_slice(&serde_json::to_vec(&row)?)?;
         assert_eq!(anchor, row);
         assert_eq!(anchor.schema_version, MODEL_CARD_ANCHOR_SCHEMA);
-        assert!(matches!(
-            anchor.signing,
-            SigningState::UnsignedSoftDepAbsent
-        ));
+        assert!(matches!(anchor.historical_claim, HistoricalClaim::Absent));
         check_historical_fields(&anchor, &bytes)?;
         assert!(matches!(
             verify_model_card_anchor(&anchor, &bytes),
@@ -231,11 +249,11 @@ mod tests {
     #[test]
     fn historical_signer_hint_remains_unsigned() -> TestResult {
         let (mut anchor, bytes) = history()?;
-        anchor.signing = serde_json::from_value(serde_json::json!({
+        anchor.historical_claim = serde_json::from_value(serde_json::json!({
             "unsigned_signer_stubbed": {"algorithm": "hybrid:ed25519+ml-dsa-65"}
         }))?;
         assert!(
-            matches!(&anchor.signing, SigningState::UnsignedSignerStubbed { algorithm } if algorithm == "hybrid:ed25519+ml-dsa-65")
+            matches!(&anchor.historical_claim, HistoricalClaim::Hint { algorithm } if algorithm == "hybrid:ed25519+ml-dsa-65")
         );
         assert!(!anchor.is_signed());
         assert!(matches!(
@@ -249,7 +267,7 @@ mod tests {
     fn anchor_signed_state_with_malformed_payload_is_unsigned() -> TestResult {
         let (mut anchor, bytes) = history()?;
         for signature_hex in ["DEADBEEF", "dead beef", " deadbeef", "zz", "f"] {
-            anchor.signing = SigningState::Signed {
+            anchor.historical_claim = HistoricalClaim::Unverified {
                 algorithm: "hybrid:ed25519+ml-dsa-65".into(),
                 signature_hex: signature_hex.into(),
             };

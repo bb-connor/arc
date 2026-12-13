@@ -1,7 +1,7 @@
 //! The historical wire format survives for unauthenticated storage only.
 
 use chio_core_types::crypto::sha256_hex;
-use chio_lineage::anchor::{CanonicalSource, SigningState};
+use chio_lineage::anchor::CanonicalSource;
 use chio_weights::{
     verify_model_card_anchor, ModelCard, ModelCardLineageAnchor, StringSet, WeightsError,
     MODEL_CARD_ANCHOR_SCHEMA,
@@ -82,10 +82,10 @@ fn published_card_history_round_trips_without_authority() -> TestResult {
     assert_eq!(anchor.weights_hash, card.weights_hash);
     assert_eq!(anchor.card_issuer, card.issuer);
     assert_eq!(anchor.card_expires_at, card.expires_at);
-    assert!(matches!(
-        anchor.signing,
-        SigningState::UnsignedSoftDepAbsent
-    ));
+    assert_eq!(
+        serde_json::to_value(&anchor)?["signing"],
+        "unsigned_soft_dep_absent"
+    );
     assert!(!anchor.is_signed());
     assert!(matches!(
         verify_model_card_anchor(&anchor, &bytes),
@@ -96,14 +96,13 @@ fn published_card_history_round_trips_without_authority() -> TestResult {
 
 #[test]
 fn historical_signer_hint_never_confers_authority() -> TestResult {
-    let (mut anchor, bytes) = history()?;
-    anchor.signing = SigningState::UnsignedSignerStubbed {
-        algorithm: "hybrid:ed25519+ml-dsa-65".into(),
-    };
-    let stored: ModelCardLineageAnchor = serde_json::from_slice(&serde_json::to_vec(&anchor)?)?;
-    assert!(
-        matches!(&stored.signing, SigningState::UnsignedSignerStubbed { algorithm } if algorithm == "hybrid:ed25519+ml-dsa-65")
-    );
+    let (anchor, bytes) = history()?;
+    let mut row = serde_json::to_value(anchor)?;
+    row["signing"] = serde_json::json!({
+        "unsigned_signer_stubbed": {"algorithm": "hybrid:ed25519+ml-dsa-65"}
+    });
+    let stored: ModelCardLineageAnchor = serde_json::from_slice(&serde_json::to_vec(&row)?)?;
+    assert_eq!(serde_json::to_value(&stored)?, row);
     assert!(!stored.is_signed());
     assert!(matches!(
         verify_model_card_anchor(&stored, &bytes),
@@ -113,13 +112,13 @@ fn historical_signer_hint_never_confers_authority() -> TestResult {
 }
 
 fn signed_claim(signature_hex: &str) -> TestResult<(ModelCardLineageAnchor, Vec<u8>)> {
-    let (mut row, bytes) = history()?;
-    row.signing = SigningState::Signed {
-        algorithm: "hybrid:ed25519+ml-dsa-65".into(),
-        signature_hex: signature_hex.into(),
-    };
+    let (anchor, bytes) = history()?;
+    let mut row = serde_json::to_value(anchor)?;
+    row["signing"] = serde_json::json!({
+        "signed": {"algorithm": "hybrid:ed25519+ml-dsa-65", "signature_hex": signature_hex}
+    });
     let stored: ModelCardLineageAnchor = serde_json::from_slice(&serde_json::to_vec(&row)?)?;
-    assert_eq!(stored, row);
+    assert_eq!(serde_json::to_value(&stored)?, row);
     assert!(!stored.is_signed());
     Ok((stored, bytes))
 }
@@ -175,5 +174,16 @@ fn anchor_verifier_rejects_byte_tampered_card() -> TestResult {
     assert!(
         matches!(verify_model_card_anchor(&anchor, &bytes), Err(WeightsError::SchemaRejected(reason)) if reason.contains("digest mismatch"))
     );
+    Ok(())
+}
+
+#[test]
+fn historical_claim_cannot_import_an_authority_flag() -> TestResult {
+    let (anchor, _) = history()?;
+    let mut row = serde_json::to_value(anchor)?;
+    row["signing"] = serde_json::json!({
+        "signed": {"algorithm": "hybrid:ed25519+ml-dsa-65", "signature_hex": "deadbeef", "verified": true}
+    });
+    assert!(serde_json::from_value::<ModelCardLineageAnchor>(row).is_err());
     Ok(())
 }
