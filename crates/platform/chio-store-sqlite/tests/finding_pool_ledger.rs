@@ -6,36 +6,42 @@ use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::{
     ChioScope, FindingPurchaseMarkerV1, FindingSettlementSelector, MonetaryAmount,
 };
-use chio_core::capability::token::{CapabilityToken, CHIO_CAPABILITY_SCHEMA};
-use chio_core::crypto::{sha256_hex, Ed25519Backend, Keypair, PublicKey};
-use chio_core::receipt::body::ChioReceipt;
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{
+    ensure_schema_role, sha256_hex, verify_wrapped, AuthorityRole, DisjointRoleKeys, KeyId, KeySet,
+    Keypair, PublicKey, RoleSigner, Signature,
+};
+use chio_core::receipt::body::{chio_receipt_id, ChioReceipt};
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
+use chio_core::receipt::signing::ChioReceiptSigningBody;
 use chio_core::session::{
     OAuthBearerFederatedClaims, OAuthBearerSessionAuthInput, OperationContext, RequestId,
     SessionAuthContext,
 };
 use chio_kernel::finding_denial::FindingDenial;
 use chio_kernel::finding_pool::{
-    FindingPoolDebitAuthorization, FindingPoolDebitError, FindingPoolDebitRequest,
-    FindingPoolDebitState, FindingPoolLedger, FindingPoolLedgerError, QualifiedFindingPoolLedger,
+    FindingPoolDebitAuthorities, FindingPoolDebitAuthorityResolver, FindingPoolDebitAuthorization,
+    FindingPoolDebitError, FindingPoolDebitRequest, FindingPoolDebitState, FindingPoolDebitUse,
+    FindingPoolLedger, FindingPoolLedgerError, QualifiedFindingPoolLedger,
     FINDING_POOL_DEBIT_AUTHORIZATION_SCHEMA_V1,
 };
 use chio_kernel::finding_purchase::{
-    FindingPurchaseContextView, FindingPurchaseVerifier, FindingStatusProofContextView,
-    FindingStatusProofVerifier, VerifiedFindingPurchase, VerifiedFindingStatusProof,
+    FindingPoolFunding, FindingPurchaseContextView, FindingPurchaseVerifier,
+    FindingStatusProofContextView, FindingStatusProofVerifier, PurchaseSubjectUse,
+    VerifiedFindingPurchase, VerifiedFindingStatusProof,
 };
 use chio_kernel::receipt_store::ReceiptStore;
 use chio_kernel::session::SessionState;
 use chio_kernel::{
-    ChioKernel, HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    AuthorityProfile, ChioKernel, HotPathDeadlineConfig, KernelAuthorities, KernelAuthoritiesSpec,
+    KernelConfig, MemoryBudgetConfig, DEFAULT_CHECKPOINT_BATCH_SIZE,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_store_sqlite::{finding_pool_ledger::SqliteFindingPoolLedger, SqliteReceiptStore};
 use chio_swarm_authority::finding_pool::{
-    finding_pool_allocation_envelope_sha256, sign_finding_pool_allocation,
-    swarm_budget_pool_sha256, verify_finding_pool_allocation, FindingPoolAllocation,
-    SignedFindingPoolAllocation, FINDING_POOL_ALLOCATION_SCHEMA_V1, FINDING_POOL_PURPOSE_V1,
+    sign_finding_pool_allocation, swarm_budget_pool_sha256, verify_finding_pool_allocation,
+    FindingPoolAllocation, SignedFindingPoolAllocation, FINDING_POOL_ALLOCATION_SCHEMA_V1,
+    FINDING_POOL_PURPOSE_V1,
 };
 use chio_swarm_authority::{SwarmBudgetPool, CHIO_SWARM_BUDGET_POOL_SCHEMA};
 use chio_test_support::prelude::*;
@@ -68,8 +74,124 @@ fn ledger_domain() -> String {
     )
 }
 
-fn store_identity() -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[70_u8; 32]))
+fn store_identity() -> Keypair {
+    Keypair::from_seed(&[70_u8; 32])
+}
+
+// The test host provisions these pins separately from the signed request and
+// SQLite rows. Rotation can change fresh admission without rewriting history.
+struct DebitPins {
+    fresh_allocation: PublicKey,
+    historical_allocation: PublicKey,
+    fresh_purchaser: PublicKey,
+    historical_purchaser: PublicKey,
+}
+
+impl Default for DebitPins {
+    fn default() -> Self {
+        let allocation = Keypair::from_seed(&[71; 32]).public_key();
+        let purchaser = Keypair::from_seed(&[72; 32]).public_key();
+        Self {
+            fresh_allocation: allocation.clone(),
+            historical_allocation: allocation,
+            fresh_purchaser: purchaser.clone(),
+            historical_purchaser: purchaser,
+        }
+    }
+}
+
+// A new purchase name must be enrolled here independently of the request.
+fn enrolled_single_tenant_purchase(purchase_id: &str) -> bool {
+    const PURCHASES: &[&str] = &[
+        "purchase:abandoned",
+        "purchase:after-rotation",
+        "purchase:before-authority-rotation",
+        "purchase:before-rotation",
+        "purchase:before-verifier-rotation",
+        "purchase:clock-rollback",
+        "purchase:committed",
+        "purchase:copied-context-without-key",
+        "purchase:first",
+        "purchase:history",
+        "purchase:invalid-debit-signature",
+        "purchase:new",
+        "purchase:new-after-admission-expiry",
+        "purchase:new-after-authority-rotation",
+        "purchase:new-after-verifier-rotation",
+        "purchase:new-without-status",
+        "purchase:original",
+        "purchase:outbox-claim:first",
+        "purchase:outbox-claim:second",
+        "purchase:outbox-restart",
+        "purchase:overflow",
+        "purchase:overlap",
+        "purchase:receipt-authority-one",
+        "purchase:receipt-authority-unauthored",
+        "purchase:receipt-rollback",
+        "purchase:remainder",
+        "purchase:replacement",
+        "purchase:replacement-batch",
+        "purchase:replacement-progress",
+        "purchase:restart-overflow",
+        "purchase:rollback-spend",
+        "purchase:second",
+        "purchase:status",
+        "purchase:too-early",
+        "purchase:unpinned-purchaser",
+        "purchase:wrong-authority",
+        "purchase:wrong-digest",
+        "purchase:wrong-pool",
+        "purchase:wrong-purchaser",
+        "purchase:wrong-store",
+    ];
+    PURCHASES.contains(&purchase_id)
+        || (0..20).any(|index| purchase_id == format!("purchase:concurrent:{index}"))
+        || (0..65).any(|index| {
+            purchase_id == format!("purchase:expired:{index:02}")
+                || purchase_id == format!("purchase:expired-progress:{index:02}")
+        })
+}
+
+impl FindingPoolDebitAuthorityResolver for DebitPins {
+    fn resolve_debit_authorities(
+        &self,
+        purchase_id: &str,
+        tenant_id: Option<&str>,
+        usage: FindingPoolDebitUse,
+    ) -> Result<FindingPoolDebitAuthorities, FindingPoolLedgerError> {
+        // Both tenants have the same pins in the isolation test. The ledger
+        // must still distinguish the authenticated owner of the reservation.
+        let enrolled = match (purchase_id, tenant_id) {
+            ("purchase:authenticated-tenant", Some("tenant-A" | "tenant-B"))
+            | (
+                "purchase:session:initializing"
+                | "purchase:session:draining"
+                | "purchase:session:closed",
+                Some("tenant-A"),
+            ) => true,
+            (id, None) => enrolled_single_tenant_purchase(id),
+            _ => false,
+        };
+        if !enrolled {
+            return Err(FindingPoolLedgerError::Storage(
+                "no test host enrollment for purchase and tenant".into(),
+            ));
+        }
+        let (allocation, purchaser) = match usage {
+            FindingPoolDebitUse::Fresh => (&self.fresh_allocation, &self.fresh_purchaser),
+            FindingPoolDebitUse::Historical => {
+                (&self.historical_allocation, &self.historical_purchaser)
+            }
+        };
+        Ok(FindingPoolDebitAuthorities {
+            allocation: allocation.clone(),
+            purchaser: if purchase_id == "purchase:second" {
+                Keypair::from_seed(&[75; 32]).public_key()
+            } else {
+                purchaser.clone()
+            },
+        })
+    }
 }
 
 fn rollback_anchor_root() -> &'static std::path::Path {
@@ -111,11 +233,20 @@ fn open_qualified(
     path: impl AsRef<std::path::Path>,
     ledger_domain: impl Into<String>,
 ) -> Result<SqliteFindingPoolLedger, FindingPoolLedgerError> {
+    open_with_pins(path, ledger_domain, DebitPins::default())
+}
+
+fn open_with_pins(
+    path: impl AsRef<std::path::Path>,
+    ledger_domain: impl Into<String>,
+    pins: DebitPins,
+) -> Result<SqliteFindingPoolLedger, FindingPoolLedgerError> {
     SqliteFindingPoolLedger::open_qualified(
         path,
         ledger_domain,
         &store_identity(),
         rollback_anchor_root(),
+        Arc::new(pins),
     )
 }
 
@@ -123,11 +254,14 @@ fn open_qualified(
 struct PoolFixture {
     pool: SwarmBudgetPool,
     allocation: SignedFindingPoolAllocation,
+    body_ref: SignedBodyRef,
     envelope_sha256: String,
     authority: Keypair,
     receipt_authority: Keypair,
+    capability_issuer: Keypair,
     purchaser: Keypair,
     debit_signer: Keypair,
+    substituted_debit_signature: Option<Signature>,
     receipt_store: Arc<SqliteReceiptStore>,
     _receipt_directory: Arc<tempfile::TempDir>,
 }
@@ -141,7 +275,56 @@ fn fixture_until(
     expires_at_unix_ms: u64,
     ledger: &SqliteFindingPoolLedger,
 ) -> PoolFixture {
-    fixture_for_pool(amount_units, expires_at_unix_ms, "buyer-1", 71, 72, ledger)
+    fixture_for_pool(
+        amount_units,
+        expires_at_unix_ms,
+        "buyer-1",
+        71,
+        72,
+        76,
+        ledger,
+    )
+}
+
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn allocation_evidence(
+    allocation: &SignedFindingPoolAllocation,
+    pool: &SwarmBudgetPool,
+    authority: &PublicKey,
+    ledger: &SqliteFindingPoolLedger,
+) -> (SignedBodyRef, String) {
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::FindingPool, authority.clone())])
+        .test_expect("pin allocation authority");
+    let verified = verify_finding_pool_allocation(
+        allocation,
+        pool,
+        &pins,
+        ledger.ledger_domain(),
+        ledger.ledger_store_binding_sha256(),
+        1_000,
+    )
+    .test_expect("verify signed fixture under the independently configured authority");
+    let envelope = canonical_json_bytes(allocation).test_expect("canonicalize allocation");
+    (verified.body_ref, sha256_hex(&envelope))
+}
+
+impl PoolFixture {
+    fn sign_allocation(&mut self, body: FindingPoolAllocation, ledger: &SqliteFindingPoolLedger) {
+        self.allocation = sign_finding_pool_allocation(
+            body,
+            &signer(AuthorityRole::FindingPool, &self.authority),
+        )
+        .test_expect("sign replacement pool allocation");
+        (self.body_ref, self.envelope_sha256) = allocation_evidence(
+            &self.allocation,
+            &self.pool,
+            &self.authority.public_key(),
+            ledger,
+        );
+    }
 }
 
 fn fixture_for_pool(
@@ -150,6 +333,7 @@ fn fixture_for_pool(
     pool_suffix: &str,
     authority_seed: u8,
     purchaser_seed: u8,
+    receipt_seed: u8,
     ledger: &SqliteFindingPoolLedger,
 ) -> PoolFixture {
     let receipt_directory =
@@ -175,37 +359,85 @@ fn fixture_for_pool(
         FindingPoolAllocation {
             schema: FINDING_POOL_ALLOCATION_SCHEMA_V1.to_string(),
             allocation_id: String::new(),
-            ledger_domain: ledger_domain(),
+            ledger_domain: ledger.ledger_domain().to_owned(),
             ledger_store_binding_sha256: ledger.ledger_store_binding_sha256().to_owned(),
             pool_id: pool.pool_id.clone(),
             pool_sha256: swarm_budget_pool_sha256(&pool).test_expect("hash pool"),
             graph_id: pool.graph_id.clone(),
             purpose: FINDING_POOL_PURPOSE_V1.to_string(),
             purchaser_id: format!("buyer-agent:{pool_suffix}"),
-            purchaser_key: purchaser.public_key(),
+            purchaser_key: purchaser.public_key().id(),
             currency: "USD".to_string(),
             amount_units: amount_units.to_string(),
             nonce: format!("pool-allocation-nonce:{pool_suffix}"),
-            authority: authority.public_key(),
+            authority: authority.public_key().id(),
             issued_at_unix_ms: 1_000,
             expires_at_unix_ms,
         },
-        &authority,
+        &signer(AuthorityRole::FindingPool, &authority),
     )
     .test_expect("sign pool allocation");
-    let envelope_sha256 = finding_pool_allocation_envelope_sha256(&allocation)
-        .test_expect("hash pool allocation envelope");
+    let (body_ref, envelope_sha256) =
+        allocation_evidence(&allocation, &pool, &authority.public_key(), ledger);
     PoolFixture {
         pool,
         allocation,
+        body_ref,
         envelope_sha256,
-        receipt_authority: authority.clone(),
+        receipt_authority: Keypair::from_seed(&[receipt_seed; 32]),
+        capability_issuer: Keypair::from_seed(&[78; 32]),
         authority,
         debit_signer: purchaser.clone(),
+        substituted_debit_signature: None,
         purchaser,
         receipt_store,
         _receipt_directory: receipt_directory,
     }
+}
+
+fn pool_kernel(fixture: &PoolFixture, kernel_key: Keypair, policy_hash: &str) -> ChioKernel {
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel_key)),
+            dispatch: signer(AuthorityRole::Dispatch, &Keypair::from_seed(&[79; 32])),
+            capability: signer(AuthorityRole::Capability, &fixture.capability_issuer),
+            checkpoint: Some(signer(
+                AuthorityRole::Checkpoint,
+                &Keypair::from_seed(&[80; 32]),
+            )),
+            finding_pool: Some(signer(
+                AuthorityRole::FindingPool,
+                &fixture.receipt_authority,
+            )),
+            exempt_dsse: None,
+        },
+        AuthorityProfile::CheckpointingFindingMarket,
+    )
+    .test_expect("install independent kernel signing slots");
+    ChioKernel::new_with_clock(
+        KernelConfig {
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: KeySet::default(),
+            capability_trust_roots: Default::default(),
+            max_delegation_depth: 1,
+            policy_hash: policy_hash.to_owned(),
+            allow_sampling: false,
+            allow_sampling_tool_use: false,
+            allow_elicitation: false,
+            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+            require_web3_evidence: false,
+            allow_ephemeral_receipt_log: true,
+            allow_ephemeral_revocation_store: true,
+            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+            retention_config: None,
+            memory_budget: MemoryBudgetConfig::defaults(),
+            deadlines: HotPathDeadlineConfig::default(),
+        },
+        chio_test_support::clock::clock(),
+    )
+    .test_expect("construct finding-market kernel")
 }
 
 fn debit(
@@ -220,12 +452,71 @@ fn debit(
 #[derive(Clone)]
 struct StaticPurchaseVerifier {
     purchase: VerifiedFindingPurchase,
+    tenant_id: Option<String>,
+    subject_pins: Arc<DebitPins>,
     admissions: Arc<AtomicU64>,
     reject_verification: bool,
     reject_admission: bool,
 }
 
 impl FindingPurchaseVerifier for StaticPurchaseVerifier {
+    fn resolve_purchase_subject(
+        &self,
+        request_id: &str,
+        capability_id: &str,
+        purchase: &VerifiedFindingPurchase,
+        expected: &KeyId,
+        usage: PurchaseSubjectUse,
+    ) -> Result<PublicKey, FindingDenial> {
+        let id = &self.purchase.purchase_intent_id;
+        if purchase != &self.purchase
+            || request_id != format!("request:{id}")
+            || capability_id != format!("capability:{id}")
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "purchase subject request does not match the enrolled context",
+            ));
+        }
+        let usage = match usage {
+            PurchaseSubjectUse::Fresh => FindingPoolDebitUse::Fresh,
+            PurchaseSubjectUse::Historical => FindingPoolDebitUse::Historical,
+        };
+        let pins = self
+            .subject_pins
+            .resolve_debit_authorities(id, self.tenant_id.as_deref(), usage)
+            .map_err(|_| FindingDenial::authority_invalid("no purchase subject enrollment"))?;
+        if pins.purchaser.id() != *expected
+            || pins.purchaser.id() == pins.allocation.id()
+            || pins.purchaser.to_text() != purchase.payer_key_hex
+        {
+            return Err(FindingDenial::authority_invalid(
+                "purchase subject does not match the independent pin",
+            ));
+        }
+        Ok(pins.purchaser)
+    }
+
+    fn verify_funding(
+        &self,
+        purchase: &VerifiedFindingPurchase,
+        durable_operation_id: &str,
+        tenant_id: Option<&str>,
+    ) -> Result<FindingPoolFunding, FindingDenial> {
+        if purchase != &self.purchase
+            || tenant_id != self.tenant_id.as_deref()
+            || durable_operation_id.is_empty()
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "funding lookup does not match the purchase context",
+            ));
+        }
+        // Debit fixtures have an allocation and a purchaser authorization, but
+        // neither authenticates a funding choice for a durable operation.
+        Err(FindingDenial::unavailable(
+            "no authenticated durable funding record",
+        ))
+    }
+
     fn verify_purchase(
         &self,
         _view: &FindingPurchaseContextView<'_>,
@@ -393,6 +684,31 @@ fn debit_at_with_policy_and_authority(
     )
 }
 
+fn debit_purchase(
+    fixture: &PoolFixture,
+    purchase_id: &str,
+    amount_units: u64,
+) -> VerifiedFindingPurchase {
+    VerifiedFindingPurchase {
+        finding_id: "a".repeat(64),
+        listing_id: "listing:cognition-market:1".to_string(),
+        payload_sha256: "c".repeat(64),
+        payload_media_type: "application/json".to_string(),
+        expected_status_feed_id: "status-feed/test".to_string(),
+        accepted_price: MonetaryAmount {
+            units: amount_units,
+            currency: "USD".to_string(),
+        },
+        payer_key_hex: fixture.purchaser.public_key().to_text(),
+        reservation_id: format!("reservation:{purchase_id}"),
+        purchase_intent_id: purchase_id.to_string(),
+        authoritative_payment_operation_id: format!("payment:{purchase_id}"),
+        accepted_bid_envelope_sha256: sha256_hex(purchase_id.as_bytes()),
+        venue_admission_envelope_sha256: "d".repeat(64),
+        status_proof: None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn debit_at_with_policy_and_authority_and_tenant(
     ledger: &SqliteFindingPoolLedger,
@@ -410,51 +726,16 @@ fn debit_at_with_policy_and_authority_and_tenant(
     tenant_id: Option<&str>,
     session_state: SessionState,
 ) -> Result<chio_kernel::finding_pool::FindingPoolDebitReceipt, FindingPoolDebitError> {
-    let verified_purchase = VerifiedFindingPurchase {
-        finding_id: "a".repeat(64),
-        listing_id: "listing:cognition-market:1".to_string(),
-        payload_sha256: "c".repeat(64),
-        payload_media_type: "application/json".to_string(),
-        expected_status_feed_id: "status-feed/test".to_string(),
-        accepted_price: MonetaryAmount {
-            units: amount_units,
-            currency: "USD".to_string(),
-        },
-        payer_key_hex: fixture.purchaser.public_key().to_hex(),
-        reservation_id: format!("reservation:{purchase_id}"),
-        purchase_intent_id: purchase_id.to_string(),
-        authoritative_payment_operation_id: format!("payment:{purchase_id}"),
-        accepted_bid_envelope_sha256: sha256_hex(purchase_id.as_bytes()),
-        venue_admission_envelope_sha256: "d".repeat(64),
-        status_proof: None,
-    };
     let verifier = StaticPurchaseVerifier {
-        purchase: verified_purchase,
+        purchase: debit_purchase(fixture, purchase_id, amount_units),
+        tenant_id: tenant_id.map(str::to_owned),
+        subject_pins: Arc::new(DebitPins::default()),
         admissions: purchase_admissions,
         reject_verification: reject_purchase_verification,
         reject_admission: reject_purchase_admission,
     };
-    let mut kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: kernel_key,
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 1,
-            policy_hash: "finding-pool-ledger-test".to_string(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
-    );
+    let _runtime = chio_test_support::clock::scope_unix_secs(now_unix_ms / 1_000);
+    let mut kernel = pool_kernel(fixture, kernel_key, "finding-pool-ledger-test");
     kernel
         .set_receipt_store_handle(fixture.receipt_store.clone())
         .test_expect("configure durable receipt store");
@@ -462,9 +743,6 @@ fn debit_at_with_policy_and_authority_and_tenant(
     kernel
         .set_finding_pool_allocation_authority(allocation_authority)
         .test_expect("configure pool allocation authority");
-    kernel
-        .set_finding_pool_receipt_authority(fixture.receipt_authority.clone())
-        .test_expect("configure stable pool receipt authority");
     kernel
         .set_finding_pool_ledger(Arc::new(ledger.clone()))
         .test_expect("configure qualified pool ledger");
@@ -476,26 +754,21 @@ fn debit_at_with_policy_and_authority_and_tenant(
         listing_id: "listing:cognition-market:1".to_string(),
         settlement: FindingSettlementSelector::LocalReversibleHold,
     };
-    let capability = CapabilityToken {
-        schema: CHIO_CAPABILITY_SCHEMA.to_string(),
-        id: format!("capability:{purchase_id}"),
-        issuer: fixture.authority.public_key(),
-        subject: fixture.purchaser.public_key(),
-        scope: ChioScope::default(),
-        issued_at: 1,
-        expires_at: u64::MAX,
-        delegation_chain: Vec::new(),
-        aggregate_invocation_budget: None,
-        caveats: Vec::new(),
-        scope_attenuations: None,
-        attenuation_proof: None,
-        budget_share_bps: None,
-        signature: fixture.authority.sign_exempt(
-            chio_core::crypto::ExemptFormat::JwsSigningInput,
-            purchase_id.as_bytes(),
-        ),
-    };
-    let agent_id = fixture.purchaser.public_key().to_hex();
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: format!("capability:{purchase_id}"),
+            issuer: fixture.capability_issuer.public_key().id(),
+            subject: fixture.purchaser.public_key().id(),
+            scope: ChioScope::default(),
+            issued_at: 1,
+            expires_at: 1_000,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &signer(AuthorityRole::Capability, &fixture.capability_issuer),
+    )
+    .test_expect("sign purchase capability with its configured issuer");
+    let agent_id = fixture.purchaser.public_key().id().to_hex();
     let session_id = kernel
         .open_session(agent_id.clone(), vec![capability.clone()])
         .test_expect("open authenticated purchaser session");
@@ -547,7 +820,7 @@ fn debit_at_with_policy_and_authority_and_tenant(
     let arguments = serde_json::Value::Null;
     let context_b64 = "test-purchase-context";
     let expected_output_digest = "c".repeat(64);
-    let purchaser_authorization = SignedExportEnvelope::sign(
+    let mut purchaser_authorization = SignedExportEnvelope::sign(
         FindingPoolDebitAuthorization {
             schema: FINDING_POOL_DEBIT_AUTHORIZATION_SCHEMA_V1.to_owned(),
             purchase_id: purchase_id.to_owned(),
@@ -563,10 +836,12 @@ fn debit_at_with_policy_and_authority_and_tenant(
             expected_output_digest: expected_output_digest.clone(),
             expires_at_unix_ms: now_unix_ms.saturating_add(60_000).to_string(),
         },
-        &fixture.debit_signer,
+        &signer(AuthorityRole::Subject, &fixture.debit_signer),
     )
     .test_expect("sign purchaser debit authorization");
-    let _runtime = chio_test_support::clock::scope_unix_secs(now_unix_ms / 1_000);
+    if let Some(signature) = &fixture.substituted_debit_signature {
+        purchaser_authorization.signature = signature.clone();
+    }
     kernel.debit_finding_pool_purchase(FindingPoolDebitRequest {
         operation_context: &operation_context,
         allocation: &fixture.allocation,
@@ -713,13 +988,13 @@ fn cognition_market_authenticated_pool_restart_never_exceeds_signed_amount() {
     assert_eq!(exhausted, 10);
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read reserved units"),
         Some(100)
     );
     assert_eq!(
         ledger
-            .spent_units(&fixture.envelope_sha256)
+            .spent_units(&fixture.body_ref)
             .test_expect("read spent units"),
         Some(0)
     );
@@ -728,7 +1003,7 @@ fn cognition_market_authenticated_pool_restart_never_exceeds_signed_amount() {
     let restarted = open_qualified(&database, ledger_domain()).test_expect("restart ledger");
     assert_eq!(
         restarted
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read restarted reservations"),
         Some(100)
     );
@@ -742,7 +1017,7 @@ fn cognition_market_authenticated_pool_restart_never_exceeds_signed_amount() {
     assert!(replay.reserved_after_units <= 100);
     assert_eq!(
         restarted
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read reservations after replay"),
         Some(100)
     );
@@ -757,7 +1032,7 @@ fn cognition_market_authenticated_pool_restart_never_exceeds_signed_amount() {
     );
     assert_eq!(
         restarted
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read reservations after verifier drift replay"),
         Some(100)
     );
@@ -768,6 +1043,147 @@ fn cognition_market_authenticated_pool_restart_never_exceeds_signed_amount() {
             FindingPoolLedgerError::AmountExceeded
         ))
     ));
+}
+
+#[test]
+fn cognition_market_pool_resigned_allocation_reuses_balance_and_retains_original_evidence() {
+    let directory = tempfile::tempdir().test_expect("create ledger directory");
+    let database = directory.path().join("pool.sqlite3");
+    let ledger = open_qualified(&database, ledger_domain()).test_expect("open qualified ledger");
+    let original = fixture(10, &ledger);
+    let first =
+        debit(&ledger, &original, "purchase:original", 7).test_expect("reserve first debit");
+    assert!(!first.replayed);
+    assert_eq!(first.allocation_body_ref, original.body_ref);
+    assert_eq!(first.reserved_after_units, 7);
+    drop(ledger);
+
+    let ledger = open_qualified(&database, ledger_domain()).test_expect("reopen qualified ledger");
+    let mut resigned = original.clone();
+    resigned.sign_allocation(original.allocation.body.clone(), &ledger);
+    assert_eq!(resigned.allocation.body, original.allocation.body);
+    assert_eq!(resigned.body_ref, original.body_ref);
+    // Each call signs a new purchaser authorization over the actual envelope.
+    // The resulting reservation is keyed by the verified body reference.
+    let replay = debit(&ledger, &resigned, "purchase:original", 7)
+        .test_expect("replay after re-signing the same allocation");
+    assert!(replay.replayed);
+    assert_eq!(replay.allocation_body_ref, first.allocation_body_ref);
+    assert_eq!(replay.reserved_after_units, 7);
+    assert_eq!(
+        ledger
+            .reserved_units(&original.body_ref)
+            .test_expect("read replay balance"),
+        Some(7)
+    );
+    assert_eq!(
+        debit(&ledger, &resigned, "purchase:overflow", 4),
+        Err(FindingPoolDebitError::Ledger(
+            FindingPoolLedgerError::AmountExceeded
+        ))
+    );
+    let second = debit(&ledger, &resigned, "purchase:remainder", 3)
+        .test_expect("reserve just the remaining capacity under the second signature");
+    assert!(!second.replayed);
+    assert_eq!(second.allocation_body_ref, original.body_ref);
+    assert_eq!(
+        ledger
+            .reserved_units(&original.body_ref)
+            .test_expect("read shared balance"),
+        Some(10)
+    );
+    assert_eq!(
+        ledger
+            .spent_units(&original.body_ref)
+            .test_expect("read shared spend"),
+        Some(0)
+    );
+
+    let connection =
+        rusqlite::Connection::open(&database).test_expect("inspect allocation evidence");
+    let counts: (i64, i64, i64) = connection
+        .query_row(
+            "SELECT (SELECT count(*) FROM finding_pool_allocations),
+                (SELECT count(*) FROM finding_pool_debits),
+                (SELECT count(*) FROM finding_pool_receipt_outbox)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .test_expect("count charged reservations and emitted mutations");
+    assert_eq!(counts, (1, 2, 2));
+    for (purchase, evidence) in [
+        ("purchase:original", &original),
+        ("purchase:remainder", &resigned),
+    ] {
+        let (reference, purchaser, debit_hash, mutation_hash, receipt_json): (
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = connection
+            .query_row(
+                "SELECT a.allocation_body_ref, a.purchaser_key_id,
+                        d.allocation_envelope_sha256, o.allocation_envelope_sha256,
+                        o.signed_receipt_json
+                   FROM finding_pool_allocations a
+                   JOIN finding_pool_debits d USING (allocation_body_ref)
+                   JOIN finding_pool_receipt_outbox o USING (purchase_id)
+                  WHERE d.purchase_id = ?1 AND o.mutation_kind = 'reserve'",
+                [purchase],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .test_expect("read original per-debit envelope evidence");
+        assert_eq!(reference, original.body_ref.to_hex());
+        assert_eq!(purchaser, original.purchaser.public_key().id().to_hex());
+        assert_eq!(debit_hash, evidence.envelope_sha256);
+        assert_eq!(mutation_hash, evidence.envelope_sha256);
+        let receipt: ChioReceipt =
+            serde_json::from_str(&receipt_json).test_expect("decode original mutation evidence");
+        assert_pool_receipt(&receipt, &original.receipt_authority.public_key());
+        assert_eq!(receipt.capability_id, evidence.envelope_sha256);
+        assert_eq!(
+            receipt
+                .action
+                .parameters
+                .get("allocation_envelope_sha256")
+                .and_then(serde_json::Value::as_str),
+            Some(evidence.envelope_sha256.as_str())
+        );
+    }
+}
+
+fn assert_pool_receipt(receipt: &ChioReceipt, pinned: &PublicKey) {
+    const SCHEMA: &str = "chio.finding.pool-mutation-receipt.v1";
+    ensure_schema_role(SCHEMA, AuthorityRole::FindingPool)
+        .test_expect("mutation receipts must be registered for the FindingPool role");
+    assert_eq!(receipt.signer, pinned.id());
+    let body = receipt.body();
+    body.validate_signable_semantics()
+        .test_expect("valid mutation receipt body");
+    assert_eq!(
+        chio_receipt_id(&body).test_expect("derive mutation receipt id"),
+        receipt.id
+    );
+    verify_wrapped(
+        pinned,
+        SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+        &receipt.signature,
+    )
+    .test_expect("verify the mutation receipt under the independent FindingPool pin");
+    assert!(
+        !matches!(receipt.verify_signature(pinned), Ok(true)),
+        "a mutation receipt must not verify as an ordinary kernel receipt"
+    );
 }
 
 #[test]
@@ -796,6 +1212,17 @@ fn sqlite_outbox_claim_serializes_independent_ledger_instances() {
 
     let first = open_qualified(&database, ledger_domain()).test_expect("open first consumer");
     let second = open_qualified(&database, ledger_domain()).test_expect("open second consumer");
+    let pinned = fixture.receipt_authority.public_key();
+    first
+        .bind_receipt_authority(&pinned)
+        .test_expect("bind first consumer pin");
+    assert!(matches!(
+        second.claim_pending_mutation_receipts("worker:second", 3_000, 60_000, 1),
+        Err(FindingPoolLedgerError::ReceiptAuthorityMissing)
+    ));
+    second
+        .bind_receipt_authority(&pinned)
+        .test_expect("bind second consumer pin");
     let claimed = first
         .claim_pending_mutation_receipts("worker:first", 3_000, 60_000, 1)
         .test_expect("first consumer claims the row");
@@ -853,6 +1280,9 @@ fn sqlite_outbox_restart_reclaims_a_prior_epoch_after_clock_rollback() {
     drop(producer);
 
     let restarted = open_qualified(&database, &domain).test_expect("restart ledger");
+    restarted
+        .bind_receipt_authority(&fixture.receipt_authority.public_key())
+        .test_expect("bind the independent pin after restart");
     let claimed = restarted
         .claim_pending_mutation_receipts("worker:replacement", 1, 60_000, 1)
         .test_expect("new epoch reclaims prior lease despite wall-clock rollback");
@@ -963,15 +1393,16 @@ fn cognition_market_pool_receipts_survive_ordinary_kernel_key_rotation() {
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))
         .test_expect("query receipt authorities");
-    let stable_authority = fixture.authority.public_key();
+    let stable_authority = fixture.receipt_authority.public_key();
+    assert_ne!(stable_authority.id(), fixture.authority.public_key().id());
     let rotated_kernel_key = Keypair::from_seed(&[100_u8; 32]).public_key();
     let mut receipt_count = 0;
     for row in rows {
         let receipt: ChioReceipt =
             serde_json::from_str(&row.test_expect("read signed mutation receipt"))
                 .test_expect("decode signed mutation receipt");
-        assert_eq!(receipt.kernel_key, stable_authority);
-        assert_ne!(receipt.kernel_key, rotated_kernel_key);
+        assert_pool_receipt(&receipt, &stable_authority);
+        assert_ne!(receipt.signer, rotated_kernel_key.id());
         receipt_count += 1;
     }
     assert_eq!(receipt_count, 2);
@@ -982,11 +1413,11 @@ fn cognition_market_pool_receipt_authority_is_pinned_ledger_wide() {
     let directory = tempfile::tempdir().test_expect("create ledger directory");
     let database = directory.path().join("finding-pool.sqlite3");
     let ledger = open_qualified(&database, ledger_domain()).test_expect("open qualified ledger");
-    let first = fixture_for_pool(100, 10_000, "receipt-authority-one", 71, 72, &ledger);
+    let first = fixture_for_pool(100, 10_000, "receipt-authority-one", 71, 72, 76, &ledger);
     debit(&ledger, &first, "purchase:receipt-authority-one", 10)
         .test_expect("record the first ledger authority");
 
-    let second = fixture_for_pool(100, 10_000, "receipt-authority-two", 73, 74, &ledger);
+    let second = fixture_for_pool(100, 10_000, "receipt-authority-two", 73, 74, 77, &ledger);
     assert_eq!(
         ledger.bind_receipt_authority(&second.receipt_authority.public_key()),
         Err(FindingPoolLedgerError::ReceiptAuthorityMismatch)
@@ -1003,7 +1434,15 @@ fn cognition_market_pool_refuses_outbox_receipts_without_bound_authority() {
     let directory = tempfile::tempdir().test_expect("create ledger directory");
     let database = directory.path().join("finding-pool.sqlite3");
     let ledger = open_qualified(&database, ledger_domain()).test_expect("open qualified ledger");
-    let fixture = fixture_for_pool(100, 10_000, "receipt-authority-unauthored", 71, 72, &ledger);
+    let fixture = fixture_for_pool(
+        100,
+        10_000,
+        "receipt-authority-unauthored",
+        71,
+        72,
+        76,
+        &ledger,
+    );
     debit(
         &ledger,
         &fixture,
@@ -1022,7 +1461,7 @@ fn cognition_market_pool_refuses_outbox_receipts_without_bound_authority() {
         .test_expect("read the bound receipt sink");
     connection
         .execute(
-            "UPDATE finding_pool_ledger_metadata SET receipt_authority_json = NULL",
+            "UPDATE finding_pool_ledger_metadata SET receipt_authority_id = NULL",
             [],
         )
         .test_expect("clear the bound receipt authority");
@@ -1084,31 +1523,51 @@ fn cognition_market_pool_rejects_authority_purchaser_digest_and_pool_substitutio
         Err(FindingPoolDebitError::Allocation(_))
     ));
 
-    let p256_authority = PublicKey::from_hex(
-        "p256:046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-    )
-    .test_expect("parse P-256 allocation authority");
-    let mut non_ed25519_authority = fixture.allocation.clone();
-    non_ed25519_authority.body.authority = p256_authority.clone();
-    non_ed25519_authority.signer_key = p256_authority.clone();
+    // A full legacy public key cannot occupy either field in an ID-only body.
+    let legacy = "p256:046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+    assert!(PublicKey::from_text(legacy).is_err());
+    for field in ["authority", "purchaser_key"] {
+        let mut body =
+            serde_json::to_value(&fixture.allocation.body).test_expect("encode allocation");
+        *body.get_mut(field).test_expect("allocation identity field") = serde_json::json!(legacy);
+        assert!(serde_json::from_value::<FindingPoolAllocation>(body).is_err());
+    }
+    let wrong_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, fixture.authority.public_key())])
+            .test_expect("enroll the real allocation key for a different role");
     let authority_error = verify_finding_pool_allocation(
-        &non_ed25519_authority,
+        &fixture.allocation,
         &fixture.pool,
-        &p256_authority,
-        &ledger_domain(),
+        &wrong_role,
+        ledger.ledger_domain(),
         ledger.ledger_store_binding_sha256(),
         2_000,
     )
-    .test_expect_err("non-Ed25519 allocation authority must fail closed");
+    .test_expect_err("a matching key outside FindingPool is not allocation authority");
     assert!(authority_error
         .to_string()
-        .contains("allocation authority must be Ed25519"));
+        .contains("unresolved FindingPool signer"));
 
     let mut wrong_purchaser = fixture.clone();
     wrong_purchaser.purchaser = Keypair::from_seed(&[74_u8; 32]);
     assert_eq!(
         debit(&ledger, &wrong_purchaser, "purchase:wrong-purchaser", 10),
         Err(FindingPoolDebitError::PurchaserMismatch)
+    );
+
+    let mut invalid_signature = fixture.clone();
+    invalid_signature.substituted_debit_signature = Some(fixture.allocation.signature.clone());
+    assert_eq!(
+        debit(
+            &ledger,
+            &invalid_signature,
+            "purchase:invalid-debit-signature",
+            10
+        ),
+        Err(FindingPoolDebitError::PurchaserAuthorization(
+            "signature is invalid".into()
+        )),
+        "a matching Subject id does not authenticate a signature from another schema"
     );
 
     let mut copied_context_without_key = fixture.clone();
@@ -1124,33 +1583,35 @@ fn cognition_market_pool_rejects_authority_purchaser_digest_and_pool_substitutio
     );
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read reservations after rejected copied context"),
         None,
         "a caller without the purchaser key cannot create the allocation row"
     );
 
-    let mut non_ed25519_purchaser = fixture.clone();
-    let mut allocation = non_ed25519_purchaser.allocation.body.clone();
-    allocation.purchaser_key = PublicKey::from_hex(
-        "p256:046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-    )
-    .test_expect("parse P-256 purchaser key");
-    non_ed25519_purchaser.allocation =
-        sign_finding_pool_allocation(allocation, &non_ed25519_purchaser.authority)
-            .test_expect("sign allocation with non-Ed25519 purchaser");
-    non_ed25519_purchaser.envelope_sha256 =
-        finding_pool_allocation_envelope_sha256(&non_ed25519_purchaser.allocation)
-            .test_expect("hash allocation with non-Ed25519 purchaser");
-    assert!(matches!(
+    let mut unpinned_purchaser = fixture.clone();
+    let mut allocation = fixture.allocation.body.clone();
+    unpinned_purchaser.purchaser = Keypair::from_seed(&[74; 32]);
+    unpinned_purchaser.debit_signer = unpinned_purchaser.purchaser.clone();
+    allocation.purchaser_key = unpinned_purchaser.purchaser.public_key().id();
+    unpinned_purchaser.sign_allocation(allocation, &ledger);
+    assert_ne!(unpinned_purchaser.body_ref, fixture.body_ref);
+    assert_eq!(
         debit(
             &ledger,
-            &non_ed25519_purchaser,
-            "purchase:non-ed25519-purchaser",
-            10,
+            &unpinned_purchaser,
+            "purchase:unpinned-purchaser",
+            10
         ),
-        Err(FindingPoolDebitError::Allocation(_))
-    ));
+        Err(FindingPoolDebitError::PurchaserMismatch),
+        "even a matching allocation, capability and debit signature require a host pin"
+    );
+    assert_eq!(
+        ledger
+            .reserved_units(&unpinned_purchaser.body_ref)
+            .test_expect("read unpinned allocation"),
+        None
+    );
 
     let mut wrong_pool = fixture.clone();
     wrong_pool.pool.total_units = 101;
@@ -1158,6 +1619,47 @@ fn cognition_market_pool_rejects_authority_purchaser_digest_and_pool_substitutio
         debit(&ledger, &wrong_pool, "purchase:wrong-pool", 10),
         Err(FindingPoolDebitError::Allocation(_))
     ));
+}
+
+#[test]
+fn cognition_market_pool_refuses_unenrolled_purchase_and_overlapping_authorities() {
+    let directory = tempfile::tempdir().test_expect("create ledger directory");
+    let database = directory.path().join("pool.sqlite3");
+    let ledger = open_with_pins(
+        &database,
+        ledger_domain(),
+        DebitPins {
+            fresh_purchaser: Keypair::from_seed(&[71; 32]).public_key(),
+            ..Default::default()
+        },
+    )
+    .test_expect("open with overlapping fixture pins");
+    let mut fixture = fixture(100, &ledger);
+    // All presented IDs and signatures agree. The host must still reject
+    // a missing purchase or the same key enrolled in both roles.
+    fixture.purchaser = fixture.authority.clone();
+    fixture.debit_signer = fixture.authority.clone();
+    let mut body = fixture.allocation.body.clone();
+    body.purchaser_key = fixture.purchaser.public_key().id();
+    fixture.sign_allocation(body, &ledger);
+    assert_eq!(
+        debit(&ledger, &fixture, "purchase:unenrolled", 10),
+        Err(FindingPoolDebitError::Ledger(
+            FindingPoolLedgerError::Storage(
+                "no test host enrollment for purchase and tenant".into()
+            )
+        ))
+    );
+    assert_eq!(
+        debit(&ledger, &fixture, "purchase:overlap", 10),
+        Err(FindingPoolDebitError::PurchaserMismatch)
+    );
+    assert_eq!(
+        ledger
+            .reserved_units(&fixture.body_ref)
+            .test_expect("inspect refused allocation"),
+        None
+    );
 }
 
 #[test]
@@ -1173,12 +1675,10 @@ fn cognition_market_pool_binds_one_purchaser_allocation_per_pool() {
     second.debit_signer = second.purchaser.clone();
     let mut body = second.allocation.body.clone();
     body.purchaser_id = "buyer-agent-2".to_string();
-    body.purchaser_key = second.purchaser.public_key();
+    body.purchaser_key = second.purchaser.public_key().id();
     body.nonce = "pool-allocation-nonce-2".to_string();
-    second.allocation = sign_finding_pool_allocation(body, &second.authority)
-        .test_expect("sign second pool allocation");
-    second.envelope_sha256 = finding_pool_allocation_envelope_sha256(&second.allocation)
-        .test_expect("hash second allocation");
+    second.sign_allocation(body, &ledger);
+    assert_ne!(first.body_ref, second.body_ref);
 
     let error = debit(&ledger, &second, "purchase:second", 10);
     assert!(matches!(
@@ -1222,12 +1722,22 @@ fn cognition_market_pool_replays_after_expiry_and_clock_rollback_but_rejects_new
 #[test]
 fn cognition_market_pool_replays_after_allocation_authority_rotation() {
     let directory = tempfile::tempdir().test_expect("create ledger directory");
-    let ledger = open_qualified(directory.path().join("pool.sqlite3"), ledger_domain())
-        .test_expect("open qualified ledger");
+    let database = directory.path().join("pool.sqlite3");
+    let ledger = open_qualified(&database, ledger_domain()).test_expect("open qualified ledger");
     let fixture = fixture(100, &ledger);
     debit(&ledger, &fixture, "purchase:before-authority-rotation", 10)
         .test_expect("commit debit before allocation authority rotation");
     let rotated_authority = Keypair::from_seed(&[73_u8; 32]).public_key();
+    drop(ledger);
+    let ledger = open_with_pins(
+        &database,
+        ledger_domain(),
+        DebitPins {
+            fresh_allocation: rotated_authority.clone(),
+            ..Default::default()
+        },
+    )
+    .test_expect("reopen with the prior authority qualified for historical use only");
     let replay = debit_at_with_policy_and_authority(
         &ledger,
         &fixture,
@@ -1261,6 +1771,60 @@ fn cognition_market_pool_replays_after_allocation_authority_rotation() {
         ),
         Err(FindingPoolDebitError::Allocation(_))
     ));
+}
+
+#[test]
+fn cognition_market_pool_replay_requires_independent_historical_pins() {
+    let directory = tempfile::tempdir().test_expect("create ledger directory");
+    let database = directory.path().join("pool.sqlite3");
+    let ledger = open_qualified(&database, ledger_domain()).test_expect("open qualified ledger");
+    let fixture = fixture(100, &ledger);
+    let purchase = "purchase:history";
+    debit(&ledger, &fixture, purchase, 10).test_expect("reserve with enrolled authorities");
+    drop(ledger);
+
+    // The kernel's current allocation key, the request and the retained debit
+    // still agree. None can replace a missing historical enrollment.
+    let wrong_allocation = open_with_pins(
+        &database,
+        ledger_domain(),
+        DebitPins {
+            historical_allocation: Keypair::from_seed(&[73; 32]).public_key(),
+            ..Default::default()
+        },
+    )
+    .test_expect("open with a different historical allocation authority");
+    assert!(matches!(
+        debit(&wrong_allocation, &fixture, purchase, 10),
+        Err(FindingPoolDebitError::Allocation(_))
+    ));
+    drop(wrong_allocation);
+    let wrong_purchaser = open_with_pins(
+        &database,
+        ledger_domain(),
+        DebitPins {
+            historical_purchaser: Keypair::from_seed(&[74; 32]).public_key(),
+            ..Default::default()
+        },
+    )
+    .test_expect("open with a different historical purchaser");
+    assert_eq!(
+        debit(&wrong_purchaser, &fixture, purchase, 10),
+        Err(FindingPoolDebitError::PurchaserMismatch)
+    );
+    drop(wrong_purchaser);
+
+    let restored =
+        open_qualified(&database, ledger_domain()).test_expect("restore historical pins");
+    let replay =
+        debit(&restored, &fixture, purchase, 10).test_expect("replay original reservation");
+    assert!(replay.replayed);
+    assert_eq!(
+        restored
+            .reserved_units(&fixture.body_ref)
+            .test_expect("read retained balance"),
+        Some(10)
+    );
 }
 
 #[test]
@@ -1385,7 +1949,7 @@ fn cognition_market_pool_reclaims_unclaimed_reservations_at_the_claim_deadline()
     assert!(abandoned.replayed);
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read replacement reservation"),
         Some(10)
     );
@@ -1411,7 +1975,7 @@ fn cognition_market_pool_reclaims_unclaimed_reservations_at_the_claim_deadline()
         let (kind, receipt_json, acknowledged_at) = row.test_expect("read receipt outbox row");
         let receipt: ChioReceipt =
             serde_json::from_str(&receipt_json).test_expect("decode signed pool receipt");
-        assert!(matches!(receipt.verify_integrity_embedded_key(), Ok(true)));
+        assert_pool_receipt(&receipt, &fixture.receipt_authority.public_key());
         assert!(acknowledged_at.is_some());
         kinds.push(kind);
     }
@@ -1439,7 +2003,7 @@ fn cognition_market_pool_bounds_expired_reclamation_per_debit() {
         .test_expect("reclaim one bounded expiration batch");
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read reservations after bounded reclamation"),
         Some(65)
     );
@@ -1494,7 +2058,7 @@ fn cognition_market_pool_reclamation_progress_survives_a_capacity_rejection() {
     ));
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read reservations after the first cleanup batch"),
         Some(1)
     );
@@ -1509,7 +2073,7 @@ fn cognition_market_pool_reclamation_progress_survives_a_capacity_rejection() {
     .test_expect("retry after the committed cleanup batch");
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read the replacement reservation"),
         Some(65)
     );
@@ -1596,7 +2160,7 @@ fn cognition_market_pool_requires_live_status_before_new_debit_but_replays() {
     ));
     assert_eq!(
         ledger
-            .reserved_units(&fixture.envelope_sha256)
+            .reserved_units(&fixture.body_ref)
             .test_expect("read status-qualified reservation"),
         Some(10)
     );
@@ -1615,26 +2179,10 @@ fn cognition_market_kernel_refuses_pool_ledger_replacement() {
     .test_expect("open second qualified ledger");
     let fixture = fixture(100, &first);
     let receipt_directory = tempfile::tempdir().test_expect("create receipt directory");
-    let mut kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: Keypair::from_seed(&[99_u8; 32]),
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 1,
-            policy_hash: "finding-pool-ledger-pinning-test".to_string(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
+    let mut kernel = pool_kernel(
+        &fixture,
+        Keypair::from_seed(&[99_u8; 32]),
+        "finding-pool-ledger-pinning-test",
     );
     kernel
         .set_receipt_store(Box::new(
@@ -1645,9 +2193,6 @@ fn cognition_market_kernel_refuses_pool_ledger_replacement() {
             .test_expect("open durable receipt store"),
         ))
         .test_expect("configure durable receipt store");
-    kernel
-        .set_finding_pool_receipt_authority(fixture.authority)
-        .test_expect("configure stable pool receipt authority");
     kernel
         .set_finding_pool_ledger(Arc::new(first))
         .test_expect("pin first ledger");
