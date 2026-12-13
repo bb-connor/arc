@@ -198,7 +198,7 @@ fn legacy_recovery_external_write_remains_fatal_and_mints_no_result() -> Anchore
 fn legacy_recovery_terminal_tail_does_not_exhaust_candidate_capacity() -> AnchoredTestResult {
     let at = 1_800_001_400_000;
     let _clock = chio_test_support::clock::scope_unix_secs(at / 1_000);
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let mut operations = (0..257)
         .map(|index| {
             prepared_operation(
@@ -219,22 +219,22 @@ fn legacy_recovery_terminal_tail_does_not_exhaust_candidate_capacity() -> Anchor
         fixture.store.begin(operation, &fixture.fence, at)?;
         defer(&fixture, operation, at)?;
     }
-    let terminal = finalizing_tool_operation(
+    let terminal = originals.finalizing_operation(
         &fixture,
         tail.binding().request_id().as_str(),
         tail.binding().capability_id().as_str(),
         at,
-    );
+    )?;
     assert_eq!(terminal.binding(), tail.binding());
     fixture
         .store
-        .commit_terminal_projection(&unknown_projection(
+        .commit_terminal_projection(&originals.unknown_projection(
             &fixture,
             &terminal,
             "legacy-excluded-terminal-tail-incident",
             'd',
             at + 20,
-        ))?;
+        )?)?;
     let terminal = fixture
         .store
         .load_by_operation_id(tail.binding().operation_id())?
