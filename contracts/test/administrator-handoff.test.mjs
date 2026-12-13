@@ -71,3 +71,25 @@ test("bond vault transfers allowlist authority and returns control in two steps"
 
   await returnControl(f);
 });
+
+test("pause and resume events identify the acting administrator on both contracts", async (t) => {
+  for (const name of ["ChioEscrow", "ChioBondVault"]) {
+    const { successor, original, interim } = await fixture(t, name);
+    await mined(original.transferAdmin(successor.address));
+    await mined(interim.acceptAdmin());
+    assert.equal(await original.admin(), successor.address);
+    await refuses("NotAdmin", original.setPaused, true);
+
+    for (const paused of [true, false]) {
+      const receipt = await (await interim.setPaused(paused)).wait();
+      assert.equal(receipt.status, 1);
+      assert.equal(receipt.from, successor.address);
+      const logs = receipt.logs.filter((log) => log.address === original.target);
+      assert.equal(logs.length, 1);
+      const event = original.interface.parseLog(logs[0]);
+      assert.equal(event.name, "PausedSet");
+      assert.deepEqual(Array.from(event.args), [successor.address, paused]);
+      assert.equal(await original.paused(), paused);
+    }
+  }
+});

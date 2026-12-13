@@ -717,3 +717,19 @@ test("the abi has no permit, proof, partial-release or signature-recovery functi
     ["releaseKey", "bytes32"], ["releaseKeyOfferDigest", "bytes32"],
   ]);
 });
+
+test("an outside caller can refund an expired unsettled escrow during pause", async (t) => {
+  const f = await funded(t);
+  assert.notEqual(f.sender.address, f.depositor.address);
+  assert.notEqual(f.sender.address, f.beneficiary.address);
+  assert.notEqual(f.sender.address, f.admin.address);
+  assert.equal(await f.escrow.runner.getAddress(), f.sender.address);
+  await pause(f);
+  await advance(f, f.deadline + 1n);
+  const block = await refund(f, DEPOSIT);
+  assert.ok(BigInt((await f.provider.getBlock(block)).timestamp) > f.deadline);
+  assert.equal(await f.escrow.paused(), true);
+  assert.deepEqual(await balances(f), [0n, FUNDS, 0n, 0n]);
+  await state(f, 0n, false, true);
+  await refuses("EscrowAlreadyRefunded", f.escrow.refund, f.key);
+});

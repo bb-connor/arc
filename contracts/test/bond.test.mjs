@@ -737,3 +737,23 @@ test("the abi has no release, impair, expire or proof function from before", () 
     ]);
   }
 });
+
+test("a relay can recover the principal remainder of an expired slashed bond during pause", async (t) => {
+  const f = await fixture(t);
+  const bond = await lock(f);
+  const payment = signed(f, bond);
+  assert.ok(payment.amount > 0n && payment.amount < collateral);
+  assert.notEqual(f.relay.address, f.admin.address);
+  assert.notEqual(f.relay.address, f.principal.address);
+  assert.ok(!payment.beneficiaries.includes(f.relay.address));
+  await settle(f, bond, payment);
+  await mined(f.vault.setPaused(true));
+  await expire(f, bond);
+  const receipt = await withdraw(f, bond, collateral - payment.amount);
+  assert.ok(BigInt((await f.provider.getBlock(receipt.blockHash)).timestamp) > bond.terms.expiresAt);
+  assert.equal(await f.vault.paused(), true);
+  await state(f, bond, payment.amount, true, true);
+  await rejects(f.vault, "BondAlreadyWithdrawn", f.caller.withdraw.staticCall(bond.key));
+  await claim(f, bond, alice, payment.amount);
+  assert.equal(await f.token.balanceOf(f.vault.target), 0n);
+});
