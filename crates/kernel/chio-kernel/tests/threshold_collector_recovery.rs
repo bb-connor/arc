@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use chio_core::canonical_json_bytes;
 use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
@@ -9,7 +10,9 @@ use chio_core::capability::governance::{
 use chio_core::capability::threshold_approval::{
     ThresholdApprovalRequest, ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner,
+};
 use chio_kernel::approval::{
     ApprovalStoreError, ThresholdApprovalProposalCreationContext,
     ThresholdApprovalProposalCreationParameters,
@@ -64,16 +67,30 @@ fn assert_backend<T: std::fmt::Debug>(
 }
 
 struct Fixture {
-    authority: Keypair,
-    approvers: [Keypair; 2],
+    policy_authority: PublicKey,
+    keys: Arc<DisjointRoleKeys>,
+    authority: RoleSigner,
+    approvers: [RoleSigner; 2],
     record: ThresholdApprovalCollectorProposal,
     context: ThresholdApprovalProposalCreationContext,
 }
 
 impl Fixture {
     fn new() -> TestResult<Self> {
-        let authority = Keypair::generate();
+        // Enroll the policy, caller, submitter and directory independently
+        // before signing anything or reading a collector record.
+        let policy = Keypair::generate();
+        let policy_authority = policy.public_key();
+        let subject = Keypair::generate().public_key();
+        let submitter = Keypair::generate().public_key();
         let approvers = [Keypair::generate(), Keypair::generate()];
+        let keys = Arc::new(DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, policy_authority.clone()),
+            (AuthorityRole::Subject, subject.clone()),
+            (AuthorityRole::Subject, submitter.clone()),
+            (AuthorityRole::Subject, approvers[0].public_key()),
+            (AuthorityRole::Subject, approvers[1].public_key()),
+        ])?);
         let requirement = ThresholdApprovalRequirement::new(
             sha256_hex(b"policy"),
             2,
@@ -88,39 +105,42 @@ impl Fixture {
             "directory-v1".into(),
             100,
         )?;
+        let route = ThresholdApprovalRequest::new("request-1", "server", "tool")?;
+        let context = ThresholdApprovalProposalCreationContext::new(
+            ThresholdApprovalProposalCreationParameters {
+                matched_request: route.clone(),
+                requirement: requirement.clone(),
+                subject,
+                governed_intent_hash: sha256_hex(b"intent"),
+                authorization_capability_hash: sha256_hex(b"capability"),
+                authorizing_capability_expires_at: 200,
+                governed_operation_expires_at: 200,
+                submitter: Some(submitter.clone()),
+                separation_of_duties: true,
+            },
+        )?;
+        let authority = RoleSigner::new(AuthorityRole::Capability, Arc::new(policy));
+        let approvers = approvers.map(|key| RoleSigner::new(AuthorityRole::Subject, Arc::new(key)));
         let proposal = ThresholdApprovalProposal::sign(
             ThresholdApprovalProposalBody {
                 schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.into(),
                 proposal_id: "proposal-1".into(),
-                request_id: "request-1".into(),
-                governed_intent_hash: sha256_hex(b"intent"),
-                subject: Keypair::generate().public_key(),
-                authorizing_capability_digest: sha256_hex(b"capability"),
+                request_id: route.request_id().into(),
+                governed_intent_hash: context.governed_intent_hash().into(),
+                subject: context.subject().id(),
+                authorizing_capability_digest: context.authorization_capability_hash().into(),
                 policy_hash: requirement.policy_hash.clone(),
                 threshold: requirement.threshold,
                 eligible_set_digest: requirement.eligible_set_digest.clone(),
                 proposal_created_at: 100,
                 proposal_deadline: 200,
-                policy_authority: authority.public_key(),
+                policy_authority: policy_authority.id(),
             },
             &authority,
         )?;
-        let route = ThresholdApprovalRequest::new("request-1", "server", "tool")?;
-        let submitter = Some(Keypair::generate().public_key());
-        let context = ThresholdApprovalProposalCreationContext::new(
-            ThresholdApprovalProposalCreationParameters {
-                matched_request: route.clone(),
-                requirement: requirement.clone(),
-                subject: proposal.body.subject.clone(),
-                governed_intent_hash: proposal.body.governed_intent_hash.clone(),
-                authorization_capability_hash: proposal.body.authorizing_capability_digest.clone(),
-                authorizing_capability_expires_at: 200,
-                governed_operation_expires_at: 200,
-                submitter: submitter.clone(),
-                separation_of_duties: true,
-            },
-        )?;
         let mut fixture = Self {
+            policy_authority,
+            keys,
             authority,
             approvers,
             context,
@@ -128,7 +148,7 @@ impl Fixture {
                 proposal,
                 request_route: Some(route),
                 requirement,
-                submitter,
+                submitter: Some(submitter),
                 require_submitter_separation: true,
                 state: ThresholdApprovalCollectorState::Ready,
                 tokens: Vec::new(),
@@ -144,10 +164,12 @@ impl Fixture {
         Ok(GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: id.into(),
-                approver: self.approvers[index].public_key(),
-                subject: self.record.proposal.body.subject.clone(),
-                governed_intent_hash: self.record.proposal.body.governed_intent_hash.clone(),
-                request_id: self.record.proposal.body.request_id.clone(),
+                approver: self.context.requirement().eligible_approvers[index]
+                    .public_key
+                    .id(),
+                subject: self.context.subject().id(),
+                governed_intent_hash: self.context.governed_intent_hash().into(),
+                request_id: self.context.matched_request().request_id().into(),
                 threshold_proposal_hash: Some(self.record.proposal.artifact_digest()?),
                 issued_at: 101,
                 expires_at: 199,
@@ -168,7 +190,8 @@ impl Fixture {
         let collector = ThresholdApprovalCollector::new(
             store.clone(),
             sha256_hex(b"policy"),
-            vec![self.authority.public_key()],
+            self.policy_authority.id(),
+            self.keys.clone(),
             self.resolver(),
         );
         Ok((store, collector))
@@ -222,6 +245,32 @@ fn recovery_rejects_a_tampered_vote_without_changing_state() -> TestResult {
 }
 
 #[test]
+fn recovery_rejects_a_substituted_proposal_signature_even_with_the_same_hash() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let original = fixture.record.proposal.proposal_hash()?;
+    fixture.record.proposal.signature = fixture.record.tokens[0].signature.clone();
+    assert_eq!(fixture.record.proposal.proposal_hash()?, original);
+    fixture.assert_recovery_rejected(SIGNER_NOT_TRUSTED)
+}
+
+#[test]
+fn recovery_rejects_a_valid_subject_vote_outside_the_enrolled_directory() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let outsider = Keypair::generate();
+    let pin = outsider.public_key();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, pin.clone())])?;
+    let mut body = fixture.record.tokens[0].body();
+    body.approver = pin.id();
+    let token = GovernedApprovalToken::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(outsider)),
+    )?;
+    assert!(token.verify_signature(&pin.id(), &keys)?);
+    fixture.record.tokens[0] = token;
+    fixture.assert_recovery_rejected("threshold approval token signer is not eligible")
+}
+
+#[test]
 fn recovery_rejects_distinct_tokens_from_the_same_approver() -> TestResult {
     let mut fixture = Fixture::new()?;
     fixture.record.tokens[1] = fixture.token(0, "duplicate-approver")?;
@@ -266,12 +315,16 @@ fn recovery_rejects_missing_submitter_and_self_approval() -> TestResult {
             "threshold approval separation requires an authenticated submitter",
         ),
         (
-            Some(0),
+            Some(0usize),
             "threshold approval submitter cannot approve their own proposal",
         ),
     ] {
         let mut fixture = Fixture::new()?;
-        fixture.record.submitter = submitter.map(|index| fixture.approvers[index].public_key());
+        fixture.record.submitter = submitter.map(|index| {
+            fixture.context.requirement().eligible_approvers[index]
+                .public_key
+                .clone()
+        });
         fixture.assert_recovery_rejected(expected)?;
     }
     Ok(())
@@ -288,16 +341,47 @@ fn recovery_rejects_state_that_precedes_its_votes() -> TestResult {
 fn recovery_rechecks_current_authority_and_policy() -> TestResult {
     let fixture = Fixture::new()?;
     let (store, _) = fixture.restore()?;
-    for (policy, authorities, expected) in [
-        (sha256_hex(b"policy"), Vec::new(), SIGNER_NOT_TRUSTED),
+    let other = Keypair::generate().public_key();
+    let absent = DisjointRoleKeys::from_pins([])?;
+    let wrong_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, fixture.policy_authority.clone())])?;
+    let both = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, fixture.policy_authority.clone()),
+        (AuthorityRole::Capability, other.clone()),
+    ])?;
+    for (policy, selected, keys, expected) in [
+        (
+            sha256_hex(b"policy"),
+            fixture.policy_authority.id(),
+            Arc::new(absent),
+            SIGNER_NOT_TRUSTED,
+        ),
+        (
+            sha256_hex(b"policy"),
+            fixture.policy_authority.id(),
+            Arc::new(wrong_role),
+            SIGNER_NOT_TRUSTED,
+        ),
+        (
+            sha256_hex(b"policy"),
+            other.id(),
+            Arc::new(both),
+            SIGNER_NOT_TRUSTED,
+        ),
         (
             sha256_hex(b"new-policy"),
-            vec![fixture.authority.public_key()],
+            fixture.policy_authority.id(),
+            fixture.keys.clone(),
             "threshold approval proposal is stale for the active policy",
         ),
     ] {
-        let collector =
-            ThresholdApprovalCollector::new(store.clone(), policy, authorities, fixture.resolver());
+        let collector = ThresholdApprovalCollector::new(
+            store.clone(),
+            policy,
+            selected,
+            keys,
+            fixture.resolver(),
+        );
         assert_conflict(collector.get_proposal("proposal-1", 120), expected);
         assert_conflict(collector.deliver("proposal-1", 120), expected);
         assert_conflict(collector.cancel("proposal-1", 120), expected);
@@ -323,6 +407,49 @@ fn recovery_preserves_original_tokens_and_durable_delivery() -> TestResult {
     assert_eq!(persisted.updated_at, 120);
     assert_eq!(collector.deliver("proposal-1", 121)?, delivered);
     assert_eq!(store.get("proposal-1")?, Some(persisted));
+    Ok(())
+}
+
+#[test]
+fn recovery_authenticates_new_signatures_and_retains_original_signed_bytes() -> TestResult {
+    let fixture = Fixture::new()?;
+    let (store, collector) = fixture.restore()?;
+    let original_bytes = canonical_json_bytes(&fixture.record)?;
+    let proposal = ThresholdApprovalProposal::sign(
+        fixture.record.proposal.body().clone(),
+        &fixture.authority,
+    )?;
+    assert_ne!(proposal.signature, fixture.record.proposal.signature);
+    assert_eq!(
+        proposal.proposal_hash()?,
+        fixture.record.proposal.proposal_hash()?
+    );
+    assert!(proposal.verify_signature(&fixture.policy_authority.id(), fixture.keys.as_ref())?);
+    let acknowledged = collector.create_proposal(proposal, 115)?;
+    assert_eq!(canonical_json_bytes(&acknowledged)?, original_bytes);
+
+    let mut vote = fixture.token(0, "alice")?;
+    let approver = &fixture.context.requirement().eligible_approvers[0].public_key;
+    assert_ne!(vote.signature, fixture.record.tokens[0].signature);
+    assert_eq!(
+        vote.artifact_digest()?,
+        fixture.record.tokens[0].artifact_digest()?
+    );
+    assert!(vote.verify_signature(&approver.id(), fixture.keys.as_ref())?);
+    let acknowledged = collector.submit_token("proposal-1", vote.clone(), 116)?;
+    assert_eq!(canonical_json_bytes(&acknowledged)?, original_bytes);
+
+    vote.signature = fixture.record.tokens[1].signature.clone();
+    assert_eq!(
+        vote.artifact_digest()?,
+        fixture.record.tokens[0].artifact_digest()?
+    );
+    assert_conflict(
+        collector.submit_token("proposal-1", vote, 117),
+        TOKEN_UNVERIFIED,
+    );
+    let retained = store.get("proposal-1")?.ok_or("missing proposal")?;
+    assert_eq!(canonical_json_bytes(&retained)?, original_bytes);
     Ok(())
 }
 
@@ -386,7 +513,8 @@ fn creation_rejects_missing_separation_identity_and_excessive_timeout() -> TestR
         let collector = ThresholdApprovalCollector::new(
             store.clone(),
             sha256_hex(b"policy"),
-            vec![fixture.authority.public_key()],
+            fixture.policy_authority.id(),
+            fixture.keys.clone(),
             Arc::new(move |_: &str, _: u64| {
                 ThresholdApprovalProposalCreationContext::new(parameters.clone())
             }),
@@ -424,7 +552,7 @@ fn recovery_rejects_signed_votes_bound_to_different_operations() -> TestResult {
         let mut body = fixture.record.tokens[0].body();
         match mutation {
             0 => body.request_id = "different-request".into(),
-            1 => body.subject = Keypair::generate().public_key(),
+            1 => body.subject = Keypair::generate().public_key().id(),
             2 => body.threshold_proposal_hash = Some(sha256_hex(b"different-proposal")),
             3 => body.governed_intent_hash = sha256_hex(b"different-intent"),
             _ => body.expires_at = 201,
@@ -484,7 +612,8 @@ fn collector_reloads_trusted_context_before_every_operation() -> TestResult {
         let collector = ThresholdApprovalCollector::new(
             store.clone(),
             sha256_hex(b"policy"),
-            vec![fixture.authority.public_key()],
+            fixture.policy_authority.id(),
+            fixture.keys.clone(),
             Arc::new(move |_: &str, _: u64| {
                 let parameters = resolver_parameters
                     .read()
@@ -538,7 +667,8 @@ fn unavailable_context_never_falls_back_to_signed_proposal_fields() -> TestResul
     let collector = ThresholdApprovalCollector::new(
         store.clone(),
         sha256_hex(b"policy"),
-        vec![fixture.authority.public_key()],
+        fixture.policy_authority.id(),
+        fixture.keys.clone(),
         Arc::new(|_: &str, _: u64| {
             Err(ApprovalStoreError::Backend("authority unavailable".into()))
         }),
@@ -574,7 +704,8 @@ fn acknowledged_retries_preserve_votes_delivery_and_transition_time() -> TestRes
     let collector = ThresholdApprovalCollector::new(
         store.clone(),
         sha256_hex(b"policy"),
-        vec![fixture.authority.public_key()],
+        fixture.policy_authority.id(),
+        fixture.keys.clone(),
         fixture.resolver(),
     );
     collector.create_proposal(fixture.record.proposal.clone(), 100)?;
@@ -637,7 +768,8 @@ fn explicit_context_migration_denies_changed_or_unavailable_authority() -> TestR
         let collector = ThresholdApprovalCollector::new(
             store.clone(),
             sha256_hex(b"policy"),
-            vec![fixture.authority.public_key()],
+            fixture.policy_authority.id(),
+            fixture.keys.clone(),
             Arc::new(move |_: &str, _: u64| {
                 if unavailable {
                     Err(ApprovalStoreError::Backend("authority unavailable".into()))

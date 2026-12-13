@@ -1632,7 +1632,7 @@ impl ChioKernel {
 
 // The policy owns the eligible set. Before narrowing to the proposal signer,
 // veto role collisions even for members who did not submit a vote.
-fn check_threshold_roster_roles(
+pub(super) fn check_threshold_roster_roles(
     snapshot: &authorities::KernelAuthoritySnapshot,
     requirement: &chio_core::capability::threshold_approval::ThresholdApprovalRequirement,
 ) -> Result<(), KernelError> {

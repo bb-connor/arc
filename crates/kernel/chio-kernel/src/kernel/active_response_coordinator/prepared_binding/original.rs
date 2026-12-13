@@ -44,7 +44,7 @@ impl OriginalActiveResponseAuthority<'_> {
         kernel: &ChioKernel,
         request: &ActiveResponseAdmissionRequest,
         binding: &PreparedActiveResponseDispatchBinding,
-    ) -> Result<&KernelAuthoritySnapshot, KernelError> {
+    ) -> Result<OriginalThreshold<'_>, KernelError> {
         let selected = self.selection;
         selected.require_owner(kernel, request)?;
         let verified = &selected.verified;
@@ -82,7 +82,7 @@ impl OriginalActiveResponseAuthority<'_> {
                 "active-response original claim does not match the prepared binding",
             ));
         }
-        Ok(selected.original.as_ref())
+        Ok(selected.original_threshold())
     }
 
     pub(in crate::kernel) fn require_plan(
@@ -106,7 +106,7 @@ impl OriginalActiveResponseAuthority<'_> {
         kernel: &ChioKernel,
         request: &ActiveResponseAdmissionRequest,
         prepared: &PreparedActiveResponseAdmission,
-    ) -> Result<&KernelAuthoritySnapshot, KernelError> {
+    ) -> Result<OriginalThreshold<'_>, KernelError> {
         self.selection.require_owner(kernel, request)?;
         let PreparedActiveResponseAdmission::Governed(reservation) = prepared else {
             // The automatic claim API does not classify creation.

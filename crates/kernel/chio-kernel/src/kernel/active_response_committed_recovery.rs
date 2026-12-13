@@ -247,6 +247,7 @@ impl ChioKernel {
             request,
             self.read_authority_time()?.get(),
             binding.authorized_at_unix_ms,
+            super::active_response_coordinator::LiveThresholdCheck::Recheck(historical),
         )?;
         let preflight = match &verified {
             VerifiedActiveResponseAdmission::Automatic(permit) => {

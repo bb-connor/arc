@@ -153,7 +153,11 @@ impl ChioKernel {
                 None
             }
             ResponseApprovalRequirement::Governed { .. } => {
-                let approvals = self.verify_active_response_threshold(
+                let (approvals, _) = self.verify_active_response_threshold(
+                    super::active_response_coordinator::ActiveThresholdSource::Live {
+                        snapshot: &live,
+                        check: super::active_response_coordinator::LiveThresholdCheck::Initial,
+                    },
                     request,
                     &bindings,
                     &requirement,

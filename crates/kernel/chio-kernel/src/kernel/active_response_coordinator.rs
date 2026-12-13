@@ -1,6 +1,9 @@
 use chio_core::capability::governance::{
     GovernedApprovalToken, GovernedResponsePlanIntentBody, ACTIVE_RESPONSE_SERVER_ID,
 };
+use chio_core::capability::threshold_approval::{
+    ThresholdApprovalRequirement, MAX_THRESHOLD_APPROVAL_TOKENS,
+};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::ToolCallAction;
 use chio_core::receipt::kinds::{
@@ -27,8 +30,8 @@ use crate::security_admission_operation::{
     AdmissionOperationState, PreparedAdmissionOperation, ReplayReservationState,
 };
 use crate::threshold_approval::{
-    verify_threshold_approval_set, ThresholdApprovalProposal, ThresholdApprovalVerificationInput,
-    VerifiedThresholdApprovalSet,
+    verify_threshold_approval_set_with_requirement, ThresholdApprovalProposal,
+    ThresholdApprovalVerificationInput, VerifiedThresholdApprovalSet,
 };
 
 use super::active_response_admission::{
@@ -78,7 +81,29 @@ pub(crate) struct ActiveResponseDispatchPermit {
     pub(super) recovery: bool,
 }
 
+// The original is borrowed only from a classified in-memory preparation.
+#[derive(Clone, Copy)]
+pub(super) struct OriginalThreshold<'a> {
+    snapshot: &'a KernelAuthoritySnapshot,
+    requirement: &'a ThresholdApprovalRequirement,
+}
+
+pub(super) enum LiveThresholdCheck<'a> {
+    Initial,
+    Automatic,
+    Recheck(OriginalThreshold<'a>),
+}
+
+pub(super) enum ActiveThresholdSource<'a> {
+    Live {
+        snapshot: &'a KernelAuthoritySnapshot,
+        check: LiveThresholdCheck<'a>,
+    },
+    Historical(OriginalThreshold<'a>),
+}
+
 pub(super) struct VerifiedGovernedActiveResponse {
+    threshold_requirement: Box<ThresholdApprovalRequirement>,
     pub(super) operation: Box<AdmissionOperation>,
     pub(super) approval_set: Box<ApprovalSetReservationInput>,
     pub(super) policy_decision_hash: String,
@@ -226,6 +251,7 @@ impl ChioKernel {
                     request,
                     now,
                     claimed.authorized_at_unix_ms,
+                    LiveThresholdCheck::Automatic,
                 )? {
                     VerifiedActiveResponseAdmission::Automatic(expected) => expected,
                     VerifiedActiveResponseAdmission::Governed(_) => {
@@ -644,6 +670,7 @@ impl ChioKernel {
                     request,
                     validation_now_unix_ms,
                     expected.authorized_at_unix_ms,
+                    LiveThresholdCheck::Recheck(historical),
                 )? {
                     VerifiedActiveResponseAdmission::Automatic(fresh) => fresh,
                     VerifiedActiveResponseAdmission::Governed(_) => {
@@ -838,6 +865,7 @@ impl ChioKernel {
             request,
             now_unix_ms,
             now_unix_ms,
+            LiveThresholdCheck::Initial,
         )
     }
 
@@ -847,6 +875,7 @@ impl ChioKernel {
         request: &ActiveResponseAdmissionRequest,
         validation_now_unix_ms: u64,
         stable_authorized_at_unix_ms: u64,
+        check: LiveThresholdCheck<'_>,
     ) -> Result<VerifiedActiveResponseAdmission, KernelError> {
         if stable_authorized_at_unix_ms > validation_now_unix_ms {
             return Err(active_response_denied(
@@ -908,12 +937,17 @@ impl ChioKernel {
                 ))
             }
             ResponseApprovalRequirement::Governed { .. } => {
-                let verified_approvals = self.verify_active_response_threshold(
-                    request,
-                    &bindings,
-                    &requirement,
-                    validation_now_unix_ms / 1_000,
-                )?;
+                let (verified_approvals, threshold_requirement) = self
+                    .verify_active_response_threshold(
+                        ActiveThresholdSource::Live {
+                            snapshot: live,
+                            check,
+                        },
+                        request,
+                        &bindings,
+                        &requirement,
+                        validation_now_unix_ms / 1_000,
+                    )?;
                 let (operation, approval_set) = build_governed_active_response_operation(
                     &bindings,
                     &requirement,
@@ -922,6 +956,7 @@ impl ChioKernel {
                 )?;
                 Ok(VerifiedActiveResponseAdmission::Governed(
                     VerifiedGovernedActiveResponse {
+                        threshold_requirement: Box::new(threshold_requirement),
                         operation: Box::new(operation),
                         approval_set: Box::new(approval_set),
                         policy_decision_hash: requirement.policy_decision_hash().to_string(),
@@ -935,17 +970,12 @@ impl ChioKernel {
 
     pub(super) fn verify_active_response_threshold(
         &self,
+        source: ActiveThresholdSource<'_>,
         request: &(impl super::active_response_simulation::ActiveResponseApprovalInputs + ?Sized),
         bindings: &VerifiedActiveResponseBindings,
         requirement: &VerifiedActiveResponseRequirement,
         now: u64,
-    ) -> Result<VerifiedThresholdApprovalSet, KernelError> {
-        let resolver = self
-            .threshold_approval_requirement_resolver
-            .as_deref()
-            .ok_or_else(|| {
-                active_response_denied("threshold approval requirement resolver is not configured")
-            })?;
+    ) -> Result<(VerifiedThresholdApprovalSet, ThresholdApprovalRequirement), KernelError> {
         let proposal = request.threshold_proposal().ok_or_else(|| {
             active_response_denied("signed threshold approval proposal is required")
         })?;
@@ -954,35 +984,104 @@ impl ChioKernel {
                 "at least one governed approval token is required",
             ));
         }
-        let verified = verify_threshold_approval_set(
+        if request.approval_tokens().len() > MAX_THRESHOLD_APPROVAL_TOKENS {
+            return Err(active_response_denied(
+                "approval token set exceeds the protocol ceiling",
+            ));
+        }
+        let (snapshot, expected_policy_authority, roster) = match source {
+            ActiveThresholdSource::Historical(original) => (
+                original.snapshot,
+                self.threshold_proposal_signing_key(original.snapshot)?.id(),
+                original.requirement.clone(),
+            ),
+            ActiveThresholdSource::Live { snapshot, check } => {
+                if matches!(check, LiveThresholdCheck::Automatic) {
+                    return Err(active_response_denied(
+                        "automatic preparation now requires governed approval",
+                    ));
+                }
+                let current_key = self.threshold_proposal_signing_key(snapshot)?;
+                if !self
+                    .threshold_approval_policy_authorities
+                    .iter()
+                    .any(|key| {
+                        key.id() == current_key.id() && key.as_bytes() == current_key.as_bytes()
+                    })
+                {
+                    return Err(active_response_denied(
+                        "active proposal signer is not configured for response approval",
+                    ));
+                }
+                let current = self
+                    .threshold_approval_requirement_resolver
+                    .as_deref()
+                    .ok_or_else(|| {
+                        active_response_denied(
+                            "threshold approval requirement resolver is not configured",
+                        )
+                    })?
+                    .resolve_requirement(
+                        requirement.policy_hash(),
+                        ACTIVE_RESPONSE_SERVER_ID,
+                        ACTIVE_RESPONSE_APPROVAL_TOOL_NAME,
+                    )
+                    .map_err(active_response_denied)?
+                    .ok_or_else(|| {
+                        active_response_denied("threshold approval requirement is unavailable")
+                    })?;
+                current.validate().map_err(active_response_denied)?;
+                if let LiveThresholdCheck::Recheck(original) = check {
+                    // Current policy may veto a continuation, never supply its original pins.
+                    let issuer = self.threshold_proposal_signing_key(original.snapshot)?;
+                    if issuer.id() != current_key.id()
+                        || issuer.as_bytes() != current_key.as_bytes()
+                        || original.requirement != &current
+                    {
+                        return Err(active_response_denied(
+                            "original response approval authority changed",
+                        ));
+                    }
+                    super::governed_validation::check_threshold_roster_roles(snapshot, &current)?;
+                    (original.snapshot, issuer.id(), original.requirement.clone())
+                } else {
+                    (snapshot, current_key.id(), current)
+                }
+            }
+        };
+        super::governed_validation::check_threshold_roster_roles(snapshot, &roster)?;
+        let subject = requirement.executor_authority().subject().id();
+        let verified = verify_threshold_approval_set_with_requirement(
             &ThresholdApprovalVerificationInput {
                 request_id: bindings.request_id(),
                 server_id: ACTIVE_RESPONSE_SERVER_ID,
                 tool_name: ACTIVE_RESPONSE_APPROVAL_TOOL_NAME,
                 governed_intent_hash: bindings.governed_intent_hash(),
-                subject: bindings.executor_subject(),
+                subject: &subject,
                 authorization_capability_hash: bindings.authorization_capability_hash(),
                 authorizing_capability_expires_at: bindings.operator_capability_expires_at(),
                 governed_operation_expires_at: bindings.governed_operation_expires_at(),
                 policy_hash: requirement.policy_hash(),
                 proposal,
                 approval_tokens: request.approval_tokens(),
-                trusted_policy_authorities: &self.threshold_approval_policy_authorities,
+                expected_policy_authority: &expected_policy_authority,
+                keys: snapshot,
                 now,
             },
-            resolver,
+            &roster,
         )
         .map_err(|error| active_response_denied(error.to_string()))?;
+        let submitter = bindings.authenticated_submitter().id();
         if request
             .approval_tokens()
             .iter()
-            .any(|token| &token.approver == bindings.authenticated_submitter())
+            .any(|token| token.approver == submitter)
         {
             return Err(active_response_denied(
                 "response-plan submitter cannot count as an approver",
             ));
         }
-        Ok(verified)
+        Ok((verified, roster))
     }
 
     fn validate_active_response_coordinator_profiles(&self) -> Result<(), KernelError> {

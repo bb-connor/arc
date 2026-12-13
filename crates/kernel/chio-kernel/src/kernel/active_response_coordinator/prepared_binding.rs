@@ -11,7 +11,7 @@ impl ChioKernel {
     /// authenticates evidence only and cannot authorize execution.
     pub(in crate::kernel) fn verify_active_response_prepared_request_binding_at(
         &self,
-        original: &KernelAuthoritySnapshot,
+        original: OriginalThreshold<'_>,
         request: &ActiveResponseAdmissionRequest,
         binding: &PreparedActiveResponseDispatchBinding,
         now_unix_ms: u64,
@@ -53,7 +53,7 @@ impl ChioKernel {
         }
 
         let bindings = self.verify_active_response_immutable_authorization_at(
-            original,
+            original.snapshot,
             request.authorization(),
             binding.authorized_at_unix_ms,
         )?;
@@ -109,7 +109,8 @@ impl ChioKernel {
                 },
                 ResponseApprovalRequirement::Governed { .. },
             ) => {
-                let verified = self.verify_active_response_threshold(
+                let (verified, _) = self.verify_active_response_threshold(
+                    ActiveThresholdSource::Historical(original),
                     request,
                     &bindings,
                     &requirement,
@@ -158,7 +159,7 @@ impl ChioKernel {
 
     pub(in crate::kernel) fn require_definitive_active_response_denial(
         &self,
-        original: &KernelAuthoritySnapshot,
+        original: OriginalThreshold<'_>,
         live: &KernelAuthoritySnapshot,
         request: &ActiveResponseAdmissionRequest,
         binding: &PreparedActiveResponseDispatchBinding,
@@ -171,7 +172,13 @@ impl ChioKernel {
                 binding,
                 now_unix_ms,
             )?;
-        let denial = match self.verify_active_response_admission_at(live, request, now_unix_ms) {
+        let denial = match self.verify_active_response_admission_with_authorized_at(
+            live,
+            request,
+            now_unix_ms,
+            now_unix_ms,
+            LiveThresholdCheck::Recheck(original),
+        ) {
             Ok(_) => {
                 return Err(active_response_denied(
                     "current live admission remains valid and cannot be terminated",
@@ -247,6 +254,13 @@ pub(super) struct FreshActiveResponseCommit<'a> {
 }
 
 impl FreshSelection<'_> {
+    fn original_threshold(&self) -> OriginalThreshold<'_> {
+        OriginalThreshold {
+            snapshot: &self.original,
+            requirement: &self.verified.threshold_requirement,
+        }
+    }
+
     fn require_owner(
         &self,
         kernel: &ChioKernel,
@@ -309,7 +323,7 @@ impl FreshSelection<'_> {
         let authorized_at = self.verified.authorized_at_unix_ms;
         let observed_at = kernel.read_authority_time()?.get();
         let authenticated_expiry = kernel.verify_active_response_prepared_request_binding_at(
-            &self.original,
+            self.original_threshold(),
             self.request,
             &binding,
             observed_at,
@@ -343,6 +357,7 @@ impl FreshSelection<'_> {
             self.request,
             now,
             authorized_at,
+            LiveThresholdCheck::Recheck(self.original_threshold()),
         ) {
             Ok(VerifiedActiveResponseAdmission::Governed(checked)) => checked,
             Ok(VerifiedActiveResponseAdmission::Automatic(_)) => {
