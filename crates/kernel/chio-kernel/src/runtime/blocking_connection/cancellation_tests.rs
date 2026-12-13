@@ -181,13 +181,19 @@ fn current_thread_runtime() -> TestResult<tokio::runtime::Runtime> {
 }
 
 fn request() -> TestResult<ToolCallRequest> {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+
     let issuer = Keypair::generate();
     let subject = Keypair::generate();
+    let issuer_key = issuer.public_key();
+    let subject_id = subject.public_key().id();
+    assert_ne!(issuer_key.id(), subject_id);
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "adapter-capability".into(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer_key.id(),
+            subject: subject_id,
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "blocking-adapter".into(),
@@ -207,14 +213,17 @@ fn request() -> TestResult<ToolCallRequest> {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &signer,
     )?;
+    assert_eq!(capability.issuer, issuer_key.id());
+    assert_eq!(capability.subject, subject_id);
+    assert!(capability.verify_signature(&issuer_key)?);
     Ok(ToolCallRequest {
         request_id: "adapter-request".into(),
-        capability: capability.clone(),
+        capability,
         tool_name: "work".into(),
         server_id: "blocking-adapter".into(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: subject_id.to_hex(),
         arguments: serde_json::json!({"record": "R2-007"}),
         dpop_proof: None,
         execution_nonce: None,

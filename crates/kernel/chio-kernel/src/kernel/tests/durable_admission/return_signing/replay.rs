@@ -11,7 +11,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 // Both installations are chosen before the first evaluation. Only the Receipt
 // slot changes. The replay owner retains the exact original snapshot.
-fn rotating_fixture(id: &str) -> TestResult<(RecoveryFixture, Arc<KernelAuthorities>)> {
+pub(super) fn rotating_fixture(id: &str) -> TestResult<(RecoveryFixture, Arc<KernelAuthorities>)> {
     let dispatch = Arc::new(make_keypair());
     let capability = Arc::new(make_keypair());
     let checkpoint = Arc::new(make_keypair());
@@ -44,7 +44,7 @@ fn rotating_fixture(id: &str) -> TestResult<(RecoveryFixture, Arc<KernelAuthorit
     Ok((fixture, replacement))
 }
 
-fn rotate_receipt(
+pub(super) fn rotate_receipt(
     kernel: &ChioKernel,
     snapshot: &Arc<KernelAuthoritySnapshot>,
     replacement: Arc<KernelAuthorities>,

@@ -161,8 +161,8 @@ fn signed_receipt() -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
     match ChioReceipt::sign(body, &keypair) {
         Ok(receipt) => receipt,

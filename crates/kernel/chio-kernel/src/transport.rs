@@ -145,18 +145,20 @@ mod tests {
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleKeyResolver, RoleSigner,
+    };
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         metadata::GuardEvidence,
     };
     use std::io::Cursor;
 
-    fn make_token(kp: &Keypair) -> CapabilityToken {
+    fn make_token(issuer: KeyId, subject: KeyId, signer: &RoleSigner) -> CapabilityToken {
         let body = CapabilityTokenBody {
             id: "cap-transport-001".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer,
+            subject,
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "srv".to_string(),
@@ -175,7 +177,7 @@ mod tests {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, kp).unwrap()
+        CapabilityToken::sign(body, signer).unwrap()
     }
 
     fn make_receipt(kp: &Keypair) -> ChioReceipt {
@@ -203,8 +205,8 @@ mod tests {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kp.public_key().id(),
+            subject: None,
         };
         ChioReceipt::sign(body, kp).unwrap()
     }
@@ -233,11 +235,19 @@ mod tests {
 
     #[test]
     fn transport_agent_message_roundtrip() {
-        let kp = Keypair::generate();
+        let issuer = Keypair::from_seed(&[1; 32]);
+        let issuer_key = issuer.public_key();
+        let subject_key = Keypair::from_seed(&[2; 32]).public_key();
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, issuer_key.clone()),
+            (AuthorityRole::Subject, subject_key.clone()),
+        ])
+        .unwrap();
+        let signer = RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer));
         let msg = AgentMessage::ToolCallRequest {
             dpop_proof: None,
             id: "req-001".to_string(),
-            capability_token: Box::new(make_token(&kp)),
+            capability_token: Box::new(make_token(issuer_key.id(), subject_key.id(), &signer)),
             server_id: "srv".to_string(),
             tool: "echo".to_string(),
             params: Box::new(serde_json::json!({"text": "hello"})),
@@ -259,25 +269,41 @@ mod tests {
         let frame = read_frame(&mut cursor).unwrap();
         let recovered: AgentMessage = serde_json::from_slice(&frame).unwrap();
 
-        let (id, server_id, tool) = match recovered {
+        let (id, server_id, tool, token) = match recovered {
             AgentMessage::ToolCallRequest {
                 id,
                 server_id,
                 tool,
+                capability_token,
                 ..
-            } => Some((id, server_id, tool)),
+            } => Some((id, server_id, tool, capability_token)),
             _ => None,
         }
         .expect("wrong variant");
         assert_eq!(id, "req-001");
         assert_eq!(server_id, "srv");
         assert_eq!(tool, "echo");
+        assert_eq!(token.issuer, issuer_key.id());
+        assert_eq!(token.subject, subject_key.id());
+        assert_eq!(
+            pins.resolve(AuthorityRole::Capability, &token.issuer)
+                .as_ref(),
+            Some(&issuer_key)
+        );
+        assert_eq!(
+            pins.resolve(AuthorityRole::Subject, &token.subject)
+                .as_ref(),
+            Some(&subject_key)
+        );
+        assert!(token.verify_signature(&issuer_key).unwrap());
     }
 
     #[test]
     fn transport_kernel_message_roundtrip() {
         let kp = Keypair::generate();
+        let receipt_key = kp.public_key();
         let receipt = make_receipt(&kp);
+        let receipt_id = receipt.id.clone();
         let kernel_msg = KernelMessage::ToolCallResponse {
             id: "req-001".to_string(),
             result: chio_core::message::ToolCallResult::Ok {
@@ -313,7 +339,9 @@ mod tests {
             result,
             chio_core::message::ToolCallResult::Ok { .. }
         ));
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        assert_eq!(receipt.id, receipt_id);
+        assert!(receipt.subject.is_none());
+        assert!(receipt.verify_signature(&receipt_key).unwrap());
     }
 
     #[test]

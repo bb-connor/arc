@@ -83,7 +83,46 @@ fn unfinished_return_cannot_be_signed_by_a_replacement_authority() -> TestResult
 
 #[test]
 fn completed_replay_uses_original_signer_without_reinvocation() -> TestResult {
-    completed_replay_retains_signer(false)
+    use super::super::recovery::{evaluation, RecoveryFixture};
+
+    let (
+        RecoveryFixture {
+            kernel,
+            request,
+            store,
+            calls,
+            original,
+        },
+        replacement,
+    ) = replay::rotating_fixture("retained-signing-authority")?;
+    // Bind both one-use evaluations before dispatch. Rotation cannot supply
+    // the replay's Receipt pin, subject or admission selection.
+    let first = evaluation(&kernel, &original.snapshot, &request)?;
+    let retry = evaluation(&kernel, &original.snapshot, &request)?;
+    let response = kernel.evaluate_tool_call_blocking(first, &request)?;
+    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.receipt.signer, original.receipt.id());
+    assert!(response
+        .receipt
+        .verify_signature_for_subject(&original.receipt, &original.subject.id())?);
+    let completed = store.operation();
+    assert_eq!(completed.state(), AdmissionOperationState::Completed);
+    let receipts_before = kernel.receipt_log().len();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    replay::rotate_receipt(&kernel, &original.snapshot, replacement)?;
+    let replay = kernel.evaluate_tool_call_blocking(retry, &request)?;
+    assert_eq!(replay.receipt.signer, original.receipt.id());
+    assert!(replay
+        .receipt
+        .verify_signature_for_subject(&original.receipt, &original.subject.id())?);
+    assert_same_receipt(&replay.receipt, &response.receipt);
+    assert_eq!(replay.verdict, response.verdict);
+    assert_eq!(replay.output, response.output);
+    assert_eq!(store.operation(), completed);
+    assert_eq!(kernel.receipt_log().len(), receipts_before);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 #[test]

@@ -63,7 +63,9 @@ pub(super) fn validate_requested_aggregate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::authorities::{KernelAuthorities, LocalRootSeed};
     use chio_core::capability::scope::{Operation, ToolGrant};
+    use chio_core::crypto::{sign_wrapped_for_identity, verify_wrapped, KeySet};
 
     fn scope() -> ChioScope {
         ChioScope {
@@ -84,9 +86,18 @@ mod tests {
     #[test]
     fn aggregate_root_response_is_explicit_exact_and_ca_authenticated(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let key = Keypair::generate();
-        let subject = Keypair::generate().public_key();
-        let authority = LocalCapabilityAuthority::new(key.clone());
+        let slots = KernelAuthorities::derive_local(&LocalRootSeed::new([42; 32]))?;
+        let snapshot =
+            KernelAuthoritySnapshot::new(Arc::new(slots), &Default::default(), &KeySet::default())?;
+        let issuer_id = snapshot
+            .authorities()
+            .key_id(AuthorityRole::Capability)
+            .ok_or("missing Capability slot")?;
+        let issuer = snapshot
+            .current_capability_issuer(&issuer_id)
+            .ok_or("missing Capability issuer")?;
+        let subject = Keypair::from_seed(&[43; 32]).public_key();
+        let authority = LocalCapabilityAuthority::new(&snapshot);
         let scope = scope();
         let root = authority.issue_aggregate_family_root(&subject, scope.clone(), 300, 2)?;
         let validate = |root: &CapabilityToken, limit| {
@@ -95,7 +106,7 @@ mod tests {
                 &subject,
                 &scope,
                 300,
-                &key.public_key(),
+                &issuer,
                 limit,
                 chio_security_types::clock::UnixMillis::new(chio_test_support::clock::unix_millis()),
             )
@@ -108,14 +119,14 @@ mod tests {
             &subject,
             &scope,
             300,
-            &key.public_key(),
+            &issuer,
             chio_security_types::clock::UnixMillis::new(chio_test_support::clock::unix_millis()),
         ), Err(KernelError::CapabilityIssuanceDenied(message))
             if message == "aggregate invocation capability issuance requires atomic composite admission enforcement"));
         let plain = authority.issue_capability(&subject, scope.clone(), 300)?;
         assert!(validate(&plain, 2).is_err());
         let mut changed = root.clone();
-        changed.subject = Keypair::generate().public_key();
+        changed.subject = Keypair::from_seed(&[44; 32]).public_key().id();
         assert!(validate(&changed, 2).is_err());
         let mut changed = root.clone();
         let budget = changed
@@ -128,17 +139,24 @@ mod tests {
             .ok_or("root binding")?
             .body
             .max_invocations = 3;
-        changed.signature = key.sign_wrapped(
-            chio_core::capability::token::CHIO_CAPABILITY_SCHEMA,
-            &chio_core::canonical::CanonicalBytes::from_serializable(&changed.signing_body())?,
-        )?;
+        // Authenticate the altered outer body while keeping the original root commitment.
+        let body = changed.signing_body();
+        changed.signature = sign_wrapped_for_identity(
+            snapshot.authorities().capability(),
+            &issuer,
+            CHIO_CAPABILITY_SCHEMA,
+            &body,
+        )?
+        .0
+        .signature;
+        verify_wrapped(&issuer, CHIO_CAPABILITY_SCHEMA, &body, &changed.signature)?;
         assert!(validate(&changed, 2).is_err());
         assert!(matches!(validate_issued_aggregate_family_root_response(
             &root,
             &subject,
             &scope,
             1,
-            &key.public_key(),
+            &issuer,
             2,
             chio_security_types::clock::UnixMillis::new(chio_test_support::clock::unix_millis()),
         ), Err(KernelError::CapabilityIssuanceFailed(message))
@@ -150,9 +168,10 @@ mod tests {
     #[test]
     fn backend_aggregate_root_retains_governed_signing_custody(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let key = Keypair::generate();
-        let subject = Keypair::generate().public_key();
-        let backend: Arc<dyn Signer> = Arc::new(key.clone());
+        let key = Keypair::from_seed(&[45; 32]);
+        let issuer = key.public_key();
+        let subject = Keypair::from_seed(&[46; 32]).public_key();
+        let backend = RoleSigner::new(AuthorityRole::Capability, Arc::new(key));
         let authority = GovernedCapabilityAuthority::new(backend, Arc::new(SystemClock));
         let scope = scope();
         let root = authority.issue_aggregate_family_root(&subject, scope.clone(), 300, 2)?;
@@ -161,7 +180,7 @@ mod tests {
             &subject,
             &scope,
             300,
-            &key.public_key(),
+            &issuer,
             2,
             chio_security_types::clock::UnixMillis::new(chio_test_support::clock::unix_millis()),
         )?;
@@ -171,9 +190,10 @@ mod tests {
     #[test]
     fn backend_capability_budget_preserves_its_exact_scope_and_limit(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let key = Keypair::generate();
-        let subject = Keypair::generate().public_key();
-        let backend = Arc::new(key.clone());
+        let key = Keypair::from_seed(&[45; 32]);
+        let issuer = key.public_key();
+        let subject = Keypair::from_seed(&[46; 32]).public_key();
+        let backend = RoleSigner::new(AuthorityRole::Capability, Arc::new(key));
         let authority = GovernedCapabilityAuthority::new(backend, Arc::new(SystemClock));
         let mut requested_scope = scope();
         assert!(authority
@@ -193,21 +213,21 @@ mod tests {
         assert_eq!(budget.scope, AggregateInvocationScope::Capability);
         assert_eq!(budget.max_invocations, 2);
         assert!(budget.root_binding.is_none());
-        assert_eq!(issued.issuer, key.public_key());
-        assert_eq!(issued.subject, subject);
+        assert_eq!(issued.issuer, issuer.id());
+        assert_eq!(issued.subject, subject.id());
         assert_eq!(
             chio_core::canonical_json_bytes(&issued.scope)?,
             chio_core::canonical_json_bytes(&requested_scope)?
         );
         assert_eq!(issued.expires_at - issued.issued_at, 300);
-        assert!(issued.verify_integrity_embedded_key()?);
+        assert!(issued.verify_signature(&issuer)?);
         let mut changed = issued;
         changed
             .aggregate_invocation_budget
             .as_mut()
             .ok_or("budget")?
             .max_invocations = 3;
-        assert!(!changed.verify_integrity_embedded_key()?);
+        assert!(!changed.verify_signature(&issuer)?);
         Ok(())
     }
 }

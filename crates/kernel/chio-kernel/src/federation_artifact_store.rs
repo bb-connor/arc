@@ -142,15 +142,21 @@ mod tests {
     )]
     use super::*;
 
+    use chio_core_types::KeyId;
     use chio_federation::bilateral_dsse::DsseSignature;
 
-    fn sample_dsse(id: &str) -> DsseEnvelope {
+    // Distinct opaque cache fixtures. No signer or verifier is involved.
+    fn fixture_key_id(index: usize) -> KeyId {
+        KeyId::from_hex(&format!("{:064x}", index + 1)).unwrap()
+    }
+
+    fn sample_dsse(id: &str, keyid: KeyId) -> DsseEnvelope {
         let fixture_text = format!("payload-{id}");
         DsseEnvelope {
             payload_type: "application/vnd.in-toto+json".to_string(),
             payload: fixture_text,
             signatures: vec![DsseSignature {
-                keyid: format!("keyid-{id}"),
+                keyid,
                 sig: "sig".to_string(),
             }],
         }
@@ -161,6 +167,13 @@ mod tests {
         let store: Box<dyn FederationArtifactStore> =
             Box::new(InMemoryFederationArtifactStore::default());
         assert!(store.get_dsse("missing").unwrap().is_none());
+        let first = sample_dsse("same-payload", fixture_key_id(0));
+        let second = sample_dsse("same-payload", fixture_key_id(1));
+        assert_ne!(first, second);
+        store.put_dsse("first", &first).unwrap();
+        store.put_dsse("second", &second).unwrap();
+        assert_eq!(store.get_dsse("first").unwrap(), Some(first));
+        assert_eq!(store.get_dsse("second").unwrap(), Some(second));
     }
 
     #[test]
@@ -212,7 +225,9 @@ mod tests {
 
         for i in 0..64 {
             let id = format!("dsse-{i}");
-            store.put_dsse(&id, &sample_dsse(&id)).unwrap();
+            store
+                .put_dsse(&id, &sample_dsse(&id, fixture_key_id(i)))
+                .unwrap();
             assert!(
                 store.dsse_len() <= 4,
                 "configured federation_cache_capacity did not take effect: dsse len={}",
@@ -232,7 +247,9 @@ mod tests {
         let inserts = IN_MEMORY_FEDERATION_ARTIFACT_STORE_CAPACITY + 16;
         for i in 0..inserts {
             let id = format!("dsse-{i}");
-            store.put_dsse(&id, &sample_dsse(&id)).unwrap();
+            store
+                .put_dsse(&id, &sample_dsse(&id, fixture_key_id(i)))
+                .unwrap();
             assert!(
                 store.dsse_len() <= IN_MEMORY_FEDERATION_ARTIFACT_STORE_CAPACITY,
                 "dsse backing map exceeded cap at insert {i}: len={}",

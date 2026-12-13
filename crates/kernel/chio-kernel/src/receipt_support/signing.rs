@@ -1,37 +1,23 @@
 use crate::*;
 
-/// Sign an already-assembled [`ChioReceiptBody`] with a Receipt-role
-/// [`ReceiptSigner`](chio_kernel_core::ReceiptSigner), recomputing
-/// `content_hash` inside the trust boundary (WYSIWYS).
+/// Sign a subjectless [`ChioReceiptBody`] with the selected
+/// [`ReceiptSigner`](chio_kernel_core::ReceiptSigner).
 ///
-/// Delegates to `chio_kernel_core::sign_receipt`, the production
-/// recompute-and-refuse primitive, so this signing path is held to the
-/// same WYSIWYS contract as the inline classical path and the mpsc signing
-/// task. `canonical_content` is the exact byte preimage the body's
-/// `content_hash` was derived from (for a value output the RFC 8785 canonical
-/// JSON; for a stream receipt the concatenated per-chunk digest preimage; for an
-/// empty output the literal `null` canonicalization). The signer recomputes
-/// `sha256_hex(canonical_content)` and refuses to sign when it disagrees with
-/// `body.content_hash`, closing the render-A / sign-B forgery on this path
-/// too rather than leaving it as a caller-hash-trust seam. This wrapper and the
-/// ordinary inline path bind the same canonical body for the same signer and
-/// content. Fresh randomized signatures need not be byte-identical.
+/// [`chio_kernel_core::sign_receipt`] recomputes the SHA-256 digest of
+/// `canonical_content` before signing. Supply the same bytes used for
+/// `body.content_hash`. A value uses canonical JSON, a stream uses the
+/// concatenated hexadecimal chunk digests, and absent output uses `null`.
 ///
-/// Callers that genuinely cannot carry the content preimage (the thin transport
-/// adapters relaying an already-minted body across an FFI/WASM boundary) must
-/// use `chio_kernel_core::sign_receipt_relaying_trusted_body` directly, which is
-/// the explicit, auditable trusted-relay seam tracked; this
-/// content-bearing kernel wrapper is not that seam.
+/// This wrapper requires `body.subject` to be absent. Receipts naming an
+/// authenticated subject require [`chio_kernel_core::ReceiptAdmission::sign`].
+/// Only transport adapters relaying a trusted subjectless body without the
+/// content bytes can use [`chio_kernel_core::sign_receipt_relaying_trusted_body`].
 ///
 /// # Errors
 ///
-/// Returns [`KernelError::ReceiptSigningFailed`] when:
-/// - the body's claimed `content_hash` does not match
-///   `sha256_hex(canonical_content)` (fail-closed: render-A / sign-B refused), OR
-/// - the body's `kernel_key` does not match the signer's public key
-///   (fail-closed: the signing path refuses to issue a signature that would not
-///   verify), OR
-/// - canonical signing fails.
+/// Returns [`KernelError::ReceiptSigningFailed`] if the digest differs, the
+/// body names a subject, `body.signer` differs from the selected key ID,
+/// or the signer cannot read its key or sign the canonical body.
 pub fn sign_receipt_body(
     body: ChioReceiptBody,
     signer: &chio_kernel_core::ReceiptSigner<'_>,
@@ -46,7 +32,7 @@ mod borrowed_preimage_tests {
     //! `sign_receipt_body` recomputes
     //! `sha256_hex(canonical_content)` from the borrowed preimage slice before
     //! any signing work, so render-A / sign-B is refused fail-closed.
-    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_core::crypto::{AuthorityRole, KeyId, Keypair, RoleSigner};
     use chio_core::receipt::body::ChioReceiptBody;
     use chio_core::receipt::decision::{Decision, ToolCallAction};
     use chio_core::receipt::kinds::TrustLevel;
@@ -65,7 +51,7 @@ mod borrowed_preimage_tests {
         out
     }
 
-    fn body_for(kernel_key: chio_core::crypto::PublicKey, content_hash: String) -> ChioReceiptBody {
+    fn body_for(signer: KeyId, content_hash: String) -> ChioReceiptBody {
         ChioReceiptBody {
             id: "rcpt-borrowed-preimage".to_string(),
             timestamp: 1_700_000_010,
@@ -87,8 +73,9 @@ mod borrowed_preimage_tests {
             metadata: None,
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key,
-            bbs_projection_version: None,
+            signer,
+            // This fixture tests the borrowed content bytes without an admission.
+            subject: None,
         }
     }
 
@@ -99,15 +86,22 @@ mod borrowed_preimage_tests {
         // sign: the borrowed-slice recompute agrees, so the hash check admits
         // the legitimate receipt.
         let kp = Keypair::from_seed(&seed());
-        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp.clone()));
+        let pin = kp.public_key();
+        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp));
         let signer = ReceiptSigner::new(&role)?;
-        let body = body_for(kp.public_key(), chio_core::crypto::sha256_hex(PREIMAGE));
+        let body = body_for(pin.id(), chio_core::crypto::sha256_hex(PREIMAGE));
 
         let receipt = sign_receipt_body(body, &signer, PREIMAGE)
             .expect("matching body must sign through the borrowed-slice recompute path");
+        assert_eq!(receipt.signer, pin.id());
+        assert_eq!(receipt.subject, None);
+        assert_eq!(
+            receipt.content_hash,
+            chio_core::crypto::sha256_hex(PREIMAGE)
+        );
         assert!(
             receipt
-                .verify_signature(&kp.public_key())
+                .verify_signature(&pin)
                 .expect("produced signature must verify"),
             "produced signature must verify under the signing key"
         );
@@ -122,9 +116,10 @@ mod borrowed_preimage_tests {
         // must disagree and refuse, proving the clone-free hash check still
         // recomputes-and-refuses (case 4 must not weaken the gate).
         let kp = Keypair::from_seed(&seed());
-        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp.clone()));
+        let pin = kp.public_key();
+        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp));
         let signer = ReceiptSigner::new(&role)?;
-        let body = body_for(kp.public_key(), chio_core::crypto::sha256_hex(PREIMAGE));
+        let body = body_for(pin.id(), chio_core::crypto::sha256_hex(PREIMAGE));
         let attacker_preimage = br#"{"q":"a-different-thing"}"#;
 
         let err = sign_receipt_body(body, &signer, attacker_preimage)
@@ -145,18 +140,17 @@ mod borrowed_preimage_tests {
     #[test]
     fn borrowed_hash_path_refuses_a_different_receipt_key(
     ) -> Result<(), chio_kernel_core::ReceiptSigningError> {
-        let role = RoleSigner::new(
-            AuthorityRole::Receipt,
-            Arc::new(Keypair::from_seed(&seed())),
-        );
+        let kp = Keypair::from_seed(&seed());
+        let pin = kp.public_key();
+        let role = RoleSigner::new(AuthorityRole::Receipt, Arc::new(kp));
         let signer = ReceiptSigner::new(&role)?;
-        let body = body_for(
-            Keypair::from_seed(&[45; 32]).public_key(),
-            chio_core::crypto::sha256_hex(PREIMAGE),
-        );
+        let other_id = Keypair::from_seed(&[45; 32]).public_key().id();
+        assert_ne!(other_id, pin.id());
+        let body = body_for(other_id, chio_core::crypto::sha256_hex(PREIMAGE));
         assert!(matches!(
             sign_receipt_body(body, &signer, PREIMAGE),
-            Err(KernelError::ReceiptSigningFailed(reason)) if reason.contains("kernel_key")
+            Err(KernelError::ReceiptSigningFailed(reason))
+                if reason == "kernel signing key does not match receipt body kernel_key"
         ));
         Ok(())
     }
