@@ -12,13 +12,15 @@ pub(super) struct VerifiedProjection {
 pub(super) fn verify_outcome_projection(
     connection: &Connection,
     operation_id: &str,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), ToolOutcomeStoreError> {
-    load_verified_projection(connection, operation_id).map(|_| ())
+    load_verified_projection(connection, operation_id, authorities).map(|_| ())
 }
 
 pub(super) fn load_verified_projection(
     connection: &Connection,
     operation_id: &str,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<VerifiedProjection, ToolOutcomeStoreError> {
     let outcome = load_outcome_connection(connection, operation_id)?
         .ok_or_else(|| invariant("tool outcome projection disappeared"))?;
@@ -34,7 +36,14 @@ pub(super) fn load_verified_projection(
         .map_err(|error| invariant(format!("admission operation decode failed: {error}")))?;
     let operation = AdmissionOperationV1::from_persisted(persisted)
         .map_err(|error| invariant(error.to_string()))?;
-    load_projection_artifacts(connection, operation_id, outcome, &operation, None)
+    load_projection_artifacts(
+        connection,
+        operation_id,
+        outcome,
+        &operation,
+        None,
+        authorities,
+    )
 }
 
 /// Reuse only physical inputs already verified inside this maintenance
@@ -44,6 +53,7 @@ pub(super) fn load_verified_projection_with_retained_inputs(
     connection: &Connection,
     operation: &AdmissionOperationV1,
     raw_bytes: &[u8],
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<VerifiedProjection, ToolOutcomeStoreError> {
     let operation_id = operation.binding().operation_id().as_str();
     let outcome = load_outcome_connection(connection, operation_id)?
@@ -54,6 +64,7 @@ pub(super) fn load_verified_projection_with_retained_inputs(
         outcome,
         operation,
         Some(raw_bytes),
+        authorities,
     )
 }
 
@@ -63,6 +74,7 @@ fn load_projection_artifacts(
     outcome: ToolOutcomeRecordV1,
     operation: &AdmissionOperationV1,
     retained_raw_bytes: Option<&[u8]>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<VerifiedProjection, ToolOutcomeStoreError> {
     if operation.tool_outcome_id() != Some(outcome.outcome_id()) {
         return Err(invariant(
@@ -82,11 +94,22 @@ fn load_projection_artifacts(
         .or_else(|| stored_raw_bytes.as_ref().map(|bytes| bytes.as_deref()));
     let raw = match raw_bytes {
         None => return Err(invariant("tool outcome canonical blob is absent")),
-        Some(Some(bytes)) => Some(
-            outcome
-                .decode_canonical_bytes(operation, bytes)
-                .map_err(|error| invariant(error.to_string()))?,
-        ),
+        Some(Some(bytes)) => Some(decode_original_return(
+            connection,
+            operation,
+            &outcome,
+            bytes,
+            authorities,
+        )?),
+        Some(None)
+            if operation
+                .provider_attempt()
+                .is_some_and(|a| a.is_caller_report()) =>
+        {
+            return Err(invariant(
+                "caller output requires the original signed payload",
+            ))
+        }
         // Retention preserves digest and size; there are no payload bytes to decode.
         Some(None) => None,
     };

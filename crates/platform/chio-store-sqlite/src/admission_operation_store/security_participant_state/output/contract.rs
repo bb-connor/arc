@@ -47,6 +47,7 @@ pub(super) fn require_original(
         operation,
         intent,
         require_payload,
+        authorities,
     )? {
         if operation
             .provider_attempt()

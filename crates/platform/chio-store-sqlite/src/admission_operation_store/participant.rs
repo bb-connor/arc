@@ -171,6 +171,7 @@ impl SqliteAdmissionOperationStore {
             transaction,
             &stored.operation,
             &self.serving_owner.fence.store_uuid,
+            self.original_authorities(),
         )?;
         verify_payment_terminal_source(
             transaction,
@@ -362,6 +363,7 @@ fn verify_anchored_terminal_authority(
         transaction,
         &stored.operation,
         &serving_owner.fence.store_uuid,
+        serving_owner.original_authorities(),
     )?;
     verify_payment_terminal_source(
         transaction,

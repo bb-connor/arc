@@ -4,8 +4,8 @@ use chio_core::canonical::canonical_json_bytes;
 use chio_core::sha256_hex;
 use chio_kernel::admission_operation::{
     AdmissionDigest, AdmissionOperationId, AdmissionOperationState, AdmissionOperationStoreError,
-    AdmissionOperationV1, AdmissionRecoveryLease, ClaimedLease, QualifiedAdmissionOperationStore,
-    RecoveryClaimRequest, StoreMutationFence,
+    AdmissionOperationV1, AdmissionRecoveryLease, ClaimedLease, OriginalAdmissionAuthorities,
+    QualifiedAdmissionOperationStore, RecoveryClaimRequest, StoreMutationFence,
 };
 use chio_kernel::tool_outcome::{
     AcknowledgedSecurityReleaseV1, CanonicalInvocationBlobV1, CanonicalResolvedOutputBlobV1,
@@ -143,8 +143,13 @@ impl SqliteToolOutcomeStore {
         .map_err(admission_error)?
         .ok_or(ToolOutcomeStoreError::NotFound)?;
         if let Some(existing) = load_outcome_tx(&transaction, operation.binding().operation_id())? {
-            let stored_blob = load_blob_state_tx(&transaction, existing.raw_output_digest())?
-                .ok_or_else(|| invariant("tool outcome lost its canonical blob"))?;
+            let stored_blob = load_blob_state_connection(
+                &transaction,
+                &stored_operation,
+                &existing,
+                self.serving_owner.original_authorities(),
+            )?
+            .ok_or_else(|| invariant("tool outcome lost its canonical blob"))?;
             let blob_matches = match &stored_blob {
                 StoredInvocationBlob::Present(existing_blob) => {
                     existing_blob.bytes() == blob.bytes()
@@ -182,9 +187,21 @@ impl SqliteToolOutcomeStore {
         record
             .validate_for_store_insert(operation, blob, active_fence, trusted_now_unix_ms)
             .map_err(|error| invariant(error.to_string()))?;
-        let raw = record
-            .decode_canonical_bytes(operation, blob.bytes())
-            .map_err(|error| invariant(error.to_string()))?;
+        // Independently authenticate even a checked in-memory return against
+        // the physical admission under this store's own transaction.
+        let (raw, _caller_grant) = crate::admission_operation_store::with_caller_history(
+            &transaction,
+            &stored_operation,
+            self.serving_owner.original_authorities(),
+            |history| {
+                let raw = decode_bound_return(&stored_operation, record, blob.bytes(), history)?;
+                let grant = history
+                    .map(crate::admission_operation_store::fresh_caller_authority)
+                    .transpose()?;
+                Ok((raw, grant))
+            },
+        )
+        .map_err(admission_error)?;
         crate::SqliteAdmissionOperationStore::verify_original_native_return_tx(
             &transaction,
             operation,
@@ -328,7 +345,11 @@ impl ToolOutcomeStore for SqliteToolOutcomeStore {
         let transaction = self.begin_read(&mut connection)?;
         let record = security_release::load(&transaction, operation_id.as_str())?;
         if load_outcome_tx(&transaction, operation_id)?.is_some() {
-            verify_outcome_projection(&transaction, operation_id.as_str())?;
+            verify_outcome_projection(
+                &transaction,
+                operation_id.as_str(),
+                self.serving_owner.original_authorities(),
+            )?;
         }
         transaction.commit().map_err(sqlite_error)?;
         Ok(record)
@@ -415,10 +436,22 @@ impl ToolOutcomeStore for SqliteToolOutcomeStore {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
         let raw = match load_outcome_tx(&transaction, operation_id)? {
-            Some(outcome) => load_blob_tx(&transaction, outcome.raw_output_digest())?
-                .map(|blob| RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes()))
-                .transpose()
-                .map_err(|error| invariant(error.to_string()))?,
+            Some(outcome) => {
+                let authorities = self.serving_owner.original_authorities();
+                let operation =
+                    load_operation_for_participant_tx(&transaction, operation_id, authorities)
+                        .map_err(admission_error)?
+                        .ok_or_else(|| invariant("tool outcome lost its admission"))?;
+                if operation.tool_outcome_id() != Some(outcome.outcome_id()) {
+                    return Err(invariant(
+                        "tool outcome differs from the retained admission",
+                    ));
+                }
+                load_blob_tx(&transaction, &operation, &outcome, authorities)?
+                    .map(|blob| blob.decode())
+                    .transpose()
+                    .map_err(|error| invariant(error.to_string()))?
+            }
             None => None,
         };
         transaction.commit().map_err(sqlite_error)?;
@@ -771,6 +804,7 @@ pub(crate) fn preflight_tool_outcome_schema(
 
 pub(crate) fn initialize_tool_outcome_schema(
     schema: &crate::schema_version::SchemaTransaction<'_>,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> std::result::Result<(), ToolOutcomeStoreError> {
     let transaction = schema.connection();
 
@@ -783,14 +817,15 @@ pub(crate) fn initialize_tool_outcome_schema(
             .stamp(TOOL_OUTCOME_SCHEMA_KEY)
             .map_err(|error| invariant(error.to_string()))?;
     }
-    verify_tool_outcome_invariants(transaction)
+    verify_tool_outcome_invariants(transaction, authorities)
 }
 
 pub(crate) fn verify_tool_outcome_invariants(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), ToolOutcomeStoreError> {
     verify_tool_outcome_schema_catalog(connection)?;
-    verify_tool_outcome_data_invariants(connection)
+    verify_tool_outcome_data_invariants(connection, authorities)
 }
 
 fn verify_tool_outcome_schema_catalog(
@@ -810,6 +845,7 @@ fn verify_tool_outcome_schema_catalog(
 
 fn verify_tool_outcome_data_invariants(
     connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), ToolOutcomeStoreError> {
     let mut blob_statement = connection
         .prepare(
@@ -842,7 +878,7 @@ fn verify_tool_outcome_data_invariants(
         .map_err(sqlite_error)?;
     drop(statement);
     for operation_id in operation_ids {
-        verify_outcome_projection(connection, &operation_id)?;
+        verify_outcome_projection(connection, &operation_id, authorities)?;
     }
     let orphan: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM tool_outcome_security_releases AS release LEFT JOIN tool_outcomes AS outcome USING(operation_id) WHERE outcome.operation_id IS NULL)",
@@ -1261,40 +1297,69 @@ fn load_evaluation_connection(
     Ok(Some(record))
 }
 
+fn decode_bound_return(
+    operation: &AdmissionOperationV1,
+    outcome: &ToolOutcomeRecordV1,
+    bytes: &[u8],
+    history: Option<&chio_kernel::caller_delivery::CallerDeliveryHistory<'_>>,
+) -> Result<RawInvocationOutcomeV1, AdmissionOperationStoreError> {
+    match history {
+        Some(history) => outcome.decode_canonical_bytes_with_history(history, bytes),
+        None => outcome.decode_canonical_bytes(operation, bytes),
+    }
+    .map_err(|error| AdmissionOperationStoreError::Invariant(error.to_string()))
+}
+
+fn decode_original_return(
+    connection: &Connection,
+    operation: &AdmissionOperationV1,
+    outcome: &ToolOutcomeRecordV1,
+    bytes: &[u8],
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<RawInvocationOutcomeV1, ToolOutcomeStoreError> {
+    crate::admission_operation_store::with_caller_history(
+        connection,
+        operation,
+        authorities,
+        |history| decode_bound_return(operation, outcome, bytes, history),
+    )
+    .map_err(admission_error)
+}
+
 fn load_blob_tx(
     transaction: &Transaction<'_>,
-    digest: &chio_kernel::admission_operation::AdmissionDigest,
+    operation: &AdmissionOperationV1,
+    outcome: &ToolOutcomeRecordV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<CanonicalInvocationBlobV1>, ToolOutcomeStoreError> {
-    load_blob_connection(transaction, digest)
-}
-
-fn load_blob_connection(
-    connection: &Connection,
-    digest: &chio_kernel::admission_operation::AdmissionDigest,
-) -> Result<Option<CanonicalInvocationBlobV1>, ToolOutcomeStoreError> {
-    match load_blob_state_connection(connection, digest)? {
+    match load_blob_state_connection(transaction, operation, outcome, authorities)? {
         None => Ok(None),
         Some(StoredInvocationBlob::Present(blob)) => Ok(Some(blob)),
-        Some(StoredInvocationBlob::Compacted { size_bytes }) => {
-            Err(compacted_blob_error(digest, size_bytes))
-        }
+        Some(StoredInvocationBlob::Compacted { size_bytes }) => Err(compacted_blob_error(
+            outcome.raw_output_digest(),
+            size_bytes,
+        )),
     }
-}
-
-fn load_blob_state_tx(
-    transaction: &Transaction<'_>,
-    digest: &chio_kernel::admission_operation::AdmissionDigest,
-) -> Result<Option<StoredInvocationBlob>, ToolOutcomeStoreError> {
-    load_blob_state_connection(transaction, digest)
 }
 
 fn load_blob_state_connection(
     connection: &Connection,
-    digest: &chio_kernel::admission_operation::AdmissionDigest,
+    operation: &AdmissionOperationV1,
+    outcome: &ToolOutcomeRecordV1,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<Option<StoredInvocationBlob>, ToolOutcomeStoreError> {
+    let digest = outcome.raw_output_digest();
     match load_blob_bytes_connection(connection, digest)? {
         None => Ok(None),
         Some(None) => {
+            if operation
+                .provider_attempt()
+                .is_some_and(|a| a.is_caller_report())
+            {
+                return Err(invariant(
+                    "caller output requires the original signed payload",
+                ));
+            }
             let size: i64 = connection
                 .query_row(
                     "SELECT blob_size_bytes FROM tool_outcome_blobs WHERE digest = ?1",
@@ -1310,8 +1375,8 @@ fn load_blob_state_connection(
             Ok(Some(StoredInvocationBlob::Compacted { size_bytes }))
         }
         Some(Some(bytes)) => {
-            let blob = RawInvocationOutcomeV1::from_canonical_bytes(&bytes)
-                .and_then(|raw| raw.canonical_blob())
+            let blob = decode_original_return(connection, operation, outcome, &bytes, authorities)?
+                .canonical_blob()
                 .map_err(|error| invariant(error.to_string()))?;
             Ok(Some(StoredInvocationBlob::Present(blob)))
         }

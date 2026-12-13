@@ -116,6 +116,7 @@ pub(super) fn qualified_replay_owners(
             transaction,
             &operation,
             raw_bytes,
+            owner_reader.original_authorities(),
         )?;
         if projection.raw.as_ref() != Some(raw)
             || !projection.has_resolved_output

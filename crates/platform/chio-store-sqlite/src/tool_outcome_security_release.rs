@@ -123,6 +123,7 @@ pub(crate) fn require_terminal_release(
     connection: &Connection,
     operation: &AdmissionOperationV1,
     authority_id: &str,
+    authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), AdmissionOperationStoreError> {
     if matches!(
         operation.state(),
@@ -141,16 +142,18 @@ pub(crate) fn require_terminal_release(
             return Ok(());
         };
         let Some(StoredInvocationBlob::Present(blob)) =
-            load_blob_state_connection(connection, outcome.raw_output_digest())?
+            load_blob_state_connection(connection, operation, &outcome, authorities)?
         else {
             // Existing terminal replay may outlive payload retention. Exact
             // checkpoint and admission-chain coverage remain mandatory.
             return verify_outcome_projection(
                 connection,
                 operation.binding().operation_id().as_str(),
+                authorities,
             );
         };
-        let raw = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes())
+        let raw = blob
+            .decode()
             .map_err(|error| invariant(error.to_string()))?;
         if raw
             .requires_security_release()
@@ -161,7 +164,11 @@ pub(crate) fn require_terminal_release(
                 "terminal projection requires a security release checkpoint",
             ));
         }
-        verify_outcome_projection(connection, operation.binding().operation_id().as_str())
+        verify_outcome_projection(
+            connection,
+            operation.binding().operation_id().as_str(),
+            authorities,
+        )
     };
     verify().map_err(|error| AdmissionOperationStoreError::Invariant(error.to_string()))
 }
@@ -197,9 +204,15 @@ impl SqliteToolOutcomeStore {
         require_finalizing_operation(&operation, &outcome)?;
         let evaluation = load_evaluation_tx(&transaction, record.operation_id())?
             .ok_or(ToolOutcomeStoreError::NotFound)?;
-        let blob = load_blob_tx(&transaction, outcome.raw_output_digest())?
-            .ok_or(ToolOutcomeStoreError::NotFound)?;
-        let raw = RawInvocationOutcomeV1::from_canonical_bytes(blob.bytes())
+        let blob = load_blob_tx(
+            &transaction,
+            &operation,
+            &outcome,
+            self.serving_owner.original_authorities(),
+        )?
+        .ok_or(ToolOutcomeStoreError::NotFound)?;
+        let raw = blob
+            .decode()
             .map_err(|error| invariant(error.to_string()))?;
         crate::SqliteAdmissionOperationStore::verify_original_native_return_tx(
             &transaction,
@@ -211,7 +224,11 @@ impl SqliteToolOutcomeStore {
         record
             .validate_against(&operation, &raw, &outcome, &evaluation)
             .map_err(|error| invariant(error.to_string()))?;
-        verify_outcome_projection(&transaction, record.operation_id().as_str())?;
+        verify_outcome_projection(
+            &transaction,
+            record.operation_id().as_str(),
+            self.serving_owner.original_authorities(),
+        )?;
         if let Some(existing) = load(&transaction, record.operation_id().as_str())? {
             if &existing != record {
                 return Err(ToolOutcomeStoreError::Conflict);
@@ -236,7 +253,11 @@ impl SqliteToolOutcomeStore {
             now,
         )
         .map_err(admission_error)?;
-        verify_outcome_projection(&transaction, record.operation_id().as_str())?;
+        verify_outcome_projection(
+            &transaction,
+            record.operation_id().as_str(),
+            self.serving_owner.original_authorities(),
+        )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)?;
         Ok(record.clone())

@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn assert_refusal_without_writes(
@@ -17,7 +18,9 @@ fn assert_refusal_without_writes(
             crate::test_schema::apply(
                 connection,
                 &[TOOL_OUTCOME_SCHEMA_KEY],
-                initialize_tool_outcome_schema,
+                |schema| {
+                    initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities)
+                },
                 |error| invariant(error.to_string()),
             )
         }),
@@ -43,7 +46,9 @@ fn tool_outcome_store_refuses_noncurrent_stamp_without_writes() -> TestResult {
         crate::test_schema::apply(
             &mut connection,
             &[TOOL_OUTCOME_SCHEMA_KEY],
-            initialize_tool_outcome_schema,
+            |schema| {
+                initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities)
+            },
             |error| invariant(error.to_string()),
         )?;
         crate::test_schema::write_version(&connection, TOOL_OUTCOME_SCHEMA_KEY, found)?;
@@ -73,7 +78,7 @@ fn tool_outcome_store_creates_v1_and_reopens_without_writes() -> TestResult {
     crate::test_schema::apply(
         &mut connection,
         &[TOOL_OUTCOME_SCHEMA_KEY],
-        initialize_tool_outcome_schema,
+        |schema| initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities),
         |error| invariant(error.to_string()),
     )?;
     assert_eq!(
@@ -99,7 +104,7 @@ fn tool_outcome_store_creates_v1_and_reopens_without_writes() -> TestResult {
     crate::test_schema::apply(
         &mut connection,
         &[TOOL_OUTCOME_SCHEMA_KEY],
-        initialize_tool_outcome_schema,
+        |schema| initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities),
         |error| invariant(error.to_string()),
     )?;
     assert_eq!(tool_outcome_schema_catalog(&connection)?, catalog);
@@ -164,7 +169,7 @@ fn tool_outcome_store_refuses_damaged_v1_without_repair() -> TestResult {
         "CREATE TRIGGER unrelated_outcome_guard AFTER INSERT ON tool_outcome_blobs BEGIN SELECT 1; END",
     ] {
         let mut connection = Connection::open_in_memory()?;
-        crate::test_schema::apply(&mut connection, &[TOOL_OUTCOME_SCHEMA_KEY], initialize_tool_outcome_schema, |error| invariant(error.to_string()))?;
+        crate::test_schema::apply(&mut connection, &[TOOL_OUTCOME_SCHEMA_KEY], |schema| initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities), |error| invariant(error.to_string()))?;
         connection.execute_batch(damage)?;
         assert_refusal_without_writes(
             &mut connection, true,
@@ -184,7 +189,9 @@ fn tool_outcome_store_refuses_missing_stamp_with_owned_schema() -> TestResult {
         crate::test_schema::apply(
             &mut connection,
             &[TOOL_OUTCOME_SCHEMA_KEY],
-            initialize_tool_outcome_schema,
+            |schema| {
+                initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities)
+            },
             |error| invariant(error.to_string()),
         )?;
         connection.execute_batch(damage)?;
@@ -236,7 +243,7 @@ fn tool_outcome_store_initializes_beside_admission_store() -> TestResult {
                     .stamp("admission_operation")
                     .map_err(|error| invariant(error.to_string()))?;
             }
-            initialize_tool_outcome_schema(schema)
+            initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities)
         },
         |error| invariant(error.to_string()),
     )?;
@@ -253,7 +260,7 @@ fn tool_outcome_store_initializes_beside_admission_store() -> TestResult {
                     .stamp("admission_operation")
                     .map_err(|error| invariant(error.to_string()))?;
             }
-            initialize_tool_outcome_schema(schema)
+            initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities)
         },
         |error| invariant(error.to_string()),
     )?;
@@ -274,7 +281,7 @@ fn tool_outcome_store_refuses_damaged_application_identity() -> TestResult {
     crate::test_schema::apply(
         &mut connection,
         &[TOOL_OUTCOME_SCHEMA_KEY],
-        initialize_tool_outcome_schema,
+        |schema| initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities),
         |error| invariant(error.to_string()),
     )?;
     connection.pragma_update(None, "application_id", 0)?;
@@ -381,7 +388,7 @@ fn provisioned_outcome_initializer_refuses_namespace_deleted_after_preflight() -
     crate::test_schema::apply(
         &mut connection,
         &[TOOL_OUTCOME_SCHEMA_KEY],
-        initialize_tool_outcome_schema,
+        |schema| initialize_tool_outcome_schema(schema, &UnavailableOriginalAdmissionAuthorities),
         |error| invariant(error.to_string()),
     )?;
     preflight_tool_outcome_schema(&connection, false)?;

@@ -23,6 +23,10 @@ impl<'scope, 'transaction> ToolOutcomeReplayOwnerReader<'scope, 'transaction> {
         }
     }
 
+    pub(crate) fn original_authorities(&self) -> &dyn OriginalAdmissionAuthorities {
+        self.history.original_authorities()
+    }
+
     pub(crate) fn load(
         &self,
         operation_id: &AdmissionOperationId,

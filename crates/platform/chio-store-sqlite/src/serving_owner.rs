@@ -1028,7 +1028,7 @@ fn initialize_serving_components(
     crate::delegation_store::initialize_work_delegation_schema(schema)?;
     crate::work_graph_store::initialize_work_graph_schema(schema)?;
     crate::root_exchange_store::initialize_root_exchange_schema(schema)?;
-    crate::tool_outcome_store::initialize_tool_outcome_schema(schema)
+    crate::tool_outcome_store::initialize_tool_outcome_schema(schema, authorities)
         .map_err(SqliteServingOwnerError::ToolOutcomeSchema)?;
     crate::finding_market_store::initialize_finding_market_schema(schema)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
@@ -1703,7 +1703,31 @@ fn authority_data_version(connection: &Connection) -> Result<u64, SqliteServingO
     read_u64(version, "sqlite data_version")
 }
 
+/// Read the original caller evidence and its operation in one SQLite snapshot.
+/// Only the owner of a transaction may commit it.
+fn with_authority_read_snapshot<T>(
+    connection: &Connection,
+    read: impl FnOnce(&Connection) -> Result<T, SqliteServingOwnerError>,
+) -> Result<T, SqliteServingOwnerError> {
+    if !connection.is_autocommit() {
+        return read(connection);
+    }
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Deferred)?;
+    let result = read(&transaction)?;
+    transaction.commit()?;
+    Ok(result)
+}
+
 fn verify_authority_store_invariants(
+    connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), SqliteServingOwnerError> {
+    with_authority_read_snapshot(connection, |connection| {
+        verify_authority_store_invariants_in_snapshot(connection, authorities)
+    })
+}
+
+fn verify_authority_store_invariants_in_snapshot(
     connection: &Connection,
     authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<(), SqliteServingOwnerError> {
@@ -1729,7 +1753,7 @@ fn verify_authority_store_invariants(
         authorities,
     )
     .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
-    crate::tool_outcome_store::verify_tool_outcome_invariants(connection)
+    crate::tool_outcome_store::verify_tool_outcome_invariants(connection, authorities)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;
     crate::frost_store::verify_frost_store_invariants(connection)
         .map_err(|error| SqliteServingOwnerError::Invalid(error.to_string()))?;

@@ -219,8 +219,12 @@ impl SqliteAdmissionOperationStore {
         }
         self.sync_after_write(&connection)?;
         checkpoint(&connection, 21)?;
+        // Keep the acknowledged output and original caller evidence in one
+        // anchored snapshot, even if another writer runs after the commit.
+        let readback = self.begin_read(&mut connection)?;
+        verify_active_owner(&readback, &self.serving_owner, Some(lease.store_fence()))?;
         let loaded = load_operation(
-            &connection,
+            &readback,
             operation.binding().operation_id(),
             self.original_authorities(),
         )?

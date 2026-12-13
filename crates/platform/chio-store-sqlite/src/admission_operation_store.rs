@@ -45,6 +45,8 @@ mod budget_custody;
 mod caller_budget;
 pub use budget_custody::{AdmissionBudgetCustodySnapshot, RetainedToolAdmissionCustodySnapshot};
 mod caller_dispatch_context;
+mod caller_history;
+pub(crate) use caller_history::{fresh_caller_authority, with_caller_history};
 mod caller_wait;
 mod commit_chain;
 mod history_scope;
@@ -1000,6 +1002,7 @@ impl SqliteAdmissionOperationStore {
             transaction,
             &stored.operation,
             &self.serving_owner.fence.store_uuid,
+            self.original_authorities(),
         )?;
         verify_payment_terminal_source(
             transaction,

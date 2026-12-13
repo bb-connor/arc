@@ -617,6 +617,15 @@ pub(crate) fn verify_global_commit_chain(
     connection: &Connection,
     authorities: &dyn OriginalAdmissionAuthorities,
 ) -> Result<GlobalCommitHead, SqliteServingOwnerError> {
+    super::with_authority_read_snapshot(connection, |connection| {
+        verify_global_commit_chain_in_snapshot(connection, authorities)
+    })
+}
+
+fn verify_global_commit_chain_in_snapshot(
+    connection: &Connection,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<GlobalCommitHead, SqliteServingOwnerError> {
     verify_global_commit_schema(connection)?;
     let committed = load_global_commit_head(connection)?;
     let mut statement = connection.prepare(
@@ -693,6 +702,17 @@ pub(crate) fn verify_global_projection_head(
 }
 
 pub(crate) fn verify_global_commit_suffix(
+    connection: &Connection,
+    anchored: &GlobalCommitHead,
+    current: &GlobalCommitHead,
+    authorities: &dyn OriginalAdmissionAuthorities,
+) -> Result<(), SqliteServingOwnerError> {
+    super::with_authority_read_snapshot(connection, |connection| {
+        verify_global_commit_suffix_in_snapshot(connection, anchored, current, authorities)
+    })
+}
+
+fn verify_global_commit_suffix_in_snapshot(
     connection: &Connection,
     anchored: &GlobalCommitHead,
     current: &GlobalCommitHead,
