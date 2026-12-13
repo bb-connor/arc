@@ -408,24 +408,24 @@ fn retained_request_mapping_rejects_conflict_before_batch_cas(
 }
 
 #[derive(Debug)]
-struct FrostTransitionVerifier {
-    frost: EconomicFrostBindingV1,
+struct QuorumTransitionVerifier {
+    quorum: EconomicQuorumBindingV1,
 }
 
-impl EconomicTransitionProofVerifier for FrostTransitionVerifier {
+impl EconomicTransitionProofVerifier for QuorumTransitionVerifier {
     fn verify_transition(
         &self,
         _current: Option<&EconomicResourceHeadV1>,
         _transition: &EconomicStateTransitionV1,
     ) -> Result<EconomicTransitionAuthorizationV1, EconomicStateAnchorError> {
         Ok(EconomicTransitionAuthorizationV1::NOfM {
-            frost: self.frost.clone(),
+            quorum: self.quorum.clone(),
         })
     }
 }
 
 #[test]
-fn n_of_m_transition_verifier_binds_the_complete_frost_authorization(
+fn n_of_m_transition_verifier_binds_the_complete_quorum_authorization(
 ) -> Result<(), Box<dyn core::error::Error>> {
     let current = head(resource_key("round-1"), 1, 1, None)?;
     let current_digest = current.digest()?;
@@ -440,14 +440,14 @@ fn n_of_m_transition_verifier_binds_the_complete_frost_authorization(
         )?,
         &pins(),
     )?;
-    let frost = EconomicFrostBindingV1 {
+    let quorum = EconomicQuorumBindingV1 {
         authorization_slot_id: digest("authorization-slot"),
         authorization_id: digest("authorization"),
         action_digest: digest("action"),
-        signed_envelope_digest: digest("signed-envelope"),
+        signer_set_digest: digest("signer-set"),
     };
     let mut next = head(resource_key("round-1"), 2, 2, Some(current_digest.clone()))?;
-    next.frost = Some(frost.clone());
+    next.quorum = Some(quorum.clone());
     let mut batch = unsigned_batch(vec![transition(next, Some(current_digest))]);
     batch.checkpoint_sequence = 2;
     batch.previous_checkpoint_digest = Some(current_view.view().checkpoint_digest.clone());
@@ -456,20 +456,48 @@ fn n_of_m_transition_verifier_binds_the_complete_frost_authorization(
         &current_view,
         batch.clone(),
         &pins(),
-        &FrostTransitionVerifier {
-            frost: frost.clone(),
+        &QuorumTransitionVerifier {
+            quorum: quorum.clone(),
         },
     )?;
 
-    let mut mismatched = frost;
-    mismatched.authorization_id = digest("different-authorization");
-    assert!(verify_economic_state_batch_advance(
-        &current_view,
-        batch,
-        &pins(),
-        &FrostTransitionVerifier { frost: mismatched },
-    )
-    .is_err());
+    for mismatched in [
+        EconomicQuorumBindingV1 {
+            authorization_slot_id: digest("different-slot"),
+            ..quorum.clone()
+        },
+        EconomicQuorumBindingV1 {
+            authorization_id: digest("different-authorization"),
+            ..quorum.clone()
+        },
+        EconomicQuorumBindingV1 {
+            action_digest: digest("different-action"),
+            ..quorum.clone()
+        },
+        EconomicQuorumBindingV1 {
+            signer_set_digest: digest("different-signer-set"),
+            ..quorum
+        },
+    ] {
+        assert!(matches!(
+            verify_economic_state_batch_advance(
+                &current_view,
+                batch.clone(),
+                &pins(),
+                &QuorumTransitionVerifier { quorum: mismatched },
+            ),
+            Err(EconomicStateAnchorError::AuthorizationMismatch(_))
+        ));
+    }
+    assert!(matches!(
+        verify_economic_state_batch_advance(
+            &current_view,
+            batch,
+            &pins(),
+            &DirectTransitionVerifier,
+        ),
+        Err(EconomicStateAnchorError::AuthorizationMismatch(_))
+    ));
     Ok(())
 }
 
@@ -572,7 +600,7 @@ fn dispatch_batch_advance(
         state: ready_content,
         operation_id: Some(ready.operation_id.clone()),
         effect_idempotency_key: Some(ready.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -609,7 +637,7 @@ fn dispatch_batch_advance(
         state: dispatched_content,
         operation_id: Some(dispatched.operation_id.clone()),
         effect_idempotency_key: Some(dispatched.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 501,
         predecessor_digest: Some(ready_head_digest.clone()),
@@ -832,7 +860,7 @@ fn cancellation_advance_with_fence(
         state: ready_content,
         operation_id: Some(ready.operation_id.clone()),
         effect_idempotency_key: Some(ready.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 500,
         predecessor_digest: None,
@@ -872,7 +900,7 @@ fn cancellation_advance_with_fence(
         state: cancelled_content,
         operation_id: Some(cancelled.operation_id.clone()),
         effect_idempotency_key: Some(cancelled.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 501,
         predecessor_digest: Some(ready_head_digest.clone()),
@@ -1181,7 +1209,7 @@ fn completed_effect_authority_requires_the_exact_anchored_slot(
         state,
         operation_id: Some(completed.operation_id.clone()),
         effect_idempotency_key: Some(completed.idempotency_key.clone()),
-        frost: completed.frost.clone(),
+        quorum: completed.quorum.clone(),
         terminal_result: Some(terminal_result),
         trusted_clock_high_water: 502,
         predecessor_digest: Some(digest("dispatched-head")),

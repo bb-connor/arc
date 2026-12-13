@@ -485,7 +485,7 @@ pub fn verify_economic_state_view(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EconomicTransitionAuthorizationV1 {
     Direct,
-    NOfM { frost: EconomicFrostBindingV1 },
+    NOfM { quorum: EconomicQuorumBindingV1 },
 }
 
 pub trait EconomicTransitionProofVerifier: Send + Sync {
@@ -790,10 +790,10 @@ fn verify_transition_authorization(
     transition: &EconomicStateTransitionV1,
     authorization: &EconomicTransitionAuthorizationV1,
 ) -> Result<(), EconomicStateAnchorError> {
-    match (authorization, transition.next_head.frost.as_ref()) {
+    match (authorization, transition.next_head.quorum.as_ref()) {
         (EconomicTransitionAuthorizationV1::Direct, None) => Ok(()),
-        (EconomicTransitionAuthorizationV1::NOfM { frost: verified }, Some(frost))
-            if frost == verified =>
+        (EconomicTransitionAuthorizationV1::NOfM { quorum: verified }, Some(quorum))
+            if quorum == verified =>
         {
             verified.validate()?;
             Ok(())
@@ -965,7 +965,7 @@ pub fn economic_effect_slot_from_head(
         || head.lifecycle_state != expected_lifecycle_state
         || head.operation_id.as_deref() != Some(slot.operation_id.as_str())
         || head.effect_idempotency_key.as_deref() != Some(slot.idempotency_key.as_str())
-        || head.frost.as_ref() != slot.frost.as_ref()
+        || head.quorum.as_ref() != slot.quorum.as_ref()
     {
         return Err(EconomicStateAnchorError::EffectDispatchRejected(
             "effect slot head binding mismatch",

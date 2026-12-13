@@ -6,7 +6,7 @@ use core::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::canonical::{canonical_json_bytes, CanonicalBytes};
+use crate::canonical::{canonical_json_bytes, CanonicalBytes, JsonObject};
 use crate::crypto::{sha256_hex, sign_wrapped_bytes, verify_wrapped, PublicKey, Signature, Signer};
 use crate::StoreMutationFence;
 
@@ -201,21 +201,55 @@ impl EconomicContentV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EconomicFrostBindingV1 {
+/// Stable identities supplied by a quorum verifier. The signer set commits to
+/// the ordered member IDs, independent of the individual signature bytes.
+/// Structural validation alone does not establish authority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EconomicQuorumBindingV1 {
     pub authorization_slot_id: String,
     pub authorization_id: String,
     pub action_digest: String,
-    pub signed_envelope_digest: String,
+    pub signer_set_digest: String,
 }
 
-impl EconomicFrostBindingV1 {
+impl<'de> Deserialize<'de> for EconomicQuorumBindingV1 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Wire {
+            authorization_slot_id: String,
+            authorization_id: String,
+            action_digest: String,
+            signer_set_digest: String,
+        }
+
+        let JsonObject(wire) = JsonObject::<Wire>::deserialize(deserializer)?;
+        let binding = Self {
+            authorization_slot_id: wire.authorization_slot_id,
+            authorization_id: wire.authorization_id,
+            action_digest: wire.action_digest,
+            signer_set_digest: wire.signer_set_digest,
+        };
+        binding.validate().map_err(serde::de::Error::custom)?;
+        Ok(binding)
+    }
+}
+
+// Omission represents a direct authorization. A present field must supply
+// a complete binding, so explicit null cannot be projected to omission.
+fn deserialize_present_quorum<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<EconomicQuorumBindingV1>, D::Error> {
+    EconomicQuorumBindingV1::deserialize(deserializer).map(Some)
+}
+
+impl EconomicQuorumBindingV1 {
     pub fn validate(&self) -> Result<(), EconomicContinuityError> {
         validate_digest("authorization_slot_id", &self.authorization_slot_id)?;
         validate_digest("authorization_id", &self.authorization_id)?;
-        validate_digest("frost_action_digest", &self.action_digest)?;
-        validate_digest("signed_envelope_digest", &self.signed_envelope_digest)
+        validate_digest("quorum_action_digest", &self.action_digest)?;
+        validate_digest("signer_set_digest", &self.signer_set_digest)
     }
 }
 
@@ -261,8 +295,12 @@ pub struct EconomicResourceHeadV1 {
     pub operation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect_idempotency_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frost: Option<EconomicFrostBindingV1>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_quorum",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quorum: Option<EconomicQuorumBindingV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_result: Option<EconomicTerminalResultV1>,
     pub trusted_clock_high_water: u64,
@@ -299,8 +337,8 @@ impl EconomicResourceHeadV1 {
             (None, None) => {}
             _ => return Err(EconomicContinuityError::BindingMismatch("operation_effect")),
         }
-        if let Some(frost) = &self.frost {
-            frost.validate()?;
+        if let Some(quorum) = &self.quorum {
+            quorum.validate()?;
         }
         if let Some(result) = &self.terminal_result {
             result.validate()?;
@@ -539,8 +577,12 @@ pub struct EconomicEffectSlotV1 {
     pub action_digest: String,
     pub parameters_digest: String,
     pub resource_head_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frost: Option<EconomicFrostBindingV1>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_quorum",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quorum: Option<EconomicQuorumBindingV1>,
     pub idempotency_key: String,
     pub state: EconomicEffectStateV1,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -597,11 +639,11 @@ impl EconomicEffectSlotV1 {
         validate_digest("action_digest", &self.action_digest)?;
         validate_digest("parameters_digest", &self.parameters_digest)?;
         validate_digest("resource_head_digest", &self.resource_head_digest)?;
-        if let Some(frost) = &self.frost {
-            frost.validate()?;
-            if frost.action_digest != self.action_digest {
+        if let Some(quorum) = &self.quorum {
+            quorum.validate()?;
+            if quorum.action_digest != self.action_digest {
                 return Err(EconomicContinuityError::BindingMismatch(
-                    "frost_action_digest",
+                    "quorum_action_digest",
                 ));
             }
         }
@@ -692,7 +734,7 @@ impl EconomicEffectSlotV1 {
             && self.action_digest == other.action_digest
             && self.parameters_digest == other.parameters_digest
             && self.resource_head_digest == other.resource_head_digest
-            && self.frost == other.frost
+            && self.quorum == other.quorum
             && self.idempotency_key == other.idempotency_key
     }
 }
@@ -739,7 +781,7 @@ chio_security_types::lossless_serde! {
     )]
     pub enum EconomicActionAuthorizationV1 {
         Direct,
-        NOfM { frost: EconomicFrostBindingV1 },
+        NOfM { quorum: EconomicQuorumBindingV1 },
     }
 }
 
@@ -747,11 +789,11 @@ impl EconomicActionAuthorizationV1 {
     fn validate(&self, action_digest: &str) -> Result<(), EconomicContinuityError> {
         match self {
             Self::Direct => Ok(()),
-            Self::NOfM { frost } => {
-                frost.validate()?;
-                if frost.action_digest != action_digest {
+            Self::NOfM { quorum } => {
+                quorum.validate()?;
+                if quorum.action_digest != action_digest {
                     return Err(EconomicContinuityError::BindingMismatch(
-                        "frost_action_digest",
+                        "quorum_action_digest",
                     ));
                 }
                 Ok(())
@@ -759,10 +801,10 @@ impl EconomicActionAuthorizationV1 {
         }
     }
 
-    const fn frost(&self) -> Option<&EconomicFrostBindingV1> {
+    const fn quorum(&self) -> Option<&EconomicQuorumBindingV1> {
         match self {
             Self::Direct => None,
-            Self::NOfM { frost } => Some(frost),
+            Self::NOfM { quorum } => Some(quorum),
         }
     }
 }
@@ -1216,7 +1258,7 @@ impl EconomicStateBatchV1 {
             if slot.digest()? != effect.effect_slot_digest
                 || slot.operation_id != effect.operation_id
                 || slot.action_digest != effect.action_digest
-                || slot.frost.as_ref() != effect.authorization.frost()
+                || slot.quorum.as_ref() != effect.authorization.quorum()
             {
                 return Err(EconomicContinuityError::BindingMismatch(
                     "prepared_effect_slot",
@@ -1239,7 +1281,7 @@ impl EconomicStateBatchV1 {
                     != Some(slot.operation_id.as_str())
                 || owner_transition.next_head.effect_idempotency_key.as_deref()
                     != Some(slot.idempotency_key.as_str())
-                || owner_transition.next_head.frost.as_ref() != slot.frost.as_ref()
+                || owner_transition.next_head.quorum.as_ref() != slot.quorum.as_ref()
             {
                 return Err(EconomicContinuityError::BindingMismatch(
                     "prepared_effect_resource_head",
@@ -1265,7 +1307,7 @@ impl EconomicStateBatchV1 {
                     != Some(slot.operation_id.as_str())
                 || slot_transition.next_head.effect_idempotency_key.as_deref()
                     != Some(slot.idempotency_key.as_str())
-                || slot_transition.next_head.frost.as_ref() != slot.frost.as_ref()
+                || slot_transition.next_head.quorum.as_ref() != slot.quorum.as_ref()
             {
                 return Err(EconomicContinuityError::BindingMismatch(
                     "effect_slot_resource_head",

@@ -45,7 +45,7 @@ pub(crate) fn head(
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 100 + resource_version,
         predecessor_digest,
@@ -207,7 +207,7 @@ pub(crate) fn ready_effect_slot() -> Result<EconomicEffectSlotV1, EconomicContin
         action_digest: digest("action"),
         parameters_digest: digest("parameters"),
         resource_head_digest: digest("resource-head"),
-        frost: None,
+        quorum: None,
         idempotency_key: digest("idempotency-key"),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -387,7 +387,7 @@ fn batch_binds_prepared_effect_slot_and_request_replay() -> Result<(), Box<dyn c
         state: unowned_content,
         operation_id: Some(unowned_slot.operation_id.clone()),
         effect_idempotency_key: Some(unowned_slot.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 110,
         predecessor_digest: None,
@@ -481,7 +481,7 @@ fn composite_prepared_effect_batch_accepts_two_exact_operation_owners(
         state: slot_content,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 110,
         predecessor_digest: None,
@@ -571,7 +571,7 @@ pub(crate) fn unsigned_prepared_effect_batch(
         state: slot_content,
         operation_id: Some(operation_id.clone()),
         effect_idempotency_key: Some(idempotency_key),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 110,
         predecessor_digest: None,
@@ -622,22 +622,134 @@ fn signed_batch_refuses_a_padded_direct_authorization() -> Result<(), Box<dyn co
     Ok(())
 }
 
+fn quorum_binding() -> EconomicQuorumBindingV1 {
+    EconomicQuorumBindingV1 {
+        authorization_slot_id: digest("slot"),
+        authorization_id: digest("authorization"),
+        action_digest: digest("action"),
+        signer_set_digest: digest("signer-set"),
+    }
+}
+
+#[test]
+fn economic_quorum_binding_has_no_envelope_digest() -> Result<(), Box<dyn core::error::Error>> {
+    let binding = quorum_binding();
+    binding.validate()?;
+    let wire = serde_json::to_value(&binding)?;
+    assert_eq!(
+        wire,
+        json!({
+            "authorizationSlotId": digest("slot"),
+            "authorizationId": digest("authorization"),
+            "actionDigest": digest("action"),
+            "signerSetDigest": digest("signer-set"),
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<EconomicQuorumBindingV1>(wire.clone())?,
+        binding
+    );
+
+    let mut extra = wire.clone();
+    let members = extra.as_object_mut().ok_or("quorum binding object")?;
+    members.insert(
+        "signedEnvelopeDigest".to_string(),
+        json!(digest("envelope")),
+    );
+    assert!(serde_json::from_value::<EconomicQuorumBindingV1>(extra.clone()).is_err());
+    extra
+        .as_object_mut()
+        .ok_or("quorum binding object")?
+        .remove("signerSetDigest");
+    assert!(serde_json::from_value::<EconomicQuorumBindingV1>(extra).is_err());
+    assert!(serde_json::from_value::<EconomicQuorumBindingV1>(json!([
+        binding.authorization_slot_id,
+        binding.authorization_id,
+        binding.action_digest,
+        binding.signer_set_digest,
+    ]))
+    .is_err());
+
+    for key in [
+        "authorizationSlotId",
+        "authorizationId",
+        "actionDigest",
+        "signerSetDigest",
+    ] {
+        for invalid in ["AB".repeat(32), "0".repeat(63)] {
+            let mut malformed = wire.clone();
+            *malformed.get_mut(key).ok_or("quorum field")? = json!(invalid);
+            assert!(serde_json::from_value::<EconomicQuorumBindingV1>(malformed).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn present_quorum_requires_one_complete_object() -> Result<(), Box<dyn core::error::Error>> {
+    let binding = quorum_binding();
+    let duplicated = serde_json::to_string(&binding)?.replacen(
+        '{',
+        &alloc::format!(r#"{{"signerSetDigest":"{}", "#, binding.signer_set_digest),
+        1,
+    );
+    assert!(serde_json::from_str::<EconomicQuorumBindingV1>(&duplicated).is_err());
+
+    let mut owner = head(resource_key("owner"), 1, 1, None)?;
+    let mut slot = ready_effect_slot()?;
+    owner.quorum = Some(binding.clone());
+    slot.quorum = Some(binding.clone());
+    let mut owner_wire = serde_json::to_value(&owner)?;
+    let mut slot_wire = serde_json::to_value(&slot)?;
+    for wire in [&mut owner_wire, &mut slot_wire] {
+        let present = wire.get_mut("quorum").ok_or("quorum field")?;
+        assert_eq!(*present, serde_json::to_value(&binding)?);
+        *present = serde_json::Value::Null;
+    }
+    assert!(serde_json::from_value::<EconomicResourceHeadV1>(owner_wire).is_err());
+    assert!(serde_json::from_value::<EconomicEffectSlotV1>(slot_wire).is_err());
+    Ok(())
+}
+
+#[test]
+fn effect_successor_preserves_the_exact_quorum_binding() -> Result<(), Box<dyn core::error::Error>>
+{
+    let mut ready = ready_effect_slot()?;
+    ready.quorum = Some(quorum_binding());
+    let mut next = ready.clone();
+    next.state = EconomicEffectStateV1::DispatchCommitted;
+    ready.validate_successor(&next)?;
+
+    let committed = next.digest()?;
+    next.quorum.as_mut().ok_or("quorum")?.signer_set_digest = digest("another-set");
+    assert_ne!(committed, next.digest()?);
+    assert_eq!(
+        ready.validate_successor(&next),
+        Err(EconomicContinuityError::BindingMismatch(
+            "effect_slot_successor"
+        ))
+    );
+    next.quorum.as_mut().ok_or("quorum")?.action_digest = digest("another-action");
+    assert_eq!(
+        next.validate(),
+        Err(EconomicContinuityError::BindingMismatch(
+            "quorum_action_digest"
+        ))
+    );
+    Ok(())
+}
+
 #[test]
 fn authorization_modes_round_trip_and_refuse_padding() -> Result<(), Box<dyn core::error::Error>> {
-    let frost = EconomicActionAuthorizationV1::NOfM {
-        frost: EconomicFrostBindingV1 {
-            authorization_slot_id: digest("slot"),
-            authorization_id: digest("authorization"),
-            action_digest: digest("action"),
-            signed_envelope_digest: digest("envelope"),
-        },
+    let quorum = EconomicActionAuthorizationV1::NOfM {
+        quorum: quorum_binding(),
     };
     for (authorization, refusal) in [
         (
             EconomicActionAuthorizationV1::Direct,
             chio_security_types::strict_serde::DROPPED_INPUT,
         ),
-        (frost, "unknown field `pad`, expected `frost`"),
+        (quorum, "unknown field `pad`, expected `quorum`"),
     ] {
         let mut value = serde_json::to_value(&authorization)?;
         assert_eq!(
