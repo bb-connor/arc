@@ -201,6 +201,54 @@ test("a gas estimate above its budget reports the exceeded ceiling", (t) => {
   }
 });
 
+test("only signed local operations use measured limits and retain their raw estimates", (t) => {
+  const paths = inputs(t);
+  const report = JSON.parse(readFileSync(paths.qualificationPath, "utf8"));
+  const raw = report.rpc_gas_estimates;
+  const basis = report.gas_estimates;
+  assert.deepEqual(Object.keys(raw).sort(), Object.keys(basis).sort());
+  for (const name of Object.keys(raw)) {
+    const rows = report.gas_limit_trials.filter((row) => row.name === name);
+    const expected = name === "escrow_release" ? 3 : name === "bond_settle_2" ? 2 : 0;
+    assert.equal(rows.length, expected);
+    if (expected) {
+      assert.equal(Number(raw[name]), Math.max(...rows.map((row) => Number(row.rpc_estimate))));
+      assert.equal(Number(basis[name]), Math.max(...rows.map((row) => Number(row.gas_limit))));
+    } else {
+      assert.equal(basis[name], raw[name]);
+    }
+    mutate(paths, "qualificationPath", (data) => {
+      data.rpc_gas_estimates[name] = String(BigInt(raw[name]) + 1n);
+    }, /invalid local-devnet gas limit evidence/);
+  }
+  for (const key of ["rpc_gas_estimates", "gas_limit_trials"]) {
+    mutate(paths, "qualificationPath", (data) => { delete data[key]; }, /invalid local-devnet gas limit evidence/);
+  }
+});
+
+test("gas limit evidence requires each ordered grid and a matching mined transaction", (t) => {
+  const paths = inputs(t);
+  const invalid = /invalid local-devnet gas limit evidence/;
+  for (const edit of [
+    (rows) => rows.pop(),
+    (rows) => rows.reverse(),
+    (rows) => { rows[0].name = "anchor_first"; },
+    (rows) => { rows[0].parent_block += 1; },
+    (rows) => { rows[0].status = 0; },
+    (rows) => { rows[0].step = "2000"; },
+    (rows) => { rows[0].lower_out_of_gas -= 1; },
+    (rows) => { rows[0].first_success = "1"; },
+    (rows) => { rows[0].gas_used = String(BigInt(rows[0].gas_limit) + 1n); },
+    (rows) => { rows[0].gas_limit = rows[0].first_success = "400001"; },
+    (rows) => { rows[0].tx = rows[1].tx; },
+    (rows) => { rows[0].block_hash = rows[1].block_hash; },
+    (rows) => { rows[0].calldata_hash = "0x"; },
+    (rows) => { delete rows[0].parent_hash; },
+  ]) {
+    mutate(paths, "qualificationPath", (data) => edit(data.gas_limit_trials), invalid);
+  }
+});
+
 test("an unused gas budget key is refused", (t) => {
   const paths = inputs(t);
   mutate(paths, "policyPath", ({ gasBudgets }) => {

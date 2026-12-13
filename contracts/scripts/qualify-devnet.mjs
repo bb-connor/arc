@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { ethers } from "ethers";
 import ganache from "ganache";
 
-import { checkBudgets, measuredVerificationGas } from "./check-package-parity.mjs";
+import {
+  budgetEstimates, checkBudgets, limitStep, measuredVerificationGas, trialCeilings,
+} from "./check-package-parity.mjs";
 import { candidate } from "../test/support/lmots-reference.mjs";
 import { anchorId } from "../test/support/registries.mjs";
 import {
@@ -198,19 +200,98 @@ async function deploy(artifact, signer, ...args) {
   return contract;
 }
 
-// A single policy entry covers each operation. Retain the highest estimate
-// across both claimants and the settled, expired and paused paths.
+// Use uncached requests to the same private Ganache instance. Capture the
+// input actually estimated so it can be compared with the mined call.
+class ObservedProvider extends ethers.BrowserProvider {
+  estimates = [];
+
+  constructor(backend) {
+    super(backend, undefined, { cacheTimeout: -1 });
+    this.localCall = (call, block) => backend.request({ method: "eth_call", params: [call, block] });
+  }
+
+  async send(method, params) {
+    const result = await super.send(method, params);
+    if (method === "eth_estimateGas") {
+      const [{ from, to, data, value }] = params;
+      this.estimates.push({ from, to, data, value: BigInt(value ?? 0), estimate: BigInt(result) });
+    }
+    return result;
+  }
+}
+
+// Try every point in order. Only an explicit VM out-of-gas result permits
+// another step. Propagate transport errors and contract reverts immediately.
+async function firstSuccessfulLimit(provider, parent, name, captured) {
+  const { from, to, data, value } = captured;
+  const input = { from, to, data, value: ethers.toQuantity(value) };
+  const block = ethers.toQuantity(parent.number);
+  let failures = 0;
+  for (let gas = limitStep; gas <= trialCeilings[name]; gas += limitStep) {
+    let result;
+    try {
+      result = await provider.localCall({ ...input, gas: ethers.toQuantity(gas) }, block);
+    } catch (err) {
+      if (err?.code !== -32000 || typeof err.message !== "string" ||
+          !/^(?:VM Exception while processing transaction: )?out of gas$/.test(err.message) ||
+          (err.data ?? "0x") !== "0x") throw err;
+      failures++;
+      continue;
+    }
+    assert.equal(result, "0x", "unexpected return from signed call");
+    assert.equal((await provider.getBlock("latest")).hash, parent.hash);
+    return { limit: gas, failures };
+  }
+  throw new Error("No successful local gas limit within the ceiling for " + name);
+}
+
+// Record the maximum RPC estimate on every path, including both measured
+// operations. One budget covers all callers and all exercised states.
 async function measure(ctx, name, method, ...args) {
   const estimate = await method.estimateGas(...args);
   assert.ok(estimate > 0n && estimate <= BigInt(Number.MAX_SAFE_INTEGER), name);
   if (!Object.hasOwn(ctx.gas, name) || estimate > BigInt(ctx.gas[name])) {
     ctx.gas[name] = estimate.toString();
   }
+  return estimate;
 }
 
 async function transact(ctx, name, method, ...args) {
-  await measure(ctx, name, method, ...args);
-  return mine(method(...args, { gasLimit }));
+  const trial = Object.hasOwn(trialCeilings, name);
+  const parent = trial ? await ctx.provider.getBlock("latest") : null;
+  const index = ctx.provider.estimates.length;
+  const estimate = await measure(ctx, name, method, ...args);
+  if (!trial) return mine(method(...args, { gasLimit }));
+
+  assert.equal(ctx.provider.estimates.length, index + 1);
+  const captured = ctx.provider.estimates[index];
+  assert.equal(estimate, captured.estimate);
+  assert.equal((await ctx.provider.getBlock("latest")).hash, parent.hash);
+  const grid = await firstSuccessfulLimit(ctx.provider, parent, name, captured);
+  const receipt = await mine(method(...args, { gasLimit: grid.limit }));
+  const tx = await receipt.getTransaction();
+  const block = await receipt.getBlock();
+  assert.equal(block.parentHash, parent.hash);
+  assert.equal(block.number, parent.number + 1);
+  assert.equal(receipt.index, 0);
+  assert.equal(tx.hash, receipt.hash);
+  assert.equal(tx.blockHash, block.hash);
+  assert.equal(tx.chainId, BigInt(CHAIN_ID));
+  assert.equal(tx.gasLimit, grid.limit);
+  assert.equal(tx.data, captured.data);
+  assert.equal(tx.value, captured.value);
+  assert.equal(tx.from, ethers.getAddress(captured.from));
+  assert.equal(tx.to, ethers.getAddress(captured.to));
+  assert.ok(receipt.gasUsed > 0n && receipt.gasUsed <= grid.limit);
+  const row = {
+    name, block: block.number, parent_block: parent.number, parent_hash: parent.hash,
+    block_hash: block.hash, tx: tx.hash, status: receipt.status, calldata_hash: ethers.keccak256(tx.data),
+    rpc_estimate: estimate.toString(), step: limitStep.toString(), lower_out_of_gas: grid.failures,
+    first_success: grid.limit.toString(), gas_limit: tx.gasLimit.toString(), gas_used: receipt.gasUsed.toString(),
+  };
+  ctx.trials.push(row);
+  console.log("local-devnet gas-limit " + JSON.stringify(row));
+  return receipt;
 }
 
 function event(receipt, contract, name) {
@@ -270,7 +351,7 @@ async function deployLocal(provider, input) {
     provider, admin, publisher, payee, beneficiary, depositor, principal, relay, repeater,
     token, feed, sequencer, registry, resolver, escrow, vault, addresses, codehashes,
     deployedAt: new Date(block.timestamp * 1000).toISOString(),
-    gas: {}, checks: [], keys: {},
+    gas: {}, trials: [], checks: [], keys: {},
   };
 }
 
@@ -613,7 +694,8 @@ async function qualify(provider, input) {
   // Let the build lane observe candidate measurements even when the policy
   // has no approved budget yet. Only a passing policy may produce evidence.
   console.log("local-devnet measurements " + JSON.stringify({ gas_estimates: ctx.gas, lmots: input.lmots }));
-  checkBudgets(readJson(deploymentPolicyPath), ctx.gas);
+  const estimates = budgetEstimates(ctx.gas, ctx.trials);
+  checkBudgets(readJson(deploymentPolicyPath), estimates);
   passed(ctx, "deployment.gas_budget", "All measured budgeted operations satisfied the deployment policy.");
 
   const chain_id = "eip155:" + CHAIN_ID;
@@ -639,7 +721,9 @@ async function qualify(provider, input) {
     note: "Ephemeral local test only. All fixture seeds are public. Times use the simulated chain clock.",
     generated_at: new Date(block.timestamp * 1000).toISOString(),
     chain_id,
-    gas_estimates: ctx.gas,
+    gas_estimates: estimates,
+    rpc_gas_estimates: ctx.gas,
+    gas_limit_trials: ctx.trials,
     deployed_runtime_codehashes: ctx.codehashes,
     lmots: input.lmots,
     test_release_keys: ctx.keys,
@@ -714,7 +798,7 @@ async function main() {
   let evidence;
   try {
     // Always run against this Ganache instance. No external RPC or account input.
-    const provider = new ethers.BrowserProvider(server.provider, undefined, { cacheTimeout: -1 });
+    const provider = new ObservedProvider(server.provider);
     try {
       evidence = await qualify(provider, input);
     } finally {

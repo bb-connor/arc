@@ -102,12 +102,67 @@ function checkContracts(pkg, qualification, artifactRoot) {
   }
 }
 
-function readEstimate(estimates, key) {
+function readEstimate(estimates, key, field = "gas_estimates") {
   const raw = estimates?.[key];
   if (typeof raw !== "string" || !/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
-    throw new Error(`local-devnet gas_estimates.${key} is missing or invalid`);
+    throw new Error(`local-devnet ${field}.${key} is missing or invalid`);
   }
   return BigInt(raw);
+}
+
+// These five calls belong to the fixed local qualification scenario. The
+// sixteen-share benchmark has an independent ceiling in measure-release-gas.
+const measuredCalls = [
+  "escrow_release", "bond_settle_2", "escrow_release", "bond_settle_2", "escrow_release",
+];
+export const limitStep = 4_000n;
+export const trialCeilings = Object.freeze({ escrow_release: 400_000n, bond_settle_2: 960_000n });
+
+function trialError(why) {
+  throw new Error("invalid local-devnet gas limit evidence: " + why);
+}
+
+// Keep all RPC estimates. For each signed operation take the highest limit
+// demonstrated by a mined transaction in the local two-beneficiary scenario.
+export function budgetEstimates(raw, trials) {
+  const keys = [...Object.keys(gasChecks), "anchor_repeat"];
+  if (!isRecord(raw) || Object.keys(raw).length !== keys.length ||
+      keys.some((key) => !Object.hasOwn(raw, key))) trialError("RPC estimate inventory");
+  for (const key of keys) readEstimate(raw, key, "rpc_gas_estimates");
+  if (!Array.isArray(trials) || trials.length !== measuredCalls.length) trialError("call count");
+  const topEstimate = { escrow_release: 0n, bond_settle_2: 0n };
+  const topLimit = { ...topEstimate };
+  const seen = new Set();
+  let lastBlock = 0;
+  for (const [index, name] of measuredCalls.entries()) {
+    const row = trials[index];
+    if (!isRecord(row) || row.name !== name) trialError("call order");
+    if (!Number.isSafeInteger(row.block) || row.block <= lastBlock ||
+        row.parent_block !== row.block - 1 || row.status !== 1) trialError("mined transaction");
+    lastBlock = row.block;
+    for (const field of ["tx", "parent_hash", "block_hash", "calldata_hash"]) {
+      const hash = row[field];
+      if (typeof hash !== "string" || !/^0x[0-9a-f]{64}$/.test(hash) || /^0x0+$/.test(hash) ||
+          seen.has(hash)) trialError(field);
+      seen.add(hash);
+    }
+    const field = `gas_limit_trials[${index}]`;
+    const limit = readEstimate(row, "gas_limit", field);
+    const used = readEstimate(row, "gas_used", field);
+    const estimate = readEstimate(row, "rpc_estimate", field);
+    if (row.step !== limitStep.toString() || !Number.isSafeInteger(row.lower_out_of_gas) ||
+        row.lower_out_of_gas < 0 || limit > trialCeilings[name] || used > limit ||
+        row.first_success !== row.gas_limit ||
+        (BigInt(row.lower_out_of_gas) + 1n) * limitStep !== limit) trialError("grid");
+    if (limit > topLimit[name]) topLimit[name] = limit;
+    if (estimate > topEstimate[name]) topEstimate[name] = estimate;
+  }
+  const basis = { ...raw };
+  for (const [name, limit] of Object.entries(topLimit)) {
+    if (topEstimate[name].toString() !== raw[name]) trialError("RPC maximum for " + name);
+    basis[name] = limit.toString();
+  }
+  return basis;
 }
 
 // The measurement run and the parity check share one budget calculation.
@@ -196,6 +251,10 @@ export function checkParity({ packagePath, policyPath, qualificationPath, lmotsG
   }
   checkContracts(pkg, qualification, artifactRoot);
   checkBudgets(policy, qualification.gas_estimates);
+  const basis = budgetEstimates(qualification.rpc_gas_estimates, qualification.gas_limit_trials);
+  for (const [key, amount] of Object.entries(basis)) {
+    if (qualification.gas_estimates[key] !== amount) trialError("budget basis for " + key);
+  }
   checkLmots(qualification.lmots, readJson(lmotsGasPath));
 }
 

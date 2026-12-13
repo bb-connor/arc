@@ -20,10 +20,17 @@
     "arbitrum-one-template"
   ],
   "gasBudgets": {
-    "registerFeed": 140000,
-    "getPrice": 70000,
-    "createEscrow": 330000,
-    "lockBond": 330000
+    "anchor": 65000,
+    "registerFeed": 155000,
+    "getPrice": 80000,
+    "createEscrow": 435000,
+    "escrowRelease": 440000,
+    "escrowClaim": 125000,
+    "escrowRefund": 130000,
+    "lockBond": 500000,
+    "bondSettle": 505000,
+    "bondClaim": 125000,
+    "bondWithdraw": 135000
   },
   "latencyBudgets": {
     "oracleRefreshIntervalSeconds": 60,
