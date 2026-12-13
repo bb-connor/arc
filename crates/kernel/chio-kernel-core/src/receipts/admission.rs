@@ -21,7 +21,7 @@ use crate::{
 mod cancellation;
 pub use cancellation::{
     NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationPayment,
-    NativeCancellationSigner,
+    NativeCancellationReturn, NativeCancellationReturnSigner, NativeCancellationSigner,
 };
 
 mod cleanup;

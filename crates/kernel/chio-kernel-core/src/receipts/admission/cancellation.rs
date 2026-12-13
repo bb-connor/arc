@@ -96,6 +96,46 @@ impl NativeCancellationBinding<'_> {
             && grant.operations.contains(&Operation::Invoke)
     }
 
+    fn check_ordinary(
+        &self,
+        selected: MatchedGrant<'_>,
+        template: &ChioReceiptBody,
+    ) -> Result<(), ReceiptSigningError> {
+        if template.signer != self.signer {
+            return Err(ReceiptSigningError::SignerKeyMismatch);
+        }
+        if !self.matches_grant(selected)
+            || !self.matches_session()
+            || template.subject != Some(self.verified.subject())
+            || template.capability_id != self.verified.id()
+            || template.tenant_id.as_deref() != self.tenant_id
+            || template.tool_server != self.server_id
+            || template.tool_name != self.tool_name
+            || template.policy_hash != self.policy_hash
+            || self.policy_hash.is_empty()
+            || &template.action.parameters != self.arguments
+            || !template.action.verify_hash().unwrap_or(false)
+            || !valid_text(&template.id, 512)
+            || template.receipt_kind != ReceiptKind::MediatedDecision
+            || template.boundary_class != BoundaryClass::Prevent
+            || template.observation_outcome.is_some()
+            || template.tool_origin != ToolOrigin::CallerExecuted
+            || template.redaction_mode != RedactionMode::None
+            || !template.actor_chain.is_empty()
+            || template.trust_level != TrustLevel::Mediated
+            || template.content_hash != sha256_hex(b"null")
+        {
+            return Err(ReceiptSigningError::AdmissionMismatch);
+        }
+        self.check_metadata(
+            template
+                .metadata
+                .as_ref()
+                .ok_or(ReceiptSigningError::AdmissionMismatch)?,
+        )?;
+        Ok(())
+    }
+
     fn check_metadata(&self, metadata: &Value) -> Result<(), ReceiptSigningError> {
         let mismatch = ReceiptSigningError::AdmissionMismatch;
         let context = metadata.get("receipt_context").ok_or(mismatch)?;
@@ -272,39 +312,10 @@ impl NativeCancellationAdmission {
         selected: MatchedGrant<'_>,
         template: &ChioReceiptBody,
     ) -> Result<Self, ReceiptSigningError> {
-        if template.signer != binding.signer {
-            return Err(ReceiptSigningError::SignerKeyMismatch);
-        }
-        if !binding.matches_grant(selected)
-            || !binding.matches_session()
-            || template.subject != Some(binding.verified.subject())
-            || template.capability_id != binding.verified.id()
-            || template.tenant_id.as_deref() != binding.tenant_id
-            || template.tool_server != binding.server_id
-            || template.tool_name != binding.tool_name
-            || template.policy_hash != binding.policy_hash
-            || binding.policy_hash.is_empty()
-            || &template.action.parameters != binding.arguments
-            || !template.action.verify_hash().unwrap_or(false)
-            || template.timestamp != 0
-            || !valid_text(&template.id, 512)
-            || template.receipt_kind != ReceiptKind::MediatedDecision
-            || template.boundary_class != BoundaryClass::Prevent
-            || template.observation_outcome.is_some()
-            || template.tool_origin != ToolOrigin::CallerExecuted
-            || template.redaction_mode != RedactionMode::None
-            || !template.actor_chain.is_empty()
-            || template.trust_level != TrustLevel::Mediated
-            || template.content_hash != sha256_hex(b"null")
-        {
+        binding.check_ordinary(selected, template)?;
+        if template.timestamp != 0 {
             return Err(ReceiptSigningError::AdmissionMismatch);
         }
-        binding.check_metadata(
-            template
-                .metadata
-                .as_ref()
-                .ok_or(ReceiptSigningError::AdmissionMismatch)?,
-        )?;
         Ok(Self {
             signer: binding.signer,
             started_at_ms: binding.started_at_ms,
@@ -441,6 +452,85 @@ impl<'key, 'evidence, Fault> NativeCancellationSigner<'key, 'evidence, Fault> {
             return Err(ReceiptSigningError::AdmissionMismatch);
         }
         (self.project)(fault)?.check(&body)?;
+        sign_checked_body(body, &self.signer)
+    }
+}
+
+/// Original live dispatch and the cancellation assembled by its owner.
+/// The host supplies the kernel-classified reason independently of the
+/// candidate. It also owns the verified grant and the actual null preimage.
+/// No field here can stand in for a queued recovery authorization.
+pub struct NativeCancellationReturn<'a> {
+    pub binding: NativeCancellationBinding<'a>,
+    pub selected: MatchedGrant<'a>,
+    pub reason: &'a str,
+    pub body: ChioReceiptBody,
+    pub content: ReceiptSigningHandle,
+}
+
+type ReturnProjection<'a, Attempt> =
+    fn(Attempt) -> Result<NativeCancellationReturn<'a>, ReceiptSigningError>;
+
+/// A Receipt slot for a cancellation observed while the original invocation
+/// is still live. The projection consumes the host's private attempt. The
+/// caller cannot pass a different body or handle after classification.
+pub struct NativeCancellationReturnSigner<'key, 'request, Attempt> {
+    signer: ReceiptSigner<'key>,
+    project: ReturnProjection<'request, Attempt>,
+}
+
+impl<'key, 'request, Attempt> NativeCancellationReturnSigner<'key, 'request, Attempt> {
+    /// Install the original owner's projection at the Receipt role.
+    ///
+    /// # Errors
+    /// Rejects a signer allocated to any other role.
+    pub fn new(
+        signer: &'key RoleSigner,
+        project: ReturnProjection<'request, Attempt>,
+    ) -> Result<Self, ReceiptSigningError> {
+        Ok(Self {
+            signer: ReceiptSigner::new(signer)?,
+            project,
+        })
+    }
+
+    /// Consume an actual transport return from the host. The admission clock
+    /// and original classification are fixed. Recovery has a separate clock
+    /// and fault record and cannot submit a live return.
+    ///
+    /// # Errors
+    /// Rejects a change in signing identity, grant, decision, time or content.
+    pub fn sign(&self, attempt: Attempt) -> Result<ChioReceipt, ReceiptSigningError> {
+        let NativeCancellationReturn {
+            binding,
+            selected,
+            reason,
+            body,
+            content,
+        } = (self.project)(attempt)?;
+        let (_, content) = content.into_parts();
+        let body = check_content(body, &content)?;
+        binding.check_ordinary(selected, &body)?;
+        let runtime = body
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("chio_runtime"))
+            .and_then(Value::as_object)
+            .ok_or(ReceiptSigningError::AdmissionMismatch)?;
+        if content.as_slice() != b"null"
+            || body.timestamp != binding.started_at_ms / 1_000
+            || reason.is_empty()
+            || !matches!(body.decision.as_ref(), Some(Decision::Cancelled { reason: actual }) if actual == reason)
+            || runtime.get("identity_disposition").and_then(Value::as_str) != Some("terminal")
+            || runtime.contains_key(FAULT)
+            || runtime.contains_key(UNKNOWN)
+            || runtime.contains_key(DISPOSITION)
+            || runtime
+                .get("evaluation_started_at")
+                .is_some_and(|value| value.as_u64() != Some(binding.started_at_ms))
+        {
+            return Err(ReceiptSigningError::AdmissionMismatch);
+        }
         sign_checked_body(body, &self.signer)
     }
 }

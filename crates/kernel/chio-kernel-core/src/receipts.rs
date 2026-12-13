@@ -9,7 +9,8 @@
 //! Receipts naming a subject consume a portable [`ReceiptAdmission`] or
 //! a purpose-specific host permit. [`NativeReceiptSigner`] records an
 //! authorized decision. [`NativeCleanupSigner`] only records unfinished
-//! cleanup on the original verified grant. [`NativeCancellationSigner`]
+//! cleanup on the original verified grant. [`NativeCancellationReturnSigner`]
+//! signs only a live cancellation. [`NativeCancellationSigner`]
 //! binds a queued post-dispatch failure to the template reserved before
 //! invocation. The free functions accept records without a verified subject.
 
@@ -29,8 +30,9 @@ mod admission;
 mod admission_terminal_tests;
 pub use admission::{
     evaluate_for_receipt, NativeCancellationAdmission, NativeCancellationBinding,
-    NativeCancellationPayment, NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner,
-    NativeReceiptBinding, NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
+    NativeCancellationPayment, NativeCancellationReturn, NativeCancellationReturnSigner,
+    NativeCancellationSigner, NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding,
+    NativeReceiptSigner, ReceiptAdmission, ReceiptOperation,
 };
 
 const ADMISSION_TERMINAL_PROJECTION_SCHEMA: &str = "chio.signed-admission-terminal-projection.v1";
