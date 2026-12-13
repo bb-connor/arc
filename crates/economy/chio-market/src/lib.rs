@@ -21,14 +21,12 @@ pub use chio_credit as credit;
 pub use chio_underwriting as underwriting;
 
 pub mod insurance_flow;
-pub mod parametric;
 pub use insurance_flow::{
     quote_and_bind, BoundPolicy, ClaimDecision, ClaimDenialReason, ClaimEvidence, ClaimSettlement,
     ClaimSettlementRequest, ClaimSettlementSink, CoverageLimit, InsuranceFlowError, PolicyStatus,
     PremiumSource, ReceiptEvidenceSource, ReceiptFingerprint, ResolvedReceiptEvidence,
     StaticPremiumSource,
 };
-pub use parametric::*;
 
 use crate::capability::scope::MonetaryAmount;
 use crate::receipt::lineage::SignedExportEnvelope;
@@ -137,24 +135,30 @@ fn validate_currency_code(value: &str, field_name: &str) -> Result<(), MarketErr
 fn verify_signed_artifact<T>(
     artifact: &SignedExportEnvelope<T>,
     field_name: &str,
+    keys: &dyn crypto::RoleKeyResolver,
 ) -> Result<(), MarketError>
 where
     T: chio_core_types::receipt::lineage::SignedExportPayload + Clone,
 {
-    if artifact
-        .verify_signature(&artifact.signer_key)
-        .map_err(|error| {
-            MarketError::signature_invalid(format!(
-                "{field_name} signature verification failed: {error}"
-            ))
-        })?
-    {
-        Ok(())
-    } else {
-        Err(MarketError::signature_invalid(format!(
-            "{field_name} signature verification failed"
-        )))
-    }
+    // Verification selects the role from T::SCHEMA_ID for this specific
+    // envelope. An authenticated parent cannot vouch for its child signer.
+    artifact.clone().verify(keys).map(|_| ()).map_err(|error| {
+        use chio_core_types::Error;
+        match error {
+            Error::UnregisteredSchemaId(_) | Error::RoleRefusedSchema { .. } => {
+                MarketError::schema_unsupported(format!("{field_name} schema has no signing role"))
+            }
+            Error::UnresolvedSigner { .. } => MarketError::authority_untrusted(format!(
+                "{field_name} signer is not enrolled for this role"
+            )),
+            Error::SignerKeyMismatch => MarketError::binding_mismatch(format!(
+                "{field_name} resolved key does not match the signer"
+            )),
+            _ => MarketError::signature_invalid(format!(
+                "{field_name} signature verification failed"
+            )),
+        }
+    })
 }
 
 fn validate_positive_money(amount: &MonetaryAmount, field_name: &str) -> Result<(), MarketError> {
