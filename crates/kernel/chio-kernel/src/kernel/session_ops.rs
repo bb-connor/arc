@@ -905,9 +905,21 @@ impl ChioKernel {
         self.validate_web3_evidence_prerequisites()?;
         let operation_kind = operation.kind();
         if let SessionOperation::ToolCall(tool_call) = operation {
-            if let Some(response) =
-                self.reject_conflicting_session_authorization(context, tool_call)?
-            {
+            let selection = snapshot.ok_or_else(|| {
+                KernelError::Internal("missing session tool authority selection".into())
+            })?;
+            let anchor = tool_anchor
+                .as_ref()
+                .ok_or_else(|| KernelError::Internal("missing session tool anchor".into()))?;
+            if let Some(response) = self.reject_conflicting_session_authorization(
+                selection,
+                reports::ConflictEntry::Session {
+                    anchor,
+                    tenant: tenant_id.as_deref(),
+                },
+                context,
+                tool_call,
+            )? {
                 return Ok(SessionOperationResponse::ToolCall(response));
             }
         }

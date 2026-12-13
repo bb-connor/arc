@@ -193,7 +193,7 @@ struct ProtocolRefusalMetadata<'a> {
 
 impl ChioKernel {
     /// Persist a protocol refusal for the validated owning session using the
-    /// boot receipt authority. This observation does not begin or finish a
+    /// observation's Receipt authority. This observation does not begin or finish a
     /// request, mint or consume an execution nonce, or settle or release holds.
     /// Success is returned only after the configured persistence contract.
     pub fn record_session_protocol_refusal(
@@ -201,11 +201,14 @@ impl ChioKernel {
         context: &OperationContext,
         summary: &ProtocolRefusalSummary,
     ) -> Result<ChioReceipt, KernelError> {
+        let selection = self.authority_snapshot();
         let snapshot = self.with_session(&context.session_id, |session| {
             session.validate_context(context)?;
             let snapshot = session.session_anchor_snapshot();
             if let Some(lineage) = session.request_lineage(&context.request_id) {
-                if lineage.session_anchor_id != snapshot.session_anchor.id() {
+                if lineage.session_anchor_id != snapshot.session_anchor.id()
+                    || lineage.auth_epoch != snapshot.session_anchor.auth_epoch()
+                {
                     return Err(KernelError::ReceiptSigningFailed(
                         "protocol refusal cannot rebind existing request lineage to a different authentication epoch".into(),
                     ));
@@ -214,8 +217,7 @@ impl ChioKernel {
             Ok(snapshot)
         })?;
         self.ensure_receipt_persistence_ready()?;
-        let authority = Arc::clone(&self.signing_authority.backend);
-        let authority_key = self.receipt_signing_public_key()?;
+        let (authority, signer) = super::reports::observation_signer(&selection)?;
         let encode_error =
             |error: chio_core::error::Error| KernelError::ReceiptSigningFailed(error.to_string());
         let event = ProtocolRefusalMetadata {
@@ -256,12 +258,12 @@ impl ChioKernel {
             metadata: Some(serde_json::json!({"protocol_refusal": event})),
             trust_level: TrustLevel::Verified,
             tenant_id: extract_tenant_id_from_auth_context(&snapshot.auth_context),
-            kernel_key: authority_key,
-            bbs_projection_version: None,
+            signer,
+            subject: None,
         };
-        let receipt = crate::kernel::signing_authority::sign_receipt_with_handle(
+        let receipt = chio_kernel_core::sign_receipt_with_handle(
             body,
-            authority,
+            &authority,
             ReceiptSigningHandle::from_content_preimage(content),
         )
         .map_err(|error| {

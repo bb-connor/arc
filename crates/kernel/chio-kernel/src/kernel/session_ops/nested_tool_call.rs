@@ -118,7 +118,12 @@ impl ChioKernel {
         let selection = self.authority_snapshot();
         validate_caller_receipt_metadata(operation.extra_metadata.as_ref())?;
         self.validate_web3_evidence_prerequisites()?;
-        if let Some(response) = self.reject_conflicting_session_authorization(context, operation)? {
+        if let Some(response) = self.reject_conflicting_session_authorization(
+            &selection,
+            super::reports::ConflictEntry::Nested,
+            context,
+            operation,
+        )? {
             return Ok(response);
         }
         let proofs = merge_operation_proof(operation, proofs)?;
@@ -220,7 +225,12 @@ impl ChioKernel {
         let selection = self.authority_snapshot();
         validate_caller_receipt_metadata(operation.extra_metadata.as_ref())?;
         self.validate_web3_evidence_prerequisites()?;
-        if let Some(response) = self.reject_conflicting_session_authorization(context, operation)? {
+        if let Some(response) = self.reject_conflicting_session_authorization(
+            &selection,
+            super::reports::ConflictEntry::Nested,
+            context,
+            operation,
+        )? {
             return Ok(response);
         }
         let proofs = merge_operation_proof(operation, proofs)?;

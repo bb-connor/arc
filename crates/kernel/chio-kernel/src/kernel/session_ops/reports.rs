@@ -5,14 +5,57 @@ use chio_core::receipt::kinds::{
     BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
 use chio_core::receipt::signing::ReceiptSigningHandle;
+use chio_core_types::crypto::{AuthorityRole, KeyId};
 
-enum SessionReport {
-    AuthorizationConflict(&'static str),
+pub(super) enum ConflictEntry<'a> {
+    Session {
+        anchor: &'a crate::session::SessionAnchorState,
+        tenant: Option<&'a str>,
+    },
+    // Nested conflicts are reported before the tool request has a claim.
+    Nested,
+}
+
+impl ConflictEntry<'_> {
+    fn checked_tenant(
+        self,
+        observed: &SessionAnchorSnapshot,
+    ) -> Result<Option<String>, KernelError> {
+        let current = extract_tenant_id_from_auth_context(&observed.auth_context);
+        match self {
+            Self::Session { anchor, tenant } => {
+                if anchor != &observed.session_anchor || tenant != current.as_deref() {
+                    return Err(KernelError::GuardDenied(
+                        "session tool authority changed during preparation".into(),
+                    ));
+                }
+                Ok(tenant.map(str::to_owned))
+            }
+            Self::Nested => Ok(current),
+        }
+    }
+}
+
+enum SessionReport<'a> {
+    AuthorizationConflict(&'static str, ConflictEntry<'a>),
     EvaluationFailure,
 }
 
+pub(super) fn observation_signer(
+    selection: &KernelAuthoritySnapshot,
+) -> Result<(chio_kernel_core::ReceiptSigner<'_>, KeyId), KernelError> {
+    let authorities = selection.authorities();
+    let signer = authorities
+        .receipt()
+        .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
+    let id = authorities.key_id(AuthorityRole::Receipt).ok_or_else(|| {
+        KernelError::ReceiptSigningFailed("missing session observation Receipt slot".into())
+    })?;
+    Ok((signer, id))
+}
+
 impl ChioKernel {
-    /// Record a host-reported session evaluation failure using the boot receipt
+    /// Record a host-reported session evaluation failure using the report's Receipt
     /// authority. This observation does not assert an execution outcome, authorize
     /// a retry, release a hold, or complete session lineage. The original operation
     /// remains authoritative. Raw errors and caller metadata are not copied.
@@ -24,11 +67,19 @@ impl ChioKernel {
         context: &OperationContext,
         operation: &ToolCallOperation,
     ) -> Result<ChioReceipt, KernelError> {
-        self.record_session_report(context, operation, SessionReport::EvaluationFailure)
+        let selection = self.authority_snapshot();
+        self.record_session_report(
+            &selection,
+            context,
+            operation,
+            SessionReport::EvaluationFailure,
+        )
     }
 
     pub(super) fn reject_conflicting_session_authorization(
         &self,
+        selection: &KernelAuthoritySnapshot,
+        entry: ConflictEntry<'_>,
         context: &OperationContext,
         operation: &ToolCallOperation,
     ) -> Result<Option<ToolCallResponse>, KernelError> {
@@ -43,9 +94,10 @@ impl ChioKernel {
         // Reject this attempt before claiming an existing approval wait. This
         // receipt must not terminalize that wait or enter financial settlement.
         let receipt = self.record_session_report(
+            selection,
             context,
             operation,
-            SessionReport::AuthorizationConflict(reason),
+            SessionReport::AuthorizationConflict(reason, entry),
         )?;
         Ok(Some(ToolCallResponse {
             request_id: context.request_id.to_string(),
@@ -61,15 +113,18 @@ impl ChioKernel {
 
     fn record_session_report(
         &self,
+        selection: &KernelAuthoritySnapshot,
         context: &OperationContext,
         operation: &ToolCallOperation,
-        report: SessionReport,
+        report: SessionReport<'_>,
     ) -> Result<ChioReceipt, KernelError> {
         let snapshot = self.with_session(&context.session_id, |session| {
             session.validate_context(context)?;
             let snapshot = session.session_anchor_snapshot();
             if let Some(lineage) = session.request_lineage(&context.request_id) {
-                if lineage.session_anchor_id != snapshot.session_anchor.id() {
+                if lineage.session_anchor_id != snapshot.session_anchor.id()
+                    || lineage.auth_epoch != snapshot.session_anchor.auth_epoch()
+                {
                     return Err(KernelError::ReceiptSigningFailed(
                         "session report cannot rebind existing request lineage to a different authentication epoch".into(),
                     ));
@@ -77,9 +132,20 @@ impl ChioKernel {
             }
             Ok(snapshot)
         })?;
+        let (kind, reason, tenant_id) = match report {
+            SessionReport::AuthorizationConflict(reason, entry) => (
+                "authorization_conflict",
+                Some(reason),
+                entry.checked_tenant(&snapshot)?,
+            ),
+            SessionReport::EvaluationFailure => (
+                "evaluation_failure_reported",
+                None,
+                extract_tenant_id_from_auth_context(&snapshot.auth_context),
+            ),
+        };
         self.ensure_receipt_persistence_ready()?;
-        let authority = Arc::clone(&self.signing_authority.backend);
-        let authority_key = self.receipt_signing_public_key()?;
+        let (authority, signer) = observation_signer(selection)?;
         let encode_error =
             |error: chio_core::error::Error| KernelError::ReceiptSigningFailed(error.to_string());
         let action =
@@ -87,12 +153,6 @@ impl ChioKernel {
         let operation_bytes = canonical_json_bytes(operation).map_err(encode_error)?;
         let context_bytes = canonical_json_bytes(context).map_err(encode_error)?;
         let capability_bytes = canonical_json_bytes(&operation.capability).map_err(encode_error)?;
-        let (kind, reason) = match report {
-            SessionReport::AuthorizationConflict(reason) => {
-                ("authorization_conflict", Some(reason))
-            }
-            SessionReport::EvaluationFailure => ("evaluation_failure_reported", None),
-        };
         let event = serde_json::json!({
             "schema": "chio.session.report.v1",
             "kind": kind,
@@ -130,13 +190,13 @@ impl ChioKernel {
             evidence: Vec::new(),
             metadata: Some(serde_json::json!({"session_report": event})),
             trust_level: TrustLevel::Verified,
-            tenant_id: extract_tenant_id_from_auth_context(&snapshot.auth_context),
-            kernel_key: authority_key,
-            bbs_projection_version: None,
+            tenant_id,
+            signer,
+            subject: None,
         };
-        let receipt = crate::kernel::signing_authority::sign_receipt_with_handle(
+        let receipt = chio_kernel_core::sign_receipt_with_handle(
             body,
-            authority,
+            &authority,
             ReceiptSigningHandle::from_content_preimage(content),
         )
         .map_err(|error| {
