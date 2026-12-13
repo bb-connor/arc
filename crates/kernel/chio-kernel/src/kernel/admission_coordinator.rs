@@ -52,6 +52,9 @@ mod native_acquisition;
 mod native_egress;
 #[path = "admission_coordinator/native_output.rs"]
 mod native_output;
+#[path = "admission_coordinator/original_tool_recovery.rs"]
+mod original_tool_recovery;
+pub use original_tool_recovery::{OriginalToolRecoveries, OriginalToolRecovery};
 #[path = "admission_coordinator/payment_compensation.rs"]
 mod payment_compensation;
 #[path = "admission_coordinator/payment_journal.rs"]
@@ -153,6 +156,7 @@ pub(crate) struct DurableAdmissionRuntime {
     claimant_id: AdmissionIdentifier,
     installed_dispatch: chio_core_types::crypto::PublicKey,
     original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
+    original_tool_recoveries: Arc<dyn OriginalToolRecoveries>,
     mutation_sequencer: AdmissionMutationSequencer,
     startup_reconciled: Arc<Mutex<bool>>,
     startup_reconciliation_running: Arc<std::sync::atomic::AtomicBool>,
@@ -181,7 +185,10 @@ impl DurableAdmissionRuntime {
         original: &super::authorities::KernelAuthoritySnapshot,
         clock: Arc<dyn chio_security_types::clock::Clock>,
         clock_fence: Arc<Mutex<chio_security_types::clock::ClockFence>>,
-        original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
+        (original_authorities, original_tool_recoveries): (
+            Arc<dyn OriginalAdmissionAuthorities>,
+            Arc<dyn OriginalToolRecoveries>,
+        ),
     ) -> Result<Self, crate::admission_operation::AdmissionOperationError> {
         AdmissionIdentifier::try_new("store_uuid", fence.store_uuid.clone())?;
         AdmissionIdentifier::try_new("store_lease_id", fence.lease_id.clone())?;
@@ -202,6 +209,7 @@ impl DurableAdmissionRuntime {
             claimant_id: super::construction::durable_admission_claimant(original)?,
             installed_dispatch: original.dispatch_key().clone(),
             original_authorities,
+            original_tool_recoveries,
         })
     }
 

@@ -1,0 +1,206 @@
+//! Independent custody of the original tool admission. Retained request bytes
+//! corroborate a selection but cannot supply any of its authority.
+
+use std::sync::Arc;
+
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
+use chio_kernel_core::VerifiedCapability;
+
+use super::durable_store_error;
+use crate::admission_operation::{
+    AdmissionAuthorityUse, AdmissionOperationBindingV1, AdmissionOperationStoreError,
+    OriginalAdmissionAuthority, RetainedToolAdmissionRequestV1,
+};
+use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::runtime::ToolCallRequest;
+use crate::KernelError;
+
+#[cfg(test)]
+#[path = "original_tool_recovery/tests.rs"]
+mod tests;
+
+/// Independent original tool custody for a single operation and purpose.
+///
+/// Enroll the full verification together with its exact snapshot, issuer,
+/// authenticated binding and signed request at original admission. A row,
+/// current configuration or matching key ID cannot replace this enrollment.
+/// Fresh custody must remain fenced against rotation through commit. Refuse
+/// when that guarantee is unavailable. Historical custody is comparison only.
+pub trait OriginalToolRecoveries: Send + Sync {
+    /// Select the independently enrolled operation, including its tenant.
+    ///
+    /// # Errors
+    /// Reject missing, ambiguous, substituted or unqualified custody.
+    fn resolve(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalToolRecovery, AdmissionOperationStoreError>;
+}
+
+/// Opaque evidence retained independently of any presented recovery row.
+/// The signing selection stays private even after a historical match.
+pub struct OriginalToolRecovery {
+    binding: AdmissionOperationBindingV1,
+    original: Arc<KernelAuthoritySnapshot>,
+    admission: VerifiedCapability,
+    issuer: PublicKey,
+    retained: RetainedToolAdmissionRequestV1,
+    usage: AdmissionAuthorityUse,
+}
+
+// PublicKey equality compares IDs. Custody also requires the enrolled bytes.
+fn same_key(left: &PublicKey, right: &PublicKey) -> bool {
+    left.id() == right.id() && left.as_bytes() == right.as_bytes()
+}
+
+impl OriginalToolRecovery {
+    /// Model the host's independent original enrollment in a test fixture.
+    ///
+    /// # Errors
+    /// Reject an inconsistent binding, role selection or signed capability.
+    #[cfg(any(test, feature = "admission-test-support"))]
+    pub fn for_test(
+        binding: &AdmissionOperationBindingV1,
+        original: Arc<KernelAuthoritySnapshot>,
+        admission: VerifiedCapability,
+        issuer: PublicKey,
+        retained: &RetainedToolAdmissionRequestV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<Self, AdmissionOperationStoreError> {
+        let recovery = Self {
+            binding: binding.clone(),
+            original,
+            admission,
+            issuer,
+            retained: retained.clone(),
+            usage,
+        };
+        recovery.require_enrollment(binding, usage)?;
+        Ok(recovery)
+    }
+
+    fn require_enrollment(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        if self.usage != usage || &self.binding != binding {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        // Recompute namespace, operation ID and the hashes of the original
+        // request, arguments and exact signed capability envelope.
+        binding.validate()?;
+        self.retained.validate_binding(binding)?;
+
+        let receipt = self.retained.frozen_receipt_signing_identity().public_key();
+        let dispatch = self.original.dispatch_key();
+        let selected = |role, key: &PublicKey| {
+            self.original
+                .authorities()
+                .slot_keys()
+                .any(|(slot, pin)| slot == role && same_key(pin, key))
+                && self
+                    .original
+                    .resolve(role, &key.id())
+                    .is_some_and(|pin| same_key(&pin, key))
+        };
+        if receipt.id() == dispatch.id()
+            || self.issuer.id() == receipt.id()
+            || self.issuer.id() == dispatch.id()
+            || self.original.dispatch_id() != dispatch.id()
+            || !selected(AuthorityRole::Receipt, receipt)
+            || !selected(AuthorityRole::Dispatch, dispatch)
+        {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+
+        let request = self.retained.request_for_revalidation();
+        let token = &request.capability;
+        // Resolve the originally active Capability role. A verify-only key
+        // in that snapshot cannot stand in for the enrolled issuer.
+        if !self
+            .original
+            .current_capability_issuer(&token.issuer)
+            .is_some_and(|pin| same_key(&pin, &self.issuer))
+            || self.admission.issuer() != self.issuer.id()
+            || self.admission.id() != binding.capability_id().as_str()
+            || self.admission.subject() != token.subject
+            || request.agent_id != self.admission.subject().to_hex()
+            || !self.admission.matches_verified_token_body(token)
+            || !token
+                .verify_signature(&self.issuer)
+                .is_ok_and(|valid| valid)
+        {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        let root = self
+            .original
+            .trusted_scope_hash(&token.issuer)
+            .ok_or(AdmissionOperationStoreError::Fenced)?;
+        // The original full verifier has already authenticated any signed
+        // ancestry. A delegated leaf alone cannot reproduce that traversal.
+        if token.delegation_chain.is_empty() && token.validate_ordinary_scope(&root).is_err() {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        Ok(())
+    }
+
+    fn require_original(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        request: &ToolCallRequest,
+        authority: &OriginalAdmissionAuthority,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<(), AdmissionOperationStoreError> {
+        authority.require_binding(binding, usage)?;
+        self.require_enrollment(binding, usage)?;
+        if !same_key(authority.dispatch_key(), self.original.dispatch_key())
+            || !same_key(
+                authority.receipt_key(),
+                self.retained.frozen_receipt_signing_identity().public_key(),
+            )
+            || !self
+                .admission
+                .matches_verified_token_body(&request.capability)
+        {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        // Compare all retained fields, including the exact outer signature.
+        // Attempt-scoped credentials still require independent verification.
+        self.retained.validate_request_material(request)
+    }
+
+    /// Borrow the original pair inside the coordinator only. All existing
+    /// lease, liveness and mutation checks still apply.
+    pub(super) fn require_original_fresh(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        request: &ToolCallRequest,
+        authority: &OriginalAdmissionAuthority,
+    ) -> Result<(&KernelAuthoritySnapshot, &VerifiedCapability), KernelError> {
+        self.require_original(binding, request, authority, AdmissionAuthorityUse::Fresh)
+            .map_err(durable_store_error)?;
+        Ok((self.original.as_ref(), &self.admission))
+    }
+
+    /// Compare immutable historical material without granting any right to
+    /// sign, publish, release an output or commit a mutation.
+    ///
+    /// # Errors
+    /// Reject a different purpose, operation, request or original authority.
+    pub fn require_original_historical(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+        request: &ToolCallRequest,
+        authority: &OriginalAdmissionAuthority,
+    ) -> Result<(), KernelError> {
+        self.require_original(
+            binding,
+            request,
+            authority,
+            AdmissionAuthorityUse::Historical,
+        )
+        .map_err(durable_store_error)
+    }
+}
